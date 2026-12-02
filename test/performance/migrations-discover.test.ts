@@ -152,6 +152,33 @@ describe('migration discovery', () => {
     }
   });
 
+  test('a dev-only SQL Server driver remains behind existing SQLite or PostgreSQL hints', (context) => {
+    const sqlite = project(context, {
+      'package.json': '{"devDependencies":{"better-sqlite3":"12","mssql":"11"}}',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.deepEqual(relative(sqlite, discoverMigrations(sqlite).files), [['migrations/1.sql', 'sql', 'sqlite']]);
+
+    const postgres = project(context, {
+      'package.json': '{"devDependencies":{"mssql":"11"}}',
+      'drizzle.config.ts': "export default { dialect: 'postgresql', out: './drizzle' };",
+      'drizzle/1.sql': 'SELECT 1;',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.deepEqual(relative(postgres, discoverMigrations(postgres).files), [
+      ['drizzle/1.sql', 'drizzle', 'postgres'],
+      ['migrations/1.sql', 'sql', 'postgres'],
+    ]);
+
+    const sqlServer = project(context, {
+      'package.json': '{"devDependencies":{"mssql":"11"}}',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.deepEqual(relative(sqlServer, discoverMigrations(sqlServer).files), [
+      ['migrations/1.sql', 'sql', 'sqlserver'],
+    ]);
+  });
+
   test('explicit files and folders keep their framework', (context) => {
     const root = project(context, {
       'package.json': '{"dependencies":{"pg":"8"}}',

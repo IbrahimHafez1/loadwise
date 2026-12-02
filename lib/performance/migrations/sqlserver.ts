@@ -11,11 +11,7 @@ const createIndex = new RegExp(
   'i',
 );
 const names = new RegExp(identifier, 'gi');
-const layout = String.raw`(?:\s|--[^\r\n]*|/\*[\s\S]*?\*/)+`;
-const moduleDefinition = new RegExp(
-  `^(?:CREATE(?:${layout}OR${layout}ALTER)?|ALTER)${layout}(?:PROC(?:EDURE)?|FUNCTION|TRIGGER|VIEW)\\b`,
-  'i',
-);
+const moduleDefinition = /^(?:CREATE(?:\s+OR\s+ALTER)?|ALTER)\s+(?:PROC(?:EDURE)?|FUNCTION|TRIGGER|VIEW)\b/i;
 
 function tableIdentity(text: string): string {
   return JSON.stringify(
@@ -36,14 +32,14 @@ export function extractSqlServer(
 ) {
   const statements = localStatements(text, true);
   let moduleBatch: number | undefined;
-  const operations = statements.flatMap(({ text: sql, offset, batch }) => {
-    if (moduleDefinition.test(sql)) moduleBatch = batch;
+  const operations = statements.flatMap(({ text: sql, code, offset, batch }) => {
+    if (moduleDefinition.test(code)) moduleBatch = batch;
     if (batch === moduleBatch) return [];
     if (containsPlaceholder(sql)) return [];
     const location = { file, ...position(offset), sql };
-    const table = createTable.exec(sql)?.[1];
+    const table = createTable.exec(code)?.[1];
     if (table) return [createOperation({ ...location, kind: 'create-table', table: tableIdentity(table) })];
-    const index = createIndex.exec(sql);
+    const index = createIndex.exec(code);
     if (!index) return [];
     return [
       createOperation({
@@ -62,6 +58,7 @@ export function checkSqlServerUnit(unit: MigrationUnit) {
   const createdUnqualified = new Set<string>();
   const createdQualified = new Set<string>();
   return unit.operations.flatMap((operation) => {
+    if (operation.builder || (operation.kind !== 'create-table' && operation.kind !== 'create-index')) return [];
     const parts: string[] = operation.table ? JSON.parse(operation.table) : [];
     const name = parts.at(-1);
     const alternateCreations = parts.length === 1 ? createdQualified : createdUnqualified;
@@ -69,8 +66,7 @@ export function checkSqlServerUnit(unit: MigrationUnit) {
       if (parts.length === 1) createdUnqualified.add(name);
       if (parts.length === 2) createdQualified.add(name);
     }
-    if (operation.kind !== 'create-index' || operation.builder || operation.createdInSameUnit || operation.online)
-      return [];
+    if (operation.kind !== 'create-index' || operation.createdInSameUnit || operation.online) return [];
     const finding = createFinding(operation, 'migration-sqlserver-offline-index', {
       message: `SQL Server index ${operation.index} may be built offline and block writes to an existing table.`,
       suggestion: 'Check the target edition, database defaults and supported ONLINE options before deploying.',

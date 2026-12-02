@@ -16,17 +16,51 @@ function commentEnd(text: string, start: number, nested: boolean): number {
   return text.length;
 }
 
+function sqliteStatementEnd() {
+  const head: string[] = [];
+  let trigger = false;
+  let startsBodyStatement = false;
+  let closesTrigger = false;
+  return (token: string): boolean => {
+    if (token === ';') {
+      startsBodyStatement = true;
+      return !trigger || closesTrigger;
+    }
+    if (head.length < 3) {
+      head.push(token.toUpperCase());
+      trigger =
+        head[0] === 'CREATE' &&
+        (head[1] === 'TRIGGER' || ((head[1] === 'TEMP' || head[1] === 'TEMPORARY') && head[2] === 'TRIGGER'));
+    }
+    // The trigger's END follows a body semicolon. CASE … END occurs within a body statement.
+    closesTrigger = startsBodyStatement && /^end$/i.test(token);
+    startsBodyStatement = false;
+    return false;
+  };
+}
+
 export function localStatements(
   text: string,
   batchSeparators = false,
-): { text: string; offset: number; batch: number }[] {
-  const results: { text: string; offset: number; batch: number }[] = [];
+): { text: string; code: string; offset: number; batch: number }[] {
+  const results: { text: string; code: string; offset: number; batch: number }[] = [];
   let start = -1;
   let cursor = 0;
   let batch = 0;
+  let codeStart = -1;
+  let codeParts: string[] = [];
+  let sqliteEnds = batchSeparators ? undefined : sqliteStatementEnd();
   const finish = (end: number) => {
-    if (start !== -1) results.push({ text: text.slice(start, end).trimEnd(), offset: start, batch });
+    if (start !== -1)
+      results.push({
+        text: text.slice(start, end).trimEnd(),
+        code: [...codeParts, text.slice(codeStart, end)].join('').trimEnd(),
+        offset: start,
+        batch,
+      });
     start = -1;
+    codeParts = [];
+    if (sqliteEnds) sqliteEnds = sqliteStatementEnd();
   };
   while (cursor < text.length) {
     if (/\s/.test(text[cursor])) {
@@ -37,16 +71,22 @@ export function localStatements(
     const token = parts.exec(text)?.[0];
     if (!token) break;
     const next = parts.lastIndex;
-    if (token === '/*') cursor = commentEnd(text, cursor, batchSeparators);
-    else if (token.startsWith('--')) cursor = next;
-    else {
+    if (token === '/*' || token.startsWith('--')) {
+      const end = token === '/*' ? commentEnd(text, cursor, batchSeparators) : next;
+      if (batchSeparators && start !== -1) {
+        codeParts.push(text.slice(codeStart, cursor), ' ');
+        codeStart = end;
+      }
+      cursor = end;
+    } else {
       const separator =
         batchSeparators &&
         /^go$/i.test(token) &&
         /^[\t ]*$/.test(text.slice(text.lastIndexOf('\n', cursor - 1) + 1, cursor)) &&
         /^[\t ]*(?:[1-9]\d*[\t ]*)?(?:--[^\r\n]*)?(?:\r?\n|$)/.exec(text.slice(next));
-      if (token === ';' || separator) finish(cursor);
-      else if (start === -1) start = cursor;
+      const terminates = sqliteEnds?.(token) ?? token === ';';
+      if (terminates || separator) finish(cursor);
+      else if (start === -1) start = codeStart = cursor;
       if (separator) batch++;
       cursor = next + (separator ? separator[0].length : 0);
     }

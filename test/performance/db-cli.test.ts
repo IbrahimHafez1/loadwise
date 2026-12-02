@@ -102,6 +102,11 @@ test('SQLite explains local SELECTs read-only and flags only the proven large un
       'SELECT * FROM small AS orders WHERE value = NULL;',
       "SELECT * FROM ORDERS WHERE value = 'none';",
       'SELECT * FROM orders WHERE id = 2 UNION ALL SELECT rowid, value FROM small AS orders;',
+      'CREATE TEMP /* trigger test */ TRIGGER audit AFTER INSERT ON small BEGIN',
+      '  SELECT CASE WHEN 1 THEN 2 END;',
+      "  SELECT * FROM orders WHERE value = 'none';",
+      'END;',
+      "SELECT * FROM orders WHERE value = 'none';",
     ].join('\n'),
   );
   const bytes = fs.readFileSync(filename);
@@ -122,6 +127,7 @@ test('SQLite explains local SELECTs read-only and flags only the proven large un
     [
       ['db-sqlite-large-scan', 2, 1],
       ['db-sqlite-large-scan', 6, 1],
+      ['db-sqlite-large-scan', 12, 1],
     ],
   );
   assert.match(report.findings[1].message, /scan of orders with/);
@@ -129,6 +135,7 @@ test('SQLite explains local SELECTs read-only and flags only the proven large un
   assert.match(report.plans[1].details[0], /SCAN.*orders/);
   assert.ok(report.plans[5].details.some((detail: string) => /SCAN.*orders/.test(detail)));
   assert.match(report.notes.join('\n'), /:4.*not a SELECT/);
+  assert.match(report.notes.join('\n'), /:8.*not a SELECT/);
   assert.deepEqual(fs.readFileSync(filename), bytes);
 });
 

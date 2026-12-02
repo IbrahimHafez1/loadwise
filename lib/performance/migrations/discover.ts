@@ -244,7 +244,7 @@ function readJson(file: string): PackageJson | null {
 }
 
 // Dialects declared by the nearest package.json that names a database driver.
-function packageDialects(startDirectory: string): MigrationDialect[] {
+function packageDialects(startDirectory: string, allowDevSqlServer = true): MigrationDialect[] {
   for (let directory = path.resolve(startDirectory); ; directory = path.dirname(directory)) {
     if (isTempRoot(directory)) return [];
     const packageJson = readJson(path.join(directory, 'package.json'));
@@ -255,11 +255,15 @@ function packageDialects(startDirectory: string): MigrationDialect[] {
       if (MYSQL_PACKAGES.some((name) => name in dependencies)) dialects.add('mysql');
       const production = packageJson.dependencies ?? {};
       const hasProductionPgOrMysql = [...POSTGRES_PACKAGES, ...MYSQL_PACKAGES].some((name) => name in production);
-      const sqlServerDrivers = hasProductionPgOrMysql ? production : dependencies;
-      if (SQL_SERVER_PACKAGES.some((name) => name in sqlServerDrivers)) dialects.add('sqlserver');
-      const hasProductionServer = hasProductionPgOrMysql || SQL_SERVER_PACKAGES.some((name) => name in production);
+      const hasProductionSqlServer = SQL_SERVER_PACKAGES.some((name) => name in production);
+      const hasProductionServer = hasProductionPgOrMysql || hasProductionSqlServer;
       const sqliteDrivers = hasProductionServer ? production : dependencies;
       if (SQLITE_PACKAGES.some((name) => name in sqliteDrivers)) dialects.add('sqlite');
+      if (
+        hasProductionSqlServer ||
+        (allowDevSqlServer && !dialects.size && SQL_SERVER_PACKAGES.some((name) => name in dependencies))
+      )
+        dialects.add('sqlserver');
       if (dialects.size > 0) return [...dialects];
     }
     if (path.dirname(directory) === directory) return [];
@@ -270,7 +274,7 @@ function resolveProjectDialect(root: string, groups: MigrationGroup[]): Migratio
   const fromConfigs = new Set(
     groups.map((group) => group.dialect).filter((dialect): dialect is MigrationDialect => dialect !== null),
   );
-  const fromPackages = packageDialects(root);
+  const fromPackages = packageDialects(root, fromConfigs.size === 0);
   const candidates = fromPackages.length > 0 ? new Set(fromPackages) : fromConfigs;
   if (candidates.size === 1) return [...candidates][0];
   if (candidates.size > 1) {

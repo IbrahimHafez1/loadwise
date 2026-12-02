@@ -570,6 +570,7 @@ describe('loadwise rel migrations', () => {
       import type { MigrationInterface, QueryRunner } from 'typeorm';
       export class Index1712000000000 implements MigrationInterface {
         async up(queryRunner: QueryRunner) {
+          await queryRunner.createIndex('orders', new TableIndex({ name: 'builder_idx', columnNames: ['id'] }));
           await queryRunner.query('CREATE INDEX orders_idx ON [dbo].[orders] ([id]);');
           await queryRunner.query('CREATE INDEX orders_online ON [dbo].[orders] ([id]) WITH (ONLINE = ON);');
         }
@@ -595,7 +596,7 @@ describe('loadwise rel migrations', () => {
       [
         'CREATE TABLE fresh (id INT);',
         'CREATE INDEX qualified ON dbo.fresh(id);',
-        'CREATE TABLE dbo.other (id INT);',
+        'CREATE /* outer /* nested comment */ still outer */ TABLE dbo.other (id INT);',
         'CREATE INDEX unqualified ON other(id);',
         'CREATE INDEX matching ON dbo.other(id);',
         'CREATE INDEX separate ON audit.other(id);',
