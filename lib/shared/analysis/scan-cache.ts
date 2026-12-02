@@ -11,7 +11,8 @@ import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories, isWithin } from '../workspaces.js';
 
-const formatVersion = 2;
+// Legacy bare reports must not share a filename with the owned record format.
+const formatVersion = 3;
 const defaultMaxEntries = 20;
 const maximumMaxEntries = 1000;
 const cacheEnvironment = new Set([
