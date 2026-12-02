@@ -7,11 +7,14 @@ import { findRepeatOwner, isStandardArrayCall, outerExpression } from './repeate
 import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter, TypeAdapter } from '../../shared/types.js';
 import type { MethodCall } from '../types/method-call.js';
 import type {
+  Block,
   CallExpression,
   Expression,
   Identifier,
   PropertyAccessExpression,
+  SourceFile,
   Statement,
+  VariableStatement,
   WhileStatement,
 } from 'typescript';
 
@@ -196,11 +199,27 @@ function literalInteger(expression: Expression | undefined): number | undefined 
   return Number.isSafeInteger(number) ? number : undefined;
 }
 
+const counterPredecessors = new WeakMap<Block | SourceFile, ReadonlyMap<WhileStatement, VariableStatement>>();
+
+function adjacentCounterDeclarations(scope: Block | SourceFile): ReadonlyMap<WhileStatement, VariableStatement> {
+  const cached = counterPredecessors.get(scope);
+  if (cached) return cached;
+  const declarations = new Map<WhileStatement, VariableStatement>();
+  let previous: Statement | undefined;
+  for (const statement of scope.statements) {
+    if (previous && ts.isVariableStatement(previous) && ts.isWhileStatement(statement))
+      declarations.set(statement, previous);
+    previous = statement;
+  }
+  counterPredecessors.set(scope, declarations);
+  return declarations;
+}
+
 function counterStart(operand: Identifier, owner: WhileStatement, checker: CheckerAdapter): number | undefined {
   const scope = owner.parent;
   if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return;
-  const previous = scope.statements[scope.statements.indexOf(owner) - 1];
-  if (!previous || !ts.isVariableStatement(previous) || previous.declarationList.declarations.length !== 1) return;
+  const previous = adjacentCounterDeclarations(scope).get(owner);
+  if (!previous || previous.declarationList.declarations.length !== 1) return;
   const [declaration] = previous.declarationList.declarations;
   if (!ts.isIdentifier(declaration.name)) return;
   const binding = checker.getSymbolAtLocation(declaration.name);

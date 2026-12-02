@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lint } from '../helpers.js';
+import { checkArrayDrain } from '../../../lib/performance/collections/array-drains.js';
+import { isMethodCall } from '../../../lib/performance/collections/collection-bindings.js';
+import { ts } from '../../../lib/performance/engine/compiler.js';
+import { createRuleContext, lint, withProgram } from '../helpers.js';
 
 test('array FIFO drain reports only an unbounded while loop consuming its own queue', () => {
   const findings = lint(`
@@ -227,4 +230,46 @@ test('whole-array clears suppress only proven inexpensive shifts', () => {
     findings.map(({ line }) => line),
     [8, 12, 22, 26, 31],
   );
+});
+
+test('counter guards in one scope use bounded statement-list work', () => {
+  const loopCount = 64;
+  const loops = Array.from(
+    { length: loopCount },
+    (_, index) =>
+      `let count${index} = 0;
+      while (items.length) {
+        items.shift();
+        if (++count${index} >= ${index % 2 === 0 ? 2 : 100}) break;
+      }`,
+  );
+  withProgram(`function drain(items: string[]) { ${loops.join('\n')} }`, {}, (program, sourceFile) => {
+    const [fn] = sourceFile.statements;
+    assert.ok(ts.isFunctionDeclaration(fn) && fn.body);
+    const { body } = fn;
+    const statements = body.statements;
+    const calls = statements.filter(ts.isWhileStatement).map((loop) => {
+      assert.ok(ts.isBlock(loop.statement));
+      const [shift] = loop.statement.statements;
+      assert.ok(ts.isExpressionStatement(shift) && isMethodCall(shift.expression));
+      return shift.expression;
+    });
+    assert.equal(calls.length, loopCount);
+    let indexedReads = 0;
+    const countedStatements = new Proxy(statements, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) indexedReads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    Object.defineProperty(body, 'statements', { value: countedStatements });
+    let reports = 0;
+    const context = createRuleContext(program, { report: () => reports++ });
+    for (const call of calls) checkArrayDrain(call, context);
+    assert.equal(reports, loopCount / 2);
+    assert.ok(
+      indexedReads <= statements.length * 12,
+      `read ${indexedReads} entries for ${statements.length} statements`,
+    );
+  });
 });
