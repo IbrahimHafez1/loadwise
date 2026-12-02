@@ -214,7 +214,7 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
   if (isWithin(topLevel, cacheDirectory)) {
     const relativeCache = path.relative(topLevel, cacheDirectory).split(path.sep).join('/') || '.';
     const generated = [...names].filter(
-      (name) => path.posix.dirname(name) === relativeCache && isGeneratedCacheFile(path.posix.basename(name)),
+      (name) => path.posix.dirname(name) === relativeCache && isGeneratedCacheFile(path.join(topLevel, name)),
     );
     if (generated.length) {
       const tracked = git(topLevel, ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--', relativeCache]);
@@ -430,6 +430,17 @@ function isStoredRun(value: unknown): value is ChildRun {
   );
 }
 
+function trackedCacheEntries(directory: string): ReadonlySet<string> | undefined {
+  for (let ancestor = directory; ; ancestor = path.dirname(ancestor)) {
+    if (process.env.GIT_DIR || fs.lstatSync(path.join(ancestor, '.git'), { throwIfNoEntry: false })) {
+      const listing = git(directory, ['ls-files', '-z', '--cached', '--', '.']);
+      // An unreadable index is not permission to replace or remove repository files.
+      return listing === undefined ? undefined : new Set(listing.split('\0').filter(Boolean));
+    }
+    if (path.dirname(ancestor) === ancestor) return new Set();
+  }
+}
+
 // Replays a stored { code, stdout, stderr } for identical inputs, otherwise runs and stores reports
 // that completed.
 async function cachedRun(args: readonly string[], cwd: string, run: () => Promise<ChildRun>): Promise<ChildRun> {
@@ -451,7 +462,8 @@ async function cachedRun(args: readonly string[], cwd: string, run: () => Promis
   cacheDiagnostic('miss', args[0]);
   stats.misses++;
   const result = await run();
-  if (cacheableExitCodes.has(result.code)) writeCacheEntry(directory, name, result, maxCacheEntries());
+  if (cacheableExitCodes.has(result.code))
+    writeCacheEntry(directory, name, result, maxCacheEntries(), trackedCacheEntries);
   return result;
 }
 

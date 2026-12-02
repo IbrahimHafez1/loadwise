@@ -6,8 +6,13 @@ import { errorCode } from '../system/error-code.js';
 const cacheFilename = /^[0-9a-f]{64}\.json$/;
 const temporaryCacheFilename = /^\.[0-9a-f]{64}\.json\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
 
-function isGeneratedCacheFile(name: string): boolean {
-  return cacheFilename.test(name) || temporaryCacheFilename.test(name);
+function recordPrefix(name: string): string {
+  return `{"kind":"loadwise-scan-cache/v1","key":"${name.slice(0, -'.json'.length)}","report":`;
+}
+
+function isGeneratedCacheFile(filename: string): boolean {
+  const name = path.basename(filename);
+  return temporaryCacheFilename.test(name) || (cacheFilename.test(name) && ownedCacheRecord(filename) !== undefined);
 }
 
 function trustedCacheAncestors(directory: string): boolean {
@@ -69,22 +74,25 @@ function trustedCacheEntry(entry: fs.Stats): boolean {
   );
 }
 
-function readCacheEntry<Result>(filename: string, isValid: (value: unknown) => value is Result): Result | undefined {
+function withTrustedCacheFile<Result>(
+  filename: string,
+  updateTimestamp: boolean,
+  visit: (descriptor: number, opened: fs.Stats) => Result | undefined,
+): Result | undefined {
   try {
     const entry = fs.lstatSync(filename, { throwIfNoEntry: false });
     if (!entry || !trustedCacheEntry(entry)) return;
     const { O_RDONLY, O_RDWR, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
     // Windows needs a writable handle to update the entry's timestamp.
-    const access = process.platform === 'win32' ? O_RDWR : O_RDONLY;
+    const access = updateTimestamp && process.platform === 'win32' ? O_RDWR : O_RDONLY;
     const descriptor = fs.openSync(filename, access | (O_NOFOLLOW ?? 0) | (O_NONBLOCK ?? 0));
     try {
       const opened = fs.fstatSync(descriptor);
       if (!trustedCacheEntry(opened) || opened.dev !== entry.dev || opened.ino !== entry.ino) return;
-      const result: unknown = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
-      if (!isValid(result)) return;
-      const now = new Date();
-      fs.futimesSync(descriptor, now, now);
-      return result;
+      const prefix = Buffer.from(recordPrefix(path.basename(filename)));
+      const header = Buffer.alloc(prefix.length);
+      if (fs.readSync(descriptor, header, 0, header.length, 0) !== prefix.length || !header.equals(prefix)) return;
+      return visit(descriptor, opened);
     } finally {
       fs.closeSync(descriptor);
     }
@@ -93,24 +101,51 @@ function readCacheEntry<Result>(filename: string, isValid: (value: unknown) => v
   }
 }
 
-function writeCacheEntry(directory: string, name: string, report: unknown, maxEntries: number): void {
+function ownedCacheRecord(filename: string): fs.Stats | undefined {
+  // Retention only needs the bounded ownership header. The full report can be large.
+  return withTrustedCacheFile(filename, false, (_descriptor, opened) => opened);
+}
+
+function readCacheEntry<Result>(filename: string, isValid: (value: unknown) => value is Result): Result | undefined {
+  return withTrustedCacheFile(filename, true, (descriptor) => {
+    const record: unknown = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+    if (!record || typeof record !== 'object' || !('report' in record) || !isValid(record.report)) return;
+    const now = new Date();
+    fs.futimesSync(descriptor, now, now);
+    return record.report;
+  });
+}
+
+function writeCacheEntry(
+  directory: string,
+  name: string,
+  report: unknown,
+  maxEntries: number,
+  protectedEntries: (directory: string) => ReadonlySet<string> | undefined,
+): void {
   try {
     // The cache directory may have changed while the checker ran.
     if (trustedCacheDirectory(directory, true) !== directory) return;
+    const tracked = protectedEntries(directory);
+    if (!tracked || tracked.has(name)) return;
     const filename = path.join(directory, name);
     const entry = fs.lstatSync(filename, { throwIfNoEntry: false });
-    if (entry && !trustedCacheEntry(entry)) return;
-    writeResolvedFileAtomic(filename, JSON.stringify(report), 0o600);
-    const entries = fs
-      .readdirSync(directory)
-      .filter((file) => cacheFilename.test(file))
+    if (entry && !ownedCacheRecord(filename)) return;
+    writeResolvedFileAtomic(filename, recordPrefix(name) + JSON.stringify(report) + '}', 0o600);
+    const candidates = fs.readdirSync(directory).filter((file) => cacheFilename.test(file) && !tracked.has(file));
+    if (candidates.length <= maxEntries) return;
+    const entries = candidates
       .flatMap((file) => {
         const target = path.join(directory, file);
-        const stat = fs.lstatSync(target, { throwIfNoEntry: false });
-        return stat && trustedCacheEntry(stat) ? [{ target, modified: stat.mtimeMs }] : [];
+        const stat = ownedCacheRecord(target);
+        return stat ? [{ target, stat }] : [];
       })
-      .sort((first, second) => second.modified - first.modified);
-    for (const { target } of entries.slice(maxEntries)) fs.rmSync(target, { force: true });
+      .sort((first, second) => second.stat.mtimeMs - first.stat.mtimeMs);
+    for (const { target, stat } of entries.slice(maxEntries)) {
+      const current = fs.lstatSync(target, { throwIfNoEntry: false });
+      if (current && trustedCacheEntry(current) && current.dev === stat.dev && current.ino === stat.ino)
+        fs.rmSync(target, { force: true });
+    }
   } catch {
     // A cache that cannot be written only costs speed.
   }

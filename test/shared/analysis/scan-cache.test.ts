@@ -685,6 +685,41 @@ test('a hard-linked cache entry is neither replayed nor changed', async (context
   assert.equal(fs.statSync(retained).mtimeMs, old.getTime());
 });
 
+test('retention leaves tracked cache records and unrelated report-shaped files untouched', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const cacheRoot = path.join(root, 'local-cache');
+  const results = path.join(cacheRoot, 'scan-results');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  process.env.LOADWISE_SCAN_CACHE_MAX_ENTRIES = '1';
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  const tracked = path.join(results, fs.readdirSync(results)[0]);
+  const trackedContents = fs.readFileSync(tracked, 'utf8');
+  const add = spawnSync('git', ['add', '--', tracked], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(add.status, 0, add.stderr);
+
+  const ordinary = path.join(results, 'a'.repeat(64) + '.json');
+  const ordinaryContents = JSON.stringify({ code: 0, stdout: 'notes', stderr: '' });
+  fs.writeFileSync(ordinary, ordinaryContents, { mode: 0o600 });
+  const old = new Date(0);
+  fs.utimesSync(tracked, old, old);
+  fs.utimesSync(ordinary, old, old);
+
+  assert.equal((await scan()).stdout, '2');
+  fs.appendFileSync(path.join(root, 'math.ts'), '\nexport const updated = 2;\n');
+  assert.equal((await scan()).stdout, '3');
+  assert.equal(fs.readFileSync(tracked, 'utf8'), trackedContents);
+  assert.equal(fs.readFileSync(ordinary, 'utf8'), ordinaryContents);
+  assert.equal(fs.readdirSync(results).length, 3);
+  assert.equal((await scan()).stdout, '3');
+
+  fs.writeFileSync(ordinary, ordinaryContents + '\n');
+  assert.equal((await scan()).stdout, '4');
+});
+
 test('a writable shared custom root bypasses the cache on ownership-aware platforms', async (context) => {
   if (!process.getuid) return context.skip('File ACLs are platform-specific.');
   const isolated = isolateCache(context);
