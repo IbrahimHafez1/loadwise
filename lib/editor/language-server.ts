@@ -60,6 +60,8 @@ export interface FolderState {
 export interface ServerContext {
   connection: Connection;
   folders(): Iterable<FolderState>;
+  hasFolder(folder: FolderState): boolean;
+  scanWorkspace(): Promise<void>;
   folderFor(filename: string): FolderState | undefined;
   entriesFor(uri: string): PublishedFinding[];
   fixWorkspace(): FixWorkspace;
@@ -152,7 +154,7 @@ function startServer(connection: Connection): void {
   const pendingDiskChecks = new Map<string, number>();
   const folders = new Map<string, FolderState>();
   // The latest workspace/configuration request per folder; an older answer arriving later is dropped.
-  const settingsRequests = new Map<FolderState, number>();
+  const settingsRequests = new Map<FolderState, { promise: Promise<void>; resolve(): void }>();
   const watchMethod = DidChangeWatchedFilesNotification.type.method;
   const projectWatches = createProjectWatches({
     register: (id, globPattern) =>
@@ -361,18 +363,44 @@ function startServer(connection: Connection): void {
 
   async function pullSettings(folder: FolderState): Promise<void> {
     if (!capabilities.workspace?.configuration) return;
-    const request = (settingsRequests.get(folder) ?? 0) + 1;
-    settingsRequests.set(folder, request);
+    const pending = Promise.withResolvers<void>();
+    settingsRequests.get(folder)?.resolve();
+    settingsRequests.set(folder, pending);
     try {
       const settings = await connection.workspace.getConfiguration({ scopeUri: folder.uri, section: 'loadwise' });
-      if (settingsRequests.get(folder) === request) folder.folderSettings = settingsFrom(settings);
-    } catch (error) {
+      if (settingsRequests.get(folder) === pending) folder.folderSettings = settingsFrom(settings);
+    } catch (error: unknown) {
       connection.console.error('Could not read the loadwise settings: ' + String(error));
+    } finally {
+      if (settingsRequests.get(folder) === pending) settingsRequests.delete(folder);
+      pending.resolve();
     }
   }
+  function hasFolder(folder: FolderState): boolean {
+    return folders.get(fileKey(folder.root)) === folder;
+  }
+
+  async function scanWorkspace(): Promise<void> {
+    const remaining = new Set(folders.values());
+    for (const folder of remaining) folder.dismissals.reload();
+    republishAll();
+    while (remaining.size) {
+      for (const folder of remaining) {
+        if (!hasFolder(folder)) {
+          remaining.delete(folder);
+          continue;
+        }
+        const ready = () => !settingsRequests.has(folder);
+        if (ready() && (await folder.session.scanNow(ready))) remaining.delete(folder);
+      }
+      // Keep the scans serial, but only wait for settings after serving every ready folder.
+      if (remaining.size) await Promise.race([...remaining].map((folder) => settingsRequests.get(folder)?.promise));
+    }
+  }
+
   function updateProjectWatch(folder: FolderState): void {
     const watch = capabilities.workspace?.didChangeWatchedFiles;
-    if (!watch?.dynamicRegistration || folders.get(fileKey(folder.root)) !== folder) return;
+    if (!watch?.dynamicRegistration || !hasFolder(folder)) return;
     const project = explicitProject(folder.root, settingsFor(folder).project);
     const pattern = project
       ?.split(path.sep)
@@ -410,6 +438,7 @@ function startServer(connection: Connection): void {
     };
     folders.set(fileKey(root), folder);
     await pullSettings(folder);
+    if (!hasFolder(folder)) return;
     updateProjectWatch(folder);
     // A nested folder takes over the dismissals and the enabled setting of its files from the
     // folders around it.
@@ -423,6 +452,7 @@ function startServer(connection: Connection): void {
     folder.session.dispose();
     projectWatches.remove(folder);
     folders.delete(fileKey(root));
+    settingsRequests.get(folder)?.resolve();
     settingsRequests.delete(folder);
     // The enclosing folders own its files again, with their own dismissals and settings.
     republishAll();
@@ -432,6 +462,8 @@ function startServer(connection: Connection): void {
     disposed = true;
     for (const folder of folders.values()) folder.session.dispose();
     folders.clear();
+    for (const pending of settingsRequests.values()) pending.resolve();
+    settingsRequests.clear();
   }
 
   // Groups the changes of one notification, so each folder rescans once. A file inside nested
@@ -499,6 +531,8 @@ function startServer(connection: Connection): void {
   const context: ServerContext = {
     connection,
     folders: () => folders.values(),
+    hasFolder,
+    scanWorkspace,
     folderFor,
     entriesFor,
     fixWorkspace,
@@ -517,14 +551,14 @@ function startServer(connection: Connection): void {
     connection.onInitialized(async () => {
       // A client that advertises dynamic registration can still refuse it; the folders are scanned either way.
       if (capabilities.workspace?.didChangeWatchedFiles?.dynamicRegistration) {
-        await connection.client
+        void connection.client
           .register(DidChangeWatchedFilesNotification.type, {
             watchers: watchedGlobs.map((globPattern) => ({ globPattern })),
           })
           .catch((error: unknown) => connection.console.error('Could not watch files: ' + String(error)));
       }
       if (capabilities.workspace?.didChangeConfiguration?.dynamicRegistration) {
-        await connection.client
+        void connection.client
           .register(DidChangeConfigurationNotification.type, { section: 'loadwise' })
           .catch((error: unknown) =>
             connection.console.error('Could not watch the loadwise settings: ' + String(error)),

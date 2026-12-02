@@ -6,11 +6,12 @@ import { listProjectFiles, searchTrackedText, isEnvFileName } from './project-fi
 import { checkSecrets, tokenSearchPattern } from './secrets.js';
 import { checkDockerfile, isDockerfile } from './dockerfile.js';
 import { checkCompose, isComposeFile } from './compose.js';
+import { checkComponentMarkup } from './component-markup.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
 import * as examplesModule from '../examples/files.js';
 const examples: Record<string, readonly [string, string]> = examplesModule.default;
-import type { ScanResult } from '../../shared/types.js';
+import type { ScanResult, SkippedFile } from '../../shared/types.js';
 import type { FileFinding } from '../types/file-finding.js';
 import type { PathPredicate } from '../types/project-files.js';
 
@@ -23,14 +24,12 @@ const skippedExtensions = new Set(
 );
 const skippedNamePattern = /\.min\./i;
 const skippedNames = new Set(['npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']);
-const exampleLanguages: Record<string, string> = { 'committed-secret': 'dotenv', 'compose-hardcoded-secret': 'yaml' };
-
-function readText(absolute: string) {
-  const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.size > maxFileBytes) return undefined;
-  const buffer = fs.readFileSync(absolute);
-  return buffer.subarray(0, binarySniffBytes).includes(0) ? undefined : buffer.toString('utf8');
-}
+const exampleLanguages: Record<string, string> = {
+  'committed-secret': 'dotenv',
+  'compose-hardcoded-secret': 'yaml',
+  'template-raw-html-binding': 'html',
+};
+const componentFile = /\.(vue|svelte)$/i;
 
 function findingsFor(file: string, text: string): FileFinding[] {
   return [
@@ -67,9 +66,17 @@ function isSkippedFile(absolute: string) {
   );
 }
 
-// In git only the config files and the files git's search found a token in are opened; outside git
-// every file is.
-function filesToRead(root: string, isChangedFile?: PathPredicate, isIgnored?: PathPredicate) {
+function includesMarkupCheck(file: string, shouldCheckMarkup: PathPredicate | undefined): boolean {
+  return componentFile.test(file) && shouldCheckMarkup?.(file) !== false;
+}
+
+// In git, candidate files come from the file checks and the token search. Outside git every file is eligible.
+function filesToRead(
+  root: string,
+  isChangedFile: PathPredicate | undefined,
+  isIgnored: PathPredicate | undefined,
+  shouldCheckMarkup: PathPredicate | undefined,
+) {
   const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored);
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
   if (isChangedFile) {
@@ -82,14 +89,43 @@ function filesToRead(root: string, isChangedFile?: PathPredicate, isIgnored?: Pa
   const withTokens = searchTrackedText(root, tokenSearchPattern, exclusions);
   // A failed prefilter gives no information about the files it would have matched.
   const projectFiles = withTokens
-    ? files.filter((absolute) => isNamedConfigFile(absolute) || withTokens.has(absolute))
+    ? files.filter(
+        (absolute) =>
+          isNamedConfigFile(absolute) || withTokens.has(absolute) || includesMarkupCheck(absolute, shouldCheckMarkup),
+      )
     : files;
   return [...new Set([...projectFiles, ...topLevelConfig])].filter((absolute) => !isSkippedFile(absolute));
 }
 
+function recordComponentSkip(skippedFiles: Map<string, SkippedFile>, file: string, reason: string): void {
+  if (skippedFiles.has(file)) return;
+  skippedFiles.set(file, { file, reason });
+  console.error(`Note: ${file}: ${reason}`);
+}
+
+function readScannedFile(absolute: string, markupFile: string | undefined, skippedFiles: Map<string, SkippedFile>) {
+  try {
+    const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
+    if (!stat?.isFile()) return undefined;
+    if (stat.size > maxFileBytes) {
+      if (markupFile) recordComponentSkip(skippedFiles, markupFile, 'Component exceeds the 1 MiB analysis limit.');
+      return undefined;
+    }
+    const buffer = fs.readFileSync(absolute);
+    return buffer.subarray(0, binarySniffBytes).includes(0) ? undefined : buffer.toString('utf8');
+  } catch (error) {
+    if (!markupFile) throw error;
+    const reason = 'Component could not be read during raw HTML template analysis.';
+    recordComponentSkip(skippedFiles, markupFile, reason);
+    return undefined;
+  }
+}
+
 function hasInfrastructureFiles(root: string) {
   const { files, topLevelFiles } = listProjectFiles(root);
-  return [...files, ...topLevelFiles].some((file) => isNamedConfigFile(file) && !isSkippedFile(file));
+  return [...files, ...topLevelFiles].some(
+    (file) => !isSkippedFile(file) && (isNamedConfigFile(file) || componentFile.test(file)),
+  );
 }
 
 // Selected workspaces can share repository-level configuration files.
@@ -97,22 +133,30 @@ function scanProjectFiles(
   roots: readonly string[],
   isChangedFile?: PathPredicate,
   isIgnored?: PathPredicate,
+  shouldCheckMarkup?: PathPredicate,
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
+  const skippedFiles = new Map<string, SkippedFile>();
   let scannedFiles = 0;
-  const files = new Set(roots.flatMap((root: string) => filesToRead(root, isChangedFile, isIgnored)));
+  const files = new Set(roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup)));
   for (const absolute of files) {
-    const text = readText(absolute);
+    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
+    const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
+    const text = readScannedFile(absolute, checkMarkup ? file : undefined, skippedFiles);
     if (text === undefined) continue;
     scannedFiles++;
-    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const fileFindings = findingsFor(file, text);
+    const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
+    if (configuration) {
+      fileFindings.push(...configuration.findings);
+      if (configuration.skipReason) recordComponentSkip(skippedFiles, file, configuration.skipReason);
+    }
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);
     for (const finding of fileFindings) findings.push(completeFinding(file, finding, review?.(finding)));
   }
   findings.sort((first, second) => first.file.localeCompare(second.file) || first.line - second.line);
-  return { scannedFiles, findings };
+  return { scannedFiles, findings, ...(skippedFiles.size && { skippedFiles: [...skippedFiles.values()] }) };
 }
 
 export { hasInfrastructureFiles, isNamedConfigFile, scanProjectFiles };
