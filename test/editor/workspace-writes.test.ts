@@ -298,6 +298,23 @@ test('a reload of a broken dismissal file keeps the dismissals already shown', a
   assert.equal(dismissals.has(entry), true);
 });
 
+test('a directory at the dismissal path is reported and leaves the shown dismissals unchanged', async (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const stored = path.join(root, dismissalsPath);
+  const messages: string[] = [];
+  const dismissals = createDismissals(root, { onProblem: (message) => messages.push(message) });
+  const entry = { file: path.join(root, 'a.ts'), ruleId: 'x' };
+  await dismissals.add(entry);
+  fs.unlinkSync(stored);
+  fs.mkdirSync(stored);
+
+  dismissals.reload();
+  assert.match(messages.join(), /dismissed\.json .* must be a regular file/);
+  assert.equal(dismissals.has(entry), true);
+  await assert.rejects(dismissals.remove([entry]), /must be a regular file.*left unchanged/);
+  assert.equal(fs.statSync(stored).isDirectory(), true);
+});
+
 test('a failed dismissal write leaves the shown dismissals unchanged', async (context) => {
   const root = tempDirectory(context, 'loadwise-writes-');
   // A file where the .loadwise folder should be makes the write fail.
