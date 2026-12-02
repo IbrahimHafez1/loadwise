@@ -15,6 +15,7 @@ import type {
   ImportSpecifier,
   NamespaceImport,
   Node,
+  PropertyAccessExpression,
   SourceFile,
   SyntaxKind,
   VariableDeclaration,
@@ -467,6 +468,35 @@ interface HandledNames {
   unreferenced: Set<string>;
 }
 
+// `this` belongs to the nearest non-arrow function, so an arrow function inside an object literal keeps
+// the enclosing class as the owner while an ordinary object method makes the object the owner.
+function isStaticMember(node: Node): boolean {
+  if (ts.isClassStaticBlockDeclaration(node)) return true;
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
+}
+
+function thisOwner(handle: Node): { owner: Node | undefined; isStatic: boolean } {
+  let bindsThis = false;
+  let isStatic = false;
+  for (let current = handle.parent; current; current = current.parent) {
+    if (ts.isClassLike(current)) return { owner: current, isStatic };
+    if (ts.isObjectLiteralExpression(current) && bindsThis) return { owner: current, isStatic: false };
+    if (ts.isFunctionLike(current) && !ts.isArrowFunction(current)) bindsThis = true;
+    if (isStaticMember(current)) isStatic = true;
+  }
+  return { owner: undefined, isStatic: false };
+}
+
+// An inherited member resolves to its declaring class, so a derived assignment matches a base cleanup;
+// a static `this` matches the explicit `Class.member` form.
+function thisHandleKey(handle: PropertyAccessExpression, checker: CheckerAdapter): string {
+  const { owner, isStatic } = thisOwner(handle);
+  if (isStatic && owner) return `prop:${owner.pos}:${handle.name.text}`;
+  const declaration = checker.getSymbolAtLocation(handle)?.valueDeclaration;
+  const declaringClass = declaration && ts.isClassLike(declaration.parent) ? declaration.parent : owner;
+  return `this:${declaringClass ? declaringClass.pos : 'file'}:${handle.name.text}`;
+}
+
 function handleKey(expression: Expression, checker: CheckerAdapter): string | undefined {
   const handle = ts.skipOuterExpressions(expression);
   if (ts.isIdentifier(handle)) {
@@ -477,11 +507,7 @@ function handleKey(expression: Expression, checker: CheckerAdapter): string | un
   if (!ts.isPropertyAccessExpression(handle)) return undefined;
   const receiver = ts.skipOuterExpressions(handle.expression);
   if (receiver.kind === ts.SyntaxKind.ThisKeyword || receiver.kind === ts.SyntaxKind.SuperKeyword) {
-    const owner = ts.findAncestor(
-      handle,
-      (ancestor) => ts.isClassLike(ancestor) || ts.isObjectLiteralExpression(ancestor),
-    );
-    return `this:${owner ? owner.pos : 'file'}:${handle.name.text}`;
+    return thisHandleKey(handle, checker);
   }
   if (ts.isIdentifier(receiver)) {
     const symbol = checker.getSymbolAtLocation(receiver);
