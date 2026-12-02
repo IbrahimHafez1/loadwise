@@ -25,6 +25,7 @@ const voidElements: ReadonlySet<string> = new Set([
 ]);
 // Their content is text or code, never markup.
 const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'title']);
+const foreignContentRoots: ReadonlySet<string> = new Set(['svg', 'math']);
 const linkTextClosingTag = /([^<{}]*)<\/a(?=[\s>])/iy;
 const captionTextClosingTag = /([^<{}]*)<\/caption(?=[\s>])/iy;
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
@@ -399,7 +400,13 @@ class TemplateParser {
       scopedNames: parsed.scopedNames,
     });
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
-    const hasNoChildren = parsed.isSelfClosing || (isIntrinsicLower && voidElements.has(tagName));
+    // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
+    const selfCloses =
+      parsed.isSelfClosing &&
+      (this.dialect !== 'html' ||
+        foreignContentRoots.has(tagName) ||
+        this.stack.some((ancestor) => foreignContentRoots.has(ancestor.tagName)));
+    const hasNoChildren = selfCloses || (isIntrinsicLower && voidElements.has(tagName));
     const isTooDeep = this.stack.length > maxOpenElements;
     if (isTooDeep && !hasNoChildren && this.observers?.rawHtml) throw new TemplateNestingLimitError();
     if (!frame.vueLiteral && this.observers?.rawHtml) {
@@ -411,7 +418,7 @@ class TemplateParser {
         });
       }
     }
-    if (!parsed.isSelfClosing) {
+    if (!selfCloses) {
       if (tagName === 'a') frame.staticText = this.literalText(parsed.next, linkTextClosingTag);
       else if (tagName === 'caption') frame.staticText = this.literalText(parsed.next, captionTextClosingTag);
     }

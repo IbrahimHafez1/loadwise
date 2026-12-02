@@ -107,6 +107,29 @@ test('void elements and self-closing tags take no children', () => {
   );
 });
 
+test('standalone HTML keeps non-void tags open and preserves foreign self-closing tags', () => {
+  const { children } = only('<main><input/><div/><p>Nested</p></div><svg><g/><rect/></svg></main>', 'html');
+  assert.deepEqual(
+    children.map(({ tagName }) => tagName),
+    ['input', 'div', 'svg'],
+  );
+  assert.deepEqual(
+    children[1].children.map(({ tagName }) => tagName),
+    ['p'],
+  );
+  assert.deepEqual(
+    children[2].children.map(({ tagName }) => tagName),
+    ['g', 'rect'],
+  );
+
+  for (const dialect of ['vue', 'svelte', 'angular'] as const) {
+    assert.deepEqual(
+      only('<main><div/><p>Sibling</p></main>', dialect).children.map(({ tagName }) => tagName),
+      ['div', 'p'],
+    );
+  }
+});
+
 test('unclosed elements close at the end and unmatched end tags are ignored', () => {
   const document = parse('</span><div><p>one<span>two</div></b><p>three');
   assert.deepEqual(tagNames(document), ['div', 'p', 'span', 'p']);

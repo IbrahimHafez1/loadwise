@@ -85,3 +85,20 @@ test('encoded input types defer autofocus while a literal text input still count
     [[ruleId, 5, 1]],
   );
 });
+
+test('a self-closing slash on a hidden non-void HTML tag keeps its controls hidden', () => {
+  assert.deepEqual(autofocusFindings(page(['<div hidden/>', search, launch].join('\n'))), []);
+  const source = page(['<div hidden/>', search, '</div>', search, launch].join('\n'));
+  assert.deepEqual(
+    autofocusFindings(source).map(({ ruleId, line, column, related }) => [ruleId, line, column, related]),
+    [[ruleId, 8, 1, [{ file: 'page.html', line: 7, column: 1 }]]],
+  );
+});
+
+test('self-closing SVG and MathML elements leave subsequent HTML controls visible', () => {
+  const source = page(['<svg/>', '<math/>', search, launch].join('\n'));
+  assert.deepEqual(
+    autofocusFindings(source).map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [[ruleId, 7, 1]],
+  );
+});
