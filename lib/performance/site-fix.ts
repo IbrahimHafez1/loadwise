@@ -215,7 +215,7 @@ function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: Fi
   if (!result) return;
   const targets =
     result.targets ?? (entry && finding.file !== undefined ? [{ file: finding.file, edits: result.edits }] : []);
-  let commentRow: number | undefined;
+  const commentRows: Array<{ file: string; row: number }> = [];
   const changes: FixChange[] = [];
   for (const target of targets) {
     if (typeof target?.file !== 'string') return;
@@ -224,7 +224,7 @@ function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: Fi
       : editedFileChanges({ target, finding, entry, findingOffset, result, load, comments });
     if (!targetChanges) return;
     changes.push(...targetChanges.changes);
-    if (targetChanges.commentRow !== undefined) commentRow = targetChanges.commentRow;
+    if (targetChanges.commentRow !== undefined) commentRows.push({ file: target.file, row: targetChanges.commentRow });
   }
   if (!changes.length || changes.every((change) => change.before === change.after)) return;
   const fix: FindingFix = {
@@ -233,7 +233,7 @@ function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: Fi
     ...(result.requiresReview && { requiresReview: true }),
     ...(result.comment && { comment: result.comment }),
   };
-  if (commentRow !== undefined && finding.file !== undefined) rememberCommentRow(fix, finding.file, commentRow);
+  for (const { file, row } of commentRows) rememberCommentRow(fix, file, row);
   return fix;
 }
 
