@@ -149,6 +149,7 @@
           "known-reads-awaited-serially",
           "large-class",
           "large-module",
+          "ldap-filter-injection",
           "list-count-per-request",
           "list-query-overfetch",
           "llm-call-without-max-tokens",
@@ -322,54 +323,288 @@
             "properties": {
               "level": {
                 "enum": ["off", "warn", "error"]
-              },
-              "options": {
-                "type": "object",
-                "properties": {
-                  "maxDepth": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "maxComplexity": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "maxParams": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "maxLines": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "maxMethods": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "minCost": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "maxBatchSize": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "maxOffset": {
-                    "type": "integer",
-                    "minimum": 1
-                  },
-                  "maxBytes": {
-                    "type": "integer",
-                    "minimum": 1
-                  }
-                },
-                "additionalProperties": false
               }
             },
             "required": ["level"],
             "additionalProperties": false
           }
         ]
+      },
+      "properties": {
+        "deep-control-flow": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxDepth": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "high-branch-complexity": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxComplexity": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "long-parameter-list": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxParams": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "large-module": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxLines": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "large-class": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxMethods": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "maxLines": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "bcrypt-low-cost": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "minCost": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "graphql-query-depth-unbounded": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxDepth": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "graphql-batching-unbounded": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxBatchSize": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "orm-deep-offset": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxOffset": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "upload-without-size-limit": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxBytes": {
+                      "type": "integer",
+                      "minimum": 1
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        }
       }
     },
     "overrides": {
@@ -512,6 +747,7 @@
                 "known-reads-awaited-serially",
                 "large-class",
                 "large-module",
+                "ldap-filter-injection",
                 "list-count-per-request",
                 "list-query-overfetch",
                 "llm-call-without-max-tokens",
@@ -685,54 +921,288 @@
                   "properties": {
                     "level": {
                       "enum": ["off", "warn", "error"]
-                    },
-                    "options": {
-                      "type": "object",
-                      "properties": {
-                        "maxDepth": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxComplexity": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxParams": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxLines": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxMethods": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "minCost": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxBatchSize": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxOffset": {
-                          "type": "integer",
-                          "minimum": 1
-                        },
-                        "maxBytes": {
-                          "type": "integer",
-                          "minimum": 1
-                        }
-                      },
-                      "additionalProperties": false
                     }
                   },
                   "required": ["level"],
                   "additionalProperties": false
                 }
               ]
+            },
+            "properties": {
+              "deep-control-flow": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxDepth": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "high-branch-complexity": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxComplexity": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "long-parameter-list": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxParams": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "large-module": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxLines": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "large-class": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxMethods": {
+                            "type": "integer",
+                            "minimum": 1
+                          },
+                          "maxLines": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "bcrypt-low-cost": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "minCost": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "graphql-query-depth-unbounded": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxDepth": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "graphql-batching-unbounded": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxBatchSize": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "orm-deep-offset": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxOffset": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "upload-without-size-limit": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxBytes": {
+                            "type": "integer",
+                            "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              }
             }
           }
         },

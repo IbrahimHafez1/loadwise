@@ -7,9 +7,10 @@ import { tempDirectory } from '../shared/temp-project.js';
 // Test builders are registered on a loaded builder module before the core reads the builder list.
 import testBuilders from '../../lib/performance/site-fixes/database.js';
 import { buildFix, createFileCache, loadBuilders } from '../../lib/performance/site-fix.js';
+import { dropConflictingComments, rememberCommentRow } from '../../lib/shared/fix/fix-presentation.js';
 import { applyFix } from '../../lib/editor/apply-fix.js';
 import type { TestContext } from 'node:test';
-import type { Finding, SiteFixBuilder, SiteFixInput } from '../../lib/shared/types.js';
+import type { Finding, FindingFix, SiteFixBuilder, SiteFixInput } from '../../lib/shared/types.js';
 import type { FileAccess } from '../../lib/editor/apply-fix.js';
 import { findingDetailLines } from '../../lib/performance/cli/finding-text.js';
 
@@ -107,4 +108,80 @@ test('a fix that creates a file prints the whole file as added lines', () => {
     '  Fix (migrations/1_add.sql, new file):',
     '    + CREATE INDEX a ON t (b);',
   ]);
+});
+
+test('multi-target fix records each target comment row against its own file', () => {
+  const fileA = 'a.ts';
+  const fileB = 'b.ts';
+  const multiFix: FindingFix = {
+    comment: '// Loadwise test-multi: review both',
+    changes: [
+      { file: fileA, line: 1, before: 'const a = 1;', after: '// Loadwise test-multi: review both\nconst x = 1;' },
+      { file: fileB, line: 2, before: 'const b2 = 2;', after: '// Loadwise test-multi: review both\nconst y2 = 2;' },
+    ],
+  };
+  rememberCommentRow(multiFix, fileA, 0);
+  rememberCommentRow(multiFix, fileB, 1);
+  const conflictFinding: Finding = {
+    ruleId: 'test-other',
+    file: fileA,
+    message: '',
+    fix: {
+      changes: [{ file: fileA, line: 1, before: 'const a = 1;', after: 'const z = 1;' }],
+    },
+  };
+  const multiFinding: Finding = { ruleId: 'test-multi', file: fileA, message: '', fix: multiFix };
+  dropConflictingComments([conflictFinding, multiFinding]);
+  assert.ok(
+    !multiFinding.fix?.changes.some((change) => change.after.includes('Loadwise test-multi:')),
+    'conflict on the first target file still drops the comment even after recording the second target',
+  );
+
+  const secondAnchorFix: FindingFix = {
+    comment: '// Loadwise test-multi: review both',
+    changes: [
+      { file: fileA, line: 1, before: 'const a = 1;', after: '// Loadwise test-multi: review both\nconst x = 1;' },
+      { file: fileB, line: 2, before: 'const b2 = 2;', after: '// Loadwise test-multi: review both\nconst y2 = 2;' },
+    ],
+  };
+  rememberCommentRow(secondAnchorFix, fileA, 0);
+  rememberCommentRow(secondAnchorFix, fileB, 1);
+  const secondAnchorConflict: Finding = {
+    ruleId: 'test-other',
+    file: fileB,
+    message: '',
+    fix: {
+      changes: [{ file: fileB, line: 2, before: 'const b2 = 2;', after: 'const z2 = 2;' }],
+    },
+  };
+  const secondAnchorFinding: Finding = { ruleId: 'test-multi', file: fileA, message: '', fix: secondAnchorFix };
+  dropConflictingComments([secondAnchorConflict, secondAnchorFinding]);
+  assert.ok(
+    !secondAnchorFinding.fix?.changes.some((change) => change.after.includes('Loadwise test-multi:')),
+    'conflict on the second target file drops the comment',
+  );
+
+  const nonConflictingFix: FindingFix = {
+    comment: '// Loadwise test-multi: review both',
+    changes: [
+      { file: fileA, line: 1, before: 'const a = 1;', after: '// Loadwise test-multi: review both\nconst x = 1;' },
+      { file: fileB, line: 2, before: 'const b2 = 2;', after: '// Loadwise test-multi: review both\nconst y2 = 2;' },
+    ],
+  };
+  rememberCommentRow(nonConflictingFix, fileA, 0);
+  rememberCommentRow(nonConflictingFix, fileB, 1);
+  const nonConflictingOther: Finding = {
+    ruleId: 'test-other',
+    file: fileB,
+    message: '',
+    fix: {
+      changes: [{ file: fileB, line: 1, before: 'const b1 = 1;', after: 'const z1 = 1;' }],
+    },
+  };
+  const nonConflictingFinding: Finding = { ruleId: 'test-multi', file: fileA, message: '', fix: nonConflictingFix };
+  dropConflictingComments([nonConflictingOther, nonConflictingFinding]);
+  assert.ok(
+    nonConflictingFinding.fix?.changes.every((change) => change.after.includes('Loadwise test-multi:')),
+    'conflict on an unrelated line of the second file leaves the comment intact',
+  );
 });

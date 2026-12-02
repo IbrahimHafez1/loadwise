@@ -57,6 +57,8 @@ const descriptionByRule = {
   'jwt-weak-secret-literal':
     'JWT signing or verification uses a short (< 32 chars) or weak literal secret susceptible to brute-force forgery.',
   'knex-raw-dynamic-text': 'A dynamic SQL fragment reaches Knex without parameter binding.',
+  'ldap-filter-injection':
+    'Request data reaches an LDAP search filter without RFC 4515 filter escaping or a filter builder.',
   'mass-assignment': 'An unfiltered request body reaches a persistence operation.',
   'mysql-dynamic-query-text': 'Dynamic SQL text reaches a MySQL client without parameter binding.',
   'nest-validation-without-whitelist': 'A NestJS ValidationPipe permits properties outside the validated DTO.',
@@ -76,7 +78,7 @@ const descriptionByRule = {
   'python-insecure-deserialization': 'pickle or marshal deserialization of untrusted data can execute arbitrary code.',
   'python-subprocess-shell-true':
     'subprocess with shell=True or os.system passes input through a shell, risking command injection.',
-  'python-unsafe-yaml-load': 'yaml.load without SafeLoader can construct arbitrary Python objects.',
+  'python-unsafe-yaml-load': 'yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.',
   'react-dangerously-set-inner-html': 'dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.',
   'reflected-xss-response': 'An HTML response reflects request data without recognized escaping.',
   'regex-catastrophic-backtracking':

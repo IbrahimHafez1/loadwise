@@ -123,7 +123,7 @@ Manifest repositories: 17
 
 ## rel
 
-74 rules: 14 measured, 3 thin, 57 unmeasured
+77 rules: 14 measured, 3 thin, 60 unmeasured
 
 | Rule                                 | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------ | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -137,6 +137,7 @@ Manifest repositories: 17
 | browser-not-closed                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | check-then-update-race               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | crlf-unsafe-line-split               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| db-pool-client-not-released          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | discarded-error-result               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | drizzle-unfiltered-write             | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | drizzle-write-preflight              | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -164,6 +165,8 @@ Manifest repositories: 17
 | next-server-env-in-client            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | parse-failure-resets-file            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | payment-missing-idempotency-key      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| pg-advisory-lock-session             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| pg-listen-session                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | pg-transaction-on-pool               | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | pool-without-connection-timeout      | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | prisma-dependent-writes              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -204,7 +207,7 @@ Manifest repositories: 17
 
 ## maint
 
-21 rules: 16 measured, 1 thin, 4 unmeasured
+22 rules: 16 measured, 1 thin, 5 unmeasured
 
 | Rule                          | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ----------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -212,6 +215,7 @@ Manifest repositories: 17
 | file-placement                | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | folder-boundary               | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | query-mutates-state           | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| unused-local-function         | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | stray-console                 | low    |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
 | ts-suppression-without-reason | low    |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | no  | measured   |
 | double-type-assertion         | low    |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
@@ -313,10 +317,11 @@ Manifest repositories: 17
 
 ## a11y
 
-13 rules: 5 measured, 1 thin, 7 unmeasured
+14 rules: 5 measured, 1 thin, 8 unmeasured
 
 | Rule                            | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
+| a11y-aria-hidden-focus          | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-button-missing-type        | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | a11y-heading-level-skipped      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-input-missing-autocomplete | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |

@@ -348,6 +348,71 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
     undefined,
   );
 
+  const awareFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  fetch('/api').then(render).catch((err) => { if (err.name === 'AbortError') return; report(err); });\n}, []);\n",
+    'fetch(',
+  );
+  assert.ok(awareFix?.after.includes('controller.abort()'));
+  assert.equal(Boolean(awareFix?.requiresReview), false);
+
+  const rethrowAwareFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  fetch('/api').then(render).catch((err) => { if (err.name === 'AbortError') throw err; report(err); });\n}, []);\n",
+    'fetch(',
+  );
+  assert.equal(rethrowAwareFix?.requiresReview, true);
+
+  const outerTryFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  try {\n    void (async () => {\n      await fetch('/api');\n    })();\n  } catch (err) {\n    if (err.name !== 'AbortError') report(err);\n  }\n}, []);\n",
+    'fetch(',
+  );
+  assert.equal(outerTryFix?.requiresReview, true);
+
+  const fulfillOnlyFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  fetch('/api').then(render);\n}, []);\n",
+    'fetch(',
+  );
+  assert.equal(fulfillOnlyFix?.requiresReview, true);
+
+  const unrelatedSignalFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\r\n  fetch('/api').catch((err) => { if (signal.aborted) return; throw err; });\r\n}, [signal]);\r\n",
+    'fetch(',
+  );
+  assert.equal(unrelatedSignalFix?.requiresReview, true);
+
+  const thenRejectionOnlyFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\r\n  fetch('/api').then((response) => response.json(), (err) => { if (err.name === 'AbortError') return; throw err; });\r\n}, []);\r\n",
+    'fetch(',
+  );
+  assert.equal(thenRejectionOnlyFix?.requiresReview, true);
+
+  const continuationFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  fetch('/api')\n    .catch((err) => { if (err.name === 'AbortError') return; throw err; })\n    .then((response) => response.json());\n}, []);\n",
+    'fetch(',
+  );
+  assert.equal(continuationFix?.requiresReview, true);
+
+  const rewrappedCatchFix = runBuilder(
+    frontendPerf['react-fetch-in-effect-no-abort'],
+    'react-fetch-in-effect-no-abort',
+    "useEffect(() => {\n  void (async () => {\n    try {\n      try {\n        await fetch('/api');\n      } catch (err) {\n        throw new Error('request failed', { cause: err });\n      }\n    } catch (err) {\n      if (err.name !== 'AbortError') throw err;\n    }\n  })();\n}, []);\n",
+    'fetch(',
+  );
+  assert.equal(rewrappedCatchFix?.requiresReview, true);
+
   const domFix = runBuilder(
     frontendPerf['dom-listener-without-cleanup'],
     'dom-listener-without-cleanup',

@@ -298,6 +298,7 @@ export interface LibraryCall {
 export type SinkKind =
   | 'sql'
   | 'nosql'
+  | 'ldap'
   | 'shell'
   | 'code'
   | 'regex'
@@ -385,6 +386,8 @@ export interface TaintResult {
   /** The symbolic parameter index of a return summary. */
   parameter?: number;
   objectFields?: Map<string, TaintResult>;
+  unknownObjectField?: TaintResult;
+  cleanObjectFields?: ReadonlySet<string>;
   objectSteps?: number;
   dto?: ts.ParameterDeclaration;
   schema?: SchemaShape;

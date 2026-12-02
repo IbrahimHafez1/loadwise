@@ -7,6 +7,7 @@ export default {
   'drizzle-sql-raw-dynamic': { needs: 'import' },
   'escape-replace-incomplete': { needs: 'types' },
   'knex-raw-dynamic-text': { needs: 'import' },
+  'ldap-filter-injection': { needs: 'import' },
   'mysql-dynamic-query-text': { needs: 'import' },
   'nosql-operator-injection': { needs: 'import' },
   'prisma-raw-unsafe-dynamic': { needs: 'syntax' },

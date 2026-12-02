@@ -202,12 +202,35 @@ function loadConfig({ directory, explicit }: { directory: string; explicit?: str
   return { filename, directory: path.dirname(filename), config };
 }
 
+// Keeps the spelling the scanner passed (so a pattern naming a symlinked subdirectory matches);
+// only when the file is not under the base as spelled (a symlinked temp root such as macOS /var)
+// does it compare real locations.
+function relativeToBase(base: string, file: string): string {
+  let relativeFile = path.relative(base, file);
+  if (relativeFile.startsWith('..') || path.isAbsolute(relativeFile))
+    relativeFile = path.relative(realDirectory(base), realParent(file));
+  return relativeFile.split(path.sep).join('/');
+}
+
 function levelOf(setting: RuleSetting | undefined): string | undefined {
   return typeof setting === 'object' ? setting.level : setting;
 }
 
 function optionsOf(setting: RuleSetting | undefined): RuleOptions | undefined {
   return typeof setting === 'object' ? setting.options : undefined;
+}
+
+function realDirectory(directory: string): string {
+  try {
+    return fs.realpathSync.native(directory);
+  } catch {
+    return directory;
+  }
+}
+
+// Resolves symlinks in the parent only, so a symlinked file keeps its own name.
+function realParent(file: string): string {
+  return path.join(realDirectory(path.dirname(file)), path.basename(file));
 }
 
 // What a checker needs from the config: its policy section, plus the filters that apply to its
@@ -245,11 +268,9 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
   }
 
   function isIgnoredIn(fileBase: string, file: string): boolean {
-    const relativeFile = path
-      .relative(loaded?.directory ?? fileBase, path.resolve(fileBase, file))
-      .split(path.sep)
-      .join('/');
-    return isIgnored(relativeFile);
+    // The config directory and the scanned file can reach the same place through different
+    // spellings (a symlinked temp root such as macOS /var), so compare their real locations.
+    return isIgnored(relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file)));
   }
 
   return {
@@ -267,10 +288,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     apply(findings: Finding[], fileBase: string): Finding[] {
       const base = loaded?.directory ?? fileBase;
       return findings.filter((finding: Finding) => {
-        const relativeFile = path
-          .relative(base, path.resolve(fileBase, finding.file ?? ''))
-          .split(path.sep)
-          .join('/');
+        const relativeFile = relativeToBase(base, path.resolve(fileBase, finding.file ?? ''));
         if (isIgnored(relativeFile)) return false;
         const level = levelFor(finding.ruleId, relativeFile);
         if (level === 'off') return false;
@@ -309,4 +327,4 @@ function loadSettings({
   return createSettings(loaded, ignore);
 }
 
-export { loadConfig, loadSettings };
+export { loadConfig, loadSettings, ruleOptionSchemas };

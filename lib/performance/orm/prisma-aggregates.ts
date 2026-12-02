@@ -16,7 +16,6 @@ import type { RuleContext } from '../../shared/types.js';
 
 const SCHEMA_LOCATIONS = [path.join('prisma', 'schema.prisma'), 'schema.prisma'];
 const NATIVE_DISTINCT_FEATURE = /previewFeatures\s*=\s*\[[^\]]*["']nativeDistinct["']/;
-const schemaEnablesNativeDistinct = new Map<string, boolean>();
 
 function propertyKey(property: ObjectLiteralElementLike): string | undefined {
   if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return;
@@ -41,10 +40,67 @@ function distinctFields(property: ObjectLiteralElementLike): string[] | undefine
   return literals.map((element) => element.text);
 }
 
-function readNativeDistinctFlag(projectRoot: string): boolean {
+interface PrismaSchemaInfo {
+  nativeDistinct: boolean;
+  primaryKeys: Map<string, string[]>;
+}
+
+// Comments are dropped and string literals emptied so attributes inside them never count as keys.
+const COMMENT_OR_STRING = /"(?:\\.|[^"\\\n])*"|\/\/[^\n]*/g;
+
+function parsePrismaSchema(rawContent: string): PrismaSchemaInfo {
+  const nativeDistinct = NATIVE_DISTINCT_FEATURE.test(rawContent);
+  const content = rawContent.replaceAll(COMMENT_OR_STRING, (token) => (token.startsWith('"') ? '""' : ''));
+  const primaryKeys = new Map<string, string[]>();
+  const modelPattern = /\bmodel\s+([A-Za-z_]\w*)\s*\{([^}]*)\}/g;
+  for (const match of content.matchAll(modelPattern)) {
+    const [, modelName, body] = match;
+    const keys = compoundPrimaryKey(body) ?? singlePrimaryKey(body);
+    if (keys) primaryKeys.set(modelName, keys);
+  }
+  return { nativeDistinct, primaryKeys };
+}
+
+// Commas inside `field(length: 10, sort: Desc)` arguments do not separate fields.
+function splitTopLevel(list: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let index = 0; index < list.length; index++) {
+    if (list[index] === '(') depth++;
+    else if (list[index] === ')') depth--;
+    else if (list[index] === ',' && depth === 0) {
+      parts.push(list.slice(start, index));
+      start = index + 1;
+    }
+  }
+  parts.push(list.slice(start));
+  return parts;
+}
+
+function compoundPrimaryKey(modelBody: string): string[] | undefined {
+  const compoundMatch = /@@id\(\s*\[([^\]]+)\]/.exec(modelBody);
+  if (!compoundMatch) return;
+  const keys = splitTopLevel(compoundMatch[1])
+    .map((part) => part.trim().replace(/\(.*/, ''))
+    .filter(Boolean);
+  return keys.length ? keys : undefined;
+}
+
+function singlePrimaryKey(modelBody: string): string[] | undefined {
+  for (const line of modelBody.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('//') || trimmed.startsWith('@@')) continue;
+    if (!/@id(?:\s*\(|\s|$)/.test(trimmed)) continue;
+    const fieldMatch = /^([A-Za-z_]\w*)\b/.exec(trimmed);
+    if (fieldMatch) return [fieldMatch[1]];
+  }
+}
+
+function readSchemaInfo(projectRoot: string): PrismaSchemaInfo {
   for (const location of SCHEMA_LOCATIONS) {
     try {
-      return NATIVE_DISTINCT_FEATURE.test(fs.readFileSync(path.join(projectRoot, location), 'utf8'));
+      return parsePrismaSchema(fs.readFileSync(path.join(projectRoot, location), 'utf8'));
     } catch (error) {
       // Try the next conventional location; only a schema that exists but cannot be read is worth
       // a note.
@@ -56,18 +112,13 @@ function readNativeDistinctFlag(projectRoot: string): boolean {
         });
     }
   }
-  return false;
+  return { nativeDistinct: false, primaryKeys: new Map() };
 }
 
-// The nearest project's schema decides, as `prisma generate` would.
-function nativeDistinctEnabled(sourceFile: SourceFile): boolean {
-  const projectRoot = findProjectRoot(path.dirname(sourceFile.fileName));
-  let enabled = schemaEnablesNativeDistinct.get(projectRoot);
-  if (enabled === undefined) {
-    enabled = readNativeDistinctFlag(projectRoot);
-    schemaEnablesNativeDistinct.set(projectRoot, enabled);
-  }
-  return enabled;
+// The nearest project's schema decides, as `prisma generate` would. Read on each use (only calls
+// with `distinct`) so a schema edit in a long-lived watch session is never served stale.
+function prismaSchemaInfo(sourceFile: SourceFile): PrismaSchemaInfo {
+  return readSchemaInfo(findProjectRoot(path.dirname(sourceFile.fileName)));
 }
 
 function checkDistinct(
@@ -78,12 +129,14 @@ function checkDistinct(
 ) {
   const distinctProperty = optionProperty(options, 'distinct');
   const fields = distinctProperty && distinctFields(distinctProperty);
-  // Rows already differ on the conventional primary key, so there are no duplicates to read and
-  // drop.
-  if (!fields || fields.includes('id')) return;
-  if (nativeDistinctEnabled(call.getSourceFile())) return;
+  if (!fields) return;
   const model = prismaModelName(access.name, context.checker);
   if (!model) return;
+  const schemaInfo = prismaSchemaInfo(call.getSourceFile());
+  if (schemaInfo.nativeDistinct) return;
+  const primaryKey = schemaInfo.primaryKeys.get(model);
+  // Rows already differ on the resolved primary key (or conventional `id` when schema is absent).
+  if (primaryKey?.length ? primaryKey.every((key) => fields.includes(key)) : fields.includes('id')) return;
   const list = fields.join(', ');
   context.report(
     access.name,

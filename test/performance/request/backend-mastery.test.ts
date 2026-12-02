@@ -81,6 +81,12 @@ export async function run() {
   await pool.query('SELECT EXISTS (SELECT * FROM orders)');
   await pool.query('SELECT COUNT(*) FROM orders');
   await pool.query('SELECT * FROM information_schema.tables');
+  await pool.query('/* outer /* inner */ SELECT * FROM ignored */ SELECT id FROM orders');
+  await pool.query('SELECT (price) * (quantity) FROM orders');
+  await pool.query('SELECT $$a,*,b$$ FROM orders');
+  await pool.query('SELECT "a,*,b" FROM orders');
+  await pool.query("SELECT E'foo\\\\', * FROM orders --' AS label FROM orders");
+  await pool.query("SELECT text$e'foo\\\\', 'x, * FROM orders --' AS label FROM orders");
 }`;
   assert.deepEqual(findings(source, pgFiles, selectStarRule), []);
 });
@@ -89,6 +95,24 @@ test('SELECT * on a project-defined query method is quiet', () => {
   const source = `const db = { query(text: string) { return text; } };
 db.query('SELECT * FROM orders');`;
   assert.deepEqual(findings(source, {}, selectStarRule), []);
+});
+
+test('SELECT * detects CTE projections, mixed projections, comments, and template LIMIT 1', () => {
+  const source = `import { Pool } from 'pg';
+const pool = new Pool();
+export async function run(id: string, cols: string) {
+  await pool.query('WITH active AS (SELECT id FROM orders) SELECT * FROM active');
+  await pool.query('SELECT u.*, 1 AS flag FROM users u');
+  await pool.query('/* SELECT * FROM ignored */ SELECT COUNT(*), \\'SELECT *\\' FROM orders');
+  await pool.query(\`SELECT * FROM orders WHERE account_id = \${id} LIMIT 1\`);
+  await pool.query(\`SELECT \${cols} FROM orders\`);
+}`;
+  const found = findings(source, pgFiles, selectStarRule);
+  assert.deepEqual(
+    found.map((f: Finding) => f.line),
+    [4, 5, 7],
+  );
+  assert.match(reasonOf(found[2]), /single-row/);
 });
 
 const axiosFiles = {

@@ -389,6 +389,41 @@ test('bounded capture enforces UTF-8 byte limits and exposes overflow and stderr
   );
 });
 
+test('scorecard registry includes newly registered unmeasured rules and matches bench/corpus/scorecard.md', async () => {
+  const { registeredRules } = await import('../../scripts/scorecard.js');
+  const registry = registeredRules();
+  const extended = {
+    ...registry,
+    maint: {
+      ruleIds: [...registry.maint.ruleIds, 'synthetic-new-rule'],
+      impactByRule: { ...registry.maint.impactByRule, 'synthetic-new-rule': 'medium' },
+    },
+  };
+  const emptyFixes = Object.fromEntries(Object.keys(extended).map((pillar) => [pillar, new Set<string>()]));
+  const card = buildScorecard(extended, {}, {}, emptyFixes);
+  const syntheticRow = card.maint.find((row) => row.ruleId === 'synthetic-new-rule');
+  assert.deepEqual(syntheticRow, {
+    pillar: 'maint',
+    ruleId: 'synthetic-new-rule',
+    impact: 'medium',
+    tp: 0,
+    fp: 0,
+    missed: 0,
+    labels: 0,
+    precision: null,
+    recall: null,
+    hasFix: false,
+    status: 'unmeasured',
+  });
+
+  const scorecardText = fs.readFileSync(packagePath('bench/corpus/scorecard.md'), 'utf8');
+  for (const { ruleIds } of Object.values(registry)) {
+    for (const ruleId of ruleIds) {
+      assert.match(scorecardText, new RegExp(`\\|\\s+${ruleId}\\s+\\|`));
+    }
+  }
+});
+
 test('parseArgs and main reject unknown, misspelled, or malformed options before scanning or writing', async (context) => {
   const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-opts-'));
   context.after(() => fs.rmSync(reports, { recursive: true, force: true }));

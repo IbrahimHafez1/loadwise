@@ -111,6 +111,30 @@ test('file-handle-not-closed stays quiet when the handle is safe or not an fs ha
   for (const source of quiet) assert.deepEqual(ruleIds(source), [], source);
 });
 
+test('file-handle-not-closed flags readableWebStream without autoClose: true and keeps explicit autoClose or return quiet', () => {
+  const leaking = [
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); let size = 0; for await (const chunk of file.readableWebStream()) size += chunk.byteLength; return size; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); for await (const chunk of file.readableWebStream({ autoClose: false })) void chunk; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); file.createReadStream({ autoClose: false }); }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); file.createReadStream({ autoClose: false, autoClose: false }); }",
+  ];
+  for (const source of leaking) {
+    const [finding, ...rest] = scan(source);
+    assert.equal(rest.length, 0, source);
+    assert.deepEqual([finding?.ruleId, finding?.line, finding?.column], ['file-handle-not-closed', 2, 48], source);
+  }
+
+  const quiet = [
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); for await (const chunk of file.readableWebStream({ autoClose: true })) void chunk; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); for await (const chunk of file.createReadStream({ autoClose: false, ...{ autoClose: true } })) void chunk; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); const options = { autoClose: true }; for await (const chunk of file.readableWebStream(options)) void chunk; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); const stream = file.readableWebStream(); return stream; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); return file.readableWebStream(); }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); return file.createWriteStream(); }",
+  ];
+  for (const source of quiet) assert.deepEqual(ruleIds(source), [], source);
+});
+
 test('query-runner-not-released recognises TypeORM data sources and ignores other owners', () => {
   const header = "import { DataSource } from 'typeorm';\n";
   const leaking = [
