@@ -273,3 +273,79 @@ test('counter guards in one scope use bounded statement-list work', () => {
     );
   });
 });
+
+test('shadowed counter guards share reference lookups across nested scopes', () => {
+  const loopCount = 64;
+  const blocks = Array.from(
+    { length: loopCount },
+    (_, index) =>
+      `{ let count = 0;
+      while (items.length) {
+        items.shift();
+        if (++count >= ${index % 2 === 0 ? 2 : 100}) break;
+      }`,
+  );
+  withProgram(
+    `function drain(items: string[]) { ${blocks.join('\n')} ${'}'.repeat(loopCount)} }`,
+    {},
+    (program, sourceFile) => {
+      const [fn] = sourceFile.statements;
+      assert.ok(ts.isFunctionDeclaration(fn) && fn.body);
+      const checker = program.getTypeChecker();
+      let referenceLookups = 0;
+      const countedChecker = new Proxy(checker, {
+        get(target, key, receiver) {
+          if (key === 'getSymbolAtLocation') {
+            return (node: Parameters<typeof checker.getSymbolAtLocation>[0]) => {
+              if (ts.isIdentifier(node) && node.text === 'count') referenceLookups++;
+              return checker.getSymbolAtLocation(node);
+            };
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      let reports = 0;
+      const context = createRuleContext(program, { checker: countedChecker, report: () => reports++ });
+      let scope = fn.body;
+      for (let index = 0; index < loopCount; index++) {
+        const block = scope.statements[scope.statements.length - 1];
+        assert.ok(ts.isBlock(block));
+        const [, loop] = block.statements;
+        assert.ok(ts.isWhileStatement(loop) && ts.isBlock(loop.statement));
+        const [shift] = loop.statement.statements;
+        assert.ok(ts.isExpressionStatement(shift) && isMethodCall(shift.expression));
+        checkArrayDrain(shift.expression, context);
+        scope = block;
+      }
+      assert.equal(reports, loopCount / 2);
+      assert.ok(referenceLookups <= loopCount * 4, `looked up ${referenceLookups} references for ${loopCount} loops`);
+    },
+  );
+});
+
+test('counter guard reference checks retain the enclosing block boundary', () => {
+  const findings = lint(`
+    function drain(items: string[]) {
+      {
+        var count = 0;
+        while (items.length) {
+          items.shift();
+          if (++count >= 2) break;
+        }
+      }
+      console.log(count);
+      {
+        let count = 0;
+        while (items.length) {
+          items.shift();
+          if (++count >= 2) break;
+        }
+        console.log({ count });
+      }
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [14],
+  );
+});

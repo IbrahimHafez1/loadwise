@@ -215,6 +215,45 @@ function adjacentCounterDeclarations(scope: Block | SourceFile): ReadonlyMap<Whi
   return declarations;
 }
 
+type CounterReferencesByName = Map<string, ReadonlyMap<SymbolAdapter, readonly Identifier[]>>;
+const counterReferences = new WeakMap<CheckerAdapter, WeakMap<SourceFile, CounterReferencesByName>>();
+
+function counterReferencesBySymbol(source: SourceFile, name: string, checker: CheckerAdapter) {
+  let bySource = counterReferences.get(checker);
+  if (!bySource) counterReferences.set(checker, (bySource = new WeakMap()));
+  let byName = bySource.get(source);
+  if (!byName) bySource.set(source, (byName = new Map()));
+  const cached = byName.get(name);
+  if (cached) return cached;
+
+  // Resolve each requested name once, including same-name identifiers in nested scopes.
+  const bySymbol = new Map<SymbolAdapter, Identifier[]>();
+  for (const identifier of identifiersByName(source).get(name) ?? []) {
+    const symbol = valueSymbol(identifier, checker);
+    if (!symbol) continue;
+    const references = bySymbol.get(symbol);
+    if (references) references.push(identifier);
+    else bySymbol.set(symbol, [identifier]);
+  }
+  byName.set(name, bySymbol);
+  return bySymbol;
+}
+
+function hasAdditionalCounterReference(references: readonly Identifier[], scope: Block | SourceFile): boolean {
+  if (references.length <= 2) return false;
+  // The syntax walk records references in source order. Find the first in this scope
+  // and check for a third, beyond the known declaration and increment operand.
+  let start = 0;
+  let end = references.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (references[middle].pos < scope.pos) start = middle + 1;
+    else end = middle;
+  }
+  const third = references[start + 2];
+  return third !== undefined && third.end <= scope.end;
+}
+
 function counterStart(operand: Identifier, owner: WhileStatement, checker: CheckerAdapter): number | undefined {
   const scope = owner.parent;
   if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return;
@@ -224,14 +263,10 @@ function counterStart(operand: Identifier, owner: WhileStatement, checker: Check
   if (!ts.isIdentifier(declaration.name)) return;
   const binding = checker.getSymbolAtLocation(declaration.name);
   if (!binding || checker.getSymbolAtLocation(operand) !== binding) return;
-  if (
-    (identifiersByName(scope).get(operand.text) ?? []).some(
-      (reference) =>
-        reference !== declaration.name && reference !== operand && valueSymbol(reference, checker) === binding,
-    )
-  )
-    return;
-  return literalInteger(declaration.initializer);
+  const start = literalInteger(declaration.initializer);
+  if (start === undefined) return;
+  const references = counterReferencesBySymbol(scope.getSourceFile(), operand.text, checker).get(binding) ?? [];
+  if (!hasAdditionalCounterReference(references, scope)) return start;
 }
 
 function breakCondition(statement: Statement): Expression | undefined {
