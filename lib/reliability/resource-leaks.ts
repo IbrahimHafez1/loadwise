@@ -5,6 +5,7 @@ import { ts } from '../performance/engine/compiler.js';
 import { calleeName } from '../performance/analysis/call-syntax.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
+import { checkIntervals, enclosingFunction, isIntervalCall } from './resource-leak-intervals.js';
 import type {
   BindingElement,
   CallExpression,
@@ -16,7 +17,6 @@ import type {
   ImportSpecifier,
   NamespaceImport,
   Node,
-  PropertyAccessExpression,
   SourceFile,
   SyntaxKind,
   VariableDeclaration,
@@ -24,7 +24,8 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 
-type AcquisitionRule = 'file-handle-not-closed' | 'query-runner-not-released' | 'browser-not-closed';
+type AcquisitionRule =
+  'file-handle-not-closed' | 'query-runner-not-released' | 'browser-not-closed' | 'db-pool-client-not-released';
 type ReferenceKind = 'release-in-finally' | 'release-in-catch' | 'release-elsewhere' | 'use' | 'handoff';
 type LeakState = 'never-released' | 'released-outside-finally';
 
@@ -64,50 +65,40 @@ const browserMessage = {
   remedy: 'Close it in a finally block.',
 };
 
+const pgPoolPackages = /[\\/]node_modules[\\/](?:@types[\\/])?(?:pg|pg-pool)[\\/]/;
+const mysqlPromisePoolPackage = /[\\/]node_modules[\\/]mysql2[\\/]promise\.d\.[cm]?ts$/;
+const pgPoolRelease = new Set(['release']);
+const mysqlPoolRelease = new Set(['release', 'destroy']);
+
+function poolReleaseMethods(call: CallExpression, checker: CheckerAdapter): ReadonlySet<string> | undefined {
+  const method = calleeName(call);
+  if (call.arguments.length !== 0 || (method !== 'connect' && method !== 'getConnection')) return;
+  const declaration = checker.getResolvedSignature(call)?.declaration;
+  if (!declaration) return;
+  const owner = declaration.parent;
+  if (!ts.isClassLike(owner) && !ts.isInterfaceDeclaration(owner)) return;
+  const file = declaration.getSourceFile().fileName;
+  if (method === 'connect' && owner.name?.text === 'Pool' && pgPoolPackages.test(file)) return pgPoolRelease;
+  if (method === 'getConnection' && owner.name?.text === 'Pool' && mysqlPromisePoolPackage.test(file))
+    return mysqlPoolRelease;
+}
+
+function poolAcquisition(declaration: VariableDeclaration, releaseMethods: ReadonlySet<string>): Acquisition {
+  return {
+    ruleId: 'db-pool-client-not-released',
+    declaration,
+    releaseMethods,
+    handoffMethods: noMethods,
+    what: 'a checked-out database connection',
+    consequence: 'the checkout stays occupied and the pool can run out of connections',
+    remedy: 'Call `release()` in a finally block, or transfer ownership to a caller that releases the connection.',
+  };
+}
+
 const playwrightModules = new Set(['playwright', 'playwright-core']);
 const puppeteerModules = new Set(['puppeteer', 'puppeteer-core']);
 const playwrightEngines = new Set(['chromium', 'firefox', 'webkit']);
 const playwrightLaunchers = new Set(['launch', 'launchPersistentContext']);
-const frontendFramework = /^(?:react|preact|vue|@vue\/.+|svelte|solid-js|@angular\/core)$/;
-const frontendLifecycleCallbacks = new Set([
-  'useEffect',
-  'useLayoutEffect',
-  'useInsertionEffect',
-  'onMounted',
-  'onBeforeMount',
-  'onUpdated',
-  'onActivated',
-  'watch',
-  'watchEffect',
-  'watchPostEffect',
-]);
-const frontendLifecycleMethods = new Set([
-  'setup',
-  'mounted',
-  'created',
-  'beforeMount',
-  'componentDidMount',
-  'componentDidUpdate',
-  'ngOnInit',
-  'ngOnChanges',
-  'ngAfterViewInit',
-  'ngAfterContentInit',
-]);
-const startupFunctionNames = new Set(['main', 'bootstrap']);
-// A background timer started here is the singleton timer of the service, not one per call.
-const singletonInitializerNames = new Set([
-  'onModuleInit',
-  'onApplicationBootstrap',
-  'init',
-  'initialize',
-  'start',
-  'setup',
-  'register',
-  'listen',
-]);
-// A callback of these runs once when the program starts, like top-level code.
-const startupCallbackOwners = new Set(['listen', 'once', 'then', 'whenReady', 'ready']);
-const reactHookName = /^use[A-Z]/;
 const comparisonOperators: ReadonlySet<SyntaxKind> = new Set([
   ts.SyntaxKind.EqualsEqualsToken,
   ts.SyntaxKind.EqualsEqualsEqualsToken,
@@ -116,7 +107,7 @@ const comparisonOperators: ReadonlySet<SyntaxKind> = new Set([
 ]);
 // The only calls an acquisition rule starts from (`fs.open`, `launch`, `connect`, `createQueryRunner`), so a file
 // without these words has nothing to check.
-const acquisitionWords = /open|launch|connect|createQueryRunner/;
+const acquisitionWords = /open|launch|connect|getConnection|createQueryRunner/;
 
 function withoutNodePrefix(moduleName: string): string {
   return moduleName.startsWith('node:') ? moduleName.slice('node:'.length) : moduleName;
@@ -250,6 +241,8 @@ function acquisitionOf(
   if (ts.isAwaitExpression(initializer)) {
     const call = ts.skipOuterExpressions(initializer.expression);
     if (!ts.isCallExpression(call)) return;
+    const releasesPoolCheckout = poolReleaseMethods(call, checker);
+    if (releasesPoolCheckout) return poolAcquisition(declaration, releasesPoolCheckout);
     const reference = importedReference(call.expression, checker);
     if (!reference) return;
     if (opensFileHandle(reference))
@@ -381,23 +374,131 @@ function referenceKind(
   return placement === 'function' ? 'handoff' : releaseKindByPlacement[placement];
 }
 
+function isCaughtThrow(node: Node, container: Node): boolean {
+  for (let child = node, parent = node.parent; parent && parent !== container; child = parent, parent = parent.parent) {
+    if (ts.isTryStatement(parent) && parent.tryBlock === child && parent.catchClause) return true;
+  }
+  return false;
+}
+
+function releaseStatements(references: Identifier[], kinds: ReferenceKind[]): Node[] {
+  return references.flatMap((reference, index) => {
+    if (kinds[index] !== 'release-elsewhere') return [];
+    const access = outermostWrapper(reference).parent;
+    const call = access.parent;
+    const expression = ts.isAwaitExpression(call.parent) ? call.parent : call;
+    return ts.isExpressionStatement(expression.parent) ? [expression.parent] : [];
+  });
+}
+
+function releasedBeforeExit(exit: Node, cleanup: readonly Node[], container: Node): boolean {
+  for (let child = exit; child !== container && child.parent; child = child.parent) {
+    if (!ts.isBlock(child.parent)) continue;
+    if (cleanup.some((release) => release.parent === child.parent && release.end <= child.getStart())) return true;
+  }
+  return false;
+}
+
+// An exit in the other branch of an if that holds the acquisition runs only when no checkout happened.
+function inSiblingBranch(exit: Node, statement: VariableStatement): boolean {
+  for (let child = exit, parent = exit.parent; parent; child = parent, parent = parent.parent) {
+    if (!ts.isIfStatement(parent)) continue;
+    const { thenStatement, elseStatement } = parent;
+    const exitBranch = child === thenStatement || child === elseStatement ? child : undefined;
+    if (!exitBranch) continue;
+    const other = exitBranch === thenStatement ? elseStatement : thenStatement;
+    if (other && statement.pos >= other.pos && statement.end <= other.end) return true;
+  }
+  return false;
+}
+
+function exitsBeforeRelease(
+  statement: VariableStatement,
+  release: Node,
+  container: Node,
+  alternateCleanups: readonly Node[],
+): boolean {
+  const start = statement.end;
+  const end = release.getStart();
+  let exits = false;
+  walkNodes(container, (node: Node) => {
+    if (exits || node.pos < start || node.end > end) return;
+    const abrupt = ts.isReturnStatement(node) || (ts.isThrowStatement(node) && !isCaughtThrow(node, container));
+    if (
+      abrupt &&
+      !insideNestedFunction(node, container) &&
+      !inSiblingBranch(node, statement) &&
+      !releasedBeforeExit(node, alternateCleanups, container)
+    )
+      exits = true;
+  });
+  return exits;
+}
+
+function cleanupScope(release: Identifier, container: Node): Node {
+  let protection: Node = release;
+  for (
+    let child: Node = release, parent = child.parent;
+    parent && parent !== container;
+    child = parent, parent = parent.parent
+  ) {
+    if (ts.isTryStatement(parent) && parent.finallyBlock === child) protection = parent;
+  }
+  return protection;
+}
+
+function finallyCanBeSkipped(
+  statement: VariableStatement,
+  references: Identifier[],
+  kinds: ReferenceKind[],
+  container: Node,
+): boolean {
+  const alternateCleanups = releaseStatements(references, kinds);
+  return references
+    .filter((_reference, position) => kinds[position] === 'release-in-finally')
+    .every((reference) =>
+      exitsBeforeRelease(statement, cleanupScope(reference, container), container, alternateCleanups),
+    );
+}
+
+function ownedPoolScope(statement: VariableStatement): Node {
+  if (statement.declarationList.flags & ts.NodeFlags.BlockScoped) return statement.parent;
+  const owner = enclosingFunction(statement);
+  if (owner && ts.isFunctionLike(owner) && 'body' in owner && owner.body && ts.isBlock(owner.body)) return owner.body;
+  return statement.getSourceFile();
+}
+
 // undefined means the resource is released safely, or its ownership moved on.
 function leakState(acquisition: Acquisition, checker: CheckerAdapter): LeakState | undefined {
   const { declaration, releaseMethods, handoffMethods } = acquisition;
   const statement = declaringStatement(declaration);
   if (!statement || isUsingDeclaration(declaration)) return;
   // A module-level resource is a singleton that lives as long as the process.
-  if (ts.isSourceFile(statement.parent)) return;
-  const kinds = referencesTo(declaration, statement.parent, checker).map((reference) =>
-    referenceKind(reference, statement.parent, releaseMethods, handoffMethods),
-  );
-  if (kinds.includes('handoff') || kinds.includes('release-in-finally')) return;
+  const databasePool = acquisition.ruleId === 'db-pool-client-not-released';
+  const container = databasePool ? ownedPoolScope(statement) : statement.parent;
+  if (ts.isSourceFile(container)) return;
+  const references = referencesTo(declaration, container, checker);
+  const kinds = references.map((reference) => referenceKind(reference, container, releaseMethods, handoffMethods));
+  if (kinds.includes('handoff')) return;
+  if (kinds.includes('release-in-finally')) {
+    if (databasePool && finallyCanBeSkipped(statement, references, kinds, container)) return 'released-outside-finally';
+    return;
+  }
   const releasedInCatch = kinds.includes('release-in-catch');
   // Closed on the success path and in a catch: every path gives it back.
   if (releasedInCatch && kinds.includes('release-elsewhere')) return;
   if (!releasedInCatch && !kinds.includes('release-elsewhere')) return 'never-released';
+  if (databasePool) {
+    const release = references[kinds.indexOf('release-elsewhere')];
+    if (release && exitsBeforeRelease(statement, release, container, releaseStatements(references, kinds)))
+      return 'released-outside-finally';
+  }
   // Acquired and released with nothing done in between leaves no step that could fail.
-  return kinds.includes('use') ? 'released-outside-finally' : undefined;
+  const lastRelease = references[kinds.lastIndexOf('release-elsewhere')];
+  const usedBeforeRelease = references.some(
+    (reference, position) => kinds[position] === 'use' && (!lastRelease || reference.pos < lastRelease.pos),
+  );
+  return usedBeforeRelease ? 'released-outside-finally' : undefined;
 }
 
 function acquisitionMessage(acquisition: Acquisition, state: LeakState): string {
@@ -406,234 +507,14 @@ function acquisitionMessage(acquisition: Acquisition, state: LeakState): string 
   const [release] = releaseMethods;
   if (state === 'never-released')
     return `\`${name}\` is ${what} and \`${name}.${release}()\` is never called, so ${consequence}. ${remedy}`;
+  if (acquisition.ruleId === 'db-pool-client-not-released')
+    return `An early return or error can bypass \`${name}.${release}()\`, so ${consequence}. Cover the whole checkout with a finally block.`;
   return `\`${name}.${release}()\` is not in a finally block, so an error before it leaves ${what} unreleased and ${consequence}. ${remedy}`;
 }
 
 function findingAt(sourceFile: SourceFile, file: string, node: Node, ruleId: string, message: string): Finding {
   const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
   return { file, line: position.line + 1, column: position.character + 1, ruleId, message };
-}
-
-function functionNameOf(functionNode: Node): string | undefined {
-  if (
-    (ts.isMethodDeclaration(functionNode) ||
-      ts.isFunctionDeclaration(functionNode) ||
-      ts.isFunctionExpression(functionNode)) &&
-    functionNode.name &&
-    ts.isIdentifier(functionNode.name)
-  )
-    return functionNode.name.text;
-  if (!ts.isArrowFunction(functionNode) && !ts.isFunctionExpression(functionNode)) return;
-  const owner = functionNode.parent;
-  if ((ts.isPropertyAssignment(owner) || ts.isVariableDeclaration(owner)) && ts.isIdentifier(owner.name))
-    return owner.name.text;
-}
-
-// A callback handed directly to a call, as opposed to one stored under a name.
-function callbackOwner(functionNode: Node): CallExpression | undefined {
-  const call = functionNode.parent;
-  return ts.isCallExpression(call) && call.arguments.some((argument) => argument === functionNode) ? call : undefined;
-}
-
-// React, Vue and Angular lifecycles are covered by the frontend cleanup rules.
-function insideFrontendLifecycle(node: Node): boolean {
-  for (let current = node.parent; current; current = current.parent) {
-    if (!ts.isFunctionLike(current)) continue;
-    const name = functionNameOf(current);
-    if (name !== undefined && (frontendLifecycleMethods.has(name) || reactHookName.test(name))) return true;
-    const owner = callbackOwner(current);
-    const ownerName = owner && calleeName(owner);
-    if (ownerName !== undefined && frontendLifecycleCallbacks.has(ownerName)) return true;
-  }
-  return false;
-}
-
-// `main()`, an immediately invoked function or a `listen(...)` callback runs once at startup, where a
-// timer that lives as long as the process is intended.
-function isStartupFunction(functionNode: Node): boolean {
-  const name = functionNameOf(functionNode);
-  if (name !== undefined && startupFunctionNames.has(name)) return true;
-  const call =
-    ts.isFunctionExpression(functionNode) || ts.isArrowFunction(functionNode)
-      ? outermostWrapper(functionNode).parent
-      : undefined;
-  if (call && ts.isCallExpression(call) && ts.skipOuterExpressions(call.expression) === functionNode) return true;
-  const owner = callbackOwner(functionNode);
-  const ownerName = owner && calleeName(owner);
-  return ownerName !== undefined && startupCallbackOwners.has(ownerName);
-}
-
-// A constructor or lifecycle hook runs once per instance of a singleton service, so a timer it
-// starts without keeping the handle is the service's background timer.
-function isSingletonInitializer(functionNode: Node): boolean {
-  if (ts.isConstructorDeclaration(functionNode)) return true;
-  const name = functionNameOf(functionNode);
-  return name !== undefined && singletonInitializerNames.has(name);
-}
-
-function enclosingFunction(node: Node): Node | undefined {
-  for (let current = node.parent; current; current = current.parent) if (ts.isFunctionLike(current)) return current;
-}
-
-// Names that reach `clearInterval`, or that get `.unref()`: an unref'd timer does not keep the process
-// alive, so it is a deliberate background timer.
-interface HandledNames {
-  cleared: Set<string>;
-  unreferenced: Set<string>;
-}
-
-// `this` belongs to the nearest non-arrow function, so an arrow function inside an object literal keeps
-// the enclosing class as the owner while an ordinary object method makes the object the owner.
-function isStaticMember(node: Node): boolean {
-  if (ts.isClassStaticBlockDeclaration(node)) return true;
-  return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
-}
-
-function thisOwner(handle: Node): { owner: Node | undefined; isStatic: boolean } {
-  let bindsThis = false;
-  let isStatic = false;
-  for (let current = handle.parent; current; current = current.parent) {
-    if (ts.isClassLike(current)) return { owner: current, isStatic };
-    if (ts.isObjectLiteralExpression(current) && bindsThis) return { owner: current, isStatic: false };
-    if (ts.isFunctionLike(current) && !ts.isArrowFunction(current)) bindsThis = true;
-    if (isStaticMember(current)) isStatic = true;
-  }
-  return { owner: undefined, isStatic: false };
-}
-
-// `this` in a method of `const poller = { ... }` is the same object as the named receiver `poller.member`.
-function namedObjectDeclaration(literal: Node): Node | undefined {
-  let wrapper = literal;
-  while (
-    ts.isParenthesizedExpression(wrapper.parent) ||
-    ts.isAsExpression(wrapper.parent) ||
-    ts.isSatisfiesExpression(wrapper.parent)
-  ) {
-    wrapper = wrapper.parent;
-  }
-  const parent = wrapper.parent;
-  return ts.isVariableDeclaration(parent) && parent.initializer === wrapper && ts.isIdentifier(parent.name)
-    ? parent
-    : undefined;
-}
-
-// An inherited member resolves to its declaring class, so a derived assignment matches a base cleanup;
-// a static `this` matches the explicit `Class.member` form.
-function thisHandleKey(handle: PropertyAccessExpression, checker: CheckerAdapter): string {
-  const { owner, isStatic } = thisOwner(handle);
-  if (isStatic && owner) return `prop:${owner.pos}:${handle.name.text}`;
-  const namedObject = owner && ts.isObjectLiteralExpression(owner) ? namedObjectDeclaration(owner) : undefined;
-  if (namedObject) return `prop:${namedObject.pos}:${handle.name.text}`;
-  const declaration = checker.getSymbolAtLocation(handle)?.valueDeclaration;
-  const declaringClass = declaration && ts.isClassLike(declaration.parent) ? declaration.parent : owner;
-  return `this:${declaringClass ? declaringClass.pos : 'file'}:${handle.name.text}`;
-}
-
-function handleKey(expression: Expression, checker: CheckerAdapter): string | undefined {
-  const handle = ts.skipOuterExpressions(expression);
-  if (ts.isIdentifier(handle)) {
-    const symbol = checker.getSymbolAtLocation(handle);
-    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-    return declaration ? `id:${declaration.pos}:${handle.text}` : `id:unbound:${handle.text}`;
-  }
-  if (!ts.isPropertyAccessExpression(handle)) return undefined;
-  const receiver = ts.skipOuterExpressions(handle.expression);
-  if (receiver.kind === ts.SyntaxKind.ThisKeyword || receiver.kind === ts.SyntaxKind.SuperKeyword) {
-    return thisHandleKey(handle, checker);
-  }
-  if (ts.isIdentifier(receiver)) {
-    const symbol = checker.getSymbolAtLocation(receiver);
-    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-    return `prop:${declaration ? declaration.pos : receiver.text}:${handle.name.text}`;
-  }
-  const symbol = checker.getSymbolAtLocation(handle);
-  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-  return `prop:${declaration ? declaration.pos : handle.expression.getText()}:${handle.name.text}`;
-}
-
-function collectHandledNames(sourceFile: SourceFile, checker: CheckerAdapter): HandledNames {
-  const handled: HandledNames = { cleared: new Set(), unreferenced: new Set() };
-  walkNodes(sourceFile, (node: Node) => {
-    if (!ts.isCallExpression(node)) return;
-    const callee = ts.skipOuterExpressions(node.expression);
-    const calledName = calleeName(node);
-    if (calledName === 'clearInterval' || calledName === 'clearTimeout') {
-      const key = node.arguments[0] && handleKey(node.arguments[0], checker);
-      if (key !== undefined) handled.cleared.add(key);
-    } else if (calledName === 'unref' && ts.isPropertyAccessExpression(callee)) {
-      const key = handleKey(callee.expression, checker);
-      if (key !== undefined) handled.unreferenced.add(key);
-    }
-  });
-  return handled;
-}
-
-function isIntervalCall(call: CallExpression, checker: CheckerAdapter): boolean {
-  const callee = ts.skipOuterExpressions(call.expression);
-  if (ts.isPropertyAccessExpression(callee)) {
-    const receiver = ts.skipOuterExpressions(callee.expression);
-    return (
-      callee.name.text === 'setInterval' &&
-      ts.isIdentifier(receiver) &&
-      ['window', 'globalThis'].includes(receiver.text)
-    );
-  }
-  if (!ts.isIdentifier(callee) || callee.text !== 'setInterval') return false;
-  const origin = importedReference(callee, checker);
-  if (origin) return origin.moduleName === 'timers' && sameMembers(origin.members, ['setInterval']);
-  // A local function that happens to be named setInterval is not the timer.
-  const declarations = checker.getSymbolAtLocation(callee)?.declarations ?? [];
-  return declarations.every((declaration) => declaration.getSourceFile().isDeclarationFile);
-}
-
-function isDiscarded(node: Node): boolean {
-  const parent = node.parent;
-  if (ts.isExpressionStatement(parent)) return true;
-  return ts.isVoidExpression(parent) && ts.isExpressionStatement(parent.parent);
-}
-
-function intervalLeaks(call: CallExpression, checker: CheckerAdapter, handled: HandledNames): boolean {
-  const node = outermostWrapper(call);
-  const parent = node.parent;
-  if (isDiscarded(node)) return true;
-  if (ts.isVariableDeclaration(parent) && parent.initializer === node && ts.isIdentifier(parent.name)) {
-    const statement = declaringStatement(parent);
-    if (!statement) return false;
-    // Anything beyond reading a property of the handle, clearing or returning it, ends the search.
-    return referencesTo(parent, statement.parent, checker).every(
-      (reference) => referenceKind(reference, statement.parent, noMethods, new Set(['unref'])) === 'use',
-    );
-  }
-  if (
-    !ts.isBinaryExpression(parent) ||
-    parent.right !== node ||
-    parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
-  )
-    return false;
-  const key = handleKey(parent.left, checker);
-  return key !== undefined && !handled.cleared.has(key) && !handled.unreferenced.has(key);
-}
-
-function checkIntervals(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]): void {
-  if (!sourceFile.text.includes('setInterval')) return;
-  if (importsModule(sourceFile, (moduleName) => frontendFramework.test(moduleName))) return;
-  const handled = collectHandledNames(sourceFile, checker);
-  walkNodes(sourceFile, (node: Node) => {
-    if (!ts.isCallExpression(node) || !isIntervalCall(node, checker)) return;
-    const owner = enclosingFunction(node);
-    if (!owner || isStartupFunction(owner) || insideFrontendLifecycle(node)) return;
-    if (isDiscarded(outermostWrapper(node)) && isSingletonInitializer(owner)) return;
-    if (!intervalLeaks(node, checker, handled)) return;
-    findings.push(
-      findingAt(
-        sourceFile,
-        file,
-        node,
-        'interval-not-cleared',
-        'This setInterval handle is discarded or never passed to clearInterval, so the timer keeps running after its owner is gone and each call adds another. Keep the handle and clear it when the owner stops.',
-      ),
-    );
-  });
 }
 
 function checkAcquisitions(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]): void {
@@ -660,11 +541,16 @@ export { checkResourceLeaks };
 
 // Shared with the child-process rule, which resolves imports and finds uses of a local the same way.
 export {
+  declaringStatement,
   findingAt,
+  importedReference,
+  importsModule,
+  noMethods,
   insideNestedFunction,
   isIntervalCall,
   isUsingDeclaration,
   outermostWrapper,
   referenceKind,
   referencesTo,
+  sameMembers,
 };

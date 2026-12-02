@@ -55,6 +55,12 @@ export interface OperationPosition {
   column: number;
 }
 
+export interface InlineConstraint {
+  constraintType: ConstraintType;
+  constraintName: string | null;
+  notValid: boolean;
+}
+
 /** What an extractor supplies; `createOperation` fills the rest with defaults. */
 export interface OperationInit extends OperationPosition {
   kind: OperationKind;
@@ -69,6 +75,8 @@ export interface OperationInit extends OperationPosition {
   inTransaction?: boolean;
   createdInSameUnit?: boolean;
   emptiedInSameUnit?: boolean;
+  /** DROP INDEX only: the tables known to be empty here, because its own table is resolved later. */
+  emptiedTables?: ReadonlySet<string | null>;
   dynamic?: boolean;
   sql?: string | null;
   newName?: string | null;
@@ -84,6 +92,7 @@ export interface OperationInit extends OperationPosition {
   unique?: boolean;
   constraintName?: string | null;
   constraintType?: ConstraintType | null;
+  inlineConstraints?: InlineConstraint[];
   checkNotNullColumn?: string | null;
   type?: ColumnType | null;
   columns?: CreatedColumn[];

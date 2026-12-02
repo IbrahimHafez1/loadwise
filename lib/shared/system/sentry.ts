@@ -64,10 +64,18 @@ function parseSentryDsn(dsn: string): ParsedDsn | null {
   };
 }
 
+class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CliUsageError';
+  }
+}
+
 /**
  * Returns true for expected CLI usage, flag, or input validation errors that should not page Sentry.
  */
 function isExpectedCliError(error: unknown): boolean {
+  if (error instanceof CliUsageError) return true;
   const message = error instanceof Error ? error.message : String(error);
   return EXPECTED_CLI_ERROR_RE.test(message.trim());
 }
@@ -222,6 +230,7 @@ function installGlobalCrashHandlers(command: string, target: ParsedDsn | null = 
 }
 
 export {
+  CliUsageError,
   parseSentryDsn,
   resolveCrashReportTarget,
   buildEnvelope,

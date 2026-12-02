@@ -247,6 +247,7 @@ export interface PerformanceRuleContext extends RuleContext {
   verbatimModuleSyntax: boolean;
   fireAndForgetNames: ReadonlySet<string>;
   isRepeated(node: ts.Node): boolean;
+  ruleOption?: (ruleId: string, option: string) => number | string | boolean | undefined;
 }
 
 /** What the security analyzer hands each rule. */
@@ -363,6 +364,7 @@ export interface TaintState {
   sinkKind: SinkKind;
   hops: number;
   summary?: SummaryState;
+  defaultCall?: { fn: ts.Node; call: ts.CallExpression };
 }
 
 /** The internal result of resolving an expression, before it becomes a public Trace. */

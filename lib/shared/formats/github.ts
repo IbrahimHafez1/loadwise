@@ -1,4 +1,4 @@
-import { findingLevel, repositoryPathFor } from './finding-location.js';
+import { findingLevel, positivePosition, repositoryPathFor } from './finding-location.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FindingLevel, FormatPillar, ReportEntry, RepositoryPath } from '../types/report-formats.js';
 
@@ -17,8 +17,8 @@ function escapeProperty(text: string) {
 function annotation(pillar: FormatPillar, repositoryPath: RepositoryPath, finding: Finding) {
   const properties = [
     `file=${escapeProperty(repositoryPath(finding.file))}`,
-    `line=${finding.line ?? 1}`,
-    `col=${finding.column ?? 1}`,
+    `line=${positivePosition(finding.line)}`,
+    `col=${positivePosition(finding.column)}`,
     `title=${escapeProperty(finding.ruleId)}`,
   ];
   return `::${commandNames[findingLevel(pillar, finding)]} ${properties.join(',')}::${escapeData(finding.message)}`;
