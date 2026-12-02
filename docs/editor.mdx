@@ -40,6 +40,8 @@ If you previously launched Loadwise through Simple LSP Client, remove just the `
 
 Open an included source file with a Loadwise finding and look in **View → Problems** for its rule ID. Hover the diagnostic for details or use **Quick Fix** (Ctrl+. on Windows and Linux) to see available actions. For a known example, use the sample from the [quickstart](/quickstart#try-a-finding-and-a-fix) and look for `array-repeated-membership`. To opt into eligible fixes on explicit saves, add `"editor.codeActionsOnSave": { "source.fixAll.loadwise": "explicit" }` to your editor settings.
 
+Use the command palette's **Loadwise: Rescan Workspace** to scan on demand or **Loadwise: Manage Dismissed Findings** to restore a dismissal.
+
 ## Set up a custom stdio LSP client
 
 For an editor with a configurable Language Server Protocol (LSP) client, run `npx loadwise editor setup --editor stdio` once. It prints a JSON object containing the executable (`command`) and its separate arguments (`args`). Register those values with your client, select stdio transport, and use the project folder as the working directory. Use this route even if your editor is missing from the examples below. The client controls which diagnostics, hovers and code actions it displays.

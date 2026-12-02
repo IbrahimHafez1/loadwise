@@ -32,6 +32,18 @@
     "virtualWorkspaces": false
   },
   "contributes": {
+    "commands": [
+      {
+        "command": "loadwise.rescanWorkspace",
+        "title": "Rescan Workspace",
+        "category": "Loadwise"
+      },
+      {
+        "command": "loadwise.manageDismissed",
+        "title": "Manage Dismissed Findings",
+        "category": "Loadwise"
+      }
+    ],
     "configuration": {
       "title": "Loadwise",
       "properties": {
