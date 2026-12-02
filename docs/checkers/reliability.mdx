@@ -35,6 +35,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`interval-not-cleared`](/rules/reliability/interval-not-cleared) (medium): A setInterval handle is discarded or never cleared, so the timer outlives its owner.
 - [`invalid-typeof-comparison`](/rules/reliability/invalid-typeof-comparison) (high): A typeof result is compared to a string typeof never returns, so the check never matches.
 - [`java-resource-without-try`](/rules/reliability/java-resource-without-try) (high): A Java stream, reader or connection is opened outside try-with-resources, so an exception leaks it.
+- [`java-shared-date-format`](/rules/reliability/java-shared-date-format) (medium): A shared Java SimpleDateFormat is used without visible synchronization.
 - [`json-parse-unguarded`](/rules/reliability/json-parse-unguarded) (medium): JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.
 - [`loop-index-past-length`](/rules/reliability/loop-index-past-length) (high): A loop runs its index up to and including length, so the last pass reads past the end.
 - [`mongoose-aggregate-uncast-id`](/rules/reliability/mongoose-aggregate-uncast-id) (high): A Mongoose aggregate $match compares \_id to an uncast string instead of an ObjectId.
