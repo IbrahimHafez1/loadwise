@@ -180,3 +180,32 @@ test('webhook review leaves mounted routers and earlier matching registrations u
   };
   assert.deepEqual(contextualLines(source, 'webhook-body-without-verification', files), [30]);
 });
+
+test('webhook review sees an app alias referenced by a function declared earlier', () => {
+  const app = [
+    "import express from 'express';",
+    "import { PrismaClient } from '@prisma/client';",
+    'const store = new PrismaClient();',
+    'declare function verify(...args: unknown[]): void;',
+    'const app = express();',
+  ];
+  const route = [
+    "alias.post('/stripe', async (req, res) => {",
+    "  req.get('stripe-signature');",
+    '  await store.receipt.create({ data: { reference: req.body.id } });',
+    '});',
+  ];
+  const rule = 'webhook-body-without-verification';
+  const forwardAlias = [
+    ...app,
+    'function configure() { alias.use(verify); }',
+    'const alias = app;',
+    'configure();',
+    ...route,
+  ];
+  assert.deepEqual(contextualLines(forwardAlias, rule), []);
+  const verifyingParser = [...app, 'const alias = app;', 'alias.use(express.raw({ verify }));', ...route];
+  assert.deepEqual(contextualLines(verifyingParser, rule), []);
+  const parserOnly = [...app, 'const alias = app;', 'alias.use(express.raw());', ...route];
+  assert.deepEqual(contextualLines(parserOnly, rule), [10]);
+});

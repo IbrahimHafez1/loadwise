@@ -137,8 +137,17 @@ function mountedMiddlewareKnown(route: CallExpression, path: string, context: Se
   if (!factory || calledExport(context.libraryCall(factory)) === 'Router' || !localAppBinding(factory.parent, scope))
     return false;
 
-  const declarations = new Set<Node>([factory.parent]);
-  const appNames = new Set([factory.parent.name.text]);
+  const declarations = new Set<Node>();
+  const appNames = new Set<string>();
+  // A closure can use an alias before its declaration in source order.
+  for (const statement of scope.statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (!localAppBinding(declaration, scope) || expressRouterFactory(declaration.name, context) !== factory) continue;
+      declarations.add(declaration);
+      appNames.add(declaration.name.text);
+    }
+  }
   const routePath = normalizedPath(path);
   function unknownUse(node: Node): true | undefined {
     if (ts.isIdentifier(node) && appNames.has(node.text)) {
@@ -150,11 +159,7 @@ function mountedMiddlewareKnown(route: CallExpression, path: string, context: Se
       const declaration = target?.valueDeclaration;
       if (declaration && ts.isVariableDeclaration(declaration) && declarations.has(declaration)) {
         if (node === declaration.name) return;
-        if (localAppBinding(parent, scope) && parent.initializer === node) {
-          declarations.add(parent);
-          appNames.add(parent.name.text);
-          return;
-        }
+        if (ts.isVariableDeclaration(parent) && declarations.has(parent) && parent.initializer === node) return;
         if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node) return true;
         const call = parent.parent;
         if (
