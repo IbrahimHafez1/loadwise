@@ -3,7 +3,14 @@ import { staticMemberName, staticPropertyName } from '../../shared/analysis/ast-
 import { stripExpression } from '../bindings.js';
 import { expressRouterFactory } from '../express-registration.js';
 import { calledExport, createdBy, initializerOf, reportTraced } from '../injection/shared.js';
-import type { CallExpression, Expression, Node, ParameterDeclaration } from 'typescript';
+import type {
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  ParameterDeclaration,
+  VariableDeclaration,
+} from 'typescript';
 import type { SecurityRuleContext, Trace } from '../../shared/types.js';
 
 const header = 'stripe-signature';
@@ -11,6 +18,19 @@ const parserMethods = new Set(['json', 'raw', 'text', 'urlencoded']);
 const storeWrites = new Set(['create', 'createMany', 'delete', 'deleteMany', 'update', 'updateMany', 'upsert']);
 const stripeConstructors = new Set(['*', 'default', 'Stripe']);
 const stripeVerifiers = new Set(['constructEvent', 'constructEventAsync']);
+const otherAppMethods = new Set([
+  'delete',
+  'disable',
+  'enable',
+  'get',
+  'head',
+  'listen',
+  'options',
+  'patch',
+  'put',
+  'set',
+]);
+const dynamicPath = /[:*?()+{}[\]\\]/;
 
 function requestReference(node: Expression, request: ParameterDeclaration, context: SecurityRuleContext): boolean {
   const value = stripExpression(node);
@@ -71,28 +91,85 @@ function parsingMiddleware(node: Expression, context: SecurityRuleContext): bool
   );
 }
 
+function normalizedPath(path: string): string {
+  return path.replace(/\/$/, '').toLowerCase();
+}
+
+function earlierRegistrationKnown(
+  call: CallExpression,
+  method: string,
+  path: string,
+  context: SecurityRuleContext,
+): boolean {
+  if (otherAppMethods.has(method)) return true;
+  if (method !== 'use' && method !== 'all' && method !== 'post') return false;
+  const [first] = call.arguments;
+  const mount = first && ts.isStringLiteralLike(first) ? normalizedPath(first.text) : undefined;
+  // Only disjoint literal registrations can be ignored.
+  if (
+    mount &&
+    !dynamicPath.test(mount) &&
+    !dynamicPath.test(path) &&
+    path !== mount &&
+    (method !== 'use' || !path.startsWith(mount + '/'))
+  )
+    return true;
+  return call.arguments.slice(mount === undefined ? 0 : 1).every((candidate) => parsingMiddleware(candidate, context));
+}
+
+function localAppBinding(node: Node, scope: Node): node is VariableDeclaration & { name: Identifier } {
+  return (
+    ts.isVariableDeclaration(node) &&
+    ts.isIdentifier(node.name) &&
+    !!(node.parent.flags & ts.NodeFlags.Const) &&
+    ts.isVariableStatement(node.parent.parent) &&
+    node.parent.parent.parent === scope &&
+    !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Export)
+  );
+}
+
 function mountedMiddlewareKnown(route: CallExpression, path: string, context: SecurityRuleContext): boolean {
   if (!ts.isPropertyAccessExpression(route.expression) || !ts.isExpressionStatement(route.parent)) return false;
   const scope = route.parent.parent;
   if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return false;
-  const router = expressRouterFactory(route.expression.expression, context);
-  if (!router) return false;
-  const routePath = path.toLowerCase();
-  for (const statement of scope.statements) {
-    if (statement === route.parent) break;
-    if (!ts.isExpressionStatement(statement)) continue;
-    const call = stripExpression(statement.expression);
-    if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) continue;
-    if (call.expression.name.text !== 'use' || expressRouterFactory(call.expression.expression, context) !== router)
-      continue;
-    const [first] = call.arguments;
-    const mount = first && ts.isStringLiteralLike(first) ? first.text.replace(/\/$/, '').toLowerCase() : undefined;
-    // Only disjoint literal mounts can be ignored.
-    if (mount && !/[:*?()+{}[\]]/.test(mount) && routePath !== mount && !routePath.startsWith(mount + '/')) continue;
-    if (!call.arguments.slice(mount === undefined ? 0 : 1).every((candidate) => parsingMiddleware(candidate, context)))
-      return false;
+  const factory = expressRouterFactory(route.expression.expression, context);
+  // A Router can have parent middleware even when its local registrations all use plain parsers.
+  if (!factory || calledExport(context.libraryCall(factory)) === 'Router' || !localAppBinding(factory.parent, scope))
+    return false;
+
+  const declarations = new Set<Node>([factory.parent]);
+  const appNames = new Set([factory.parent.name.text]);
+  const routePath = normalizedPath(path);
+  function unknownUse(node: Node): true | undefined {
+    if (ts.isIdentifier(node) && appNames.has(node.text)) {
+      const parent = node.parent;
+      const symbol = ts.isShorthandPropertyAssignment(parent)
+        ? context.checker.getShorthandAssignmentValueSymbol(parent)
+        : context.checker.getSymbolAtLocation(node);
+      const target = symbol && symbol.flags & ts.SymbolFlags.Alias ? context.checker.getAliasedSymbol(symbol) : symbol;
+      const declaration = target?.valueDeclaration;
+      if (declaration && ts.isVariableDeclaration(declaration) && declarations.has(declaration)) {
+        if (node === declaration.name) return;
+        if (localAppBinding(parent, scope) && parent.initializer === node) {
+          declarations.add(parent);
+          appNames.add(parent.name.text);
+          return;
+        }
+        if (!ts.isPropertyAccessExpression(parent) || parent.expression !== node) return true;
+        const call = parent.parent;
+        if (
+          !ts.isCallExpression(call) ||
+          call.expression !== parent ||
+          !ts.isExpressionStatement(call.parent) ||
+          call.parent.parent !== scope
+        )
+          return true;
+        if (call.pos < route.pos && !earlierRegistrationKnown(call, parent.name.text, routePath, context)) return true;
+      }
+    }
+    return ts.forEachChild(node, unknownUse);
   }
-  return true;
+  return !ts.forEachChild(scope, unknownUse);
 }
 
 function prismaWrite(call: CallExpression, context: SecurityRuleContext): boolean {

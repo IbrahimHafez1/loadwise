@@ -2,8 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { lintBothWays, stubs } from './helpers.js';
 
-function contextualLines(source: string[], ruleId: string): (number | undefined)[] {
-  const { typed, untyped } = lintBothWays(source.join('\n'), stubs.express);
+function contextualLines(source: string[], ruleId: string, files: Record<string, string> = {}): (number | undefined)[] {
+  const { typed, untyped } = lintBothWays(source.join('\n'), { ...stubs.express, ...files });
   const projectFindings = typed.filter((finding) => finding.ruleId === ruleId);
   assert.ok(projectFindings.every((finding) => finding.contextualReason && !finding.fix));
   assert.deepEqual(
@@ -114,7 +114,7 @@ test('webhook review distinguishes plain body parsers from possible verification
     'declare function verify(...args: unknown[]): void;',
     'declare const options: object;',
     'const app = express();',
-    "app.post('/stripe/plain', express.raw({ type: 'application/json' }), async (req, res) => {",
+    "app.post('/stripe/plain', express.json(), async (req, res) => {",
     "  const signature = req.get('stripe-signature');",
     '  await store.receipt.create({ data: { reference: req.body.data.object } });',
     '});',
@@ -133,4 +133,50 @@ test('webhook review distinguishes plain body parsers from possible verification
     '});',
   ];
   assert.deepEqual(contextualLines(source, 'webhook-body-without-verification'), [10]);
+});
+
+test('webhook review leaves mounted routers and earlier matching registrations unclassified', () => {
+  const source = [
+    "import express from 'express';",
+    "import { PrismaClient } from '@prisma/client';",
+    'const store = new PrismaClient();',
+    'declare function verify(...args: unknown[]): void;',
+    'const app = express();',
+    'const router = express.Router();',
+    'const exported = express();',
+    'export { exported as webhookApp };',
+    "app.use('/hooks', verify, router);",
+    "app.all('/stripe', verify);",
+    "app.post('/another', verify);",
+    "router.post('/example', async (req, res) => {",
+    "  req.get('stripe-signature');",
+    '  await store.receipt.create({ data: { reference: req.body.id } });',
+    '});',
+    "exported.post('/example', async (req, res) => {",
+    "  req.get('stripe-signature');",
+    '  await store.receipt.create({ data: { reference: req.body.id } });',
+    '});',
+    "app.post('/stripe', async (req, res) => {",
+    "  req.get('stripe-signature');",
+    '  await store.receipt.create({ data: { reference: req.body.id } });',
+    '});',
+    "app.post('/another', async (req, res) => {",
+    "  req.get('stripe-signature');",
+    '  await store.receipt.create({ data: { reference: req.body.id } });',
+    '});',
+    "app.post('/unrelated', async (req, res) => {",
+    "  req.get('stripe-signature');",
+    '  await store.receipt.create({ data: { reference: req.body.id } });',
+    '});',
+  ];
+  const files = {
+    'parent.ts': [
+      "import express from 'express';",
+      "import { webhookApp } from './main.js';",
+      'declare function verify(...args: unknown[]): void;',
+      'const parent = express();',
+      "parent.use('/hooks', verify, webhookApp);",
+    ].join('\n'),
+  };
+  assert.deepEqual(contextualLines(source, 'webhook-body-without-verification', files), [30]);
 });

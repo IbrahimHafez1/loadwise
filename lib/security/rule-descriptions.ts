@@ -115,7 +115,7 @@ const descriptionByRule = {
   'vue-v-html-unsanitized': 'A Vue render function binds unsanitized dynamic HTML to innerHTML.',
   'weak-password-hash': 'A password is hashed with an algorithm unsuitable for password storage.',
   'webhook-body-without-verification':
-    'A Stripe webhook writes raw request-body data before visible signature verification.',
+    'A Stripe webhook writes request-body data before visible signature verification.',
   'xml-external-entities': 'An XML parser allows processing of external entities.',
   'zip-slip-extraction': 'An archive entry controls an extraction path without a recognized containment check.',
 };
