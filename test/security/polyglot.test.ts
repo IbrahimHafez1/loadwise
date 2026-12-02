@@ -422,8 +422,40 @@ def keep_connection(manager, label):
         .map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
       [
         ['labels.py', 6, 'python-sqlite-unbound-value'],
+        ['labels.py', 7, 'python-sqlite-unbound-value'],
         ['labels.py', 46, 'python-sqlite-unbound-value'],
       ],
+    );
+  },
+);
+
+test(
+  'Python SQLite review distinguishes direct write values from identifiers and bound values',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'writes.py': `import sqlite3
+def record(label, field, table, transform):
+    connection = sqlite3.connect(":memory:")
+    connection.execute(f"UPDATE catalogue SET label = {label}")
+    connection.execute(f"UPDATE catalogue SET label = '{label}' WHERE id = ?", (1,))
+    connection.execute(f"UPDATE catalogue SET {field} = ?", (label,))
+    connection.execute(f"UPDATE {table} SET label = ?", (label,))
+    connection.execute(f"UPDATE catalogue SET label = {transform}(?)", (label,))
+    connection.execute("UPDATE catalogue SET label = ?", (label,))
+    connection.execute(f"INSERT INTO catalogue (label) VALUES ({label})")
+    connection.execute("INSERT INTO catalogue (label) VALUES (?)", (label,))
+    connection.execute(f"DELETE FROM catalogue WHERE label = {label}")
+    connection.execute(f"UPDATE catalogue SET label = ? -- WHERE label = {label}", (label,))
+    connection.execute(f"UPDATE catalogue SET label = ? /* WHERE label = {label} */", (label,))
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings
+        .filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value')
+        .map(({ line, ruleId }) => [line, ruleId]),
+      [4, 5, 10, 12].map((line) => [line, 'python-sqlite-unbound-value']),
     );
   },
 );

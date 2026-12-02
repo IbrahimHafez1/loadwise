@@ -248,7 +248,25 @@ constraints:
     has:
       kind: interpolation
       has: { field: expression, kind: identifier }
-      follows:
-        stopBy: neighbor
-        kind: string_content
-        regex: '(?is)^\s*select\b[^{};]*\bwhere\b[^{};]*=\s*["\x27]?\s*$'
+      any:
+        - follows:
+            stopBy: neighbor
+            kind: string_content
+            regex: '(?is)^\s*select\b[^{};]*\bwhere\b[^{};]*=\s*["\x27]?\s*$'
+        - all:
+            - follows:
+                stopBy: neighbor
+                kind: string_content
+                regex: >-
+                  (?ix)^\s*(?:
+                    update\s+[a-z_]\w*\s+set\s+(?:[a-z_]\w*\s*=|[^{}\x22\x27;]*\bwhere\s+[a-z_]\w*\s*=)
+                    | delete\s+from\s+[a-z_]\w*\s+where\s+[a-z_]\w*\s*=
+                    | insert\s+into\s+[a-z_]\w*(?:\s*\(\s*[a-z_]\w*(?:\s*,\s*[a-z_]\w*)*\s*\))?\s+values\s*\(
+                  )\s*[\x22\x27]?\s*$
+                not: { regex: '--|/\*' }
+            - any:
+                - precedes: { stopBy: neighbor, kind: string_end }
+                - precedes:
+                    stopBy: neighbor
+                    kind: string_content
+                    regex: '(?i)^[\x22\x27]?\s*(?:[,;)]|where\b|returning\b|$)'
