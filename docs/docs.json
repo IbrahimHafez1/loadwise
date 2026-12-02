@@ -229,6 +229,7 @@
                   "rules/reliability/crlf-unsafe-line-split",
                   "rules/reliability/csharp-async-void",
                   "rules/reliability/csharp-disposable-without-using",
+                  "rules/reliability/csharp-sync-task-wait-in-async",
                   "rules/reliability/db-pool-client-not-released",
                   "rules/reliability/discarded-error-result",
                   "rules/reliability/discarded-file-write-count",
@@ -249,6 +250,7 @@
                   "rules/reliability/java-resource-without-try",
                   "rules/reliability/java-shared-date-format",
                   "rules/reliability/json-parse-unguarded",
+                  "rules/reliability/kotlin-run-blocking-in-suspend",
                   "rules/reliability/loop-index-past-length",
                   "rules/reliability/mongoose-aggregate-uncast-id",
                   "rules/reliability/nan-comparison",
@@ -371,6 +373,7 @@
                   "rules/security/cors-credentials-any-origin",
                   "rules/security/cors-origin-regex-unanchored",
                   "rules/security/database-error-in-response",
+                  "rules/security/discarded-signature-verification-result",
                   "rules/security/dockerfile-add-remote-url",
                   "rules/security/dockerfile-runs-as-root",
                   "rules/security/dockerfile-secret-in-build",
@@ -453,6 +456,7 @@
                   "rules/security/java-sql-string-concat",
                   "rules/security/python-insecure-deserialization",
                   "rules/security/python-requests-tls-verify-disabled",
+                  "rules/security/python-sqlite-unbound-value",
                   "rules/security/python-subprocess-shell-true",
                   "rules/security/python-unsafe-yaml-load",
                   "rules/security/rust-command-shell",
@@ -472,6 +476,7 @@
               "rules/accessibility/a11y-aria-hidden-focus",
               "rules/accessibility/a11y-button-missing-type",
               "rules/accessibility/a11y-clickable-non-interactive",
+              "rules/accessibility/a11y-data-table-missing-headers",
               "rules/accessibility/a11y-heading-level-skipped",
               "rules/accessibility/a11y-html-missing-lang",
               "rules/accessibility/a11y-iframe-missing-title",
@@ -513,6 +518,10 @@
     {
       "source": "/rules/a11y-clickable-non-interactive",
       "destination": "/rules/accessibility/a11y-clickable-non-interactive"
+    },
+    {
+      "source": "/rules/a11y-data-table-missing-headers",
+      "destination": "/rules/accessibility/a11y-data-table-missing-headers"
     },
     {
       "source": "/rules/a11y-heading-level-skipped",
@@ -723,6 +732,10 @@
       "destination": "/rules/performance/csharp-string-concat-in-loop"
     },
     {
+      "source": "/rules/csharp-sync-task-wait-in-async",
+      "destination": "/rules/reliability/csharp-sync-task-wait-in-async"
+    },
+    {
       "source": "/rules/data-access-boundary",
       "destination": "/rules/maintainability/data-access-boundary"
     },
@@ -781,6 +794,10 @@
     {
       "source": "/rules/discarded-file-write-count",
       "destination": "/rules/reliability/discarded-file-write-count"
+    },
+    {
+      "source": "/rules/discarded-signature-verification-result",
+      "destination": "/rules/security/discarded-signature-verification-result"
     },
     {
       "source": "/rules/dockerfile-add-remote-url",
@@ -1109,6 +1126,10 @@
     {
       "source": "/rules/known-reads-awaited-serially",
       "destination": "/rules/performance/known-reads-awaited-serially"
+    },
+    {
+      "source": "/rules/kotlin-run-blocking-in-suspend",
+      "destination": "/rules/reliability/kotlin-run-blocking-in-suspend"
     },
     {
       "source": "/rules/large-class",
@@ -1505,6 +1526,10 @@
     {
       "source": "/rules/python-requests-tls-verify-disabled",
       "destination": "/rules/security/python-requests-tls-verify-disabled"
+    },
+    {
+      "source": "/rules/python-sqlite-unbound-value",
+      "destination": "/rules/security/python-sqlite-unbound-value"
     },
     {
       "source": "/rules/python-subprocess-shell-true",

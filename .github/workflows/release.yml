@@ -4,49 +4,132 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: Tag of the already approved npm release, for example v0.7.0.
+        required: true
+        type: string
+      source-run-id:
+        description: Original tagged release workflow run containing the verified artifacts.
+        required: true
+        type: string
 
 permissions:
   contents: read
 
+env:
+  RELEASE_TAG: ${{ inputs.release-tag || github.ref_name }}
+
 jobs:
   editor-package:
+    if: github.event_name == 'push'
     uses: ./.github/workflows/editor-package.yml
 
   pack-smoke:
     name: package smoke test
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    outputs:
+      package-sha256: ${{ steps.verify.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           # Exercise the installed package on the exact minimum advertised to npm consumers.
           node-version: '22.13.0'
           cache: npm
       - run: npm ci
-      - run: npm run pack:smoke
+      - run: npm run build
+      - name: Verify the release tarball
+        id: verify
+        run: |
+          destination="$RUNNER_TEMP/release-package"
+          mkdir -p "$destination"
+          npm pack --ignore-scripts --pack-destination "$destination"
+          tarball="$destination/loadwise-${GITHUB_REF_NAME#v}.tgz"
+          node dist/scripts/pack-smoke.js "$tarball"
+          sha256=$(sha256sum "$tarball")
+          echo "sha256=${sha256%% *}" >> "$GITHUB_OUTPUT"
+      - name: Upload the verified tarball
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-npm-package
+          path: ${{ runner.temp }}/release-package/*.tgz
+          if-no-files-found: error
+          compression-level: 0
 
-  release:
-    name: release
-    needs: [pack-smoke, editor-package]
+  verify:
+    name: verify release sources
+    if: github.event_name == 'push'
     runs-on: ubuntu-latest
-    # Only the npm OIDC token; the job that runs dependencies and tests cannot write to the repository.
-    permissions:
-      contents: read
-      id-token: write
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
-          registry-url: 'https://registry.npmjs.org'
           cache: npm
       - name: Check the tag matches package.json
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
+      - name: Check for unfolded changelog fragments
+        run: node .github/scripts/release-fragments.mjs
       - run: npm ci
       - run: npm run check
       - run: npm run bench:recall
+
+  sentry-maps:
+    name: prepare Sentry source maps
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Build source maps for the verified release
+        id: sourcemaps
+        run: |
+          if ! node -e 'process.exit(require("./package.json").scripts?.["build:sentry"] ? 0 : 1)'; then
+            exit 0
+          fi
+          npm ci --ignore-scripts
+          npm run build:sentry
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Upload the source maps
+        if: steps.sourcemaps.outputs.commit != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sentry-maps-${{ steps.sourcemaps.outputs.commit }}
+          path: dist/sentry/
+          if-no-files-found: error
+          overwrite: true
+
+  release:
+    name: stage npm release
+    needs: [pack-smoke, editor-package, verify]
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    timeout-minutes: 15
+    steps:
+      - name: Download the verified tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-npm-package
+          path: ${{ runner.temp }}/release-package
       # Staged publishing through Trusted Publishing needs npm 11.20 or later, which Node 26 bundles from 26.11 and Node
       # 24 does not. Switching Node for the publish alone keeps the tests on the version CI runs, and avoids installing
       # an npm release that is not pinned by hash. The range keeps an older Node 26 cached on the runner from being used.
@@ -58,35 +141,158 @@ jobs:
       # The trusted publisher may only stage: the version goes live after a maintainer approves it on npmjs.com with
       # 2FA, so a compromised workflow run cannot release on its own.
       - name: Stage the npm publish
+        env:
+          PACKAGE_SHA256: ${{ needs.pack-smoke.outputs.package-sha256 }}
         run: |
+          tarball="$RUNNER_TEMP/release-package/loadwise-${GITHUB_REF_NAME#v}.tgz"
+          printf '%s  %s\n' "$PACKAGE_SHA256" "$tarball" | sha256sum --check --strict
           # A re-run, or a version published by hand, skips straight to the release steps.
           if npm view "loadwise@${GITHUB_REF_NAME#v}" version > /dev/null 2>&1; then
             echo "loadwise@${GITHUB_REF_NAME#v} is already on npm"
             exit 0
           fi
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
-            npm stage publish . --provenance --access public --tag next
+            npm stage publish "$tarball" --ignore-scripts --provenance --access public --tag next
           else
-            npm stage publish . --provenance --access public
+            npm stage publish "$tarball" --ignore-scripts --provenance --access public
           fi
           echo "Approve loadwise@${GITHUB_REF_NAME#v} at https://www.npmjs.com/package/loadwise to make it live." >> "$GITHUB_STEP_SUMMARY"
+
+  push-verification:
+    name: verify approved npm package from this run
+    needs: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 120
+    outputs:
+      commit: ${{ steps.approval.outputs.commit }}
+      integrity: ${{ steps.approval.outputs.integrity }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Wait for the npm approval
+        run: |
+          until npm view "loadwise@${RELEASE_TAG#v}" version > /dev/null 2>&1; do
+            sleep 30
+          done
+      - name: Download the verified npm package from this run
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-npm-package
+          path: ${{ runner.temp }}/release-package
+      - name: Verify the approved push package before finalizing
+        id: approval
+        run: |
+          version="${RELEASE_TAG#v}"
+          npm view "loadwise@$version" --json > "$RUNNER_TEMP/npm-release.json"
+          node .github/scripts/verify-npm-release.mjs "$version" "$(git rev-parse HEAD)" \
+            "$RUNNER_TEMP/npm-release.json" "$RUNNER_TEMP/release-package/loadwise-$version.tgz"
+
+  resume-verification:
+    name: verify approved npm release
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
+    timeout-minutes: 10
+    outputs:
+      commit: ${{ steps.approval.outputs.commit }}
+      integrity: ${{ steps.approval.outputs.integrity }}
+    steps:
+      - name: Require the default branch for manual resumption
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          if [ -z "$DEFAULT_BRANCH" ] || [ "$GITHUB_REF" != "refs/heads/$DEFAULT_BRANCH" ]; then
+            echo "Run manual release resumption from the repository's default branch." >&2
+            exit 1
+          fi
+      - name: Verify the original run
+        id: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source-run-id }}
+        run: |
+          [[ "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          [[ "$SOURCE_RUN_ID" =~ ^[0-9]+$ ]]
+          run=$(gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID")
+          jq -e --arg tag "$RELEASE_TAG" \
+            '.event == "push" and .path == ".github/workflows/release.yml" and .head_branch == $tag' <<< "$run"
+          commit=$(jq -er '.head_sha | select(test("^[0-9a-f]{40}$"))' <<< "$run")
+          gh api "/repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN_ID/jobs?filter=all" --paginate --jq \
+            '.jobs[] | select(.name == "stage npm release" and .conclusion == "success") | .id' > "$RUNNER_TEMP/staged-jobs"
+          test -s "$RUNNER_TEMP/staged-jobs"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Verify the tagged commit
+        env:
+          VERIFIED_COMMIT: ${{ steps.source.outputs.commit }}
+        run: test "$(git rev-parse HEAD)" = "$VERIFIED_COMMIT"
+      - name: Download the previously verified tarball
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: verified-npm-package
+          path: ${{ runner.temp }}/release-package
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source-run-id }}
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Match the approved registry version to the verified tarball
+        id: approval
+        env:
+          VERIFIED_COMMIT: ${{ steps.source.outputs.commit }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          npm view "loadwise@$version" --json > "$RUNNER_TEMP/npm-release.json"
+          node .github/scripts/verify-npm-release.mjs "$version" "$VERIFIED_COMMIT" \
+            "$RUNNER_TEMP/npm-release.json" "$RUNNER_TEMP/release-package/loadwise-$version.tgz"
 
   # The Action runs this repository's code at the v0 tag, so the GitHub release and the tag wait until the npm version
   # is approved: a rejected or unapproved stage never reaches either.
   github-release:
     name: GitHub release
-    needs: release
+    needs: [push-verification, resume-verification]
+    if: >-
+      !cancelled() && (needs.push-verification.result == 'success' || needs.resume-verification.result == 'success')
     runs-on: ubuntu-latest
+    concurrency:
+      group: release-finalize-${{ inputs.release-tag || github.ref_name }}
+      cancel-in-progress: false
     permissions:
+      actions: read
       contents: write
-    timeout-minutes: 120
+    timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+      integrity: ${{ needs.push-verification.outputs.integrity || needs.resume-verification.outputs.integrity }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Wait for the npm approval
+        with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
+          persist-credentials: false
+      - name: Recheck the verified commit before finalizing
+        id: tag
+        env:
+          VERIFIED_REF: ${{ needs.push-verification.outputs.commit || needs.resume-verification.outputs.commit }}
         run: |
-          until npm view "loadwise@${GITHUB_REF_NAME#v}" version > /dev/null 2>&1; do
-            sleep 30
-          done
+          git fetch --quiet --force --depth=1 origin "refs/tags/$RELEASE_TAG"
+          expected=$(git rev-parse --verify --quiet --end-of-options "$VERIFIED_REF^{commit}")
+          test "$(git rev-parse FETCH_HEAD^{commit})" = "$expected"
+          test "$(git rev-parse HEAD)" = "$expected"
+          echo "commit=$expected" >> "$GITHUB_OUTPUT"
       - name: Download the verified editor packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -94,6 +300,8 @@ jobs:
           path: ${{ runner.temp }}/editor-assets
           merge-multiple: true
           skip-decompress: true
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source-run-id || github.run_id }}
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
@@ -101,71 +309,93 @@ jobs:
           assets=()
           for platform in linux darwin win32; do
             for arch in x64 arm64; do
-              file="$RUNNER_TEMP/editor-assets/loadwise-${GITHUB_REF_NAME#v}-$platform-$arch.vsix"
+              file="$RUNNER_TEMP/editor-assets/loadwise-${RELEASE_TAG#v}-$platform-$arch.vsix"
               test -s "$file"
               assets+=("$file")
             done
           done
-          if ! state=$(gh release view "$GITHUB_REF_NAME" --json isDraft,author \
+          if ! state=$(gh release view "$RELEASE_TAG" --json isDraft,author \
             --jq 'if (.isDraft | not) then "published" elif .author.login == "github-actions[bot]" then "draft" else "manual" end'); then
             options=(--draft --generate-notes)
-            if [[ "$GITHUB_REF_NAME" == *-* ]]; then options+=(--prerelease); fi
-            gh release create "$GITHUB_REF_NAME" "${options[@]}"
+            if [[ "$RELEASE_TAG" == *-* ]]; then options+=(--prerelease); fi
+            gh release create "$RELEASE_TAG" "${options[@]}"
             state=draft
           fi
           if [[ "$state" == manual ]]; then
-            echo "A manually created draft exists for $GITHUB_REF_NAME. Publish it before retrying." >&2
+            echo "A manually created draft exists for $RELEASE_TAG. Publish it before retrying." >&2
             exit 1
           fi
           remote_assets() {
-            gh release view "$GITHUB_REF_NAME" --json assets \
-              --jq '.assets[] | if .state == "uploaded" and .size > 0 then .name else "incomplete:" + .name end'
+            gh release view "$RELEASE_TAG" --json assets \
+              --jq '.assets[] | [.name, (if .state == "uploaded" and .size > 0 then (.digest // "unverified") else "incomplete" end)] | @tsv'
           }
           existing=$(remote_assets)
+          declare -A expected
+          upload=()
+          replace=()
           for file in "${assets[@]}"; do
             name=$(basename "$file")
-            if grep -Fxq "$name" <<< "$existing"; then continue; fi
-            if grep -Fxq "incomplete:$name" <<< "$existing"; then
-              if [[ "$state" != draft ]]; then
-                echo "Published release has an incomplete asset: $name" >&2
-                exit 1
-              fi
-              gh release delete-asset "$GITHUB_REF_NAME" "$name" --yes
+            digest=$(sha256sum < "$file")
+            expected[$name]="sha256:${digest%% *}"
+            remote=$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' <<< "$existing")
+            if [[ "$remote" == "${expected[$name]}" ]]; then continue; fi
+            if [[ "$remote" == incomplete && "$state" == draft ]]; then
+              replace+=("$name")
+            elif [[ -n "$remote" ]]; then
+              echo "Existing release asset $name does not match the selected run." >&2
+              exit 1
             fi
-            gh release upload "$GITHUB_REF_NAME" "$file"
+            upload+=("$file")
+          done
+          for name in "${replace[@]}"; do
+            gh release delete-asset "$RELEASE_TAG" "$name" --yes
+          done
+          for file in "${upload[@]}"; do
+            gh release upload "$RELEASE_TAG" "$file"
           done
           verified=$(remote_assets)
-          for file in "${assets[@]}"; do
-            if ! grep -Fxq "$(basename "$file")" <<< "$verified"; then
-              echo "GitHub has not finished uploading $(basename "$file")." >&2
+          for name in "${!expected[@]}"; do
+            if ! grep -Fxq "$name"$'\t'"${expected[$name]}" <<< "$verified"; then
+              echo "Could not verify the uploaded asset $name against the selected run." >&2
               exit 1
             fi
           done
-          draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq '.isDraft')
+          draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')
           if [[ "$state" == draft && "$draft" == true ]]; then
-            gh release edit "$GITHUB_REF_NAME" --draft=false
+            gh release edit "$RELEASE_TAG" --draft=false
           fi
       # Workflows pin the Action as `uses: IbrahimHafez1/loadwise@v0`, so a stable 0.x release moves that tag.
       - name: Move the v0 Action tag
-        if: startsWith(github.ref_name, 'v0.') && !contains(github.ref_name, '-')
+        if: startsWith(env.RELEASE_TAG, 'v0.') && !contains(env.RELEASE_TAG, '-')
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git fetch --quiet --force --tags origin
           current=$(git rev-parse --quiet --verify refs/tags/v0 || true)
           # Approvals, and so these jobs, can finish out of order: a delayed or re-run job for an older version must not
           # move v0 back, so it moves only when this release is at least as new as the one v0 points to.
-          newest=$({ git tag --list 'v0.*' --points-at "${current:-HEAD}"; echo "$GITHUB_REF_NAME"; } | grep -v -- - | sort -V | tail -n 1)
-          if [ "$newest" != "$GITHUB_REF_NAME" ]; then
+          newest=$({ git tag --list 'v0.*' --points-at "${current:-HEAD}"; echo "$RELEASE_TAG"; } | grep -v -- - | sort -V | tail -n 1)
+          if [ "$newest" != "$RELEASE_TAG" ]; then
             echo "v0 already points to the newer $newest"
             exit 0
           fi
           git tag -f v0
           # The lease fails the push if another job moved v0 after the fetch above.
+          gh auth setup-git
           git push --force-with-lease="refs/tags/v0:$current" origin refs/tags/v0
 
   sentry-release:
-    needs: github-release
+    needs: [github-release, sentry-maps]
+    if: >-
+      !cancelled() && needs.github-release.result == 'success'
     uses: ./.github/workflows/sentry-release.yml
+    permissions:
+      actions: read
+      contents: read
     with:
-      tag: ${{ github.ref_name }}
+      tag: ${{ inputs.release-tag || github.ref_name }}
+      source-run-id: ${{ inputs.source-run-id || github.run_id }}
+      verified-commit: ${{ needs.github-release.outputs.commit }}
+      verified-package-integrity: ${{ needs.github-release.outputs.integrity }}
     secrets:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}

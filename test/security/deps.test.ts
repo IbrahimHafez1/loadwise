@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { scanDependencies } from '../../lib/security/deps/scan.js';
+import { applyBaselineOptions } from '../../lib/shared/reporting/baseline.js';
+import { assignFindingIds, selectFindings } from '../../lib/shared/reporting/source-report.js';
 import { findLockfile, readLockfilePackages } from '../../lib/security/deps/lockfiles.js';
 import { cvssScore } from '../../lib/security/deps/cvss-score.js';
 import { main as depsMain } from '../../lib/security/deps/cli.js';
@@ -199,6 +201,17 @@ function fakeOsv(vulnerabilitiesByPackage: Record<string, OsvRecord[]>) {
     return asResponse({ ok: Boolean(record), status: record ? 200 : 404, json: async () => record });
   }
   return { fetchImpl, calls };
+}
+
+function isolateEnvironment(context: TestContext, ...keys: string[]): NodeJS.ProcessEnv {
+  const previous = process.env;
+  const environment = { ...previous };
+  for (const key of keys) delete environment[key];
+  process.env = environment;
+  context.after(() => {
+    process.env = previous;
+  });
+  return environment;
 }
 
 function cacheDirectory(context: TestContext) {
@@ -441,10 +454,7 @@ test('Deno lock v5 queries public npm pins and reports skipped identities', asyn
 });
 
 test('Deno skips tarball-less npm pins under a configured registry and retains public tarballs', async (context) => {
-  const environment = { ...process.env };
-  delete environment.NPM_CONFIG_REGISTRY;
-  delete environment.npm_config_registry;
-  context.mock.property(process, 'env', environment);
+  const environment = isolateEnvironment(context, 'NPM_CONFIG_REGISTRY', 'npm_config_registry');
   const lock = JSON.stringify({
     version: '5',
     npm: {
@@ -873,6 +883,121 @@ test('a vulnerable direct dependency is one finding at its package.json line wit
   assert.match(finding.message, /Fix: npm install alpha@1\.0\.5/);
 });
 
+function projectWithNpmAdvisoryPaths(context: TestContext) {
+  const lock = JSON.stringify(
+    {
+      lockfileVersion: 3,
+      packages: {
+        '': { dependencies: { alpha: '^1' } },
+        'packages/web': { dependencies: { beta: '^2' } },
+        'node_modules/alpha': { version: '1.0.0', dependencies: { leaf: '^3', 'direct-only': '^1' } },
+        'node_modules/leaf': { version: '3.0.0' },
+        'packages/web/node_modules/beta': { version: '2.0.0', optionalDependencies: { leaf: '^3' } },
+        'packages/web/node_modules/beta/node_modules/leaf': { version: '3.0.0' },
+        'node_modules/orphan': { version: '4.0.0' },
+      },
+    },
+    null,
+    2,
+  );
+  const root = project(context, { 'package-lock.json': lock });
+  const options = scanOptionsFor(context, {
+    'leaf@3.0.0': [vulnerability('LOCAL-LEAF')],
+    'orphan@4.0.0': [vulnerability('LOCAL-ORPHAN')],
+  });
+  return { root, options };
+}
+
+test('npm advisory paths are expanded only for the report fields a consumer reads', async (context) => {
+  const { root, options } = projectWithNpmAdvisoryPaths(context);
+  const { findings } = await scanDependencies(root, options);
+  const affected = findings[0];
+  assert.ok(affected.package && typeof affected.package === 'object');
+  const details = affected.package;
+  const deferred = (object: object, field: string) =>
+    typeof Object.getOwnPropertyDescriptor(object, field)?.get === 'function';
+  assert.ok(Object.keys(affected).includes('message'));
+  assert.ok(Object.keys(details).includes('dependencyPaths'));
+  assert.ok(deferred(affected, 'message') && deferred(details, 'dependencyPaths'));
+  assignFindingIds(findings, root);
+  assert.deepEqual(
+    selectFindings({ scannedFiles: 1, findings }, { ignore: [affected.ruleId], projectDirectory: root }),
+    [],
+  );
+  const baseline = {
+    pillar: 'security' as const,
+    findings,
+    projectRoot: root,
+    idRoot: root,
+    absoluteFileOf: (finding: Finding) => finding.file ?? '',
+  };
+  const written = applyBaselineOptions({ ...baseline, options: { writeBaseline: {} } });
+  assert.ok(written && 'written' in written && written.written === findings.length);
+  const hidden = applyBaselineOptions({ ...baseline, options: { baseline: {} } });
+  assert.ok(hidden && 'hidden' in hidden && hidden.hidden === findings.length);
+  assert.ok(deferred(affected, 'message') && deferred(details, 'dependencyPaths'));
+  assert.match(affected.message, /Dependency paths:/);
+  assert.equal(deferred(affected, 'message'), false);
+  assert.ok(deferred(details, 'dependencyPaths'));
+  const paths: unknown = Reflect.get(details, 'dependencyPaths');
+  assert.ok(Array.isArray(paths));
+  assert.equal(Reflect.get(details, 'dependencyPaths'), paths);
+  assert.equal(Object.getOwnPropertyDescriptor(details, 'dependencyPaths')?.writable, true);
+
+  const fresh = (await scanDependencies(root, options)).findings[0];
+  assert.ok(fresh.package && typeof fresh.package === 'object');
+  assert.deepEqual(Reflect.get(fresh.package, 'dependencyPaths'), paths);
+  assert.ok(deferred(fresh, 'message'));
+  fresh.message = 'updated';
+  assert.equal(fresh.message, 'updated');
+});
+
+test('npm transitive advisories show the resolved path to every installed occurrence', async (context) => {
+  const { root, options } = projectWithNpmAdvisoryPaths(context);
+  const { findings } = await scanDependencies(root, options);
+  assert.equal(findings.length, 2);
+  assert.match(findings[0].message, /alpha@1\.0\.0 → leaf@3\.0\.0/);
+  assert.match(findings[0].message, /packages\/web: beta@2\.0\.0 → leaf@3\.0\.0/);
+  assert.ok(findings[0].package && typeof findings[0].package === 'object');
+  assert.deepEqual(Reflect.get(findings[0].package, 'dependencyPaths'), [
+    { project: '.', location: 'node_modules/leaf', dependencies: ['alpha@1.0.0', 'leaf@3.0.0'] },
+    {
+      project: 'packages/web',
+      location: 'packages/web/node_modules/beta/node_modules/leaf',
+      dependencies: ['beta@2.0.0', 'leaf@3.0.0'],
+    },
+  ]);
+  assert.doesNotMatch(findings[1].message, /Dependency paths/);
+  assert.ok(findings[1].package && typeof findings[1].package === 'object');
+  assert.equal(Reflect.get(findings[1].package, 'dependencyPaths'), undefined);
+});
+
+test('npm advisory paths follow installed peers at or above the declaring package', async (context) => {
+  const lock = JSON.stringify({
+    lockfileVersion: 3,
+    packages: {
+      '': { dependencies: { container: '^1' } },
+      'node_modules/container': { version: '1.0.0', dependencies: { '@scope/consumer': '^1' } },
+      'node_modules/container/node_modules/@scope/consumer': {
+        version: '1.0.0',
+        peerDependencies: { peer: '^2', 'optional-peer': '^1' },
+        peerDependenciesMeta: { 'optional-peer': { optional: true } },
+      },
+      'node_modules/container/node_modules/peer': { version: '2.0.0', peer: true },
+      'node_modules/unrelated/node_modules/optional-peer': { version: '1.0.0' },
+    },
+  });
+  const root = project(context, { 'package-lock.json': lock });
+  const options = scanOptionsFor(context, {
+    'peer@2.0.0': [vulnerability('LOCAL-PEER')],
+    'optional-peer@1.0.0': [vulnerability('LOCAL-OPTIONAL-PEER')],
+  });
+  const { findings } = await scanDependencies(root, options);
+  const peer = findingOfPackage(findings, 'peer');
+  assert.match(peer.message, /container@1\.0\.0 → @scope\/consumer@1\.0\.0 → peer@2\.0\.0/);
+  assert.doesNotMatch(findingOfPackage(findings, 'optional-peer').message, /Dependency paths/);
+});
+
 test('a transitive dependency gets an overrides hint at its lockfile line and a dev-only one is contextual', async (context) => {
   const root = project(context, { 'package-lock.json': npmLock });
   const options = scanOptionsFor(context, {
@@ -1105,11 +1230,170 @@ test('a network failure rejects with a clear message instead of passing', async 
     scanDependencies(root, { fetchImpl: unreachable, cacheDirectory: cacheDirectory(context) }),
     /Could not reach the OSV vulnerability database \(ENOTFOUND\)/,
   );
-  const unavailable = async () => asResponse({ ok: false, status: 503, json: async () => ({}) });
+  const unavailable = async () => new Response(null, { status: 503, headers: { 'Retry-After': '0' } });
   await assert.rejects(
     scanDependencies(root, { fetchImpl: unavailable, cacheDirectory: cacheDirectory(context) }),
     /HTTP 503/,
   );
+});
+
+test('OSV gives each healthy request its own timeout across a long lookup', async (context) => {
+  let elapsed = 0;
+  const deadlines = new Map<AbortSignal, number>();
+  context.mock.method(AbortSignal, 'timeout', (duration: number) => {
+    const signal = new AbortController().signal;
+    deadlines.set(signal, elapsed + duration);
+    return signal;
+  });
+  let calls = 0;
+  const fetchImpl: typeof fetch = async (_url, init) => {
+    elapsed += 16_000;
+    assert.ok(init?.signal && elapsed < (deadlines.get(init.signal) ?? 0));
+    return ++calls === 1
+      ? Response.json({ results: [{ vulns: [{ id: 'LOCAL-TEST-1' }] }] })
+      : Response.json({ id: 'LOCAL-TEST-1' });
+  };
+  const found = await findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+    cacheDirectory: tempDirectory(context),
+    fetchImpl,
+  });
+  assert.equal(found.get('local-fixture-package@1.0.0')?.[0].id, 'LOCAL-TEST-1');
+  assert.equal(calls, 2);
+});
+
+test('OSV retries transient batch and detail responses with separate initial request timeouts', async (context) => {
+  const cacheDirectory = tempDirectory(context);
+  const calls: { url: string; signal?: AbortSignal | null }[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, signal: init?.signal });
+    switch (calls.length) {
+      case 1:
+        return new Response(null, { status: 429, headers: { 'Retry-After': '0' } });
+      case 2:
+        return Response.json({ results: [{ vulns: [{ id: 'LOCAL-TEST-1' }] }] });
+      case 3:
+        return new Response(null, { status: 503, headers: { 'Retry-After': '0' } });
+      default:
+        return Response.json({ id: 'LOCAL-TEST-1' });
+    }
+  };
+  const found = await findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+    cacheDirectory,
+    fetchImpl,
+  });
+  assert.equal(found.get('local-fixture-package@1.0.0')?.[0].id, 'LOCAL-TEST-1');
+  assert.equal(calls.length, 4);
+  assert.equal(calls[0].url, calls[1].url);
+  assert.equal(calls[2].url, calls[3].url);
+  assert.ok(calls[0].signal);
+  assert.ok(calls.every(({ signal }) => signal));
+  assert.notEqual(calls[0].signal, calls[2].signal);
+});
+
+test('OSV retry time spent reading one response reduces the allowance for later retry delays', async (context) => {
+  let elapsed = 0;
+  context.mock.method(performance, 'now', () => elapsed);
+  let calls = 0;
+  const fetchImpl: typeof fetch = async () => {
+    switch (++calls) {
+      case 1:
+        return new Response(null, { status: 429, headers: { 'Retry-After': '0' } });
+      case 2: {
+        const response = Response.json({ results: [{ vulns: [{ id: 'LOCAL-TEST-1' }] }] });
+        const readBody = response.json.bind(response);
+        context.mock.method(response, 'json', () => {
+          elapsed += 15_000;
+          return readBody();
+        });
+        return response;
+      }
+      default:
+        return new Response(null, { status: 503, headers: { 'Retry-After': '20' } });
+    }
+  };
+  await assert.rejects(
+    findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+      cacheDirectory: tempDirectory(context),
+      fetchImpl,
+    }),
+    /HTTP 503/,
+  );
+  assert.equal(calls, 3);
+});
+
+test('parallel OSV detail retries share the same elapsed retry window', async (context) => {
+  const ids = ['LOCAL-FIRST', 'LOCAL-SECOND'];
+  const attempted = new Set<string>();
+  const signals: AbortSignal[] = [];
+  const bothRetrying = Promise.withResolvers<void>();
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    if (url.endsWith('/querybatch')) return Response.json({ results: [{ vulns: ids.map((id) => ({ id })) }] });
+    if (!attempted.has(url)) {
+      attempted.add(url);
+      return new Response(null, { status: 503, headers: { 'Retry-After': '0' } });
+    }
+    assert.ok(init?.signal);
+    signals.push(init.signal);
+    if (signals.length === ids.length) bothRetrying.resolve();
+    await bothRetrying.promise;
+    return Response.json({ id: url.split('/').at(-1) });
+  };
+  const found = await findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+    cacheDirectory: tempDirectory(context),
+    fetchImpl,
+  });
+  assert.equal(found.get('local-fixture-package@1.0.0')?.length, ids.length);
+  assert.equal(signals.length, ids.length);
+  assert.equal(signals[0], signals[1]);
+});
+
+test('OSV refuses retry delays beyond the remaining budget and caps transient attempts', async (context) => {
+  for (const [status, wait, expectedCalls] of [
+    [503, '60', 1],
+    [503, '0', 3],
+    [403, '0', 1],
+  ] as const) {
+    let calls = 0;
+    const fetchImpl: typeof fetch = async () => {
+      calls++;
+      return new Response(null, { status, headers: { 'Retry-After': wait } });
+    };
+    await assert.rejects(
+      findVulnerabilities([{ name: 'local-fixture-package', version: '1.0.0' }], {
+        cacheDirectory: tempDirectory(context),
+        fetchImpl,
+      }),
+      new RegExp(`HTTP ${status}`),
+    );
+    assert.equal(calls, expectedCalls);
+  }
+});
+
+test('an explicitly configured HTTPS OSV mirror has its own cache and does not follow redirects', async (context) => {
+  const cacheDirectory = tempDirectory(context);
+  const queries = [{ name: 'local-fixture-package', version: '1.0.0' }];
+  const calls: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    assert.equal(init?.redirect, 'error');
+    calls.push(String(input));
+    return Response.json({ results: [{}] });
+  };
+  const environment = isolateEnvironment(context, 'LOADWISE_OSV_URL', 'LOADWISE_OSV_CACHE_TTL_SECONDS');
+  await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 10_000 });
+  environment.LOADWISE_OSV_URL = 'https://mirror.example.test';
+  await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 10_000 });
+  await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 10_001 });
+  environment.LOADWISE_OSV_CACHE_TTL_SECONDS = '1';
+  await findVulnerabilities(queries, { cacheDirectory, fetchImpl, now: 11_000 });
+  assert.deepEqual(calls, [
+    'https://api.osv.dev/v1/querybatch',
+    'https://mirror.example.test/v1/querybatch',
+    'https://mirror.example.test/v1/querybatch',
+  ]);
+  environment.LOADWISE_OSV_URL = 'http://mirror.example.test';
+  await assert.rejects(findVulnerabilities(queries, { cacheDirectory, fetchImpl }), /HTTPS/);
 });
 
 test('sec deps --online prints findings with an exit code of 1, and --format json prints the report', async (context) => {
@@ -1306,6 +1590,7 @@ test('numeric prerelease identifiers use npm SemVer ordering in upgrade suggesti
 });
 
 test('ecosystem-aware advisory cache reuses warm npm entries without treating them as Cargo records', async (context) => {
+  const environment = isolateEnvironment(context, 'LOADWISE_OSV_URL', 'LOADWISE_OSV_CACHE_TTL_SECONDS');
   const root = project(context, { 'package-lock.json': npmLock });
   const cache = cacheDirectory(context);
   const now = Date.now();
@@ -1350,6 +1635,19 @@ test('ecosystem-aware advisory cache reuses warm npm entries without treating th
   assert.ok(osv.calls.some(({ url }) => url.endsWith('/v1/vulns/OLD')));
   assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacy);
   assert.ok(fs.existsSync(path.join(cache, 'osv-ecosystem-v2.json')));
+
+  const control = fakeOsv({});
+  const npmPackage = [{ name: 'alpha', version: '1.0.0' }];
+  const options = { cacheDirectory: cache, now, fetchImpl: control.fetchImpl };
+  environment.LOADWISE_OSV_URL = 'https://mirror.example.test';
+  assert.equal((await findVulnerabilities(npmPackage, options)).size, 0);
+  delete environment.LOADWISE_OSV_URL;
+  environment.LOADWISE_OSV_CACHE_TTL_SECONDS = '0';
+  assert.equal((await findVulnerabilities(npmPackage, options)).size, 0);
+  assert.deepEqual(
+    control.calls.map(({ url }) => url),
+    ['https://mirror.example.test/v1/querybatch', 'https://api.osv.dev/v1/querybatch'],
+  );
 });
 
 test('Yarn Berry patch: protocol retains qualified coverage without replacement commands', async (context) => {

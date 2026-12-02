@@ -3,6 +3,7 @@ import { workspaceScopedPath } from '../../shared/analysis/execution-context.js'
 import { testRelativePath } from '../../performance/request/node-fs-context.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
+import { trustedBindingAt, withBindingGuidance } from '../trusted-bindings.js';
 import { unwrap, methodName } from '../exposure/literals.js';
 import { isProjectSource } from '../taint/summaries.js';
 import type {
@@ -324,22 +325,34 @@ function checkRoute(call: CallExpression, context: SecurityRuleContext) {
   const { handlers } = registration;
   if (!handlers.length || !isHandler(handlers[handlers.length - 1])) return;
   if (handlers.some((handler) => isLimiter(handler, context))) return;
-  reportUnlimited(call, context, receiverDeclaration(registration.receiver, context.checker));
+  const binding =
+    context.policy?.security?.trustedBindings?.length && !ts.isOptionalChain(call)
+      ? handlers
+          .slice(0, -1)
+          .map((handler) => trustedBindingAt(handler, 'auth-route-middleware', context))
+          .find((match) => match !== undefined)
+      : undefined;
+  const routeMessage = withBindingGuidance(
+    message,
+    binding,
+    'is registered before the credential handler. Verify that it limits attempts for this route.',
+  );
+  reportUnlimited(call, context, receiverDeclaration(registration.receiver, context.checker), routeMessage);
 }
 
 // Silent when the route's own app or router applies a limiter. A limiter applied in another file
 // cannot be tied to this route's app, so the text scan of those files still accepts it; one applied
 // in this file covers something else. A Nest route has no receiver, and a global throttler guard
 // covers every controller.
-function reportUnlimited(node: Node, context: SecurityRuleContext, receiver?: Node) {
+function reportUnlimited(node: Node, context: SecurityRuleContext, receiver?: Node, routeMessage = message) {
   const summary = summarizeProgram(context.program);
   if (receiver && limitedReceiver(summary, receiver)) return;
   const fileName = node.getSourceFile().fileName;
   if ([...summary.appliedFiles].some((file) => !receiver || file !== fileName)) return;
   if (summary.appliedFiles.has(fileName) || appliedInFile(summary, fileName))
-    context.report(node, ruleId, message, otherReceiverReason);
-  else if (limiterIsConnected(summary, fileName)) context.report(node, ruleId, message, elsewhereReason);
-  else context.report(node, ruleId, message);
+    context.report(node, ruleId, routeMessage, otherReceiverReason);
+  else if (limiterIsConnected(summary, fileName)) context.report(node, ruleId, routeMessage, elsewhereReason);
+  else context.report(node, ruleId, routeMessage);
 }
 
 function decoratorsOf(node: Node) {

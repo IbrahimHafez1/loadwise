@@ -10,6 +10,7 @@ import type { Finding } from '../../shared/types.js';
 const idLength = 12;
 
 type LineReader = (file: string, line: number | undefined) => string;
+type FingerprintInput = Pick<Finding, 'file' | 'line' | 'ruleId'> & { target?: unknown };
 
 function createLineReader(): LineReader {
   const files = new Map<string, string[]>();
@@ -32,7 +33,7 @@ function hashParts(parts: readonly string[]): string {
   return crypto.createHash('sha1').update(parts.join('\0')).digest('hex').slice(0, idLength);
 }
 
-function baseFindingId(finding: Finding, root: string, lineText: LineReader): string {
+function baseFindingId(finding: FingerprintInput, root: string, lineText: LineReader): string {
   // Live-database findings name a table instead of a source position.
   if (typeof finding.file !== 'string') return hashParts([finding.ruleId, String(finding.target ?? '')]);
   const relative = path.relative(root, path.resolve(finding.file)).split(path.sep).join('/');
@@ -101,7 +102,7 @@ function assignFindingIds(findings: Finding[], root: string): Finding[] {
 
 // The ids without declaration names or collision suffixes, which baselines record.
 function findingBaseIds(
-  findings: readonly Finding[],
+  findings: readonly FingerprintInput[],
   root: string,
   normalizedLine?: (file: string, line: number | undefined) => string | undefined,
 ): string[] {
@@ -109,7 +110,7 @@ function findingBaseIds(
   const lineText: LineReader = normalizedLine
     ? (file, line) => normalizedLine(file, line) ?? rawLine(file, line)
     : rawLine;
-  return findings.map((finding: Finding) => baseFindingId(finding, root, lineText));
+  return findings.map((finding) => baseFindingId(finding, root, lineText));
 }
 
 export { assignFindingIds, disambiguateFindingIds, findingBaseIds };

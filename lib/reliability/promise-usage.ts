@@ -74,17 +74,31 @@ interface SourceWrites {
 
 type GetSourceWrites = (sourceFile: SourceFile) => SourceWrites;
 const sourceWritesByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, SourceWrites>>();
+const aliasTargetsByChecker = new WeakMap<CheckerAdapter, WeakMap<Expression, Expression>>();
 
 function constAliasTarget(expression: Expression, checker: CheckerAdapter): Expression {
-  let target = unwrapExpression(expression);
-  if (!ts.isIdentifier(target)) return target;
+  const start = unwrapExpression(expression);
+  if (!ts.isIdentifier(start)) return start;
+  let targets = aliasTargetsByChecker.get(checker);
+  if (!targets) aliasTargetsByChecker.set(checker, (targets = new WeakMap()));
+
+  let target: Expression = start;
   const visited = new Set<Expression>();
-  while (ts.isIdentifier(target) && !visited.has(target)) {
-    visited.add(target);
+  while (ts.isIdentifier(target)) {
+    if (visited.has(target)) return target;
+    const cached = targets.get(target);
+    if (cached) {
+      target = cached;
+      break;
+    }
     const initializer = constInitializer(target, checker);
     if (!initializer) break;
+    visited.add(target);
     target = initializer;
   }
+
+  // Different call sites share initializer nodes. Cache that shared path instead of each occurrence.
+  for (const alias of visited) if (alias !== start) targets.set(alias, target);
   return target;
 }
 

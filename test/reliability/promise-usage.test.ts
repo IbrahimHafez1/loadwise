@@ -66,6 +66,39 @@ test('native array predicates ignore replaced methods by receiver and member ide
   );
 });
 
+test('array predicates reuse a long const alias chain when array members have writes', (context) => {
+  const aliasCount = 32;
+  const predicateCount = 12;
+  const tail = `receiver${aliasCount - 1}`;
+  const prefix = [
+    'const rows: number[] = [1];',
+    ...Array.from(
+      { length: aliasCount },
+      (_, index) => `const receiver${index} = ${index ? `receiver${index - 1}` : 'rows'};`,
+    ),
+    'rows.some = () => false;',
+  ];
+  const source = [
+    ...prefix,
+    ...Array.from({ length: predicateCount }, () => `${tail}.some(async () => true); ${tail}.every(async () => true);`),
+  ].join('\n');
+  let aliasLookups = 0;
+  const findings = scan(source, (program, sourceFile) => {
+    const checker = program.getTypeChecker();
+    const getSymbolAtLocation = checker.getSymbolAtLocation.bind(checker);
+    context.mock.method(checker, 'getSymbolAtLocation', (node: Node) => {
+      if (ts.isIdentifier(node) && /^receiver[0-9]+$/.test(node.text)) aliasLookups++;
+      return getSymbolAtLocation(node);
+    });
+    return checkPromiseUsage(sourceFile, 'main.ts', checker);
+  });
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => [ruleId, line]),
+    Array.from({ length: predicateCount }, (_, index) => ['async-array-predicate', prefix.length + index + 1]),
+  );
+  assert.ok(aliasLookups <= aliasCount + 2 * predicateCount, `unexpected alias lookups: ${aliasLookups}`);
+});
+
 test('array predicate writes follow this across methods and keep receiver scopes distinct', () => {
   const findings = scan(
     [
