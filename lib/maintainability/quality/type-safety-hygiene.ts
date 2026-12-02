@@ -479,6 +479,26 @@ function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
   return runnerKind === 'vitest' ? options === second : runnerKind === 'node-test' || runnerKind === 'node-suite';
 }
 
+function isDirectFocusedTestModifier(node: Node): node is ts.PropertyAccessExpression {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || node.name.text !== 'only') return false;
+  const call = node.parent;
+  if (!ts.isCallExpression(call) || call.expression !== node) return false;
+  const sourceFile = node.getSourceFile();
+  return (
+    isFocusedMember(node, runnerNamesOf(sourceFile)) &&
+    optionRunnerKind(node.expression, originalProgram(sourceFile).getTypeChecker()) !== undefined &&
+    !call.arguments.some(mayFocusAfterRemovingModifier)
+  );
+}
+
+function mayFocusAfterRemovingModifier(argument: ts.Expression): boolean {
+  const value = unwrapTestExpression(argument);
+  if (isPrimitiveLiteral(value) || ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return false;
+  if (!ts.isObjectLiteralExpression(value)) return true;
+  if (value.properties.some(ts.isAccessor)) return true;
+  return !setsOnlyFalse(value) && value.properties.some((property) => mayDefineKey(property, 'only'));
+}
+
 function findingAt(
   sourceFile: SourceFile,
   file: string,
@@ -622,4 +642,4 @@ function checkTypeSafetyHygiene(sourceFile: SourceFile, file: string): Finding[]
   ];
 }
 
-export { checkTypeSafetyHygiene };
+export { checkTypeSafetyHygiene, isDirectFocusedTestModifier };
