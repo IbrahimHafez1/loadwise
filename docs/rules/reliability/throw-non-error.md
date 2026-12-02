@@ -16,7 +16,7 @@ A parser can use a private sentinel when the nearest catch consumes the thrown v
 
 ## How to review or fix
 
-Select a plain string literal finding individually to preview wrapping it in a built-in `Error`. The preview requires the compiler to resolve the built-in constructor and the project sources to have no detected writes to that binding. Before applying the edit, the CLI checks the saved project sources and the editor checks their current contents, including open buffers. Catch handlers then receive an object. Review any equality or type checks that depend on the original string.
+Select a plain string literal finding individually to preview wrapping it in a built-in `Error`. The preview requires the compiler to resolve the built-in constructor and the project sources to have no detected writes to that binding. Before applying the edit, Loadwise checks the project file inventory and the source text used to build the preview. The editor checks open buffers as well as saved files and limits how many files and bytes it reads for one edit. Catch handlers then receive an object. Review any equality or type checks that depend on the original string.
 
 ## Configuration
 

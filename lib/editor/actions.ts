@@ -43,6 +43,8 @@ function applyFixAction(entry: PublishedFinding, fix: WorkspaceFix, workspace: F
     diagnostics: [entry.diagnostic],
     isPreferred: !fix.requiresReview,
   };
+  // Snapshot-bearing fixes read the project only when the user invokes the command.
+  if (fix.sourceSnapshot) return { ...action, command: command(title, commands.applyFix, fix) };
   const shiftedLine = entry.diagnostic.range.start.line;
   if (shiftedLine !== entry.anchor.line - 1) {
     const [change] = fix.changes;
@@ -64,8 +66,7 @@ function applyFixAction(entry: PublishedFinding, fix: WorkspaceFix, workspace: F
   const result = fixEdit(fix, workspace);
   if (result.edit === undefined) action.disabled = { reason: result.error };
   // A new file in a missing folder goes through the command, which makes the folder first.
-  else if (fix.sourceSnapshot || missingFolders(result.createdFiles).length)
-    action.command = command(title, commands.applyFix, fix);
+  else if (missingFolders(result.createdFiles).length) action.command = command(title, commands.applyFix, fix);
   else action.edit = result.edit;
   return action;
 }

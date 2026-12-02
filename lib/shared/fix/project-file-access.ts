@@ -17,6 +17,7 @@ const unavailableLinkErrors = new Set(['EACCES', 'EISDIR', 'ENOSYS', 'ENOTSUP', 
 
 interface ProjectFileAccess {
   assertCanFix(file: string): void;
+  resolveDirectory(directory: string): string;
   readFile(file: string): string;
   writeFile(file: string, text: string): void;
 }
@@ -31,14 +32,16 @@ function isInside(root: string, file: string): boolean {
 function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFileAccess {
   const limits = roots.map((root) => ({ root: path.resolve(root), realRoot: realTarget(path.resolve(root)) }));
   const marked = new Set<string>();
-  function resolveSafe(file: string): { absolute: string; real: string } {
+  function resolveSafe(file: string, directory = false): { absolute: string; real: string } {
     if (file.includes('\0')) throw new Error('Invalid file path outside project root: ' + file);
     const absolute = path.resolve(base, file);
     // A file that does not exist yet resolves through its nearest existing folder.
     const real = realTarget(absolute);
     // The working directory can use the canonical spelling of a root supplied through an alias.
+    const inside = (root: string, candidate: string) =>
+      isInside(root, candidate) || (directory && path.relative(root, candidate) === '');
     const allowed = limits.some(
-      ({ root, realRoot }) => (isInside(root, absolute) || isInside(realRoot, absolute)) && isInside(realRoot, real),
+      ({ root, realRoot }) => (inside(root, absolute) || inside(realRoot, absolute)) && inside(realRoot, real),
     );
     if (!allowed) {
       throw new Error('Refusing to access file outside project root: ' + file);
@@ -53,6 +56,11 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
   }
   return {
     assertCanFix: resolveSafe,
+    resolveDirectory(directory) {
+      const { real } = resolveSafe(directory, true);
+      if (!fs.statSync(real).isDirectory()) throw new Error('Expected project directory: ' + directory);
+      return real;
+    },
     readFile(file) {
       const { absolute, real } = resolveSafe(file);
       const text = readFixText(real);

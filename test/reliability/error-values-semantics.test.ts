@@ -12,7 +12,7 @@ import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js
 import { checkErrorValues } from '../../lib/reliability/error-values.js';
 import { withProgram } from '../performance/helpers.js';
 import { tempDirectory } from '../shared/temp-project.js';
-import type { Finding } from '../../lib/shared/types.js';
+import type { Finding, FindingFix } from '../../lib/shared/types.js';
 
 const noPackages = {};
 
@@ -68,6 +68,14 @@ test('a thrown string literal produces an individual review edit only for the bu
     },
     {
       source: "import './setup.js'; export function fail() { throw 'failure'; }",
+      extras: { 'setup.ts': 'globalThis.globalThis.Error = () => null;' },
+    },
+    {
+      source: "import './setup.js'; export function fail() { throw 'failure'; }",
+      extras: { 'setup.ts': "globalThis['globalThis']['Error'] = TypeError;" },
+    },
+    {
+      source: "import './setup.js'; export function fail() { throw 'failure'; }",
       extras: { 'setup.ts': 'export const ready = true;' },
       fix: true,
     },
@@ -96,6 +104,19 @@ test('a thrown string literal produces an individual review edit only for the bu
     } else assert.equal(edit, undefined, source);
   }
 });
+
+function resolveReviewPaths(review: FindingFix): FindingFix {
+  const snapshot = review.sourceSnapshot;
+  assert.ok(snapshot?.membership);
+  return {
+    ...review,
+    sourceSnapshot: {
+      ...snapshot,
+      files: snapshot.files.map((file) => path.resolve(file)),
+      membership: { ...snapshot.membership, root: path.resolve(snapshot.membership.root) },
+    },
+  };
+}
 
 test('direct and unified throw edits refuse changed project source even if the target is unchanged', async (context) => {
   const root = tempDirectory(context, 'loadwise-throw-project-');
@@ -129,7 +150,7 @@ test('direct and unified throw edits refuse changed project source even if the t
   fs.writeFileSync(setup, safeSetup);
   assert.throws(
     () =>
-      writeFixes([{ ...fromReport, id: 'throw-case', fix: review }], root, {
+      writeFixes([{ ...fromReport, id: 'throw-case', fix: resolveReviewPaths(review) }], root, {
         format: false,
         verifyTypes: false,
         validateUpdates: () => fs.writeFileSync(setup, 'globalThis.Error = TypeError;'),
@@ -141,6 +162,57 @@ test('direct and unified throw edits refuse changed project source even if the t
   fs.writeFileSync(setup, safeSetup);
   assert.equal(await applyChosenFixes([finding], ['throw-case'], options), 0);
   assert.match(fs.readFileSync(file, 'utf8'), /throw new Error/);
+});
+
+test('direct and unified CLI preserve compatible edits from one throw proof', async (context) => {
+  const root = tempDirectory(context, 'loadwise-throw-batch-');
+  const files = ['first.ts', 'second.ts'].map((name) => path.join(root, name));
+  const source = "export function fail() { throw 'failure'; }";
+  for (const file of files) fs.writeFileSync(file, source);
+  const program = ts.createProgram(files, { module: ts.ModuleKind.NodeNext, types: [] });
+  const findings = files.map((file, index) => {
+    const parsed = program.getSourceFile(file);
+    assert.ok(parsed);
+    const [finding] = checkErrorValues(parsed, file, program.getTypeChecker(), false, program);
+    assert.equal(finding?.ruleId, 'throw-non-error');
+    return { ...finding, id: 'throw-' + index };
+  });
+  const ids = findings.map(({ id }) => id);
+  context.mock.method(console, 'log', () => {});
+  const options = { json: true, checker: 'rel', project: root, format: false, comments: false };
+  assert.equal(await applyChosenFixes(findings, ids, options), 0);
+  for (const file of files) {
+    assert.match(fs.readFileSync(file, 'utf8'), /new Error/);
+    fs.writeFileSync(file, source);
+  }
+
+  const selected = findings.map((finding) => {
+    assert.ok(finding.fix?.sourceSnapshot);
+    return { ...finding, fix: resolveReviewPaths(finding.fix) };
+  });
+  const peer = {
+    id: 'peer-edit',
+    ruleId: 'unrelated-edit',
+    message: 'Add a different global constructor',
+    fix: {
+      changes: [
+        {
+          file: path.join(root, 'setup.ts'),
+          line: 1,
+          before: '',
+          after: 'globalThis.Error = TypeError;',
+          create: true,
+        },
+      ],
+    },
+  };
+  assert.throws(
+    () => writeFixes([...selected, peer], root, { format: false, verifyTypes: false }),
+    /another selected edit changes its project sources/,
+  );
+  for (const file of files) assert.equal(fs.readFileSync(file, 'utf8'), source);
+  assert.equal(writeFixes(selected, root, { format: false, verifyTypes: false }).applied.length, 2);
+  for (const file of files) assert.match(fs.readFileSync(file, 'utf8'), /new Error/);
 });
 
 test('Error cause previews preserve messages and literal options only on supported targets', (context) => {

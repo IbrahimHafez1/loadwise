@@ -4,6 +4,7 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { packageManifest, packagePath } from '../shared/package-root.js';
+import { readBoundedFixText } from '../shared/fix/read-fix-text.js';
 import type { Finding } from '../shared/types.js';
 import {
   CodeActionKind,
@@ -230,11 +231,20 @@ function startServer(connection: Connection): void {
       deepestFirst().flatMap((folder) => folder.entries.filter((entry) => fileKey(entry.filename) === key)),
     );
   }
+  function snapshotText(filename: string, maximumBytes: number): string | undefined {
+    const uri = openUris.get(fileKey(filename))?.at(-1);
+    const open = uri === undefined ? undefined : documents.get(uri);
+    const text = open?.getText();
+    if (text !== undefined) return text.length <= maximumBytes ? text : undefined;
+    return readBoundedFixText(filename, maximumBytes);
+  }
+
   function fixWorkspace(): FixWorkspace {
     const workspaceEdit = capabilities.workspace?.workspaceEdit;
     const supportsDocumentChanges = workspaceEdit?.documentChanges === true;
     return {
       documentFor,
+      snapshotText,
       uriFor,
       keyOf: fileKey,
       supportsDocumentChanges,

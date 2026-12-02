@@ -4,8 +4,12 @@
 // editor, so undo restores the original code.
 import fs from 'node:fs';
 import path from 'node:path';
-import { currentText } from '../shared/fix/read-fix-text.js';
-import { sourceSnapshotMatches, staleSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
+import { currentText, readBoundedFixText } from '../shared/fix/read-fix-text.js';
+import {
+  editorSnapshotByteLimit,
+  sourceSnapshotMatches,
+  staleSourceSnapshot,
+} from '../shared/fix/fix-source-snapshot.js';
 import { errorMessage } from '../shared/system/error-code.js';
 import { combineNamedImportAdditions, isChangeApplied, locateChange } from './apply-fix.js';
 import type { CreateFile, Range, TextDocumentEdit, TextEdit, WorkspaceEdit } from 'vscode-languageserver';
@@ -16,6 +20,7 @@ import type { PublishedFinding, WorkspaceFix } from './diagnostics.js';
 export interface FixWorkspace {
   /** The open buffer or the saved file; undefined when the file does not exist. */
   documentFor(filename: string): EditorDocument | undefined;
+  snapshotText?(filename: string, maximumBytes: number): string | undefined;
   uriFor(filename: string): string;
   /** A key that is equal for two spellings of one file. */
   keyOf(filename: string): string;
@@ -117,7 +122,15 @@ function planReplace(change: WorkspaceFix['changes'][number], workspace: FixWork
 // create or pair of changes to the same lines rejects the whole fix, so a multi-file fix applies
 // all-or-nothing.
 function planFix(fix: WorkspaceFix, workspace: FixWorkspace): FixPlan {
-  if (!sourceSnapshotMatches(fix.sourceSnapshot, (file) => workspace.documentFor(file)?.getText()))
+  let budget = editorSnapshotByteLimit;
+  const read = workspace.snapshotText ?? readBoundedFixText;
+  if (
+    !sourceSnapshotMatches(fix.sourceSnapshot, (file) => {
+      const text = read(file, budget);
+      if (text === undefined || (budget -= Buffer.byteLength(text)) < 0) return;
+      return text;
+    })
+  )
     return { error: staleSourceSnapshot };
   const operations: FixOperation[] = [];
   const claimed = new Map<string, ClaimedFile>();
