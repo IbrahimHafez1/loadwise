@@ -56,18 +56,24 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
   // The rules recognise test and vendored folders by the path inside the project, not above it.
   const file = relativeToProject(sourceFile.fileName).split('\\').join('/');
   const checker = program.getTypeChecker();
+  const compilerOptions = program.getCompilerOptions();
   const findings = [
     ...checkSwallowedErrors(sourceFile, file),
     ...checkInsertTerminators(sourceFile, file),
-    ...checkSuspiciousLogic(sourceFile, file, program.getCompilerOptions(), checker),
+    ...checkSuspiciousLogic(sourceFile, file, compilerOptions, checker),
     ...checkBoundaryAccess(sourceFile, file, checker),
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkSameFileStreams(sourceFile, file, checker),
-    ...checkDiscardedWriteCounts(sourceFile, file, checker),
+    ...checkDiscardedWriteCounts(
+      sourceFile,
+      file,
+      checker,
+      Boolean(compilerOptions.strictNullChecks ?? compilerOptions.strict),
+    ),
     ...checkTestCleanupAfterAwait(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
     ...checkErrorValues(sourceFile, file, checker, supportsErrorOptions(program, sourceFile)),
-    ...checkReactBugs(sourceFile, file, checker, program.getCompilerOptions().jsxImportSource),
+    ...checkReactBugs(sourceFile, file, checker, compilerOptions.jsxImportSource),
     ...checkSwitchExhaustive(sourceFile, file, checker),
     ...checkPoolTimeout(sourceFile, file, checker),
     ...checkUncaughtException(sourceFile, file, checker),

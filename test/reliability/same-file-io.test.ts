@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyzeFile } from '../../lib/reliability/analyze.js';
 import { withProgram } from '../performance/helpers.js';
+import type { CompilerOptions } from 'typescript';
 
-function findingsFor(source: string, rule: string) {
-  return withProgram(source, {}, analyzeFile).filter(({ ruleId }) => ruleId === rule);
+function findingsFor(source: string, rule: string, options?: CompilerOptions) {
+  return withProgram(source, {}, analyzeFile, options).filter(({ ruleId }) => ruleId === rule);
 }
 
 test('flags Node stream connections that open the same path for truncating writes', () => {
@@ -42,6 +43,48 @@ test('flags Node stream connections that open the same path for truncating write
     [5, 6, 7, 8],
   );
   assert.ok(findings.every(({ message, fix }) => /truncat/.test(message) && !fix));
+});
+
+test('same-file streams require a valid Node write position', () => {
+  const source = [
+    "import * as fs from 'node:fs';",
+    "import { pipeline } from 'node:stream/promises';",
+    'export async function copy(file: string) {',
+    '  await pipeline(fs.createReadStream(file), fs.createWriteStream(file, { start: 1.5 }));',
+    '  await pipeline(fs.createReadStream(file), fs.createWriteStream(file, { start: null }));',
+    '  await pipeline(fs.createReadStream(file), fs.createWriteStream(file, { start: 9007199254740992 }));',
+    '  await pipeline(fs.createReadStream(file), fs.createWriteStream(file, { start: 2 }));',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsFor(source, 'same-file-stream-truncation').map(({ line }) => line),
+    [7],
+  );
+});
+
+test('discarded Node low-level writes distinguish a replaced fs member from a captured builtin', () => {
+  const source = [
+    "import fs from 'node:fs';",
+    "import { openSync, writeSync as write } from 'node:fs';",
+    'const alias = fs;',
+    'declare function replacement(fd: number, bytes: Uint8Array): number;',
+    'alias["writeSync"] = replacement;',
+    'export function copy(file: string, blocks: Uint8Array[]) {',
+    "  const descriptor = openSync(file, 'w');",
+    '  for (const block of blocks) fs.writeSync(descriptor, block);',
+    '  for (const block of blocks) write(descriptor, block);',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsFor(source, 'discarded-file-write-count').map(({ line }) => line),
+    [9],
+  );
+
+  const unmodified = source.replace('alias["writeSync"] = replacement;', 'alias.readFileSync;');
+  assert.deepEqual(
+    findingsFor(unmodified, 'discarded-file-write-count').map(({ line }) => line),
+    [8, 9],
+  );
 });
 
 test('discarded Node low-level byte counts report direct streamed buffer writes', () => {
@@ -105,11 +148,16 @@ test('discarded Node low-level writes distinguish calls that never return from o
       for (const block of blocks) { writeSync(descriptor, block); record(); }
       for (const block of blocks) { writeSync(descriptor, block); stopAsync(); }
       for (const block of blocks) { writeSync(descriptor, block); optionalStop?.(); }
+      for (const block of blocks) { writeSync(descriptor, block); stop?.(); }
     }
   `;
   assert.deepEqual(
     findingsFor(source, 'discarded-file-write-count').map(({ line }) => line),
     [13, 14, 15],
+  );
+  assert.deepEqual(
+    findingsFor(source, 'discarded-file-write-count', { strictNullChecks: false }).map(({ line }) => line),
+    [13, 14, 15, 16],
   );
 });
 

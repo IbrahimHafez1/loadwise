@@ -1,11 +1,17 @@
 import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
-import { constInitializer, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { exportOf, maxDepth, outermost, referencesOf } from './parse-failure-paths.js';
+import { constInitializer, staticMemberName, symbolOf, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { exportOf, maxDepth, outermost } from './parse-failure-paths.js';
 import { findingAt, isAccess, isIgnoredSource } from './source-helpers.js';
 import { walkNodes } from './walk.js';
 import type { CheckerAdapter, Finding, TypeAdapter } from '../shared/types.js';
-import type { Block, Expression, ExpressionStatement, Identifier, SourceFile } from 'typescript';
-import type { Scan } from './types/parse-failure.js';
+import type { Block, Expression, ExpressionStatement, Identifier, SourceFile, VariableDeclaration } from 'typescript';
+
+interface WriteDispatch {
+  checker: CheckerAdapter;
+  strictNullChecks: boolean;
+  otherHandleUses(): WeakSet<VariableDeclaration>;
+  changedWriteSync(): boolean;
+}
 
 function byteBuffer(type: TypeAdapter, checker: CheckerAdapter, depth = 0): boolean {
   const symbol = type.getSymbol();
@@ -40,24 +46,25 @@ function writableNodeFile(
     : opened?.module === 'fs/promises' && opened.name === 'open';
 }
 
-function neverReturns(expression: Expression | undefined, checker: CheckerAdapter): boolean {
+function neverReturns(expression: Expression | undefined, { checker, strictNullChecks }: WriteDispatch): boolean {
   const value = unwrapExpression(expression);
   if (!value) return false;
   const call = ts.isAwaitExpression(value) ? unwrapExpression(value.expression) : value;
   return (
     ts.isCallExpression(call) &&
-    !ts.isOptionalChain(call) &&
+    // Without strict null checking both compilers erase the undefined result of a skipped call.
+    (strictNullChecks || !ts.isOptionalChain(call)) &&
     (checker.getTypeAtLocation(value).flags & ts.TypeFlags.Never) !== 0
   );
 }
 
-function isStraightLine(block: Block, checker: CheckerAdapter, checked: WeakMap<Block, boolean>): boolean {
+function isStraightLine(block: Block, scan: WriteDispatch, checked: WeakMap<Block, boolean>): boolean {
   const saved = checked.get(block);
   if (saved !== undefined) return saved;
   const result = block.statements.every((statement) => {
-    if (ts.isExpressionStatement(statement)) return !neverReturns(statement.expression, checker);
+    if (ts.isExpressionStatement(statement)) return !neverReturns(statement.expression, scan);
     if (ts.isVariableStatement(statement))
-      return statement.declarationList.declarations.every(({ initializer }) => !neverReturns(initializer, checker));
+      return statement.declarationList.declarations.every(({ initializer }) => !neverReturns(initializer, scan));
     return ts.isEmptyStatement(statement);
   });
   checked.set(block, result);
@@ -66,7 +73,7 @@ function isStraightLine(block: Block, checker: CheckerAdapter, checked: WeakMap<
 
 function loopItem(
   statement: ExpressionStatement,
-  checker: CheckerAdapter,
+  scan: WriteDispatch,
   checked: WeakMap<Block, boolean>,
 ): Identifier | undefined {
   const body = statement.parent;
@@ -74,7 +81,7 @@ function loopItem(
   const initializer = ts.isForOfStatement(loop) ? loop.initializer : undefined;
   if (!initializer || !ts.isVariableDeclarationList(initializer)) return;
   if ((initializer.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
-  if (ts.isBlock(body) && !isStraightLine(body, checker, checked)) return;
+  if (ts.isBlock(body) && !isStraightLine(body, scan, checked)) return;
   const [binding] = initializer.declarations;
   return binding && ts.isIdentifier(binding.name) ? binding.name : undefined;
 }
@@ -89,19 +96,58 @@ function isDirectHandleUse(reference: Identifier): boolean {
   return (name === 'write' || name === 'close') && ts.isCallExpression(call) && call.expression === accessed;
 }
 
-function hasLocalHandleDispatch(expression: Expression, scan: Scan): boolean {
+function collectOtherHandleUses(sourceFile: SourceFile, checker: CheckerAdapter): WeakSet<VariableDeclaration> {
+  const names = new Set<string>();
+  walkNodes(sourceFile, (node) => {
+    if (!ts.isVariableDeclaration(node) || !ts.isIdentifier(node.name)) return;
+    const initializer = unwrapExpression(node.initializer);
+    if (initializer && ts.isAwaitExpression(initializer)) names.add(node.name.text);
+  });
+  const otherUses = new WeakSet<VariableDeclaration>();
+  // These local const bindings can only be referenced within their declaring block. Index uses
+  // of all candidates together and let each write query the binding once.
+  walkNodes(sourceFile, (node) => {
+    if (!ts.isIdentifier(node) || !names.has(node.text) || isDirectHandleUse(node)) return;
+    for (const declaration of symbolOf(node, checker)?.declarations ?? []) {
+      if (ts.isVariableDeclaration(declaration) && declaration.name !== node) otherUses.add(declaration);
+    }
+  });
+  return otherUses;
+}
+
+function hasWriteSyncAssignment(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
+  let changed = false;
+  walkNodes(sourceFile, (node) => {
+    if (
+      isAccess(node) &&
+      staticMemberName(node) === 'writeSync' &&
+      ts.isAssignmentTarget(node) &&
+      exportOf(node, checker)?.module === 'fs'
+    ) {
+      changed = true;
+      return true;
+    }
+  });
+  return changed;
+}
+
+function hasLocalHandleDispatch(expression: Expression, scan: WriteDispatch): boolean {
   const receiver = unwrapExpression(expression);
   if (!ts.isIdentifier(receiver) || !writableNodeFile(receiver, scan.checker, 'handle')) return false;
   const declaration = scan.checker.getSymbolAtLocation(receiver)?.valueDeclaration;
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
   const statement = declaration.parent.parent;
   if (!ts.isVariableStatement(statement) || !ts.isBlock(statement.parent)) return false;
-  return referencesOf(declaration, declaration.name, scan, statement.parent).every(isDirectHandleUse);
+  return !scan.otherHandleUses().has(declaration);
 }
 
-function discardedChunk(statement: ExpressionStatement, scan: Scan, checked: WeakMap<Block, boolean>): boolean {
+function discardedChunk(
+  statement: ExpressionStatement,
+  scan: WriteDispatch,
+  checked: WeakMap<Block, boolean>,
+): boolean {
   const { checker } = scan;
-  const item = loopItem(statement, checker, checked);
+  const item = loopItem(statement, scan, checked);
   if (!item) return false;
   const value = unwrapExpression(statement.expression);
   const awaited = ts.isAwaitExpression(value);
@@ -125,28 +171,35 @@ function discardedChunk(statement: ExpressionStatement, scan: Scan, checked: Wea
       hasLocalHandleDispatch(member.expression, scan)
     );
   }
-  const target = exportOf(call.expression, checker);
+  const callee = unwrapExpression(call.expression);
+  const target = exportOf(callee, checker);
   return (
     call.arguments.length === 2 &&
     target?.module === 'fs' &&
     target.name === 'writeSync' &&
-    writableNodeFile(call.arguments[0], checker, 'descriptor')
+    writableNodeFile(call.arguments[0], checker, 'descriptor') &&
+    (!isAccess(callee) || !scan.changedWriteSync())
   );
 }
 
-function checkDiscardedWriteCounts(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
+function checkDiscardedWriteCounts(
+  sourceFile: SourceFile,
+  file: string,
+  checker: CheckerAdapter,
+  strictNullChecks: boolean,
+): Finding[] {
   if (
     (!sourceFile.text.includes('writeSync') && !sourceFile.text.includes('open')) ||
     isIgnoredSource(sourceFile, file)
   )
     return [];
-  const scan: Scan = {
-    sourceFile,
+  let otherHandleUses: WeakSet<VariableDeclaration> | undefined;
+  let changedWriteSync: boolean | undefined;
+  const scan: WriteDispatch = {
     checker,
-    ids: new Map(),
-    references: new Map(),
-    callSites: new Map(),
-    wrappers: new Map(),
+    strictNullChecks,
+    otherHandleUses: () => (otherHandleUses ??= collectOtherHandleUses(sourceFile, checker)),
+    changedWriteSync: () => (changedWriteSync ??= hasWriteSyncAssignment(sourceFile, checker)),
   };
   const findings: Finding[] = [];
   const checked = new WeakMap<Block, boolean>();

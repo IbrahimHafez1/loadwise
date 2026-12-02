@@ -8,7 +8,13 @@ import {
 import { exportOf, pathKeys } from './parse-failure-paths.js';
 import { findingAt, isAccess, isIgnoredSource } from './source-helpers.js';
 import { walkNodes } from './walk.js';
-import type { CallExpression, Expression, ObjectLiteralElementLike, SourceFile } from 'typescript';
+import type {
+  CallExpression,
+  Expression,
+  ObjectLiteralElementLike,
+  ObjectLiteralExpression,
+  SourceFile,
+} from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 import type { Scan } from './types/parse-failure.js';
 
@@ -53,10 +59,20 @@ function isLiteralWriteOption(property: ObjectLiteralElementLike): boolean {
   );
 }
 
+function validWriteStart(options: ObjectLiteralExpression): boolean {
+  const start = effectiveProperty(options, 'start');
+  if (!start) return true;
+  if (start === 'unknown' || !ts.isPropertyAssignment(start)) return false;
+  const offset = unwrapExpression(start.initializer);
+  // Node validates the effective start as a nonnegative safe integer before opening the file.
+  return ts.isNumericLiteral(offset) && Number.isSafeInteger(Number(offset.text));
+}
+
 function truncatingStream(options: Expression | undefined): boolean {
   const value = unwrapExpression(options);
   if (!value) return true;
   if (!ts.isObjectLiteralExpression(value) || !value.properties.every(isLiteralWriteOption)) return false;
+  if (!validWriteStart(value)) return false;
   const descriptor = effectiveProperty(value, 'fd');
   if (
     descriptor &&
