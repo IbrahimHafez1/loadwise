@@ -443,6 +443,40 @@ function isStaticInitializationVector(node: Expression, context: SecurityRuleCon
   );
 }
 
+const aesKeyWrapAlgorithm = /^(?:id-)?aes(?:128|192|256)-wrap$/i;
+
+function isRfc3394DefaultIv(node: Expression, context: SecurityRuleContext) {
+  const value = resolveConstant(node, context.checker);
+  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return false;
+  const { expression: receiver, name } = value.expression;
+  if (!ts.isIdentifier(receiver) || receiver.text !== 'Buffer') return false;
+  if (name.text === 'alloc') {
+    const size = value.arguments[0] && ts.skipOuterExpressions(value.arguments[0]);
+    const fill = value.arguments[1] && ts.skipOuterExpressions(value.arguments[1]);
+    return (
+      Boolean(size && ts.isNumericLiteral(size) && Number(size.text) === 8) &&
+      Boolean(fill && ts.isNumericLiteral(fill) && Number(fill.text) === 0xa6)
+    );
+  }
+  if (name.text !== 'from') return false;
+  const source = value.arguments[0] && ts.skipOuterExpressions(value.arguments[0]);
+  const encoding = value.arguments[1] && ts.skipOuterExpressions(value.arguments[1]);
+  if (
+    source &&
+    ts.isStringLiteralLike(source) &&
+    encoding &&
+    ts.isStringLiteralLike(encoding) &&
+    encoding.text.toLowerCase() === 'hex'
+  ) {
+    return source.text.toLowerCase() === 'a6a6a6a6a6a6a6a6';
+  }
+  if (!source || !ts.isArrayLiteralExpression(source)) return false;
+  return (
+    source.elements.length === 8 &&
+    source.elements.every((element) => ts.isNumericLiteral(element) && Number(element.text) === 0xa6)
+  );
+}
+
 function weaknessOf(name: string, call: CallExpression, context: SecurityRuleContext): string | undefined {
   if (name === 'createCipher' || name === 'createDecipher')
     return 'the deprecated `' + name + '` derives its key without a salt and uses no IV';
@@ -452,8 +486,11 @@ function weaknessOf(name: string, call: CallExpression, context: SecurityRuleCon
     return /-ecb$/i.test(algorithm)
       ? 'ECB mode encrypts equal blocks to equal output'
       : `${algorithm} is a broken or outdated cipher`;
-  if (call.arguments[2] && isStaticInitializationVector(call.arguments[2], context))
+  if (call.arguments[2] && isStaticInitializationVector(call.arguments[2], context)) {
+    if (algorithm && aesKeyWrapAlgorithm.test(algorithm) && isRfc3394DefaultIv(call.arguments[2], context))
+      return undefined;
     return 'a fixed IV makes equal messages encrypt identically';
+  }
 }
 
 function checkCipher(call: CallExpression, context: SecurityRuleContext) {

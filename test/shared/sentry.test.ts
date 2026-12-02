@@ -221,6 +221,38 @@ test('reportCrash never follows a redirect from the configured loopback endpoint
   assert.deepEqual(requests, ['/api/123/envelope/']);
 });
 
+test('global crash handlers explain failures on stderr regardless of telemetry delivery', () => {
+  const moduleUrl = new URL('../../lib/shared/system/sentry.js', import.meta.url).href;
+  for (const trigger of ['throw new Error(message)', 'Promise.reject(message)']) {
+    for (const delivery of ['return {ok:true}', 'throw new Error("offline")']) {
+      const script = [
+        `import {installGlobalCrashHandlers, parseSentryDsn} from ${JSON.stringify(moduleUrl)};`,
+        `globalThis.fetch = async () => { ${delivery} };`,
+        "installGlobalCrashHandlers('check', parseSentryDsn('http://test@127.0.0.1/1'));",
+        "const message = 'fixture' + String.fromCharCode(27) + ' failed';",
+        `setImmediate(() => { ${trigger}; });`,
+      ].join('\n');
+      const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+      assert.equal(child.status, 2, child.stderr);
+      assert.equal(child.stdout, '');
+      assert.equal(child.stderr.trim(), 'Unexpected Loadwise error: fixture\uFFFD failed');
+    }
+  }
+});
+
+test('global crash handlers still exit with status 2 when the thrown value cannot be converted to a string', () => {
+  const moduleUrl = new URL('../../lib/shared/system/sentry.js', import.meta.url).href;
+  const script = [
+    `import {installGlobalCrashHandlers, parseSentryDsn} from ${JSON.stringify(moduleUrl)};`,
+    'globalThis.fetch = async () => ({ok:true});',
+    "installGlobalCrashHandlers('check', parseSentryDsn('http://test@127.0.0.1/1'));",
+    'setImmediate(() => { throw Object.create(null); });',
+  ].join('\n');
+  const child = spawnSync(process.execPath, ['--input-type=module', '-e', script], { encoding: 'utf8' });
+  assert.equal(child.status, 2, child.stderr);
+  assert.equal(child.stderr.trim(), 'Unexpected Loadwise error: unprintable error value');
+});
+
 test('isExpectedCliError classifies CliUsageError regardless of message wording and rejects unexpected errors', async () => {
   const { CliUsageError, isExpectedCliError } = await import('../../lib/shared/system/sentry.js');
   assert.equal(isExpectedCliError(new CliUsageError('--only needs at least one finding id.')), true);

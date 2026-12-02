@@ -7,12 +7,13 @@ interface PerfWatchOptions {
   cwd: string;
   env: NodeJS.ProcessEnv;
   onFindings(findings: Finding[]): void;
-  onError(error: Error): void;
+  onError(error: Error, reportUnavailable: boolean): void;
   onExit(error: Error): void;
 }
 
 interface PerfWatchReport {
   findings?: unknown;
+  watchError?: unknown;
 }
 
 export interface PerfWatchHandle {
@@ -26,7 +27,7 @@ export interface PerfWatchHandle {
 function startPerfWatch({ script, project, cwd, env, onFindings, onError, onExit }: PerfWatchOptions): PerfWatchHandle {
   const child = spawn(process.execPath, [script, 'perf', '-p', project, '--watch', '--json'], {
     cwd,
-    env,
+    env: { ...env, LOADWISE_EDITOR_WATCH_EVENTS: '1' },
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -42,18 +43,20 @@ function startPerfWatch({ script, project, cwd, env, onFindings, onError, onExit
         new Error(
           'Watch mode printed an unreadable report: ' + (error instanceof Error ? error.message : String(error)),
         ),
+        true,
       );
       return;
     }
-    if (report && Array.isArray(report.findings)) onFindings(report.findings);
-    else onError(new Error('Watch mode returned an invalid findings report.'));
+    if (typeof report?.watchError === 'string') onError(new Error(report.watchError), true);
+    else if (report && Array.isArray(report.findings)) onFindings(report.findings);
+    else onError(new Error('Watch mode returned an invalid findings report.'), true);
   }
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk: string) => {
     if (child.killed) return;
     if (pending.length + chunk.length > maxPendingBytes) {
       pending = '';
-      onError(new Error('Watch mode output exceeded maximum buffer size.'));
+      onError(new Error('Watch mode output exceeded maximum buffer size.'), true);
       child.kill('SIGKILL');
       return;
     }
@@ -68,7 +71,7 @@ function startPerfWatch({ script, project, cwd, env, onFindings, onError, onExit
   child.stderr.setEncoding('utf8');
   child.stderr.on('data', (text: string) => {
     if (child.killed) return;
-    if (text.trim()) onError(new Error(text.trim()));
+    if (text.trim()) onError(new Error(text.trim()), false);
   });
   function finish(error: Error): void {
     if (stopped) return;

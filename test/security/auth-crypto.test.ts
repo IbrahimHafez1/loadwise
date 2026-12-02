@@ -509,6 +509,22 @@ test('tls-verification-disabled keeps a spread false whose replacement may leave
   assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [3, 4, 5, 6, 7]);
 });
 
+test('insecure-cipher allows RFC 3394 default IV for AES key wrap and still flags other static IVs', () => {
+  const source = [
+    "import crypto from 'node:crypto';",
+    'const rfcIv = Buffer.alloc(8, 0xa6);',
+    "const hexIv = Buffer.from('a6a6a6a6a6a6a6a6', 'hex');",
+    'const arrIv = Buffer.from([0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6, 0xa6]);',
+    'const customIv = Buffer.alloc(8, 0);',
+    "export const wrap1 = crypto.createCipheriv('id-aes256-wrap', Buffer.alloc(32), rfcIv);",
+    "export const wrap2 = crypto.createCipheriv('aes128-wrap', Buffer.alloc(16), hexIv);",
+    "export const wrap3 = crypto.createCipheriv('id-aes192-wrap', Buffer.alloc(24), arrIv);",
+    "export const badWrap = crypto.createCipheriv('id-aes256-wrap', Buffer.alloc(32), customIv);",
+    "export const badGcm = crypto.createCipheriv('aes-256-gcm', Buffer.alloc(32), rfcIv);",
+  ].join('\n');
+  assert.deepEqual(lines(lint(source), 'insecure-cipher'), [9, 10]);
+});
+
 test('tls-verification-disabled suppresses servers without requestCert and tailors mTLS server guidance', () => {
   const source = [
     "import tls from 'node:tls';",

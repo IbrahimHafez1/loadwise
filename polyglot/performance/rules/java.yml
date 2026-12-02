@@ -9,8 +9,11 @@ rule:
   all:
     - any:
         - pattern: java.util.regex.Pattern.compile($PAT)
+        - pattern: java.util.regex.Pattern.compile($PAT, $FLAGS)
         - all:
-            - pattern: Pattern.compile($PAT)
+            - any:
+                - pattern: Pattern.compile($PAT)
+                - pattern: Pattern.compile($PAT, $FLAGS)
             - inside:
                 kind: program
                 stopBy: end
@@ -45,6 +48,26 @@ rule:
 constraints:
   PAT:
     kind: string_literal
+  FLAGS:
+    not:
+      any:
+        - has: { kind: method_invocation, stopBy: end }
+        - has: { kind: ternary_expression, stopBy: end }
+        - kind: identifier
+        - has:
+            stopBy: end
+            kind: identifier
+            not:
+              any:
+                - regex: '^(java|util|regex|Pattern)$'
+                - inside:
+                    kind: field_access
+                    field: field
+                    has: { field: object, pattern: Pattern }
+                - inside:
+                    kind: field_access
+                    field: field
+                    has: { field: object, pattern: java.util.regex.Pattern }
 
 ---
 id: java-string-concat-in-loop
