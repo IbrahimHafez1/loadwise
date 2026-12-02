@@ -80,14 +80,6 @@ function walkAll(root: Node, visit: (node: Node) => void): void {
   })(root);
 }
 
-function containsReturnValue(body: Node): boolean {
-  let found = false;
-  walkSkippingFunctions(body, (node: Node) => {
-    if (ts.isReturnStatement(node) && node.expression) found = true;
-  });
-  return found;
-}
-
 function effectCallback(call: CallExpression, checker: CheckerAdapter) {
   const callback = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
   const isFunction = callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback));
@@ -107,7 +99,6 @@ export {
   REACT_MODULES,
   VUE_MODULES,
   calleeName,
-  containsReturnValue,
   declaredInDomLibrary,
   domSymbolOf,
   effectCallback,

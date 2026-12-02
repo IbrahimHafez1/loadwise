@@ -7,6 +7,7 @@ import type {
   CallExpression,
   Expression,
   FunctionExpression,
+  Identifier,
   NewExpression,
   Node,
   PropertyAccessExpression,
@@ -157,6 +158,63 @@ function guardsSharedBinding(
   );
 }
 
+function isOutsideOwner(node: Node, owner: RepeatOwner): boolean {
+  return node.getSourceFile() !== owner.getSourceFile() || node.pos < owner.pos || node.end > owner.end;
+}
+
+function isPersistentTarget(target: Expression, owner: RepeatOwner, checker: CheckerAdapter): boolean {
+  if (ts.isIdentifier(target)) {
+    const declaration = checker.getSymbolAtLocation(target)?.valueDeclaration;
+    return Boolean(declaration && isOutsideOwner(declaration, owner));
+  }
+  let root: Expression = target;
+  while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) {
+    root = unwrapExpression(root.expression);
+  }
+  if (root.kind === ts.SyntaxKind.ThisKeyword) {
+    const thisOwner = thisBindingOwner(target);
+    return Boolean(thisOwner && isOutsideOwner(thisOwner, owner));
+  }
+  if (ts.isIdentifier(root)) {
+    const declaration = aliasedDeclaration(root, checker);
+    return Boolean(declaration && isOutsideOwner(declaration, owner));
+  }
+  return false;
+}
+
+// An object literal only binds `this` for its methods and accessors, not for property initializers.
+function thisBindingOwner(target: Node): Node | undefined {
+  for (let child: Node = target, current = target.parent; current; child = current, current = current.parent) {
+    if (ts.isClassLike(current)) return current;
+    if (ts.isObjectLiteralExpression(current) && ts.isFunctionLike(child) && !ts.isArrowFunction(child)) return current;
+  }
+}
+
+// Follows `const alias = other` chains so a loop-local alias of shared storage is still shared.
+function aliasedDeclaration(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
+  let current = identifier;
+  for (let depth = 0; depth < 8; depth++) {
+    const declaration = resolvedSymbol(current, checker)?.valueDeclaration;
+    if (
+      !declaration ||
+      !ts.isVariableDeclaration(declaration) ||
+      !(declaration.parent.flags & ts.NodeFlags.Const) ||
+      !declaration.initializer
+    )
+      return declaration;
+    const initializer = unwrapExpression(declaration.initializer);
+    if (!ts.isIdentifier(initializer)) return declaration;
+    current = initializer;
+  }
+  return resolvedSymbol(current, checker)?.valueDeclaration;
+}
+
+// An imported binding has no value declaration of its own; follow it to the exporting module.
+function resolvedSymbol(identifier: Identifier, checker: CheckerAdapter) {
+  const symbol = checker.getSymbolAtLocation(identifier);
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
 function cachedInitialization(node: Node, owner: RepeatOwner, checker: CheckerAdapter) {
   let destination: Expression | undefined;
   for (
@@ -166,7 +224,8 @@ function cachedInitialization(node: Node, owner: RepeatOwner, checker: CheckerAd
   ) {
     if (ts.isBinaryExpression(parent) && parent.right === child) {
       const operator = parent.operatorToken.kind;
-      if (cachingOperators().includes(operator)) return true;
+      if (cachingOperators().includes(operator) && isPersistentTarget(unwrapExpression(parent.left), owner, checker))
+        return true;
       if (operator === ts.SyntaxKind.EqualsToken) destination = unwrapExpression(parent.left);
     }
     if (destination && ts.isIfStatement(parent) && child === parent.thenStatement) {
@@ -174,7 +233,8 @@ function cachedInitialization(node: Node, owner: RepeatOwner, checker: CheckerAd
       if (
         ts.isPrefixUnaryExpression(guard) &&
         guard.operator === ts.SyntaxKind.ExclamationToken &&
-        unwrapExpression(guard.operand).getText() === destination.getText()
+        unwrapExpression(guard.operand).getText() === destination.getText() &&
+        isPersistentTarget(destination, owner, checker)
       )
         return true;
       if (guardsSharedBinding(guard, destination, owner, checker)) return true;
