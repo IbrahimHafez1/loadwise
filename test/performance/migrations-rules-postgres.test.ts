@@ -29,6 +29,7 @@ function checkCode(text: string, file = 'migration.ts', registry = createPostgre
 const rules = (findings: MigrationFinding[]) => findings.map((finding: MigrationFinding) => finding.ruleId);
 const only = (findings: MigrationFinding[], ruleId: string) =>
   findings.filter((finding: MigrationFinding) => finding.ruleId === ruleId);
+const locations = (findings: MigrationFinding[]) => findings.map(({ line, column }) => [line, column]);
 const withLockTimeout = (sql: string) => "SET lock_timeout = '5s';\n" + sql;
 
 function assertFindingShape(finding: MigrationFinding) {
@@ -40,6 +41,283 @@ function assertFindingShape(finding: MigrationFinding) {
 
 describe('Postgres locking rules', () => {
   before(() => prepareDialect('postgres'));
+
+  test('warns when LOCK TABLE takes ACCESS EXCLUSIVE on an existing relation', () => {
+    const findings = checkSql(
+      [
+        'BEGIN;',
+        'CREATE TABLE fresh (id int);',
+        'LOCK TABLE fresh, app.orders IN ACCESS EXCLUSIVE MODE;',
+        'LOCK TABLE app.orders IN ACCESS SHARE MODE;',
+        'LOCK TABLE app.users;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    const warnings = only(findings, 'migration-table-access-exclusive-lock');
+    assert.deepEqual(
+      warnings.map(({ line }) => line),
+      [3, 5],
+    );
+    assert.match(warnings[0].message, /"app"\."orders".*ACCESS EXCLUSIVE.*reads and writes/);
+    assert.match(warnings[1].message, /"app"\."users"/);
+  });
+
+  test('LOCK TABLE exempts only a table created in its current transaction', () => {
+    const warnings = only(
+      checkSql(
+        [
+          'BEGIN;',
+          'CREATE TABLE published (id int);',
+          'COMMIT;',
+          'BEGIN;',
+          'CREATE TABLE fresh (id int);',
+          'ALTER TABLE fresh RENAME TO pending;',
+          'LOCK TABLE published IN ACCESS EXCLUSIVE MODE;',
+          'LOCK TABLE pending IN ACCESS EXCLUSIVE MODE;',
+          'COMMIT;',
+        ].join('\n'),
+      ),
+      'migration-table-access-exclusive-lock',
+    );
+    assert.deepEqual(
+      warnings.map(({ line }) => line),
+      [7],
+    );
+  });
+
+  test('LOCK TABLE traces new tables through rolled-back search_path changes only', () => {
+    const findings = (afterSetting: string) =>
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'CREATE TABLE fresh (id int);',
+            'SAVEPOINT before_setting;',
+            'SET LOCAL search_path = staging;',
+            afterSetting,
+            'LOCK TABLE fresh;',
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(findings('ROLLBACK TO before_setting;'), []);
+    assert.deepEqual(locations(findings('RELEASE before_setting;')), [[6, 1]]);
+  });
+
+  test('LOCK TABLE preserves proven creation through CREATE TABLE IF NOT EXISTS', () => {
+    const findings = (earlier: string) =>
+      only(
+        checkSql(
+          ['BEGIN;', earlier, 'CREATE TABLE IF NOT EXISTS fresh (id int);', 'LOCK TABLE fresh;', 'COMMIT;'].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(findings('CREATE TABLE fresh (id int);'), []);
+    assert.deepEqual(locations(findings('')), [[4, 1]]);
+  });
+
+  test('LOCK TABLE invalidates creation proof after a possible alias is dropped', () => {
+    const findings = (end: string) =>
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'SET LOCAL search_path = staging, public;',
+            'CREATE TABLE orders (id int);',
+            'SAVEPOINT before_drop;',
+            'DROP TABLE staging.orders;',
+            end,
+            'LOCK TABLE orders;',
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(locations(findings('RELEASE before_drop;')), [[7, 1]]);
+    assert.deepEqual(findings('ROLLBACK TO before_drop;'), []);
+  });
+
+  test('LOCK TABLE accounts for schema moves and skips the timeout warning for NOWAIT', () => {
+    const findings = checkSql(
+      [
+        'BEGIN;',
+        'CREATE TABLE staging.orders (id int);',
+        'ALTER TABLE staging.orders SET SCHEMA archive;',
+        'ALTER TABLE public.orders SET SCHEMA staging;',
+        'LOCK TABLE staging.orders IN ACCESS EXCLUSIVE MODE NOWAIT;',
+        'LOCK TABLE public.customers IN ACCESS EXCLUSIVE MODE;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    assert.deepEqual(locations(only(findings, 'migration-table-access-exclusive-lock')), [
+      [5, 1],
+      [6, 1],
+    ]);
+    assert.deepEqual(locations(only(findings, 'migration-missing-lock-timeout')), [[6, 1]]);
+    assert.deepEqual(
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'CREATE TABLE staging.fresh (id int);',
+            'ALTER TABLE staging.fresh SET SCHEMA archive;',
+            'LOCK TABLE archive.fresh;',
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      ),
+      [],
+    );
+  });
+
+  test('recursive LOCK TABLE may reach existing descendants attached to a new parent', () => {
+    for (const { createParent, attach } of [
+      {
+        createParent: 'CREATE TABLE app.parent (id int);',
+        attach: 'ALTER TABLE app.child INHERIT app.parent;',
+      },
+      {
+        createParent: 'CREATE TABLE app.parent (id int) PARTITION BY RANGE (id);',
+        attach: 'ALTER TABLE app.parent ATTACH PARTITION app.child FOR VALUES FROM (0) TO (100);',
+      },
+    ]) {
+      const warnings = only(
+        checkSql(
+          ['BEGIN;', createParent, attach, 'LOCK TABLE ONLY app.parent;', 'LOCK TABLE app.parent;', 'COMMIT;'].join(
+            '\n',
+          ),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+      assert.deepEqual(locations(warnings), [[5, 1]]);
+      assert.match(warnings[0].message, /descendants/);
+    }
+  });
+
+  test('recursive LOCK TABLE exempts descendants proven new when attached', () => {
+    for (const { createParent, attach } of [
+      {
+        createParent: 'CREATE TABLE app.parent (id int);',
+        attach: 'ALTER TABLE app.child INHERIT app.parent;',
+      },
+      {
+        createParent: 'CREATE TABLE app.parent (id int) PARTITION BY RANGE (id);',
+        attach: 'ALTER TABLE app.parent ATTACH PARTITION app.child FOR VALUES FROM (0) TO (100);',
+      },
+    ]) {
+      const warnings = (finish: string) =>
+        only(
+          checkSql(
+            [
+              'BEGIN;',
+              createParent,
+              'SAVEPOINT before_child;',
+              'CREATE TABLE app.child (id int);',
+              finish,
+              attach,
+              'LOCK TABLE app.parent;',
+              'COMMIT;',
+            ].join('\n'),
+          ),
+          'migration-table-access-exclusive-lock',
+        );
+      assert.deepEqual(warnings('RELEASE before_child;'), []);
+      assert.deepEqual(locations(warnings('ROLLBACK TO before_child;')), [[7, 1]]);
+    }
+    const nested = only(
+      checkSql(
+        [
+          'BEGIN;',
+          'CREATE TABLE app.parent (id int);',
+          'CREATE TABLE app.child (id int);',
+          'ALTER TABLE app.existing INHERIT app.child;',
+          'ALTER TABLE app.child INHERIT app.parent;',
+          'LOCK TABLE app.parent;',
+          'COMMIT;',
+        ].join('\n'),
+      ),
+      'migration-table-access-exclusive-lock',
+    );
+    assert.deepEqual(locations(nested), [[6, 1]]);
+  });
+
+  test('recursive LOCK TABLE checks all known grandchildren at the lock point', () => {
+    const attach = 'ALTER TABLE child INHERIT parent;';
+    const attachGrandchild = 'ALTER TABLE grandchild INHERIT child;';
+    const warnings = (createGrandchild: string, attachments = [attach, attachGrandchild]) =>
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'CREATE TABLE parent (id int);',
+            'CREATE TABLE child (id int);',
+            createGrandchild,
+            ...attachments,
+            'LOCK TABLE parent;',
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(warnings('CREATE TABLE grandchild (id int);'), []);
+    assert.deepEqual(warnings('CREATE TABLE grandchild (id int);', [attachGrandchild, attach]), []);
+    assert.deepEqual(locations(warnings('-- Existing grandchild')), [[7, 1]]);
+  });
+
+  test('LOCK TABLE follows the current Knex connection and active intermediate savepoints', () => {
+    const findings = checkCode(
+      [
+        'exports.config = { transaction: false };',
+        'exports.up = async (knex) => {',
+        '  await knex.transaction(async (trx) => {',
+        "    await trx.raw('CREATE TABLE fresh (id int);');",
+        '    await knex.transaction(async (otherTrx) => {',
+        "      await otherTrx.raw('LOCK TABLE fresh;');",
+        '    });',
+        "    await trx.raw('LOCK TABLE fresh;');",
+        '    await trx.transaction(async (innerTrx) => {',
+        "      await innerTrx.raw('CREATE TABLE intermediate (id int);');",
+        '      await innerTrx.transaction(async (deepTrx) => {',
+        "        await deepTrx.raw('LOCK TABLE intermediate;');",
+        '      });',
+        '    });',
+        '    await trx.transaction(async (siblingTrx) => {',
+        "      await siblingTrx.raw('LOCK TABLE intermediate;');",
+        '    });',
+        '  });',
+        '};',
+      ].join('\n'),
+      '20260101_setup.js',
+    );
+    assert.deepEqual(
+      only(findings, 'migration-table-access-exclusive-lock').map(({ line }) => line),
+      [6, 16],
+    );
+  });
+
+  test('LOCK TABLE follows outer creation across non-replacing Knex savepoint changes', () => {
+    const warnings = (change: string) =>
+      only(
+        checkCode(
+          [
+            'exports.config = { transaction: false };',
+            'exports.up = async (knex) => {',
+            '  await knex.transaction(async (trx) => {',
+            "    await trx.raw('CREATE TABLE fresh (id int);');",
+            `    await trx.transaction(async (innerTrx) => { await innerTrx.raw('${change}'); });`,
+            "    await trx.raw('LOCK TABLE fresh;');",
+            '  });',
+            '};',
+          ].join('\n'),
+          '20260101_setup.js',
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(warnings('ALTER TABLE fresh ADD COLUMN note text;'), []);
+    assert.equal(warnings('ALTER TABLE fresh RENAME TO former;')[0]?.line, 6);
+  });
 
   test('CREATE INDEX on an existing table without CONCURRENTLY, worded for Prisma', () => {
     const findings = checkSql(withLockTimeout('CREATE INDEX "order_created_idx" ON "Order" ("createdAt");'), 'prisma');
@@ -673,8 +951,163 @@ describe('Postgres constraint rules', () => {
     );
     const findings = checkSql(sql, 'prisma');
     assert.deepEqual(rules(findings), ['migration-constraint-not-valid']);
-    assert.equal(findings[0].line, 3);
+    assert.deepEqual(locations(findings), [[3, 40]]);
     assert.match(findings[0].message, /same transaction as its `NOT VALID` add/);
+  });
+
+  test('VALIDATE distinguishes separate transaction intervals and the framework transaction default', () => {
+    const add = 'ALTER TABLE staging.orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;';
+    const validate = 'ALTER TABLE staging.orders VALIDATE CONSTRAINT positive;';
+    const findings = (sql: string, framework?: string) =>
+      only(checkSql(withLockTimeout(sql), framework), 'migration-constraint-not-valid');
+    for (const boundary of ['COMMIT; BEGIN;', 'ROLLBACK; BEGIN;', 'COMMIT AND CHAIN;']) {
+      assert.deepEqual(findings(`BEGIN; ${add} ${boundary} ${validate} COMMIT;`), [], boundary);
+    }
+    assert.deepEqual(findings(`${add} ${validate}`), []);
+    assert.deepEqual(locations(findings([add, validate].join('\n'), 'drizzle')), [[3, 48]]);
+  });
+
+  test('VALIDATE distinguishes tables sharing the same constraint name', () => {
+    const add = 'ALTER TABLE staging.orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;';
+    const findings = (table: string) =>
+      only(
+        checkSql(
+          withLockTimeout(['BEGIN;', add, `ALTER TABLE ${table} VALIDATE CONSTRAINT positive;`, 'COMMIT;'].join('\n')),
+        ),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(findings('public.orders'), []);
+    assert.deepEqual(findings('staging.invoices'), []);
+    assert.deepEqual(locations(findings('orders')), [[4, 40]]);
+    assert.match(findings('orders')[0].contextualReason ?? '', /search path/);
+    assert.deepEqual(locations(findings('staging.orders')), [[4, 48]]);
+  });
+
+  test('VALIDATE only traces an add that survives rollback to a savepoint', () => {
+    const add = 'ALTER TABLE orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;';
+    const validate = 'ALTER TABLE orders VALIDATE CONSTRAINT positive;';
+    const findingsAfter = (steps: string[]) =>
+      only(
+        checkSql(withLockTimeout(['BEGIN;', ...steps, validate, 'COMMIT;'].join('\n'))),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(findingsAfter(['SAVEPOINT before_add;', add, 'ROLLBACK TO before_add;']), []);
+    assert.deepEqual(locations(findingsAfter([add, 'SAVEPOINT after_add;', 'ROLLBACK TO after_add;'])), [[6, 40]]);
+    assert.deepEqual(locations(findingsAfter(['SAVEPOINT before_add;', add, 'RELEASE before_add;'])), [[6, 40]]);
+  });
+
+  test('VALIDATE traces constraint adds through rolled-back search_path changes only', () => {
+    const findings = (afterSetting: string) =>
+      only(
+        checkSql(
+          withLockTimeout(
+            [
+              'BEGIN;',
+              'ALTER TABLE orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;',
+              'SAVEPOINT before_setting;',
+              'SET LOCAL search_path = staging;',
+              afterSetting,
+              'ALTER TABLE orders VALIDATE CONSTRAINT positive;',
+              'COMMIT;',
+            ].join('\n'),
+          ),
+        ),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(locations(findings('ROLLBACK TO before_setting;')), [[7, 40]]);
+    assert.deepEqual(findings('RELEASE before_setting;'), []);
+  });
+
+  test('VALIDATE follows table renames that survive within the current transaction', () => {
+    const add = 'ALTER TABLE staging.orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;';
+    const rename = 'ALTER TABLE staging.orders RENAME TO archived_orders;';
+    const findings = (steps: string[], table: string) =>
+      only(
+        checkSql(
+          withLockTimeout(
+            ['BEGIN;', add, ...steps, `ALTER TABLE ${table} VALIDATE CONSTRAINT positive;`, 'COMMIT;'].join('\n'),
+          ),
+        ),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(locations(findings([rename], 'staging.archived_orders')), [[5, 57]]);
+    assert.deepEqual(
+      locations(
+        findings(
+          [rename, 'ALTER TABLE staging.archived_orders RENAME TO completed_orders;'],
+          'staging.completed_orders',
+        ),
+      ),
+      [[6, 58]],
+    );
+    assert.deepEqual(findings([rename], 'public.archived_orders'), []);
+    assert.deepEqual(
+      findings(
+        [rename, 'CREATE TABLE staging.orders (total int CONSTRAINT positive CHECK (total > 0));'],
+        'staging.orders',
+      ),
+      [],
+    );
+    const rollback = ['SAVEPOINT before_rename;', rename, 'ROLLBACK TO before_rename;'];
+    assert.deepEqual(locations(findings(rollback, 'staging.orders')), [[7, 48]]);
+    assert.deepEqual(findings(rollback, 'staging.archived_orders'), []);
+  });
+
+  test('VALIDATE distinguishes separate Knex transaction callbacks', () => {
+    const add = 'ALTER TABLE orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;';
+    const validate = 'ALTER TABLE orders VALIDATE CONSTRAINT positive;';
+    const findings = (body: string) =>
+      only(
+        checkCode(
+          `exports.config = { transaction: false }; exports.up = async (knex) => { ${body} };`,
+          '20260101_setup.js',
+        ),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(
+      findings(
+        `await knex.transaction(async (trx) => { await trx.raw('${add}'); });
+         await knex.transaction(async (trx) => { await trx.raw('${validate}'); });`,
+      ),
+      [],
+    );
+    const body = [
+      'await knex.transaction(async (trx) => {',
+      `  await trx.raw('${add}');`,
+      `  await trx.raw('${validate}');`,
+      '});',
+    ].join('\n');
+    assert.deepEqual(locations(findings(body)), [[3, 57]]);
+    const nested = [
+      'await knex.transaction(async (trx) => {',
+      `  await trx.raw('${add}');`,
+      "  await trx.transaction(async (innerTrx) => { await innerTrx.raw('CREATE TABLE unrelated (id int);'); });",
+      `  await trx.raw('${validate}');`,
+      '});',
+    ].join('\n');
+    assert.deepEqual(locations(findings(nested)), [[4, 57]]);
+    assert.deepEqual(locations(findings(nested.replace('await trx.transaction(', 'await knex.transaction('))), [
+      [4, 57],
+    ]);
+  });
+
+  test('VALIDATE reports possible mixed qualification as contextual', () => {
+    const warnings = (table: string) =>
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'ALTER TABLE app.orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;',
+            `ALTER TABLE ${table} VALIDATE CONSTRAINT positive;`,
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(warnings('public.orders'), []);
+    const contextual = warnings('orders');
+    assert.deepEqual(locations(contextual), [[3, 40]]);
+    assert.match(contextual[0].contextualReason ?? '', /search path/);
   });
 
   test('UNIQUE and PRIMARY KEY without USING INDEX', () => {

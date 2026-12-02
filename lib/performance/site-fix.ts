@@ -68,6 +68,7 @@ const hunkJoinDistance = 3;
 // A created file, such as a migration, is shown whole; past this it is no longer a readable inline
 // fix.
 const maxCreatedFileLines = 40;
+const maxBuilderWarnings = 5;
 
 type BuilderRegistryModule = { default: Record<string, SiteFixBuilder> };
 
@@ -128,22 +129,28 @@ const builderModuleLoaders: readonly (() => Promise<BuilderRegistryModule>)[] = 
 ];
 
 let builders: Map<string, SiteFixBuilder> | undefined;
-let buildersPromise: Promise<Map<string, SiteFixBuilder>> | undefined;
+let buildersPromise: Promise<Map<string, SiteFixBuilder> | undefined> | undefined;
 
 /**
  * Lazily imports all performance and security site-fix registries on first fix generation or
  * application so clean scans pay zero module-load cost.
  */
-async function loadBuilders(): Promise<Map<string, SiteFixBuilder>> {
+async function loadBuilders(): Promise<Map<string, SiteFixBuilder> | undefined> {
   if (builders) return builders;
-  buildersPromise ??= Promise.all(builderModuleLoaders.map((load) => load())).then((modules) => {
-    const registered = new Map<string, SiteFixBuilder>();
-    for (const mod of modules) {
-      for (const [ruleId, build] of Object.entries(mod.default)) registered.set(ruleId, build);
-    }
-    builders = registered;
-    return registered;
-  });
+  buildersPromise ??= Promise.all(builderModuleLoaders.map((load) => load()))
+    .then((modules) => {
+      const registered = new Map<string, SiteFixBuilder>();
+      for (const mod of modules) {
+        for (const [ruleId, build] of Object.entries(mod.default)) registered.set(ruleId, build);
+      }
+      builders = registered;
+      return registered;
+    })
+    .catch(() => {
+      buildersPromise = undefined;
+      console.error('Could not load automatic fix builders. Findings are available without generated fixes.');
+      return undefined;
+    });
   return buildersPromise;
 }
 
@@ -308,17 +315,22 @@ function createdFileChange(target: FileTarget, load: SiteFixLoader): FixChange |
 
 function attachSiteFixes(findings: Finding[], options?: FixOptions): void {
   const load = createFileCache();
+  const failedRules = new Set<string>();
   for (const finding of findings) {
-    if (finding.fix) continue;
+    if (finding.fix || !builders) continue;
     let fix: FindingFix | undefined;
     try {
       fix = buildFix(finding, load, options);
     } catch {
       // A builder bug must never hide the finding itself.
-      fix = undefined;
+      failedRules.add(finding.ruleId);
     }
     if (fix) finding.fix = fix;
   }
+  for (const ruleId of [...failedRules].slice(0, maxBuilderWarnings))
+    console.error(`Could not build an automatic fix for ${ruleId}.`);
+  if (failedRules.size > maxBuilderWarnings)
+    console.error(`Automatic fix builders failed for ${failedRules.size - maxBuilderWarnings} more rules.`);
   dropConflictingComments(findings);
 }
 

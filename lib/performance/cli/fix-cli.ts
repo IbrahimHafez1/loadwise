@@ -234,13 +234,12 @@ async function applyFixes(
     format,
   }: AllFixOptions = {},
 ): Promise<number> {
-  const history = checkerHistoryFixHistory(project, process.cwd(), checker);
   // The scan already identified these contextual findings. An unattended run never applies their edits.
   const deferredReview = new Set(
     all && checker === 'a11y' ? findings.filter((finding) => !finding.fix && isControlledAutoplayReview(finding)) : [],
   );
   const candidates = deferredReview.size ? findings.filter((finding) => !deferredReview.has(finding)) : findings;
-  if (candidates.length || withheld.length) await loadBuilders();
+  if ((candidates.length || withheld.length) && !(await loadBuilders())) return 2;
   attachSiteFixes(candidates);
   withoutComments(findings, comments);
   const tracker = createWriteTracker();
@@ -249,6 +248,7 @@ async function applyFixes(
   );
   if (!all && !process.stdin.isTTY)
     throw new Error('--fix asks before each change; use --fix --yes without a terminal.');
+  const history = checkerHistoryFixHistory(project, process.cwd(), checker);
   if (history && withheld.length) attachSiteFixes(withheld);
   let applyRest = all;
   const files = fileAccessFor(roots);
