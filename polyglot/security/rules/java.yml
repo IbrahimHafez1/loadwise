@@ -63,27 +63,16 @@ ignores: ['**/test/**', '**/tests/**', '**/*Test.java', '**/*Tests.java']
 message: JCA explicitly selects DES. Review legacy decryption compatibility and avoid encrypting new data with DES.
 rule:
   any:
-    - pattern: javax.crypto.Cipher.getInstance($TRANSFORMATION)
-    - pattern: javax.crypto.Cipher.getInstance($TRANSFORMATION, $PROVIDER)
+    - all:
+        - any:
+            - pattern: javax.crypto.Cipher.getInstance($TRANSFORMATION)
+            - pattern: javax.crypto.Cipher.getInstance($TRANSFORMATION, $PROVIDER)
+        - matches: java-unshadowed-javax
     - all:
         - any:
             - pattern: Cipher.getInstance($TRANSFORMATION)
             - pattern: Cipher.getInstance($TRANSFORMATION, $PROVIDER)
-        - inside:
-            kind: program
-            stopBy: end
-            has: { pattern: 'import javax.crypto.Cipher;', stopBy: end }
-            not:
-              has:
-                stopBy: end
-                any:
-                  [
-                    { kind: class_declaration },
-                    { kind: interface_declaration },
-                    { kind: variable_declarator },
-                    { kind: formal_parameter },
-                  ]
-                has: { field: name, regex: '^Cipher$' }
+        - matches: java-imported-jca-cipher
 constraints:
   TRANSFORMATION:
     kind: string_literal
@@ -118,23 +107,11 @@ rule:
               selector: local_variable_declaration
           - precedes:
               any:
-                - pattern: '$CIPHER.init(javax.crypto.Cipher.$MODE, $$$OPTIONS);'
+                - all:
+                    - pattern: '$CIPHER.init(javax.crypto.Cipher.$MODE, $$$OPTIONS);'
+                    - matches: java-unshadowed-javax
                 - all:
                     - pattern: '$CIPHER.init(Cipher.$MODE, $$$OPTIONS);'
-                    - inside:
-                        kind: program
-                        stopBy: end
-                        has: { pattern: 'import javax.crypto.Cipher;', stopBy: end }
-                        not:
-                          has:
-                            stopBy: end
-                            any:
-                              [
-                                { kind: class_declaration },
-                                { kind: interface_declaration },
-                                { kind: variable_declarator },
-                                { kind: formal_parameter },
-                              ]
-                            has: { field: name, regex: '^Cipher$' }
+                    - matches: java-imported-jca-cipher
 constraints:
   MODE: { regex: '^(ENCRYPT_MODE|DECRYPT_MODE)$' }

@@ -3,7 +3,7 @@ id: java-des-cipher
 title: java-des-cipher
 description: "A JCA Cipher factory explicitly selects DES."
 checker: security
-group: "Rules"
+group: "Polyglot source checks"
 impact: medium
 fixable: manual
 ---

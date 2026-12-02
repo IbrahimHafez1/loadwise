@@ -1,0 +1,20 @@
+id: java-imported-jca-cipher
+language: Java
+rule:
+  inside:
+    kind: program
+    stopBy: end
+    has: { pattern: 'import javax.crypto.Cipher;', stopBy: end }
+    not:
+      has:
+        stopBy: end
+        any:
+          [
+            { kind: class_declaration },
+            { kind: interface_declaration },
+            { kind: enum_declaration },
+            { kind: record_declaration },
+            { kind: variable_declarator },
+            { kind: formal_parameter },
+          ]
+        has: { field: name, regex: '^Cipher$' }
