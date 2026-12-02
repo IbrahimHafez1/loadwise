@@ -51,7 +51,12 @@ export interface ScanSessionOptions {
 }
 
 export interface ScanSession {
-  schedule(options?: { restart?: boolean; filesAddedOrRemoved?: boolean; savedSource?: string }): void;
+  schedule(options?: {
+    restart?: boolean;
+    filesAddedOrRemoved?: boolean;
+    savedSource?: string;
+    sourceEditsOnly?: boolean;
+  }): void;
   scanNow(ready?: () => boolean): Promise<boolean>;
   reports(): Iterable<CheckerReport>;
   isScanning(): boolean;
@@ -261,6 +266,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   const readProjectCheckers = createProjectCheckerReader(root);
   const disposed = new AbortController();
   const reports = new Map<string, CheckerReport>();
+  const completedPolyglot = new Map<string, string>();
   let revision = 0;
   let scannedRevision = -1;
   let running: Promise<boolean> | undefined;
@@ -290,6 +296,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     options.onStatus();
   }
   function clear(id: string): void {
+    completedPolyglot.delete(id);
     if (reports.delete(id)) options.onReports();
   }
   function stopWatch(): void {
@@ -349,9 +356,16 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     if (!task.args) return clear(task.id);
     if (!path.isAbsolute(script)) throw new Error('The loadwise.cli setting must be an absolute path.');
     if (task.watchProject !== undefined) return ensureWatch(script, task.watchProject, restart);
+    const polyglot = task.args[1] === 'polyglot';
+    if (polyglot && completedPolyglot.get(task.id) === script) return;
     const { findings, coverageNote } = await readFindings(script, task.args, root, scanSignal);
     if (scanSignal.aborted || disposed.signal.aborted) return;
-    if (coverageNote) logError(task.id, coverageNote);
+    if (coverageNote) {
+      completedPolyglot.delete(task.id);
+      logError(task.id, coverageNote);
+    } else if (polyglot) {
+      completedPolyglot.set(task.id, script);
+    }
     show(
       task.id,
       task.source,
@@ -448,8 +462,14 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     savedKinds.add(kind);
     return true;
   }
-  function schedule({ restart = false, filesAddedOrRemoved = false, savedSource = '' } = {}): void {
+  function schedule({
+    restart = false,
+    filesAddedOrRemoved = false,
+    savedSource = '',
+    sourceEditsOnly = false,
+  } = {}): void {
     if (disposed.signal.aborted) return;
+    if (restart || filesAddedOrRemoved || !sourceEditsOnly) completedPolyglot.clear();
     restartRequested ||= restart;
     if (restart || filesAddedOrRemoved) savedKinds.clear();
     if (restart || filesAddedOrRemoved || firstSaveOfKind(savedSource)) {

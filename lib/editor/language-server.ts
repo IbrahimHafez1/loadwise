@@ -468,8 +468,15 @@ function startServer(connection: Connection): void {
 
   // Groups the changes of one notification, so each folder rescans once. A file inside nested
   // folders changes the scans of each of them.
-  function filesChanged(changes: readonly { filename: string; type: FileChangeType }[], saved = false): void {
-    const touched = new Map<FolderState, { restart: boolean; filesAddedOrRemoved: boolean; savedSource?: string }>();
+  function filesChanged(
+    changes: readonly { filename: string; type: FileChangeType }[],
+    saved?: { knownExisting: boolean },
+  ): void {
+    const knownExisting = saved?.knownExisting ?? true;
+    const touched = new Map<
+      FolderState,
+      { restart: boolean; filesAddedOrRemoved: boolean; savedSource?: string; sourceEditsOnly: boolean }
+    >();
     let dismissalsChanged = false;
     for (const { filename, type } of changes) {
       for (const folder of foldersFor(filename)) {
@@ -485,11 +492,16 @@ function startServer(connection: Connection): void {
           dismissalsChanged = true;
           continue;
         }
-        const flags = touched.get(folder) ?? { restart: false, filesAddedOrRemoved: false };
+        const flags = touched.get(folder) ?? { restart: false, filesAddedOrRemoved: false, sourceEditsOnly: true };
         touched.set(folder, flags);
         flags.restart ||= kind === 'config';
         flags.filesAddedOrRemoved ||= type !== FileChangeType.Changed;
         if (saved && kind === 'source') flags.savedSource = filename;
+        flags.sourceEditsOnly &&=
+          knownExisting &&
+          type === FileChangeType.Changed &&
+          kind === 'source' &&
+          /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(filename);
       }
     }
     // A nested folder's dismissals also hide its files' findings from the parent folder.
@@ -586,9 +598,10 @@ function startServer(connection: Connection): void {
       pendingDiskChecks.delete(alias);
       savedVersions.delete(alias);
     }
+    const knownExisting = savedVersions.has(document.uri);
     pendingDiskChecks.delete(document.uri);
     savedVersions.set(document.uri, document.version);
-    filesChanged([{ filename, type: FileChangeType.Changed }], true);
+    filesChanged([{ filename, type: FileChangeType.Changed }], { knownExisting });
   });
   connection.onDidChangeWatchedFiles(({ changes }) => filesChanged(watchedFileEvents(changes)));
   connection.onDidChangeConfiguration(async ({ settings }) => {
