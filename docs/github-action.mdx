@@ -48,6 +48,8 @@ An event-derived push base must be an ancestor of `HEAD`. Rollbacks and divergen
 
 When Reliability is selected, changed-only runs require a usable API comparison base for pull requests, explicit `base-sha` overrides, and any trigger using `fail-on: contract`. If the comparison is unavailable, the action runs the full source scan and reports exit code 2 without uploading incomplete SARIF. A new-branch push with an all-zero event base still uses the source-only fallback under the default or `all` threshold.
 
+With `online: true` and Security selected, the action checks eligible dependencies in the lockfile found in the scan directory or its nearest ancestor with a supported lockfile. It can send their package names, ecosystems, and pinned versions to OSV. Advisory lookups cover that lockfile even with `changed-only` enabled.
+
 The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF, annotations and the job summary share one scan. The summary shows findings, skipped files and coverage by checker. When a workflow is cancelled, neither SARIF upload nor exit-code propagation runs.
 
 Give the Action step an `id` to read its `exit-code` and `sarif-file` outputs. The exit code is the completed scan's status, `0`, `1` or `2`. It is empty if the scan never wrote a result. The SARIF path is empty when upload is disabled or the scan produces no usable report. A later step can read the outputs with an appropriate condition such as `if: failure()` after a failing scan.

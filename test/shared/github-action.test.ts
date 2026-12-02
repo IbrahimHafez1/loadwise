@@ -378,6 +378,17 @@ test('invalid options report exit code 2 and no SARIF to upload', (context) => {
   assert.deepEqual(invocations, []);
 });
 
+test('invalid skip selectors stay on a single diagnostic line', (context) => {
+  const { stderr, outputs, invocations } = fixture(context).run({
+    LOADWISE_CHECKERS: '',
+    LOADWISE_SKIP: 'unknown\nchecker\u2028name',
+  });
+  assert.match(stderr, /Unknown --skip name "unknown\\nchecker name"/);
+  assert.equal(stderr.trimEnd().split(/[\r\n\u0085\u2028\u2029]/).length, 1);
+  assert.deepEqual(outputs, { 'exit-code': '2' });
+  assert.deepEqual(invocations, []);
+});
+
 test('the action accepts a project-relative config containing spaces and keeps one scan', (context) => {
   const actionRun = fixture(context);
   fs.writeFileSync(
