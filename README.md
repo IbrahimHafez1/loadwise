@@ -303,7 +303,8 @@ jobs:
 | -------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
 | `checkers`     | all             | Passed to `--only`, for example `perf,rel,a11y`.                                                      |
 | `path`         | `.`             | Directory to check.                                                                                   |
-| `changed-only` | `false`         | `true` passes `--changed-since` with the pull request base commit.                                    |
+| `changed-only` | `false`         | Compare changed lines against the event base or `base-sha`.                                           |
+| `base-sha`     | Event base      | Full commit SHA to use for a changed-only run.                                                        |
 | `fail-on`      | checker default | Passed to `--fail-on` (`contract` or `all`).                                                          |
 | `upload-sarif` | `true`          | Uploads the SARIF report with `github/codeql-action/upload-sarif@v4`; needs `security-events: write`. |
 | `annotations`  | `true`          | Prints findings as workflow annotations.                                                              |

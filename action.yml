@@ -14,8 +14,11 @@ inputs:
     description: Directory to check, relative to the workspace.
     default: '.'
   changed-only:
-    description: Set to true to check only lines changed since the pull request base commit.
+    description: Set to true to check only lines changed since the event's base commit.
     default: 'false'
+  base-sha:
+    description: Optional full commit SHA overriding the event base for changed-only runs.
+    default: ''
   fail-on:
     description: Passed to --fail-on (contract or all). Empty keeps each checker's own default.
     default: ''
@@ -43,7 +46,7 @@ runs:
         LOADWISE_CHECKERS: ${{ inputs.checkers }}
         LOADWISE_PATH: ${{ inputs.path }}
         LOADWISE_CHANGED_ONLY: ${{ inputs.changed-only }}
-        LOADWISE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        LOADWISE_BASE_SHA: ${{ inputs.base-sha }}
         LOADWISE_FAIL_ON: ${{ inputs.fail-on }}
         LOADWISE_UPLOAD_SARIF: ${{ inputs.upload-sarif }}
         LOADWISE_ANNOTATIONS: ${{ inputs.annotations }}

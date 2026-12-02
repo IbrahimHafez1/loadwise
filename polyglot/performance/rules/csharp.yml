@@ -237,6 +237,12 @@ id: csharp-string-concat-in-loop
 language: CSharp
 severity: warning
 message: Concatenating strings inside a loop allocates intermediate string instances on every iteration. Use StringBuilder instead.
+utils:
+  string-operand:
+    any:
+      - kind: string_literal
+      - kind: interpolated_string_expression
+      - kind: verbatim_string_literal
 rule:
   all:
     - any:
@@ -265,23 +271,17 @@ rule:
                 selector: assignment_expression
             - has:
                 field: right
-                any:
-                  - kind: string_literal
-                  - kind: interpolated_string_expression
+                matches: string-operand
         - all:
             - pattern:
                 context: 'class C { void M() { $ACC = $ACC + $LIT; } }'
                 selector: assignment_expression
             - has:
                 field: right
+                kind: binary_expression
                 has:
-                  stopBy:
-                    any:
-                      - kind: bracketed_argument_list
-                      - kind: argument_list
-                  any:
-                    - kind: string_literal
-                    - kind: interpolated_string_expression
+                  field: right
+                  matches: string-operand
         - inside:
             kind: method_declaration
             stopBy: end
