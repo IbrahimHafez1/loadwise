@@ -47,6 +47,11 @@ const examples: Record<string, AccessibilityExample> = {
     html: { before: '<h2>Plans</h2><h4>Pro</h4>', code: '<h2>Plans</h2><h3>Pro</h3>' },
     note: 'Use the next heading level and style it with CSS.',
   },
+  'a11y-html-invalid-lang': {
+    jsx: { before: '<html lang="en_US">', code: '<html lang="en-US">' },
+    html: { before: '<html lang="en_US">', code: '<html lang="en-US">' },
+    note: 'Use a well-formed language tag for the actual page content.',
+  },
   'a11y-html-missing-lang': {
     jsx: { before: '<html>', code: '<html lang="en">' },
     html: { before: '<html>', code: '<html lang="en">' },

@@ -5,7 +5,7 @@ description: "The html element has no lang attribute, so screen readers guess th
 checker: accessibility
 group: "Rules"
 impact: medium
-fixable: manual
+fixable: inline
 ---
 
 ## What it flags
@@ -15,6 +15,8 @@ The html element has no lang attribute, so screen readers guess the pronunciatio
 ## How to review or fix
 
 Review which language the page is written in and set `lang` to it.
+
+When a static HTML document already declares a single valid `xml:lang`, a review edit can copy that value into the missing `lang` attribute.
 
 ## Configuration
 

@@ -203,4 +203,4 @@ function analyzeTemplateFile(file: string, text: string): { findings: Finding[];
   }
 }
 
-export { analyzeTemplateFile };
+export { analyzeTemplateFile, isAngularTemplate };

@@ -4,6 +4,7 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
+import { wellFormedLanguageTag } from './language-tags.js';
 import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
@@ -401,6 +402,21 @@ const htmlMissingLang: ElementRule = (element, { document }) => {
   return [];
 };
 
+const htmlInvalidLang: ElementRule = (element, { document }) => {
+  if (element.tagName !== 'html' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
+  const lang = staticAttributeText(element, 'lang');
+  // The markup reader may leave character references encoded.
+  if (!lang?.trim() || lang.includes('&') || wellFormedLanguageTag(lang)) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-html-invalid-lang',
+      'The <html> lang value is not a well-formed BCP 47 language tag. Set it to the actual page language, such as en-US.',
+    ),
+  ];
+};
+
 const iframeMissingTitle: ElementRule = (element, { document }) => {
   if (element.tagName !== 'iframe' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   const title = attributeNamed(element, 'title');
@@ -573,6 +589,7 @@ const elementRules: readonly ElementRule[] = [
   invalidAria,
   missingFormLabel,
   htmlMissingLang,
+  htmlInvalidLang,
   iframeMissingTitle,
   ariaHiddenFocus,
   positiveTabindex,
