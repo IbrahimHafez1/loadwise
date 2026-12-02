@@ -11,6 +11,7 @@ interface WriteDispatch {
   strictNullChecks: boolean;
   otherHandleUses(): WeakSet<VariableDeclaration>;
   changedWriteSync(): boolean;
+  changedOpen(): boolean;
 }
 
 function byteBuffer(type: TypeAdapter, checker: CheckerAdapter, depth = 0): boolean {
@@ -27,9 +28,10 @@ function byteBuffer(type: TypeAdapter, checker: CheckerAdapter, depth = 0): bool
 
 function writableNodeFile(
   expression: Expression | undefined,
-  checker: CheckerAdapter,
+  scan: WriteDispatch,
   kind: 'descriptor' | 'handle',
 ): boolean {
+  const { checker } = scan;
   const receiver = unwrapExpression(expression);
   if (!receiver || !ts.isIdentifier(receiver)) return false;
   let origin = unwrapExpression(constInitializer(receiver, checker));
@@ -38,12 +40,13 @@ function writableNodeFile(
     origin = unwrapExpression(origin.expression);
   }
   if (!origin || !ts.isCallExpression(origin)) return false;
-  const opened = exportOf(origin.expression, checker);
+  const callee = unwrapExpression(origin.expression);
+  const opened = exportOf(callee, checker);
   const flags = unwrapExpression(origin.arguments[1]);
   if (!flags || !ts.isStringLiteralLike(flags) || !/^(?:[aw]x?\+?|r\+)$/.test(flags.text)) return false;
   return kind === 'descriptor'
     ? opened?.module === 'fs' && opened.name === 'openSync'
-    : opened?.module === 'fs/promises' && opened.name === 'open';
+    : opened?.module === 'fs/promises' && opened.name === 'open' && (!isAccess(callee) || !scan.changedOpen());
 }
 
 function neverReturns(expression: Expression | undefined, { checker, strictNullChecks }: WriteDispatch): boolean {
@@ -115,14 +118,19 @@ function collectOtherHandleUses(sourceFile: SourceFile, checker: CheckerAdapter)
   return otherUses;
 }
 
-function hasWriteSyncAssignment(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
+function hasModuleMemberAssignment(
+  sourceFile: SourceFile,
+  checker: CheckerAdapter,
+  module: string,
+  name: string,
+): boolean {
   let changed = false;
   walkNodes(sourceFile, (node) => {
     if (
       isAccess(node) &&
-      staticMemberName(node) === 'writeSync' &&
+      staticMemberName(node) === name &&
       ts.isAssignmentTarget(node) &&
-      exportOf(node, checker)?.module === 'fs'
+      exportOf(node, checker)?.module === module
     ) {
       changed = true;
       return true;
@@ -133,7 +141,7 @@ function hasWriteSyncAssignment(sourceFile: SourceFile, checker: CheckerAdapter)
 
 function hasLocalHandleDispatch(expression: Expression, scan: WriteDispatch): boolean {
   const receiver = unwrapExpression(expression);
-  if (!ts.isIdentifier(receiver) || !writableNodeFile(receiver, scan.checker, 'handle')) return false;
+  if (!ts.isIdentifier(receiver) || !writableNodeFile(receiver, scan, 'handle')) return false;
   const declaration = scan.checker.getSymbolAtLocation(receiver)?.valueDeclaration;
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
   const statement = declaration.parent.parent;
@@ -177,7 +185,7 @@ function discardedChunk(
     call.arguments.length === 2 &&
     target?.module === 'fs' &&
     target.name === 'writeSync' &&
-    writableNodeFile(call.arguments[0], checker, 'descriptor') &&
+    writableNodeFile(call.arguments[0], scan, 'descriptor') &&
     (!isAccess(callee) || !scan.changedWriteSync())
   );
 }
@@ -195,11 +203,13 @@ function checkDiscardedWriteCounts(
     return [];
   let otherHandleUses: WeakSet<VariableDeclaration> | undefined;
   let changedWriteSync: boolean | undefined;
+  let changedOpen: boolean | undefined;
   const scan: WriteDispatch = {
     checker,
     strictNullChecks,
     otherHandleUses: () => (otherHandleUses ??= collectOtherHandleUses(sourceFile, checker)),
-    changedWriteSync: () => (changedWriteSync ??= hasWriteSyncAssignment(sourceFile, checker)),
+    changedWriteSync: () => (changedWriteSync ??= hasModuleMemberAssignment(sourceFile, checker, 'fs', 'writeSync')),
+    changedOpen: () => (changedOpen ??= hasModuleMemberAssignment(sourceFile, checker, 'fs/promises', 'open')),
   };
   const findings: Finding[] = [];
   const checked = new WeakMap<Block, boolean>();

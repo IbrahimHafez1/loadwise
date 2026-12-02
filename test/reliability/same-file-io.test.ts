@@ -62,6 +62,54 @@ test('same-file streams require a valid Node write position', () => {
   );
 });
 
+test('same-file streams require the same unchanged path parameter', () => {
+  const source = [
+    "import * as fs from 'node:fs';",
+    'export function unchanged(file: string) {',
+    '  function shadow(file: string) { file = "other.txt"; return file; }',
+    '  fs.createReadStream(file).pipe(fs.createWriteStream(file));',
+    '}',
+    'export function changed(file: string) {',
+    '  const reader = fs.createReadStream(file);',
+    '  file = "different.txt";',
+    '  fs.createReadStream(file).pipe(fs.createWriteStream(file));',
+    '}',
+    'export function assigned(file: string) {',
+    '  ({ file } = { file: "different.txt" });',
+    '  fs.createReadStream(file).pipe(fs.createWriteStream(file));',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsFor(source, 'same-file-stream-truncation').map(({ line }) => line),
+    [4],
+  );
+});
+
+test('discarded Node FileHandle writes require the unchanged Node open factory', () => {
+  const source = [
+    "import fsp, { open } from 'node:fs/promises';",
+    'const alias = fsp;',
+    'declare const replacement: typeof fsp.open;',
+    'alias["open"] = replacement;',
+    'export async function copy(file: string, blocks: Uint8Array[]) {',
+    "  const replaced = await fsp.open(file, 'w');",
+    "  const builtin = await open(file, 'w');",
+    '  for (const block of blocks) await replaced.write(block);',
+    '  for (const block of blocks) await builtin.write(block);',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findingsFor(source, 'discarded-file-write-count').map(({ line }) => line),
+    [9],
+  );
+
+  const unmodified = source.replace('alias["open"] = replacement;', 'alias.open;');
+  assert.deepEqual(
+    findingsFor(unmodified, 'discarded-file-write-count').map(({ line }) => line),
+    [8, 9],
+  );
+});
+
 test('discarded Node low-level writes distinguish a replaced fs member from a captured builtin', () => {
   const source = [
     "import fs from 'node:fs';",
