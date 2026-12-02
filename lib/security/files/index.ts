@@ -6,11 +6,13 @@ import { listProjectFiles, searchTrackedText, isEnvFileName } from './project-fi
 import { checkSecrets, tokenSearchPattern } from './secrets.js';
 import { checkDockerfile, isDockerfile } from './dockerfile.js';
 import { checkCompose, isComposeFile } from './compose.js';
+import { checkComponentMarkup } from './component-markup.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
 import examplesModule from '../examples/files.cjs';
 const examples: Record<string, readonly [string, string]> = examplesModule.default;
-import type { ScanResult } from '../../shared/types.js';
+import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
+import type { ScanResult, SkippedFile } from '../../shared/types.js';
 import type { FileFinding } from '../types/file-finding.js';
 import type { PathPredicate } from '../types/project-files.js';
 
@@ -23,7 +25,12 @@ const skippedExtensions = new Set(
 );
 const skippedNamePattern = /\.min\./i;
 const skippedNames = new Set(['npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']);
-const exampleLanguages: Record<string, string> = { 'committed-secret': 'dotenv', 'compose-hardcoded-secret': 'yaml' };
+const exampleLanguages: Record<string, string> = {
+  'committed-secret': 'dotenv',
+  'compose-hardcoded-secret': 'yaml',
+  'template-raw-html-binding': 'html',
+};
+const componentFile = /\.(vue|svelte)$/i;
 
 function readText(absolute: string) {
   const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
@@ -82,14 +89,18 @@ function filesToRead(root: string, isChangedFile?: PathPredicate, isIgnored?: Pa
   const withTokens = searchTrackedText(root, tokenSearchPattern, exclusions);
   // A failed prefilter gives no information about the files it would have matched.
   const projectFiles = withTokens
-    ? files.filter((absolute) => isNamedConfigFile(absolute) || withTokens.has(absolute))
+    ? files.filter(
+        (absolute) => isNamedConfigFile(absolute) || componentFile.test(absolute) || withTokens.has(absolute),
+      )
     : files;
   return [...new Set([...projectFiles, ...topLevelConfig])].filter((absolute) => !isSkippedFile(absolute));
 }
 
 function hasInfrastructureFiles(root: string) {
   const { files, topLevelFiles } = listProjectFiles(root);
-  return [...files, ...topLevelFiles].some((file) => isNamedConfigFile(file) && !isSkippedFile(file));
+  return [...files, ...topLevelFiles].some(
+    (file) => !isSkippedFile(file) && (isNamedConfigFile(file) || componentFile.test(file)),
+  );
 }
 
 // Selected workspaces can share repository-level configuration files.
@@ -99,6 +110,7 @@ function scanProjectFiles(
   isIgnored?: PathPredicate,
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
+  const skippedFiles: SkippedFile[] = [];
   let scannedFiles = 0;
   const files = new Set(roots.flatMap((root: string) => filesToRead(root, isChangedFile, isIgnored)));
   for (const absolute of files) {
@@ -107,12 +119,22 @@ function scanProjectFiles(
     scannedFiles++;
     const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const fileFindings = findingsFor(file, text);
+    const configuration = componentFile.test(file) ? checkComponentMarkup(file, text) : undefined;
+    if (configuration) {
+      fileFindings.push(...configuration.findings);
+      if (configuration.skipReason)
+        recordSkippedFile(
+          skippedFiles,
+          { file, reason: configuration.skipReason },
+          `${file}: ${configuration.skipReason}`,
+        );
+    }
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);
     for (const finding of fileFindings) findings.push(completeFinding(file, finding, review?.(finding)));
   }
   findings.sort((first, second) => first.file.localeCompare(second.file) || first.line - second.line);
-  return { scannedFiles, findings };
+  return { scannedFiles, findings, ...(skippedFiles.length && { skippedFiles }) };
 }
 
 export { hasInfrastructureFiles, isNamedConfigFile, scanProjectFiles };

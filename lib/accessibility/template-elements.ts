@@ -92,6 +92,7 @@ interface OpenElement {
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
   isConditional: boolean;
+  vueLiteral: boolean;
   staticText?: string;
   children: MarkupElement[];
   line: number;
@@ -106,6 +107,7 @@ interface OpenElementInit {
   hasSpreadAttributes: boolean;
   isConditional: boolean;
   isTransparent: boolean;
+  vueLiteral?: boolean;
 }
 
 interface ParsedAttributes {
@@ -114,6 +116,19 @@ interface ParsedAttributes {
   isConditional: boolean;
   isSelfClosing: boolean;
   next: number;
+  vueLiteral?: boolean;
+  rawHtml?: { expression: string; offset: number }[];
+}
+
+export interface RawHtmlBinding {
+  expression: string;
+  line: number;
+  column: number;
+}
+
+interface TemplateObservers {
+  rawHtml?: (binding: RawHtmlBinding) => void;
+  script?: (source: string, attributes: readonly MarkupAttribute[]) => void;
 }
 
 function lineStartOffsets(text: string): number[] {
@@ -138,6 +153,7 @@ class TemplateParser {
     start: number,
     private readonly end: number,
     private readonly sourcePosition?: PositionAt,
+    private readonly observers?: TemplateObservers,
   ) {
     this.position = start;
     this.lineStarts = sourcePosition ? [] : lineStartOffsets(text);
@@ -191,6 +207,7 @@ class TemplateParser {
       attributes,
       hasSpreadAttributes,
       isConditional,
+      vueLiteral: init.vueLiteral ?? false,
       children: [],
       line,
       column,
@@ -237,7 +254,14 @@ class TemplateParser {
   }
 
   private readBrace(at: number): number {
-    if (this.dialect === 'svelte') return this.closingBrace(at);
+    if (this.dialect === 'svelte') {
+      const end = this.closingBrace(at);
+      if (end !== -1 && this.observers?.rawHtml) {
+        const expression = /^@html\s+([\s\S]+)$/.exec(this.text.slice(at + 1, end - 1))?.[1];
+        if (expression) this.observers.rawHtml({ expression, ...this.lineAndColumn(at) });
+      }
+      return end;
+    }
     if (this.text[at + 1] === '#' && this.dialect === 'html') return this.skipUntil('#}', at + 2);
     if (this.text[at + 1] === '%' && this.dialect === 'html') {
       return this.indexWithin('%}', at + 2) === -1 ? -1 : this.skipUntil('%}', at + 2);
@@ -317,7 +341,13 @@ class TemplateParser {
       hasSpreadAttributes: parsed.hasSpreadAttributes,
       isConditional: parsed.isConditional,
       isTransparent: this.isTransparentTag(tagName),
+      vueLiteral: this.top().vueLiteral || parsed.vueLiteral,
     });
+    if (!frame.vueLiteral && this.observers?.rawHtml) {
+      for (const binding of parsed.rawHtml ?? []) {
+        this.observers.rawHtml({ expression: binding.expression, ...this.lineAndColumn(binding.offset) });
+      }
+    }
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
     if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
     const isTooDeep = this.stack.length > maxOpenElements;
@@ -352,6 +382,8 @@ class TemplateParser {
     endTag.lastIndex = bodyStart;
     const match = endTag.exec(this.text);
     const bodyEnd = match && match.index < this.end ? match.index : this.end;
+    if (frame.tagName === 'script' && this.stack.length === 1 && match)
+      this.observers?.script?.(this.text.slice(bodyStart, bodyEnd), frame.attributes);
     this.stack.push(frame);
     this.closeTop();
     const close = this.indexWithin('>', bodyEnd);
@@ -392,6 +424,10 @@ class TemplateParser {
     if (nameEnd === index) return index + 1;
     const rawName = this.text.slice(index, nameEnd);
     const { value, isBraced, next } = this.readAttributeValue(nameEnd);
+    if (this.dialect === 'vue' && this.observers?.rawHtml) {
+      if (rawName === 'v-pre') parsed.vueLiteral = true;
+      if (rawName === 'v-html' && value) (parsed.rawHtml ??= []).push({ expression: value, offset: index });
+    }
     this.record(parsed, index, normalizeAttribute(this.dialect, rawName, value, isBraced));
     return next;
   }
@@ -480,14 +516,15 @@ function templateDocument(
   dialect: TemplateDialect,
   start = 0,
   end = text.length,
+  observers?: TemplateObservers,
 ): MarkupDocument {
-  const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length)).parse();
+  const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length), undefined, observers).parse();
   return { file, roots, text };
 }
 
 /** Parse the selected SFC block until its matching end tag, using the markup parser's normal token boundaries. */
-function vueBlockDocument(file: string, text: string, start: number): MarkupDocument {
-  return { file, text, roots: new TemplateParser(text, 'vue', start, text.length).parse(true) };
+function vueBlockDocument(file: string, text: string, start: number, observers?: TemplateObservers): MarkupDocument {
+  return { file, text, roots: new TemplateParser(text, 'vue', start, text.length, undefined, observers).parse(true) };
 }
 
 function mappedAngularDocument(file: string, text: string, sourcePosition: PositionAt): MarkupDocument {

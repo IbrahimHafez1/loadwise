@@ -4,10 +4,10 @@ import path from 'node:path';
 import { reviewMarkers } from '../performance/analysis/review-context.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
-import type { MarkupDocument } from './markup.js';
+import type { MarkupAttribute, MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
 import { templateDocument, vueBlockDocument } from './template-elements.js';
-import type { TemplateDialect } from './template-elements.js';
+import type { RawHtmlBinding, TemplateDialect } from './template-elements.js';
 
 // A line this long is a bundler's output, not hand-written markup.
 const minifiedLineLength = 5000;
@@ -196,4 +196,37 @@ function analyzeTemplateFile(file: string, text: string): { findings: Finding[];
   }
 }
 
-export { analyzeTemplateFile };
+function readComponentBindings(
+  file: string,
+  text: string,
+): { bindings: RawHtmlBinding[]; scripts: string[]; skipReason?: string } {
+  const bindings: RawHtmlBinding[] = [];
+  const scripts: string[] = [];
+  const isSvelte = file.toLowerCase().endsWith('.svelte');
+  const rawHtml = (binding: RawHtmlBinding) => bindings.push(binding);
+  const script = (source: string, attributes: readonly MarkupAttribute[]) => {
+    if (isSvelte) {
+      if (attributes.some(({ name }) => name === 'module' || name === 'context')) return;
+    } else if (!attributes.some(({ name, value }) => name === 'setup' && value.kind === 'static')) {
+      return;
+    }
+    scripts.push(source);
+  };
+  try {
+    const vueStart = isSvelte ? undefined : vueTemplateStart(text);
+    const hasRawHtml = isSvelte ? text.includes('{@html') : text.includes('v-html');
+    if (!hasRawHtml || isSkippedMarkup(file, text)) return { bindings, scripts };
+    if (isSvelte) {
+      templateDocument(file, text, 'svelte', 0, text.length, { rawHtml, script });
+    } else if (vueStart !== undefined) {
+      vueBlockDocument(file, text, vueStart, { rawHtml });
+      if (bindings.length) templateDocument(file, text, 'vue', 0, text.length, { script });
+    }
+    return { bindings, scripts };
+  } catch (error) {
+    if (error instanceof UnsupportedVuePreprocessorError) return { bindings, scripts, skipReason: error.message };
+    throw error;
+  }
+}
+
+export { analyzeTemplateFile, readComponentBindings };

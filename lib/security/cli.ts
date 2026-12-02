@@ -413,6 +413,9 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
   const fileReport = scanFiles(values, positionals, workspace, scope?.isChangedFile);
   if (filesOnly) result.scannedFiles += fileReport.scannedFiles;
   result.findings.push(...fileReport.findings);
+  if (fileReport.skippedFiles?.length) {
+    result.skippedFiles = [...(result.skippedFiles ?? []), ...fileReport.skippedFiles];
+  }
   if (values.fix)
     return exitCodeWithSkips(result, await runFixMode({ result, project, directory }, values, positionals, format));
   const fixCommand = report.fixAllCommand('sec', project, positionals, values);
