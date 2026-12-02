@@ -30,12 +30,18 @@ const interruptionSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const activeCheckers = new Set();
 let interrupted = false;
 const SHOW_DIAGNOSTICS = process.env.LOADWISE_HOOK_DEBUG === '1';
+const diagnosticLines = [];
 
 function diagnostic(status, checker) {
   if (!SHOW_DIAGNOSTICS) return;
+  const label = checker ? `${checker} ` : '';
+  diagnosticLines.push(`Loadwise edit hook: ${label}${status}.\n`);
+}
+
+function flushDiagnostics() {
+  if (diagnosticLines.length === 0) return;
   try {
-    const label = checker ? `${checker} ` : '';
-    fs.writeSync(process.stderr.fd, `Loadwise edit hook: ${label}${status}.\n`);
+    fs.writeSync(process.stderr.fd, diagnosticLines.join(''));
   } catch {
     // Diagnostic output must never interfere with the hook result.
   }
@@ -320,9 +326,12 @@ async function main() {
   if (isDockerfile) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
   const findings = await checkFindings(local, relativeFile, deadline, checks);
   if (findings.length === 0) return;
-  process.stdout.write(
-    JSON.stringify({ decision: 'block', reason: formatFeedback(local.projectRoot, relativeFile, findings) }),
-  );
+  const feedback = JSON.stringify({
+    decision: 'block',
+    reason: formatFeedback(local.projectRoot, relativeFile, findings),
+  });
+  // Finish delivering findings before optional diagnostics can write to stderr.
+  await new Promise((resolve) => process.stdout.write(feedback, resolve));
 }
 
 for (const signal of interruptionSignals) process.on(signal, interruptCheckers);
@@ -334,3 +343,4 @@ try {
   for (const signal of interruptionSignals) process.off(signal, interruptCheckers);
 }
 process.exitCode = 0;
+flushDiagnostics();
