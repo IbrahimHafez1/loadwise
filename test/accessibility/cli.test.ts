@@ -216,3 +216,105 @@ test('running the mixed-case HTML button fix twice preserves the first edit', (c
   assert.equal(second.status, 0, second.stderr || second.stdout);
   assert.equal(fs.readFileSync(file, 'utf8'), fixed);
 });
+
+test('static Astro markup discovery ignores frontmatter, expressions and unknown components', (context) => {
+  const directory = createProject(context, {
+    'src/Card.astro': [
+      '---',
+      'const fake = "<img src=code.png>";',
+      '---',
+      '<main>',
+      '  <img src="bound.png" alt={label} />',
+      '  {condition ? <img src="conditional.png" /> : null}',
+      '  <Picture><img src="slot.png" /></Picture>',
+      '  <img src="spread.png" {...props} />',
+      '  <img src="hero.png" />',
+      '  é <img src="hero2.png" />',
+      '  <><img src="fragment.png" /></>',
+      '  <Fragment set:html={content}><img src="overridden.png" /></Fragment>',
+      '</main>',
+    ].join('\r\n'),
+  });
+  for (const args of [
+    ['check', '--only', 'a11y', '--json'],
+    ['a11y', 'src/Card.astro', '--json'],
+  ]) {
+    const result = run(directory, args);
+    assert.equal(result.status, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(
+      (report.accessibility ?? report).findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+      [
+        ['a11y-img-missing-alt', 9, 3],
+        ['a11y-img-missing-alt', 10, 5],
+        ['a11y-img-missing-alt', 11, 5],
+      ],
+    );
+  }
+});
+
+test('Astro preserves opaque heading boundaries', (context) => {
+  const directory = createProject(context, {
+    'src/Context.astro': [
+      '<main>',
+      '  <h1>Title</h1>',
+      '  {ready && <h2>Subtitle</h2>}',
+      '  <h3>After expression</h3>',
+      '</main>',
+      '<section>',
+      '  <h1>Component title</h1>',
+      '  <Heading><h2>Slot heading</h2></Heading>',
+      '  <h3>After component</h3>',
+      '</section>',
+      '<article>',
+      '  <h1>Static title</h1>',
+      '  <h3>Static gap</h3>',
+      '</article>',
+    ].join('\n'),
+  });
+  const result = run(directory, ['a11y', 'src/Context.astro', '--json']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+    [['a11y-heading-level-skipped', 13, 3]],
+  );
+});
+
+test('Astro preserves uncertain label targets without hiding unlabelled static controls', (context) => {
+  const directory = createProject(context, {
+    'src/Uncertain.astro': [
+      '<form>',
+      '  <label for="one">One</label>',
+      '  <input id="one" />',
+      '  {true && <label for="two">Two</label>}',
+      '  <input id="two" />',
+      '  {true && <label for="image">Submit</label>}',
+      '  <input id="image" type="image" src="/go.png" />',
+      '  <input />',
+      '</form>',
+    ].join('\n'),
+    'src/Static.astro': [
+      '<form>',
+      '  <label for="one">One</label>',
+      '  <input id="one" />',
+      '  <label for="two" set:text="Two" />',
+      '  <input id="two" />',
+      '  <input id="three" />',
+      '</form>',
+    ].join('\n'),
+  });
+  const result = run(directory, ['a11y', 'src/Uncertain.astro', 'src/Static.astro', '--json']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).findings.map(({ file, ruleId, line, column }: Finding) => [
+      path.basename(file ?? ''),
+      ruleId,
+      line,
+      column,
+    ]),
+    [
+      ['Uncertain.astro', 'a11y-missing-form-label', 8, 3],
+      ['Static.astro', 'a11y-missing-form-label', 6, 3],
+    ],
+  );
+});

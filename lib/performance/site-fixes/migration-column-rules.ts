@@ -23,6 +23,15 @@ import type { MigrationContext, SqlStatement, SubcommandRange } from '../types/m
 
 const COLUMN_CONSTRAINT_KEYWORD =
   /(?:NOT\s+NULL|NULL|CHECK|REFERENCES|UNIQUE|PRIMARY|CONSTRAINT|COLLATE|GENERATED)\b/iy;
+const MYSQL_ADD_COLUMN_TYPE = new RegExp(String.raw`^ADD\s+(?:COLUMN\s+)?${IDENT}\s+(\w+)`, 'i');
+const ADD_COLUMN = new RegExp(String.raw`^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(${IDENT})\s+`, 'id');
+const ALTER_COLUMN_TYPE = new RegExp(String.raw`^ALTER\s+(?:COLUMN\s+)?(${IDENT})\s+(?:SET\s+DATA\s+)?TYPE\s+`, 'id');
+const ALTER_COLUMN_NOT_NULL = new RegExp(String.raw`^ALTER\s+(?:COLUMN\s+)?(${IDENT})\s+SET\s+NOT\s+NULL\s*$`, 'id');
+const ALTER_TABLE_RENAME = new RegExp(
+  String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${QUALIFIED})\s+RENAME\s+(?:TO|AS)\s+(${QUALIFIED})\s*$`,
+  'id',
+);
+const RENAME_TABLE = new RegExp(String.raw`^RENAME\s+TABLE\s+(${QUALIFIED})\s+TO\s+(${QUALIFIED})\s*$`, 'id');
 
 const MYSQL_IMPLICIT_DEFAULTS: [RegExp, string][] = [
   [/^(?:tiny|small|medium|big)?int(?:eger)?$|^(?:decimal|dec|numeric|float|double|real|bit|bool|boolean)$/, '0'],
@@ -38,7 +47,7 @@ function mysqlNotNullDefault(
   part: SubcommandRange,
 ): FixResult | undefined {
   const column = sliceOf(statement, part);
-  const definition = new RegExp(String.raw`^ADD\s+(?:COLUMN\s+)?${IDENT}\s+(\w+)`, 'i').exec(column.masked);
+  const definition = MYSQL_ADD_COLUMN_TYPE.exec(column.masked);
   const notNull = /\bNOT\s+NULL\b/i.exec(outsideParentheses(column.masked));
   if (!definition || !notNull) return;
   const value = MYSQL_IMPLICIT_DEFAULTS.find(([pattern]) => pattern.test(definition[1].toLowerCase()))?.[1];
@@ -90,9 +99,7 @@ export function volatileDefault(context: MigrationContext): FixResult | undefine
   if (!parts) return;
   const part = subcommandAt(parts, context.relativeOffset);
   const column = sliceOf(statement, part);
-  const definition = new RegExp(String.raw`^ADD\s+(?:COLUMN\s+)?(?:IF\s+NOT\s+EXISTS\s+)?(${IDENT})\s+`, 'id').exec(
-    column.masked,
-  );
+  const definition = ADD_COLUMN.exec(column.masked);
   // serial, identity and stored generated columns have no default to move; they need a manual
   // backfill plan.
   if (!hasIndices(definition) || /\b(?:small|big)?serial\d?\b|\bGENERATED\b/i.test(column.masked)) return;
@@ -123,9 +130,7 @@ export function columnTypeRewrite(context: MigrationContext): FixResult | undefi
   if (!parts || parts.subcommands.length !== 1) return;
   const part = parts.subcommands[0];
   const command = sliceOf(statement, part);
-  const header = new RegExp(String.raw`^ALTER\s+(?:COLUMN\s+)?(${IDENT})\s+(?:SET\s+DATA\s+)?TYPE\s+`, 'id').exec(
-    command.masked,
-  );
+  const header = ALTER_COLUMN_TYPE.exec(command.masked);
   if (!hasIndices(header)) return;
   const using = /\s+USING\s+/i.exec(command.masked.slice(header[0].length));
   const typeEnd = using ? header[0].length + using.index : command.sql.length;
@@ -145,9 +150,7 @@ export function setNotNullScan(context: MigrationContext): FixResult | undefined
   const parts = alterParts(statement);
   if (!parts || parts.subcommands.length !== 1) return;
   const command = sliceOf(statement, parts.subcommands[0]);
-  const match = new RegExp(String.raw`^ALTER\s+(?:COLUMN\s+)?(${IDENT})\s+SET\s+NOT\s+NULL\s*$`, 'id').exec(
-    command.masked,
-  );
+  const match = ALTER_COLUMN_NOT_NULL.exec(command.masked);
   if (!hasIndices(match)) return;
   const column = groupText(command.sql, match, 1);
   const constraint = quoteIdentifier(`${lastNamePart(parts.table)}_${unquote(column)}_not_null`);
@@ -216,12 +219,7 @@ export function breakingDrop(context: MigrationContext): FixResult | undefined {
 export function breakingRename(context: MigrationContext): FixResult | undefined {
   const { statement } = context;
   if (!statement) return;
-  const alter = new RegExp(
-    String.raw`^ALTER\s+TABLE\s+(?:IF\s+EXISTS\s+)?(${QUALIFIED})\s+RENAME\s+(?:TO|AS)\s+(${QUALIFIED})\s*$`,
-    'id',
-  );
-  const rename = new RegExp(String.raw`^RENAME\s+TABLE\s+(${QUALIFIED})\s+TO\s+(${QUALIFIED})\s*$`, 'id');
-  const match = alter.exec(statement.masked) ?? rename.exec(statement.masked);
+  const match = ALTER_TABLE_RENAME.exec(statement.masked) ?? RENAME_TABLE.exec(statement.masked);
   if (!hasIndices(match)) return;
   const oldName = groupText(statement.sql, match, 1);
   const newName = groupText(statement.sql, match, 2);

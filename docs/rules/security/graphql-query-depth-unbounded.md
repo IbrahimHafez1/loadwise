@@ -21,5 +21,3 @@ Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
   "rules": { "graphql-query-depth-unbounded": "off" }
 }
 ```
-
-`loadwise.config.json` accepts a `maxDepth` option for this rule (a positive integer under `options`, next to a required `level`), so the config validates. The check does not read it yet: it reports a server with no depth or cost limit and does not compare a limit against `maxDepth`.

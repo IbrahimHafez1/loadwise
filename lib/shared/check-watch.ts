@@ -19,6 +19,10 @@ const ignoredWatchDirectories: ReadonlySet<string> = new Set(['.git', 'node_modu
 const maximumReportChars = 64 * 1024 * 1024;
 const stopSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
+function isIgnoredWatchPath(file: string): boolean {
+  return file.split(/[\\/]/).some((segment) => ignoredWatchDirectories.has(segment));
+}
+
 function signalWorker(worker: ChildProcess, signal: NodeJS.Signals): void {
   if (!worker.pid || worker.exitCode !== null || worker.signalCode !== null) return;
   if (process.platform === 'win32') {
@@ -119,7 +123,7 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
     }
 
     function changed(_event: string, file: string | null): void {
-      if (!file || !file.split(/[\\/]/).some((segment) => ignoredWatchDirectories.has(segment))) rerun();
+      if (!file || !isIgnoredWatchPath(file)) rerun();
     }
 
     // A fresh ordinary check preserves each checker's coverage and can reuse its cached reports for unchanged inputs.
@@ -133,7 +137,12 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
       });
       for (const file of new Set(dependencyFiles)) {
         const relative = path.relative(directory, file);
-        if (path.isAbsolute(relative) || relative === '..' || relative.startsWith('..' + path.sep)) {
+        if (
+          path.isAbsolute(relative) ||
+          relative === '..' ||
+          relative.startsWith('..' + path.sep) ||
+          isIgnoredWatchPath(relative)
+        ) {
           fs.watchFile(file, { interval: filePollMilliseconds }, rerun);
           watchers.push({ close: () => fs.unwatchFile(file, rerun) });
         }

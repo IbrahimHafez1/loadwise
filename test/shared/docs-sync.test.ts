@@ -15,6 +15,7 @@ import {
 } from '../../scripts/rule-docs.js';
 import { ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
+import { ruleOptionSchemas } from '../../lib/shared/config.js';
 
 const root = packageRoot;
 const binEntry = path.join(root, 'dist/bin/loadwise.js');
@@ -107,6 +108,24 @@ const registry = readRegistry();
 const pages = readPages(root);
 const pageById = new Map(pages.map(({ page }) => [page.id, page]));
 const ruleIds = registry.map((record) => record.id);
+
+test('every supported rule option is described on its canonical rule page', () => {
+  // Older configurations accept these keys even though they do not change detection.
+  const compatibilityOnly = new Set([
+    'graphql-batching-unbounded.maxBatchSize',
+    'graphql-query-depth-unbounded.maxDepth',
+  ]);
+  if (ruleOptionSchemas['bcrypt-low-cost']?.minCost?.max === undefined)
+    compatibilityOnly.add('bcrypt-low-cost.minCost');
+  const undocumented = Object.entries(ruleOptionSchemas).flatMap(([ruleId, options]) =>
+    Object.keys(options)
+      .filter(
+        (key) => !compatibilityOnly.has(`${ruleId}.${key}`) && !pageById.get(ruleId)?.body.includes('`' + key + '`'),
+      )
+      .map((key) => `${ruleId}.${key}`),
+  );
+  assert.deepEqual(undocumented, []);
+});
 
 test('every registered rule id has a page and every page has a registered rule id', () => {
   assert.deepEqual(

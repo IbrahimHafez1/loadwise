@@ -56,8 +56,9 @@ function sameLineComment(property: PropertyAssignment): TextEdit | undefined {
   return { start: position, end: comments[comments.length - 1].end, text: '' };
 }
 
-function bcryptCostFix({ node }: SiteFixInput): FixResult | undefined {
+function bcryptCostFix({ finding, node }: SiteFixInput): FixResult | undefined {
   if (!node || !ts.isNumericLiteral(node)) return;
+  if (typeof finding.bcryptMinimumCost === 'number' && finding.bcryptMinimumCost > suggestedBcryptCost) return;
   return {
     edits: [{ start: node.getStart(), end: node.end, text: String(suggestedBcryptCost) }],
     note: `${suggestedBcryptCost} is a common choice; measure the hashing time on your hardware and adjust.`,

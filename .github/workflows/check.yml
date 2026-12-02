@@ -77,15 +77,16 @@ jobs:
             ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' ':(exclude)SECURITY.md' \
             ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)README.md'; then
             echo "docs-only=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::Documentation-only changes; skipping native-engine, compat, and VSIX matrices."
+            echo "::notice::Documentation-only changes. Skipping native-engine checks."
           else
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- \
-            editor/ lib/editor/ lib/performance/vendor/ package.json package-lock.json ':(top,glob)tsconfig*.json' \
-            bin/ scripts/ polyglot/ .github/workflows/check.yml .github/workflows/editor-package.yml \
-            .github/scripts/smoke-editor-package.mjs; then
+          # Skip VSIX only for known non-package files. README.md is part of the npm inventory copied into the VSIX.
+          if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- . \
+            ':(exclude)docs/**' ':(exclude)changes/**' ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' \
+            ':(exclude)SECURITY.md' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)CHANGELOG.md' \
+            ':(exclude).github/ISSUE_TEMPLATE/**'; then
             echo "build-vsix=true" >> "$GITHUB_OUTPUT"
           else
             echo "build-vsix=false" >> "$GITHUB_OUTPUT"

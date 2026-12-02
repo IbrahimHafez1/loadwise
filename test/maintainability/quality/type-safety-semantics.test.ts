@@ -74,6 +74,42 @@ test('focused-test-committed keeps import aliasing to runner exports only', () =
   assert.deepEqual(focusedLines(source), [2]);
 });
 
+test('focused-test-committed recognizes Vitest bench and Mocha context bindings', () => {
+  assert.deepEqual(
+    focusedLines(
+      [
+        "import { bench as measure } from 'vitest';",
+        "import * as vitest from 'vitest';",
+        "measure.only('parse', () => {});",
+        "vitest.bench['only']('parse', () => {});",
+        "measure.skip('parse', () => {});",
+        'function shadow(measure: { only: () => void }) { measure.only(); }',
+      ].join('\n'),
+      'src/parser.bench.ts',
+    ),
+    [3, 4],
+  );
+  assert.deepEqual(
+    focusedLines(
+      [
+        "import { context as when } from 'mocha';",
+        "const { context: group } = require('mocha');",
+        "import * as mocha from 'mocha';",
+        "import { context as unrelated } from './config';",
+        "when.only('case', () => {});",
+        "group.only('case', () => {});",
+        "mocha.context.only('case', () => {});",
+        "unrelated.only('config', () => {});",
+        'const context = { only() {} }; context.only();',
+        "when.skip('case', () => {});",
+        "when.todo('case', () => {});",
+        "when.fixme('case', () => {});",
+      ].join('\n'),
+    ),
+    [5, 6, 7],
+  );
+});
+
 test('focused-test-committed does not match runner names inside longer identifiers', () => {
   const source = ["latest.only('a');", "contest.only('b');", "itinerary.only('c');", "fitness('d', () => {});"].join(
     '\n',

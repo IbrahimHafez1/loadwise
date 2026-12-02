@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { checkCrashFlag, commandTag, crashReportOption } from '../lib/shared/check-options.js';
+import { checkCrashFlag, commandTag, crashReportOption, recognizedCommands } from '../lib/shared/check-options.js';
 import { packageManifest } from '../lib/shared/package-root.js';
 import { terminalSafe } from '../lib/shared/system/terminal-safe.js';
 const { version } = packageManifest;
@@ -21,6 +21,7 @@ Command help
   loadwise editor setup             Set up editor diagnostics (see editor --help)
   loadwise lsp [--stdio]            Start the editor language server
   loadwise report-fp --help         Report a false positive
+  loadwise completion <shell>      Print Bash or PowerShell completion
 
 Checker help
   loadwise perf --help              Performance, databases, traces, and plans
@@ -98,6 +99,13 @@ async function main(args: readonly string[]): Promise<number> {
   if (command === 'lsp') return (await import('../lib/editor/language-server.js')).runLanguageServer(rest);
   if (command === 'editor') return (await import('../lib/editor/setup.js')).runEditor(rest);
   if (command === 'agent') return (await import('../lib/shared/agent/agent-init.js')).runAgentCommand(rest);
+  if (command === 'completion')
+    return (await import('../lib/shared/completion.js')).runCompletion(
+      rest,
+      recognizedCommands,
+      checkUsage,
+      crashReportOption,
+    );
   return (await import('../lib/shared/cli-dispatch.js')).dispatch(args, checkUsage);
 }
 

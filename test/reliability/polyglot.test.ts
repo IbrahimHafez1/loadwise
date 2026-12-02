@@ -210,6 +210,220 @@ class ReaderTest {
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
 });
 
+test('Java reports an unsynchronized static SimpleDateFormat use only', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Dates.java': `import java.text.SimpleDateFormat;
+import java.time.format.DateTimeFormatter;
+import java.util.Date;
+class Dates {
+  static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy-MM-dd");
+  static final ThreadLocal<SimpleDateFormat> ISOLATED = ThreadLocal.withInitial(() -> new SimpleDateFormat("yyyy"));
+  static final DateTimeFormatter IMMUTABLE = DateTimeFormatter.ISO_LOCAL_DATE;
+  String unsafe(Date value) { return SHARED.format(value); }
+  static synchronized String methodLock(Date value) { return SHARED.format(value); }
+  String blockLock(Date value) { synchronized (SHARED) { return SHARED.format(value); } }
+  String classLock(Date value) { synchronized (Dates.class) { return SHARED.format(value); } }
+  synchronized String instanceMethod(Date value) { return SHARED.format(value); }
+  String instanceBlock(Date value) { synchronized (this) { return SHARED.format(value); } }
+  String unrelatedBlock(Date value) { synchronized (value) { return SHARED.format(value); } }
+  static SimpleDateFormat MUTABLE = new SimpleDateFormat("yyyy");
+  String mutable(Date value) { return MUTABLE.format(value); }
+  String local(Date value) { return new SimpleDateFormat("yyyy").format(value); }
+  String threadLocal(Date value) { return ISOLATED.get().format(value); }
+  String shadowed(SimpleDateFormat SHARED, Date value) { return SHARED.format(value); }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, [
+    'Dates.java:8:java-shared-date-format',
+    'Dates.java:12:java-shared-date-format',
+    'Dates.java:13:java-shared-date-format',
+    'Dates.java:14:java-shared-date-format',
+    'Dates.java:16:java-shared-date-format',
+  ]);
+});
+
+test('Java recognizes a dedicated date formatter lock only if it protects every use', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'AliasDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class AliasDates {
+  static final SimpleDateFormat EXPOSED = new SimpleDateFormat("yyyy");
+  private static final Object LOCK = new Object();
+  private static final SimpleDateFormat SHARED = EXPOSED;
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+}`,
+    'DedicatedDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class DedicatedDates {
+  @Deprecated private static final Object LOCK = new Object();
+  @Deprecated private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  static final String LABEL = SHARED.format(new Date(0));
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+  java.util.Date parse(String text) throws Exception {
+    synchronized (LOCK) { return SHARED.parse(text); }
+  }
+}`,
+    'DeferredDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class DeferredDates {
+  private static final Object LOCK = new Object();
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  @Deprecated static final java.util.function.Supplier<String> LATER = () -> SHARED.format(new Date(0));
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+}`,
+    'MixedDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class MixedDates {
+  private static final Object LOCK = new Object();
+  private static final Object OTHER = new Object();
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+  String mixed(Date date) { synchronized (OTHER) { return SHARED.format(date); } }
+  String unlocked(Date date) { return SHARED.format(date); }
+}`,
+    'NestedDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class NestedDates {
+  static class Inner {
+    private static final Object LOCK = new Object();
+    private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+    String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+  }
+  String unlocked(Date date) { return Inner.SHARED.format(date); }
+}`,
+    'ShadowedLock.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class ShadowedLock {
+  private static final Object LOCK = new Object();
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+  String shadow(Object LOCK, Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, [
+    'AliasDates.java:7:java-shared-date-format',
+    'DeferredDates.java:6:java-shared-date-format',
+    'DeferredDates.java:7:java-shared-date-format',
+    'MixedDates.java:7:java-shared-date-format',
+    'MixedDates.java:8:java-shared-date-format',
+    'MixedDates.java:9:java-shared-date-format',
+    'NestedDates.java:7:java-shared-date-format',
+    'ShadowedLock.java:6:java-shared-date-format',
+    'ShadowedLock.java:7:java-shared-date-format',
+  ]);
+});
+
+test('Java distinguishes direct date formatter initialization from deferred execution', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'InitialDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class InitialDates {
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  @Deprecated static final String LABEL = SHARED.format(new Date(0));
+  static final String BLOCK_LABEL;
+  static { BLOCK_LABEL = SHARED.format(new Date(0)); }
+  @Deprecated static final java.util.function.Supplier<String> LATER = () -> SHARED.format(new Date(0));
+  static final java.util.function.Supplier<String> LATER_ANONYMOUS = new java.util.function.Supplier<String>() {
+    public String get() { return SHARED.format(new Date(0)); }
+  };
+  @Label("static") final String instanceLabel = SHARED.format(new Date(0));
+  @interface Label { String value(); }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, [
+    'InitialDates.java:8:java-shared-date-format',
+    'InitialDates.java:10:java-shared-date-format',
+    'InitialDates.java:12:java-shared-date-format',
+  ]);
+});
+
+test('Java distinguishes constructor and initializer locals from the static formatter', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'ConstructedDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class ConstructedDates {
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  {
+    SHARED.format(new Date(0));
+    {
+      SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+      SHARED.format(new Date(0));
+    }
+  }
+  ConstructedDates() {
+    SHARED.format(new Date(0));
+    SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+    SHARED.format(new Date(0));
+  }
+  ConstructedDates(SimpleDateFormat SHARED) {
+    SHARED.format(new Date(0));
+  }
+  ConstructedDates(Date date) {
+    if (date == null) {
+      SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+      SHARED.format(date);
+    }
+    SHARED.format(date);
+  }
+}`,
+  });
+  assert.deepEqual(
+    (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format')),
+    [
+      'ConstructedDates.java:6:java-shared-date-format',
+      'ConstructedDates.java:13:java-shared-date-format',
+      'ConstructedDates.java:25:java-shared-date-format',
+    ],
+  );
+});
+
+test('Java date formatter loop shadowing is limited to the enhanced-for body', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'LoopDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class LoopDates {
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  void render(Date date) {
+    for (SimpleDateFormat SHARED : fixtures(SHARED.format(date))) {
+      if (date != null) SHARED.format(date);
+    }
+    SHARED.format(date);
+  }
+  java.util.List<SimpleDateFormat> fixtures(String value) { return java.util.List.of(new SimpleDateFormat("yyyy")); }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, ['LoopDates.java:6:java-shared-date-format', 'LoopDates.java:9:java-shared-date-format']);
+});
+
+test('Java date formatter lambda parameters shadow only their own bodies', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'LambdaDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.function.Function;
+import java.util.function.Supplier;
+class LambdaDates {
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  Function<SimpleDateFormat, String> typed = (SimpleDateFormat SHARED) -> SHARED.format(new Date(0));
+  Function<SimpleDateFormat, String> inferred = SHARED -> SHARED.format(new Date(0));
+  Function<SimpleDateFormat, String> parenthesized = (SHARED) -> SHARED.format(new Date(0));
+  Function<SimpleDateFormat, Supplier<String>> nested = SHARED -> () -> SHARED.format(new Date(0));
+  Supplier<String> captured = () -> SHARED.format(new Date(0));
+  Function<Date, String> another = date -> SHARED.format(date);
+  String outside(Date date) { return SHARED.format(date); }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, [
+    'LambdaDates.java:11:java-shared-date-format',
+    'LambdaDates.java:12:java-shared-date-format',
+    'LambdaDates.java:13:java-shared-date-format',
+  ]);
+});
+
 test('C# rule flags undisposed streams and connections but not using or HttpClient', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'Store.cs': `using System.IO;
@@ -542,6 +756,151 @@ test(
       'Cases.cs:3:csharp-async-void',
       'Cases.cs:5:csharp-disposable-without-using',
       'Cases.cs:6:csharp-disposable-without-using',
+    ]);
+  },
+);
+
+test(
+  'Go Rows checks distinguish early successful returns from exhausted loops that drop Err',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'ownership.go': `package demo
+import "database/sql"
+type rowResult struct { Rows *sql.Rows }
+type options struct { rows string }
+func transferred(db *sql.DB) (*rowResult, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return nil, err }
+  result := &rowResult{Rows: rows}
+  for rows.Next() {}
+  return result, nil
+}
+func inspected(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  columns, _ := rows.Columns()
+  opts := options{rows: "ordinary field key"}
+  count := len(columns) + len(opts.rows)
+  for rows.Next() { count++ }
+  return count, nil
+}
+func typeSwitch(db *sql.DB, candidate any) (bool, error) {
+  switch db := candidate.(type) {
+  case *Other:
+    {
+      rows, err := db.Query("SELECT 1")
+      if err != nil { return false, err }
+      for rows.Next() { return true, nil }
+      return false, rows.Err()
+    }
+  }
+  return false, nil
+}
+func receive(db *sql.DB, changed <-chan *Other) (int, error) {
+  select {
+  case db := <-changed:
+    {
+      rows, err := db.Query("SELECT 1")
+      if err != nil { return 0, err }
+      count := 0
+      for rows.Next() { count++ }
+      return count, nil
+    }
+  }
+}`,
+      'rows.go': `package demo
+import "database/sql"
+func early(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { return true, nil }
+  return false, rows.Err()
+}
+func deferred(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  defer rows.Close()
+  for rows.Next() { return true, nil }
+  return false, rows.Err()
+}
+func closed(db *sql.DB) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { rows.Close(); return true, nil }
+  return false, rows.Err()
+}
+func transfer(db *sql.DB) (*sql.Rows, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return nil, err }
+  for rows.Next() { return rows, nil }
+  return rows, nil
+}
+func dropsErr(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  defer rows.Close()
+  count := 0
+  for rows.Next() { count++ }
+  return count, nil
+}
+func propagatesErr(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  count := 0
+  for rows.Next() { count++ }
+  return count, rows.Err()
+}
+func stopsEarly(db *sql.DB) (int, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return 0, err }
+  defer rows.Close()
+  count := 0
+  for rows.Next() { count++; break }
+  return count, nil
+}
+func custom(db *Other) (bool, error) {
+  rows, err := db.Query("SELECT 1")
+  if err != nil { return false, err }
+  for rows.Next() { return true, nil }
+  return false, nil
+}
+func shadowedEarly(db *sql.DB, customClient *Other) (bool, error) {
+  if db := customClient; db != nil {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return false, err }
+    for rows.Next() { return true, nil }
+    return false, rows.Err()
+  }
+  return false, nil
+}
+func shadowedErr(db *sql.DB, customClient *Other) (int, error) {
+  for db := customClient; db != nil; {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return 0, err }
+    defer rows.Close()
+    count := 0
+    for rows.Next() { count++ }
+    return count, nil
+  }
+  return 0, nil
+}
+func nested(db *sql.DB, enabled bool) (bool, error) {
+  if enabled {
+    rows, err := db.Query("SELECT 1")
+    if err != nil { return false, err }
+    for rows.Next() { return true, nil }
+    return false, rows.Err()
+  }
+  return false, nil
+}`,
+    });
+    const rowsFindings = (await reliabilityIds(directory)).filter((item) => item.includes(':go-sql-rows-'));
+    assert.deepEqual(rowsFindings, [
+      'ownership.go:13:go-sql-rows-unchecked-err',
+      'rows.go:4:go-sql-rows-leaked',
+      'rows.go:29:go-sql-rows-unchecked-err',
+      'rows.go:79:go-sql-rows-leaked',
     ]);
   },
 );
