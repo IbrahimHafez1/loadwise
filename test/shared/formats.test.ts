@@ -296,6 +296,62 @@ test('SARIF preserves ordered evidence, sourced rule metadata and exact multi-fi
   assert.equal(fs.readFileSync(path.join(repository, 'packages/app/source.ts'), 'utf8'), source + '\r\n');
 });
 
+test('SARIF keeps findings and readable evidence when an optional path cannot be resolved', (context) => {
+  const directory = project(context, {
+    'source.ts': 'export const source = 1;\n',
+    'evidence.ts': 'export const evidence = 2;\n',
+    'unreadable.ts': 'export const unreadable = 3;\n',
+  });
+  const unreadable = path.join(directory, 'unreadable.ts');
+  const native = fs.realpathSync.native;
+  context.mock.method(fs.realpathSync, 'native', (filename: fs.PathLike) => {
+    if (filename === unreadable)
+      throw Object.assign(new Error('Mock evidence path permission failure'), { code: 'EACCES' });
+    return native(filename);
+  });
+  const reports: ReportEntry[] = [
+    {
+      pillar: 'performance',
+      root: directory,
+      report: {
+        findings: [
+          {
+            file: 'source.ts',
+            ruleId: 'array-repeated-membership',
+            message: 'First finding.',
+            trace: [
+              { file: 'unreadable.ts', line: 1, text: 'Unavailable location.' },
+              { file: 'evidence.ts', line: 1, text: 'Available location.' },
+            ],
+            related: [
+              { file: 'unreadable.ts', line: 1 },
+              { file: 'evidence.ts', line: 1 },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      pillar: 'security',
+      root: directory,
+      report: { findings: [{ file: 'source.ts', ruleId: 'dom-xss-sink', message: 'Second finding.' }] },
+    },
+  ];
+  const sarif = formatSarif(reports);
+  const [first, second] = JSON.parse(sarif).runs;
+  const [finding] = first.results;
+  assert.equal(finding.locations[0].physicalLocation.artifactLocation.uri, 'source.ts');
+  const locations = finding.codeFlows[0].threadFlows[0].locations;
+  assert.equal(locations.length, 1);
+  assert.equal(locations[0].executionOrder, 0);
+  assert.equal(locations[0].location.physicalLocation.artifactLocation.uri, 'evidence.ts');
+  assert.equal(finding.relatedLocations.length, 1);
+  assert.equal(finding.relatedLocations[0].id, 1);
+  assert.equal(finding.relatedLocations[0].physicalLocation.artifactLocation.uri, 'evidence.ts');
+  assert.equal(second.results[0].message.text, 'Second finding.');
+  assert.ok(!sarif.includes('unreadable.ts'));
+});
+
 test('SARIF omits unsafe, stale and conflicting replacement proposals without losing findings', (context) => {
   const directory = project(context, {
     'first.ts': 'a + a;\n',

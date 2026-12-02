@@ -80,11 +80,18 @@ function sourceRange(startLine: number | undefined, startColumn: number | undefi
 
 function evidenceLocation(repositoryPath: RepositoryPath, evidence: Record<string, unknown>, message?: unknown) {
   if (typeof evidence.file !== 'string' || !evidence.file || evidence.file.includes('\0')) return;
+  let artifact: ReturnType<typeof artifactLocation>;
+  try {
+    artifact = artifactLocation(repositoryPath(evidence.file));
+  } catch {
+    // An unavailable evidence path cannot invalidate the primary finding.
+    return;
+  }
   const startLine = knownPosition(evidence.line);
   const startColumn = knownPosition(evidence.column);
   return {
     physicalLocation: {
-      artifactLocation: artifactLocation(repositoryPath(evidence.file)),
+      artifactLocation: artifact,
       ...(startLine !== undefined && {
         region: {
           startLine,
