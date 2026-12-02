@@ -9,9 +9,9 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import type { Node } from 'typescript';
 import { ts } from '../../lib/performance/engine/compiler.js';
+import { analyzeProgram, reliabilityAnalyzer } from '../../lib/performance/projects.js';
 import { checkBoundaryAccess } from '../../lib/reliability/boundary-access.js';
 import fixBuilders from '../../lib/reliability/site-fixes/boundary-access.js';
-import { withProgram } from '../performance/helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
 
 const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -442,18 +442,60 @@ test('skips reads guarded inside the same expression', (context) => {
   assert.deepEqual(analyze(context, body, false).findings, []);
 });
 
-test('distinguishes tracked, source-relative package manifest fields from unverified parsing', () => {
+const committedManifest = '{"scripts":{"build":"build-fixture","test":"test-fixture"}}\n';
+
+function manifestFixture(context: TestContext, source: string) {
+  const directory = scratch(context);
+  const manifest = path.join(directory, 'package.json');
+  const file = path.join(directory, 'tool.mts');
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', ['-c', 'core.autocrlf=false', ...args], {
+      cwd: directory,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '--quiet');
+  fs.writeFileSync(manifest, committedManifest);
+  git('add', 'package.json');
+  fs.writeFileSync(file, source);
+  const program = ts.createProgram([file], { noEmit: true, types: [], module: ts.ModuleKind.NodeNext });
+  const sourceFile = program.getSourceFile(file);
+  assert.ok(sourceFile);
+  const checker = program.getTypeChecker();
+  const locations = (findings: Finding[]) =>
+    findings.filter((finding) => finding.ruleId === ruleId).map(({ ruleId, line }) => ({ ruleId, line }));
+  return {
+    manifest,
+    findings: () => locations(checkBoundaryAccess(sourceFile, 'source/tool.mts', checker)),
+    refresh: () => locations(analyzeProgram({ program, analyzers: [reliabilityAnalyzer] }).findings),
+    commit: () =>
+      git(
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '--quiet',
+        '-m',
+        'Track manifest',
+      ),
+  };
+}
+
+test('distinguishes tracked, source-relative package manifest fields from unverified parsing', (context) => {
   const source = [
     "import fs from 'node:fs';",
     "import path from 'node:path';",
     "import { fileURLToPath } from 'node:url';",
     'const filename = fileURLToPath(import.meta.url);',
     'const directory = path.dirname(filename);',
-    "const manifestFile = path.join(directory, '..', '..', '..', 'package.json');",
+    "const manifestFile = path.join(directory, 'package.json');",
     "const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));",
     'export const buildScript = manifest.scripts.build;',
     'export const missingParent = manifest.absentFixtureProperty.build;',
-    "const direct = JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));",
+    "const direct = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
     'export const testScript = direct.scripts.test;',
     "export function uncertain(raw: string) { return JSON.parse(raw + 'package.json').value.key; }",
     "export function dynamic(file: string) { return JSON.parse(fs.readFileSync(file, 'utf8')).scripts.test; }",
@@ -464,71 +506,67 @@ test('distinguishes tracked, source-relative package manifest fields from unveri
     'directAlias.scripts = undefined;',
     'export const replacedParent = direct.scripts.build;',
   ].join('\n');
-  const findings = withProgram(source, {}, (program, file) =>
-    checkBoundaryAccess(file, 'source/tool.ts', program.getTypeChecker()),
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(
+    fixture.findings(),
+    [9, 12, 13, 16, 19].map((line) => ({ ruleId, line })),
   );
-  assert.deepEqual(lineCount(findings), [9, 12, 13, 16, 19]);
 });
 
-test('keeps verified manifest primitives through calls and subsequent reads, but withholds proof after object escapes', () => {
+test('keeps verified manifest primitives through calls and subsequent reads, but withholds proof after object escapes', (context) => {
   const source = [
     "import fs from 'node:fs';",
     'declare function consume(value: unknown): void;',
-    "const manifest = JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));",
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
     'consume(manifest.scripts.build);',
     'export const scriptLength = manifest.scripts.test.length;',
     'consume(manifest.scripts);',
     'export const afterCall = manifest.scripts.test;',
-    "const other = JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));",
+    "const other = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
     'const wrapped = { other };',
     'export const afterAlias = other.scripts.test;',
-    "const shared = JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));",
+    "const shared = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
     'export { shared };',
     'export function afterExport() { return shared.scripts.test; }',
   ].join('\n');
-  const findings = withProgram(source, {}, (program, file) =>
-    checkBoundaryAccess(file, 'source/tool.ts', program.getTypeChecker()),
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(
+    fixture.findings(),
+    [7, 10, 13].map((line) => ({ ruleId, line })),
   );
-  assert.deepEqual(lineCount(findings), [7, 10, 13]);
 });
 
-test('requires a committed manifest that matches the file read at runtime', (context) => {
-  const directory = scratch(context);
-  const projectManifest = path.join(directory, 'package.json');
+test('rechecks committed manifest evidence when the same program is scanned again', (context) => {
   const source = [
     "import fs from 'node:fs';",
     "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
     'export const command = manifest.scripts.build;',
   ].join('\n');
-  const git = (...args: string[]) => {
-    const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8', windowsHide: true });
-    assert.equal(result.status, 0, result.stderr);
-  };
-  git('init', '--quiet');
-  fs.writeFileSync(projectManifest, '{"scripts":{"build":"original"}}\n');
-  git('add', 'package.json');
-  const analyzeManifest = () => {
-    const file = path.join(directory, 'tool.mts');
-    fs.writeFileSync(file, source);
-    const program = ts.createProgram([file], { noEmit: true, types: [], module: ts.ModuleKind.NodeNext });
-    const sourceFile = program.getSourceFile(file);
-    assert.ok(sourceFile);
-    return lineCount(checkBoundaryAccess(sourceFile, 'source/tool.mts', program.getTypeChecker()));
-  };
-  assert.deepEqual(analyzeManifest(), [3]);
-  git(
-    '-c',
-    'user.name=Fixture',
-    '-c',
-    'user.email=fixture@example.invalid',
-    'commit',
-    '--quiet',
-    '-m',
-    'Track manifest',
-  );
-  assert.deepEqual(analyzeManifest(), []);
-  fs.writeFileSync(projectManifest, '{"scripts":{"build":"modified"}}\n');
-  assert.deepEqual(analyzeManifest(), [3]);
+  const fixture = manifestFixture(context, source);
+  assert.deepEqual(fixture.refresh(), [{ ruleId, line: 3 }]);
+  fixture.commit();
+  assert.deepEqual(fixture.refresh(), []);
+  fs.writeFileSync(fixture.manifest, '{"scripts":{"build":"modified"}}\n');
+  assert.deepEqual(fixture.refresh(), [{ ruleId, line: 3 }]);
+  fs.writeFileSync(fixture.manifest, committedManifest);
+  assert.deepEqual(fixture.refresh(), []);
+});
+
+test('withholds manifest proof after a conditional alias can escape', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    'declare function consume(value: unknown): void;',
+    'declare const enabled: boolean;',
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'const candidate = enabled ? manifest : undefined;',
+    'consume(candidate);',
+    'export const command = manifest.scripts.build;',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fixture.commit();
+  assert.deepEqual(fixture.findings(), [{ ruleId, line: 7 }]);
 });
 
 test('does not report a project config file', (context) => {

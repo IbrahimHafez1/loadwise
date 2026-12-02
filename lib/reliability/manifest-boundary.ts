@@ -1,5 +1,3 @@
-import { spawnSync } from 'node:child_process';
-import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { ts } from '../performance/engine/compiler.js';
@@ -10,6 +8,7 @@ import {
   staticMemberName,
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
+import { createManifestReader } from './manifest-snapshot.js';
 import { isAccess, isAssignmentOperator } from './source-helpers.js';
 import { walkNodes } from './walk.js';
 import type { CallExpression, Expression, NewExpression, Node, SourceFile } from 'typescript';
@@ -17,9 +16,6 @@ import type { CheckerAdapter } from '../shared/types.js';
 import type { AccessExpression } from './source-helpers.js';
 
 const maxExpressionDepth = 12;
-const maxManifestBytes = 1 << 20;
-const gitTimeout = 1000;
-const manifestsByChecker = new WeakMap<CheckerAdapter, Map<string, unknown>>();
 
 function nodeExport(expression: Expression, module: string, checker: CheckerAdapter): string | undefined {
   const member = unwrapExpression(expression);
@@ -87,38 +83,6 @@ function sourceRelativePath(expression: Expression, checker: CheckerAdapter, dep
   }
   if (ts.isNewExpression(value)) return relativeUrlPath(value, checker);
   if (ts.isCallExpression(value)) return sourcePathCall(value, checker, depth);
-}
-
-function repositoryRoot(filename: string): string | undefined {
-  for (let directory = path.dirname(filename); ; directory = path.dirname(directory)) {
-    if (fs.existsSync(path.join(directory, '.git'))) return directory;
-    if (directory === path.dirname(directory)) return;
-  }
-}
-
-function readCommittedManifest(filename: string, root: string): unknown {
-  if (path.basename(filename) !== 'package.json') return;
-  const relative = path.relative(root, filename);
-  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return;
-  try {
-    const actualRoot = fs.realpathSync(root);
-    const actualFile = fs.realpathSync(filename);
-    if (path.relative(path.join(actualRoot, relative), actualFile)) return;
-    const metadata = fs.lstatSync(actualFile);
-    if (!metadata.isFile() || metadata.size > maxManifestBytes) return;
-    const committed = spawnSync('git', ['cat-file', 'blob', `HEAD:${relative.split(path.sep).join('/')}`], {
-      cwd: root,
-      timeout: gitTimeout,
-      maxBuffer: maxManifestBytes,
-      windowsHide: true,
-    });
-    if (committed.status === 0 && committed.stdout.equals(fs.readFileSync(actualFile))) {
-      const manifest: unknown = JSON.parse(committed.stdout.toString('utf8'));
-      return manifest;
-    }
-  } catch {
-    // An unreadable or invalid manifest provides no evidence about the runtime shape.
-  }
 }
 
 function recordedReceiver(access: AccessExpression, keys?: string[]): Expression | undefined {
@@ -202,19 +166,57 @@ interface ManifestUse {
   escapedField?: string[];
 }
 
+function possibleOriginExpressions(value: Expression, checker: CheckerAdapter): readonly Expression[] {
+  if (ts.isIdentifier(value)) {
+    const initializer = constInitializer(value, checker);
+    return initializer ? [initializer] : [];
+  }
+  if (isAccess(value)) return [value.expression];
+  if (ts.isConditionalExpression(value)) return [value.whenTrue, value.whenFalse];
+  if (!ts.isBinaryExpression(value)) return [];
+  switch (value.operatorToken.kind) {
+    case ts.SyntaxKind.AmpersandAmpersandToken:
+    case ts.SyntaxKind.BarBarToken:
+    case ts.SyntaxKind.QuestionQuestionToken:
+      return [value.left, value.right];
+    case ts.SyntaxKind.CommaToken:
+      return [value.right];
+    default:
+      return [];
+  }
+}
+
+function traceManifestUse(
+  expression: Expression,
+  checker: CheckerAdapter,
+  escape: boolean,
+  report: (origin: CallExpression, escapedField: string[] | undefined) => void,
+  depth = 0,
+): void {
+  if (depth >= maxExpressionDepth) return;
+  const value = unwrapExpression(ts.isSpreadElement(expression) ? expression.expression : expression);
+  const keys: string[] = [];
+  const fieldOrigin = escape ? parsedOrigin(value, checker, keys) : undefined;
+  const origin = fieldOrigin ?? parsedOrigin(value, checker);
+  if (origin) {
+    report(origin, fieldOrigin ? keys : undefined);
+    return;
+  }
+  for (const possible of possibleOriginExpressions(value, checker)) {
+    traceManifestUse(possible, checker, escape, report, depth + 1);
+  }
+}
+
 function possibleMutations(sourceFile: SourceFile, checker: CheckerAdapter): Map<number, ManifestUse[]> {
   const mutations = new Map<number, ManifestUse[]>();
   walkNodes(sourceFile, (node) => {
     const record = (expression: Expression, escape = false) => {
-      const value = ts.isSpreadElement(expression) ? expression.expression : expression;
-      const origin = parsedOrigin(value, checker);
-      if (!origin) return;
-      const field: string[] = [];
-      const escapedField = escape && parsedOrigin(value, checker, field) ? field : undefined;
-      const use = { node, escapedField };
-      const change = mutations.get(origin.pos);
-      if (change) change.push(use);
-      else mutations.set(origin.pos, [use]);
+      traceManifestUse(expression, checker, escape, (origin, escapedField) => {
+        const use = { node, escapedField };
+        const change = mutations.get(origin.pos);
+        if (change) change.push(use);
+        else mutations.set(origin.pos, [use]);
+      });
     };
     const written = writtenExpression(node);
     if (written) record(written);
@@ -251,25 +253,8 @@ function mutableEscape(manifest: unknown, escape: ManifestUse): boolean {
   return field === undefined || (field !== null && typeof field === 'object');
 }
 
-function createManifestReader(sourceFile: SourceFile, checker: CheckerAdapter) {
-  let root: string | undefined;
-  let resolvedRoot = false;
-  let manifests = manifestsByChecker.get(checker);
-  if (!manifests) manifestsByChecker.set(checker, (manifests = new Map()));
-  return (filename: string): unknown => {
-    if (!resolvedRoot) {
-      root = repositoryRoot(sourceFile.fileName);
-      resolvedRoot = true;
-    }
-    if (!root) return;
-    const key = root + '\0' + filename;
-    if (!manifests.has(key)) manifests.set(key, readCommittedManifest(filename, root));
-    return manifests.get(key);
-  };
-}
-
 function createVerifiedManifestAccess(sourceFile: SourceFile, checker: CheckerAdapter) {
-  const readManifest = createManifestReader(sourceFile, checker);
+  const readManifest = createManifestReader(sourceFile.fileName);
   let mutations: Map<number, ManifestUse[]> | undefined;
   return (access: AccessExpression): boolean => {
     let finalAccess = access;
