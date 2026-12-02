@@ -188,29 +188,42 @@ rule:
           - not: { has: { field: alternative, regex: '\S' } }
         precedes:
           pattern: return io.ReadAll($RESPONSE.Body)
+    # The same block's preceding declaration makes := reuse the response captured by the deferred closure.
+    - not:
+        follows:
+          stopBy: end
+          all:
+            - pattern: 'defer func() { if $RESPONSE != nil { $RESPONSE.Body.Close() } }()'
+            - follows:
+                pattern: var $RESPONSE *http.Response
+                stopBy: end
     - not:
         inside:
-          kind: function_declaration
           stopBy: end
-          any:
-            - has:
-                field: parameters
-                has: { kind: parameter_declaration, has: { field: name, regex: '^(http|io)$' } }
-            - has:
-                field: body
-                has:
-                  stopBy: { kind: func_literal }
-                  any:
-                    - kind: var_spec
-                      has: { field: name, regex: '^(http|io)$' }
-                    - kind: type_switch_statement
-                      has:
-                        field: alias
-                        has: { kind: identifier, regex: '^(http|io)$' }
-                    - any: [{ kind: short_var_declaration }, { kind: range_clause }, { kind: receive_statement }]
-                      has:
-                        field: left
-                        has: { kind: identifier, regex: '^(http|io)$' }
+          all:
+            - any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
+            - any:
+                - has:
+                    field: parameters
+                    has: { kind: parameter_declaration, has: { field: name, regex: '^(http|io)$' } }
+                - has:
+                    field: receiver
+                    has: { kind: parameter_declaration, has: { field: name, regex: '^(http|io)$' } }
+                - has:
+                    field: body
+                    has:
+                      stopBy: { kind: func_literal }
+                      any:
+                        - kind: var_spec
+                          has: { field: name, regex: '^(http|io)$' }
+                        - kind: type_switch_statement
+                          has:
+                            field: alias
+                            has: { kind: identifier, regex: '^(http|io)$' }
+                        - any: [{ kind: short_var_declaration }, { kind: range_clause }, { kind: receive_statement }]
+                          has:
+                            field: left
+                            has: { kind: identifier, regex: '^(http|io)$' }
 constraints:
   RESPONSE: { kind: identifier }
   ERR: { kind: identifier, not: { regex: '^_$' } }

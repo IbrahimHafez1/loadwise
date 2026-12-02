@@ -800,6 +800,101 @@ func shadowed(url string, client *http.Client) ([]byte, error) {
   },
 );
 
+test('resource ownership respects earlier cleanup and binding scope', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'deferred.go': `package example
+import ("io"; "net/http")
+func closed(url string) ([]byte, error) {
+    var response *http.Response
+    defer func() { if response != nil { response.Body.Close() } }()
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    return io.ReadAll(response.Body)
+}
+func nested(url string) ([]byte, error) {
+    var response *http.Response
+    defer func() { if response != nil { response.Body.Close() } }()
+    {
+        response, err := http.Get(url)
+        if err != nil { return nil, err }
+        return io.ReadAll(response.Body)
+    }
+}
+type reader struct{}
+func (reader) method(url string, io closer) ([]byte, error) {
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    return io.ReadAll(response.Body)
+}
+func literal() {
+    _ = func(url string, http client) ([]byte, error) {
+        response, err := http.Get(url)
+        if err != nil { return nil, err }
+        return io.ReadAll(response.Body)
+    }
+}
+type closer struct{}
+func (closer) ReadAll(body io.ReadCloser) ([]byte, error) {
+    defer body.Close()
+    return io.ReadAll(body)
+}
+type client interface { Get(string) (*http.Response, error) }
+`,
+    'reachable.py': `cached = None
+def global_handle(path):
+    global cached
+    cached = open(path)
+    return cached.read()
+
+def owner():
+    cached = None
+    def nonlocal_handle(path):
+        nonlocal cached
+        cached = open(path)
+        return cached.read()
+    return nonlocal_handle
+
+def outer():
+    global cached
+    def local_handle(path):
+        cached = open(path)
+        return cached.read()
+    return local_handle
+`,
+    'tuple_binding.py': `from io import StringIO
+open, marker = StringIO, None
+def read(contents):
+    handle = open(contents)
+    return handle.read()
+`,
+    'loop_binding.py': `def read(contents, choices):
+    for (open, marker) in choices:
+        pass
+    handle = open(contents)
+    return handle.read()
+`,
+    'with_binding.py': `def read(contents, factory):
+    with factory() as open:
+        pass
+    handle = open(contents)
+    return handle.read()
+`,
+    'member_assignment.py': `def read(path, holder):
+    holder.open, marker = None, None
+    handle = open(path)
+    return handle.read()
+`,
+  });
+  const { findings } = await checkPolyglot([directory], 'reliability');
+  const ids = findings.map((finding) => `${path.basename(finding.file)}:${finding.line}:${finding.ruleId}`);
+  assert.deepEqual(ids, [
+    'deferred.go:14:go-http-response-body-not-closed',
+    'member_assignment.py:3:python-file-not-closed',
+    'reachable.py:18:python-file-not-closed',
+  ]);
+  assert.ok(findings.every(({ fix }) => fix === undefined));
+});
+
 test('regression: Rust test attributes and test-only files', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'lib.rs': `fn prod() { "1".parse::<i32>().unwrap(); }
