@@ -95,7 +95,7 @@ test('configured resource budgets require selecting each fix by ID', (context) =
   ] as const;
   for (const [ruleId, [expected, untouched]] of expectedEdits) {
     const finding = pendingReview.find((entry) => entry.ruleId === ruleId);
-    assert.ok(finding);
+    assert.ok(finding?.id);
     const selected = project(context, files);
     const apply = selected.run(...args, '--id', finding.id, '--json');
     assert.equal(apply.status, 0, apply.stderr);
