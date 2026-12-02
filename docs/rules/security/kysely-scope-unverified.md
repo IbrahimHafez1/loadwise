@@ -10,7 +10,7 @@ fixable: none
 
 ## What it flags
 
-An executed Kysely select on a configured table needs an equality predicate using the scalar returned by the trusted helper. Dynamic table names, composed builders and predicates whose structure is unavailable produce contextual findings.
+An executed Kysely select on a configured table needs an equality predicate using the scalar returned by the trusted helper. Dynamic table names, composed builders and predicates whose structure is unavailable produce contextual findings. Predicate subqueries that may read a configured table require review of their own row scope.
 
 ## Configuration
 

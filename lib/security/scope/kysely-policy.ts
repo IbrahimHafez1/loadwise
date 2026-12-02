@@ -24,6 +24,7 @@ const joins = new Set([
   'rightJoin',
 ]);
 const composedSources = new Set(['$if', 'except', 'exceptAll', 'intersect', 'intersectAll', 'union', 'unionAll']);
+type PossibleScopeSource = (table: string | undefined) => boolean;
 
 function simpleProjection(argument: Expression | undefined): boolean {
   const expression = plain(argument);
@@ -62,6 +63,36 @@ function readChain(receiver: Expression, checker: CheckerAdapter) {
   }
 }
 
+function isSelectBuilder(node: Expression, checker: CheckerAdapter): boolean {
+  return typeFromPackage(checker.getTypeAtLocation(node), packageNames, selectBuilderTypes);
+}
+
+function visitReturns(body: Node, visit: (node: Node) => true | undefined): true | undefined {
+  if (ts.isReturnStatement(body)) return body.expression && visit(body.expression);
+  if (ts.isFunctionLike(body) || ts.isClassLike(body)) return;
+  return ts.forEachChild(body, (child) => visitReturns(child, visit));
+}
+
+function possiblePredicateRead(
+  predicate: CallExpression,
+  checker: CheckerAdapter,
+  isScopeSource: PossibleScopeSource,
+): boolean {
+  const visit = (node: Node): true | undefined => {
+    if (ts.isArrowFunction(node) || ts.isFunctionExpression(node))
+      return ts.isBlock(node.body) ? visitReturns(node.body, visit) : visit(node.body);
+    if (ts.isCallExpression(node) || ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
+      const query = readChain(node, checker);
+      if (query) {
+        const table = joinedTableName.exec(stringValue(query.root.arguments[0]) ?? '')?.[1];
+        if (query.root.arguments.length !== 1 || isScopeSource(table) || query.sources.some(isScopeSource)) return true;
+      } else if (isSelectBuilder(node, checker)) return true;
+    }
+    return ts.forEachChild(node, visit);
+  };
+  return predicate.arguments.some((argument) => visit(argument) === true);
+}
+
 function check(call: CallExpression, context: SecurityRuleContext) {
   const scopes = context.policy?.kyselyScopes;
   const access = call.expression;
@@ -73,8 +104,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   const complexQueryReason = 'Review Kysely query composition before relying on the configured row scope.';
   const message = 'This Kysely read has no verified predicate for the configured row scope.';
   if (!chain) {
-    if (typeFromPackage(checker.getTypeAtLocation(access.expression), packageNames, selectBuilderTypes))
-      context.report(access.name, ruleId, message, dynamicTableReason);
+    if (isSelectBuilder(access.expression, checker)) context.report(access.name, ruleId, message, dynamicTableReason);
     return;
   }
 
@@ -83,8 +113,11 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     context.report(access.name, ruleId, message, dynamicTableReason);
     return;
   }
+  const isScopeSource: PossibleScopeSource = (source) => source === undefined || Object.hasOwn(scopes, source);
+  const nestedRead = () =>
+    chain.predicates.some((predicate) => possiblePredicateRead(predicate, checker, isScopeSource));
   if (!Object.hasOwn(scopes, table)) {
-    if (chain.sources.some((source) => source === undefined || Object.hasOwn(scopes, source)))
+    if (chain.sources.some(isScopeSource) || nestedRead())
       context.report(access.name, ruleId, message, complexQueryReason);
     return;
   }
@@ -112,8 +145,8 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     }
     verified ||= (field === scope.field || field === table + '.' + scope.field) && trustedValue(value, scope, checker);
   }
-  if (verified && !opaque) return;
-  context.report(access.name, ruleId, message, opaque ? complexQueryReason : undefined);
+  if (verified && !opaque && !nestedRead()) return;
+  context.report(access.name, ruleId, message, opaque || verified ? complexQueryReason : undefined);
 }
 
 const checks: SecurityCheckModule['checks'] = { CallExpression: [check] };

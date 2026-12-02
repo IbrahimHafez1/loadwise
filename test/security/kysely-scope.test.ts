@@ -11,6 +11,10 @@ const files = {
       selectFrom(table: keyof DB): SelectQueryBuilder;
       deleteFrom(table: keyof DB): DeleteQueryBuilder;
     }
+    export declare class ExpressionBuilder<DB> {
+      selectFrom(table: keyof DB): SelectQueryBuilder;
+      exists(query: SelectQueryBuilder): boolean;
+    }
     export declare class SelectQueryBuilder {
       selectAll(): this;
       select(columns: string | string[] | (() => string)): this;
@@ -82,6 +86,45 @@ db.selectFrom('invoice').where('status', '!=', 'deleted').execute();
     [
       [5, true],
       [6, false],
+    ],
+  );
+});
+
+test('Kysely reports nested predicate reads independently of the outer table scope', () => {
+  const source = `import { ExpressionBuilder, Kysely, SelectQueryBuilder } from 'kysely';
+import { requireOrg } from '@app/auth';
+type Tables = { invoice: object; publicData: object; audit: object };
+declare const db: Kysely<Tables>;
+declare const fake: { selectFrom(table: string): object };
+declare const nestedTable: 'invoice' | 'audit';
+declare const opaque: SelectQueryBuilder;
+const nested = db.selectFrom('invoice').select('id');
+const unrelated = db.selectFrom('audit').select('id');
+db.selectFrom('publicData').where('id', 'in', db.selectFrom('invoice').select('id')).execute();
+db.selectFrom('invoice').where('organizationId', '=', requireOrg()).where('id', 'in', nested).execute();
+db.selectFrom('publicData').where((eb: ExpressionBuilder<Tables>) => eb.exists(eb.selectFrom('invoice').select('id'))).execute();
+db.selectFrom('publicData').where('id', 'in', db.selectFrom(nestedTable).select('id')).execute();
+db.selectFrom('publicData').where('id', 'in', opaque).execute();
+db.selectFrom('publicData').where('id', 'in', unrelated).execute();
+db.selectFrom('invoice').where('organizationId', '=', requireOrg()).where('id', 'in', unrelated).execute();
+db.selectFrom('publicData').where('id', 'in', fake.selectFrom('invoice')).execute();
+db.selectFrom('invoice').where('id', 'in', nested).execute();
+db.selectFrom('publicData').where(() => { const discarded = db.selectFrom('invoice'); return true; }).execute();
+db.selectFrom('publicData').where((eb: ExpressionBuilder<Tables>) => { const subquery = db.selectFrom('invoice'); return eb.exists(subquery); }).execute();
+`;
+  const found = lint(source, files, validateQueryPolicy(policyInput)).filter(
+    ({ ruleId }) => ruleId === 'kysely-scope-unverified',
+  );
+  assert.deepEqual(
+    found.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [10, true],
+      [11, true],
+      [12, true],
+      [13, true],
+      [14, true],
+      [18, false],
+      [20, true],
     ],
   );
 });
