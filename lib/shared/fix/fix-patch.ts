@@ -1,0 +1,62 @@
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { realTarget } from '../system/real-target.js';
+import type { ProjectEdit } from '../types/fix-run.js';
+
+const patchOutputLimit = 64 * 1024 * 1024;
+
+function stageText(root: string, name: string, text: string | undefined): void {
+  if (text === undefined) return;
+  const file = path.join(root, name);
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, text, { flag: 'wx' });
+}
+
+function renderFixPatch(updates: readonly ProjectEdit[], directory: string): Buffer {
+  if (!updates.length) return Buffer.alloc(0);
+  const root = realTarget(directory);
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-patch-'));
+  const before = path.join(scratch, 'a');
+  const after = path.join(scratch, 'b');
+  try {
+    fs.mkdirSync(before);
+    fs.mkdirSync(after);
+    for (const update of updates) {
+      const relative = path.relative(root, update.file);
+      if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative))
+        throw new Error('Cannot export a patch outside the selected project: ' + update.file);
+      stageText(before, relative, update.before);
+      stageText(after, relative, update.after);
+    }
+    // Let Git quote names and spell newline markers from the staged bytes. Even a global diff filter must not run.
+    const generated = spawnSync(
+      'git',
+      [
+        '--no-pager',
+        '-c',
+        'core.autocrlf=false',
+        'diff',
+        '--no-index',
+        '--no-prefix',
+        '--binary',
+        '--no-ext-diff',
+        '--no-textconv',
+        '--no-color',
+        '--',
+        'a',
+        'b',
+      ],
+      { cwd: scratch, windowsHide: true, maxBuffer: patchOutputLimit },
+    );
+    if (generated.error) throw new Error('Could not generate a Git patch: ' + generated.error.message);
+    if (generated.status !== 0 && generated.status !== 1)
+      throw new Error('Could not generate a Git patch: ' + generated.stderr.toString('utf8').trim());
+    return generated.stdout;
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+}
+
+export { renderFixPatch };

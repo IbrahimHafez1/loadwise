@@ -3,7 +3,9 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { applyBulkFixes } from '../../lib/shared/fix.js';
+import { renderFixPatch } from '../../lib/shared/fix/fix-patch.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { FixableFinding } from '../types/findings.js';
@@ -38,6 +40,104 @@ function finding(file: string, line: number, before: string, after: string): Fix
     fix: { changes: [{ file, line, before, after }] },
   };
 }
+
+test('patch export is read-only and reproduces scoped fixes byte-for-byte', (context) => {
+  const files = {
+    'page one.html': '<form>\r\n  <button onclick="save()">Save</button>\r\n</form>\r\n',
+    'page two.html': '<form>\n  <button onclick="save()">Save</button>\n</form>',
+  };
+  const preview = project(context, files);
+  const applied = project(context, files);
+  const args = ['fix', '--only', 'a11y', '--rule', 'a11y-button-missing-type', '--all', '--no-comments', '--no-format'];
+  const patch = preview.run(...args, '--patch');
+  assert.equal(patch.status, 0, patch.stderr);
+  assert.match(patch.stdout, /^diff --git /);
+  assert.match(patch.stdout, /page one\.html/);
+  assert.match(patch.stdout, /No newline at end of file/);
+  assert.equal(patch.stdout.includes('\u001b'), false);
+  assert.doesNotMatch(patch.stdout, /Previewing|Review marked/);
+  for (const [file, text] of Object.entries(files)) assert.equal(preview.read(file), text);
+  const manual = preview.run('fix', '--only', 'a11y', '--no-comments', '--patch');
+  assert.equal(manual.status, 0, manual.stderr);
+  assert.equal(manual.stdout, '');
+  const review = preview.run('fix', '--only', 'a11y', '--json');
+  assert.equal(review.status, 0, review.stderr);
+  const [selected] = JSON.parse(review.stdout).pendingReview;
+  const exact = preview.run('fix', '--only', 'a11y', '--id', selected.id, '--patch');
+  assert.equal(exact.status, 0, exact.stderr);
+  assert.equal(Array.from(exact.stdout.matchAll(/^diff --git /gm)).length, 1);
+  const git = (...gitArgs: string[]) =>
+    spawnSync('git', ['-c', 'core.autocrlf=false', 'apply', ...gitArgs], {
+      cwd: preview.directory,
+      input: patch.stdout,
+      encoding: 'utf8',
+    });
+  const checked = git('--check');
+  assert.equal(checked.status, 0, checked.stderr);
+  assert.equal(git().status, 0);
+  assert.equal(applied.run(...args).status, 0);
+  for (const file of Object.keys(files)) assert.equal(preview.read(file), applied.read(file));
+  for (const reason of ['--apply', '--yes', '--json', '--handoff', '--review']) {
+    const refused = preview.run('fix', '--patch', reason);
+    assert.equal(refused.status, 2);
+    assert.equal(refused.stdout, '');
+  }
+});
+
+test('patch export matches a no-format apply when project formatting would change TypeScript bytes', (context) => {
+  const prettier = path.dirname(fileURLToPath(import.meta.resolve('prettier/package.json')));
+  const source = [
+    'export function labels(names: string[]) {',
+    '  return names.reduce<string[]>((labels, name) => [...labels, name], []);',
+    '}',
+    '',
+  ].join('\n');
+  const files = {
+    'tsconfig.json': '{"files":["site.ts"]}',
+    '.prettierrc': '{"semi":false}',
+    'node_modules/prettier/package.json': '{"name":"prettier","main":"index.cjs"}',
+    'node_modules/prettier/index.cjs': `module.exports = require(${JSON.stringify(prettier)});`,
+    'site.ts': source,
+  };
+  const preview = project(context, files);
+  const unformatted = project(context, files);
+  const formatted = project(context, files);
+  const args = ['fix', '--only', 'perf', '--rule', 'reduce-copy-accumulator', '--no-comments'];
+  const patch = preview.run(...args, '--patch');
+  assert.equal(patch.status, 0, patch.stderr);
+  assert.match(patch.stdout, /^diff --git /);
+  assert.equal(preview.read('site.ts'), source);
+  const applied = spawnSync('git', ['-c', 'core.autocrlf=false', 'apply'], {
+    cwd: preview.directory,
+    input: patch.stdout,
+    encoding: 'utf8',
+  });
+  assert.equal(applied.status, 0, applied.stderr);
+  const unformattedFix = unformatted.run(...args, '--apply', '--no-format');
+  assert.equal(unformattedFix.status, 0, unformattedFix.stderr);
+  const formattedFix = formatted.run(...args, '--apply');
+  assert.equal(formattedFix.status, 0, formattedFix.stderr);
+  assert.equal(preview.read('site.ts'), unformatted.read('site.ts'));
+  assert.notEqual(preview.read('site.ts'), formatted.read('site.ts'));
+});
+
+test('a patch can create a nested file with exact line endings and no final newline', (context) => {
+  const directory = tempDirectory(context, 'loadwise-new-patch-');
+  const file = path.join(directory, 'nested folder', 'generated.txt');
+  const after = 'one\r\ntwo';
+  const patch = renderFixPatch([{ file, before: undefined, after }], directory);
+  assert.match(patch.toString('utf8'), /new file mode/);
+  assert.equal(fs.existsSync(file), false);
+  for (const args of [['--check'], []]) {
+    const result = spawnSync('git', ['-c', 'core.autocrlf=false', 'apply', ...args], {
+      cwd: directory,
+      input: patch,
+      encoding: 'utf8',
+    });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  assert.deepEqual(fs.readFileSync(file), Buffer.from(after));
+});
 
 test('bare fix previews automatic edits and --apply writes them while listing individual review sites', (context) => {
   const validation =

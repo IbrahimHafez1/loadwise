@@ -28,6 +28,7 @@ interface BulkFixOptions {
   format?: boolean;
   verifyTypes?: boolean;
   dryRun?: boolean;
+  recordReversal?: boolean;
 }
 
 function hasFix(finding: Finding): finding is FixableFinding {
@@ -49,6 +50,9 @@ const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --handoff] [di
   --handoff  Print a read-only Markdown brief for manual findings.
   --review   Save an applied fix report for a coding agent.
   --json   Print the preview or applied fix report as JSON.
+  --patch  Write a read-only Git patch. Compare to an apply with the same options and --no-format.
+  --record-reversal  Save original text spanning the first and last edits for reversal.
+  --reverse <run-id>  Preview undoing an opted-in run. Add --apply to confirm.
   --recipe <name|file.cjs>  With --all, use verified-private-types or a trusted local fix recipe.
   --only   Select checkers by name. Spaces or commas separate multiple names.
   --no-verify-types  Skip Layer-2 semantic type-check verification on modified TS files.
@@ -83,6 +87,9 @@ function parseFixArgs(args: string[]) {
       handoff: { type: 'boolean' },
       review: { type: 'boolean' },
       json: { type: 'boolean' },
+      patch: { type: 'boolean' },
+      'record-reversal': { type: 'boolean' },
+      reverse: { type: 'string' },
       only: { type: 'string', multiple: true },
       recipe: { type: 'string' },
       comments: { type: 'boolean' },
@@ -143,6 +150,10 @@ function fixTarget(values: FixValues, positionals: readonly string[]) {
 
 function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<typeof parseFixArgs>) {
   const applyAutomatic = values.apply || values.yes;
+  if (values.patch && (applyAutomatic || values.json || values.handoff || values.review))
+    throw new Error(
+      '--patch is read-only and prints only a Git patch. Use it without --apply, --yes, --json, --handoff, or --review.',
+    );
   if (values.handoff && (applyAutomatic || values.all || values.recipe !== undefined))
     throw new Error('--handoff is read-only. Use it separately from --apply, --yes, --all and --recipe.');
   if (values.handoff && values.json)
@@ -151,6 +162,11 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
   if (values.handoff && (values.comments || values['no-comments'] || values['no-format']))
     throw new Error('--handoff cannot be combined with --comments, --no-comments or --no-format.');
   const ids = values.id?.flatMap((entry) => entry.split(',').map((id) => id.trim()));
+  const dryRun = Boolean(
+    values.patch || values['dry-run'] || (!applyAutomatic && !values.all && !ids && !values.handoff),
+  );
+  if (values['record-reversal'] && (dryRun || values.handoff))
+    throw new Error('--record-reversal requires an applied run with --apply, --all, or --id.');
   if (ids?.includes('')) throw new Error('--id must be a nonempty finding ID for each selection.');
   if (ids && values.handoff) throw new Error('--id cannot be combined with --handoff.');
   if (values.recipe !== undefined && (!values.all || !values.recipe.trim())) {
@@ -176,11 +192,13 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
     applyCommand: ['npx', 'loadwise', 'fix', ...applyArgs.map(quoteArgument)].join(' '),
     ids: ids ? new Set(ids) : undefined,
     includeReview: Boolean(values.all || ids),
-    dryRun: Boolean(values['dry-run'] || (!applyAutomatic && !values.all && !ids && !values.handoff)),
+    dryRun,
+    recordReversal: Boolean(values['record-reversal']),
     rules: rules.length ? new Set(rules) : undefined,
     handoff: Boolean(values.handoff),
     requestReview: Boolean(values.review),
     json: Boolean(values.json),
+    patch: Boolean(values.patch),
     recipe: values.recipe,
     comments: !values['no-comments'],
     format: !values['no-format'],
@@ -245,6 +263,7 @@ function applyBulkFixes(
     verifyTypes = true,
     dryRun = false,
     requireAll = false,
+    recordReversal = false,
     guard,
     reviewReservations = findings,
   }: BulkFixOptions = {},
@@ -285,14 +304,21 @@ function applyBulkFixes(
   }
   if (requireAll && outsideScope.length)
     throw new Error(outsideScope.map(({ finding, reason }) => `#${finding.id}: ${reason}`).join('\n'));
+  let reversalId: string | undefined;
   const written = writeFixes(includeReview ? [...automatic, ...review] : automatic, directory, {
     requireAll,
     format,
     verifyTypes,
     dryRun,
     validateUpdates: guard?.validateUpdates,
+    onCommit: recordReversal
+      ? (applied, updates) => {
+          reversalId = recordBulk(directory, { applied, manual, pendingReview: includeReview ? [] : review }, updates);
+          if (!reversalId) throw new Error('Could not save reversible fix history.');
+        }
+      : undefined,
   });
-  return { automatic, manual, review, ...written, refused: [...outsideScope, ...written.refused] };
+  return { automatic, manual, review, ...written, refused: [...outsideScope, ...written.refused], reversalId };
 }
 
 async function attachRecipe(scanned: Finding[], recipe: string | undefined, directory: string): Promise<Finding[]> {
@@ -368,6 +394,23 @@ async function runFix(args: string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
+  if (parsed.values.reverse !== undefined) {
+    const allowed = new Set(['reverse', 'dry-run', 'apply', 'json']);
+    if (
+      parsed.tokens.some((token) => token.kind === 'option' && !allowed.has(token.name)) ||
+      parsed.positionals.length > 1
+    )
+      throw new Error('--reverse accepts only one project directory and the --dry-run, --apply, and --json options.');
+    if (parsed.values.apply && parsed.values['dry-run'])
+      throw new Error('Choose either --dry-run or --apply with --reverse.');
+    const { runReverse } = await import('./fix/fix-reverse.js');
+    return runReverse({
+      directory: path.resolve(parsed.positionals[0] ?? '.'),
+      runId: parsed.values.reverse,
+      apply: Boolean(parsed.values.apply),
+      json: Boolean(parsed.values.json),
+    });
+  }
   const options = fixOptions(args, parsed);
   const {
     selected,
@@ -378,6 +421,8 @@ async function runFix(args: string[]): Promise<number> {
     rules,
     handoff,
     json,
+    patch,
+    recordReversal,
     requestReview,
     format,
     verifyTypes,
@@ -385,7 +430,7 @@ async function runFix(args: string[]): Promise<number> {
     scopeArgs,
   } = options;
   const action = dryRun ? 'Previewing fixes' : 'Applying fixes';
-  const scannedAll = await scanForFixes(selected, scopeArgs, json || handoff ? undefined : action);
+  const scannedAll = await scanForFixes(selected, scopeArgs, json || handoff || patch ? undefined : action);
   const scanned = selectFindingIds(rules ? scannedAll.filter((finding) => rules.has(finding.ruleId)) : scannedAll, ids);
   if (handoff) {
     console.log(terminalSafe(formatHandoff(scanned, selected, scopeArgs, rules)));
@@ -396,15 +441,22 @@ async function runFix(args: string[]): Promise<number> {
     // Filtering the output to one rule must still reserve lines flagged for review by a different rule.
     reviewReservations: rules && !includeReview ? scannedAll : findings,
     guard: fixScopeGuard(scope),
-    requireAll: Boolean(ids),
+    requireAll: Boolean(ids) || recordReversal,
     includeReview,
     format,
     verifyTypes,
     dryRun,
+    recordReversal,
   });
-  const { applied, manual, review, refused, changedFiles } = result;
+  const { applied, manual, review, refused, changedFiles, reversalId } = result;
+  if (patch) {
+    const { renderFixPatch } = await import('./fix/fix-patch.js');
+    for (const { finding, reason } of refused) console.error(terminalSafe(location(finding) + ': ' + reason));
+    process.stdout.write(renderFixPatch(result.updates, scope.directory));
+    return 0;
+  }
   const pendingReview = includeReview ? [] : review;
-  if (changedFiles && !dryRun)
+  if (changedFiles && !dryRun && !recordReversal)
     recordBulk(scope.directory, {
       applied,
       manual,
@@ -423,7 +475,16 @@ async function runFix(args: string[]): Promise<number> {
     ...(finding.line !== undefined && { line: finding.line }),
     reason,
   }));
-  const report = { changedFiles, dryRun, applied, manual, pendingReview, notApplied, instructions };
+  const report = {
+    changedFiles,
+    dryRun,
+    applied,
+    manual,
+    pendingReview,
+    notApplied,
+    instructions,
+    ...(reversalId && { reversalId }),
+  };
   if (requestReview && !dryRun)
     await writeReviewHandoff(scope.directory, 'fix', {
       args,
@@ -436,6 +497,7 @@ async function runFix(args: string[]): Promise<number> {
     return 0;
   }
   printFixReport(result, includeReview, dryRun, scope.directory, instructions);
+  if (reversalId) console.log(`\nPreview reversal with loadwise fix --reverse ${reversalId}.`);
   return 0;
 }
 

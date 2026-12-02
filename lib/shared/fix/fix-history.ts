@@ -10,6 +10,9 @@ import { findProjectRoot } from '../agent/agent-init.js';
 import { realTarget } from '../system/real-target.js';
 import { pillars } from '../reporting/pillars.js';
 import { isRecord } from '../system/is-record.js';
+import { reversalProof } from './fix-reversal-proof.js';
+import type { ReversalProof } from './fix-reversal-proof.js';
+import type { FileUpdate } from '../types/fix-run.js';
 
 type OutcomeGroup = 'applied' | 'manual' | 'pendingReview' | 'alreadyApplied' | 'failed';
 
@@ -54,6 +57,8 @@ interface StoredEntry {
 interface HistoryRecord {
   at?: string;
   directory?: string;
+  reversal?: ReversalProof;
+  reversalId?: string;
   applied?: StoredEntry[];
   manual?: StoredEntry[];
   pendingReview?: StoredEntry[];
@@ -192,7 +197,7 @@ function receiptFinding(finding: Finding, checker?: string, changes?: FixChange[
   };
 }
 
-function writeRecord(directory: string, filenameSuffix: string, data: object): void {
+function writeRecord(directory: string, filenameSuffix: string, data: object): string {
   const timestamp = new Date();
   // Same-millisecond decisions must replay in the order they were written.
   const sequence = process.hrtime.bigint().toString().padStart(20, '0');
@@ -209,9 +214,15 @@ function writeRecord(directory: string, filenameSuffix: string, data: object): v
   } finally {
     fs.rmSync(temporary, { force: true });
   }
+  return path.basename(prefix);
 }
 
-function writeReceipt(history: HistoryStorage | undefined, directory: string, groups: ReceiptGroups): void {
+function writeReceipt(
+  history: HistoryStorage | undefined,
+  directory: string,
+  groups: ReceiptGroups,
+  reversal?: ReversalProof,
+): string | undefined {
   if (!history || !groups.applied.length) return;
   try {
     const inProject = (change: FixChange) => within(history.root, realTarget(path.resolve(directory, change.file)));
@@ -221,8 +232,13 @@ function writeReceipt(history: HistoryStorage | undefined, directory: string, gr
     for (const finding of groups.pendingReview) {
       if (finding.fix) finding.fix.changes = finding.fix.changes.filter(inProject);
     }
-    writeRecord(history.directory, '.json', { directory: path.resolve(directory), ...groups });
+    return writeRecord(history.directory, '.json', {
+      directory: path.resolve(directory),
+      ...groups,
+      ...(reversal && { reversal }),
+    });
   } catch (error) {
+    if (reversal) throw new Error('Could not save reversible fix history.', { cause: error });
     console.error(
       'Fixes were applied, but Loadwise could not save their review history: ' +
         (error instanceof Error ? error.message : String(error)),
@@ -230,17 +246,24 @@ function writeReceipt(history: HistoryStorage | undefined, directory: string, gr
   }
 }
 
-function recordBulk(directory: string, result: BulkFixResult): void {
-  const history = historyForFix(directory);
+function recordBulk(directory: string, result: BulkFixResult, updates?: readonly FileUpdate[]): string | undefined {
+  const history = updates
+    ? (storage(directory, false) ?? storage(directory, true, agentOnlySuffix))
+    : historyForFix(directory);
   if (!history) return;
   const pack = (findings: Finding[]) => findings.map((finding: Finding) => receiptFinding(finding));
-  writeReceipt(history, directory, {
-    applied: pack(result.applied),
-    manual: pack(result.manual),
-    pendingReview: pack(result.pendingReview),
-    alreadyApplied: [],
-    failed: [],
-  });
+  return writeReceipt(
+    history,
+    directory,
+    {
+      applied: pack(result.applied),
+      manual: pack(result.manual),
+      pendingReview: pack(result.pendingReview),
+      alreadyApplied: [],
+      failed: [],
+    },
+    updates && reversalProof(directory, updates),
+  );
 }
 
 function checkerHistory(project: string | null, directory: string, checker: string): CheckerHistory | undefined {
@@ -307,6 +330,31 @@ function readReceipt(directory: string, name: string): HistoryRecord {
   }
 }
 
+function readReversalReceipt(directory: string, runId: string): unknown {
+  const filename = runId + '.json';
+  if (!runFile.test(filename)) throw new Error('Invalid fix run ID. Use the ID printed when the fix was recorded.');
+  const matches = readableHistory(directory).filter(({ directory: recordsDirectory }) =>
+    fs.lstatSync(path.join(recordsDirectory, filename), { throwIfNoEntry: false }),
+  );
+  if (matches.length !== 1) throw new Error('No unique matching fix receipt in this project: ' + runId);
+  const receipt = readReceipt(matches[0].directory, filename);
+  if (
+    typeof receipt.directory !== 'string' ||
+    !path.isAbsolute(receipt.directory) ||
+    realTarget(receipt.directory) !== realTarget(directory)
+  )
+    throw new Error('This fix receipt belongs to a different project directory.');
+  if (
+    !Array.isArray(receipt.applied) ||
+    receipt.applied.length === 0 ||
+    !Array.isArray(receipt.failed) ||
+    receipt.failed.length !== 0 ||
+    !receipt.reversal
+  )
+    throw new Error('This incomplete or legacy receipt has no reversible evidence.');
+  return receipt.reversal;
+}
+
 function selectOutcomes(run: HistoryRecord, selected: ReadonlySet<string>): HistoryRecord | undefined {
   if (!selected.size) return run;
   for (const key of outcomes) {
@@ -329,7 +377,12 @@ function* records(histories: readonly HistoryStorage[], pattern: RegExp): Genera
       .map((name: string) => ({ directory, name })),
   );
   for (const { directory, name } of files.sort((first, second) => first.name.localeCompare(second.name))) {
-    yield readReceipt(directory, name);
+    const receipt = readReceipt(directory, name);
+    if (runFile.test(name) && receipt.reversal) {
+      delete receipt.reversal;
+      receipt.reversalId = name.slice(0, -'.json'.length);
+    }
+    yield receipt;
   }
 }
 
@@ -394,6 +447,7 @@ function historyReport(project: string, args: readonly string[]): HistoryReport 
 export {
   enableHistory,
   recordBulk,
+  readReversalReceipt,
   checkerHistory,
   historyReport,
   saveReviewOutcomes,

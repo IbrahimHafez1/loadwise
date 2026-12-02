@@ -596,12 +596,14 @@ export function writeFixes(
     dryRun = false,
     requireAll = false,
     validateUpdates,
+    onCommit,
   }: {
     format: boolean;
     verifyTypes?: boolean;
     dryRun?: boolean;
     requireAll?: boolean;
     validateUpdates?: (updates: FileUpdate[]) => void;
+    onCommit?: (applied: FixableFinding[], updates: FileUpdate[]) => void;
   },
 ): WrittenFixes {
   const virtualFiles = new Map<string, string>();
@@ -647,6 +649,7 @@ export function writeFixes(
     if (after !== undefined && after !== before) finalUpdates.push({ file, before, after });
   }
   validateUpdates?.(finalUpdates);
-  if (!dryRun && finalUpdates.length) writeFixUpdates(finalUpdates);
+  if (!dryRun && finalUpdates.length)
+    writeFixUpdates(finalUpdates, onCommit && (() => onCommit(allApplied, finalUpdates)));
   return { applied: allApplied, refused: allRefused, changedFiles: finalUpdates.length, updates: finalUpdates };
 }

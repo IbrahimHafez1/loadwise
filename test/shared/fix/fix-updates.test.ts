@@ -36,6 +36,44 @@ test('a new file is published with its folders and keeps a single name', (contex
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['created.ts']);
 });
 
+test('a later write failure restores a removed file from its staged postimage', (context) => {
+  const root = folder(context);
+  const generated = path.join(root, 'generated.txt');
+  const edited = path.join(root, 'edited.txt');
+  fs.writeFileSync(generated, newText);
+  fs.writeFileSync(edited, 'postimage');
+  context.mock.method(fs, 'renameSync', () => {
+    throw systemError('EIO');
+  });
+  assert.throws(
+    () =>
+      writeFixUpdates([
+        { file: generated, before: newText, after: undefined },
+        { file: edited, before: 'postimage', after: 'original' },
+      ]),
+    /EIO/,
+  );
+  assert.equal(fs.readFileSync(generated, 'utf8'), newText);
+  assert.equal(fs.statSync(generated).nlink, 1);
+  assert.equal(fs.readFileSync(edited, 'utf8'), 'postimage');
+  assert.deepEqual(fs.readdirSync(root).sort(), ['edited.txt', 'generated.txt']);
+});
+
+test('failing to publish an opted-in receipt rolls back the complete edit', (context) => {
+  const root = folder(context);
+  const file = path.join(root, 'edited.txt');
+  fs.writeFileSync(file, 'original');
+  assert.throws(
+    () =>
+      writeFixUpdates([{ file, before: 'original', after: 'fixed' }], () => {
+        throw new Error('receipt could not be saved');
+      }),
+    /receipt could not be saved/,
+  );
+  assert.equal(fs.readFileSync(file, 'utf8'), 'original');
+  assert.deepEqual(fs.readdirSync(root), ['edited.txt']);
+});
+
 for (const code of ['EACCES', 'EISDIR', 'ENOSYS', 'ENOTSUP', 'EOPNOTSUPP', 'EPERM']) {
   test(`a new file is copied into place when linking reports ${code}`, (context) => {
     const root = folder(context);
