@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { loadBuilders } from '../../lib/performance/site-fix.js';
+import type { TextEdit } from '../../lib/shared/types.js';
 import { checkTemplateFile } from './check-template-file.js';
 
 const missingLanguage = 'a11y-html-missing-lang';
@@ -25,9 +26,9 @@ test('the HTML language review edit preserves spelling and quoting and fixes the
     const fix = builder({ finding, text: declared, load: () => null });
     assert.ok(fix?.requiresReview);
     assert.equal(fix.edits?.length, 1);
-    const [edit] = fix.edits ?? [];
+    const edit: TextEdit | undefined = fix.edits?.[0];
     assert.ok(edit);
-    const fixed = declared.slice(0, edit.start) + edit.text + declared.slice(edit.end);
+    const fixed: string = declared.slice(0, edit.start) + edit.text + declared.slice(edit.end);
     assert.equal(fixed, expected);
     assert.deepEqual(
       checkTemplateFile('page.html', fixed).map(({ ruleId }) => ruleId),
