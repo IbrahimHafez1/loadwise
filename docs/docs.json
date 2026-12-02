@@ -165,12 +165,14 @@
                   "rules/performance/java-fixed-regex-in-loop",
                   "rules/performance/java-jdbc-query-in-loop",
                   "rules/performance/java-string-concat-in-loop",
+                  "rules/performance/php-eloquent-query-in-loop",
                   "rules/performance/python-blocking-sleep-in-async",
                   "rules/performance/python-copy-growing-list",
                   "rules/performance/python-fixed-regex-in-loop",
                   "rules/performance/python-n-plus-one-orm-loop",
                   "rules/performance/python-sync-requests-in-async",
                   "rules/performance/python-unbounded-comprehension",
+                  "rules/performance/ruby-active-record-query-in-loop",
                   "rules/performance/rust-clone-in-loop",
                   "rules/performance/rust-fixed-regex-in-loop",
                   "rules/performance/rust-format-in-loop"
@@ -1366,6 +1368,10 @@
       "destination": "/rules/performance/pg-unreleased-checkout"
     },
     {
+      "source": "/rules/php-eloquent-query-in-loop",
+      "destination": "/rules/performance/php-eloquent-query-in-loop"
+    },
+    {
       "source": "/rules/plaintext-password-storage",
       "destination": "/rules/security/plaintext-password-storage"
     },
@@ -1620,6 +1626,10 @@
     {
       "source": "/rules/return-newline",
       "destination": "/rules/reliability/return-newline"
+    },
+    {
+      "source": "/rules/ruby-active-record-query-in-loop",
+      "destination": "/rules/performance/ruby-active-record-query-in-loop"
     },
     {
       "source": "/rules/rust-clone-in-loop",

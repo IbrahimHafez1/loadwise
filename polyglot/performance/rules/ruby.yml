@@ -1,0 +1,81 @@
+id: ruby-active-record-query-in-loop
+language: Ruby
+severity: warning
+message: This Active Record lookup runs once per loop item. Batch independent reads where their ordering, missing-record behavior and scopes can be preserved.
+rule:
+  all:
+    - kind: call
+    - has: { field: receiver, kind: constant, pattern: $MODEL }
+    - has:
+        field: method
+        all:
+          - pattern: $LOOKUP
+          - regex: '^find(_by)?$'
+    - inside:
+        any: [{ kind: do_block }, { kind: block }]
+        stopBy:
+          any:
+            - kind: method
+            - kind: singleton_method
+            - kind: class
+            - kind: lambda
+            - matches: deferred-constructor
+        inside:
+          kind: call
+          has: { field: method, regex: '^each$' }
+        has:
+          field: parameters
+          has: { kind: identifier, pattern: $ITEM }
+    - has:
+        field: arguments
+        has:
+          any:
+            - kind: identifier
+              pattern: $ITEM
+            - kind: pair
+              has: { field: value, kind: identifier, pattern: $ITEM }
+    - inside:
+        stopBy:
+          any: [{ kind: module }, { kind: class }, { kind: singleton_class }]
+        any:
+          - kind: program
+            has: { matches: active-record-model }
+          - any: [{ kind: module }, { kind: class }]
+            has:
+              field: body
+              has: { matches: active-record-model }
+utils:
+  deferred-constructor:
+    kind: call
+    all:
+      - has: { field: method, regex: '^(lambda|proc)$' }
+      - any:
+          - not: { has: { field: receiver, regex: '.+' } }
+          - has: { field: receiver, kind: constant, regex: '^Kernel$' }
+  matched-class-receiver:
+    any:
+      - kind: self
+      - kind: constant
+        pattern: $MODEL
+  active-record-model:
+    kind: class
+    all:
+      - has: { field: name, pattern: $MODEL }
+      - has: { field: superclass, regex: '^<\s*(?:::)?ActiveRecord::Base$' }
+      - not:
+          has:
+            field: body
+            has:
+              any:
+                - kind: singleton_method
+                  all:
+                    - has: { field: object, matches: matched-class-receiver }
+                    - has: { field: name, pattern: $LOOKUP }
+                - kind: singleton_class
+                  all:
+                    - has: { field: value, matches: matched-class-receiver }
+                    - has:
+                        field: body
+                        has:
+                          kind: method
+                          has: { field: name, pattern: $LOOKUP }
