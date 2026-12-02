@@ -20,7 +20,7 @@ import type {
   MigrationOperation,
   MigrationUnit,
 } from '../types/migration-operations.js';
-import type { PostgresRegistry } from '../types/postgres-registry.js';
+import type { PostgresRegistry, PostgresTableIdentity } from '../types/postgres-registry.js';
 
 type OperationRule = (
   operation: MigrationOperation,
@@ -384,18 +384,46 @@ function addedWithoutNotValid(operation: MigrationOperation): MigrationFinding {
   });
 }
 
+function transactionConnection(operation: MigrationOperation): number | undefined {
+  return operation.transactionConnectionScope ?? operation.transactionScope;
+}
+
+function isPossibleTableAlias({ table, tableSchema }: PostgresTableIdentity, tableIdentity: string): boolean {
+  const [schema, name]: [string | null, string] = JSON.parse(tableIdentity);
+  return table === name && (schema === null) !== (tableSchema === undefined);
+}
+
+function changesPossibleTableAlias(earlier: MigrationOperation, tableIdentity: string): boolean {
+  const { kind, tableSchema, newName } = earlier;
+  if (kind === 'rename-table' && isPossibleTableAlias({ table: newName ?? null, tableSchema }, tableIdentity))
+    return true;
+  if (kind !== 'drop-table' && kind !== 'rename-table' && kind !== 'create-table') return false;
+  return isPossibleTableAlias(earlier, tableIdentity);
+}
+
+function attachmentParent(operation: MigrationOperation): PostgresTableIdentity | undefined {
+  return operation.subtype === 'AT_AttachPartition' ? operation : operation.postgresInheritanceParent;
+}
+
+function attachesDescendant(earlier: MigrationOperation, lock: MigrationOperation, tableIdentity: string): boolean {
+  if (lock.kind !== 'lock-table-access-exclusive' || lock.onlyParent) return false;
+  const parent = attachmentParent(earlier);
+  return !!parent && (postgresTableIdentity(parent) === tableIdentity || isPossibleTableAlias(parent, tableIdentity));
+}
+
 function* tableHistoryInCurrentTransaction(
   operation: MigrationOperation,
   unit: MigrationUnit,
-): Iterable<MigrationOperation> {
+): Iterable<{ earlier: MigrationOperation; reachesDescendant: boolean }> {
   let tableIdentity = postgresTableIdentity(operation);
   if (!operation.inTransaction || !tableIdentity) return;
 
+  const connection = transactionConnection(operation);
   const preceding = unit.operations.slice(0, unit.operations.indexOf(operation));
   const boundary = preceding.findLastIndex(
     (earlier) =>
       !earlier.inTransaction ||
-      earlier.transactionScope !== operation.transactionScope ||
+      transactionConnection(earlier) !== connection ||
       earlier.kind === 'transaction-begin' ||
       earlier.kind === 'transaction-end',
   );
@@ -409,23 +437,34 @@ function* tableHistoryInCurrentTransaction(
       earlier.kind === 'rename-table'
         ? postgresTableIdentity({ table: earlier.newName ?? null, tableSchema: earlier.tableSchema })
         : null;
-    if (!changesTableLookup && earlierTable !== tableIdentity && renameTarget !== tableIdentity) continue;
+    const changesAlias = changesPossibleTableAlias(earlier, tableIdentity);
+    const reachesDescendant = attachesDescendant(earlier, operation, tableIdentity);
+    if (
+      !changesTableLookup &&
+      !changesAlias &&
+      !reachesDescendant &&
+      earlierTable !== tableIdentity &&
+      renameTarget !== tableIdentity
+    )
+      continue;
     if (hasSavepointRollback && mayBeRolledBackToSavepoint(currentTransaction, index)) continue;
-    if (changesTableLookup) return;
+    if (changesTableLookup || changesAlias) return;
+    // Other callback scopes on this connection may have rolled back their own work.
+    if (earlier.transactionScope !== operation.transactionScope && earlier.transactionScope !== connection) return;
     if (renameTarget === tableIdentity) {
       if (!earlierTable || containsPlaceholder(earlier.table)) return;
       tableIdentity = earlierTable;
       continue;
     }
     if (earlier.kind === 'rename-table' || earlier.kind === 'drop-table') return;
-    yield earlier;
+    yield { earlier, reachesDescendant };
     if (earlier.kind === 'create-table' && !earlier.createIfAbsent) return;
   }
 }
 
 function wasAddedInCurrentTransaction(operation: MigrationOperation, unit: MigrationUnit): boolean {
   if (containsPlaceholder(operation.table) || containsPlaceholder(operation.constraintName)) return false;
-  for (const earlier of tableHistoryInCurrentTransaction(operation, unit)) {
+  for (const { earlier } of tableHistoryInCurrentTransaction(operation, unit)) {
     if (earlier.constraintName !== operation.constraintName) continue;
     if (earlier.kind === 'add-constraint') return earlier.notValid;
     if (earlier.kind === 'drop-constraint' || earlier.kind === 'rename-constraint') return false;
@@ -542,12 +581,21 @@ function breakingRename(operation: MigrationOperation, unit: MigrationUnit): Mig
 
 function accessExclusiveLock(operation: MigrationOperation, unit: MigrationUnit): MigrationFinding | null {
   if (operation.kind !== 'lock-table-access-exclusive' || !isExistingTable(operation, false)) return null;
-  for (const earlier of tableHistoryInCurrentTransaction(operation, unit)) {
+  let mayReachExistingDescendants = false;
+  for (const { earlier, reachesDescendant } of tableHistoryInCurrentTransaction(operation, unit)) {
+    if (reachesDescendant) {
+      mayReachExistingDescendants = true;
+      break;
+    }
     if (earlier.kind === 'create-table' && !earlier.createIfAbsent) return null;
   }
   const suggestion = 'Check whether a weaker lock protects the migration, or keep the locking transaction short.';
+  const table = displayTable(operation);
+  const lockTarget = mayReachExistingDescendants
+    ? `table \`${table}\` and its descendants`
+    : `existing table \`${table}\``;
   return createFinding(operation, 'migration-table-access-exclusive-lock', {
-    message: `Locking existing table \`${displayTable(operation)}\` in ACCESS EXCLUSIVE mode blocks reads and writes until the transaction releases the lock. ${suggestion}`,
+    message: `Locking ${lockTarget} in ACCESS EXCLUSIVE mode blocks reads and writes until the transaction releases the lock. ${suggestion}`,
     suggestion,
     example: { before: displaySql(operation.sql), after: 'Review the lock mode and the work performed before COMMIT.' },
   });

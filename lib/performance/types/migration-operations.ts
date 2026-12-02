@@ -113,6 +113,7 @@ export interface OperationInit extends OperationPosition {
   /** Outermost callback proven to share the connection with this statement. */
   transactionConnectionScope?: number;
   onlyParent?: boolean;
+  postgresInheritanceParent?: Pick<MigrationOperation, 'table' | 'tableSchema'>;
   command?: string;
   subtype?: string;
   location?: number;

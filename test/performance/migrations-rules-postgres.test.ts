@@ -117,6 +117,51 @@ describe('Postgres locking rules', () => {
     assert.deepEqual(locations(findings('')), [[4, 1]]);
   });
 
+  test('LOCK TABLE invalidates creation proof after a possible alias is dropped', () => {
+    const findings = (end: string) =>
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'SET LOCAL search_path = staging, public;',
+            'CREATE TABLE orders (id int);',
+            'SAVEPOINT before_drop;',
+            'DROP TABLE staging.orders;',
+            end,
+            'LOCK TABLE orders;',
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(locations(findings('RELEASE before_drop;')), [[7, 1]]);
+    assert.deepEqual(findings('ROLLBACK TO before_drop;'), []);
+  });
+
+  test('recursive LOCK TABLE may reach existing descendants attached to a new parent', () => {
+    for (const { createParent, attach } of [
+      {
+        createParent: 'CREATE TABLE app.parent (id int);',
+        attach: 'ALTER TABLE app.child INHERIT app.parent;',
+      },
+      {
+        createParent: 'CREATE TABLE app.parent (id int) PARTITION BY RANGE (id);',
+        attach: 'ALTER TABLE app.parent ATTACH PARTITION app.child FOR VALUES FROM (0) TO (100);',
+      },
+    ]) {
+      const warnings = only(
+        checkSql(
+          ['BEGIN;', createParent, attach, 'LOCK TABLE ONLY app.parent;', 'LOCK TABLE app.parent;', 'COMMIT;'].join(
+            '\n',
+          ),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+      assert.deepEqual(locations(warnings), [[5, 1]]);
+      assert.match(warnings[0].message, /descendants/);
+    }
+  });
+
   test('CREATE INDEX on an existing table without CONCURRENTLY, worded for Prisma', () => {
     const findings = checkSql(withLockTimeout('CREATE INDEX "order_created_idx" ON "Order" ("createdAt");'), 'prisma');
     const [finding] = only(findings, 'migration-index-not-concurrent');
@@ -875,6 +920,15 @@ describe('Postgres constraint rules', () => {
       '});',
     ].join('\n');
     assert.deepEqual(locations(findings(body)), [[3, 57]]);
+    const nested = [
+      'await knex.transaction(async (trx) => {',
+      `  await trx.raw('${add}');`,
+      "  await trx.transaction(async (innerTrx) => { await innerTrx.raw('CREATE TABLE unrelated (id int);'); });",
+      `  await trx.raw('${validate}');`,
+      '});',
+    ].join('\n');
+    assert.deepEqual(locations(findings(nested)), [[4, 57]]);
+    assert.deepEqual(findings(nested.replace('await trx.transaction(', 'await knex.transaction(')), []);
   });
 
   test('UNIQUE and PRIMARY KEY without USING INDEX', () => {

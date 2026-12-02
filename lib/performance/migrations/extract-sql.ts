@@ -175,6 +175,12 @@ function alterCommandFields(command: AlterTableCmd): OperationFields {
       return { kind: 'drop-constraint', constraintName: command.name };
     case 'AT_DropColumn':
       return { kind: 'drop-column', columnName: command.name };
+    case 'AT_AddInherit':
+      return {
+        kind: 'alter-table-other',
+        subtype: command.subtype,
+        postgresInheritanceParent: relationFields(definition.RangeVar),
+      };
     default:
       return { kind: 'alter-table-other', subtype: command.subtype, columnName: command.name ?? null };
   }
@@ -261,6 +267,7 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
       return (lock.relations ?? []).map((relation: PgStatementNode) => ({
         ...base,
         kind: 'lock-table-access-exclusive',
+        onlyParent: relation.RangeVar?.inh !== true,
         ...relationFields(relation.RangeVar),
       }));
     }
