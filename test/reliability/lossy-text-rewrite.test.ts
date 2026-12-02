@@ -66,6 +66,25 @@ test('caller paths require stable working-directory evidence between the read an
   assert.ok(findings.every(({ contextualReason, fix }) => contextualReason && !fix));
 });
 
+test('nested and recursive helper calls propagate working-directory changes to the rewrite', () => {
+  for (const [operation, expected] of [
+    ["process.chdir('other')", 0],
+    ['void 0', 1],
+  ] as const) {
+    const source = [
+      "import {readFileSync, writeFileSync} from 'node:fs';",
+      `function move() { ${operation}; }`,
+      'function first(repeat: boolean) { if (repeat) second(false); else move(); }',
+      'function second(repeat: boolean) { first(repeat); }',
+      "export function edit(file:string) { const text=readFileSync(file,'utf8'); second(true); writeFileSync(file,text.replace('a','b')); }",
+    ].join('\n');
+    const findings = withProgram(source, {}, analyzeFile).filter(
+      ({ ruleId }) => ruleId === 'lossy-same-file-text-rewrite',
+    );
+    assert.equal(findings.length, expected);
+  }
+});
+
 test('permissive UTF-8 replacement can change untouched bytes, while a fatal decoder rejects them', () => {
   const input = Buffer.from([0xe9, 0x20, 0x61]);
   assert.deepEqual([...Buffer.from(input.toString('utf8').replace('a', 'b'))], [0xef, 0xbf, 0xbd, 0x20, 0x62]);

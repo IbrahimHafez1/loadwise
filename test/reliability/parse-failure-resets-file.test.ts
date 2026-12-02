@@ -554,6 +554,29 @@ export function updateInventory() {
   ]);
 });
 
+test('relative recovery keeps completed directory changes before the read or after the write', () => {
+  const move = "move('/export');";
+  const fixture = (setup: string, before: string, between: string, after: string) =>
+    `${fsImport}
+import { chdir as move } from 'node:process';
+${setup}
+export function updateInventory() {
+  ${before}
+  let entries: string[] = [];
+  try { entries = JSON.parse(fs.readFileSync('inventory.json', 'utf8')); } catch {}
+  ${between}
+  fs.writeFileSync('inventory.json', JSON.stringify(entries));
+  ${after}
+}`;
+  assertReported([
+    fixture(move, '', '', ''),
+    fixture('', move, '', ''),
+    fixture('', `if(process.env.INIT) { ${move} }`, '', ''),
+    fixture('', '', '', move),
+  ]);
+  assertQuiet([fixture('', '', move, '')]);
+});
+
 test('parse-failure-resets-file resolves this calls to their own reader method', () => {
   const inventory = (body: string) => `${fsImport}
 export class Inventory {
