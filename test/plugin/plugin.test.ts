@@ -206,6 +206,72 @@ process.exit(findings.length ? 1 : 0);
   assert.doesNotMatch(output.reason, /sec456/);
 });
 
+function diagnosticProject(context: TestContext, checker?: string) {
+  const files: Record<string, string> = { 'src/view.html': '<p>Example</p>\n' };
+  if (checker !== undefined) files['node_modules/loadwise/bin/loadwise.js'] = checker;
+  return tempProject(context, files, { prefix: 'loadwise-hook-diagnostic-' });
+}
+
+test('edit-hook debug is opt-in and distinguishes missing launchers from a clean scan', (context) => {
+  const editedFile = 'src/view.html';
+  const missing = diagnosticProject(context);
+  const clean = diagnosticProject(context, 'console.log(JSON.stringify({ findings: [] }));');
+  const quiet = { LOADWISE_HOOK_DEBUG: undefined };
+  const debug = { LOADWISE_HOOK_DEBUG: '1' };
+  for (const fixture of [missing, clean]) {
+    const result = runHook(fixture, editedFile, quiet);
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, '');
+  }
+
+  for (const [fixture, expected] of [
+    [missing, 'Loadwise edit hook: no local launcher.\n'],
+    [clean, 'Loadwise edit hook: a11y completed clean scan.\n'],
+  ]) {
+    const result = runHook(fixture, editedFile, debug);
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, expected);
+  }
+});
+
+test('edit-hook debug reports a timeout without leaking child output', (context) => {
+  const root = diagnosticProject(
+    context,
+    'console.error("private-checker-message"); console.log("private-checker-output"); setInterval(() => {}, 1000);',
+  );
+  const result = runHook(root, 'src/view.html', { LOADWISE_HOOK_DEBUG: '1', LOADWISE_HOOK_TIMEOUT_MS: '500' });
+  assert.equal(result.status, 0);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, 'Loadwise edit hook: a11y timed out.\n');
+});
+
+test('edit-hook debug reports invalid output and keeps valid feedback JSON on stdout', (context) => {
+  const editedFile = 'src/view.html';
+  const debug = { LOADWISE_HOOK_DEBUG: '1' };
+  for (const source of [
+    'console.log("private-checker-output");',
+    'console.log(JSON.stringify({ findings: "invalid" }));',
+  ]) {
+    const result = runHook(diagnosticProject(context, source), editedFile, debug);
+    assert.equal(result.status, 0);
+    assert.equal(result.stdout, '');
+    assert.equal(result.stderr, 'Loadwise edit hook: a11y returned invalid output.\n');
+  }
+  const root = diagnosticProject(
+    context,
+    `console.log(JSON.stringify({ findings: [
+    { file: 'src/view.html', id: 'example', ruleId: 'a11y-img-missing-alt', line: 1, message: 'Example finding' }
+  ] })); process.exitCode = 1;`,
+  );
+  const feedback = runHook(root, editedFile, debug);
+  assert.equal(feedback.status, 0);
+  assert.equal(JSON.parse(feedback.stdout).decision, 'block');
+  assert.equal(feedback.stdout, runHook(root, editedFile, { LOADWISE_HOOK_DEBUG: undefined }).stdout);
+  assert.equal(feedback.stderr, '');
+});
+
 test('a clean file produces no output', (context) => {
   const result = runHook(makeProject(context, 'console.log(JSON.stringify({ findings: [] }));'), 'src/a.ts');
   assert.equal(result.status, 0);
