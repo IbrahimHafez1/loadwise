@@ -10,12 +10,13 @@ function scan(source: string, files: Record<string, string> = {}, file = 'main.t
   );
 }
 
-function assertReported(sources: readonly string[]): void {
+function assertReported(sources: readonly string[], at?: { line: number; column: number }): void {
   for (const source of sources) {
     const findings = scan(source);
     assert.equal(findings.length, 1, source);
     assert.equal(findings[0].ruleId, 'parse-failure-resets-file', source);
     assert.ok(findings[0].contextualReason, source);
+    if (at) assert.deepEqual({ line: findings[0].line, column: findings[0].column }, at, source);
   }
 }
 
@@ -568,12 +569,15 @@ export function updateInventory() {
   fs.writeFileSync('inventory.json', JSON.stringify(entries));
   ${after}
 }`;
-  assertReported([
-    fixture(move, '', '', ''),
-    fixture('', move, '', ''),
-    fixture('', `if(process.env.INIT) { ${move} }`, '', ''),
-    fixture('', '', '', move),
-  ]);
+  assertReported(
+    [
+      fixture(move, '', '', ''),
+      fixture('', move, '', ''),
+      fixture('', `if(process.env.INIT) { ${move} }`, '', ''),
+      fixture('', '', '', move),
+    ],
+    { line: 8, column: 19 },
+  );
   assertQuiet([fixture('', '', move, '')]);
 });
 
