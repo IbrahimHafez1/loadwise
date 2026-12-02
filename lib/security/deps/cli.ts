@@ -16,7 +16,7 @@ const usage = `Usage:
 Reads npm-shrinkwrap.json, package-lock.json, pnpm-lock.yaml, yarn.lock, deno.lock, bun.lock or Cargo.lock from the directory (default: the current folder) or the nearest parent that has one.
 --online is required: it sends package names, ecosystems and versions to the OSV vulnerability database (api.osv.dev, which includes the GitHub Advisory Database). Answers are cached for 24 hours in the loadwise folder of the OS cache directory.
 Development-only dependencies are contextual and reported with --include-contextual.
-If a nearer lockfile excludes an ancestor npm, pnpm or Yarn inventory, or all identities are skipped, the scan exits 2 and keeps its report. An incomplete dependency scan cannot write a baseline.
+If a nearer lockfile excludes an ancestor npm, pnpm or Yarn inventory, or all identities are skipped, the scan exits 2 and keeps its report. Baseline writes also require checking every identity in the selected inventory.
 Exit codes: 0 passed, 1 findings, 2 invalid input, network failure or incomplete inventory coverage.`;
 
 const options = {

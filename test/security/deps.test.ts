@@ -543,6 +543,58 @@ test('a wholly unchecked advisory inventory exits 2 without querying OSV', async
   assert.deepEqual(calls, []);
 });
 
+test('partially checked advisories preserve the existing baseline and do not mark accepted entries stale', async (context) => {
+  const publicRegistry = 'https://registry.npmjs.org/';
+  const lock = {
+    lockfileVersion: 3,
+    packages: {
+      alpha: ['alpha@1.0.0', publicRegistry, {}, 'sha512-example'],
+      beta: ['beta@2.0.0', publicRegistry, {}, 'sha512-example'],
+    },
+  };
+  const root = project(context, { 'bun.lock': JSON.stringify(lock) });
+  const baseline = path.join(root, 'accepted.json');
+  const options = scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('LOCAL-ACCEPTED')] });
+  const args = ['--online', '--json'];
+  const write = [...args, '--write-baseline', baseline, root];
+  assert.equal((await captured(() => depsMain(write, options))).code, 0);
+  const recorded = fs.readFileSync(baseline, 'utf8');
+  assert.match(recorded, /dependency-known-vulnerability/);
+
+  lock.packages.alpha[1] = 'https://registry.example.test/';
+  fs.writeFileSync(path.join(root, 'bun.lock'), JSON.stringify(lock));
+  const read = await captured(() => depsMain([...args, '--baseline', baseline, root], options));
+  assert.equal(read.code, 0);
+  assert.equal(JSON.parse(read.lines[0]).baselineStale, null);
+  const refresh = await captured(() => depsMain(write, options));
+  assert.equal(refresh.code, 2);
+  assert.equal(JSON.parse(refresh.lines[0]).scannedPackages, 1);
+  assert.equal(fs.readFileSync(baseline, 'utf8'), recorded);
+});
+
+test('incomplete online advisory coverage blocks security edits before they are applied', async (context) => {
+  const source = "declare const res: any;\nres.cookie('session', 'x', { secure: true, sameSite: 'lax' });\n";
+  const root = project(context, {
+    'tsconfig.json': JSON.stringify({ compilerOptions: { types: [] }, files: ['app.ts'] }),
+    'app.ts': source,
+    'deno.lock': JSON.stringify({ version: '5', jsr: { '@example/library@1.0.0': { integrity: 'example' } } }),
+  });
+  const file = path.join(root, 'app.ts');
+  const options = scanOptionsFor(context, {});
+  const report = await captured(() => securityMain(['--json', '--include-contextual', '-p', root], options));
+  const findings: Finding[] = JSON.parse(report.lines[0]).findings;
+  const finding = findings.find(({ ruleId }) => ruleId === 'cookie-missing-security-flags');
+  assert.ok(finding?.fixable && finding.id);
+  const args = ['--fix', '--only', finding.id, '--no-format', '-p', root];
+  const incomplete = await captured(() => securityMain(['--online', ...args], options));
+  assert.equal(incomplete.code, 2);
+  assert.equal(fs.readFileSync(file, 'utf8'), source);
+
+  const complete = await captured(() => securityMain(args, options));
+  assert.equal(complete.code, 0);
+  assert.match(fs.readFileSync(file, 'utf8'), /httpOnly: true/);
+});
+
 test('unknown Bun text lock format is rejected before advisory lookup', async (context) => {
   const root = project(context, { 'bun.lock': '{ "lockfileVersion": 4, "packages": {} }' });
   await assert.rejects(scanDependencies(root), /bun\.lock uses an unsupported lockfile version/);
@@ -1235,7 +1287,7 @@ test('numeric prerelease identifiers use npm SemVer ordering in upgrade suggesti
   assert.match(findingOfPackage(report.findings, 'alpha').message, /npm install alpha@1\.5\.0-rc\.10/);
 });
 
-test('ecosystem-aware advisory cache leaves the legacy cache untouched', async (context) => {
+test('ecosystem-aware advisory cache reuses warm npm entries without treating them as Cargo records', async (context) => {
   const root = project(context, { 'package-lock.json': npmLock });
   const cache = cacheDirectory(context);
   const now = Date.now();
@@ -1256,9 +1308,28 @@ test('ecosystem-aware advisory cache leaves the legacy cache untouched', async (
   const legacyPath = path.join(cache, 'osv-npm-v1.json');
   const legacy = JSON.stringify({ queries, vulnerabilities: { OLD: { at: now, vulnerability: old } } });
   fs.writeFileSync(legacyPath, legacy);
-  const osv = fakeOsv({ 'alpha@1.0.0': [vulnerability('CURRENT')] });
-  const report = await scanDependencies(root, { cacheDirectory: cache, now, fetchImpl: osv.fetchImpl });
-  assert.match(findingOfPackage(report.findings, 'alpha').message, /CURRENT/);
+  const npm = await scanDependencies(root, {
+    cacheDirectory: cache,
+    now,
+    fetchImpl: async () => {
+      throw new Error('warm npm scan must not make network requests');
+    },
+  });
+  const finding = findingOfPackage(npm.findings, 'alpha');
+  assert.match(finding.message, /OLD/);
+  assert.equal(finding.fixedVersion, undefined);
+  assert.equal(fs.existsSync(path.join(cache, 'osv-ecosystem-v2.json')), false);
+
+  const osv = fakeOsv({
+    'alpha@1.0.0': [vulnerability('OLD', { affected: [{ package: { ecosystem: 'crates.io', name: 'alpha' } }] })],
+  });
+  const cargo = await findVulnerabilities([{ name: 'alpha', version: '1.0.0', ecosystem: 'crates.io' }], {
+    cacheDirectory: cache,
+    now,
+    fetchImpl: osv.fetchImpl,
+  });
+  assert.equal(cargo.get('crates.io:alpha@1.0.0')?.[0].affected[0].ecosystem, 'crates.io');
+  assert.ok(osv.calls.some(({ url }) => url.endsWith('/v1/vulns/OLD')));
   assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacy);
   assert.ok(fs.existsSync(path.join(cache, 'osv-ecosystem-v2.json')));
 });

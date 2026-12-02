@@ -150,17 +150,17 @@ async function scanDependencies(directory: string, options?: VulnerabilityLookup
   };
 }
 
-function incompleteDependencyCoverage({
-  dependencyCoverage,
-  scannedPackages,
-}: {
-  dependencyCoverage?: DependencyCoverage;
-  scannedPackages?: number;
-}): string | undefined {
+function incompleteDependencyCoverage(
+  { dependencyCoverage, scannedPackages }: { dependencyCoverage?: DependencyCoverage; scannedPackages?: number },
+  requireEveryIdentity = false,
+): string | undefined {
   if (!dependencyCoverage) return;
   if (dependencyCoverage.shadowedLockfile) return `the dependency scan excluded ${dependencyCoverage.shadowedLockfile}`;
-  if (scannedPackages === 0 && dependencyCoverage.skippedIdentities > 0)
-    return `none of the package identities in ${dependencyCoverage.lockfile} could be checked`;
+  const skipped = dependencyCoverage.skippedIdentities;
+  if (skipped === 0) return;
+  if (scannedPackages === 0) return `none of the package identities in ${dependencyCoverage.lockfile} could be checked`;
+  if (requireEveryIdentity)
+    return `the dependency scan skipped ${skipped} ${skipped === 1 ? 'identity' : 'identities'} in ${dependencyCoverage.lockfile}`;
 }
 
 export const hasLockfile = (directory: string) => Boolean(findLockfile(directory));

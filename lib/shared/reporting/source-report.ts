@@ -71,14 +71,15 @@ async function printResult(
   }
   const format = resolveFormat(values);
   const incomplete = incompleteDependencyCoverage(result);
+  const baselineGap = incomplete ?? incompleteDependencyCoverage(result, true);
   const baselineOptions = values.baselineOptions ?? {};
-  const blockBaselineWrite = incomplete && baselineOptions.writeBaseline && !baselineOptions.baseline;
-  if (blockBaselineWrite) console.error(terminalSafe(`Cannot write the security baseline because ${incomplete}.`));
+  const blockBaselineWrite = baselineGap && baselineOptions.writeBaseline && !baselineOptions.baseline;
+  if (blockBaselineWrite) console.error(terminalSafe(`Cannot write the security baseline because ${baselineGap}.`));
   const baseline = applyBaselineOptions({
     options: {
       ...baselineOptions,
       ...(blockBaselineWrite && { writeBaseline: undefined }),
-      ...(incomplete && { partialScan: true }),
+      ...(baselineGap && { partialScan: true }),
     },
     pillar: 'security',
     findings: result.findings,
@@ -114,7 +115,7 @@ async function printResult(
   const exitCount =
     values.settings?.exitCount(result.findings, contractOnly ? isContract : undefined) ??
     (contractOnly ? result.contractFindingCount : result.findings.length);
-  if (incomplete) return 2;
+  if (incomplete || blockBaselineWrite) return 2;
   return exitCount ? 1 : 0;
 }
 

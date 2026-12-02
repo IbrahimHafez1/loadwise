@@ -9,6 +9,7 @@ import { loadSettings } from '../shared/config.js';
 import { resolveFormat } from '../shared/formats/index.js';
 import { parseMinImpact } from '../shared/reporting/impact-levels.js';
 import { fixPresentation } from '../shared/fix/fix-presentation.js';
+import { terminalSafe } from '../shared/system/terminal-safe.js';
 import { exitCodeWithSkips } from '../performance/cli/scan-outcome.js';
 import type { Finding, ScanResult } from '../shared/types.js';
 import type { LoadwiseSettings } from '../shared/types/settings.js';
@@ -415,8 +416,12 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
   if (filesOnly) result.scannedFiles += fileReport.scannedFiles;
   result.findings.push(...fileReport.findings);
   if (values.fix) {
-    const code = await runFixMode({ result, project, directory }, values, positionals, format);
-    return incompleteDependencyCoverage(result) ? 2 : exitCodeWithSkips(result, code);
+    const incomplete = incompleteDependencyCoverage(result);
+    if (incomplete) {
+      console.error(terminalSafe(`Cannot apply security fixes because ${incomplete}. No fixes applied.`));
+      return 2;
+    }
+    return exitCodeWithSkips(result, await runFixMode({ result, project, directory }, values, positionals, format));
   }
   const fixCommand = report.fixAllCommand('sec', project, positionals, values);
   const code = await report.printResult(
