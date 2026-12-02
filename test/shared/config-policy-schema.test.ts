@@ -4,26 +4,41 @@ import test from 'node:test';
 import { loadPolicy } from '../../lib/maintainability/project.js';
 import { validateQueryPolicy } from '../../lib/performance/query-loops/query-policy.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { isRecord } from '../../lib/shared/system/is-record.js';
 
-const schema = JSON.parse(fs.readFileSync(packagePath('schema/loadwise.config.schema.json'), 'utf8'));
+const schema: unknown = JSON.parse(fs.readFileSync(packagePath('schema/loadwise.config.schema.json'), 'utf8'));
+
+function schemaRecord(value: unknown, ...keys: string[]): Record<string, unknown> {
+  let current = value;
+  for (const key of keys) {
+    assert.ok(isRecord(current), 'Expected a schema object before ' + key);
+    current = current[key];
+  }
+  assert.ok(isRecord(current), 'Expected a schema object at ' + keys.join('.'));
+  return current;
+}
 
 test('packed parallelReads schema exposes and enforces the runtime group fields', () => {
-  const groups = schema.properties.performance.properties.parallelReads;
+  const groups = schemaRecord(schema, 'properties', 'performance', 'properties', 'parallelReads');
   assert.equal(groups.minItems, 1);
-  const item = groups.items;
+  const item = schemaRecord(groups, 'items');
   assert.equal(item.type, 'object');
   assert.equal(item.additionalProperties, false);
-  assert.deepEqual(Object.keys(item.properties).sort(), ['exports', 'from']);
+  assert.deepEqual(Object.keys(schemaRecord(item, 'properties')).sort(), ['exports', 'from']);
+  assert.ok(Array.isArray(item.required));
   assert.deepEqual([...item.required].sort(), ['exports', 'from']);
-  const { from, exports: names } = item.properties;
+  const from = schemaRecord(item, 'properties', 'from');
+  const names = schemaRecord(item, 'properties', 'exports');
   assert.equal(from.type, 'string');
   assert.equal(names.type, 'array');
   assert.equal(names.minItems, 2);
   assert.equal(names.uniqueItems, true);
-  assert.equal(names.items.type, 'string');
+  const name = schemaRecord(names, 'items');
+  assert.equal(name.type, 'string');
 
+  assert.ok(typeof from.pattern === 'string' && typeof name.pattern === 'string');
   const moduleName = new RegExp(from.pattern);
-  const exportedName = new RegExp(names.items.pattern);
+  const exportedName = new RegExp(name.pattern);
   const valid = { from: '@app/reads', exports: ['fetchUser', 'fetchPosts'] };
   assert.ok(moduleName.test(valid.from) && valid.exports.every((name) => exportedName.test(name)));
   assert.doesNotThrow(() => validateQueryPolicy({ parallelReads: [valid] }));
@@ -45,25 +60,33 @@ test('packed parallelReads schema exposes and enforces the runtime group fields'
 });
 
 test('packed boundaries schema exposes and enforces the runtime folder fields', () => {
-  const boundaries = schema.properties.maintainability.properties.boundaries;
+  const boundaries = schemaRecord(schema, 'properties', 'maintainability', 'properties', 'boundaries');
   assert.equal(boundaries.type, 'array');
-  const item = boundaries.items;
+  const item = schemaRecord(boundaries, 'items');
   assert.equal(item.type, 'object');
   assert.equal(item.additionalProperties, false);
-  assert.deepEqual(Object.keys(item.properties).sort(), ['disallow', 'from']);
+  assert.deepEqual(Object.keys(schemaRecord(item, 'properties')).sort(), ['disallow', 'from']);
+  assert.ok(Array.isArray(item.required));
   assert.deepEqual([...item.required].sort(), ['disallow', 'from']);
-  const { from, disallow } = item.properties;
+  const from = schemaRecord(item, 'properties', 'from');
+  const disallow = schemaRecord(item, 'properties', 'disallow');
   assert.equal(disallow.type, 'array');
   assert.equal(disallow.minItems, 1);
   assert.equal(from.$ref, '#/definitions/projectRelativeFolder');
-  assert.equal(disallow.items.$ref, from.$ref);
+  assert.equal(schemaRecord(disallow, 'items').$ref, from.$ref);
 
-  const folder = schema.definitions.projectRelativeFolder;
+  const folder = schemaRecord(schema, 'definitions', 'projectRelativeFolder');
   assert.equal(folder.type, 'string');
-  const pathPatterns = folder.anyOf.map(({ pattern, not }: { pattern: string; not?: { pattern: string } }) => ({
-    accepted: new RegExp(pattern),
-    excluded: not ? new RegExp(not.pattern) : undefined,
-  }));
+  assert.ok(Array.isArray(folder.anyOf));
+  const pathPatterns = folder.anyOf.map((entry: unknown) => {
+    const { pattern, not } = schemaRecord(entry);
+    assert.ok(typeof pattern === 'string');
+    const accepted = new RegExp(pattern);
+    if (not === undefined) return { accepted, excluded: undefined };
+    const forbidden = schemaRecord(not).pattern;
+    assert.ok(typeof forbidden === 'string');
+    return { accepted, excluded: new RegExp(forbidden) };
+  });
   const acceptedBySchema = (value: string) =>
     pathPatterns.some(({ accepted, excluded }) => accepted.test(value) && !excluded?.test(value));
   for (const value of ['src/domain', './src/http/', 'src\\http', '.', './.']) {
