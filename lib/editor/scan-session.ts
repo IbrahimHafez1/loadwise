@@ -6,6 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import type { ExecFileOptionsWithStringEncoding } from 'node:child_process';
 import { promisify } from 'node:util';
 import { startPerfWatch } from './perf-watch.js';
@@ -102,6 +103,7 @@ interface ExecFailure {
 
 const run = promisify(execFile);
 const debounceMs = 650;
+const maxOutstandingWorkspaceProbes = 2;
 const maxReportBytes = 64 * 1024 * 1024;
 const perf = 'loadwise perf';
 const maint = 'loadwise maint';
@@ -244,12 +246,13 @@ function scanTasks(
     { id: maint, source: maint, args: hasMaintainabilityInput ? ['maint', '.'] : null },
     { id: sec, source: sec, args: securityArgs },
     { id: perf + '-polyglot', source: perf, args: inputs.hasPolyglot ? ['perf', 'polyglot', '.'] : null },
+    // Refresh polyglot security before reliability starts its additional Kotlin work.
+    { id: sec + '-polyglot', source: sec, args: inputs.hasPolyglot ? ['sec', 'polyglot', '.'] : null },
     {
       id: perf + '-polyglot-reliability',
       source: perf,
       args: inputs.hasReliabilityPolyglot ? ['rel', 'polyglot', '.'] : null,
     },
-    { id: sec + '-polyglot', source: sec, args: inputs.hasPolyglot ? ['sec', 'polyglot', '.'] : null },
   ];
 }
 
@@ -269,6 +272,8 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   // Set when the watcher dies; full rescans take over until a config change restarts it.
   let watchUnavailable = false;
   let inputs: { includeKotlin: boolean; controller: AbortController; files: Promise<FolderInputs> } | undefined;
+  const probeEvents = new EventTarget();
+  let outstandingProbes = 0;
   const savedKinds = new Set<string>();
   let configless: ConfiglessInputs | undefined;
   // Scans finished in a terminal ask the editor to refresh through the shared signal folder.
@@ -385,8 +390,20 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     const includeKotlin = !selected || selected.includes('rel');
     if (!inputs || (includeKotlin && !inputs.includeKotlin)) {
       invalidateInputs();
+      // A replacement can finish around one stale OS read. Further replacements wait for capacity.
+      while (outstandingProbes >= maxOutstandingWorkspaceProbes) {
+        await once(probeEvents, 'settled', { signal: scanSignal });
+      }
+      scanSignal.throwIfAborted();
       const controller = new AbortController();
-      inputs = { includeKotlin, controller, files: probeWorkspaceFiles(root, includeKotlin, controller.signal) };
+      const files = probeWorkspaceFiles(root, includeKotlin, controller.signal);
+      inputs = { includeKotlin, controller, files };
+      outstandingProbes++;
+      const settled = () => {
+        outstandingProbes--;
+        probeEvents.dispatchEvent(new Event('settled'));
+      };
+      void files.then(settled, settled);
     }
     // A superseding save cancels this wait, while the next scan can reuse the same pending discovery.
     const files = await whileActive(inputs.files, scanSignal);

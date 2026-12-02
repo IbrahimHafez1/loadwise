@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
+import path from 'node:path';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { createScanSession } from '../../lib/editor/scan-session.js';
@@ -65,3 +66,103 @@ for (const invalidated of [false, true]) {
     }
   });
 }
+
+test('repeated invalidations keep only one independent replacement probe outstanding', async (context) => {
+  const root = tempProject(context, {});
+  const blocked = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  const entered = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+  context.mock.timers.enable({ apis: ['setTimeout'] });
+  context.mock.method(fs, 'access', async () => {
+    throw new Error('No project configuration');
+  });
+  let reads = 0;
+  context.mock.method(fs, 'readdir', async () => {
+    const index = reads++;
+    entered[index]?.resolve();
+    await blocked[index]?.promise;
+    return [];
+  });
+  const session = createScanSession({
+    root,
+    name: 'workspace probe fixture',
+    defaultCli: '',
+    settings: () => ({
+      enabled: true,
+      project: '',
+      cli: '',
+      severity: 'default',
+      codeLens: true,
+      useProjectCheckers: false,
+    }),
+    log() {},
+    logError(message) {
+      assert.fail(message);
+    },
+    onReports() {},
+    onStatus() {},
+  });
+  function invalidate() {
+    session.schedule({ filesAddedOrRemoved: true });
+    context.mock.timers.runAll();
+  }
+  try {
+    invalidate();
+    await entered[0].promise;
+    invalidate();
+    await entered[1].promise;
+    for (let count = 0; count < 3; count++) {
+      invalidate();
+      await setImmediate();
+      assert.equal(reads, 2, 'an invalidated scan does not start a third directory read');
+    }
+    blocked[0].resolve();
+    await setImmediate();
+    assert.equal(reads, 3, 'only the newest requested probe starts when a slot frees');
+    assert.equal(session.isScanning(), false);
+  } finally {
+    session.dispose();
+    for (const release of blocked) release.resolve();
+  }
+});
+
+test('mixed-language workspaces refresh polyglot security before Kotlin-capable reliability', async (context) => {
+  const root = tempProject(context, {
+    'loadwise.config.json': '{"checkers":["sec","rel"]}',
+    'sample.py': 'print("sample")',
+    'sample.kt': 'fun sample() = Unit',
+  });
+  const cliDirectory = tempProject(context, {
+    'scanner.cjs': 'process.stdout.write(JSON.stringify({ findings: [] }));',
+  });
+  const completed: string[] = [];
+  const session = createScanSession({
+    root,
+    name: 'mixed workspace',
+    defaultCli: path.join(cliDirectory, 'scanner.cjs'),
+    settings: () => ({
+      enabled: true,
+      project: '',
+      cli: '',
+      severity: 'default',
+      codeLens: true,
+      useProjectCheckers: true,
+    }),
+    log(message) {
+      if (message.includes('-polyglot')) completed.push(message);
+    },
+    logError(message) {
+      assert.fail(message);
+    },
+    onReports() {},
+    onStatus() {},
+  });
+  try {
+    await session.scanNow();
+    assert.deepEqual(completed, [
+      'mixed workspace / loadwise sec-polyglot — 0 finding(s)',
+      'mixed workspace / loadwise perf-polyglot-reliability — 0 finding(s)',
+    ]);
+  } finally {
+    session.dispose();
+  }
+});
