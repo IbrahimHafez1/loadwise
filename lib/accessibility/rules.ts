@@ -9,11 +9,21 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
+import { dataTableMissingHeaders } from './table-headers.js';
+import {
+  finding,
+  hasAttribute,
+  isHiddenFromAssistiveTechnology,
+  isPossiblyHidden,
+  isStaticValue,
+  maySupplyName,
+} from './rule-utilities.js';
 
 interface RuleContext extends FormContext {
   document: MarkupDocument;
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  isStaticHtml: boolean;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -90,30 +100,8 @@ const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'
 const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
 // A branch of a Svelte `{#if}` / `{#await}` or an Angular `@if` renders instead of its sibling branch, which the element
 // model does not show, so headings in such a file are not compared.
+const htmlScript = /<script(?=[\s/>])/i;
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
-
-function finding(
-  document: MarkupDocument,
-  at: { line: number; column: number },
-  ruleId: string,
-  message: string,
-): Finding {
-  return { file: document.file, line: at.line, column: at.column, ruleId, message };
-}
-
-function hasAttribute(element: MarkupElement, name: string): boolean {
-  return attributeNamed(element, name) !== undefined;
-}
-
-function isStaticValue(element: MarkupElement, name: string, expected: string): boolean {
-  return staticAttributeText(element, name)?.trim().toLowerCase() === expected;
-}
-
-// aria-hidden, even a computed one, takes the element out of what assistive technology reads.
-function isHiddenFromAssistiveTechnology(element: MarkupElement): boolean {
-  const hidden = attributeNamed(element, 'aria-hidden');
-  return hidden !== undefined && (hidden.value.kind === 'dynamic' || hidden.value.text.trim().toLowerCase() === 'true');
-}
 
 // The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
 // so it does not count here; isPossiblyHidden is the cautious reading.
@@ -169,10 +157,6 @@ function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleCo
   ];
 }
 
-function isPossiblyHidden(element: MarkupElement): boolean {
-  return hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element);
-}
-
 function hasAccessibleNameAttribute(element: MarkupElement): boolean {
   return hasAttribute(element, 'aria-label') || hasAttribute(element, 'aria-labelledby');
 }
@@ -191,11 +175,6 @@ function isImageWithoutAlt(element: MarkupElement): boolean {
   }
   const isLinkedArea = element.tagName === 'area' && hasAttribute(element, 'href');
   return (element.tagName === 'img' || isLinkedArea) && !hasAttribute(element, 'alt');
-}
-
-function maySupplyName(element: MarkupElement, name: string): boolean {
-  const attribute = attributeNamed(element, name);
-  return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
 const imgMissingAlt: ElementRule = (element, context) => {
@@ -567,6 +546,7 @@ const inputMissingAutocomplete: ElementRule = (element, context) => {
 };
 
 const elementRules: readonly ElementRule[] = [
+  dataTableMissingHeaders,
   imgMissingAlt,
   buttonMissingType,
   clickableNonInteractive,
@@ -673,6 +653,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     ancestors: stack,
     ...formAndLabelTargets(document),
     includesOtherTemplates: includesOtherTemplates(document),
+    isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
@@ -683,3 +664,4 @@ function checkMarkup(document: MarkupDocument): Finding[] {
 }
 
 export { checkMarkup };
+export type { ElementRule };

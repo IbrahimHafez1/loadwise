@@ -109,7 +109,9 @@ function createFindingKeys(
   const legacyRoot = idRoot !== undefined && path.resolve(idRoot) !== baseDirectory ? path.resolve(idRoot) : undefined;
   return (findings: Finding[]) => {
     const located = findings.map((finding: Finding) => ({
-      ...finding,
+      ruleId: finding.ruleId,
+      line: finding.line,
+      target: finding.target,
       file: typeof finding.file === 'string' ? absoluteFileOf(finding) : finding.file,
     }));
     // Source-independent findings use their reported ids.

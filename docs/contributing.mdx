@@ -80,6 +80,25 @@ npm --prefix test/performance/integration/orms run verify -- --native
 
 Earlier integration checks used PostgreSQL 18.0, MongoDB 8.2.3 and Redis 7.2.16: PostgreSQL and MongoDB each reported a scan of 20,000 records for one match, a deep page that walked 15,010 entries to return ten and a disk sort, and the indexed and keyset equivalents passed. Redis reported a real `KEYS` call, a batching finding for eight redacted `GET` reads and a request-local reuse finding for eight reads of a visible key.
 
+### Follow one corpus label
+
+In the pinned Immich checkout, [`session.service.ts:59`](https://github.com/immich-app/immich/blob/08fe0470fa884e1cddd42e9a19539fbe618c44bc/server/src/services/session.service.ts#L59) calls `filter` only to test whether any update field is present. The resulting array never leaves that condition. The reviewer marked the finding as a true positive because an existence check can stop at the first defined value and needs no result array.
+
+```json
+{
+  "pillar": "perf",
+  "ruleId": "filter-for-existence",
+  "file": "server/src/services/session.service.ts",
+  "line": 59,
+  "verdict": "tp",
+  "note": "filter().length === 0 used only as an existence check"
+}
+```
+
+The scorer joins review labels to default-level findings by checker, rule ID, repository-relative file and line. A matching `tp` counts toward precision and recall. A matching `fp` records a warning the reviewer judged incorrect. A `missed` label records an independently identified location that remains a recall miss until the checker reports it. A detection without an exact label stays unreviewed and contributes to neither precision nor recall.
+
+With the Immich checkout at the manifest pin, run `npm run bench:corpus -- --repos immich --concurrency 1` to scan just that repository and compare its results. Run `npm run bench:scorecard` to render saved measurements and current labels without scanning the checkout.
+
 ## Docs site
 
 The [Mintlify](https://mintlify.com) docs site lives in `docs/`, configured by `docs/docs.json`. Its guide pages (`docs/*.mdx` and `docs/checkers/*.mdx`) are written from `README.md` and `CONTRIBUTING.md`, so a change to either needs the same change on the matching page. Each rule under `docs/rules/` is also a site page. `npm run docs:rules` writes the rule lists between the `{/* loadwise:rules:start ... */}` markers of the checker pages and updates the Rules tab and legacy rule redirects in `docs/docs.json` (`test/shared/site-docs.test.ts` enforces this). MDX rejects HTML comments and a bare `<` or `{` in prose, so escape them with a backslash, as `\<` and `\{`.
@@ -124,9 +143,16 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 1. In a pull request, run `npm run changelog` to fold the fragments in `changes/` into `[Unreleased]`, bump the root and editor package versions and their lockfiles, update `plugin/.claude-plugin/plugin.json`, verify the editor accepts the release version, and move the `[Unreleased]` notes in `CHANGELOG.md` under the new version.
 2. After it merges, tag the merge commit `vX.Y.Z` and push the tag. The `release` workflow runs the full check and stages the npm publish through Trusted Publishing (no token).
 3. Approve the staged version on npmjs.com with 2FA; only then does it go live. A `-` in the version (for example `v0.6.0-rc.1`) publishes under the `next` dist-tag instead of `latest`. Approve stages in version order and reject an older pending one, since approving it later would move the dist-tag back to the older version.
-4. The GitHub release job waits up to two hours for npm approval, publishes the versioned VSIX editor packages as release assets, and moves the `v0` Action tag for a stable `v0.x` release. If the wait times out, approve the version and re-run the failed job.
+4. The npm approval verifier waits up to two hours. After approval, the GitHub release job verifies and publishes the versioned VSIX editor packages and moves the `v0` Action tag for a stable `v0.x` release. If the wait times out, approve the version and re-run the failed job.
+
+   If approval will be delayed, you can cancel the **verify approved npm package from this run** job after npm staging succeeds. After approving on npmjs.com, run the **release** workflow manually with `release-tag` and the original `source-run-id`. It checks the approved npm tarball and the release tag against the original run, then reuses its verified editor artifacts. The original tarball and editor artifacts must still be available. An existing VSIX asset is reused only when its digest matches the selected run.
+
 5. If npm approval is still pending after a failure, settle the stage on npmjs.com before retrying. Approve a good build to continue from the published version, or reject the stage before staging it again. A duplicate stage fails with `409 Conflict`.
-6. After the GitHub release, the **Sentry release** workflow records the published version and associates its commit range when a previous release is available. Eligible tag pushes also upload source maps from the matching npm commit. If this step fails, retry the failed release jobs. To backfill release metadata for an existing public tag, run **Sentry release** manually. The manual backfill skips source maps.
+6. After the GitHub release, the **Sentry release** workflow records the published version and associates its commit range when a previous release is available. Eligible tag pushes and resumed releases use the source maps from the original tag run. Source-map preparation has its own job and can fail without blocking npm or GitHub publication. If the map artifact is missing, Sentry still associates the verified release and reports that symbols were unavailable. To upload symbols later, rerun **prepare Sentry source maps** in the original tag run when available, then retry **Sentry release** in the release workflow.
+
+   For a published tag whose npm `gitHead` matches the tag commit, run the standalone **Sentry release** workflow to backfill metadata and commits. This backfill skips source maps.
+
+   When npm has no `gitHead`, run **release** manually from the default branch with `release-tag` and the original `source-run-id`. The resume verifies the public npm version against the original tarball and passes the verified commit and integrity to Sentry. It requires the original tarball and editor artifacts. Uploading symbols for releases with source maps requires the original tag run's map artifact.
 
 ## License
 

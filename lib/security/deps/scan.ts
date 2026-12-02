@@ -5,7 +5,7 @@ import { findLockfile, readLockfilePackages, manifestLocation } from './lockfile
 import { findVulnerabilities, packageKey } from './osv.js';
 import { severityLevel, highestSeverity, fixedVersion, advisoryGroups } from './advisory.js';
 import type { Finding } from '../../shared/types.js';
-import type { DependencyCoverage, Lockfile, LockfilePackage } from '../types/lockfile.js';
+import type { DependencyCoverage, DependencyPathTrace, Lockfile, LockfilePackage } from '../types/lockfile.js';
 import type { OsvVulnerability, VulnerabilityLookupOptions } from '../types/osv-vulnerability.js';
 
 const ruleId = 'dependency-known-vulnerability';
@@ -61,6 +61,30 @@ interface DependencyFinding extends Finding {
   line: number;
 }
 
+function dependencyChain(trace: DependencyPathTrace): string[] {
+  const dependencies = [trace.identity];
+  for (let previous = trace.previous; previous; previous = previous.previous) dependencies.push(previous.identity);
+  return dependencies.reverse();
+}
+
+// Keep normal enumerable, assignable report fields while sharing trace prefixes until a consumer reads them.
+function deferPathField<Value>(target: object, key: string, read: () => Value): void {
+  let cached: Value | undefined;
+  function store(this: object, value: Value): void {
+    Object.defineProperty(this, key, { value, enumerable: true, configurable: true, writable: true });
+  }
+  Object.defineProperty(target, key, {
+    enumerable: true,
+    configurable: true,
+    get() {
+      cached ??= read();
+      if (Object.getOwnPropertyDescriptor(target, key)?.configurable) store.call(target, cached);
+      return cached;
+    },
+    set: store,
+  });
+}
+
 function buildFinding(
   entry: LockfilePackage,
   vulnerabilities: OsvVulnerability[],
@@ -81,29 +105,45 @@ function buildFinding(
     line: entry.line,
   };
   const ids = advisories.map(({ id }) => id).join(', ');
+  const message =
+    `${entry.name}@${entry.version} has ${advisories.length} known ${advisories.length === 1 ? 'vulnerability' : 'vulnerabilities'} ` +
+    `(${ids}), highest known severity ${severity ?? 'unknown'}. ${fixAdvice(entry, aliases, fixed, lockfile)}`;
+  const packageDetails = {
+    name: entry.name,
+    version: entry.version,
+    direct: entry.direct,
+    dev: entry.dev,
+    ...(entry.ecosystem && { ecosystem: entry.ecosystem }),
+    ...(entry.productionReachability && { productionReachability: entry.productionReachability }),
+    ...(entry.patched && { patched: true }),
+    ...(aliases.length && { aliases }),
+  };
   const finding: DependencyFinding = {
     file: location.file,
     line: location.line,
     column: 1,
     ruleId,
-    message:
-      `${entry.name}@${entry.version} has ${advisories.length} known ${advisories.length === 1 ? 'vulnerability' : 'vulnerabilities'} ` +
-      `(${ids}), highest known severity ${severity ?? 'unknown'}. ${fixAdvice(entry, aliases, fixed, lockfile)}`,
+    message,
     severity: severity ?? 'unknown',
     impactLevel,
-    package: {
-      name: entry.name,
-      version: entry.version,
-      direct: entry.direct,
-      dev: entry.dev,
-      ...(entry.ecosystem && { ecosystem: entry.ecosystem }),
-      ...(entry.productionReachability && { productionReachability: entry.productionReachability }),
-      ...(entry.patched && { patched: true }),
-      ...(aliases.length && { aliases }),
-    },
+    package: packageDetails,
     fixedVersion: fixed,
     advisories: advisories.map((advisory) => ({ ...advisory, severity: advisory.severity ?? 'unknown' })),
   };
+  const traces = entry.dependencyPathTraces;
+  if (traces?.length) {
+    deferPathField(finding, 'message', () => {
+      const paths = traces.map((trace) => `${trace.project}: ${dependencyChain(trace).join(' → ')}`);
+      return `${message} Dependency paths: ${paths.join('; ')}.`;
+    });
+    deferPathField(packageDetails, 'dependencyPaths', () =>
+      traces.map((trace) => ({
+        project: trace.project,
+        location: trace.location,
+        dependencies: dependencyChain(trace),
+      })),
+    );
+  }
   const reasons = [
     entry.dev ? devOnlyReason : undefined,
     entry.patched ? 'patched via Yarn patch: protocol' : undefined,

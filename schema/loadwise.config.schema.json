@@ -47,6 +47,7 @@
           "a11y-aria-hidden-focus",
           "a11y-button-missing-type",
           "a11y-clickable-non-interactive",
+          "a11y-data-table-missing-headers",
           "a11y-heading-level-skipped",
           "a11y-html-missing-lang",
           "a11y-iframe-missing-title",
@@ -103,6 +104,7 @@
           "dependency-known-vulnerability",
           "deprecated-node-api",
           "discarded-error-result",
+          "discarded-signature-verification-result",
           "dockerfile-add-remote-url",
           "dockerfile-runs-as-root",
           "dockerfile-secret-in-build",
@@ -628,6 +630,7 @@
                 "a11y-aria-hidden-focus",
                 "a11y-button-missing-type",
                 "a11y-clickable-non-interactive",
+                "a11y-data-table-missing-headers",
                 "a11y-heading-level-skipped",
                 "a11y-html-missing-lang",
                 "a11y-iframe-missing-title",
@@ -684,6 +687,7 @@
                 "dependency-known-vulnerability",
                 "deprecated-node-api",
                 "discarded-error-result",
+                "discarded-signature-verification-result",
                 "dockerfile-add-remote-url",
                 "dockerfile-runs-as-root",
                 "dockerfile-secret-in-build",
@@ -1240,6 +1244,27 @@
         }
       },
       "minProperties": 1,
+      "additionalProperties": false
+    },
+    "security": {
+      "type": "object",
+      "description": "Optional trusted imports for review guidance on security findings.",
+      "properties": {
+        "trustedBindings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "module": { "type": "string", "pattern": "^[A-Za-z0-9_@./:#-]+$" },
+              "export": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+              "use": { "enum": ["auth-route-middleware", "redirect-target-predicate"] }
+            },
+            "required": ["module", "export", "use"],
+            "additionalProperties": false
+          }
+        }
+      },
       "additionalProperties": false
     },
     "maintainability": {
