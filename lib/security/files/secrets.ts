@@ -1,6 +1,7 @@
 // committed-secret: credentials in tracked files. Messages name the key and a four-character
 // prefix, never the value.
 import { testPathKind } from '../../shared/analysis/execution-context.js';
+import { providerCredentialFormats } from '../provider-credentials.js';
 import {
   isDefaultPassword,
   isSecretKey,
@@ -25,13 +26,14 @@ const testEnvReason = 'Test environment file.';
 const developmentEnvReason = 'Local development environment file.';
 
 // High-confidence formats only: each has a fixed prefix and a fixed or long random body.
-const tokenFormats = [
+const tokenFormats: Array<{ label: string; pattern: RegExp; isPlaceholder?: (match: string) => boolean }> = [
   { label: 'AWS access key id', pattern: /(?<![A-Za-z0-9])AKIA[0-9A-Z]{16}(?![A-Za-z0-9])/g },
   { label: 'GitHub token', pattern: /(?<![A-Za-z0-9_])gh[pousr]_[A-Za-z0-9]{36,}(?![A-Za-z0-9_])/g },
   { label: 'GitHub token', pattern: /(?<![A-Za-z0-9_])github_pat_[A-Za-z0-9_]{22,}(?![A-Za-z0-9_])/g },
   { label: 'Slack token', pattern: /(?<![A-Za-z0-9])xox[bp]-[0-9A-Za-z-]{10,}/g },
   { label: 'Stripe live secret key', pattern: /(?<![A-Za-z0-9_])sk_live_[0-9A-Za-z]{24,}(?![A-Za-z0-9])/g },
   { label: 'Google API key', pattern: /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![0-9A-Za-z_-])/g },
+  ...providerCredentialFormats,
 ];
 // A header alone appears in code that parses keys; a base64 body after it is a real key.
 const privateKeyBlock = /-----BEGIN (?:[A-Z]+ )*PRIVATE KEY-----(?:\\r|\\n|\s)*[A-Za-z0-9+/=]{40,}/g;
@@ -46,17 +48,19 @@ const tokenSearchPattern = [
   'sk_live_[0-9A-Za-z]{24}',
   'AIza[0-9A-Za-z_-]{35}',
   '-----BEGIN [A-Z ]*PRIVATE KEY-----',
+  ...providerCredentialFormats.map(({ body }) => body),
 ].join('|');
 
 function tokenFindings(line: string, lineNumber: number): FileFindingBody[] {
   const found: FileFindingBody[] = [];
-  for (const { label, pattern } of tokenFormats) {
-    for (const match of line.matchAll(pattern)) {
-      if (looksLikeSampleToken(match[0])) continue;
+  for (const format of tokenFormats) {
+    const isPlaceholder = format.isPlaceholder ?? looksLikeSampleToken;
+    for (const match of line.matchAll(format.pattern)) {
+      if (isPlaceholder(match[0])) continue;
       found.push({
         line: lineNumber,
         column: match.index + 1,
-        message: `${label} (${redactedPrefix(match[0])}) is committed in a tracked file.`,
+        message: `${format.label} (${redactedPrefix(match[0])}) is committed in a tracked file.`,
       });
     }
   }

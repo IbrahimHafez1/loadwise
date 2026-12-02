@@ -1,6 +1,7 @@
 // Credentials written into source: known token shapes, signing keys and named secret values.
 import { ts } from '../../performance/engine/compiler.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
+import { hasProviderCredential } from '../provider-credentials.js';
 import {
   fileMentions,
   libraryInfo,
@@ -173,9 +174,13 @@ function isRepeatedCharacters(value: string) {
 
 function checkKnownCredential(literal: StringLiteralLike | TemplateLiteralLikeNode, context: SecurityRuleContext) {
   const text = literal.text ?? ('rawText' in literal ? literal.rawText : undefined);
-  if (!text || text.length < shortestKnownCredential || !credentialMarker.test(text)) return;
-  if (publicKeyShape.test(text) || hasStrongPlaceholder(text) || !credentialShapes.some((shape) => shape.test(text)))
-    return;
+  if (!text || text.length < shortestKnownCredential) return;
+  const legacyCredential =
+    credentialMarker.test(text) &&
+    credentialShapes.some((shape) => shape.test(text)) &&
+    !publicKeyShape.test(text) &&
+    !hasStrongPlaceholder(text);
+  if (!legacyCredential && !hasProviderCredential(text)) return;
   const isFixture =
     !context.fileContext.isTestSource && classifyExecutionContext(context.sourceFile).runtime === 'test-fixture';
   context.report(
