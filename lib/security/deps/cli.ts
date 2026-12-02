@@ -13,8 +13,8 @@ import { printResult } from '../../shared/reporting/source-report.js';
 const usage = `Usage:
   loadwise sec deps --online [directory] [--format text|json] [--json] [--include-contextual] [--ignore rule-id] [--fail-on all|contract] [--min-impact low|medium|high|critical] [--baseline [file] | --write-baseline [file]]
 
-Reads npm-shrinkwrap.json, package-lock.json, pnpm-lock.yaml or yarn.lock from the directory (default: the current folder) or the nearest parent that has one.
---online is required: it sends the package names and versions in the lockfile, and nothing else, to the OSV vulnerability database (api.osv.dev, which includes the GitHub Advisory Database). Answers are cached for 24 hours in the loadwise folder of the OS cache directory.
+Reads npm-shrinkwrap.json, package-lock.json, pnpm-lock.yaml, yarn.lock, deno.lock, bun.lock or Cargo.lock from the directory (default: the current folder) or the nearest parent that has one.
+--online is required: it sends package names, ecosystems and versions to the OSV vulnerability database (api.osv.dev, which includes the GitHub Advisory Database). Answers are cached for 24 hours in the loadwise folder of the OS cache directory.
 Development-only dependencies are contextual and reported with --include-contextual.
 A network failure exits 2; it is never reported as a pass.
 Exit codes: 0 passed, 1 findings, 2 invalid input or a network failure.`;

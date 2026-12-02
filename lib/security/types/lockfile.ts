@@ -1,7 +1,9 @@
+import type { PackageVersion } from './osv-vulnerability.js';
+
 /** The lockfile parts a finding reports: where it is and which package manager owns it. */
 export interface Lockfile {
   filename: string;
-  /** `npm`, `pnpm` or `yarn`. */
+  /** npm, pnpm, Yarn, Deno, Bun or Cargo. */
   manager: string;
 }
 
@@ -10,14 +12,14 @@ export interface ManifestDeclaration {
   name: string;
 }
 
-/** One package@version a lockfile pins. */
-export interface LockfilePackage {
-  name: string;
-  version: string;
+/** One package identity a lockfile pins. */
+export interface LockfilePackage extends PackageVersion {
   /** Declared by a project manifest rather than reached through another package. */
   direct: boolean;
   /** Development-only in every occurrence. */
   dev: boolean;
+  /** The lock adapter could not establish whether this package is production-reachable. */
+  productionReachability?: 'unknown';
   /** Every occurrence in the lockfile is wrapped by a Yarn `patch:` protocol locator. */
   patched?: boolean;
   line: number;

@@ -4,10 +4,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
+import { createRequire } from 'node:module';
+import { valid as validVersion } from 'semver';
+import { noteOnce, noteUnreadable } from '../../shared/reporting/coverage-notes.js';
+import { isRecord } from '../../shared/system/is-record.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
 import type { Lockfile, LockfilePackage, ManifestDeclaration } from '../types/lockfile.js';
+import type * as TypeScript from 'typescript';
 import { yarnPackages } from './yarn-lock.js';
+import { parseCargoLock } from './cargo-lock.js';
 
 /** The dependency groups a manifest or a lockfile entry lists by name. */
 interface DependencyFields {
@@ -71,6 +76,10 @@ const lockfileKinds: { file: string; manager: string; parse: LockfileParser }[] 
   { file: 'package-lock.json', manager: 'npm', parse: parsePackageLock },
   { file: 'pnpm-lock.yaml', manager: 'pnpm', parse: parsePnpmLock },
   { file: 'yarn.lock', manager: 'yarn', parse: parseYarnLock },
+  { file: 'Cargo.lock', manager: 'cargo', parse: parseCargoLock },
+  { file: 'deno.lock', manager: 'deno', parse: parseDenoLock },
+  { file: 'bun.lock', manager: 'bun', parse: parseBunLock },
+  { file: 'bun.lockb', manager: 'bun', parse: unsupportedBunBinaryLock },
 ];
 const manifestDependencyFields: readonly DependencyField[] = [
   'dependencies',
@@ -392,6 +401,86 @@ function parseYarnLock(text: string, { root }: ParseContext): LockfilePackage[] 
   const packages = new Map<string, LockfilePackage>();
   for (const entry of yarnPackages(text, root, readManifest(root))) addPackage(packages, entry);
   return [...packages.values()];
+}
+
+const registryPin = /^((?:@[a-z0-9._-]+\/)?[a-z0-9._-]+)@(\d[^_]*)(?:_(.+))?$/i;
+const publicNpmRegistry = /^https:\/\/registry\.npmjs\.org(?:\/|$)/;
+
+function pinnedNpmPackage(key: string, line: number, allowPeerSuffix = false): LockfilePackage | undefined {
+  const identity = registryPin.exec(key);
+  if (!identity) return;
+  const [, name, version, peerSuffix] = identity;
+  if (!validVersion(version) || (!allowPeerSuffix && peerSuffix)) return;
+  return { name, version, line, direct: false, dev: false, declarations: [], productionReachability: 'unknown' };
+}
+
+function parseDenoLock(text: string, { filename }: ParseContext): LockfilePackage[] {
+  const lock: unknown = JSON.parse(text);
+  if (!isRecord(lock) || lock.version !== '5') {
+    const version = isRecord(lock) && typeof lock.version === 'string' ? lock.version : 'unknown';
+    throw new Error(`deno.lock version ${version} is not supported; use Deno lockfile version 5.`);
+  }
+  if (lock.npm !== undefined && !isRecord(lock.npm)) throw new Error('deno.lock has an invalid npm package map.');
+  const npm = lock.npm ?? {};
+  const jsrCount = isRecord(lock.jsr) ? Object.keys(lock.jsr).length : 0;
+  const urlCount = new Set([lock.remote, lock.redirects].filter(isRecord).flatMap((map) => Object.keys(map))).size;
+  const lines = lineIndex(text, /^\s*"([^"]+)":\s*\{/);
+  const packages = new Map<string, LockfilePackage>();
+  let unsupportedNpmCount = 0;
+  for (const [key, entry] of Object.entries(npm)) {
+    const pin =
+      isRecord(entry) &&
+      (entry.tarball === undefined || (typeof entry.tarball === 'string' && publicNpmRegistry.test(entry.tarball))) &&
+      pinnedNpmPackage(key, lines.get(key) ?? 1, true);
+    if (pin) addPackage(packages, pin);
+    else unsupportedNpmCount++;
+  }
+  if (jsrCount || urlCount || unsupportedNpmCount) {
+    noteOnce(
+      `${filename}:deno-advisory-inputs`,
+      `Note: dependency advice skipped ${jsrCount} JSR, ${urlCount} URL and ${unsupportedNpmCount} non-public-registry or unresolved npm identities in ${filename}.`,
+    );
+  }
+  return [...packages.values()];
+}
+
+function parseBunLock(text: string, { filename }: ParseContext): LockfilePackage[] {
+  // This parser understands JSON with comments while keeping TypeScript off the ordinary lookup path.
+  const loadPackage = createRequire(import.meta.url);
+  const compiler: Pick<typeof TypeScript, 'parseConfigFileTextToJson'> = loadPackage('typescript');
+  const { config, error } = compiler.parseConfigFileTextToJson(filename, text);
+  const lock: unknown = config;
+  if (error) throw new Error('bun.lock could not be parsed as text JSON with comments.');
+  if (!isRecord(lock) || typeof lock.lockfileVersion !== 'number' || ![1, 2, 3].includes(lock.lockfileVersion)) {
+    throw new Error('bun.lock uses an unsupported lockfile version; use Bun text lockfile version 1, 2 or 3.');
+  }
+  if (!isRecord(lock.packages)) throw new Error('bun.lock has an invalid packages map.');
+  const lines = lineIndex(text, /^\s*"([^"]+)":\s*\[/);
+  const packages = new Map<string, LockfilePackage>();
+  let skipped = 0;
+  for (const [key, entry] of Object.entries(lock.packages)) {
+    const [identity, registry] = Array.isArray(entry) ? entry : [];
+    const pin =
+      typeof identity === 'string' &&
+      typeof registry === 'string' &&
+      (registry === '' || publicNpmRegistry.test(registry)) &&
+      pinnedNpmPackage(identity, lines.get(key) ?? 1);
+    if (pin) addPackage(packages, pin);
+    else skipped++;
+  }
+  if (skipped) {
+    noteOnce(
+      `${filename}:bun-advisory-inputs`,
+      `Note: dependency advice skipped ${skipped} non-public-registry or unresolved identities in ${filename}.`,
+    );
+  }
+  return [...packages.values()];
+}
+
+function unsupportedBunBinaryLock(): never {
+  throw new Error(
+    'Legacy bun.lockb is not supported; run bun install --save-text-lockfile --frozen-lockfile --lockfile-only to produce bun.lock.',
+  );
 }
 
 function readLockfilePackages(lockfile: LockfileLocation): LockfilePackage[] {
