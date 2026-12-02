@@ -3,6 +3,103 @@ language: Java
 severity: warning
 ignores: ['**/src/test/**', '**/*Test.java', '**/*Tests.java', '**/*IT.java']
 message: This static SimpleDateFormat instance is mutable. If this method can run concurrently, synchronize every use or use a separate formatter per thread.
+utils:
+  synchronous-scope-boundary:
+    any:
+      - kind: class_body
+      - kind: lambda_expression
+  private-static-final-field:
+    kind: field_declaration
+    has:
+      kind: modifiers
+      regex: '^(?:(?:private|static|final)\s+){2}(?:private|static|final)$'
+      all: [{ regex: '\bprivate\b' }, { regex: '\bstatic\b' }, { regex: '\bfinal\b' }]
+  under-dedicated-monitor:
+    inside:
+      kind: synchronized_statement
+      stopBy: { matches: synchronous-scope-boundary }
+      has:
+        kind: parenthesized_expression
+        has: { kind: identifier, pattern: $LOCK }
+  formatter-receiver:
+    inside:
+      kind: method_invocation
+      field: object
+      has: { field: name, regex: '^(format|parse)$' }
+  dedicated-field-name:
+    inside:
+      kind: variable_declarator
+      field: name
+      inside:
+        kind: field_declaration
+        inside:
+          kind: class_body
+          inside:
+            kind: class_declaration
+            has: { field: name, pattern: $OWNER }
+  dedicated-lock-reference:
+    # The only other bare appearances may be the monitor expressions. A shadowing
+    # binding or a qualified spelling leaves the lock unproven.
+    any:
+      - matches: dedicated-field-name
+      - inside:
+          kind: parenthesized_expression
+          inside: { kind: synchronized_statement }
+  exclusively-guarded:
+    all:
+      - matches: under-dedicated-monitor
+      - inside:
+          kind: class_declaration
+          stopBy: { kind: class_declaration }
+          all:
+            # The surrounding nest can access a nested class's private fields.
+            - inside: { kind: program }
+            - has:
+                kind: class_body
+                has:
+                  all:
+                    - matches: private-static-final-field
+                    - has: { field: type, regex: '^SimpleDateFormat$' }
+                    - has:
+                        kind: variable_declarator
+                        all:
+                          - has: { field: name, pattern: $FORMAT }
+                          - has:
+                              field: value
+                              kind: object_creation_expression
+                              has: { field: type, regex: '^SimpleDateFormat$' }
+                              not:
+                                has: { kind: class_body }
+            - has:
+                kind: class_body
+                has:
+                  all:
+                    - matches: private-static-final-field
+                    - has: { field: type, regex: '^Object$' }
+                    - has:
+                        kind: variable_declarator
+                        all:
+                          - has: { field: name, pattern: $LOCK }
+                          - has: { field: value, pattern: new Object() }
+            - not:
+                has:
+                  stopBy: end
+                  kind: identifier
+                  all:
+                    - pattern: $LOCK
+                    - not: { matches: dedicated-lock-reference }
+            - not:
+                has:
+                  stopBy: end
+                  kind: identifier
+                  all:
+                    - pattern: $FORMAT
+                    - not:
+                        any:
+                          - matches: dedicated-field-name
+                          - all:
+                              - matches: formatter-receiver
+                              - matches: under-dedicated-monitor
 rule:
   all:
     - any:
@@ -43,6 +140,22 @@ rule:
                 - pattern: $FORMAT
                 - kind: class_literal
                   has: { kind: type_identifier, pattern: $OWNER }
+    - not: { matches: exclusively-guarded }
+    - not:
+        inside:
+          stopBy: { matches: synchronous-scope-boundary }
+          any:
+            - kind: static_initializer
+            - kind: field_declaration
+              has:
+                kind: modifiers
+                regex: '^(?:(?:public|protected|private|final|transient|volatile)\s+)*static(?:\s+(?:public|protected|private|final|transient|volatile))*$'
+    - not:
+        inside:
+          kind: enhanced_for_statement
+          field: body
+          stopBy: { kind: class_declaration }
+          has: { field: name, pattern: $FORMAT }
     - not:
         inside:
           kind: method_declaration

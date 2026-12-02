@@ -243,6 +243,108 @@ class Dates {
   ]);
 });
 
+test('Java recognizes a dedicated date formatter lock only if it protects every use', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'AliasDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class AliasDates {
+  static final SimpleDateFormat EXPOSED = new SimpleDateFormat("yyyy");
+  private static final Object LOCK = new Object();
+  private static final SimpleDateFormat SHARED = EXPOSED;
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+}`,
+    'DedicatedDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class DedicatedDates {
+  private static final Object LOCK = new Object();
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+  java.util.Date parse(String text) throws Exception {
+    synchronized (LOCK) { return SHARED.parse(text); }
+  }
+}`,
+    'MixedDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class MixedDates {
+  private static final Object LOCK = new Object();
+  private static final Object OTHER = new Object();
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+  String mixed(Date date) { synchronized (OTHER) { return SHARED.format(date); } }
+  String unlocked(Date date) { return SHARED.format(date); }
+}`,
+    'NestedDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class NestedDates {
+  static class Inner {
+    private static final Object LOCK = new Object();
+    private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+    String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+  }
+  String unlocked(Date date) { return Inner.SHARED.format(date); }
+}`,
+    'ShadowedLock.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class ShadowedLock {
+  private static final Object LOCK = new Object();
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+  String shadow(Object LOCK, Date date) { synchronized (LOCK) { return SHARED.format(date); } }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, [
+    'AliasDates.java:7:java-shared-date-format',
+    'MixedDates.java:7:java-shared-date-format',
+    'MixedDates.java:8:java-shared-date-format',
+    'MixedDates.java:9:java-shared-date-format',
+    'NestedDates.java:7:java-shared-date-format',
+    'ShadowedLock.java:6:java-shared-date-format',
+    'ShadowedLock.java:7:java-shared-date-format',
+  ]);
+});
+
+test('Java distinguishes direct date formatter initialization from deferred execution', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'InitialDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class InitialDates {
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  static final String LABEL = SHARED.format(new Date(0));
+  static final String BLOCK_LABEL;
+  static { BLOCK_LABEL = SHARED.format(new Date(0)); }
+  static final java.util.function.Supplier<String> LATER = () -> SHARED.format(new Date(0));
+  static final java.util.function.Supplier<String> LATER_ANONYMOUS = new java.util.function.Supplier<String>() {
+    public String get() { return SHARED.format(new Date(0)); }
+  };
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, [
+    'InitialDates.java:8:java-shared-date-format',
+    'InitialDates.java:10:java-shared-date-format',
+  ]);
+});
+
+test('Java date formatter loop shadowing is limited to the enhanced-for body', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'LoopDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class LoopDates {
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  void render(Date date) {
+    for (SimpleDateFormat SHARED : fixtures(SHARED.format(date))) {
+      if (date != null) SHARED.format(date);
+    }
+    SHARED.format(date);
+  }
+  java.util.List<SimpleDateFormat> fixtures(String value) { return java.util.List.of(new SimpleDateFormat("yyyy")); }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, ['LoopDates.java:6:java-shared-date-format', 'LoopDates.java:9:java-shared-date-format']);
+});
+
 test('C# rule flags undisposed streams and connections but not using or HttpClient', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'Store.cs': `using System.IO;
