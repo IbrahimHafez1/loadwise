@@ -14,10 +14,39 @@ import { checkPoolTimeout } from './pool-timeout.js';
 import { checkUncaughtException } from './uncaught-exception.js';
 import { checkParseFailureReset } from './parse-failure-reset.js';
 import { checkCrlfLineSplit } from './crlf-line-split.js';
+import { ts } from '../performance/engine/compiler.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import type { SourceFile } from 'typescript';
 import type { Finding, ProgramAdapter } from '../shared/types.js';
+
+const errorOptionsCache = new WeakMap<ProgramAdapter, boolean>();
+
+function isModernDefaultLibrary(filename: string): boolean {
+  const edition = /(?:^|[/\\])lib\.es(\d{4}|next)\.full\.d\.ts$/i.exec(filename)?.[1];
+  return edition?.toLowerCase() === 'next' || Number(edition) >= 2022;
+}
+
+function supportsErrorOptions(program: ProgramAdapter, sourceFile: SourceFile): boolean {
+  const cached = errorOptionsCache.get(program);
+  if (cached !== undefined) return cached;
+  const options = program.getCompilerOptions();
+  const target = options.target ?? (options.configFilePath ? sourceFile.languageVersion : undefined);
+  const nativeFiles = program.getSourceFileNames?.();
+  // The native AST has no languageVersion. Its automatically selected full library identifies the default target.
+  const modernTarget =
+    target !== undefined
+      ? target >= ts.ScriptTarget.ES2022
+      : Boolean(options.configFilePath && !options.lib && nativeFiles?.some(isModernDefaultLibrary));
+  const isErrorOptionsLibrary = (filename: string) => /(?:^|[/\\])lib\.es2022\.error\.d\.ts$/i.test(filename);
+  const supported =
+    modernTarget &&
+    (nativeFiles?.some(isErrorOptionsLibrary) ??
+      program.getSourceFiles?.().some(({ fileName }) => isErrorOptionsLibrary(fileName)) ??
+      false);
+  errorOptionsCache.set(program, supported);
+  return supported;
+}
 
 function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[] {
   if (sourceFile.isDeclarationFile || isVendoredMinified(sourceFile.fileName)) return [];
@@ -32,7 +61,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkTestCleanupAfterAwait(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
-    ...checkErrorValues(sourceFile, file, checker),
+    ...checkErrorValues(sourceFile, file, checker, supportsErrorOptions(program, sourceFile)),
     ...checkReactBugs(sourceFile, file, checker, program.getCompilerOptions().jsxImportSource),
     ...checkSwitchExhaustive(sourceFile, file, checker),
     ...checkPoolTimeout(sourceFile, file, checker),

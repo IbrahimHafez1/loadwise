@@ -4,6 +4,8 @@ import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import { isIgnoredSource } from './source-helpers.js';
 import { findingAt, insideNestedFunction, outermostWrapper } from './resource-leaks.js';
+import { errorCausePlan, planErrorCause } from './error-cause-plan.js';
+import type { CauseFinding } from './error-cause-plan.js';
 import {
   isUnshadowedGlobal,
   resolveImportedBinding,
@@ -124,6 +126,7 @@ function checkRethrowWithoutCause(
   file: string,
   checker: CheckerAdapter | undefined,
   findings: Finding[],
+  supportsErrorOptions: boolean,
 ) {
   const caught = caughtError(clause, checker);
   // An underscore name says the value is unused on purpose; any other use in the block means the code looked at it.
@@ -133,16 +136,18 @@ function checkRethrowWithoutCause(
   const [statement] = clause.block.statements;
   if (clause.block.statements.length !== 1 || !ts.isThrowStatement(statement) || !statement.expression) return;
   const created = builtInErrorConstructed(statement.expression, checker);
-  if (created !== undefined && !mayCarryCause(statement.expression, created))
-    findings.push(
-      findingAt(
-        sourceFile,
-        file,
-        statement,
-        'error-rethrown-without-cause',
-        `This throws a new ${created} from a catch block without the caught error, so the original message and stack are lost. Pass it as \`{ cause: ${name} }\`.`,
-      ),
-    );
+  if (created === undefined || mayCarryCause(statement.expression, created)) return;
+  const finding: CauseFinding = findingAt(
+    sourceFile,
+    file,
+    statement,
+    'error-rethrown-without-cause',
+    `This throws a new ${created} from a catch block without the caught error, so the original message and stack are lost. Pass it as \`{ cause: ${name} }\`.`,
+  );
+  const edit =
+    created === 'Error' && supportsErrorOptions && checker && planErrorCause(statement.expression, name, checker);
+  if (edit) finding[errorCausePlan] = { source: sourceFile.text, edit };
+  findings.push(finding);
 }
 
 function nonErrorValueKind(expression: Expression, checker: CheckerAdapter | undefined): string | undefined {
@@ -286,12 +291,17 @@ function checkLoggedWithoutStack(
 }
 
 // Without a checker, names stand for their globals and catch-variable references are matched by name.
-function checkErrorValues(sourceFile: SourceFile, file: string, checker?: CheckerAdapter): Finding[] {
+function checkErrorValues(
+  sourceFile: SourceFile,
+  file: string,
+  checker?: CheckerAdapter,
+  supportsErrorOptions = false,
+): Finding[] {
   if (isIgnoredSource(sourceFile, file) || looseFolder.test(file.replaceAll('\\', '/'))) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isCatchClause(node)) {
-      checkRethrowWithoutCause(node, sourceFile, file, checker, findings);
+      checkRethrowWithoutCause(node, sourceFile, file, checker, findings, supportsErrorOptions);
       checkLoggedWithoutStack(node, sourceFile, file, checker, findings);
     } else if (ts.isThrowStatement(node)) checkThrowNonError(node, sourceFile, file, checker, findings);
   });
