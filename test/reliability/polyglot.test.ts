@@ -123,6 +123,60 @@ def immutable(items=()):
   ]);
 });
 
+test(
+  'Python mutable default review follows unpacking and only guaranteed loop rebinds',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'assignment-chain.py': `def collect(items=[]):
+    another = items = []
+    items.append(1)
+`,
+      'assignment-conditional.py': `def collect(condition, items=[]):
+    if condition:
+        items = []
+    items.append(1)
+`,
+      'loop-empty.py': `def collect(items=[]):
+    for items in []:
+        pass
+    items.append(1)
+`,
+      'loop-unknown.py': `def collect(values, items=[]):
+    for items in values:
+        pass
+    items.append(1)
+`,
+      'loop-splat.py': `def collect(values, items=[]):
+    for items in [*values]:
+        pass
+    items.append(1)
+`,
+      'loop-assigned.py': `def collect(items=[]):
+    for items in [[]]:
+        pass
+    items.append(1)
+`,
+      'unpack.py': `def collect(items=[]):
+    (count, [items, other]) = (0, [[], 1])
+    items.append(1)
+`,
+      'unpack-subscript.py': `def collect(items=[0]):
+    items[0], count = 1, 0
+    items.append(1)
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'assignment-conditional.py:4:python-mutated-mutable-default',
+      'loop-empty.py:4:python-mutated-mutable-default',
+      'loop-splat.py:4:python-mutated-mutable-default',
+      'loop-unknown.py:4:python-mutated-mutable-default',
+      'unpack-subscript.py:2:python-mutated-mutable-default',
+      'unpack-subscript.py:3:python-mutated-mutable-default',
+    ]);
+  },
+);
+
 test('Go rules flag discarded errors and early defers, not tests or defers', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'main.go': `package demo

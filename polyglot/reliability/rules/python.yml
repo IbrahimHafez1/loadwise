@@ -36,13 +36,33 @@ id: python-mutated-mutable-default
 language: Python
 severity: warning
 message: This mutates a default object shared between calls. Create a fresh object per invocation unless sharing is intentional.
+utils:
+  unpacking-target:
+    any: [{ kind: pattern_list }, { kind: tuple_pattern }, { kind: list_pattern }, { kind: list_splat_pattern }]
+  parameter-rebind:
+    any:
+      - pattern: $PARAM
+      - matches: unpacking-target
+        has:
+          pattern: $PARAM
+          stopBy:
+            not: { matches: unpacking-target }
 rule:
   all:
     - kind: expression_statement
     - has:
         any:
           - pattern: $PARAM.$MUTATOR($$$ARGS)
-          - pattern: $PARAM[$INDEX] = $VALUE
+          - kind: assignment
+            has:
+              field: left
+              any:
+                - pattern: $PARAM[$INDEX]
+                - matches: unpacking-target
+                  has:
+                    pattern: $PARAM[$INDEX]
+                    stopBy:
+                      not: { matches: unpacking-target }
     - inside:
         kind: block
         inside:
@@ -60,10 +80,23 @@ rule:
     - not:
         follows:
           stopBy: end
-          has:
-            stopBy: end
-            kind: assignment
-            has: { field: left, pattern: $PARAM }
+          any:
+            - kind: expression_statement
+              has:
+                kind: assignment
+                stopBy: { not: { kind: assignment } }
+                has: { field: left, matches: parameter-rebind }
+            - kind: for_statement
+              all:
+                - has: { field: left, matches: parameter-rebind }
+                - has:
+                    field: right
+                    any: [{ kind: list }, { kind: tuple }]
+                    # A splat alone could supply no items.
+                    has:
+                      pattern: $ELEMENT
+                      not:
+                        any: [{ kind: list_splat }, { kind: comment }]
 constraints:
   PARAM: { kind: identifier }
   MUTATOR:
