@@ -104,7 +104,13 @@ function bindingOf(identifier: Identifier, checker: CheckerAdapter): Node | unde
 }
 
 function mayPrecede(other: Node, use: Node): boolean {
-  return other.end <= use.pos || ts.findAncestor(other, ts.isFunctionLike) !== ts.findAncestor(use, ts.isFunctionLike);
+  if (other.end <= use.pos || ts.findAncestor(other, ts.isFunctionLike) !== ts.findAncestor(use, ts.isFunctionLike))
+    return true;
+  // A write later in the loop can reach the use on a subsequent iteration.
+  for (let parent = use.parent; parent && !ts.isFunctionLike(parent); parent = parent.parent) {
+    if (ts.isIterationStatement(parent, false) && parent.pos <= other.pos && other.end <= parent.end) return true;
+  }
+  return false;
 }
 
 function bindingWasAssigned(declaration: Node, use: Node, context: SecurityRuleContext): boolean {
@@ -195,10 +201,10 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   const binding = context.libraryCall(call);
   const name = calledExport(binding);
   if (binding?.module !== 'js-yaml' || !name || !loaders.has(name)) return;
-  if (referenceWasWritten(callee, context)) return;
   const version = installedMajor(context);
   if (version !== 3 && version !== 4) return;
   if (version === 4 && name.startsWith('safe')) return;
+  if (referenceWasWritten(callee, context)) return;
   const schema = schemaOption(call, name, context);
   if (schema === 'unknown') return;
   const value =

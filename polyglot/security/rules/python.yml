@@ -102,6 +102,23 @@ utils:
           all:
             - has: { field: name, regex: '^yaml$' }
             - has: { field: alias, pattern: $BINDING }
+  binds-loader-import:
+    any:
+      - all:
+          - any: [{ kind: import_statement }, { kind: import_from_statement }]
+          - has:
+              field: name
+              any:
+                - kind: aliased_import
+                  has: { field: alias, pattern: $BINDING }
+                - kind: dotted_name
+                  has:
+                    kind: identifier
+                    pattern: $BINDING
+                    not:
+                      follows: { kind: identifier, stopBy: end }
+      - kind: import_from_statement
+        has: { kind: wildcard_import }
   imported-pyyaml-module:
     kind: identifier
     pattern: $BINDING
@@ -117,7 +134,14 @@ utils:
             - not: { matches: loader-binding-scope }
             - follows:
                 matches: pyyaml-module-import
-                stopBy: { any: [{ kind: import_statement }, { kind: import_from_statement }] }
+                stopBy: end
+            # A relational stop rule cannot compare the loader's captured binding.
+            - not:
+                follows:
+                  stopBy: end
+                  all:
+                    - matches: binds-loader-import
+                    - not: { matches: pyyaml-module-import }
             - inside:
                 kind: block
                 inside: { kind: function_definition, field: body }

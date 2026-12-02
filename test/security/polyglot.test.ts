@@ -194,6 +194,9 @@ test('Python YAML loader evidence follows the exact attribute and binding scope'
       'def local_import(yaml):',
       '    def parse(doc):',
       '        import yaml',
+      '        import os',
+      '        import formatter.yaml',
+      '        from pathlib import Path',
       '        note = "settings"',
       '        return yaml.load(doc, Loader=yaml.SafeLoader)',
       '    return parse',
@@ -219,6 +222,14 @@ test('Python YAML loader evidence follows the exact attribute and binding scope'
       '        return (lambda yaml: yaml.load(doc, Loader=yaml.SafeLoader))(alternate)',
       '    return parse',
     ].join('\n'),
+    'from-import.py': [
+      'def outer(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        from formatter import yaml',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+    ].join('\n'),
   });
   const result = await checkSecurityPolyglot([directory]);
   assert.deepEqual(
@@ -226,10 +237,11 @@ test('Python YAML loader evidence follows the exact attribute and binding scope'
     [
       ['attributes.py', 5, 'python-unsafe-yaml-load'],
       ['classes.py', 4, 'python-unsafe-yaml-load'],
-      ['nested.py', 9, 'python-unsafe-yaml-load'],
-      ['nested.py', 15, 'python-unsafe-yaml-load'],
-      ['nested.py', 21, 'python-unsafe-yaml-load'],
-      ['nested.py', 26, 'python-unsafe-yaml-load'],
+      ['from-import.py', 5, 'python-unsafe-yaml-load'],
+      ['nested.py', 12, 'python-unsafe-yaml-load'],
+      ['nested.py', 18, 'python-unsafe-yaml-load'],
+      ['nested.py', 24, 'python-unsafe-yaml-load'],
+      ['nested.py', 29, 'python-unsafe-yaml-load'],
       ['parameters.py', 5, 'python-unsafe-yaml-load'],
       ['parameters.py', 7, 'python-unsafe-yaml-load'],
       ['parameters.py', 10, 'python-unsafe-yaml-load'],
