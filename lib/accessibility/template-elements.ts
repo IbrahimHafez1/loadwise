@@ -109,6 +109,7 @@ interface OpenElement {
   vueLiteral: boolean;
   scopedNames: Set<string>;
   staticText?: string;
+  hasPossibleDirectText?: true;
   children: MarkupElement[];
   line: number;
   column: number;
@@ -194,12 +195,25 @@ class TemplateParser {
 
   parse(singleRoot = false): MarkupElement[] {
     while (this.position < this.end) {
+      const element = this.top();
       const next = this.readConstruct(this.position);
+      if (element.tagName === 'button' && this.isPossibleButtonText(next)) element.hasPossibleDirectText = true;
       this.position = next === -1 ? this.position + 1 : next;
       if (singleRoot && this.stack.length === 1) break;
     }
     this.closeDownTo(1);
     return this.stack[0].children;
+  }
+
+  private isPossibleButtonText(constructEnd: number): boolean {
+    const character = this.text[this.position];
+    return (
+      (constructEnd === -1 && !isWhitespace(character)) ||
+      character === '{' ||
+      this.text.startsWith('<![CDATA[', this.position) ||
+      this.text.startsWith('<%', this.position) ||
+      this.text.startsWith('<?', this.position)
+    );
   }
 
   private top(): OpenElement {
@@ -366,6 +380,7 @@ class TemplateParser {
       attributes: frame.attributes,
       hasSpreadAttributes: frame.hasSpreadAttributes,
       ...(frame.staticText === undefined ? {} : { staticText: frame.staticText }),
+      ...(frame.tagName === 'button' && !frame.hasPossibleDirectText && { hasOnlyElementChildren: true }),
       ...(frame.isConditional ? { isConditional: true } : {}),
       children: frame.children,
       line: frame.line,
@@ -385,13 +400,14 @@ class TemplateParser {
     const tagName = this.dialect === 'html' ? rawName.toLowerCase() : rawName;
     const parsed = this.parseAttributes(nameEnd);
     if (this.dialect === 'html') this.applyImpliedClosures(tagName);
+    const parent = this.top();
     const frame = this.openElement({
       tagName,
       matchKey: tagName,
       offset: at,
       attributes: parsed.attributes,
       hasSpreadAttributes: parsed.hasSpreadAttributes,
-      isConditional: parsed.isConditional,
+      isConditional: parsed.isConditional || (parent.isTransparent && parent.isConditional),
       isTransparent: this.isTransparentTag(tagName),
       vueLiteral: this.top().vueLiteral || parsed.vueLiteral,
       scopedNames: parsed.scopedNames,
@@ -417,7 +433,10 @@ class TemplateParser {
       return parsed.next;
     }
     if (isIntrinsicLower && rawTextElements.has(tagName)) return this.readRawText(frame, parsed.next);
-    if (frame.isTransparent) frame.children = this.top().children;
+    if (frame.isTransparent) {
+      frame.children = parent.children;
+      if (parent.tagName === 'button') parent.hasPossibleDirectText = true;
+    }
     this.stack.push(frame);
     return parsed.next;
   }
