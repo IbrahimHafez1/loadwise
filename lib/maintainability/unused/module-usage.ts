@@ -516,9 +516,47 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
     for (const exported of usage.exports) if (exported.name === name) exported.exposedBy = [...owners];
   }
   const declarationByLocal = new Map<string, { name: string; statement: Statement }>();
+  const namedLists = sourceFile.statements.filter(
+    (statement): statement is ExportDeclaration & { exportClause: ts.NamedExports } =>
+      ts.isExportDeclaration(statement) &&
+      !statement.moduleSpecifier &&
+      !statement.isTypeOnly &&
+      Boolean(
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.length >= 2,
+      ),
+  );
+  const localRuntimeBindings = new Set<string>();
   for (const statement of sourceFile.statements) {
     for (const { name, node } of declaredExports(statement))
       if (ts.isIdentifier(node)) declarationByLocal.set(node.text, { name, statement });
+
+    // A re-export can keep an import alive in TypeScript's output. Only offer an edit for
+    // bindings declared in this file whose runtime evaluation survives losing the export.
+    if (hasModifier(statement, ts.SyntaxKind.DeclareKeyword)) continue;
+    if (ts.isVariableStatement(statement)) {
+      for (const { name } of statement.declarationList.declarations)
+        for (const binding of bindingNames(name)) localRuntimeBindings.add(binding.text);
+    } else if (ts.isClassDeclaration(statement) || (ts.isFunctionDeclaration(statement) && statement.body)) {
+      if (statement.name) localRuntimeBindings.add(statement.name.text);
+    }
+  }
+
+  const namedOnly = new Set<string>();
+  for (const statement of namedLists) {
+    for (const { name, propertyName, isTypeOnly } of statement.exportClause.elements) {
+      if (
+        !propertyName &&
+        !isTypeOnly &&
+        ts.isIdentifier(name) &&
+        localRuntimeBindings.has(name.text) &&
+        !declarationByLocal.has(name.text)
+      ) {
+        declarationByLocal.set(name.text, { name: name.text, statement });
+        namedOnly.add(name.text);
+      }
+    }
   }
   const usedInModule = new Set<string>();
   // A reference outside the exporting statement, other than a property name, means the module
@@ -591,7 +629,7 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
   // Dynamic loads, workers, and import types can sit anywhere below the top level.
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isIdentifier(node) && declarationByLocal.size) recordModuleUse(node);
-    if (candidates.size) trackPrivateExportUse(node);
+    if (candidates.size || namedLists.length) trackPrivateExportUse(node);
     if (!sourceFile.isDeclarationFile && ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name))
       addImport(node.name, 'all', true);
     if (sourceFile.isDeclarationFile) recordDeclarationReferences(node);
@@ -606,7 +644,9 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
       addImport(node.argument.literal, qualifier, true);
     }
   });
-  for (const exported of usage.exports) if (usedInModule.has(exported.name)) exported.usedInModule = true;
+  for (const exported of usage.exports) {
+    if (usedInModule.has(exported.name) && !namedOnly.has(exported.name)) exported.usedInModule = true;
+  }
   function recordPrivateExport(
     name: string,
     { statement, locallyUsed, kind, needsCompiler }: PrivateExportCandidate,
@@ -645,6 +685,44 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
     }
   }
   recordForwardedTypeReexports();
+  // A single local entry can be removed without touching declaration evaluation or the module marker.
+  if (!sourceFile.isDeclarationFile && !reflectsModule) {
+    for (const { exportClause } of namedLists) {
+      const { elements } = exportClause;
+      for (const [index, entry] of elements.entries()) {
+        if (
+          entry.propertyName ||
+          entry.isTypeOnly ||
+          !ts.isIdentifier(entry.name) ||
+          !namedOnly.has(entry.name.text) ||
+          !usedInModule.has(entry.name.text)
+        )
+          continue;
+        const next = elements[index + 1];
+        const previous = elements[index - 1];
+        const start = next ? entry.getStart(sourceFile) : previous.end;
+        const end = next ? next.getStart(sourceFile) : entry.end;
+        const separator = next
+          ? sourceFile.text.slice(entry.end, end)
+          : sourceFile.text.slice(start, entry.getStart(sourceFile));
+        if (!/^\s*,\s*$/.test(separator)) continue;
+        const { line } = sourceFile.getLineAndCharacterOfPosition(start);
+        if (sourceFile.getLineAndCharacterOfPosition(end).line !== line) continue;
+        const lineStart = sourceFile.getPositionOfLineAndCharacter(line, 0);
+        const nextLine = sourceFile.getLineStarts()[line + 1] ?? sourceFile.text.length;
+        const before = sourceFile.text.slice(lineStart, nextLine).replace(/[\r\n]+$/, '');
+        const exported = usage.exports.find(({ name }) => name === entry.name.text);
+        if (!exported) continue;
+        exported.runtime = true;
+        exported.makePrivate = {
+          file,
+          line: line + 1,
+          before,
+          after: before.slice(0, start - lineStart) + before.slice(end - lineStart),
+        };
+      }
+    }
+  }
   if (urls.length) recordWorkerUrlImports();
   return usage;
 }

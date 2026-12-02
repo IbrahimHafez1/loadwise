@@ -31,11 +31,9 @@ const reasonsByRule = {
   'dockerfile-add-remote-url': reviewVerificationReason,
   'react-fetch-in-effect-no-abort': reviewVerificationReason,
   'dom-listener-without-cleanup': reviewVerificationReason,
-  'angular-subscribe-without-cleanup': reviewVerificationReason,
   'frontend-barrel-heavy-import': reviewVerificationReason,
   'express-missing-compression': reviewVerificationReason,
   'mongoose-hydrate-for-to-object': reviewVerificationReason,
-  'unused-export': reviewVerificationReason,
 };
 
 export { reasonsByRule as notYetVerified };

@@ -281,7 +281,7 @@ function checkUnusedModules({
         column: exported.column,
         ruleId: 'unused-export',
         message: exported.usedInModule
-          ? `No scanned file imports the export \`${exported.name}\`, but this module uses it. Remove only the \`export\` keyword, and keep it if external callers or public types need the name.`
+          ? `No scanned file imports the export \`${exported.name}\`, but this module uses it. Remove only the export of that name, and keep it if external callers or public types need it.`
           : `No scanned file imports the export \`${exported.name}\`. Check external callers and public types before making it private. Keep the declaration if the module uses it or its initialization has side effects.`,
         exportName: exported.name,
         ...(fix && (exported.needsCompiler ? { suggestedRecipe: 'verified-private-types' } : { fix })),
