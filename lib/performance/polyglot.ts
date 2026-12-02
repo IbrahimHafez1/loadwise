@@ -85,12 +85,19 @@ async function collectNonIgnoredDirectory(
 // spelling (macOS /var -> /private/var) must be compared through its real path.
 function relativeToCwd(filePath: string): string {
   const cwd = process.cwd();
-  let relative = path.relative(cwd, filePath);
-  if (relative.startsWith('..')) {
+  const relative = path.relative(cwd, filePath);
+  const normalized = relative.startsWith('..') ? (realRelativeToCwd(cwd, filePath) ?? relative) : relative;
+  return normalized.split(path.sep).join('/');
+}
+
+// Best effort: a file deleted after the scanner reported it keeps its original spelling instead of failing the scan.
+function realRelativeToCwd(cwd: string, filePath: string): string | undefined {
+  try {
     const real = path.relative(cwd, fs.realpathSync(filePath));
-    if (!real.startsWith('..')) relative = real;
+    return real.startsWith('..') ? undefined : real;
+  } catch {
+    return undefined;
   }
-  return relative.split(path.sep).join('/');
 }
 
 async function applyIgnoreFilter(
