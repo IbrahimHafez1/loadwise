@@ -1,4 +1,5 @@
 import * as bundled from 'typescript';
+import { mayChange } from '../collections/collection-bindings.js';
 import { ts } from '../engine/compiler.js';
 import { initializerOf, propertyName, resolvedSymbol } from '../schema/ts-helpers.js';
 import { ANGULAR_MODULES, importedName, walkAll, walkSkippingFunctions } from './frontend-helpers.js';
@@ -164,8 +165,11 @@ function returnedDefault(
   checker: CheckerAdapter,
 ): Expression | undefined {
   if (!ts.isIdentifier(value) || call.arguments.some(ts.isSpreadElement)) return;
-  const binding = resolvedSymbol(value, checker)?.valueDeclaration;
-  return factory.parameters.slice(call.arguments.length).find((parameter) => parameter === binding)?.initializer;
+  const binding = resolvedSymbol(value, checker);
+  const parameter = factory.parameters
+    .slice(call.arguments.length)
+    .find((candidate) => candidate === binding?.valueDeclaration);
+  if (parameter?.initializer && !mayChange(binding, factory, checker)) return parameter.initializer;
 }
 
 function plainRoute(argument: Expression): boolean {

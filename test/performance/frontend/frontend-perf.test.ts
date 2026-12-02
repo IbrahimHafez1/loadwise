@@ -652,6 +652,37 @@ test('Angular route factories use only the selected parameter defaults', () => {
   }
 });
 
+test('an overwritten route default does not give a zone-based app ownership', () => {
+  const factory = `
+    import { App as View } from './main.js';
+    export function makeRoutes(routes = [{ component: View }]) {
+      routes = [];
+      return routes;
+    }
+  `;
+  const zoneBased = angularRouteFactoryProject(factory);
+  const files = {
+    ...zonelessAngularPackages,
+    ...zoneBased,
+    'entry.ts': zoneBased['entry.ts'].replace('provideZonelessChangeDetection(), ', ''),
+    'free-entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { App } from './free-app.js';
+      bootstrapApplication(App, { providers: [provideZonelessChangeDetection()] });
+    `,
+    'free-app.ts': `import './main.js';\n${angularComponentFile}`,
+  };
+  const locations = (sourceFiles: Readonly<Record<string, string>>) =>
+    lint(angularComponentFile, sourceFiles)
+      .filter(({ ruleId }) => ruleId === zonelessRuleId)
+      .map(({ line }) => line);
+  assert.deepEqual(locations(files), []);
+  assert.deepEqual(locations({ ...files, 'routes.ts': factory.replace('routes = [];', '') }), [2]);
+  const shadowed = factory.replace('routes = [];', '{ let routes = 0; routes = 1; }');
+  assert.deepEqual(locations({ ...files, 'routes.ts': shadowed }), [2]);
+});
+
 test('Angular configuration follows direct array appends only on the returned local routes', () => {
   const factory = `
     import { App as View } from './main.js';
