@@ -15,7 +15,13 @@ Full wall time was 42m18s at the median and 1h58m40s in the slowest run. Median 
 
 The December 2, 2026 snapshot covered the latest 12 completed main runs, the latest 12 successful main runs, and three issue references. The 12 latest completions were cancelled before any jobs appeared. Of the successful runs, six used the earlier parallel-main policy, two succeeded on retry, and the four above succeeded on their first attempt under serialized main. Only one of these four had all ARM queues below two minutes, and all four predate the latest package-smoke scoping change.
 
-Five Mac test shards were cancelled after roughly 15 minutes without a runner. The failed-job retries kept all six successful VSIX jobs and finished 35m48s, 30m05s and 37m44s after their original dispatches, respectively. [Release PR retry](https://github.com/IbrahimHafez1/loadwise/actions/runs/46512513030/attempts/2) · [Main retry 46864455628](https://github.com/IbrahimHafez1/loadwise/actions/runs/46864455628/attempts/2) · [Main retry 46747322580](https://github.com/IbrahimHafez1/loadwise/actions/runs/46747322580/attempts/2)
+Five Mac test shards were cancelled after roughly 15 minutes without a runner. These failed-job retries kept all six successful VSIX jobs:
+
+| Retry                                                                                                   | Shard 1 queue / execution | Shard 2 queue / execution | Original dispatch to gate |
+| ------------------------------------------------------------------------------------------------------- | ------------------------: | ------------------------: | ------------------------: |
+| [Release PR 46512513030](https://github.com/IbrahimHafez1/loadwise/actions/runs/46512513030/attempts/2) |               4s / 19m53s |               7s / 16m20s |                    35m48s |
+| [Main 46864455628](https://github.com/IbrahimHafez1/loadwise/actions/runs/46864455628/attempts/2)       |                3s / 4m54s |               4s / 13m50s |                    30m05s |
+| [Main 46747322580](https://github.com/IbrahimHafez1/loadwise/actions/runs/46747322580/attempts/2)       |            5m04s / 10m00s |  Inherited from attempt 1 |                    37m44s |
 
 In the current layout, **Re-run failed jobs** retries the failed test shard or the failed package job and reevaluates the gate. Run 46896392108 verified both regular and native Mac shards, the ARM64 VSIX smoke and upload, and the presence of all six downloadable artifacts. [Run artifacts](https://github.com/IbrahimHafez1/loadwise/actions/runs/46896392108#artifacts)
 
