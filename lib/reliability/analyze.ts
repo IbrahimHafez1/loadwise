@@ -5,6 +5,8 @@ import { checkInsertTerminators } from './sql-insert-terminator.js';
 import { checkSuspiciousLogic } from './suspicious-logic.js';
 import { checkBoundaryAccess } from './boundary-access.js';
 import { checkResourceLeaks } from './resource-leaks.js';
+import { checkSameFileStreams } from './same-file-io.js';
+import { checkDiscardedWriteCounts } from './short-write.js';
 import { checkTestCleanupAfterAwait } from './test-cleanup-after-await.js';
 import { checkChildProcesses } from './child-process.js';
 import { checkErrorValues } from './error-values.js';
@@ -60,6 +62,8 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
     ...checkSuspiciousLogic(sourceFile, file, program.getCompilerOptions(), checker),
     ...checkBoundaryAccess(sourceFile, file, checker),
     ...checkResourceLeaks(sourceFile, file, checker),
+    ...checkSameFileStreams(sourceFile, file, checker),
+    ...checkDiscardedWriteCounts(sourceFile, file, checker),
     ...checkTestCleanupAfterAwait(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
     ...checkErrorValues(sourceFile, file, checker, supportsErrorOptions(program, sourceFile)),

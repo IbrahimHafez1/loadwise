@@ -229,6 +229,7 @@
                   "rules/reliability/csharp-disposable-without-using",
                   "rules/reliability/db-pool-client-not-released",
                   "rules/reliability/discarded-error-result",
+                  "rules/reliability/discarded-file-write-count",
                   "rules/reliability/drizzle-unfiltered-write",
                   "rules/reliability/drizzle-write-preflight",
                   "rules/reliability/error-logged-without-stack",
@@ -273,6 +274,7 @@
                   "rules/reliability/return-in-finally",
                   "rules/reliability/return-newline",
                   "rules/reliability/rust-unwrap-in-production",
+                  "rules/reliability/same-file-stream-truncation",
                   "rules/reliability/sql-insert-truncated-at-semicolon",
                   "rules/reliability/stream-pipe-unhandled-error",
                   "rules/reliability/swallowed-error",
@@ -770,6 +772,10 @@
     {
       "source": "/rules/discarded-error-result",
       "destination": "/rules/reliability/discarded-error-result"
+    },
+    {
+      "source": "/rules/discarded-file-write-count",
+      "destination": "/rules/reliability/discarded-file-write-count"
     },
     {
       "source": "/rules/dockerfile-add-remote-url",
@@ -1658,6 +1664,10 @@
     {
       "source": "/rules/rust-unwrap-in-production",
       "destination": "/rules/reliability/rust-unwrap-in-production"
+    },
+    {
+      "source": "/rules/same-file-stream-truncation",
+      "destination": "/rules/reliability/same-file-stream-truncation"
     },
     {
       "source": "/rules/secret-compared-non-constant-time",

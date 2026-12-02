@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { analyzeFile } from '../../lib/reliability/analyze.js';
+import { withProgram } from '../performance/helpers.js';
+
+function findingsFor(source: string, rule: string) {
+  return withProgram(source, {}, analyzeFile).filter(({ ruleId }) => ruleId === rule);
+}
+
+test('flags Node stream connections that open the same path for truncating writes', () => {
+  const source = `
+    import * as fs from 'node:fs';
+    import { pipeline as transfer } from 'node:stream/promises';
+    export async function convert(file: string, other: string, fd: number) {
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file));
+      fs.createReadStream('report.csv').pipe(fs.createWriteStream('report.csv', { flags: 'w+' }));
+      await transfer(fs.createReadStream(file, 'utf8'), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file, { encoding: 'utf8' }), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(other));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file, { flags: 'wx' }));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file, { fd }));
+      await transfer(fs.createReadStream(file, { fd }), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file, { fs: customFs }), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file, { encoding: 'utf8', start: 2 }), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file, { encoding: 'utf8', ...customOptions }), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file, getReadOptions()), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file, { get encoding() { return 'utf8'; } }), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file, 'unknown-encoding'), fs.createWriteStream(file));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file, { fs: customFs }));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file, { windowsHandle: 123n }));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file, { get flags() { return 'w'; } }));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file, { mode: getMode() }));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file, { ...customOptions }));
+      await transfer(fs.createReadStream(file), fs.createWriteStream(file, { flags: 'a' }));
+      const custom = { createReadStream: fs.createReadStream };
+      await transfer(custom.createReadStream(file), fs.createWriteStream(file));
+    }
+  `;
+  const findings = findingsFor(source, 'same-file-stream-truncation');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5, 6, 7, 8],
+  );
+  assert.ok(findings.every(({ message, fix }) => /truncat/.test(message) && !fix));
+});
+
+test('discarded Node low-level byte counts report direct streamed buffer writes', () => {
+  const source = `
+    import { openSync, writeSync as write } from 'node:fs';
+    import { open as openAsync } from 'node:fs/promises';
+    export async function copy(file: string, blocks: Uint8Array[], strings: string[], custom: { write(value: Uint8Array): void }) {
+      const descriptor = openSync(file, 'w');
+      const handle = await openAsync(file, 'w');
+      for (const block of blocks) {
+        write(descriptor, block);
+        await handle.write(block);
+      }
+      for (const block of blocks) {
+        const transferred = write(descriptor, block);
+        if (transferred < block.length) throw new Error('short write');
+        write(descriptor, block, 0, block.length, 0);
+        custom.write(block);
+      }
+      for (const value of strings) write(descriptor, value);
+      for (const block of blocks) if (block.length) write(descriptor, block);
+      await handle.close();
+      return write(descriptor, blocks[0]);
+    }
+  `;
+  assert.deepEqual(
+    findingsFor(source, 'discarded-file-write-count').map(({ line }) => line),
+    [8, 9],
+  );
+});
+
+test('discarded Node low-level writes stay quiet when the loop cannot prove advancement', () => {
+  const source = `
+    import { openSync, writeSync } from 'node:fs';
+    import { open } from 'node:fs/promises';
+    export async function oneShot(file: string, blocks: Uint8Array[], stop: boolean) {
+      const descriptor = openSync(file, 'w');
+      const handle = await open(file, 'w');
+      for (const block of blocks) { writeSync(descriptor, block); break; }
+      for (const block of blocks) { await handle.write(block); return; }
+      for (const block of blocks) { writeSync(descriptor, block); { break; } }
+      for (const block of blocks) { writeSync(descriptor, block); if (stop) break; }
+    }
+  `;
+  assert.deepEqual(findingsFor(source, 'discarded-file-write-count'), []);
+});
+
+test('discarded Node low-level writes require a local FileHandle with proven dispatch', () => {
+  const source = `
+    import { open } from 'node:fs/promises';
+    type Custom = { write(data: Uint8Array): Promise<unknown> };
+    declare function configure(handle: Custom): void;
+    declare function replacement(data: Uint8Array): Promise<unknown>;
+    export async function virtual(file: string, blocks: Uint8Array[], userHandle: Custom, name: string) {
+      const replaced = await open(file, 'w');
+      replaced.write = replacement;
+      for (const block of blocks) await replaced.write(block);
+      const computed = await open(file, 'w');
+      computed[name] = replacement;
+      for (const block of blocks) await computed.write(block);
+      const escaped = await open(file, 'w');
+      configure(escaped);
+      for (const block of blocks) await escaped.write(block);
+      const proxied = await open(file, 'w');
+      const alias = { proxied };
+      configure(alias.proxied);
+      for (const block of blocks) await proxied.write(block);
+      for (const block of blocks) await userHandle.write(block);
+    }
+  `;
+  assert.deepEqual(findingsFor(source, 'discarded-file-write-count'), []);
+});
