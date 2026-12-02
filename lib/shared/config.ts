@@ -305,6 +305,16 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     matches: createGlobMatcher(files),
     rules,
   }));
+  const optionOverrides = new Map<string, { matches: ReturnType<typeof createGlobMatcher>; options: RuleOptions }[]>();
+  for (const { matches, rules } of overrides) {
+    for (const [ruleId, setting] of Object.entries(rules)) {
+      const options = optionsOf(setting);
+      if (!options) continue;
+      const entries = optionOverrides.get(ruleId) ?? [];
+      entries.push({ matches, options });
+      optionOverrides.set(ruleId, entries);
+    }
+  }
 
   function levelFor(ruleId: string, relativeFile: string): string | undefined {
     if (cliOff.has(ruleId)) return 'off';
@@ -321,10 +331,8 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     const baseOptions = optionsOf(config.rules?.[ruleId]);
     if (baseOptions) merged = { ...baseOptions };
     if (!relativeFile) return merged;
-    for (const override of overrides) {
-      if (!override.matches(relativeFile) || !Object.hasOwn(override.rules, ruleId)) continue;
-      const overrideOptions = optionsOf(override.rules[ruleId]);
-      if (overrideOptions) merged = { ...merged, ...overrideOptions };
+    for (const { matches, options } of optionOverrides.get(ruleId) ?? []) {
+      if (matches(relativeFile)) merged = { ...merged, ...options };
     }
     return merged;
   }

@@ -341,6 +341,35 @@ test('console method allowances are deduplicated before resolving file policies'
   assert.deepEqual(methods('strict/worker.ts'), []);
 });
 
+test('rule option lookup skips override globs for unrelated or optionless settings', (context) => {
+  const directory = project(context, {
+    'loadwise.config.json': {
+      rules: { 'large-module': { level: 'warn', options: { maxLines: 200 } } },
+      overrides: [
+        { files: ['src/**'], rules: { 'stray-console': 'warn' } },
+        { files: ['src/**'], rules: { 'long-parameter-list': { level: 'warn', options: { maxParams: 3 } } } },
+        { files: ['src/**'], rules: { 'large-module': { level: 'warn', options: { maxLines: 100 } } } },
+        { files: ['src/service.ts'], rules: { 'large-module': { level: 'warn', options: { maxLines: 80 } } } },
+      ],
+    },
+  });
+  const settings = loadSettings({ directory });
+  const file = 'src/service.ts';
+  const matches = context.mock.method(RegExp.prototype, 'test');
+  const consoleOptions = settings.ruleOptions('stray-console', file);
+  const consoleGlobs = matches.mock.callCount();
+  const moduleOptions = settings.ruleOptions('large-module', file);
+  const moduleGlobs = matches.mock.callCount() - consoleGlobs;
+  matches.mock.restore();
+
+  assert.equal(consoleOptions, undefined);
+  assert.equal(consoleGlobs, 0);
+  assert.deepEqual(moduleOptions, { maxLines: 80 });
+  assert.equal(moduleGlobs, 2);
+  const [finding] = settings.apply([{ ruleId: 'stray-console', file, message: 'Fixture' }], directory);
+  assert.equal(finding.level, 'warn');
+});
+
 const duplicatedBody = `{
   const cleaned = input.trim();
   if (!cleaned || cleaned.length > 20) return fallback;
