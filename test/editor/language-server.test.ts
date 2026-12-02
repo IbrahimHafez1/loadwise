@@ -1041,7 +1041,7 @@ test('adding or removing a nested folder applies or drops its dismissals on the 
 test('nested folder severity overrides parent-reported findings for its files and reverts on removal', async (context) => {
   const { client, nested, uri, otherUri } = await startNestedFolders(context);
   await until(() => firstSeverity(client.diagnostics.get(uri)) === 2, 'initial parent warning on nested file');
-  assert.equal(firstSeverity(client.diagnostics.get(otherUri)), 2);
+  await until(() => firstSeverity(client.diagnostics.get(otherUri)) === 2, 'initial warning on the parent-owned file');
   let childSeverity = 'hint';
   client.onRequest('workspace/configuration', (params) => {
     const [item] = list(record(params).items).map(record);
