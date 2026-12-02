@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
-import { checkSecurityPolyglot } from '../../lib/security/polyglot.js';
-import { resolveAstGrepBinary } from '../../lib/performance/polyglot.js';
+import { checkSecurityPolyglot, javaDesModeEvidenceRule } from '../../lib/security/polyglot.js';
+import { main as securityMain } from '../../lib/security/cli.js';
+import { resolveAstGrepBinary, scanPolyglot } from '../../lib/performance/polyglot.js';
+import { loadSettings } from '../../lib/shared/config.js';
+import { packagePath } from '../../lib/shared/package-root.js';
 import { tempProject } from '../shared/temp-project.js';
 
 const nativeOnly = { skip: !(await resolveAstGrepBinary()) && 'optional ast-grep binary is absent' };
@@ -40,11 +43,11 @@ test(
       [
         [5, true],
         [7, false],
-        [12, true],
+        [12, false],
       ],
     );
     assert.match(selected[0]?.contextualReason ?? '', /initializes this cipher for decryption/i);
-    assert.doesNotMatch(selected[2]?.contextualReason ?? '', /initializes this cipher for/i);
+    assert.match(selected[2]?.message ?? '', /operation mode is not visible/i);
   },
 );
 
@@ -113,6 +116,65 @@ test(
       ['RecordModeShadow.java', 5, 'java-des-cipher'],
       ['Varargs.java', 4, 'java-des-cipher'],
     ]);
-    assert.ok(report.findings.every(({ contextualReason }) => contextualReason?.includes('not visible')));
+    assert.ok(
+      report.findings.every(({ contextualReason, message }) => !contextualReason && message.includes('not visible')),
+    );
+  },
+);
+
+test(
+  'the native Java DES mode helper only runs for DES and honors global rule disable',
+  nativeOnly,
+  async (context) => {
+    const root = tempProject(context, {
+      'CipherUse.java': [
+        'import javax.crypto.Cipher;',
+        '@java.lang.annotation.Target(java.lang.annotation.ElementType.TYPE_USE) @interface Nullable {}',
+        'class CipherUse {',
+        '  void use(String @Nullable ... values) throws Exception {',
+        '    Cipher legacy = Cipher.getInstance("DES");',
+        '    legacy.init(Cipher.ENCRYPT_MODE, key);',
+        '    Cipher modern = Cipher.getInstance("AES/GCM/NoPadding");',
+        '    modern.init(Cipher.ENCRYPT_MODE, key);',
+        '    Runtime.getRuntime().exec(command);',
+        '  }',
+        '}',
+      ].join('\n'),
+      'loadwise.config.json': JSON.stringify({ rules: { 'java-des-cipher': 'off' } }),
+      'with-defaults.json': '{}',
+      'Plain.java': 'class Plain { void use() throws Exception { javax.crypto.Cipher.getInstance("DES"); } }',
+      'with-override.json': JSON.stringify({
+        rules: { 'java-des-cipher': 'off' },
+        overrides: [{ files: ['CipherUse.java'], rules: { 'java-des-cipher': 'warn' } }],
+      }),
+    });
+    const raw = await scanPolyglot(packagePath('polyglot/security/sgconfig.yml'), [root]);
+    assert.deepEqual(
+      raw.findings.filter(({ ruleId }) => ruleId === javaDesModeEvidenceRule).map(({ line }) => line),
+      [5],
+    );
+    const disabled = loadSettings({ directory: root });
+    const scanOff = await checkSecurityPolyglot([root], disabled.isIgnored, disabled.isRuleOffEverywhere);
+    assert.deepEqual(
+      scanOff.findings.map(({ ruleId, line }) => [ruleId, line]),
+      [['java-runtime-exec', 9]],
+    );
+    const override = loadSettings({ directory: root, explicit: path.join(root, 'with-override.json') });
+    const scanOverride = await checkSecurityPolyglot([root], override.isIgnored, override.isRuleOffEverywhere);
+    const enabled = override.apply(scanOverride.findings, process.cwd());
+    assert.deepEqual(
+      enabled.map(({ ruleId, level }) => [ruleId, level]),
+      [
+        ['java-des-cipher', 'warn'],
+        ['java-runtime-exec', undefined],
+      ],
+    );
+    const logged = context.mock.method(console, 'log', () => {});
+    const runPlain = (config: string) =>
+      securityMain(['polyglot', '--json', '--loadwise-config', path.join(root, config), path.join(root, 'Plain.java')]);
+    assert.equal(await runPlain('with-defaults.json'), 1);
+    assert.match(String(logged.mock.calls.at(-1)?.arguments[0]), /The operation mode is not visible here/);
+    assert.equal(await runPlain('loadwise.config.json'), 0);
+    assert.deepEqual(JSON.parse(String(logged.mock.calls.at(-1)?.arguments[0])).findings, []);
   },
 );

@@ -268,6 +268,13 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     maintainability: config.maintainability,
     checkers: config.checkers,
     ruleOptions,
+    isRuleOffEverywhere(ruleId: string): boolean {
+      return (
+        cliOff.has(ruleId) ||
+        (levelOf(config.rules?.[ruleId]) === 'off' &&
+          !overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off'))
+      );
+    },
     // Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level.
     // fileBase is the folder the findings' file paths are relative to.
     apply(findings: Finding[], fileBase: string): Finding[] {

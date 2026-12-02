@@ -114,4 +114,7 @@ rule:
                     - pattern: '$CIPHER.init(Cipher.$MODE, $$$OPTIONS);'
                     - matches: java-imported-jca-cipher
 constraints:
+  TRANSFORMATION:
+    kind: string_literal
+    regex: '(?i)^"DES(/[^/"]+/[^/"]+)?"$'
   MODE: { regex: '^(ENCRYPT_MODE|DECRYPT_MODE)$' }
