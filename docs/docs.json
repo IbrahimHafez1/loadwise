@@ -334,6 +334,7 @@
               "rules/maintainability/large-class",
               "rules/maintainability/large-module",
               "rules/maintainability/long-parameter-list",
+              "rules/maintainability/python-interactive-debugger",
               "rules/maintainability/query-mutates-state",
               "rules/maintainability/stray-console",
               "rules/maintainability/ts-suppression-without-reason",
@@ -1463,6 +1464,10 @@
     {
       "source": "/rules/python-insecure-deserialization",
       "destination": "/rules/security/python-insecure-deserialization"
+    },
+    {
+      "source": "/rules/python-interactive-debugger",
+      "destination": "/rules/maintainability/python-interactive-debugger"
     },
     {
       "source": "/rules/python-n-plus-one-orm-loop",
