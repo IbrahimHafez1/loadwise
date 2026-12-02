@@ -40,15 +40,6 @@ function propertyValue(argument: Expression, name: string): Expression | undefin
   }
 }
 
-function hasProperty(argument: Expression, name: string): boolean {
-  const literal = strip(argument);
-  return Boolean(
-    literal &&
-    ts.isObjectLiteralExpression(literal) &&
-    literal.properties.some((property) => !ts.isSpreadAssignment(property) && nameText(property.name) === name),
-  );
-}
-
 function calleeName(call: CallExpression): string | undefined {
   const callee = strip(call.expression);
   if (ts.isIdentifier(callee)) return callee.text;
@@ -459,7 +450,6 @@ export {
   scopeOf,
   nameText,
   propertyValue,
-  hasProperty,
   calleeName,
   isResponseReceiver,
   isGlobalIdentifier,
