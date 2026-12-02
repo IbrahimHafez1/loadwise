@@ -6,7 +6,7 @@ import { executable } from '../performance/engine/native-runtime.js';
 import { loadSettings } from '../shared/config.js';
 import { packageManifest } from '../shared/package-root.js';
 import { terminalSafe } from '../shared/system/terminal-safe.js';
-import { discoverWorkspaces, projectConfig, selectWorkspaces } from '../shared/workspaces.js';
+import { discoverWorkspaces, projectConfig, selectWorkspaces, type WorkspaceDirectory } from '../shared/workspaces.js';
 import { editorEnvironment, editorLauncher, isProduct } from './editor-launcher.js';
 
 const usage = 'Usage: loadwise editor doctor [directory] [--workspace <name|path>] [--editor <name>] [--json]';
@@ -32,14 +32,16 @@ function configStatus(directory: string) {
 
 function workspaceStatus(directory: string, selectors: readonly string[]) {
   try {
-    const { packages, withoutConfig } = discoverWorkspaces(directory);
-    const workspaces = selectWorkspaces([...packages, ...withoutConfig], directory, selectors).map(
-      ({ name, directory: workspace }) => ({
-        name,
-        location: displayPath(directory, workspace),
-        project: displayPath(directory, projectConfig(workspace)),
-      }),
-    );
+    const { packages, withoutConfig } = discoverWorkspaces(directory, { restrictToRoot: true });
+    const workspaces = selectWorkspaces<WorkspaceDirectory & { config?: string }>(
+      [...packages, ...withoutConfig],
+      directory,
+      selectors,
+    ).map((workspace) => ({
+      name: workspace.name,
+      location: displayPath(directory, workspace.directory),
+      project: displayPath(directory, workspace.config),
+    }));
     return { workspaces };
   } catch (error) {
     if (error instanceof Error && error.message.startsWith('--workspace ')) {

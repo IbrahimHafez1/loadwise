@@ -119,6 +119,44 @@ test('editor doctor reports malformed workspace manifests in path-free JSON and 
   }
 });
 
+test('editor doctor reads workspace metadata only from within the selected project', async (context) => {
+  const { runDoctor } = await import('../../lib/editor/doctor.js');
+  const directory = tempDirectory(context, 'loadwise-doctor-workspace-root-');
+  const application = path.join(directory, 'packages', 'application');
+  const tooling = path.join(directory, 'packages', 'tooling');
+  fs.mkdirSync(application, { recursive: true });
+  fs.mkdirSync(tooling, { recursive: true });
+  fs.writeFileSync(path.join(directory, 'package.json'), '{"workspaces":["packages/*"]}');
+  fs.writeFileSync(path.join(application, 'package.json'), '{"name":"application"}');
+  fs.writeFileSync(path.join(tooling, 'package.json'), '{"name":"tooling"}');
+  fs.writeFileSync(path.join(tooling, 'tsconfig.json'), '{}');
+  fs.writeFileSync(path.join(tooling, 'jsconfig.json'), '{}');
+
+  const omittedManifest = path.join(application, 'package.json');
+  const omittedConfig = path.join(tooling, 'tsconfig.json');
+  const unrelatedDirectory = path.join(path.dirname(directory), 'unrelated-project');
+  const resolve = fs.realpathSync.native;
+  const read = context.mock.method(fs, 'readFileSync');
+  context.mock.method(fs.realpathSync, 'native', (filename: string) => {
+    if (filename === omittedManifest || filename === omittedConfig) {
+      return path.join(unrelatedDirectory, path.basename(filename));
+    }
+    return resolve(filename);
+  });
+  const log = context.mock.method(console, 'log', () => {});
+  assert.equal(runDoctor([directory, '--json']), 0);
+  const [report] = log.mock.calls[0].arguments;
+  assert.deepEqual(JSON.parse(report).workspaces, [
+    { name: 'tooling', location: 'packages/tooling', project: 'packages/tooling/jsconfig.json' },
+  ]);
+  for (const {
+    arguments: [filename],
+  } of read.mock.calls) {
+    assert.notEqual(filename, omittedManifest);
+    assert.equal(typeof filename === 'string' && filename.startsWith(unrelatedDirectory), false);
+  }
+});
+
 test('editor doctor checks POSIX execute access while preserving Windows behavior', async (context) => {
   const { nativeStatus } = await import('../../lib/editor/doctor.js');
   const resolve = () => process.execPath;
