@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -395,5 +395,141 @@ test('a lint error in the staged snapshot leaves both copies untouched', (contex
   assert.equal(commit.status, 1);
   assert.match(commit.stderr + commit.stdout, /eslint\(no-unused-vars\)/);
   assert.equal(git(root, 'show', `:${file}`), staged);
+  assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), working);
+});
+
+async function holdIndexWithoutDeleteShare(
+  indexPath: string,
+  durationMs: number,
+  waitForPath?: string,
+): Promise<(kill?: boolean) => Promise<void>> {
+  const script = [
+    "$stream = [System.IO.File]::Open($env:INDEX_PATH, 'Open', 'Read', 'ReadWrite')",
+    "Write-Output 'LOCKED'",
+    'try {',
+    '  if ($env:WAIT_PATH) {',
+    '    $deadline = [DateTime]::UtcNow.AddSeconds(20)',
+    '    while (-not (Test-Path $env:WAIT_PATH) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 10 }',
+    '  }',
+    '  Start-Sleep -Milliseconds ([int]$env:HOLD_MS)',
+    '} finally { $stream.Dispose() }',
+  ].join('; ');
+  const child = spawn('powershell', ['-NoProfile', '-Command', script], {
+    env: { ...process.env, INDEX_PATH: indexPath, HOLD_MS: String(durationMs), WAIT_PATH: waitForPath ?? '' },
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
+  await new Promise<void>((resolve, reject) => {
+    let out = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      out += chunk.toString('utf8');
+      if (out.includes('LOCKED')) resolve();
+    });
+    child.on('error', reject);
+    child.on('exit', (code) => {
+      if (!out.includes('LOCKED')) reject(new Error(`Locker exited early (${code})`));
+    });
+  });
+  return (kill = false) =>
+    new Promise<void>((resolve) => {
+      if (child.exitCode !== null) resolve();
+      else {
+        child.once('exit', () => resolve());
+        if (kill) child.kill();
+      }
+    });
+}
+
+test(
+  'the pre-commit hook retries transient Windows index rename failures and cleans up on persistent lock',
+  { skip: process.platform !== 'win32' },
+  async (context) => {
+    const file = 'entry.ts';
+    const unformatted = 'export const first={name:"entry"}\n';
+    const formatted = "export const first = { name: 'entry' };\n";
+    const root = repository(context, { [file]: 'export const first = 1;\n' });
+    const indexPath = path.join(root, '.git', 'index');
+
+    fs.writeFileSync(path.join(root, file), unformatted);
+    git(root, 'add', '--', file);
+    const waitShort = await holdIndexWithoutDeleteShare(indexPath, 80, indexPath + '.lock');
+    const recovered = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    await waitShort();
+    assert.equal(recovered.status, 0, recovered.stderr + recovered.stdout);
+    assert.equal(git(root, 'show', `:${file}`), formatted);
+    assert.equal(fs.existsSync(indexPath + '.lock'), false);
+
+    fs.writeFileSync(path.join(root, file), unformatted);
+    git(root, 'add', '--', file);
+    const waitLong = await holdIndexWithoutDeleteShare(indexPath, 30_000);
+    let failed: ReturnType<typeof spawnSync>;
+    try {
+      failed = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+        cwd: root,
+        encoding: 'utf8',
+        windowsHide: true,
+      });
+    } finally {
+      await waitLong(true);
+    }
+    assert.notEqual(failed.status, 0);
+    assert.equal(git(root, 'show', `:${file}`), unformatted);
+    assert.equal(fs.existsSync(indexPath + '.lock'), false);
+  },
+);
+
+test('the pre-commit hook syncs a fully staged JSON file from normal and uppercase Windows cwd', (context) => {
+  const file = 'data.json';
+  const unformatted = '{"a":1,"b":2}\n';
+  const formatted = '{ "a": 1, "b": 2 }\n';
+  const root = repository(context, { [file]: '{"a":1}\n' });
+  git(root, 'config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(root, file), unformatted);
+  git(root, 'add', '--', file);
+  const normal = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(normal.status, 0, normal.stderr + normal.stdout);
+  assert.equal(git(root, 'show', `:${file}`), formatted);
+  assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), formatted);
+
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(root, file), unformatted);
+    git(root, 'add', '--', file);
+    const upper = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+      cwd: root.toUpperCase(),
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+    assert.equal(upper.status, 0, upper.stderr + upper.stdout);
+    assert.equal(git(root, 'show', `:${file}`), formatted);
+    assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), formatted);
+  }
+});
+
+test('the pre-commit hook leaves partially staged JSON working edits untouched from uppercase Windows cwd', (context) => {
+  const file = 'data.json';
+  const staged = '{"a":1,"b":2}\n';
+  const working = '{"a":1,"b":2,"c":3}\n';
+  const formatted = '{ "a": 1, "b": 2 }\n';
+  const root = repository(context, { [file]: '{"a":1}\n' });
+  git(root, 'config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(root, file), staged);
+  git(root, 'add', '--', file);
+  fs.writeFileSync(path.join(root, file), working);
+  const cwd = process.platform === 'win32' ? root.toUpperCase() : root;
+  const result = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
+    cwd,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(result.status, 0, result.stderr + result.stdout);
+  assert.equal(git(root, 'show', `:${file}`), formatted);
   assert.equal(fs.readFileSync(path.join(root, file), 'utf8'), working);
 });

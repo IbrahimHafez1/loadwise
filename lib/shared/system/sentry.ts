@@ -1,5 +1,7 @@
 // Opt-in Sentry crash reporting sends diagnostic metadata about Loadwise itself.
 import crypto from 'node:crypto';
+import { errorMessage } from './error-code.js';
+import { terminalSafe } from './terminal-safe.js';
 import { isIP } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { packageManifest, packageRoot } from '../package-root.js';
@@ -22,7 +24,7 @@ const BUILT_IN_ERROR_NAMES = new Set([
   'URIError',
 ]);
 const EXPECTED_CLI_ERROR_RE =
-  /^(?:Usage:|Unknown (?:option|.*rule|--)|Choose (?:either |one of )|Option '[^']+' argument|Pass one checker name|Expected (?:an existing|a project directory|a project-relative path|a nonempty)|--[a-z][a-z-]* (?:must be|is only valid|cannot be combined|supports|accepts|is read-only|apply to)|Invalid |Cannot (?:combine|load) |Cannot find (?:tsconfig|jsconfig|config|project|file|directory)\b|No (?:tsconfig|inputs were found|supported source files|package-lock\.json)|Baseline not found:|ENOENT:|error TS\d+:|Option '[^']+' must be|Unsupported |.* must be an array\.|check never changes (?:source )?files\.|--uncommitted requires a Git repository|fix accepts at most one project directory\.|Workspace packages are missing|Trace file contains invalid JSON|Initialize local review history|The (?:Performance|Reliability|Maintainability|Security|Accessibility) scan did not complete|.*\.findings contains a finding)/;
+  /^(?:Usage:|Unknown (?:option|.*rule|--)|Choose (?:either |one of )|Option '[^']+' argument|Pass one checker name|Expected (?:an existing|a project directory|a project-relative path|a nonempty)|--[a-z][a-z-]* (?:must be|is only valid|cannot be combined|supports|accepts|is read-only|apply to)|Invalid |Cannot (?:combine|load) |Cannot find (?:tsconfig|jsconfig|config|project|file|directory)\b|No (?:tsconfig|inputs were found|supported source files|package-lock\.json)|Baseline not found:|ENOENT:|error TS\d+:|Option '[^']+' must be|Unsupported |.* must be an array\.|check never changes (?:source )?files\.|--uncommitted requires a Git repository|fix accepts at most one project directory\.|Workspace packages are missing|Trace file contains invalid JSON|The Sublime package link at .* has a missing target.|Initialize local review history|The (?:Performance|Reliability|Maintainability|Security|Accessibility) scan did not complete|.*\.findings contains a finding)/;
 
 interface ParsedDsn {
   envelopeUrl: string;
@@ -64,10 +66,18 @@ function parseSentryDsn(dsn: string): ParsedDsn | null {
   };
 }
 
+class CliUsageError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'CliUsageError';
+  }
+}
+
 /**
  * Returns true for expected CLI usage, flag, or input validation errors that should not page Sentry.
  */
 function isExpectedCliError(error: unknown): boolean {
+  if (error instanceof CliUsageError) return true;
   const message = error instanceof Error ? error.message : String(error);
   return EXPECTED_CLI_ERROR_RE.test(message.trim());
 }
@@ -208,20 +218,30 @@ async function reportCrash(
   }
 }
 
+/** Formats a thrown value for stderr; unprintable values (e.g. Object.create(null)) must not stop the exit-2 path. */
+function describeCrash(error: unknown): string {
+  try {
+    return terminalSafe(errorMessage(error));
+  } catch {
+    return 'unprintable error value';
+  }
+}
+
 /**
  * Installs uncaughtException / unhandledRejection listeners when crash reporting is enabled.
  */
 function installGlobalCrashHandlers(command: string, target: ParsedDsn | null = resolveCrashReportTarget()): void {
   if (!target) return;
-  process.once('uncaughtException', (error) => {
+  const handleCrash = (error: unknown) => {
+    console.error('Unexpected Loadwise error: ' + describeCrash(error));
     void reportCrash(error, command, target).finally(() => process.exit(2));
-  });
-  process.once('unhandledRejection', (reason) => {
-    void reportCrash(reason, command, target).finally(() => process.exit(2));
-  });
+  };
+  process.once('uncaughtException', handleCrash);
+  process.once('unhandledRejection', handleCrash);
 }
 
 export {
+  CliUsageError,
   parseSentryDsn,
   resolveCrashReportTarget,
   buildEnvelope,

@@ -166,13 +166,26 @@ export function tableArgument(node: Node | undefined) {
   return stringArgument(value);
 }
 
-export function isInsideTransactionCallback(node: Node, upFunction: Node) {
+export function transactionCallbackScope(node: Node, upFunction: Node, framework: string) {
+  let transactionScope: number | undefined;
+  let transactionConnectionScope: number | undefined;
+  let nestedReceiver: string | undefined;
   for (let current: Node | undefined = node.parent; current && current !== upFunction; current = current.parent) {
     if (!isFunctionLike(current) || !ts.isCallExpression(current.parent)) continue;
     const parts = calleeParts(current.parent);
-    if (parts?.method === 'transaction') return true;
+    if (parts?.method !== 'transaction') continue;
+    const parameter = current.parameters[0]?.name;
+    if (
+      transactionScope !== undefined &&
+      (!parameter || !ts.isIdentifier(parameter) || parameter.text !== nestedReceiver)
+    )
+      break;
+    transactionScope ??= current.getStart();
+    transactionConnectionScope = current.getStart();
+    if (framework !== 'knex' || !ts.isIdentifier(parts.receiver)) break;
+    nestedReceiver = parts.receiver.text;
   }
-  return false;
+  return transactionScope === undefined ? undefined : { transactionScope, transactionConnectionScope };
 }
 
 // Parses a raw SQL default (TypeORM `default`, `Sequelize.literal`, `knex.raw`) into an expression

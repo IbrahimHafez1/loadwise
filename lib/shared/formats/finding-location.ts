@@ -34,4 +34,8 @@ function repositoryPathFor(findingRoot: string, repositoryDirectory = findingRoo
       .join('/');
 }
 
-export { findingLevel, findRepositoryRoot, repositoryPathFor };
+function positivePosition(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.trunc(value) : 1;
+}
+
+export { findingLevel, findRepositoryRoot, positivePosition, repositoryPathFor };

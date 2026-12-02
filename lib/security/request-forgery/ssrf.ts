@@ -3,7 +3,7 @@ import { ts } from '../../performance/engine/compiler.js';
 import { constInitializer, effectiveProperty, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
 import { strip, propertyValue, isGlobalIdentifier, hopReason, isAllowedHost, isHostHeader } from './shared.js';
-import type { CallExpression, Expression, ObjectLiteralExpression } from 'typescript';
+import type { Block, CallExpression, Expression, NewExpression, ObjectLiteralExpression } from 'typescript';
 import type { SecurityRuleContext, UrlControl } from '../../shared/types.js';
 
 /** How a client's calls take a URL: see `clients`. */
@@ -179,6 +179,30 @@ function requiredTransports(
   return required;
 }
 
+function singleReturnExpression(body: Block): Expression | undefined {
+  const [statement] = body.statements;
+  if (body.statements.length !== 1 || !ts.isReturnStatement(statement)) return;
+  return statement.expression;
+}
+
+function filteringFactoryTransports(
+  value: CallExpression | NewExpression,
+  context: SecurityRuleContext,
+): Set<Transport> | undefined {
+  let root = unwrapExpression(value.expression);
+  const memberName = ts.isPropertyAccessExpression(root) ? root.name.text : undefined;
+  while (root && (ts.isCallExpression(root) || ts.isNewExpression(root) || ts.isPropertyAccessExpression(root)))
+    root = unwrapExpression(root.expression);
+  const binding = root && ts.isIdentifier(root) && importedFrom(root, context.checker);
+  if (!binding || !filterModules.has(binding.module)) return;
+  const exported = memberName ?? binding.exported;
+  if (binding.module === 'request-filtering-agent') {
+    if (exported === 'RequestFilteringHttpAgent') return new Set(['http']);
+    if (exported === 'RequestFilteringHttpsAgent') return new Set(['https']);
+  }
+  return new Set(allTransports);
+}
+
 function filteringAgentTransports(
   expression: Expression,
   context: SecurityRuleContext,
@@ -192,39 +216,13 @@ function filteringAgentTransports(
     const initializer = constInitializer(value, context.checker);
     return initializer ? filteringAgentTransports(initializer, context, depth + 1) : undefined;
   }
-  if (ts.isArrowFunction(value)) {
-    if (!ts.isBlock(value.body)) return filteringAgentTransports(value.body, context, depth + 1);
-    if (
-      value.body.statements.length === 1 &&
-      ts.isReturnStatement(value.body.statements[0]) &&
-      value.body.statements[0].expression
-    )
-      return filteringAgentTransports(value.body.statements[0].expression, context, depth + 1);
-    return;
+  if (ts.isArrowFunction(value) && !ts.isBlock(value.body))
+    return filteringAgentTransports(value.body, context, depth + 1);
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) {
+    const returned = ts.isBlock(value.body) ? singleReturnExpression(value.body) : undefined;
+    return returned && filteringAgentTransports(returned, context, depth + 1);
   }
-  if (ts.isFunctionExpression(value)) {
-    if (
-      value.body.statements.length === 1 &&
-      ts.isReturnStatement(value.body.statements[0]) &&
-      value.body.statements[0].expression
-    )
-      return filteringAgentTransports(value.body.statements[0].expression, context, depth + 1);
-    return;
-  }
-  if (ts.isCallExpression(value) || ts.isNewExpression(value)) {
-    let root = unwrapExpression(value.expression);
-    const memberName = ts.isPropertyAccessExpression(root) ? root.name.text : undefined;
-    while (root && (ts.isCallExpression(root) || ts.isNewExpression(root) || ts.isPropertyAccessExpression(root)))
-      root = unwrapExpression(root.expression);
-    const binding = root && ts.isIdentifier(root) && importedFrom(root, context.checker);
-    if (!binding || !filterModules.has(binding.module)) return;
-    const exported = memberName ?? binding.exported;
-    if (binding.module === 'request-filtering-agent') {
-      if (exported === 'RequestFilteringHttpAgent') return new Set(['http']);
-      if (exported === 'RequestFilteringHttpsAgent') return new Set(['https']);
-    }
-    return new Set(allTransports);
-  }
+  if (ts.isCallExpression(value) || ts.isNewExpression(value)) return filteringFactoryTransports(value, context);
 }
 
 function addOptionTransports(
