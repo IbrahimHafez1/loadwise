@@ -404,6 +404,7 @@ const htmlMissingLang: ElementRule = (element, { document }) => {
 
 const htmlInvalidLang: ElementRule = (element, { document }) => {
   if (element.tagName !== 'html' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
+  if (element.attributes.some(({ name, value }) => name === 'lang' && value.kind === 'dynamic')) return [];
   const lang = staticAttributeText(element, 'lang');
   // The markup reader may leave character references encoded.
   if (!lang?.trim() || lang.includes('&') || wellFormedLanguageTag(lang)) return [];

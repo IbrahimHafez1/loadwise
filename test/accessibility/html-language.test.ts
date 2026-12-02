@@ -59,3 +59,15 @@ test('the HTML language review edit defers ambiguous or unsupported sources', as
     [malformedLanguage],
   );
 });
+
+test('an Angular binding can override a static document language', () => {
+  const file = 'app.component.html';
+  for (const attributes of ['lang="en_US" [attr.lang]="locale"', '[attr.lang]="locale" lang="en_US"']) {
+    assert.deepEqual(checkTemplateFile(file, `<html ${attributes}></html>`), []);
+  }
+  const malformed = checkTemplateFile(file, '<html lang="en_US"></html>');
+  assert.deepEqual(
+    malformed.map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [[malformedLanguage, 1, 1]],
+  );
+});
