@@ -119,6 +119,46 @@ test('strictness preview skips a root config extended using backslash separators
   assert.equal(finding.fix, undefined);
 });
 
+test('strictness preview checks bundled libraries and locally installed declarations', (context) => {
+  const root = tempProject(context, {
+    'tsconfig.json': '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"]}',
+    'main.ts': "import { title } from 'fixture-lib'; export const result: string = title;",
+    'node_modules/fixture-lib/package.json': '{"name":"fixture-lib","types":"index.d.ts"}',
+    'node_modules/fixture-lib/index.d.ts': 'export declare const title: string | undefined;',
+  });
+  const [finding] = checkTsconfigStrictness(root, ['tsconfig.json']);
+  attachSiteFixes([finding], root);
+  assert.match(finding.fix?.note ?? '', /0 before, 1 after/);
+  assert.match(finding.fix?.note ?? '', /TS2322/);
+});
+
+test('strictness diagnostics are omitted for external, oversized, or referenced compiler inputs', (context) => {
+  const outside = tempProject(context, {
+    'app/main.ts': '/// <reference path="../outside.d.ts" />\nexport const value: string = outside;',
+    'outside.d.ts': 'declare const outside: string;',
+  });
+  const root = path.join(outside, 'app');
+  const configFile = path.join(root, 'tsconfig.json');
+  const standalone = '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"]}';
+  const assertNoPreview = () => {
+    const [finding] = checkTsconfigStrictness(root, ['tsconfig.json']);
+    assert.ok(finding);
+    attachSiteFixes([finding], root);
+    assert.equal(finding.fix, undefined);
+  };
+  fs.writeFileSync(configFile, standalone);
+  assertNoPreview();
+  fs.writeFileSync(path.join(root, 'main.ts'), '');
+  fs.truncateSync(path.join(root, 'main.ts'), 16 * 1024 * 1024 + 1);
+  assertNoPreview();
+  fs.writeFileSync(path.join(root, 'main.ts'), 'export const value = 1;');
+  fs.writeFileSync(
+    configFile,
+    '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"],"references":[{"path":"./child"}]}',
+  );
+  assertNoPreview();
+});
+
 test('the maint CLI reports a clean strictness preview and skips it in bulk fix mode', (context) => {
   const config = '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"]}';
   const root = tempProject(context, {

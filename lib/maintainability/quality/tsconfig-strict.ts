@@ -14,6 +14,9 @@ const LOOSENED_CHECKS = ['strictNullChecks', 'noImplicitAny'];
 const GENERATED_HEADER =
   /(?:\/\/|\/\*|^\s*\*)\s*(?:@generated\b|(?:(?:this file (?:is|was)|automatically|auto[- ]?)\s*)?generated\b|do not edit\b)/im;
 const CONFIG_HEADER_LENGTH = 2048;
+// Count reads and bytes across config discovery and both preview checks, including repeated reads.
+const MAX_PREVIEW_FILES = 1024;
+const MAX_PREVIEW_BYTES = 16 * 1024 * 1024;
 
 function objectProperties(object: ts.ObjectLiteralExpression, name: string): ts.PropertyAssignment[] {
   return object.properties
@@ -103,7 +106,7 @@ function samePath(left: string, right: string): boolean {
   return ts.sys.useCaseSensitiveFileNames ? resolved === right : resolved.toLowerCase() === right.toLowerCase();
 }
 
-function isSharedConfig(root: string, filename: string): boolean {
+function isSharedConfig(root: string, filename: string, readFile: typeof ts.sys.readFile): boolean {
   const configs = ts.sys.readDirectory(
     root,
     ['.json'],
@@ -112,7 +115,7 @@ function isSharedConfig(root: string, filename: string): boolean {
   );
   return configs.some((config) => {
     if (samePath(config, filename)) return false;
-    const { config: contents } = ts.readConfigFile(config, ts.sys.readFile);
+    const { config: contents } = ts.readConfigFile(config, readFile);
     const parents: unknown = contents?.extends;
     return (Array.isArray(parents) ? parents : [parents]).some((parent: unknown) => {
       if (typeof parent !== 'string') return false;
@@ -125,28 +128,70 @@ function isSharedConfig(root: string, filename: string): boolean {
   });
 }
 
-function typecheckConfig(filename: string, text: string): ts.Diagnostic[] | undefined {
+function withinDirectory(directory: string, filename: string): boolean {
+  const relative = path.relative(directory, filename);
+  return Boolean(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
+}
+
+function previewInputs(root: string) {
+  const project = fs.realpathSync(root);
+  const libraries = fs.realpathSync(path.dirname(ts.getDefaultLibFilePath({})));
+  const compilerManifest = path.join(path.dirname(libraries), 'package.json');
+  let filesLeft = MAX_PREVIEW_FILES;
+  let bytesLeft = MAX_PREVIEW_BYTES;
+  let complete = true;
+
+  function readFile(filename: string): string | undefined {
+    if (!complete) return;
+    const stat = fs.statSync(filename, { throwIfNoEntry: false });
+    if (!stat) return;
+    const real = fs.realpathSync(filename);
+    const bundledLibrary = path.dirname(real) === libraries && /^lib\..*\.d\.ts$/.test(path.basename(real));
+    if (
+      !stat.isFile() ||
+      (!bundledLibrary && real !== compilerManifest && !withinDirectory(project, real)) ||
+      filesLeft < 1 ||
+      stat.size > bytesLeft
+    ) {
+      complete = false;
+      return;
+    }
+    filesLeft--;
+    bytesLeft -= stat.size;
+    return ts.sys.readFile(real);
+  }
+
+  return { readFile, isComplete: () => complete };
+}
+
+function typecheckConfig(
+  filename: string,
+  text: string,
+  inputs: ReturnType<typeof previewInputs>,
+): ts.Diagnostic[] | undefined {
   const parsed = ts.getParsedCommandLineOfConfigFile(
     filename,
     {},
     {
       ...ts.sys,
-      readFile: (file) => (samePath(file, filename) ? text : ts.sys.readFile(file)),
+      readFile: (file) => (samePath(file, filename) ? text : inputs.readFile(file)),
       onUnRecoverableConfigFileDiagnostic: () => {},
     },
   );
   if (
+    !inputs.isComplete() ||
     !parsed ||
     parsed.errors.length ||
     parsed.options.noCheck ||
+    parsed.projectReferences?.length ||
+    parsed.fileNames.length > MAX_PREVIEW_FILES ||
     !parsed.fileNames.some((file) => /(?<!\.d)\.[cm]?tsx?$/i.test(file))
   )
     return;
-  const program = ts.createProgram({
-    rootNames: parsed.fileNames,
-    options: parsed.options,
-    projectReferences: parsed.projectReferences,
-  });
+  const host = ts.createCompilerHost(parsed.options);
+  host.readFile = inputs.readFile;
+  const program = ts.createProgram(parsed.fileNames, parsed.options, host);
+  if (!inputs.isComplete()) return;
   // A plain compiler program provides diagnostics without loading plugins or running emit.
   return ts.getPreEmitDiagnostics(program).filter((diagnostic) => diagnostic.category === ts.DiagnosticCategory.Error);
 }
@@ -162,13 +207,14 @@ function strictnessPreview(finding: Finding, root: string, entry: LoadedFile): F
   if (strict.length !== 1 || !isFalse(property)) return;
   const location = sourceFile.getLineAndCharacterOfPosition(property.getStart(sourceFile));
   if (finding.line !== location.line + 1 || finding.column !== location.character + 1) return;
-  if (isSharedConfig(root, absolute)) return;
+  const inputs = previewInputs(root);
+  if (isSharedConfig(root, absolute, inputs.readFile) || !inputs.isComplete()) return;
 
   const start = property.initializer.getStart(sourceFile);
   const end = property.initializer.end;
-  const before = typecheckConfig(absolute, text);
+  const before = typecheckConfig(absolute, text, inputs);
   if (!before) return;
-  const after = typecheckConfig(absolute, text.slice(0, start) + 'true' + text.slice(end));
+  const after = typecheckConfig(absolute, text.slice(0, start) + 'true' + text.slice(end), inputs);
   if (!after) return;
   // Compiler messages can include local paths or source values from outside the scan inventory.
   const codes = after.slice(0, 3).map(({ code }) => `TS${code}`);
