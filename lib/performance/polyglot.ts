@@ -268,6 +268,7 @@ async function scanPolyglot(
   const findings: PolyglotFinding[] = [];
   const evidence = new Map<string, AstGrepMatch[]>();
   const scanned = new Set<string>();
+  const skippedFiles: SkippedFile[] = [];
   let finished = false;
   let failure: string | undefined;
   async function readMatches() {
@@ -281,12 +282,19 @@ async function scanPolyglot(
       }
     }
   }
+  function recordFileStatus(filePath: string, status: string) {
+    if (status.startsWith('language=') || status === 'skipped=emptyFile') {
+      scanned.add(path.resolve(filePath));
+      return;
+    }
+    const relative = path.relative(process.cwd(), filePath).split(path.sep).join('/');
+    if (!skippedFiles.some((entry) => entry.file === relative)) skippedFiles.push({ file: relative, reason: status });
+  }
   async function readScanStatus() {
     for await (const line of createInterface({ input: child.stderr, crlfDelay: Infinity })) {
       const file = line.match(/^sg: entity\|file\|(.+): (language=\w+,appliedRuleCount=\d+|skipped=\w+)$/);
       if (file) {
-        if (file[2].startsWith('language=') || file[2] === 'skipped=emptyFile') scanned.add(path.resolve(file[1]));
-        else failure ||= 'Could not scan ' + file[1] + ' (' + file[2] + ').';
+        recordFileStatus(file[1], file[2]);
       } else if (/^sg: summary\|file: scannedFileCount=\d+,skippedFileCount=\d+/.test(line)) {
         finished = true;
       } else if (!line.startsWith('sg: ')) {
@@ -298,16 +306,18 @@ async function scanPolyglot(
     const [[code, signal]] = await Promise.all([once(child, 'close'), readMatches(), readScanStatus()]);
     if (code !== 0 || failure) throw new Error(failure || 'ast-grep failed: ' + (signal ?? code));
     if (!finished) throw new Error('ast-grep did not report a scan summary.');
+    const skippedSet = new Set(skippedFiles.map((entry) => path.resolve(entry.file)));
     for (const input of explicitFiles) {
-      if (!scanned.has(input)) throw new Error('No polyglot scan result for explicit source file: ' + input);
+      if (!scanned.has(input) && !skippedSet.has(input))
+        throw new Error('No polyglot scan result for explicit source file: ' + input);
     }
-    if (!scanned.size) throw new Error('No supported source files were scanned.');
+    if (!scanned.size && !skippedFiles.length) throw new Error('No supported source files were scanned.');
   } catch (error) {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     throw error;
   }
   const unique = await finalizePolyglotFindings(binary, configPath, findings, evidence);
-  return { scannedFiles: scanned.size, skippedFiles: 0, findings: unique };
+  return { scannedFiles: scanned.size, skippedFiles: skippedFiles.length ? skippedFiles : 0, findings: unique };
 }
 
 /** Run the ast-grep polyglot performance or reliability checks on the given files or directories. */
