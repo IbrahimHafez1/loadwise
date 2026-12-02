@@ -339,3 +339,86 @@ test('a required module that is not a default-exporting client stays quiet when 
     [],
   );
 });
+
+test('requires persistent storage before treating pool initialization as cached', () => {
+  const repeated = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      'for (const opts of [{}, {}]) {',
+      '  const a = opts.pool ?? new Pool();',
+      '  let local; local ??= new Pool();',
+      '  let guard; if (!guard) guard = new Pool();',
+      '  void [a, local, guard];',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    repeated.map(({ ruleId, line }) => [ruleId, line]),
+    [3, 4, 5].map((line) => ['pool-created-per-request-or-item', line]),
+  );
+
+  const persistent = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      'let modulePool;',
+      'for (const req of [1, 2]) {',
+      '  modulePool ??= new Pool();',
+      '  void [req, modulePool];',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(persistent, []);
+});
+
+test('treats an imported shared cache object as persistent storage', () => {
+  assert.deepEqual(
+    lint(
+      [
+        "import { Pool } from 'pg';",
+        "import { shared } from './cache.js';",
+        'for (const req of [1, 2]) {',
+        '  shared.pool ??= new Pool();',
+        '  void req;',
+        '}',
+      ].join('\n'),
+      { ...files, 'cache.ts': 'export const shared: { pool?: object } = {};' },
+    ),
+    [],
+  );
+});
+
+test('resolves the real this receiver and shared aliases for property pool caches', () => {
+  const persistent = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      'const shared = {};',
+      'class Service {',
+      '  run() {',
+      '    for (const req of [1, 2]) {',
+      '      const result = { pool: (this.pool ??= new Pool()) };',
+      '      const cache = shared;',
+      '      cache.pool ??= new Pool();',
+      '      void [req, result];',
+      '    }',
+      '  }',
+      '}',
+      'void Service;',
+    ].join('\n'),
+  );
+  assert.deepEqual(persistent, []);
+
+  const local = lintCommonJs(
+    [
+      "const { Pool } = require('pg');",
+      'for (const req of [1, 2]) {',
+      '  const cache = {};',
+      '  cache.pool ??= new Pool();',
+      '  void [req, cache];',
+      '}',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    local.map(({ ruleId, line }) => [ruleId, line]),
+    [['pool-created-per-request-or-item', 4]],
+  );
+});

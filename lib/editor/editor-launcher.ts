@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { absoluteSetting } from './setup-server.js';
 
 const products = {
   'antigravity-ide': { folder: 'Antigravity IDE', app: 'Antigravity IDE.app', exe: 'Antigravity IDE.exe' },
@@ -25,8 +26,12 @@ function pathDirectories(): string[] {
 function binDirectories(product: Product): string[] {
   const directories = pathDirectories();
   if (process.platform === 'win32') {
-    const local = process.env.LOCALAPPDATA;
-    const bases = [local && path.join(local, 'Programs'), process.env.ProgramFiles, process.env['ProgramFiles(x86)']];
+    const local = absoluteSetting(process.env.LOCALAPPDATA);
+    const bases = [
+      local && path.join(local, 'Programs'),
+      absoluteSetting(process.env.ProgramFiles),
+      absoluteSetting(process.env['ProgramFiles(x86)']),
+    ];
     for (const base of bases) {
       if (!base) continue;
       const root = path.join(base, products[product].folder);

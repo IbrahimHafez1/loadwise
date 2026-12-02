@@ -11,6 +11,10 @@ const nativeFixture = process.env.PERF_CHECK_TEST_NATIVE === '1' ? await import(
 
 type FileMap = Readonly<Record<string, string>>;
 
+// TypeScript's bundled lib files never change, and parsing them for every program took most of the run time.
+// The key includes the options because a parsed file keeps state that depends on them.
+const libSourceFiles = new Map<string, SourceFile | undefined>();
+
 function withProgram<Result>(
   source: string,
   files: FileMap,
@@ -60,10 +64,15 @@ function withProgram<Result>(
   host.directoryExists = (name: string) =>
     directories.has(normalize(name)) || (allowPhysical(name) && original.directoryExists?.(name) === true);
   host.realpath = (name: string) => (overlay.has(normalize(name)) ? name : (original.realpath?.(name) ?? name));
-  host.getSourceFile = (name, version, ...args) =>
-    overlay.has(normalize(name))
-      ? ts.createSourceFile(name, host.readFile(name) ?? '', version, true)
-      : original.getSourceFile(name, version, ...args);
+  const optionsKey = JSON.stringify(options);
+  host.getSourceFile = (name, version, ...args) => {
+    const absolute = normalize(name);
+    if (overlay.has(absolute)) return ts.createSourceFile(name, host.readFile(name) ?? '', version, true);
+    if (!absolute.startsWith(bundledLibs + path.sep)) return original.getSourceFile(name, version, ...args);
+    const key = JSON.stringify([absolute, version, optionsKey]);
+    if (!libSourceFiles.has(key)) libSourceFiles.set(key, original.getSourceFile(name, version, ...args));
+    return libSourceFiles.get(key);
+  };
   const roots = [...overlay.keys()].filter(
     (name) => !name.includes(path.sep + 'node_modules' + path.sep) && /\.[cm]?[jt]sx?$/.test(name),
   );
