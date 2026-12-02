@@ -48,6 +48,25 @@ test('crlf-unsafe-line-split resolves fs through aliases, requires, namespaces a
   ]);
 });
 
+test('crlf-unsafe-line-split follows direct array bindings into exact comparisons', () => {
+  const read = "import { readFileSync } from 'node:fs';\n";
+  assertReported([
+    `${read}const [header] = readFileSync('a.csv', 'utf8').split('\\n');\nexport const matched = header === 'id,name';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[0] = lines[0].trimEnd();\nconst [, second] = lines;\nexport const matched = second === 'END';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nconst [first] = lines;\nlines.fill('END');\nexport const matched = first === 'END';`,
+  ]);
+});
+
+test('crlf-unsafe-line-split excludes normalized and absent destructured lines', () => {
+  const read = "import { readFileSync } from 'node:fs';\n";
+  assertQuiet([
+    `${read}const [first] = readFileSync('a.txt', 'utf8').split(/\\r?\\n/);\nexport const matched = first === 'END';`,
+    `${read}const [first] = readFileSync('a.txt', 'utf8').split('\\n');\nexport const matched = first.trimEnd() === 'END';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[1] = lines[1].trimEnd();\nconst [, second] = lines;\nexport const matched = second === 'END';`,
+    `${read}const [, second] = readFileSync('a.txt', 'utf8').split('\\n', 1);\nexport const matched = second === 'END';`,
+  ]);
+});
+
 test('crlf-unsafe-line-split reads quoting, parentheses, trims before the split and nested callbacks', () => {
   assertReported([
     "import { readFileSync } from 'fs';\nexport const has = readFileSync('a.txt', 'utf8').split(\"\\n\").includes('x');",

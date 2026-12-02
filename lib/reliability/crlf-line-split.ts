@@ -411,7 +411,7 @@ function isEarlierStatement(before: Node, after: Node): boolean {
 
 interface LineSources {
   eachLine: { line: Identifier; use: Node }[];
-  indexed: { line: Expression; index: string | undefined }[];
+  indexed: { line: Expression; index: string | undefined; use: Node }[];
   searches: CallExpression[];
   derived: CallExpression[];
   writtenIndexes: Map<string | undefined, ElementAccessExpression[]>;
@@ -419,11 +419,29 @@ interface LineSources {
   limit?: number;
 }
 
+function collectDestructuredLines(declaration: VariableDeclaration, scan: Scan, sources: LineSources): void {
+  if (!ts.isArrayBindingPattern(declaration.name) || !isConstDeclaration(declaration)) return;
+  for (const [index, element] of declaration.name.elements.entries()) {
+    if (sources.limit !== undefined && index >= sources.limit) break;
+    if (
+      !ts.isBindingElement(element) ||
+      !ts.isIdentifier(element.name) ||
+      element.dotDotDotToken ||
+      element.initializer
+    )
+      continue;
+    for (const line of references(element.name, element, scan.sourceFile, scan.checker)) {
+      sources.indexed.push({ line, index: String(index), use: declaration });
+    }
+  }
+}
+
 // How one occurrence of the lines array hands out its lines.
 function collectLines(array: Expression, scan: Scan, sources: LineSources): void {
   const outer = outermost(array);
   const parent = outer.parent;
   sources.eachLine.push(...forOfLineReferences(outer, scan).map((line) => ({ line, use: parent })));
+  if (ts.isVariableDeclaration(parent) && parent.initializer === outer) collectDestructuredLines(parent, scan, sources);
   if (ts.isElementAccessExpression(parent) && parent.expression === outer) {
     const key = parent.argumentExpression;
     const index = fixedIndex(key, scan);
@@ -432,14 +450,14 @@ function collectLines(array: Expression, scan: Scan, sources: LineSources): void
       writes.push(parent);
       sources.writtenIndexes.set(index, writes);
     } else if (index !== undefined || (scan.checker.getTypeAtLocation(key).flags & ts.TypeFlags.NumberLike) !== 0) {
-      sources.indexed.push({ line: parent, index });
+      sources.indexed.push({ line: parent, index, use: parent });
     }
   }
   const call = methodCall(outer);
   const name = call && methodName(call);
   if (!call || name === undefined) return;
   if (name === 'at') {
-    sources.indexed.push({ line: call, index: fixedIndex(call.arguments[0], scan) });
+    sources.indexed.push({ line: call, index: fixedIndex(call.arguments[0], scan), use: call });
   } else if (
     name === 'fill' &&
     call.arguments.length <= 1 &&
@@ -532,11 +550,11 @@ function compareArrayLines(sources: LineSources, scan: Scan): Node | undefined {
     );
   });
   if (search) return search;
-  for (const { line, index } of sources.indexed) {
-    if (allLinesOverwritten(line, sources)) continue;
+  for (const { line, index, use } of sources.indexed) {
+    if (allLinesOverwritten(use, sources)) continue;
     const writes =
       index === undefined ? [...sources.writtenIndexes.values()].flat() : sources.writtenIndexes.get(index);
-    if (writes?.some((write) => !isEarlierStatement(line, write))) continue;
+    if (writes?.some((write) => !isEarlierStatement(use, write))) continue;
     for (const value of sameValues(line, scan)) {
       const comparison = exactComparison(value, scan, false);
       if (comparison) return comparison;
