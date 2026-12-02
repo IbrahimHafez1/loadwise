@@ -21,17 +21,33 @@ function isRealPathInside(root: string, filename: string): boolean {
   }
 }
 
+function hasSeparatelyListedComponent(left: string, right: string): boolean {
+  let leftPart = left;
+  let rightPart = right;
+  while (true) {
+    const leftParent = path.dirname(leftPart);
+    const rightParent = path.dirname(rightPart);
+    const leftName = path.basename(leftPart);
+    const rightName = path.basename(rightPart);
+    if (leftName !== rightName) {
+      const leftListed = fs.readdirSync(leftParent);
+      const rightListed = leftParent === rightParent ? leftListed : fs.readdirSync(rightParent);
+      if (leftListed.includes(leftName) && rightListed.includes(rightName)) return true;
+    }
+    if (leftParent === leftPart || rightParent === rightPart) return false;
+    leftPart = leftParent;
+    rightPart = rightParent;
+  }
+}
+
 /** Compare alternate case spellings only when both names refer to the same native file. */
 function samePathSpelling(left: string, right: string): boolean {
   if (left === right) return true;
   if (left.toLowerCase() !== right.toLowerCase()) return false;
   try {
-    // Both spellings listed in one directory are separate entries (an alias symlink), not one folded name.
-    const directory = path.dirname(left);
-    if (directory === path.dirname(right)) {
-      const listed = fs.readdirSync(directory);
-      if (listed.includes(path.basename(left)) && listed.includes(path.basename(right))) return false;
-    }
+    // A component spelled two ways and listed under each spelling is a separate entry (an alias
+    // symlink or a distinct folder), not one folded name, wherever it sits in the path.
+    if (hasSeparatelyListedComponent(left, right)) return false;
     const first = fs.statSync(left, { bigint: true });
     const second = fs.statSync(right, { bigint: true });
     return first.ino !== 0n && first.ino === second.ino && first.dev === second.dev;

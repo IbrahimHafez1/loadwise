@@ -9,6 +9,7 @@ import { createDismissals, dismissalsPath } from '../../lib/editor/dismissals.js
 import { createEditorDocument, readDiskDocument } from '../../lib/editor/editor-document.js';
 import { fixAllEdit, fixEdit, missingFolders } from '../../lib/editor/fix-edits.js';
 import { classifyChange, watchedGlobs } from '../../lib/editor/workspace-files.js';
+import { samePathSpelling } from '../../lib/editor/workspace-paths.js';
 import type { FixWorkspace } from '../../lib/editor/fix-edits.js';
 import type { WorkspaceFix } from '../../lib/editor/diagnostics.js';
 
@@ -537,4 +538,17 @@ test('Python dismissals distinguish replacement functions with identical neighbo
     scan('replacement').map(({ anchor }) => anchor.line),
     [3, 7],
   );
+});
+
+test('separately listed case-variant parent folders are not one spelling', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  try {
+    fs.mkdirSync(path.join(root, 'Src'));
+    fs.mkdirSync(path.join(root, 'src'));
+    fs.writeFileSync(path.join(root, 'Src', 'orders.ts'), 'x');
+    fs.symlinkSync(path.join(root, 'Src', 'orders.ts'), path.join(root, 'src', 'orders.ts'), 'file');
+  } catch {
+    return; // Case-folding filesystem or no symlink rights: the separate folders cannot exist.
+  }
+  assert.equal(samePathSpelling(path.join(root, 'Src', 'orders.ts'), path.join(root, 'src', 'orders.ts')), false);
 });
