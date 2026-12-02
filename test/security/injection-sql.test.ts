@@ -262,9 +262,16 @@ test('a map method that is not Array.prototype.map is not a placeholder list', (
     'export async function run(names: Names) {',
     "  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE id IN (${names.map(() => '?')})`);",
     "  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE id IN (${ids.map(() => '?').join(', ')})`);",
+    "  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE id IN (${ids.map(() => { return '?'; }).join(', ')})`);",
+    "  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE id IN (${ids.map((id) => { return id; }).join(', ')})`);",
+    "  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE id IN (${ids.map(() => { const x = 1; return '?'; }).join(', ')})`);",
     '}',
   ].join('\n');
-  assert.deepEqual(sqlFindings(source), [['prisma-raw-unsafe-dynamic', 5, 'C']]);
+  assert.deepEqual(sqlFindings(source), [
+    ['prisma-raw-unsafe-dynamic', 5, 'C'],
+    ['prisma-raw-unsafe-dynamic', 8, 'C'],
+    ['prisma-raw-unsafe-dynamic', 9, 'C'],
+  ]);
 });
 
 test('a loop over a const array whose elements are reassigned is not a fixed value', () => {

@@ -253,6 +253,99 @@ describe('loadwise rel contracts: OpenAPI', () => {
     });
     assert.deepEqual(compareOpenApi(doc, doc), []);
   });
+
+  test('ignores required readOnly properties in request bodies while flagging writable required inputs', () => {
+    const baseDoc = (schema: Record<string, unknown>) =>
+      JSON.stringify({
+        openapi: '3.0.3',
+        paths: {
+          '/items': {
+            post: {
+              requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Item' } } } },
+              responses: {
+                '200': {
+                  description: 'ok',
+                  content: { 'application/json': { schema: { $ref: '#/components/schemas/Item' } } },
+                },
+              },
+            },
+          },
+        },
+        components: { schemas: { Item: schema } },
+      });
+    const oldDoc = baseDoc({ type: 'object', properties: { name: { type: 'string' } } });
+    const withReadOnly = baseDoc({
+      type: 'object',
+      required: ['id'],
+      properties: { name: { type: 'string' }, id: { type: 'string', readOnly: true } },
+    });
+    assert.deepEqual(compareOpenApi(oldDoc, withReadOnly), []);
+
+    const withWritableRequired = baseDoc({
+      type: 'object',
+      required: ['id'],
+      properties: { name: { type: 'string' }, id: { type: 'string' } },
+    });
+    const findings = compareOpenApi(oldDoc, withWritableRequired);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].ruleId, 'api-required-input');
+    assert.equal(findings[0].side, 'new');
+    assert.equal(findings[0].line, 1);
+    assert.equal(findings[0].column, withWritableRequired.indexOf('"id":{') + '"id":'.length + 1);
+
+    const readOnlyFirst = baseDoc({
+      type: 'object',
+      required: ['id'],
+      allOf: [
+        { properties: { name: { type: 'string' }, id: { type: 'string', readOnly: true } } },
+        { properties: { id: { type: 'string' } } },
+      ],
+    });
+    const writableFirst = baseDoc({
+      type: 'object',
+      required: ['id'],
+      allOf: [
+        { properties: { name: { type: 'string' }, id: { type: 'string' } } },
+        { properties: { id: { type: 'string', readOnly: true } } },
+      ],
+    });
+    assert.deepEqual(compareOpenApi(oldDoc, readOnlyFirst), []);
+    assert.deepEqual(compareOpenApi(oldDoc, writableFirst), []);
+
+    const oldReadOnly = baseDoc({
+      type: 'object',
+      required: ['id'],
+      properties: { name: { type: 'string' }, id: { type: 'string', readOnly: true } },
+    });
+    const becameWritable = compareOpenApi(oldReadOnly, withWritableRequired);
+    assert.equal(becameWritable.length, 1);
+    assert.equal(becameWritable[0].ruleId, 'api-required-input');
+    assert.deepEqual(compareOpenApi(oldReadOnly, withReadOnly), []);
+
+    const profile = (readOnly: boolean) =>
+      baseDoc({
+        type: 'object',
+        properties: {
+          profile: {
+            type: 'object',
+            ...(readOnly ? { readOnly } : {}),
+            required: ['name'],
+            properties: { name: { type: 'string' } },
+          },
+        },
+      });
+    assert.deepEqual(compareOpenApi(profile(true), profile(false)), []);
+
+    // readOnly on a root schema is not a property annotation, so it must not make `name` read-only.
+    const rootSchema = (readOnly: boolean) =>
+      baseDoc({
+        type: 'object',
+        ...(readOnly ? { readOnly } : {}),
+        required: ['name'],
+        properties: { name: { type: 'string' } },
+      });
+    assert.deepEqual(compareOpenApi(rootSchema(true), rootSchema(false)), []);
+  });
 });
 
 describe('loadwise rel contracts: GraphQL SDL', () => {

@@ -26,6 +26,11 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: "const lines = fs.readFileSync(path, 'utf8').split(/\\r?\\n/);\nconst start = lines.indexOf('## [Unreleased]');",
     note: "With CRLF line endings terminated lines keep a trailing '\\r', so the exact match never finds the heading.",
   },
+  'db-pool-client-not-released': {
+    before: 'const client = await pool.connect();\nawait readOrders(client);\nclient.release();',
+    code: 'const client = await pool.connect();\ntry {\n  await readOrders(client);\n} finally {\n  client.release();\n}',
+    note: 'A failure before release can leave one of the pool connections checked out.',
+  },
   'error-logged-without-stack': {
     before: 'try {\n  await sync();\n} catch (error) {\n  logger.error(error.message);\n}',
     code: "try {\n  await sync();\n} catch (error) {\n  logger.error({ err: error }, 'sync failed');\n}",

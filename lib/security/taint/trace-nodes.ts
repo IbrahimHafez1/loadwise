@@ -1,0 +1,68 @@
+import path from 'node:path';
+import { stripExpression as strip } from '../bindings.js';
+import { ts } from '../../performance/engine/compiler.js';
+import type { ElementAccessExpression, Expression, Identifier, Node, PropertyAccessExpression } from 'typescript';
+import type { CheckerAdapter, TaintResult, TraceStep } from '../../shared/types.js';
+
+const maxStepTextLength = 80;
+
+export function oneLine(text: string, limit: number) {
+  const line = text.replaceAll(/\s+/g, ' ').trim();
+  return line.length > limit ? line.slice(0, limit - 3) + '...' : line;
+}
+
+// The value read through a member access: a container yields nothing, and a non-parameter result
+// loses its object shape unless `keepWhole`.
+export function partOf(result: TaintResult | undefined, keepWhole?: boolean): TaintResult | undefined {
+  if (!result || result.container) return result?.container ? undefined : result;
+  return keepWhole || result.parameter !== undefined ? result : { ...result, taint: 'scalar', objectFields: undefined };
+}
+
+// The taint of a field that holds either its earlier value or the written one.
+export function eitherField(earlier: TaintResult | undefined, written: TaintResult): TaintResult {
+  if (!earlier?.objectFields) return earlier ?? written;
+  if (!written.objectFields) return written;
+  const fields = new Map(earlier.objectFields);
+  for (const [name, field] of written.objectFields) fields.set(name, eitherField(fields.get(name), field));
+  const unknownObjectField = earlier.unknownObjectField ?? written.unknownObjectField;
+  const cleanObjectFields = new Set(
+    [...(earlier.cleanObjectFields ?? []), ...(written.cleanObjectFields ?? [])].filter(
+      (name) =>
+        !fields.has(name) &&
+        (!earlier.unknownObjectField || earlier.cleanObjectFields?.has(name)) &&
+        (!written.unknownObjectField || written.cleanObjectFields?.has(name)),
+    ),
+  );
+  return { ...written, objectFields: fields, unknownObjectField, cleanObjectFields };
+}
+
+export function step(node: Node): TraceStep {
+  const sourceFile = node.getSourceFile();
+  const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
+  const file = path.relative(process.cwd(), sourceFile.fileName).split(path.sep).join('/');
+  return { file, line: line + 1, text: oneLine(node.getText(sourceFile), maxStepTextLength) };
+}
+
+export function propertyName(access: PropertyAccessExpression | ElementAccessExpression): string | undefined {
+  if (ts.isPropertyAccessExpression(access)) return access.name.text;
+  const argument = strip(access.argumentExpression);
+  return argument && (ts.isStringLiteralLike(argument) || ts.isNumericLiteral(argument)) ? argument.text : undefined;
+}
+
+export function declarationOf(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
+  const symbol = ts.isShorthandPropertyAssignment(identifier.parent)
+    ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
+    : checker.getSymbolAtLocation(identifier);
+  if (!symbol || symbol.flags & ts.SymbolFlags.Alias) return;
+  return symbol.valueDeclaration ?? symbol.declarations?.[0];
+}
+
+// `promise.then((value) => ...)`: the promise whose settled value the callback's first parameter
+// receives.
+export function promiseOfThenCallback(fn: Node): Expression | undefined {
+  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return;
+  const call = fn.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== fn) return;
+  const callee = strip(call.expression);
+  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'then' ? callee.expression : undefined;
+}
