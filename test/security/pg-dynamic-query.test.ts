@@ -253,10 +253,12 @@ test('pg dynamic text built only from code-owned constants, config objects and r
 test('pg.escapeIdentifier fragments are allowed when bound to pg while lookalikes and mixed dynamic fragments remain reported', () => {
   const source = `import pg, { escapeIdentifier as esc, type Pool } from 'pg';
     import { escapeIdentifier as reexportedEsc } from './reexport';
+    import bridgedPg from './bridge';
     declare const pool: Pool, col: string, dir: string, id: number;
     let reassigned = pg.escapeIdentifier;
     reassigned = (name: string) => name;
     const quote = pg.escapeIdentifier;
+    const bridgedQuote = bridgedPg.escapeIdentifier;
     declare const injected: Pick<typeof pg, 'escapeIdentifier'>;
     const injectedQuote = injected.escapeIdentifier;
     function escapeIdentifier(name: string) { return name; }
@@ -269,6 +271,7 @@ test('pg.escapeIdentifier fragments are allowed when bound to pg while lookalike
       await pool.query({ text: \`SELECT \${esc(col)} FROM accounts WHERE id = $1\`, values: [id] });
       await pool.query(\`SELECT \${escapeIdentifier(col)} FROM accounts WHERE id = $1\`, [id]); // report
       await pool.query(\`SELECT \${quote(col)} FROM accounts WHERE id = $1\`, [id]);
+      await pool.query(\`SELECT \${bridgedQuote(col)} FROM accounts WHERE id = $1\`, [id]);
       await pool.query(\`SELECT \${helpers.escapeIdentifier(col)} FROM accounts WHERE id = $1\`, [id]); // report
       await pool.query(\`SELECT \${reassigned(col)} FROM accounts WHERE id = $1\`, [id]); // report
       await pool.query(\`SELECT * FROM accounts WHERE name = '\${pg.escapeIdentifier(col)}'\`); // report
@@ -279,6 +282,7 @@ test('pg.escapeIdentifier fragments are allowed when bound to pg while lookalike
   const pgFiles = {
     'node_modules/@types/pg/index.d.ts': `${declarations}\nexport function escapeIdentifier(str: string): string;\nexport default { Pool, Client, escapeIdentifier };`,
     'reexport.ts': "export { escapeIdentifier } from 'pg';",
+    'bridge.ts': "export { default } from 'pg';",
   };
   const reported = lint(source, pgFiles).map((finding: Finding) => [finding.ruleId, finding.line]);
   const marked = source
