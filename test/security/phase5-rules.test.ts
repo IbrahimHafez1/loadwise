@@ -2,6 +2,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { withProgram } from '../performance/helpers.js';
 import { collectPhase5SecurityFindings } from '../../lib/security/phase5-rules.js';
+import { ts } from '../../lib/performance/engine/compiler.js';
+import { walkNodes } from '../../lib/reliability/walk.js';
+import { isAllowedOriginPrefix } from '../../lib/security/request-forgery/shared.js';
+import { lint } from './helpers.js';
 import type { SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../../lib/shared/types.js';
 
@@ -493,5 +497,99 @@ test('CSRF protection is recognized in arrays, csrf-csrf, csrf-sync and Fastify 
   assert.deepEqual(
     scan(fastify, 'express-cookie-auth-missing-csrf').map(({ line }) => line),
     [6],
+  );
+});
+
+test('origin predicates must return the membership result directly', () => {
+  const declarations = ['function', 'async function', 'function*', 'async function*'];
+  const label = '`${origin}/status`';
+  const source = declarations
+    .map((declaration, index) =>
+      [
+        `${declaration} member${index}(value: string) { return ['https://ready.example'].includes(value); }`,
+        `function label${index}(origin: string) { if (member${index}(origin)) return ${label}; }`,
+      ].join('\n'),
+    )
+    .join('\n');
+  const matches = withProgram(source, {}, (program, sourceFile) => {
+    const results: boolean[] = [];
+    walkNodes(sourceFile, (node) => {
+      if (ts.isTemplateExpression(node)) results.push(isAllowedOriginPrefix(node, node, program.getTypeChecker()));
+    });
+    return results;
+  });
+  assert.deepEqual(matches, [true, false, false, false]);
+});
+
+test('fixed request destinations distinguish query data, first-hop authorization and redirect policy', () => {
+  const source = [
+    "function approved(origin: string) { const allowed = ['https://ready.example', 'https://backup.example']; return allowed.includes(origin); }",
+    "app.get('/check', (req, res) => {",
+    '  const code = req.query.code;',
+    "  const query = new URLSearchParams({code, redirect_uri: 'https://app.example/finished'});",
+    '  fetch(`https://ready.example/status?${query.toString()}`);',
+    '  fetch(`https://ready.example/status?code=${encodeURIComponent(code)}`);',
+    '  fetch(`https://ready.example/status?next=${encodeURIComponent(req.query.next)}`);',
+    '  fetch(`https://ready.example/status?code=${code}`);',
+    '  fetch(`https://ready.example/${req.query.path}`);',
+    '  const { origin } = req.query;',
+    '  if (!approved(origin)) return;',
+    '  const approvedRequest = `${origin}/status`;',
+    '  fetch(approvedRequest);',
+    '});',
+    "app.get('/different', (req, res) => {",
+    '  const origin = String(req.query.origin);',
+    '  if (approved(req.query.backup)) fetch(`${origin}/status`);',
+    '});',
+  ].join('\n');
+  const findings = lint(source);
+  assert.deepEqual(
+    findings
+      .filter(({ contextualReason, ruleId }) => ruleId === 'ssrf-request-url' && !contextualReason)
+      .map(({ line }) => line),
+    [17],
+  );
+  assert.deepEqual(
+    findings
+      .filter(({ ruleId }) => ruleId === 'ssrf-redirect-bypass')
+      .map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [5, true],
+      [6, true],
+      [7, false],
+      [8, false],
+      [9, false],
+      [13, false],
+      [17, false],
+    ],
+  );
+});
+
+test('redirect candidates retain their default level for navigation keys and unknown request options', () => {
+  const source = [
+    "import express from 'express'; const app = express();",
+    "app.get('/status', (req, res) => {",
+    '  fetch(`https://ready.example/status?nextUrl=${encodeURIComponent(req.query.next)}`);',
+    '  fetch(`https://ready.example/status?code=${encodeURIComponent(req.query.code)}`, req.options);',
+    '  fetch(`https://ready.example/status?code=${encodeURIComponent(req.query.code)}`, { method: "POST" });',
+    '  const fields = new URLSearchParams({ code: req.query.code, callback: configuredDestination() });',
+    '  fetch(`https://ready.example/status?${fields.toString()}`);',
+    '});',
+  ].join('\n');
+  const findings = lint(source);
+  assert.deepEqual(
+    findings.filter((finding) => finding.ruleId === 'ssrf-request-url'),
+    [],
+  );
+  assert.deepEqual(
+    findings
+      .filter((finding) => finding.ruleId === 'ssrf-redirect-bypass')
+      .map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [3, false],
+      [4, false],
+      [5, true],
+      [7, false],
+    ],
   );
 });

@@ -407,6 +407,82 @@ function isAllowedHost(
   });
 }
 
+function isHttpsOriginList(expression: Expression): boolean {
+  const list = strip(expression);
+  if (!ts.isArrayLiteralExpression(list) || !list.elements.length) return false;
+  return list.elements.every((entry) => {
+    if (!ts.isStringLiteralLike(entry)) return false;
+    const url = URL.parse(entry.text);
+    return url?.protocol === 'https:' && url.origin === entry.text;
+  });
+}
+
+function localOriginPredicate(condition: CallExpression, target: Identifier, checker: CheckerAdapter): boolean {
+  const callee = strip(condition.expression);
+  if (!ts.isIdentifier(callee) || !sameValue(condition.arguments[0], target, checker)) return false;
+  const symbol = checker.getSymbolAtLocation(callee);
+  const helper = symbol?.valueDeclaration;
+  if (!symbol || !helper || !ts.isFunctionDeclaration(helper) || helper.parameters.length !== 1 || !helper.body)
+    return false;
+  if (helper.asteriskToken || ts.getCombinedModifierFlags(helper) & ts.ModifierFlags.Async) return false;
+  if (isReassigned(condition.getSourceFile(), symbol, checker)) return false;
+  const parameter = helper.parameters[0].name;
+  if (!ts.isIdentifier(parameter)) return false;
+  const statements = helper.body.statements;
+  const returned = statements.at(-1);
+  if (!returned || !ts.isReturnStatement(returned)) return false;
+  const membership = methodCall(strip(returned.expression), 'includes');
+  if (!membership || !sameValue(membership.call.arguments[0], parameter, checker)) return false;
+  if (statements.length === 1) return isHttpsOriginList(membership.receiver);
+  const first = statements[0];
+  if (statements.length !== 2 || !ts.isVariableStatement(first)) return false;
+  const receiver = strip(membership.receiver);
+  if (!ts.isIdentifier(receiver)) return false;
+  const declaration = constantDeclaration(receiver, checker);
+  return (
+    !!declaration?.initializer &&
+    first.declarationList.declarations.length === 1 &&
+    first.declarationList.declarations[0] === declaration &&
+    isHttpsOriginList(declaration.initializer)
+  );
+}
+
+function isAllowedOriginPrefix(sink: Node, expression: Expression, checker: CheckerAdapter): boolean {
+  const resolved = strip(expression);
+  const target = ts.isIdentifier(resolved) ? strip(constantDeclaration(resolved, checker)?.initializer) : resolved;
+  if (!target || !ts.isTemplateExpression(target) || target.head.text !== '' || target.templateSpans.length !== 1)
+    return false;
+  const [span] = target.templateSpans;
+  if (!span.literal.text.startsWith('/')) return false;
+  const originValue = strip(span.expression);
+  if (!ts.isIdentifier(originValue)) return false;
+  const originSymbol = checker.getSymbolAtLocation(originValue);
+  const originDeclaration = originSymbol?.valueDeclaration;
+  const binding =
+    originDeclaration && ts.isBindingElement(originDeclaration)
+      ? ts.findAncestor(originDeclaration, ts.isVariableDeclaration)
+      : undefined;
+  const origin =
+    stableIdentifier(originValue, sink, checker) ??
+    (originSymbol &&
+    binding &&
+    binding.parent.flags & ts.NodeFlags.Const &&
+    !isReassigned(scopeOf(sink), originSymbol, checker)
+      ? originValue
+      : undefined);
+  return (
+    !!origin &&
+    isGuardedByCondition(sink, (condition, truth) => {
+      if (!truth || !ts.isCallExpression(condition) || condition.arguments.length !== 1) return false;
+      const list = methodCall(condition, 'includes');
+      return (
+        (!!list && sameValue(condition.arguments[0], origin, checker) && isHttpsOriginList(list.receiver)) ||
+        localOriginPredicate(condition, origin, checker)
+      );
+    })
+  );
+}
+
 // Reject characters the URL parser treats as alternate separators or removes before interpreting
 // the path.
 const redirectSeparators = /[\\\t\r\n]/;
@@ -459,6 +535,7 @@ export {
   urlReferenceEscapes,
   isContainedPath,
   isAllowedHost,
+  isAllowedOriginPrefix,
   isRelativeRedirect,
   isProjectValidated,
 };
