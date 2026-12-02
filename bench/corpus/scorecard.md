@@ -195,7 +195,7 @@ Manifest repositories: 17
 | error-logged-without-stack           | low      |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
 | floating-promise                     | high     |  10 |   1 |      1 |     15 |      91% (11) |                 64% |   91% (11) |              64% | yes | measured   |
 | child-process-without-error-listener | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
-| error-rethrown-without-cause         | low      |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
+| error-rethrown-without-cause         | low      |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
 | find-then-create-race                | high     |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | no  | thin       |
 | http-call-without-timeout            | high     |   9 |   0 |      0 |     18 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
 | json-parse-unguarded                 | medium   |   4 |   0 |      0 |     10 |      100% (4) |                 47% |   100% (4) |              47% | yes | measured   |
@@ -237,7 +237,7 @@ Manifest repositories: 17
 
 ## sec
 
-79 rules: 17 measured, 26 thin, 36 unmeasured
+80 rules: 17 measured, 26 thin, 37 unmeasured
 
 | Rule                              | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | --------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -272,6 +272,7 @@ Manifest repositories: 17
 | regex-from-input                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | request-selected-executable       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | template-injection                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| template-raw-html-binding         | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | upload-client-filename            | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | vm-sandbox-escape                 | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | vue-v-html-unsanitized            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -315,7 +316,7 @@ Manifest repositories: 17
 | weak-password-hash                | high     |   5 |   0 |      0 |     10 |      100% (5) |                 55% |   100% (5) |              55% | no  | measured   |
 | zip-slip-extraction               | high     |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
 | compose-hardcoded-secret          | high     |   0 |   0 |      0 |     14 |             - |                   - |          - |                - | no  | measured   |
-| jwt-decode-for-auth               | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | yes | thin       |
+| jwt-decode-for-auth               | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
 | knex-raw-dynamic-text             | critical |   0 |   0 |      1 |      4 |             - |                   - |     0% (1) |               0% | no  | thin       |
 | prisma-raw-unsafe-dynamic         | critical |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | yes | thin       |
 | prototype-pollution               | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
