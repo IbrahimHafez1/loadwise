@@ -78,7 +78,7 @@ test('jwt-decode-for-auth recognises NestJS JwtService and jwt-decode', () => {
 });
 
 test('jwt-decode-for-auth is contextual outside auth code and silent for verified or housekeeping reads', () => {
-  const findings = lint(
+  const { typed, untyped } = lintBothWays(
     [
       "import jwt from 'jsonwebtoken';",
       'export function describe(token: string) {',
@@ -99,10 +99,24 @@ test('jwt-decode-for-auth is contextual outside auth code and silent for verifie
       'export function keyId(token: string) {',
       '  return jwt.decode(token, { complete: true })?.header.kid;',
       '}',
+      "import { verify as verifySignature } from 'jsonwebtoken';",
+      'export function authenticateWithAlias(token: string, publicKey: string) {',
+      "  verifySignature(token, publicKey, { algorithms: ['RS256'] });",
+      '  return jwt.decode(token, { complete: true });',
+      '}',
+      'export function decodeBeforeAliasVerify(token: string, publicKey: string) {',
+      '  const claims = jwt.decode(token, { complete: true });',
+      "  verifySignature(token, publicKey, { algorithms: ['RS256'] });",
+      '  return claims;',
+      '}',
     ].join('\n'),
     jwtTypes,
   );
-  assert.deepEqual(summary(findings, 'jwt-decode-for-auth'), [[3, true]]);
+  assert.deepEqual(summary(typed, 'jwt-decode-for-auth'), [
+    [3, true],
+    [26, true],
+  ]);
+  assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
 });
 
 test('jwt-decode-for-auth ignores other libraries named decode and front-end files', () => {
