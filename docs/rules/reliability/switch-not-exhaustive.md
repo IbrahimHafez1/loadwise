@@ -12,6 +12,8 @@ fixable: manual
 
 A `switch` over a union of string or number literals, or an enum, names only some members and has no `default`, and the function then returns nothing for the rest or a variable declared without a value is read afterwards.
 
+For private file-local functions, direct calls can narrow the members that reach the switch. Exported functions and functions with indirect callers use the type seen at the switch.
+
 ## How to review or fix
 
 Add the missing cases, or a `default` that throws.
