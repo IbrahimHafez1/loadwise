@@ -23,6 +23,13 @@ test('a session or token cookie without httpOnly, or with a false literal, is re
 test('the message names what is missing', () => {
   const [finding] = findingsOf(ruleId, handler("res.cookie('session', token, { sameSite: 'lax' });"));
   assert.match(finding.message, /without httpOnly, secure\./);
+  assert.match(finding.message, /`httpOnly: true`/);
+  assert.doesNotMatch(finding.message, /`sameSite: 'lax'`/);
+
+  const [xsrf] = findingsOf(ruleId, handler("res.cookie('XSRF-TOKEN', token, { secure: false, sameSite: 'strict' });"));
+  assert.match(xsrf.message, /without secure\./);
+  assert.match(xsrf.message, /`secure: true`/);
+  assert.doesNotMatch(xsrf.message, /`httpOnly: true`/);
 });
 
 test('only a missing secure or sameSite is contextual', () => {
@@ -47,6 +54,19 @@ test('session middleware options are checked', () => {
   const cookieSession =
     "import cookieSession from 'cookie-session';\ndeclare const app: any;\napp.use(cookieSession({ name: 'session', secure: false }));";
   assert.equal(defaultFindingsOf(ruleId, cookieSession).length, 1);
+
+  const sameSiteOmitted = `${sessionImport}app.use(session({ cookie: { httpOnly: true, secure: true } }));`;
+  const sameSiteFalse = `${sessionImport}app.use(session({ cookie: { httpOnly: true, secure: true, sameSite: false } }));`;
+  const sameSiteLax = `${sessionImport}app.use(session({ cookie: { httpOnly: true, secure: true, sameSite: 'lax' } }));`;
+  const sameSiteNone = `${sessionImport}app.use(session({ cookie: { httpOnly: true, secure: true, sameSite: 'none' } }));`;
+  for (const code of [sameSiteOmitted, sameSiteFalse]) {
+    const [finding] = findingsOf(ruleId, code);
+    assert.ok(finding?.contextualReason, code);
+    assert.match(finding.message, /without sameSite\./);
+    assert.deepEqual([finding.ruleId, finding.line, finding.column], [ruleId, 3, 19], code);
+  }
+  assert.equal(findingsOf(ruleId, sameSiteLax).length, 0);
+  assert.equal(findingsOf(ruleId, sameSiteNone).length, 0);
 });
 
 test('cookie.serialize is checked', () => {

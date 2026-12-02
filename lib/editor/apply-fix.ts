@@ -51,6 +51,19 @@ function splitLines(text: string): string[] {
   return text.split(/\r?\n/);
 }
 
+function splitLinesWithEndings(text: string): Array<{ content: string; eol: string }> {
+  const result: Array<{ content: string; eol: string }> = [];
+  let start = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] !== '\n') continue;
+    const end = index > start && text[index - 1] === '\r' ? index - 1 : index;
+    result.push({ content: text.slice(start, end), eol: text.slice(end, index + 1) });
+    start = index + 1;
+  }
+  result.push({ content: text.slice(start), eol: '' });
+  return result;
+}
+
 // Prefer the reported row. After a shift, only a unique nearby match identifies the intended edit.
 function locateChange(lines: readonly string[], change: FixChange): number {
   const expected = splitLines(change.before);
@@ -115,14 +128,64 @@ function mergeNamedImport(lines: readonly string[], change: FixChange): MergedIm
   }
 }
 
+type LineEntry = { content: string; eol: string };
+
+// The lines that replace `removed` lines at `row`, keeping each line's own terminator where it can.
+function buildReplacement(
+  lineEntries: readonly LineEntry[],
+  row: number,
+  removed: number,
+  added: readonly string[],
+  fallbackEol: string,
+): LineEntry[] {
+  const removedEntries = lineEntries.slice(row, row + removed);
+  const defaultEol =
+    removedEntries.find((entry) => entry.eol)?.eol ||
+    lineEntries[row - 1]?.eol ||
+    lineEntries[row + removed]?.eol ||
+    fallbackEol;
+  // Unchanged lines keep their own ending wherever they land; only the rest take it by position.
+  const matchedRemoved = new Map<number, number>();
+  let nextRemoved = 0;
+  for (const [index, content] of added.entries()) {
+    const found = removedEntries.findIndex((entry, at) => at >= nextRemoved && entry.content === content);
+    if (found === -1) continue;
+    matchedRemoved.set(index, found);
+    nextRemoved = found + 1;
+  }
+  const matchedRows = new Set(matchedRemoved.values());
+  const replacement = added.map((content, index): { content: string; eol: string | undefined } => {
+    if (!removed) return { content, eol: defaultEol };
+    const matchedRow = matchedRemoved.get(index);
+    if (matchedRow !== undefined) return { content, eol: removedEntries[matchedRow].eol };
+    if (index === added.length - 1) return { content, eol: removedEntries[removed - 1].eol };
+    if (index < removed - 1 && !matchedRows.has(index)) return { content, eol: removedEntries[index].eol };
+    return { content, eol: undefined };
+  });
+  // An inserted line takes the terminator of its neighbour in the replacement, not a distant one.
+  for (const [index, entry] of replacement.entries()) {
+    if (entry.eol !== undefined) continue;
+    entry.eol =
+      replacement[index - 1]?.eol || replacement.slice(index + 1).find((later) => later.eol)?.eol || defaultEol;
+  }
+  // Only the file's last line may lack a terminator; one kept mid-replacement would join its neighbour.
+  for (const entry of replacement.slice(0, -1)) entry.eol ||= defaultEol;
+  // A block that ends at an unterminated EOF keeps its last line unterminated, even if that line was retained from earlier.
+  if (removed && !removedEntries[removed - 1].eol && row + removed === lineEntries.length && replacement.length) {
+    replacement[replacement.length - 1].eol = '';
+  }
+  return replacement.map(({ content, eol }) => ({ content, eol: eol ?? defaultEol }));
+}
+
 // Returns the new text, or { error } when the code no longer matches the scan.
 function applyChangesToText(
   text: string,
   changes: readonly FixChange[],
   { exactLocation = false, capture }: ApplyOptions = {},
 ): TextResult {
-  const newline = text.includes('\r\n') ? '\r\n' : '\n';
-  const lines = splitLines(text);
+  const fallbackEol = text.includes('\r\n') ? '\r\n' : '\n';
+  const lineEntries = splitLinesWithEndings(text);
+  const lines = lineEntries.map((entry) => entry.content);
   const located: LocatedChange[] = [];
   for (const change of changes) {
     const row = locateChange(lines, change);
@@ -149,10 +212,13 @@ function applyChangesToText(
     if (located[index].row + located[index].removed > located[index - 1].row) return { error: 'overlapping changes' };
   }
   for (const { row, removed, added } of located) {
-    const original = lines.splice(row, removed, ...added);
+    const removedEntries = lineEntries.slice(row, row + removed);
+    const replacement = buildReplacement(lineEntries, row, removed, added, fallbackEol);
+    lineEntries.splice(row, removed, ...replacement);
+    const original = removedEntries.map((entry) => entry.content);
     capture?.({ file: changes[0].file, line: row + 1, before: original.join('\n'), after: added.join('\n') });
   }
-  return { text: lines.join(newline) };
+  return { text: lineEntries.map((entry) => entry.content + entry.eol).join('') };
 }
 
 // A change with `create: true` holds a whole new file. It refuses to overwrite a different existing

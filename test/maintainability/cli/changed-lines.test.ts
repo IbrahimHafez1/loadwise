@@ -5,7 +5,11 @@ import test from 'node:test';
 import { tempDirectory } from '../../shared/temp-project.js';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import { parseChangedRanges, filterToChangedLines } from '../../../lib/maintainability/cli/changed-lines.js';
+import {
+  parseChangedRanges,
+  filterToChangedLines,
+  readChangedRanges,
+} from '../../../lib/maintainability/cli/changed-lines.js';
 import type { TestContext } from 'node:test';
 import type { AstGrepPostinstall } from '../../types/polyglot-report.js';
 import { parseReport } from '../../types/cli-report.js';
@@ -305,5 +309,106 @@ test('workspace counts describe the selected files in both full and changed scan
     assert.deepEqual(report.languageCounts, expected);
     assert.equal(report.scannedFiles, Object.keys(expected).length);
     assert.equal(report.dependencyFiles, report.scannedFiles);
+  }
+});
+
+test('100%-similarity renames trigger file-placement checks without reporting unchanged lines', (context) => {
+  const root = tempRepo(context);
+  fs.mkdirSync(path.join(root, 'src', 'routes'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'src', 'utils'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'src', 'api'), { recursive: true });
+  fs.writeFileSync(
+    path.join(root, 'loadwise.config.json'),
+    JSON.stringify({
+      maintainability: {
+        placement: [{ suffix: '.route.ts', under: ['src/routes', 'src/api'] }],
+      },
+    }),
+  );
+  fs.writeFileSync(path.join(root, 'src', 'routes', 'users.route.ts'), deepFunction);
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'init');
+
+  git(root, 'mv', 'src/routes/users.route.ts', 'src/utils/users.route.ts');
+  const disallowed = run(root, '--staged', '--fail-on=all', '--json');
+  assert.equal(disallowed.status, 1, disallowed.stderr);
+  const disallowedFindings = parseReport(disallowed.stdout).findings;
+  assert.deepEqual(
+    disallowedFindings.map((finding) => ({
+      ruleId: finding.ruleId,
+      file: finding.file,
+    })),
+    [{ ruleId: 'file-placement', file: 'src/utils/users.route.ts' }],
+  );
+
+  git(root, 'commit', '-q', '-m', 'move to disallowed');
+  const sinceDisallowed = run(root, '--changed-since', 'HEAD~1', '--fail-on=all', '--json');
+  assert.equal(sinceDisallowed.status, 1, sinceDisallowed.stderr);
+  assert.deepEqual(
+    parseReport(sinceDisallowed.stdout).findings.map((finding) => ({
+      ruleId: finding.ruleId,
+      file: finding.file,
+    })),
+    [{ ruleId: 'file-placement', file: 'src/utils/users.route.ts' }],
+  );
+
+  git(root, 'mv', 'src/utils/users.route.ts', 'src/api/users.route.ts');
+  const allowed = run(root, '--staged', '--fail-on=all', '--json');
+  assert.equal(allowed.status, 0, allowed.stderr);
+  assert.deepEqual(parseReport(allowed.stdout).findings, []);
+
+  git(root, 'commit', '-q', '-m', 'move to allowed');
+  const sinceAllowed = run(root, '--changed-since', 'HEAD~1', '--fail-on=all', '--json');
+  assert.equal(sinceAllowed.status, 0, sinceAllowed.stderr);
+  assert.deepEqual(parseReport(sinceAllowed.stdout).findings, []);
+});
+
+test('scoped changed-line scans include staged tsconfig.json changes', (context) => {
+  const root = tempRepo(context);
+  fs.mkdirSync(path.join(root, 'packages', 'app'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ compilerOptions: { strict: true } }));
+  fs.writeFileSync(
+    path.join(root, 'packages', 'app', 'tsconfig.build.json'),
+    JSON.stringify({ compilerOptions: { strict: true } }),
+  );
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'init');
+
+  fs.writeFileSync(
+    path.join(root, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { strict: true, target: 'ES2022' } }),
+  );
+  fs.writeFileSync(
+    path.join(root, 'packages', 'app', 'tsconfig.build.json'),
+    JSON.stringify({ compilerOptions: { strict: true, target: 'ES2022' } }),
+  );
+  git(root, 'add', 'tsconfig.json', 'packages/app/tsconfig.build.json');
+
+  const ranges = readChangedRanges(root, { staged: true });
+  assert.ok(ranges.has('tsconfig.json'));
+  assert.ok(ranges.has('packages/app/tsconfig.build.json'));
+});
+
+test('scoped changed-line scans work when diff.noprefix or diff.mnemonicPrefix is enabled', (context) => {
+  const root = tempRepo(context);
+  fs.writeFileSync(path.join(root, 'index.ts'), 'export function main() {\n  return 1;\n}\n');
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'init');
+
+  for (const [key, value] of [
+    ['diff.noprefix', 'true'],
+    ['diff.mnemonicPrefix', 'true'],
+  ]) {
+    git(root, 'config', key, value);
+    fs.writeFileSync(path.join(root, 'index.ts'), deepFunction);
+    git(root, 'add', 'index.ts');
+    const result = run(root, '--staged', '--json');
+    assert.equal(result.status, 1, result.stderr);
+    const report = parseReport(result.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.ok(report.findings.length > 0, `expected findings with ${key}=${value}: ${result.stdout}`);
+    git(root, 'config', '--unset', key);
+    git(root, 'checkout', 'HEAD', '--', 'index.ts');
+    git(root, 'reset', '-q', 'HEAD', '--', 'index.ts');
   }
 });

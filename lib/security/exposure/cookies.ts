@@ -106,14 +106,31 @@ function assess(
   const secure = options && findProperty(options, 'secure');
   if (!secure || isFalse(secure.value)) missing.push('secure');
   if (isFalse(secure?.value)) definite = true;
-  if (!options || !findProperty(options, 'sameSite')) missing.push('sameSite');
+  const sameSite = options && findProperty(options, 'sameSite');
+  if (!sameSite || isFalse(sameSite.value)) missing.push('sameSite');
   return { missing, definite };
+}
+
+const flagGuidance: Record<string, string> = {
+  httpOnly: '`httpOnly: true` so scripts cannot read it',
+  secure: '`secure: true` in production',
+  sameSite: "`sameSite: 'lax'` or stricter",
+};
+
+function joinList(items: string[]) {
+  if (items.length <= 1) return items[0] ?? '';
+  return `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}`;
+}
+
+export function isScriptReadableCookieName(expression: Expression): boolean {
+  return scriptReadableNamePattern.test(nameOf(expression));
 }
 
 function report(node: Node, context: SecurityRuleContext, assessment: CookieAssessment) {
   if (!assessment.missing.length) return;
   const flags = assessment.missing.join(', ');
-  const message = `This session cookie is set without ${flags}. Add \`httpOnly: true\` so scripts cannot read it, \`secure: true\` in production and \`sameSite: 'lax'\` or stricter.`;
+  const guidance = joinList(assessment.missing.map((flag) => flagGuidance[flag] ?? flag));
+  const message = `This session cookie is set without ${flags}. Add ${guidance}.`;
   context.report(node, ruleId, message, assessment.definite ? undefined : deploymentReason);
 }
 

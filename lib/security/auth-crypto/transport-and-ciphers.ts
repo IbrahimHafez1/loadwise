@@ -21,6 +21,7 @@ import type {
   Identifier,
   Node,
   ObjectLiteralElementLike,
+  ObjectLiteralExpression,
   PropertyAssignment,
   ShorthandPropertyAssignment,
   SourceFile,
@@ -34,6 +35,8 @@ const brokenCipher = /^(?:des|des-ede|rc4|rc2|bf)|-ecb$/i;
 const cipherFunctions = new Set(['createCipher', 'createDecipher', 'createCipheriv', 'createDecipheriv']);
 const tlsMessage =
   'TLS certificate verification is turned off. Enable verification, connect using a host name covered by the server certificate, and configure the trusted CA if it is private.';
+const tlsServerMessage =
+  'TLS client certificate verification is turned off on a server requesting client certificates. Enable verification unless unauthenticated or self-signed client certificates are intentionally accepted.';
 
 // An operator opt-in such as `process.env.PG_SSL_ALLOW_SELF_SIGNED === 'true'` or
 // `config.get('ALLOW_SELF_SIGNED')`.
@@ -335,12 +338,59 @@ function isOverriddenAtEveryUse(
   return references.length > 0 && references.every((reference) => overridesSpread(reference, key));
 }
 
+function isTlsServerCall(call: CallExpression, context: SecurityRuleContext): boolean {
+  if (libraryFunction(call, context, ['node:tls', 'tls', 'node:https', 'https']) === 'createServer') return true;
+  return libraryFunction(call, context, ['node:http2', 'http2']) === 'createSecureServer';
+}
+
+function isServerOptionsArgument(node: Node, context: SecurityRuleContext): boolean {
+  let current: Node = node;
+  while (ts.isOuterExpression(current.parent)) current = current.parent;
+  const parent = current.parent;
+  return Boolean(ts.isCallExpression(parent) && parent.arguments[0] === current && isTlsServerCall(parent, context));
+}
+
+function tlsServerRole(
+  object: ObjectLiteralExpression,
+  context: SecurityRuleContext,
+): 'no-client-cert' | 'client-cert' | undefined {
+  let isServer = isServerOptionsArgument(object, context);
+  if (!isServer) {
+    let value: Node = object;
+    while (ts.isOuterExpression(value.parent)) value = value.parent;
+    const declaration = value.parent;
+    if (
+      ts.isVariableDeclaration(declaration) &&
+      declaration.initializer === value &&
+      ts.isIdentifier(declaration.name) &&
+      Boolean(declaration.parent.flags & ts.NodeFlags.Const) &&
+      !isExported(declaration)
+    ) {
+      const references = referencesOf(declaration.name, context.sourceFile, context.checker);
+      isServer = references.length > 0 && references.every((reference) => isServerOptionsArgument(reference, context));
+    }
+  }
+  if (!isServer) return;
+  const requestCert = effectiveProperty(object, 'requestCert');
+  if (requestCert === 'unknown') return;
+  if (requestCert === undefined) return 'no-client-cert';
+  if (!ts.isPropertyAssignment(requestCert) && !ts.isShorthandPropertyAssignment(requestCert)) return;
+  const value = settingValue(requestCert, context.checker);
+  if (value === false) return 'no-client-cert';
+  if (value === true) return 'client-cert';
+}
+
 function checkTlsProperty(property: PropertyAssignment | ShorthandPropertyAssignment, context: SecurityRuleContext) {
   const key = propertyKeyName(property.name);
   if (key === undefined || !verificationOptions.has(key)) return;
   if (settingValue(property, context.checker) !== false || isSetTrueLater(property, key, context.checker)) return;
   if (isReplacedByEnclosingObject(property, key, context.checker) || isOverriddenAtEveryUse(property, key, context))
     return;
+  if (key === 'rejectUnauthorized') {
+    const role = tlsServerRole(property.parent, context);
+    if (role === 'no-client-cert') return;
+    if (role === 'client-cert') return reportTlsOverride(property, context, tlsServerMessage);
+  }
   reportTlsOverride(property, context);
 }
 
@@ -393,6 +443,40 @@ function isStaticInitializationVector(node: Expression, context: SecurityRuleCon
   );
 }
 
+const aesKeyWrapAlgorithm = /^(?:id-)?aes(?:128|192|256)-wrap$/i;
+
+function isRfc3394DefaultIv(node: Expression, context: SecurityRuleContext) {
+  const value = resolveConstant(node, context.checker);
+  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return false;
+  const { expression: receiver, name } = value.expression;
+  if (!ts.isIdentifier(receiver) || receiver.text !== 'Buffer') return false;
+  if (name.text === 'alloc') {
+    const size = value.arguments[0] && ts.skipOuterExpressions(value.arguments[0]);
+    const fill = value.arguments[1] && ts.skipOuterExpressions(value.arguments[1]);
+    return (
+      Boolean(size && ts.isNumericLiteral(size) && Number(size.text) === 8) &&
+      Boolean(fill && ts.isNumericLiteral(fill) && Number(fill.text) === 0xa6)
+    );
+  }
+  if (name.text !== 'from') return false;
+  const source = value.arguments[0] && ts.skipOuterExpressions(value.arguments[0]);
+  const encoding = value.arguments[1] && ts.skipOuterExpressions(value.arguments[1]);
+  if (
+    source &&
+    ts.isStringLiteralLike(source) &&
+    encoding &&
+    ts.isStringLiteralLike(encoding) &&
+    encoding.text.toLowerCase() === 'hex'
+  ) {
+    return source.text.toLowerCase() === 'a6a6a6a6a6a6a6a6';
+  }
+  if (!source || !ts.isArrayLiteralExpression(source)) return false;
+  return (
+    source.elements.length === 8 &&
+    source.elements.every((element) => ts.isNumericLiteral(element) && Number(element.text) === 0xa6)
+  );
+}
+
 function weaknessOf(name: string, call: CallExpression, context: SecurityRuleContext): string | undefined {
   if (name === 'createCipher' || name === 'createDecipher')
     return 'the deprecated `' + name + '` derives its key without a salt and uses no IV';
@@ -402,8 +486,11 @@ function weaknessOf(name: string, call: CallExpression, context: SecurityRuleCon
     return /-ecb$/i.test(algorithm)
       ? 'ECB mode encrypts equal blocks to equal output'
       : `${algorithm} is a broken or outdated cipher`;
-  if (call.arguments[2] && isStaticInitializationVector(call.arguments[2], context))
+  if (call.arguments[2] && isStaticInitializationVector(call.arguments[2], context)) {
+    if (algorithm && aesKeyWrapAlgorithm.test(algorithm) && isRfc3394DefaultIv(call.arguments[2], context))
+      return undefined;
     return 'a fixed IV makes equal messages encrypt identically';
+  }
 }
 
 function checkCipher(call: CallExpression, context: SecurityRuleContext) {

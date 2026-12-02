@@ -154,3 +154,72 @@ test('an import merge never targets another module or an import missing the orig
     /changed since the scan/,
   );
 });
+
+test('applyChangesToText keeps the endings of unchanged lines around an inserted line', () => {
+  const result = applyChangesToText('a();\nb();\r\nc();\n', [
+    { file: 'mixed.ts', line: 1, before: 'a();\nb();\nc();', after: 'a();\ninserted();\nb();\nc();' },
+  ]);
+  assert.equal(result.text, 'a();\ninserted();\nb();\r\nc();\n');
+});
+
+test('applyChangesToText gives an inserted line the terminator of the line before it', () => {
+  const result = applyChangesToText('a();\r\nb();\nc();\n', [
+    { file: 'mixed.ts', line: 1, before: 'a();\nb();\nc();', after: 'a();\nb();\ninserted();\nc();' },
+  ]);
+  assert.equal(result.text, 'a();\r\nb();\ninserted();\nc();\n');
+});
+
+test('applyChangesToText keeps a separator when lines are appended after an unterminated last line', () => {
+  const result = applyChangesToText('// header', [
+    { file: 'eof.ts', line: 1, before: '// header', after: '// header\nrun();' },
+  ]);
+  assert.equal(result.text, '// header\nrun();');
+});
+
+test('applyChangesToText keeps an unterminated EOF when a retained line becomes last', () => {
+  const result = applyChangesToText('start();\nkeep();\nremove();', [
+    { file: 'eof.ts', line: 1, before: 'start();\nkeep();\nremove();', after: 'updated();\nkeep();' },
+  ]);
+  assert.equal(result.text, 'updated();\nkeep();');
+});
+
+test('applyChangesToText preserves untouched LF and CRLF line endings in mixed-EOL files', () => {
+  const before = [
+    'function check(rows: number[]) {\n',
+    '  const a = 1;\r\n',
+    '\n',
+    '  const b = 2;\n',
+    '  return rows.filter(row => row > 0).length > 0;\n',
+    '}\n',
+  ].join('');
+  const result = applyChangesToText(before, [
+    {
+      file: 'mixed.ts',
+      line: 5,
+      before: '  return rows.filter(row => row > 0).length > 0;',
+      after: '  return rows.some(row => row > 0);',
+    },
+  ]);
+  assert.equal(
+    result.text,
+    [
+      'function check(rows: number[]) {\n',
+      '  const a = 1;\r\n',
+      '\n',
+      '  const b = 2;\n',
+      '  return rows.some(row => row > 0);\n',
+      '}\n',
+    ].join(''),
+  );
+
+  const crlfEdit = applyChangesToText(before, [
+    {
+      file: 'mixed.ts',
+      line: 2,
+      before: '  const a = 1;',
+      after: '  const a = 2;',
+    },
+  ]);
+  assert.equal(crlfEdit.text?.includes('  const a = 2;\r\n'), true);
+  assert.equal(crlfEdit.text?.includes('function check(rows: number[]) {\n'), true);
+});

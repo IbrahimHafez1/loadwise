@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,6 +9,7 @@ import { createDismissals, dismissalsPath } from '../../lib/editor/dismissals.js
 import { createEditorDocument, readDiskDocument } from '../../lib/editor/editor-document.js';
 import { fixAllEdit, fixEdit, missingFolders } from '../../lib/editor/fix-edits.js';
 import { classifyChange, watchedGlobs } from '../../lib/editor/workspace-files.js';
+import { samePathSpelling } from '../../lib/editor/workspace-paths.js';
 import type { FixWorkspace } from '../../lib/editor/fix-edits.js';
 import type { WorkspaceFix } from '../../lib/editor/diagnostics.js';
 
@@ -91,6 +93,66 @@ test('retained diagnostics withhold ambiguous duplicate lines on insertion and d
   }
 });
 
+test('a hover follows the flagged token after an unsaved indentation change', (context) => {
+  const root = tempDirectory(context, 'loadwise-indent-');
+  const filename = path.join(root, 'orders.ts');
+  const before = 'values.includes(item);';
+  fs.writeFileSync(filename, before);
+  const saved = createEditorDocument(filename, before, { version: 1 });
+  const report = [{ file: 'orders.ts', line: 1, column: 8, ruleId: 'array-repeated-membership', message: 'Repeated.' }];
+  const entries = buildDiagnostics(root, 'loadwise perf', report, { documentFor: () => saved });
+  const dirty = createEditorDocument(filename, '    ' + before, { version: 2, isDirty: true });
+  const hover = hoverFor(dirty, entries, { line: 0, character: 12 }, root);
+  assert.equal(hover?.range.start.character, 11);
+  assert.equal(hoverFor(dirty, entries, { line: 0, character: 5 }, root), undefined);
+});
+
+test('an alternate dependency directory spelling is ignored only on an equivalent filesystem path', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  fs.mkdirSync(path.join(root, 'node_modules'));
+  const alternate = path.join(root, 'NODE_MODULES');
+  const aliases = fs.existsSync(alternate);
+  if (!aliases) fs.mkdirSync(alternate);
+  assert.equal(classifyChange(root, path.join(alternate, 'demo.ts')), aliases ? 'ignored' : 'source');
+  assert.equal(classifyChange(root, path.join(root, 'node_modules', 'demo.ts')), 'ignored');
+  const config = path.join(root, 'tsconfig.json');
+  const upperConfig = path.join(root, 'TSCONFIG.JSON');
+  fs.writeFileSync(config, '{}');
+  if (!aliases) {
+    assert.equal(classifyChange(root, upperConfig, '', true), 'ignored');
+  }
+  fs.unlinkSync(config);
+  assert.equal(classifyChange(root, upperConfig, '', true), aliases ? 'config' : 'ignored');
+});
+
+test('a deleted config spelling is ignored when the directory holds no evidence of case folding', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), '', true), 'ignored');
+});
+
+test('a separately listed alias symlink is not evidence of case folding', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  fs.writeFileSync(path.join(root, 'README'), 'x');
+  try {
+    fs.symlinkSync(path.join(root, 'README'), path.join(root, 'readme'), 'file');
+  } catch {
+    return; // Case-folding filesystem or no symlink rights: the alias cannot exist.
+  }
+  assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), '', true), 'ignored');
+});
+
+test('a separately listed alias symlink is not the configured project file', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const configured = path.join(root, 'tsconfig.json');
+  fs.writeFileSync(configured, '{}');
+  try {
+    fs.symlinkSync(configured, path.join(root, 'TSCONFIG.JSON'), 'file');
+  } catch {
+    return; // Case-folding filesystem or no symlink rights: the alias cannot exist.
+  }
+  assert.equal(classifyChange(root, path.join(root, 'TSCONFIG.JSON'), 'tsconfig.json'), 'ignored');
+});
+
 test('dirty related locations without a known saved snapshot leave the primary finding available', (context) => {
   const root = tempDirectory(context, 'loadwise-related-');
   const filename = path.join(root, 'orders.ts');
@@ -123,6 +185,94 @@ test('dirty related locations without a known saved snapshot leave the primary f
   );
   assert.equal(diagnostics.length, 1);
   assert.deepEqual(diagnostics[0].diagnostic.relatedInformation, []);
+});
+
+test('dismissal casing follows the actual filesystem and keeps the original display spelling', async (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const original = { file: path.join(root, 'Orders.ts'), ruleId: 'rule' };
+  const alternate = { ...original, file: path.join(root, 'orders.ts') };
+  fs.writeFileSync(original.file, '');
+  const aliases = fs.existsSync(alternate.file);
+  if (!aliases) fs.writeFileSync(alternate.file, 'distinct');
+  const dismissals = createDismissals(root, options);
+  await dismissals.add(original);
+  assert.equal(dismissals.has(alternate), aliases);
+  await dismissals.add(alternate);
+  dismissals.reload();
+  assert.equal(dismissals.entries().length, aliases ? 1 : 2);
+  assert.equal(dismissals.entries()[0].file, original.file);
+  assert.equal(dismissals.has(alternate), true);
+  const alternateStore = path.join(root, dismissalsPath.toUpperCase());
+  assert.equal(classifyChange(root, alternateStore), aliases ? 'dismissals' : 'ignored');
+  await dismissals.remove([alternate]);
+  dismissals.reload();
+  assert.equal(dismissals.has(original), !aliases);
+  if (aliases) {
+    fs.unlinkSync(alternateStore);
+    assert.equal(classifyChange(root, alternateStore), 'dismissals');
+  }
+});
+
+test('a deleted project config spelled like the dismissals store stays a config', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  const projectFile = path.join(root, dismissalsPath.toUpperCase());
+  assert.equal(classifyChange(root, projectFile, path.relative(root, projectFile)), 'config');
+});
+
+test('independent dismissal writers preserve unrelated entries when add and remove overlap', async (context) => {
+  const root = tempDirectory(context, 'loadwise-dismiss-race-');
+  const file = path.join(root, 'a.ts');
+  const entry = (ruleId: string) => ({ file, ruleId });
+  const store = createDismissals(root, options);
+  await store.add(entry('original'));
+  // The store reads the resolved path; on macOS the temp directory is a symlink (/var -> /private/var).
+  const filename = fs.realpathSync(path.join(root, dismissalsPath));
+  const read = fs.readFileSync;
+  let competitor: 'add' | 'remove' | undefined;
+  const concurrent = (operation: string) =>
+    spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `
+    import {createDismissals} from ${JSON.stringify(import.meta.resolve('../../lib/editor/dismissals.js'))};
+    const root = ${JSON.stringify(root)};
+    const store = createDismissals(root, {onProblem: (message) => { throw new Error(message) }});
+    const entry = ${JSON.stringify(entry('original'))};
+    try {
+      if (${JSON.stringify(operation)} === 'remove') await store.remove([entry]);
+      else await store.add({...entry,ruleId:'concurrent'});
+    } catch (error) { console.error(error.message); process.exitCode=1; }
+  `,
+      ],
+      { encoding: 'utf8', windowsHide: true },
+    );
+  context.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+    const content = read(...args);
+    if (args[0] === filename && competitor) {
+      const second = concurrent(competitor);
+      competitor = undefined;
+      assert.equal(second.status, 1, second.stderr);
+      assert.match(second.stderr, /Retry after the other editor finishes/);
+    }
+    return content;
+  });
+  for (const operation of ['add', 'remove'] as const) {
+    competitor = operation;
+    await store.add(entry(operation));
+    assert.equal(competitor, undefined);
+    const retry = concurrent(operation);
+    assert.equal(retry.status, 0, retry.stderr);
+  }
+  store.reload();
+  assert.deepEqual(
+    store
+      .entries()
+      .map((item) => item.ruleId)
+      .sort(),
+    ['add', 'concurrent', 'remove'],
+  );
 });
 
 test('a dismissal file that does not parse is reported and never overwritten', async (context) => {
@@ -403,4 +553,17 @@ test('Python dismissals distinguish replacement functions with identical neighbo
     scan('replacement').map(({ anchor }) => anchor.line),
     [3, 7],
   );
+});
+
+test('separately listed case-variant parent folders are not one spelling', (context) => {
+  const root = tempDirectory(context, 'loadwise-writes-');
+  try {
+    fs.mkdirSync(path.join(root, 'Src'));
+    fs.mkdirSync(path.join(root, 'src'));
+    fs.writeFileSync(path.join(root, 'Src', 'orders.ts'), 'x');
+    fs.symlinkSync(path.join(root, 'Src', 'orders.ts'), path.join(root, 'src', 'orders.ts'), 'file');
+  } catch {
+    return; // Case-folding filesystem or no symlink rights: the separate folders cannot exist.
+  }
+  assert.equal(samePathSpelling(path.join(root, 'Src', 'orders.ts'), path.join(root, 'src', 'orders.ts')), false);
 });

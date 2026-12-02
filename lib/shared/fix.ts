@@ -415,7 +415,14 @@ async function runFix(args: string[]): Promise<number> {
       ? `To apply these fixes, run:\n${applyCommand}`
       : 'No proposed edits to apply.'
     : fixInstructions(findings.length, selected, manual.length, scopeArgs, rules);
-  const notApplied = refused.map(({ finding, reason }) => ({ id: finding.id, ruleId: finding.ruleId, reason }));
+  const notApplied = refused.map(({ finding, reason }) => ({
+    checker: finding.checker,
+    id: finding.id,
+    ruleId: finding.ruleId,
+    ...(finding.file && { file: finding.file }),
+    ...(finding.line !== undefined && { line: finding.line }),
+    reason,
+  }));
   const report = { changedFiles, dryRun, applied, manual, pendingReview, notApplied, instructions };
   if (requestReview && !dryRun)
     await writeReviewHandoff(scope.directory, 'fix', {

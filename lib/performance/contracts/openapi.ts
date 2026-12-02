@@ -18,6 +18,7 @@ interface OpenApiNode {
   allOf?: OpenApiNode[];
   /** A list of property names on a schema, a flag on a parameter or request body. */
   required?: string[] | boolean;
+  readOnly?: boolean;
   enum?: unknown[];
   in?: string;
   name?: string;
@@ -39,6 +40,14 @@ interface ResolvedNode {
   segments: string[];
 }
 
+interface FlattenState {
+  fields?: Map<string, FlatField>;
+  prefix?: string;
+  depth?: number;
+  seen?: Set<OpenApiNode>;
+  parentReadOnly?: boolean;
+}
+
 interface SchemaSource {
   document: OpenApiDocument;
   rawSchema: OpenApiNode | undefined;
@@ -49,6 +58,7 @@ interface SchemaSource {
 interface FlatField {
   type: string;
   required: boolean;
+  readOnly: boolean;
   enumValues: unknown[] | undefined;
   segments: string[];
 }
@@ -222,42 +232,52 @@ function compositeParts(
 // anyOf are not walked.
 function flattenSchema(
   { document, rawSchema, segments }: SchemaSource,
-  fields = new Map<string, FlatField>(),
-  prefix = '',
-  depth = 0,
-  seen = new Set<OpenApiNode>(),
+  {
+    fields = new Map<string, FlatField>(),
+    prefix = '',
+    depth = 0,
+    seen = new Set<OpenApiNode>(),
+    parentReadOnly = false,
+  }: FlattenState = {},
 ): Map<string, FlatField> {
   if (depth > maxSchemaDepth) return fields;
   const { schema, segments: schemaSegments } = resolveSchema(document, rawSchema, segments);
   if (schema?.type === 'array') {
     return flattenSchema(
       { document, rawSchema: schema.items, segments: [...schemaSegments, 'items'] },
-      fields,
-      `${prefix}[]`,
-      depth + 1,
-      seen,
+      { fields, prefix: `${prefix}[]`, depth: depth + 1, seen, parentReadOnly },
     );
   }
   const visited = new Set(seen);
   const parts = compositeParts(document, schema, schemaSegments, visited);
   const required = new Set(parts.flatMap((part) => (Array.isArray(part.schema.required) ? part.schema.required : [])));
+  // allOf composes definitions, so any read-only member makes the property response-only whatever the order.
+  const readOnlyNames = new Set(
+    parts.flatMap((part) =>
+      Object.entries(part.schema.properties ?? {})
+        .filter(
+          ([name, property]) =>
+            resolveSchema(document, property, [...part.segments, 'properties', name]).schema?.readOnly === true,
+        )
+        .map(([name]) => name),
+    ),
+  );
   for (const part of parts) {
     for (const [name, property] of Object.entries(part.schema.properties ?? {})) {
       const propertySegments = [...part.segments, 'properties', name];
       const resolved = resolveSchema(document, property, propertySegments);
       const fieldPath = prefix ? `${prefix}.${name}` : name;
+      const readOnly = parentReadOnly || readOnlyNames.has(name);
       fields.set(fieldPath, {
         type: schemaType(document, property),
         required: required.has(name),
+        readOnly,
         enumValues: resolved.schema?.enum,
         segments: propertySegments,
       });
       flattenSchema(
         { document, rawSchema: property, segments: propertySegments },
-        fields,
-        fieldPath,
-        depth + 1,
-        visited,
+        { fields, prefix: fieldPath, depth: depth + 1, seen: visited, parentReadOnly: readOnly },
       );
     }
   }
@@ -438,7 +458,9 @@ function compareRequestBody({ report, label }: ComparisonContext, oldPart: Opera
     const oldField = oldFields.get(fieldPath);
     const parentPath = fieldPath.replace(/\.?[^.]+$/, '');
     if (!oldField && parentPath && !oldFields.has(parentPath)) continue;
-    if (newField.required && !oldField?.required) {
+    // A descendant of an optional read-only object only inherits writability; the object itself decides whether it is sent.
+    if (oldField?.readOnly && oldFields.get(parentPath)?.readOnly) continue;
+    if (newField.required && !newField.readOnly && !(oldField?.required && !oldField.readOnly)) {
       report(
         'api-required-input',
         'new',

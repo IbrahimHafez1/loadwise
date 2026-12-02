@@ -10,6 +10,7 @@ import {
   requireReview,
 } from '../../performance/site-fixes/helpers.js';
 import { buildFix as corsOriginRegexFix } from '../exposure/cors-origin-regex.js';
+import { isScriptReadableCookieName } from '../exposure/cookies.js';
 import { unwrap, findProperty, isFullyLiteral, isFalse, isTrue } from '../exposure/literals.js';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -25,6 +26,7 @@ function cookieFix({ node, text }: SiteFixInput): FixResult | undefined {
   const call = calleeCall(node);
   const callee = call && unwrap(call.expression);
   if (!call || !callee || !ts.isPropertyAccessExpression(callee) || !cookieMethods.has(callee.name.text)) return;
+  if (call.arguments[0] && isScriptReadableCookieName(call.arguments[0])) return;
   const options = call.arguments[2] && unwrap(call.arguments[2]);
   if (!options && call.arguments.length === 2) return { edits: [addOptionsArgument(call, 'httpOnly: true', text)] };
   if (!options || !ts.isObjectLiteralExpression(options) || !isFullyLiteral(options)) return;

@@ -47,6 +47,7 @@ function isRecord(value: unknown): value is OtlpRecord {
 }
 
 function records(value: unknown, field: string): OtlpRecord[] {
+  if (value === undefined) return [];
   if (!Array.isArray(value) || !value.every(isRecord)) {
     throw new TypeError(`Expected an OTLP array of objects at ${field}.`);
   }
@@ -135,10 +136,29 @@ function digest(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function canonicalizeAttributeValue(value: OtlpValue): unknown {
+  if ('arrayValue' in value && isRecord(value.arrayValue)) {
+    const values = Array.isArray(value.arrayValue.values) ? value.arrayValue.values : [];
+    return { arrayValue: { values: values.map((entry) => canonicalizeAttributeValue(entry)) } };
+  }
+  if ('kvlistValue' in value && isRecord(value.kvlistValue)) {
+    const entries = Array.isArray(value.kvlistValue.values) ? [...value.kvlistValue.values] : [];
+    entries.sort((left, right) => (left.key < right.key ? -1 : left.key > right.key ? 1 : 0));
+    return {
+      kvlistValue: {
+        values: entries.map((entry) => ({ key: entry.key, value: canonicalizeAttributeValue(entry.value) })),
+      },
+    };
+  }
+  return value;
+}
+
 function resourceIdentity(resource: unknown): string {
   if (resource !== undefined && !isRecord(resource)) throw new TypeError('Invalid OTLP resource.');
   const attributes = readAttributes(isRecord(resource) ? resource.attributes : undefined, 'resource.attributes');
-  const ordered = [...attributes.keys()].sort().map((key) => [key, attributes.get(key)]);
+  const ordered = [...attributes.keys()]
+    .sort()
+    .map((key) => [key, canonicalizeAttributeValue(attributes.get(key) ?? {})]);
   return digest(JSON.stringify(ordered));
 }
 
