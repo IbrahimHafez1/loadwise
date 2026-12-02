@@ -609,6 +609,76 @@ test('Angular configuration follows only returned routes of an invoked factory',
   assert.deepEqual(zonelessWarningLines({ ...files, 'main.ts': angularComponentFile }, 'unused.ts'), [2]);
 });
 
+function angularRouteFactoryProject(factory: string, args = ''): Readonly<Record<string, string>> {
+  return {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { App } from './app.js';
+      import { App as Explicit } from './explicit.js';
+      import { makeRoutes } from './routes.js';
+      bootstrapApplication(App, { providers: [provideZonelessChangeDetection(), provideRouter(makeRoutes(${args}))] });
+    `,
+    'app.ts': angularComponentFile,
+    'explicit.ts': angularComponentFile,
+    'unused.ts': angularComponentFile,
+    'routes.ts': factory,
+  };
+}
+
+test('Angular route factories use only the selected parameter defaults', () => {
+  for (const body of ['routes', '{ return routes; }']) {
+    const factory = `
+      import { App as View } from './main.js';
+      import { App as Unused } from './unused.js';
+      export const makeRoutes = (routes = [{ component: View }], unused = [{ component: Unused }]) => ${body};
+    `;
+    const omitted = angularRouteFactoryProject(factory);
+    const explicit = angularRouteFactoryProject(factory, '[{ component: Explicit }]');
+    for (const [files, expected] of [
+      [omitted, []],
+      [explicit, [2]],
+    ] as const) {
+      const results = lint(angularComponentFile, { ...zonelessAngularPackages, ...files });
+      assert.deepEqual(
+        results.filter(({ ruleId }) => ruleId === zonelessRuleId).map(({ line }) => line),
+        expected,
+      );
+    }
+    assert.deepEqual(zonelessWarningLines({ ...omitted, 'main.ts': angularComponentFile }, 'unused.ts'), [2]);
+    assert.deepEqual(zonelessWarningLines({ ...explicit, 'main.ts': angularComponentFile }, 'explicit.ts'), []);
+  }
+});
+
+test('Angular configuration follows direct array appends only on the returned local routes', () => {
+  const factory = `
+    import { App as View } from './main.js';
+    import { App as Unused } from './unused.js';
+    export function makeRoutes() {
+      const unused = [];
+      unused.push({ component: Unused });
+      const routes = [];
+      routes.push({ path: 'view', component: View });
+      return routes;
+    }
+  `;
+  const appended = angularRouteFactoryProject(factory);
+  const removed = angularRouteFactoryProject(factory.replace('return routes;', 'routes.pop(); return routes;'));
+  for (const [files, expected] of [
+    [appended, []],
+    [removed, [2]],
+  ] as const) {
+    const results = lint(angularComponentFile, { ...zonelessAngularPackages, ...files });
+    assert.deepEqual(
+      results.filter(({ ruleId }) => ruleId === zonelessRuleId).map(({ line }) => line),
+      expected,
+    );
+  }
+  assert.deepEqual(zonelessWarningLines({ ...appended, 'main.ts': angularComponentFile }, 'unused.ts'), [2]);
+});
+
 test('Angular runtime edges reach a component on the selected compiler engine', () => {
   for (const zoneless of [false, true]) {
     const result = lint(angularComponentFile, {

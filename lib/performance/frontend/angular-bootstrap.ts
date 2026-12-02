@@ -4,7 +4,20 @@ import { initializerOf, propertyName, resolvedSymbol } from '../schema/ts-helper
 import { ANGULAR_MODULES, importedName, walkAll, walkSkippingFunctions } from './frontend-helpers.js';
 import { collectEdges, exportedConstEnums } from '../../maintainability/architecture/architecture.js';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
-import type { CallExpression, Expression, Node, SourceFile, StringLiteralLike } from 'typescript';
+import type {
+  ArrowFunction,
+  Block,
+  CallExpression,
+  Expression,
+  FunctionDeclaration,
+  FunctionExpression,
+  Node,
+  ReturnStatement,
+  SourceFile,
+  Statement,
+  StringLiteralLike,
+  VariableDeclaration,
+} from 'typescript';
 
 const angularBrowser = ['@angular/platform-browser'];
 const zonelessProviders = new Set(['provideZonelessChangeDetection', 'provideExperimentalZonelessChangeDetection']);
@@ -114,15 +127,17 @@ function runtimeDependencies({ program, checker }: PerformanceRuleContext) {
   };
 }
 
-function directBody(call: CallExpression, checker: CheckerAdapter): Node | undefined {
+function directFactory(
+  call: CallExpression,
+  checker: CheckerAdapter,
+): ArrowFunction | FunctionExpression | FunctionDeclaration | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
-  if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return ts.skipOuterExpressions(callee.body);
+  if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return callee;
   if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return;
   const declaration = resolvedSymbol(callee, checker)?.valueDeclaration;
-  if (declaration && ts.isFunctionDeclaration(declaration)) return declaration.body;
+  if (declaration && ts.isFunctionDeclaration(declaration)) return declaration;
   const value = literalValue(callee, checker);
-  if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)))
-    return ts.skipOuterExpressions(value.body);
+  if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) return value;
 }
 
 function walkInvokedCalls(source: SourceFile, checker: CheckerAdapter, visit: (call: CallExpression) => void): void {
@@ -135,22 +150,89 @@ function walkInvokedCalls(source: SourceFile, checker: CheckerAdapter, visit: (c
     walkSkippingFunctions(root, (node) => {
       if (!ts.isCallExpression(node)) return;
       visit(node);
-      const body = directBody(node, checker);
+      const invoked = directFactory(node, checker)?.body;
+      const body = invoked && ts.skipOuterExpressions(invoked);
       if (body?.getSourceFile() === source && !ts.isFunctionLike(body)) pending.push(body);
     });
   }
 }
 
+function returnedDefault(
+  call: CallExpression,
+  factory: NonNullable<ReturnType<typeof directFactory>>,
+  value: Expression,
+  checker: CheckerAdapter,
+): Expression | undefined {
+  if (!ts.isIdentifier(value) || call.arguments.some(ts.isSpreadElement)) return;
+  const binding = resolvedSymbol(value, checker)?.valueDeclaration;
+  return factory.parameters.slice(call.arguments.length).find((parameter) => parameter === binding)?.initializer;
+}
+
+function plainRoute(argument: Expression): boolean {
+  if (!ts.isObjectLiteralExpression(argument)) return false;
+  return argument.properties.every((property) => {
+    if (!ts.isPropertyAssignment(property) || ts.isComputedPropertyName(property.name)) return false;
+    const value = ts.skipOuterExpressions(property.initializer);
+    return ts.isIdentifier(value) || ts.isStringLiteralLike(value) || ts.isArrowFunction(value);
+  });
+}
+
+function appendedRoutes(statement: Statement, array: VariableDeclaration, checker: CheckerAdapter) {
+  if (!ts.isExpressionStatement(statement) || !ts.isCallExpression(statement.expression)) return;
+  const call = statement.expression;
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'push' || !ts.isIdentifier(callee.expression))
+    return;
+  if (resolvedSymbol(callee.expression, checker)?.valueDeclaration === array && call.arguments.every(plainRoute))
+    return call.arguments;
+}
+
+function returnedArrayAppends(returned: ReturnStatement, body: Block, checker: CheckerAdapter): Expression[] {
+  const value = returned.expression && ts.skipOuterExpressions(returned.expression);
+  if (!value || !ts.isIdentifier(value) || returned.parent !== body) return [];
+  const array = resolvedSymbol(value, checker)?.valueDeclaration;
+  if (
+    !array ||
+    !ts.isVariableDeclaration(array) ||
+    !array.initializer ||
+    !ts.isArrayLiteralExpression(array.initializer)
+  )
+    return [];
+  const declaration = array.parent;
+  if (!ts.isVariableDeclarationList(declaration)) return [];
+  const statement = declaration.parent;
+  if (
+    !ts.isVariableStatement(statement) ||
+    declaration.declarations.length !== 1 ||
+    !(declaration.flags & ts.NodeFlags.Const) ||
+    statement.parent !== body
+  )
+    return [];
+  // Other operations could replace or remove routes. Only an uninterrupted series of
+  // appends to this literal local array proves the returned values.
+  const from = body.statements.indexOf(statement);
+  const to = body.statements.indexOf(returned);
+  const appends = body.statements.slice(from + 1, to).map((item) => appendedRoutes(item, array, checker));
+  return appends.every((items) => items !== undefined) ? appends.flat() : [];
+}
+
 function addFactoryReturns(call: CallExpression, checker: CheckerAdapter, pending: Node[]): boolean {
-  const body = directBody(call, checker);
-  if (!body || body.getSourceFile().isDeclarationFile) return false;
+  const factory = directFactory(call, checker);
+  const body = factory?.body;
+  if (!factory || !body || body.getSourceFile().isDeclarationFile) return false;
   pending.push(...call.arguments);
+  const addReturned = (expression: Expression) => {
+    const value = ts.skipOuterExpressions(expression);
+    pending.push(returnedDefault(call, factory, value, checker) ?? value);
+  };
   if (!ts.isBlock(body)) {
-    pending.push(body);
+    addReturned(body);
     return true;
   }
   walkSkippingFunctions(body, (node) => {
-    if (ts.isReturnStatement(node) && node.expression) pending.push(node.expression);
+    if (!ts.isReturnStatement(node) || !node.expression) return;
+    addReturned(node.expression);
+    pending.push(...returnedArrayAppends(node, body, checker));
   });
   return true;
 }
