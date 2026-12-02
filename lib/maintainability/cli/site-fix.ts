@@ -17,7 +17,6 @@ import branches from '../site-fixes/branches.js';
 import parameters from '../site-fixes/parameters.js';
 import duplicates from '../site-fixes/duplicates.js';
 import cycles from '../site-fixes/cycles.js';
-import exportsFix from '../site-fixes/exports.js';
 import unusedBindings from '../site-fixes/unused-bindings.js';
 import strayConsole from '../site-fixes/stray-console.js';
 import deprecatedApis from '../site-fixes/deprecated-apis.js';
@@ -45,7 +44,6 @@ const builderRegistries: readonly Record<string, SiteFixBuilder>[] = [
   parameters,
   duplicates,
   cycles,
-  exportsFix,
   unusedBindings,
   strayConsole,
   deprecatedApis,

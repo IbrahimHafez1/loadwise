@@ -36,12 +36,17 @@ async function registeredRuleIds(siteFixFile: string) {
   return [...new Set(ruleIds)];
 }
 
+// The maintainability usage inventory emits the unused-export review edits directly.
 const registered = [
+  'unused-export',
   ...(await registeredRuleIds('performance/site-fix.js')),
   ...(await registeredRuleIds('maintainability/cli/site-fix.js')),
 ];
-const verified = new Set(
-  [
+// These runtime fixtures exercise the real CLI and explicit approval, beyond type-check and rescan.
+const cliVerified = ['unused-export', 'angular-subscribe-without-cleanup'];
+const verified = new Set([
+  ...cliVerified,
+  ...[
     ...securityCases,
     ...performanceCases,
     ...performanceQueryCases,
@@ -55,7 +60,7 @@ const verified = new Set(
     ...accessibilityCases,
     ...maintainabilityCases,
   ].map(({ ruleId }) => ruleId),
-);
+]);
 
 test('every rule id with a fix builder is verified or listed in NOT_YET_VERIFIED', () => {
   const unaccounted = registered.filter((ruleId) => !verified.has(ruleId) && !(ruleId in NOT_YET_VERIFIED));
