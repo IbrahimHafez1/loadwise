@@ -256,8 +256,8 @@ class AliasDates {
     'DedicatedDates.java': `import java.text.SimpleDateFormat;
 import java.util.Date;
 class DedicatedDates {
-  private static final Object LOCK = new Object();
-  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  @Deprecated private static final Object LOCK = new Object();
+  @Deprecated private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
   static final String LABEL = SHARED.format(new Date(0));
   String render(Date date) { synchronized (LOCK) { return SHARED.format(date); } }
   java.util.Date parse(String text) throws Exception {
@@ -338,6 +338,46 @@ class InitialDates {
     'InitialDates.java:10:java-shared-date-format',
     'InitialDates.java:12:java-shared-date-format',
   ]);
+});
+
+test('Java distinguishes constructor and initializer locals from the static formatter', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'ConstructedDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+class ConstructedDates {
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  {
+    SHARED.format(new Date(0));
+    {
+      SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+      SHARED.format(new Date(0));
+    }
+  }
+  ConstructedDates() {
+    SHARED.format(new Date(0));
+    SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+    SHARED.format(new Date(0));
+  }
+  ConstructedDates(SimpleDateFormat SHARED) {
+    SHARED.format(new Date(0));
+  }
+  ConstructedDates(Date date) {
+    if (date == null) {
+      SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+      SHARED.format(date);
+    }
+    SHARED.format(date);
+  }
+}`,
+  });
+  assert.deepEqual(
+    (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format')),
+    [
+      'ConstructedDates.java:6:java-shared-date-format',
+      'ConstructedDates.java:13:java-shared-date-format',
+      'ConstructedDates.java:25:java-shared-date-format',
+    ],
+  );
 });
 
 test('Java date formatter loop shadowing is limited to the enhanced-for body', nativeOnly, async (context) => {

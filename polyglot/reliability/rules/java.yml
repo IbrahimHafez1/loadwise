@@ -21,11 +21,18 @@ utils:
         - kind: static_initializer
         - matches: static-field
   private-static-final-field:
-    kind: field_declaration
+    all:
+      - matches: static-field
+      - has:
+          kind: modifiers
+          all:
+            - has: { regex: '^private$' }
+            - has: { regex: '^final$' }
+  local-formatter-declaration:
+    kind: local_variable_declaration
     has:
-      kind: modifiers
-      regex: '^(?:(?:private|static|final)\s+){2}(?:private|static|final)$'
-      all: [{ regex: '\bprivate\b' }, { regex: '\bstatic\b' }, { regex: '\bfinal\b' }]
+      kind: variable_declarator
+      has: { field: name, pattern: $FORMAT }
   under-dedicated-monitor:
     inside:
       kind: synchronized_statement
@@ -163,6 +170,24 @@ rule:
           has: { field: name, pattern: $FORMAT }
     - not:
         inside:
+          stopBy: { kind: class_body }
+          all:
+            - inside:
+                any: [{ kind: block }, { kind: constructor_body }]
+            - follows:
+                matches: local-formatter-declaration
+                stopBy: end
+    - not:
+        inside:
+          any: [{ kind: method_declaration }, { kind: constructor_declaration }]
+          stopBy: { kind: class_body }
+          has:
+            field: parameters
+            has:
+              kind: formal_parameter
+              has: { field: name, pattern: $FORMAT }
+    - not:
+        inside:
           kind: method_declaration
           stopBy: { kind: class_declaration }
           any:
@@ -171,15 +196,7 @@ rule:
                 all: [{ regex: '\bstatic\b' }, { regex: '\bsynchronized\b' }]
             - has:
                 stopBy: end
-                any:
-                  - kind: formal_parameters
-                    has:
-                      kind: formal_parameter
-                      has: { field: name, pattern: $FORMAT }
-                  - kind: local_variable_declaration
-                    has:
-                      kind: variable_declarator
-                      has: { field: name, pattern: $FORMAT }
+                matches: local-formatter-declaration
 constraints:
   FORMAT: { kind: identifier }
 
