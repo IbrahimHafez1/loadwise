@@ -55,10 +55,19 @@ export interface OperationPosition {
   column: number;
 }
 
+export interface InlineConstraint {
+  constraintType: ConstraintType;
+  constraintName: string | null;
+  notValid: boolean;
+}
+
 /** What an extractor supplies; `createOperation` fills the rest with defaults. */
 export interface OperationInit extends OperationPosition {
   kind: OperationKind;
   table?: string | null;
+  tableSchema?: string;
+  changesSearchPath?: boolean;
+  createIfAbsent?: boolean;
   columnName?: string | null;
   concurrent?: boolean;
   notValid?: boolean;
@@ -66,13 +75,24 @@ export interface OperationInit extends OperationPosition {
   inTransaction?: boolean;
   createdInSameUnit?: boolean;
   emptiedInSameUnit?: boolean;
+  /** DROP INDEX only: the tables known to be empty here, because its own table is resolved later. */
+  emptiedTables?: ReadonlySet<string | null>;
   dynamic?: boolean;
   sql?: string | null;
   newName?: string | null;
   index?: string | null;
+  indexSchema?: string;
+  dropIndexes?: { name: string; schema?: string }[];
+  dropCascade?: boolean;
+  lockTimeout?: { value: 'enabled' | 'disabled' | 'unknown'; scope: 'session' | 'local' | 'unknown' };
+  transactionRollback?: boolean;
+  transactionChain?: boolean;
+  savepointName?: string;
+  savepointAction?: 'create' | 'rollback' | 'release';
   unique?: boolean;
   constraintName?: string | null;
   constraintType?: ConstraintType | null;
+  inlineConstraints?: InlineConstraint[];
   checkNotNullColumn?: string | null;
   type?: ColumnType | null;
   columns?: CreatedColumn[];
@@ -87,6 +107,10 @@ export interface OperationInit extends OperationPosition {
   builder?: boolean;
   /** An explicit `BEGIN` or transaction wrapper in the migration itself. */
   explicitTransaction?: boolean;
+  /** Source position of the framework callback that owns this transaction. */
+  transactionScope?: number;
+  /** Outermost callback proven to share the connection with this statement. */
+  transactionConnectionScope?: number;
   onlyParent?: boolean;
   command?: string;
   subtype?: string;
