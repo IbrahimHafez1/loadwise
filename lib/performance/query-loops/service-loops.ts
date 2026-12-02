@@ -12,6 +12,7 @@ import {
 import { isMemoised, shouldReportLoopQuery } from './query-loops.js';
 import { transactionLoopTarget } from '../orm/typeorm-transaction-loops.js';
 import { wrappedQueueAdd } from './queue-loops.js';
+import { provenSourcePrismaRead } from './service-loop-source.js';
 import { functionSummaries } from '../../shared/analysis/function-summaries.js';
 import {
   isSequentialByDesign,
@@ -187,12 +188,15 @@ function summarizeMemberCall({ summary, file, node, access, chained, checker }: 
     summary.operations.push(operationAt(file, access.name, targetFamily, operationLabel));
     return;
   }
-  if (!chained.has(node) && typeormOperations.has(method) && declaredTypeormOwner(access.expression, checker)) {
-    // TypeORM's types are not installed, but the receiver is declared as one of its
-    // repositories.
-    markInnerQueryCalls(access, chained);
-    summary.operations.push(operationAt(file, access.name, 'typeorm', operationLabel));
-  }
+  if (chained.has(node)) return;
+  const sourceFamily = provenSourcePrismaRead(node, access, checker)
+    ? 'prisma'
+    : typeormOperations.has(method) && declaredTypeormOwner(access.expression, checker)
+      ? 'typeorm'
+      : undefined;
+  if (!sourceFamily) return;
+  markInnerQueryCalls(access, chained);
+  summary.operations.push(operationAt(file, access.name, sourceFamily, operationLabel));
 }
 
 function summarize(declaration: FunctionWithBody, checker: CheckerAdapter): BodySummary {
