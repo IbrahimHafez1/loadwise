@@ -80,7 +80,7 @@ test('release resumption passes the original run query and filters as separate a
   assert.equal(fs.readFileSync(output, 'utf8').trim(), `commit=${commit}`);
 });
 
-test('release resumption passes registry metadata and verified bytes to the real verifier', (context) => {
+test('release resumption verifies a published tarball without npm gitHead', (context) => {
   const runner = withFixture(context);
   const packageDirectory = path.join(runner, 'release-package');
   const approvalOutput = path.join(runner, 'approval-output');
@@ -88,7 +88,7 @@ test('release resumption passes registry metadata and verified bytes to the real
   const integrity = 'sha512-' + createHash('sha512').update(artifact).digest('base64');
   fs.mkdirSync(packageDirectory);
   fs.writeFileSync(path.join(packageDirectory, `loadwise-${version}.tgz`), artifact);
-  const metadata = JSON.stringify({ name: 'loadwise', version, gitHead: commit, dist: { integrity } });
+  const metadata = JSON.stringify({ name: 'loadwise', version, dist: { integrity } });
   runStep(
     'Match the approved registry version to the verified tarball',
     `npm() {
