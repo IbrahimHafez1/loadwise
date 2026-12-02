@@ -282,16 +282,19 @@ async function scanPolyglot(
       }
     }
   }
+  function recordFileStatus(filePath: string, status: string) {
+    if (status.startsWith('language=') || status === 'skipped=emptyFile') {
+      scanned.add(path.resolve(filePath));
+      return;
+    }
+    const relative = path.relative(process.cwd(), filePath).split(path.sep).join('/');
+    if (!skippedFiles.some((entry) => entry.file === relative)) skippedFiles.push({ file: relative, reason: status });
+  }
   async function readScanStatus() {
     for await (const line of createInterface({ input: child.stderr, crlfDelay: Infinity })) {
       const file = line.match(/^sg: entity\|file\|(.+): (language=\w+,appliedRuleCount=\d+|skipped=\w+)$/);
       if (file) {
-        if (file[2].startsWith('language=') || file[2] === 'skipped=emptyFile') scanned.add(path.resolve(file[1]));
-        else {
-          const relative = path.relative(process.cwd(), file[1]).split(path.sep).join('/');
-          if (!skippedFiles.some((entry) => entry.file === relative))
-            skippedFiles.push({ file: relative, reason: file[2] });
-        }
+        recordFileStatus(file[1], file[2]);
       } else if (/^sg: summary\|file: scannedFileCount=\d+,skippedFileCount=\d+/.test(line)) {
         finished = true;
       } else if (!line.startsWith('sg: ')) {
