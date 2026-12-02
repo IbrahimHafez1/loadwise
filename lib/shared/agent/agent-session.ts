@@ -20,7 +20,7 @@ function isAgentSession(env: NodeJS.ProcessEnv = process.env) {
 function promptReview(args: readonly string[]) {
   if (!isAgentSession()) return;
   const [command = '', subcommand = ''] = args;
-  if (['agent', 'explain', 'report-fp', 'lsp', 'editor', '--version', '-v'].includes(command)) return;
+  if (['agent', 'explain', 'report-fp', 'lsp', 'editor', 'completion', '--version', '-v'].includes(command)) return;
   if (['perf', 'maint'].includes(command) && subcommand === 'agent') return;
   const end = args.indexOf('--');
   const options = end === -1 ? args : args.slice(0, end);

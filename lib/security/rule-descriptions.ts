@@ -83,6 +83,7 @@ const descriptionByRule = {
   'python-subprocess-shell-true':
     'subprocess with shell=True or os.system passes input through a shell, risking command injection.',
   'python-unsafe-yaml-load': 'yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.',
+  'raw-content-disposition-filename': 'Request data is interpolated into a raw Content-Disposition filename parameter.',
   'react-dangerously-set-inner-html': 'dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.',
   'reflected-xss-response': 'An HTML response reflects request data without recognized escaping.',
   'regex-catastrophic-backtracking':
@@ -113,6 +114,8 @@ const descriptionByRule = {
     'Node `vm` or `vm2` executes dynamic code or an untrusted context, risking sandbox escape and host RCE.',
   'vue-v-html-unsanitized': 'A Vue render function binds unsanitized dynamic HTML to innerHTML.',
   'weak-password-hash': 'A password is hashed with an algorithm unsuitable for password storage.',
+  'webhook-body-without-verification':
+    'A Stripe webhook writes request-body data before visible signature verification.',
   'xml-external-entities': 'An XML parser allows processing of external entities.',
   'zip-slip-extraction': 'An archive entry controls an extraction path without a recognized containment check.',
 };

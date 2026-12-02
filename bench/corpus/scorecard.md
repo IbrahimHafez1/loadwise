@@ -236,7 +236,7 @@ Manifest repositories: 17
 
 ## sec
 
-75 rules: 17 measured, 26 thin, 32 unmeasured
+77 rules: 17 measured, 26 thin, 34 unmeasured
 
 | Rule                              | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | --------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -264,6 +264,7 @@ Manifest repositories: 17
 | password-hash-in-response         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | pg-dynamic-query-text             | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | prisma-scope-unverified           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| raw-content-disposition-filename  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | react-dangerously-set-inner-html  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | reflected-xss-response            | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | regex-from-input                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -271,6 +272,7 @@ Manifest repositories: 17
 | upload-client-filename            | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | vm-sandbox-escape                 | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | vue-v-html-unsanitized            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| webhook-body-without-verification | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | xml-external-entities             | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | cors-credentials-any-origin       | high     |   0 |   1 |      0 |      3 |        0% (1) |                  0% |          - |                - | yes | thin       |
 | path-traversal                    | high     |   0 |   3 |      0 |     10 |        0% (3) |                  0% |          - |                - | yes | measured   |

@@ -1,5 +1,5 @@
 import { attributeNamed, staticAttributeText, walkElements } from './markup.js';
-import type { MarkupDocument, MarkupElement } from './markup.js';
+import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 export interface FormContext {
   formsById: ReadonlyMap<string, MarkupElement | undefined>;
@@ -9,6 +9,8 @@ export interface FormContext {
   labelledIds: ReadonlySet<string>;
   /** A label with a computed `for` may point at any control. */
   hasDynamicLabelFor: boolean;
+  /** An opaque subtree may render a label with an out-of-line target. */
+  hasOpaqueLabels: boolean;
 }
 
 function isLabelLike(element: MarkupElement): boolean {
@@ -20,7 +22,9 @@ function formAndLabelTargets(document: MarkupDocument) {
   const formsById = new Map<string, MarkupElement | undefined>();
   const labelledIds = new Set<string>();
   let hasDynamicLabelFor = false;
+  let hasOpaqueLabels = false;
   for (const element of walkElements(document.roots)) {
+    hasOpaqueLabels ||= element.mayContainLabels === true;
     if (element.isIntrinsic && element.tagName === 'form') {
       const id = staticAttributeText(element, 'id');
       if (id) formsById.set(id, formsById.has(id) ? undefined : element);
@@ -29,7 +33,14 @@ function formAndLabelTargets(document: MarkupDocument) {
     if (target?.value.kind === 'static') labelledIds.add(target.value.text);
     else if (target) hasDynamicLabelFor = true;
   }
-  return { labelledIds, hasDynamicLabelFor, formsById };
+  return { labelledIds, hasDynamicLabelFor, hasOpaqueLabels, formsById };
+}
+
+function labelMayTargetId(
+  id: MarkupAttribute,
+  { labelledIds, hasDynamicLabelFor, hasOpaqueLabels }: FormContext,
+): boolean {
+  return hasDynamicLabelFor || hasOpaqueLabels || id.value.kind === 'dynamic' || labelledIds.has(id.value.text);
 }
 
 function formMayDisableAutocomplete(element: MarkupElement, { ancestors, formsById }: FormContext): boolean {
@@ -46,4 +57,4 @@ function formMayDisableAutocomplete(element: MarkupElement, { ancestors, formsBy
   );
 }
 
-export { formAndLabelTargets, formMayDisableAutocomplete };
+export { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId };
