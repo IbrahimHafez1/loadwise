@@ -53,11 +53,13 @@ function walk(root: string, directory: string, files: string[], isIgnored?: Path
   }
   for (const entry of entries) {
     const absolute = path.join(directory, entry.name);
-    if (isIgnored?.(absolute)) continue;
     if (entry.isDirectory()) {
-      if (!isSkippedFolder(root, path.relative(root, absolute).split(path.sep).join('/')))
+      if (
+        !isIgnored?.(absolute, true) &&
+        !isSkippedFolder(root, path.relative(root, absolute).split(path.sep).join('/'))
+      )
         walk(root, absolute, files, isIgnored);
-    } else if (entry.isFile() && !isEnvFileName(entry.name)) files.push(absolute);
+    } else if (entry.isFile() && !isIgnored?.(absolute) && !isEnvFileName(entry.name)) files.push(absolute);
   }
   return files;
 }
@@ -86,7 +88,7 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate): ProjectFiles
     // Coalesce ignored siblings when a whole directory is excluded, keeping Git's argument list
     // short.
     let excluded = file;
-    while (excluded !== root && isIgnored(path.dirname(excluded))) excluded = path.dirname(excluded);
+    while (excluded !== root && isIgnored(path.dirname(excluded), true)) excluded = path.dirname(excluded);
     exclusions.add(':(exclude,literal)' + path.relative(root, excluded).split(path.sep).join('/'));
     return false;
   });

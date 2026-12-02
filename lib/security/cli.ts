@@ -214,7 +214,11 @@ function scanFiles(
   const roots =
     workspace && values.workspace.length ? workspace.packages.map(({ directory }) => path.resolve(directory)) : [root];
   const isIgnored = values.settings?.isIgnored;
-  return scanProjectFiles(roots, isChangedFile, isIgnored && ((file) => isIgnored(process.cwd(), file)));
+  return scanProjectFiles(
+    roots,
+    isChangedFile,
+    isIgnored && ((file, subtree) => isIgnored(process.cwd(), file, subtree)),
+  );
 }
 
 function changedScope(values: SecurityFlags): ChangedScope | undefined {

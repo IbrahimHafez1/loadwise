@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { relativeToBase } from './project-root.js';
 import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
-import { createGlobMatcher } from './system/glob.js';
+import { createGlobMatcher, createIgnoreMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
 import type { Finding } from './types.js';
@@ -222,7 +222,7 @@ function optionsOf(setting: RuleSetting | undefined): RuleOptions | undefined {
 // findings.
 function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly string[]): LoadwiseSettings {
   const config: LoadwiseConfig = loaded?.config ?? {};
-  const isIgnored = createGlobMatcher(config.ignore ?? []);
+  const isIgnored = createIgnoreMatcher(config.ignore ?? []);
   const cliOff = new Set(cliIgnore);
   const overrides = (config.overrides ?? []).map(({ files, rules }: ConfigOverride) => ({
     matches: createGlobMatcher(files),
@@ -252,10 +252,10 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     return merged;
   }
 
-  function isIgnoredIn(fileBase: string, file: string): boolean {
+  function isIgnoredIn(fileBase: string, file: string, subtree?: boolean): boolean {
     // The config directory and the scanned file can reach the same place through different
     // spellings (a symlinked temp root such as macOS /var), so compare their real locations.
-    return isIgnored(relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file)));
+    return isIgnored(relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file)), subtree);
   }
 
   return {

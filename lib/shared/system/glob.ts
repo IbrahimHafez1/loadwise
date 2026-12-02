@@ -52,14 +52,19 @@ function globExpression(pattern: string) {
   return new RegExp(`^${globSource(pattern)}$`);
 }
 
+function normalizeGlob(pattern: string) {
+  return pattern.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '');
+}
+
+function globOrDescendant(pattern: string) {
+  return new RegExp(`^(?:${globSource(pattern)})(?:/|$)`);
+}
+
 // A pattern also matches everything below a folder it names, so "generated" and "generated/**"
 // agree.
 function createGlobMatcher(patterns: readonly string[]) {
   if (!patterns.length) return () => false;
-  const expressions = patterns.map((pattern: string) => {
-    const normalized = pattern.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '');
-    return new RegExp(`^(?:${globSource(normalized)})(?:/|$)`);
-  });
+  const expressions = patterns.map((pattern) => globOrDescendant(normalizeGlob(pattern)));
   return function matches(relativeFile: string) {
     for (const expression of expressions) {
       if (expression.test(relativeFile)) return true;
@@ -68,4 +73,52 @@ function createGlobMatcher(patterns: readonly string[]) {
   };
 }
 
-export { createGlobMatcher, globExpression };
+function isException(pattern: string) {
+  return pattern.length > 1 && pattern.startsWith('!');
+}
+
+// A glob with a wildcard or brace can match beyond the first nonliteral segment.
+function literalPrefix(pattern: string) {
+  const magic = pattern.search(/[*?{]/);
+  if (magic === -1) return pattern;
+  const separator = pattern.lastIndexOf('/', magic);
+  return separator === -1 ? '' : pattern.slice(0, separator);
+}
+
+function canReachDirectory(prefix: string, directory: string) {
+  return (
+    !prefix ||
+    !directory ||
+    prefix === directory ||
+    prefix.startsWith(directory + '/') ||
+    directory.startsWith(prefix + '/')
+  );
+}
+
+// Config ignores apply the last matching rule. Prune an excluded directory only when none of the
+// later exceptions can reach it. A literal prefix is enough to rule out unrelated subtrees.
+function createIgnoreMatcher(patterns: readonly string[]): (relativeFile: string, subtree?: boolean) => boolean {
+  if (!patterns.some(isException)) return createGlobMatcher(patterns);
+  const rules = patterns
+    .map((pattern) => {
+      const exception = isException(pattern);
+      const normalized = normalizeGlob(exception ? pattern.slice(1) : pattern);
+      return {
+        pattern: globOrDescendant(normalized),
+        reincludePrefix: exception ? literalPrefix(normalized) : undefined,
+      };
+    })
+    .reverse();
+  return (relativeFile, subtree = false) => {
+    let reachableException = false;
+    for (const { pattern, reincludePrefix } of rules) {
+      if (pattern.test(relativeFile)) return reincludePrefix === undefined && !reachableException;
+      if (subtree && reincludePrefix !== undefined && canReachDirectory(reincludePrefix, relativeFile)) {
+        reachableException = true;
+      }
+    }
+    return false;
+  };
+}
+
+export { createGlobMatcher, createIgnoreMatcher, globExpression };

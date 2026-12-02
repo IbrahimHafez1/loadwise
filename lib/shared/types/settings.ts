@@ -40,9 +40,9 @@ export interface LoadwiseSettings {
   /** The folder of the loaded config, the base its override globs match against. */
   directory: string | undefined;
   /**
-   * Lets a checker leave ignored files out of its scan; undefined when the config ignores nothing.
+   * When subtree is true, tests whether the entire directory can be skipped.
    */
-  isIgnored: ((fileBase: string, file: string) => boolean) | undefined;
+  isIgnored: ((fileBase: string, file: string, subtree?: boolean) => boolean) | undefined;
   performance: RulePolicy | undefined;
   maintainability: RulePolicy | undefined;
   checkers: string[] | undefined;

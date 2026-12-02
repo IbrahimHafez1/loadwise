@@ -41,5 +41,5 @@ export interface MaintainabilityPolicy {
   limits: SizeLimits;
   limitsFor?: (file: string) => AnalysisLimits;
   /** Set by the CLI when the workspace config ignores files. */
-  isIgnored?: (file: string) => boolean;
+  isIgnored?: (file: string, subtree?: boolean) => boolean;
 }

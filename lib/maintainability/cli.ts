@@ -265,7 +265,7 @@ async function scanProject(
   if (settings.filename) policy.limitsFor = configuredLimits(settings, root, policy.limits);
   // Ignored files leave file discovery, so duplicates, cycles and boundaries never see them.
   const { isIgnored } = settings;
-  if (isIgnored) policy.isIgnored = (file) => isIgnored(root, file);
+  if (isIgnored) policy.isIgnored = (file, subtree) => isIgnored(root, file, subtree);
   const scanResult: SourceScan | GraphScan = changes
     ? await (await import('./scan-changed.js')).scanChangedFiles(root, policy, [...changes.keys()], { inScope })
     : values.graph !== undefined
