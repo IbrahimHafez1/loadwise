@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { Node } from 'typescript';
+import { ts } from '../../lib/performance/engine/compiler.js';
+import { analyzeFile } from '../../lib/reliability/analyze.js';
+import { checkPromiseUsage } from '../../lib/reliability/promise-usage.js';
+import { withProgram } from '../performance/helpers.js';
+
+const nativeFixture =
+  process.env.PERF_CHECK_TEST_NATIVE === '1' ? await import('../performance/native-fixture.js') : undefined;
+
+function scan(source: string, analyze = analyzeFile) {
+  if (nativeFixture) return nativeFixture.withNativeFixture('main.ts', { 'main.ts': source }, analyze);
+  return withProgram(source, {}, analyze);
+}
+
+test('native array predicates report definite asynchronous return types', () => {
+  const findings = scan(`
+    const rows: readonly number[] = [1, 2];
+    const visible = async (_row: number) => false;
+    rows.filter(visible);
+    rows.some(async (row) => row > 0);
+    rows.every(visible);
+    rows.find(visible);
+    rows.findIndex(visible);
+    rows.filter((row) => row > 0);
+    rows.some((row) => row > 0 ? Promise.resolve(true) : false);
+    await Promise.all(rows.map(visible));
+    const custom = { async filter(callback: (item: number) => Promise<boolean>) { return callback(1); } };
+    await custom.filter(visible);
+  `).filter(({ ruleId }) => ruleId === 'async-array-predicate');
+
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [4, 5, 6, 7, 8],
+  );
+  assert.ok(findings.every(({ message, fix }) => /truthy/.test(message) && !fix));
+});
+
+test('built-in Promise constructors report inline and resolved async executors', () => {
+  const findings = scan(`
+    const lookup = () => Promise.reject(new Error('lookup failed'));
+    export function inline() { return new Promise<string>(async (resolve) => resolve(await lookup())); }
+    async function execute(resolve: (value: string) => void) { resolve(await lookup()); }
+    export function named() { return new Promise<string>(execute); }
+    const alias = async (resolve: (value: string) => void) => resolve(await lookup());
+    export function constant() { return new Promise<string>(alias); }
+    export function forwarded() { return new Promise<string>((resolve, reject) => lookup().then(resolve, reject)); }
+    export async function ordinary() { return await lookup(); }
+    export function custom(Promise: new (callback: () => Promise<void>) => unknown) { return new Promise(async () => {}); }
+    export function shadowed(Promise: PromiseConstructor) { return new Promise(async () => {}); }
+    async function reassigned() {}
+    reassigned = () => Promise.resolve();
+    new Promise(reassigned);
+    async function reassignedByPattern() {}
+    ({ reassignedByPattern } = { reassignedByPattern() { return Promise.resolve(); } });
+    new Promise(reassignedByPattern);
+    function syncExecutor() {}
+    new Promise(syncExecutor);
+    async function* generator() {}
+    new Promise(generator);
+    new Promise(async function* () {});
+  `).filter(({ ruleId }) => ruleId === 'async-promise-executor');
+
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [3, 5, 7],
+  );
+  assert.ok(findings.every(({ message, fix }) => /pending/.test(message) && !fix));
+});
+
+test('named Promise executors look up each write once and distinguish shadowed bindings', (context) => {
+  const source = [
+    'async function safe() {}',
+    'function shadow() { async function safe() {} safe = () => Promise.resolve(); }',
+    'async function changed() {}',
+    'changed = () => Promise.resolve();',
+    ...Array.from({ length: 8 }, () => 'new Promise(safe); new Promise(changed);'),
+  ].join('\n');
+  let lookedUpWrites = 0;
+  const findings = scan(source, (program, sourceFile) => {
+    const checker = program.getTypeChecker();
+    const getSymbolAtLocation = checker.getSymbolAtLocation.bind(checker);
+    context.mock.method(checker, 'getSymbolAtLocation', (node: Node) => {
+      if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) lookedUpWrites++;
+      return getSymbolAtLocation(node);
+    });
+    return checkPromiseUsage(sourceFile, 'main.ts', checker);
+  });
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5, 6, 7, 8, 9, 10, 11, 12],
+  );
+  assert.equal(lookedUpWrites, 2);
+});

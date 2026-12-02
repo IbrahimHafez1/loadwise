@@ -12,7 +12,9 @@ Some rules moved here from the performance and maintainability checkers and kept
 {/* loadwise:rules:start checker=reliability group=source-rules */}
 
 - [`assignment-in-condition`](/rules/reliability/assignment-in-condition) (high): A condition assigns with = where a comparison was probably meant.
+- [`async-array-predicate`](/rules/reliability/async-array-predicate) (high): A native synchronous array predicate definitely returns a promise.
 - [`async-callback-unhandled-rejection`](/rules/reliability/async-callback-unhandled-rejection) (high): An async callback given to an event emitter, timer or scheduler has no error handling, so a rejection is unhandled.
+- [`async-promise-executor`](/rules/reliability/async-promise-executor) (high): The built-in Promise constructor is given an async executor.
 - [`async-route-unhandled-rejection`](/rules/reliability/async-route-unhandled-rejection) (high): An Express 4 async route handler has no error handling, so a rejection never reaches the error middleware.
 - [`browser-not-closed`](/rules/reliability/browser-not-closed) (high): A Playwright or Puppeteer browser is not closed in a finally block, so an error leaves the process running.
 - [`check-then-update-race`](/rules/reliability/check-then-update-race) (high): A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates.
