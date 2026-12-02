@@ -152,7 +152,7 @@ function htmlDialect(file: string): TemplateDialect {
   return isAngularTemplate(file) ? 'angular' : 'html';
 }
 
-function markupDocument(file: string, text: string): MarkupDocument | undefined {
+export function markupDocument(file: string, text: string): MarkupDocument | undefined {
   const extension = path.extname(file).toLowerCase();
   if (extension === '.svelte') return templateDocument(file, text, 'svelte');
   if (extension === '.vue') {

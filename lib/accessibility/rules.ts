@@ -4,7 +4,7 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
+import { attributeNamed, serverTemplateMarker, staticAttributeText, walkElements } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
@@ -14,6 +14,7 @@ interface RuleContext extends FormContext {
   document: MarkupDocument;
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  staticMediaDocument: boolean;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -498,14 +499,53 @@ function isSwitchedOn(element: MarkupElement, name: string): boolean {
   return staticAttributeText(element, name) !== undefined;
 }
 
-const mediaAutoplay: ElementRule = (element, { document, ancestors }) => {
+const controlledAutoplayReview = 'Playback controls are present. Review whether the media should start by itself.';
+
+function uncertainMediaMarkup(element: MarkupElement): boolean {
+  return (
+    isPossiblyHidden(element) ||
+    mayPreventTabFocus(element) ||
+    element.isConditional === true ||
+    element.attributes.some(({ name, value }) => name.startsWith('on') || value.kind === 'dynamic')
+  );
+}
+
+function canReviewNativeMedia(element: MarkupElement, context: RuleContext): boolean {
+  return (
+    context.staticMediaDocument &&
+    !uncertainMediaMarkup(element) &&
+    !context.ancestors.some(uncertainMediaMarkup) &&
+    isSwitchedOn(element, 'controls') &&
+    Boolean(staticAttributeText(element, 'src')?.trim())
+  );
+}
+
+const mediaAutoplay: ElementRule = (element, context) => {
+  const { document, ancestors } = context;
   if (!element.isIntrinsic || (element.tagName !== 'video' && element.tagName !== 'audio')) return [];
   if (element.hasSpreadAttributes || !isSwitchedOn(element, 'autoplay') || hasAttribute(element, 'muted')) return [];
   // Visible controls let the user pause it, and a player opened on request starts on purpose. Controls on a media
   // element that is hidden are not there to use.
   const hasUsableControls =
     hasAttribute(element, 'controls') && !isCertainlyHidden(element) && !ancestors.some(isCertainlyHidden);
-  if (hasUsableControls) return [];
+  if (hasUsableControls) {
+    if (
+      !canReviewNativeMedia(element, context) ||
+      element.attributes.filter(({ name }) => name === 'autoplay').length !== 1
+    )
+      return [];
+    return [
+      {
+        ...finding(
+          document,
+          element,
+          'a11y-media-autoplay',
+          `This <${element.tagName}> starts playback automatically. Review whether the user should start playback with the supplied controls.`,
+        ),
+        contextualReason: controlledAutoplayReview,
+      },
+    ];
+  }
   return [
     finding(
       document,
@@ -513,6 +553,25 @@ const mediaAutoplay: ElementRule = (element, { document, ancestors }) => {
       'a11y-media-autoplay',
       `This <${element.tagName}> starts playing on its own with sound, which talks over screen readers and cannot be stopped easily. Remove autoplay, or add muted or visible controls.`,
     ),
+  ];
+};
+
+const videoCaptionsReview: ElementRule = (element, context) => {
+  if (element.tagName !== 'video' || !canReviewNativeMedia(element, context) || hasAttribute(element, 'muted'))
+    return [];
+  if (element.children.some((child) => child.tagName === 'track' || !child.isIntrinsic || child.hasSpreadAttributes))
+    return [];
+  const { document } = context;
+  return [
+    {
+      ...finding(
+        document,
+        element,
+        'a11y-video-captions-review',
+        'This video has no visible captions track. Review whether the media needs captions or already provides them.',
+      ),
+      contextualReason: 'Static markup cannot establish whether the video has speech, is silent, or embeds captions.',
+    },
   ];
 };
 
@@ -579,6 +638,7 @@ const elementRules: readonly ElementRule[] = [
   viewportZoomDisabled,
   linkTextNotDescriptive,
   mediaAutoplay,
+  videoCaptionsReview,
   inputMissingAutocomplete,
 ];
 
@@ -666,13 +726,27 @@ function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): 
   return walk.findings;
 }
 
+function hasScriptElement(document: MarkupDocument): boolean {
+  if (!/<script(?=[\s/>])/i.test(document.text)) return false;
+  for (const element of walkElements(document.roots)) {
+    if (element.tagName === 'script') return true;
+  }
+  return false;
+}
+
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
+  const otherTemplates = includesOtherTemplates(document);
   const context: RuleContext = {
     document,
     ancestors: stack,
     ...formAndLabelTargets(document),
-    includesOtherTemplates: includesOtherTemplates(document),
+    includesOtherTemplates: otherTemplates,
+    staticMediaDocument:
+      document.standaloneHtml === true &&
+      plainHtmlFile.test(document.file) &&
+      !otherTemplates &&
+      !hasScriptElement(document),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
@@ -682,4 +756,4 @@ function checkMarkup(document: MarkupDocument): Finding[] {
   return findings;
 }
 
-export { checkMarkup };
+export { checkMarkup, controlledAutoplayReview };

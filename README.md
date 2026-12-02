@@ -1072,6 +1072,7 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 | <a id="a11y-media-autoplay"></a>[`a11y-media-autoplay`](docs/rules/accessibility/a11y-media-autoplay.md)                                     | medium | A video or audio element plays on its own with sound, so it talks over screen readers.                                       |
 | <a id="a11y-missing-form-label"></a>[`a11y-missing-form-label`](docs/rules/accessibility/a11y-missing-form-label.md)                         | high   | A form control has no label, so screen readers announce it without its purpose.                                              |
 | <a id="a11y-positive-tabindex"></a>[`a11y-positive-tabindex`](docs/rules/accessibility/a11y-positive-tabindex.md)                            | medium | A positive tabindex reorders keyboard focus away from the visual order.                                                      |
+| <a id="a11y-video-captions-review"></a>[`a11y-video-captions-review`](docs/rules/accessibility/a11y-video-captions-review.md)                | low    | A native video with controls has no visible evidence of captions.                                                            |
 | <a id="a11y-viewport-zoom-disabled"></a>[`a11y-viewport-zoom-disabled`](docs/rules/accessibility/a11y-viewport-zoom-disabled.md)             | high   | The viewport meta tag disables zoom, so people with low vision cannot enlarge the page.                                      |
 
 <!-- loadwise:rules:end -->

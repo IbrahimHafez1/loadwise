@@ -476,6 +476,7 @@
               "rules/accessibility/a11y-media-autoplay",
               "rules/accessibility/a11y-missing-form-label",
               "rules/accessibility/a11y-positive-tabindex",
+              "rules/accessibility/a11y-video-captions-review",
               "rules/accessibility/a11y-viewport-zoom-disabled"
             ]
           }
@@ -547,6 +548,10 @@
     {
       "source": "/rules/a11y-positive-tabindex",
       "destination": "/rules/accessibility/a11y-positive-tabindex"
+    },
+    {
+      "source": "/rules/a11y-video-captions-review",
+      "destination": "/rules/accessibility/a11y-video-captions-review"
     },
     {
       "source": "/rules/a11y-viewport-zoom-disabled",

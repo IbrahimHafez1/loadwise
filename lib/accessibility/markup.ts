@@ -62,6 +62,8 @@ export interface MarkupElement {
 /** One file's elements, with the file path findings use. */
 export interface MarkupDocument {
   file: string;
+  /** The template parser identified standalone HTML markup. */
+  standaloneHtml?: boolean;
   /** The top-level elements; each element carries its children. */
   roots: readonly MarkupElement[];
   /** Text for content checks. Escaped Angular literals are decoded here, while positions refer to the original source file. */
