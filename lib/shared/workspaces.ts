@@ -12,7 +12,6 @@ import { workspaceGitEntries } from '../maintainability/cli/git-inventory.js';
 import {
   isWithin,
   scopedWorkspaceDirectories,
-  selectWorkspaces,
   workspaceBoundary,
   workspaceBoundaryError,
 } from './workspace-selection.js';
@@ -568,7 +567,6 @@ export {
   isWithin,
   missingPackageBase,
   projectConfig,
-  selectWorkspaces,
   configlessSources,
   configlessCoverage,
   requireCompleteConfiglessSources,

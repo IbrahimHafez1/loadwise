@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { realTarget } from './system/real-target.js';
 import type { WorkspaceDirectory } from './workspaces.js';
@@ -75,38 +74,4 @@ function scopedWorkspaceDirectories(
   });
 }
 
-function realDirectory(directory: string): string {
-  try {
-    return fs.realpathSync.native(directory);
-  } catch {
-    return path.resolve(directory);
-  }
-}
-
-// A selector is a package name or a path to its folder, relative to the working directory or to the
-// root.
-function selectWorkspaces<Workspace extends WorkspaceDirectory>(
-  packages: readonly Workspace[],
-  root: string,
-  selectors: readonly string[],
-  caller = process.cwd(),
-): readonly Workspace[] {
-  if (!selectors.length) return packages;
-  const chosen = new Set<Workspace>();
-  for (const selector of selectors) {
-    const resolvedCandidates = [path.resolve(caller, selector), path.resolve(root, selector)];
-    const candidates = new Set(resolvedCandidates);
-    const realCandidates = new Set(resolvedCandidates.map(realDirectory));
-    const matched = packages.filter(
-      ({ name, directory }) =>
-        name === selector || candidates.has(directory) || realCandidates.has(realDirectory(directory)),
-    );
-    if (!matched.length) {
-      throw new Error(`--workspace ${selector} matches no workspace package.`);
-    }
-    for (const entry of matched) chosen.add(entry);
-  }
-  return packages.filter((entry) => chosen.has(entry));
-}
-
-export { isWithin, scopedWorkspaceDirectories, selectWorkspaces, workspaceBoundary, workspaceBoundaryError };
+export { isWithin, scopedWorkspaceDirectories, workspaceBoundary, workspaceBoundaryError };

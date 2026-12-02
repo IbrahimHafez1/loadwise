@@ -965,22 +965,20 @@ test('fixes guard nested workspace containers within the selected scope', (conte
   assert.doesNotMatch(scan.stderr, /workspace group/);
 });
 
-test('selectWorkspaces matches path selectors according to filesystem case sensitivity', async (context) => {
-  const { selectWorkspaces } = await import('../../lib/shared/workspaces.js');
+test('workspace discovery matches path selectors according to filesystem case sensitivity', (context) => {
   const root = monorepo(context, {
     'package.json': { workspaces: ['packages/*'] },
     'packages/Web/package.json': { name: 'web-pkg' },
     'packages/Web/tsconfig.json': {},
     'packages/Web/index.ts': quietSource,
   });
-  const { packages } = discoverWorkspaces(root);
-  assert.equal(selectWorkspaces(packages, root, ['web-pkg']).length, 1);
-  assert.equal(selectWorkspaces(packages, root, ['./packages/Web']).length, 1);
+  assert.equal(discoverWorkspaces(root, ['web-pkg'], root).packages.length, 1);
+  assert.equal(discoverWorkspaces(root, ['./packages/Web'], root).packages.length, 1);
 
   const lowerExists = fs.existsSync(path.join(root, 'packages', 'web'));
   if (lowerExists) {
-    assert.equal(selectWorkspaces(packages, root, ['./packages/web']).length, 1);
+    assert.equal(discoverWorkspaces(root, ['./packages/web'], root).packages.length, 1);
   } else {
-    assert.throws(() => selectWorkspaces(packages, root, ['./packages/web']), /matches no workspace package/);
+    assert.throws(() => discoverWorkspaces(root, ['./packages/web'], root), /matches no workspace package/);
   }
 });
