@@ -367,6 +367,7 @@
                   "rules/security/cors-credentials-any-origin",
                   "rules/security/cors-origin-regex-unanchored",
                   "rules/security/database-error-in-response",
+                  "rules/security/discarded-signature-verification-result",
                   "rules/security/dockerfile-add-remote-url",
                   "rules/security/dockerfile-runs-as-root",
                   "rules/security/dockerfile-secret-in-build",
@@ -450,6 +451,7 @@
                   "rules/security/java-sql-string-concat",
                   "rules/security/python-insecure-deserialization",
                   "rules/security/python-requests-tls-verify-disabled",
+                  "rules/security/python-sqlite-unbound-value",
                   "rules/security/python-subprocess-shell-true",
                   "rules/security/python-unsafe-yaml-load",
                   "rules/security/rust-command-shell",
@@ -766,6 +768,10 @@
     {
       "source": "/rules/discarded-error-result",
       "destination": "/rules/reliability/discarded-error-result"
+    },
+    {
+      "source": "/rules/discarded-signature-verification-result",
+      "destination": "/rules/security/discarded-signature-verification-result"
     },
     {
       "source": "/rules/dockerfile-add-remote-url",
@@ -1494,6 +1500,10 @@
     {
       "source": "/rules/python-requests-tls-verify-disabled",
       "destination": "/rules/security/python-requests-tls-verify-disabled"
+    },
+    {
+      "source": "/rules/python-sqlite-unbound-value",
+      "destination": "/rules/security/python-sqlite-unbound-value"
     },
     {
       "source": "/rules/python-subprocess-shell-true",

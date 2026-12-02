@@ -21,6 +21,8 @@ const descriptionByRule = {
     'Process.Start launches an external process and risks command injection with untrusted arguments.',
   'database-error-in-response': 'An HTTP response includes a raw database error message.',
   'dependency-known-vulnerability': 'A resolved dependency version is listed in a published vulnerability advisory.',
+  'discarded-signature-verification-result':
+    'A standalone call discards the result of Node.js synchronous signature verification.',
   'dockerfile-add-remote-url': 'A Dockerfile ADD instruction retrieves a resource from a remote URL.',
   'dockerfile-runs-as-root': 'The final image selects root or inherits an unverified base-image user.',
   'dockerfile-secret-in-build': 'A Dockerfile exposes a secret through a build argument or environment variable.',
@@ -85,6 +87,7 @@ const descriptionByRule = {
   'python-insecure-deserialization': 'pickle or marshal deserialization of untrusted data can execute arbitrary code.',
   'python-requests-tls-verify-disabled':
     'Calling Python requests with verify=False disables TLS certificate verification.',
+  'python-sqlite-unbound-value': 'A Python sqlite3 query inserts a value into SQL text instead of binding it.',
   'python-subprocess-shell-true':
     'subprocess with shell=True or os.system passes input through a shell, risking command injection.',
   'python-unsafe-yaml-load': 'yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.',

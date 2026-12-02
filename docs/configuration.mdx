@@ -5,6 +5,8 @@ description: "The loadwise.config.json file, rule levels, overrides and impact l
 
 One optional file, `loadwise.config.json`, sets the defaults for every checker. `loadwise check` looks for it in the checked directory and each checker command (`loadwise perf`, `rel`, `maint`, `sec` or `a11y`) in the project folder; `--config <file>` on `check` (`--loadwise-config <file>` on the checker commands) names another one. Add `$schema` for editor completion and validation.
 
+Select a `.jsonc` file explicitly to use `//` line comments or `/* … */` block comments. Keep the rest of the file in strict JSON syntax. Syntax errors identify the file and include the line and column when available.
+
 ```json
 {
   "$schema": "./node_modules/loadwise/schema/loadwise.config.schema.json",
