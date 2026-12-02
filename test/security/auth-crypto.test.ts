@@ -13,6 +13,29 @@ function lines(findings: Finding[], ruleId: string) {
   return summary(findings, ruleId).map(([line]) => line);
 }
 
+test('discarded-signature-verification-result flags only standalone synchronous Node crypto.verify calls', () => {
+  const source = [
+    "import { verify as verifyReceipt } from 'node:crypto';",
+    "import * as crypto from 'crypto';",
+    'declare const body: Uint8Array, key: string, signature: Uint8Array;',
+    "verifyReceipt('sha256', body, key, signature);",
+    '(crypto.verify(null, body, key, signature));',
+    "const verified = verifyReceipt('sha256', body, key, signature);",
+    "export const check = () => verifyReceipt('sha256', body, key, signature);",
+    "verifyReceipt('sha256', body, key, signature, (_error, result) => use(result));",
+    "if (verifyReceipt('sha256', body, key, signature)) use(true);",
+    "function local(verifyReceipt: (...values: unknown[]) => boolean) { verifyReceipt('sha256', body, key, signature); }",
+    "const chunkVerifier = crypto.createVerify('sha256');",
+    'chunkVerifier.verify(key, signature);',
+    "const verificationArguments = ['sha256', body, key, signature] as const;",
+    'verifyReceipt(...verificationArguments);',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source, {});
+  for (const findings of [typed, untyped]) {
+    assert.deepEqual(lines(findings, 'discarded-signature-verification-result'), [4, 5]);
+  }
+});
+
 test('secret-compared-non-constant-time reports digests and secret-named values compared with request input', () => {
   const source = [
     "import express from 'express';",
@@ -340,6 +363,32 @@ test('tls-verification-disabled follows the effective option across local object
     'export const fifth = { ...shared, rejectUnauthorized: true };',
   ].join('\n');
   assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [4, 5]);
+});
+
+test('tls-verification-disabled reports a Node HTTPS agent that discards the hostname verifier result', () => {
+  const source = [
+    "import { Agent as HttpsAgent } from 'node:https';",
+    "import { checkServerIdentity as checkHostname } from 'node:tls';",
+    "import * as tls from 'tls';",
+    'new HttpsAgent({ checkServerIdentity(host, cert) { checkHostname(host, cert); } });',
+    'new HttpsAgent({ checkServerIdentity: (host, cert) => { tls.checkServerIdentity(host, cert); return; } });',
+    'new HttpsAgent({ checkServerIdentity: checkHostname });',
+    'new HttpsAgent({ checkServerIdentity: (host, cert) => checkHostname(host, cert) });',
+    'new HttpsAgent({ checkServerIdentity(host, cert) { const error = checkHostname(host, cert); if (error) throw error; } });',
+    'new HttpsAgent({ checkServerIdentity(host, cert) { const checkHostname = verifyManually; checkHostname(host, cert); } });',
+    'new HttpsAgent({ checkServerIdentity(host, cert) { checkHostname(host, cert); }, ...externalOptions });',
+    'new OtherAgent({ checkServerIdentity(host, cert) { checkHostname(host, cert); } });',
+    "if (process.env.NODE_ENV === 'development') new HttpsAgent({ checkServerIdentity(host, cert) { checkHostname(host, cert); } });",
+    "new HttpsAgent({ get checkServerIdentity() { checkHostname('example.test', fixtureCertificate); } });",
+  ].join('\n');
+  const findings = lint(source);
+  assert.deepEqual(summary(findings, 'tls-verification-disabled'), [
+    [4, false],
+    [5, false],
+    [12, true],
+  ]);
+  const verifierFindings = findings.filter(({ ruleId }) => ruleId === 'tls-verification-disabled');
+  assert.ok(verifierFindings.every(({ message }) => message.includes('hostname verification')));
 });
 
 test('tls-verification-disabled keeps caller-controlled options contextual', () => {
