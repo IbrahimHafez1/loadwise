@@ -81,6 +81,13 @@ rule:
         - pattern: $SET.ToArray().Length
         - pattern: (await $SET.ToListAsync()).Count
         - pattern: (await $SET.ToArrayAsync()).Length
+    - not:
+        inside:
+          kind: invocation_expression
+          field: function
+          has:
+            field: arguments
+            has: { kind: argument }
     - inside:
         kind: class_declaration
         stopBy: end
@@ -125,6 +132,12 @@ rule:
                 has: { field: name, pattern: $SET }
               - kind: variable_declarator
                 has: { field: name, pattern: $SET }
+    - not:
+        inside:
+          kind: foreach_statement
+          field: body
+          stopBy: end
+          has: { field: left, pattern: $SET }
 constraints:
   SET: { kind: identifier }
 
@@ -208,6 +221,12 @@ rule:
                 has: { field: name, pattern: $SET }
               - kind: variable_declarator
                 has: { field: name, pattern: $SET }
+    - not:
+        inside:
+          kind: foreach_statement
+          field: body
+          stopBy: end
+          has: { field: left, pattern: $SET }
 constraints:
   SET: { kind: identifier }
   METHOD:

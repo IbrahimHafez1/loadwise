@@ -221,6 +221,13 @@ class Store : DbContext {
     }
     var batch = await Orders.Where(order => ids.Contains(order.Id)).ToListAsync();
   }
+  public void Shadowed(int[] ids, List<List<Order>> batches) {
+    foreach (var Orders in batches) {
+      foreach (var id in ids) {
+        _ = Orders.FirstOrDefault(order => order.Id == id);
+      }
+    }
+  }
 }
 class Order { public int Id; public int id; public string Name = ""; }`,
     });
@@ -249,13 +256,23 @@ class Store : DbContext {
   int Fast() => Orders.Count();
   int Local(List<Order> rows) => rows.ToList().Count;
   int Shadowed(List<Order> Orders) => Orders.ToList().Count;
+  int SlowCall() => Orders.ToList().Count();
+  async Task<int> SlowAsync() => (await Orders.ToListAsync()).Count();
+  int LocalPredicate() => Orders.ToList().Count(order => ClientOnlyCheck(order));
+  async Task<int> LocalPredicateAsync() => (await Orders.ToListAsync()).Count(order => ClientOnlyCheck(order));
+  void LoopShadowed(List<List<Order>> batches) {
+    foreach (var Orders in batches) {
+      _ = Orders.ToList().Count;
+    }
+  }
+  bool ClientOnlyCheck(Order order) => true;
 }
 class Order {}`,
     });
     const result = await checkPolyglot([directory]);
     assert.deepEqual(
       result.findings.filter(({ ruleId }) => ruleId === 'csharp-ef-count-materialized').map(({ line }) => line),
-      [6, 7],
+      [6, 7, 11, 12],
     );
   },
 );
