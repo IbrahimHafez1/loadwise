@@ -23,17 +23,27 @@ function isUncertainMarkup(element: MarkupElement): boolean {
 // The tokenizer keeps attribute source text, including numeric and named HTML references.
 const possibleCharacterReference = /&(?:#(?:x[\da-f]|\d)|[a-z])/i;
 
+function svgAncestorMayHide(ancestors: readonly MarkupElement[]): boolean {
+  let inSvg = false;
+  for (const ancestor of ancestors) {
+    if (isUncertainMarkup(ancestor) || isPossiblyHidden(ancestor)) return true;
+    inSvg ||= ancestor.tagName === 'svg';
+    if (inSvg && isStaticValue(ancestor, 'display', 'none')) return true;
+    // The presentation attribute has no effect on HTML descendants of foreignObject.
+    if (ancestor.tagName === 'foreignobject') inSvg = false;
+  }
+  return false;
+}
+
 function svgImageMissingName(
   element: MarkupElement,
   { document, ancestors, documentIds }: DocumentReferenceContext,
 ): Finding[] {
   if (element.tagName !== 'svg' || isUncertainMarkup(element) || !isStaticValue(element, 'role', 'img')) return [];
-  if (
-    isPossiblyHidden(element) ||
-    ancestors.some((ancestor) => isUncertainMarkup(ancestor) || isPossiblyHidden(ancestor))
-  )
+  if (isPossiblyHidden(element) || isStaticValue(element, 'display', 'none') || svgAncestorMayHide(ancestors))
     return [];
   if (maySupplyName(element, 'aria-label')) return [];
+  if (attributeNamed(element, 'dangerouslysetinnerhtml')?.value.kind === 'dynamic') return [];
   const reference = attributeNamed(element, 'aria-labelledby');
   if (
     reference?.value.kind === 'dynamic' ||

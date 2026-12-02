@@ -15,16 +15,35 @@ function referenceFindings(body: string) {
   );
 }
 
+function jsxNameFindings(markup: string) {
+  const file = 'App.tsx';
+  const source = `const view = ${markup};`;
+  const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
+  return checkMarkup(jsxDocument(sourceFile, file)).filter(({ ruleId }) => ruleId === svgNameRule);
+}
+
 test('static HTML can prove an ordinary missing or duplicate reference and an unnamed image', () => {
   const findings = referenceFindings(
-    '<span id="shipping">Shipping</span><span id="shipping">Dispatch</span>' +
-      '<p aria-describedby="shipping unavailable"></p><svg role="img"></svg>',
+    [
+      '',
+      '  <span id="shipping">Shipping</span>',
+      '    <span id="shipping">Dispatch</span>',
+      '    <p aria-describedby="shipping unavailable"></p>',
+      '  <svg role="img"></svg>',
+    ].join('\n'),
   );
   assert.deepEqual(
-    findings.map(({ ruleId }) => ruleId),
-    [idReferenceRule, idReferenceRule, svgNameRule],
+    findings.map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+    [
+      { ruleId: idReferenceRule, line: 4, column: 8 },
+      { ruleId: idReferenceRule, line: 4, column: 8 },
+      { ruleId: svgNameRule, line: 5, column: 3 },
+    ],
   );
-  assert.equal(Array.isArray(findings[0].related) && findings[0].related.length, 2);
+  assert.deepEqual(findings[0].related, [
+    { file: 'orders.html', line: 2, column: 3 },
+    { file: 'orders.html', line: 3, column: 5 },
+  ]);
   assert.match(findings[1].message, /no matching ID/);
 });
 
@@ -70,10 +89,34 @@ test('SVG images require nonblank direct titles in HTML and JSX', () => {
     ['<title>Orders</title>', true],
     ['<title>{currentTitle}</title>', true],
   ] as const) {
-    const file = 'App.tsx';
-    const source = `const view = <svg role="img">${title}</svg>;`;
-    const sourceFile = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX);
-    const findings = checkMarkup(jsxDocument(sourceFile, file)).filter(({ ruleId }) => ruleId === svgNameRule);
-    assert.equal(findings.length, named ? 0 : 1, title);
+    assert.equal(jsxNameFindings(`<svg role="img">${title}</svg>`).length, named ? 0 : 1, title);
   }
+});
+
+test('SVG naming stays uncertain when a JSX prop can render the title', () => {
+  assert.deepEqual(
+    jsxNameFindings('<svg role="img" dangerouslySetInnerHTML={{ __html: "<title>Orders</title>" }} />'),
+    [],
+  );
+  assert.equal(jsxNameFindings('<svg role="img" />').length, 1);
+});
+
+test('SVG display suppression applies to the image and its SVG ancestors', () => {
+  for (const markup of [
+    '<svg role="img" display="none"></svg>',
+    '<svg><g display="none"><svg role="img"></svg></g></svg>',
+    '<svg display="none"><svg role="img"></svg></svg>',
+  ]) {
+    assert.deepEqual(referenceFindings(markup), [], markup);
+    assert.deepEqual(jsxNameFindings(markup), [], markup);
+  }
+  for (const markup of [
+    '<svg role="img" display="inline"></svg>',
+    '<svg><g display="inline"><svg role="img"></svg></g></svg>',
+    '<div display="none"><svg role="img"></svg></div>',
+    '<svg><foreignObject><div display="none"><svg role="img"></svg></div></foreignObject></svg>',
+  ]) {
+    assert.equal(referenceFindings(markup).length, 1, markup);
+  }
+  assert.equal(jsxNameFindings('<svg role="img" display="inline" />').length, 1);
 });
