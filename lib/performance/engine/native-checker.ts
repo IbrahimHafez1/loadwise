@@ -123,6 +123,7 @@ function adaptProgram(program: NativeProgram, options: CompilerOptions = {}): Pr
   const arrayTypeFlags = new WeakMap<NativeType, boolean>();
   const baseTypesCache = new WeakMap<NativeType, AdaptedType[]>();
   const typeArgumentsCache = new WeakMap<NativeType, AdaptedType[]>();
+  const propertyLookups = new WeakMap<NativeType, Map<string, AdaptedSymbol | undefined>>();
   let toolingSources: SourceFile[] | undefined;
 
   function isDefaultLibrary(file: SourceFile): boolean {
@@ -332,7 +333,16 @@ function adaptProgram(program: NativeProgram, options: CompilerOptions = {}): Pr
       if (!(nativeType.objectFlags & ObjectFlags.Reference)) return false;
       return ((nativeType.getTarget()?.objectFlags ?? 0) & ObjectFlags.Tuple) !== 0;
     },
-    getPropertyOfType: (type, name) => adaptSymbol(native.getPropertyOfType(nativeTypeOf(type), name)),
+    getPropertyOfType(type, name) {
+      const nativeType = nativeTypeOf(type);
+      let properties = propertyLookups.get(nativeType);
+      if (!properties) {
+        properties = new Map();
+        propertyLookups.set(nativeType, properties);
+      }
+      if (!properties.has(name)) properties.set(name, adaptSymbol(native.getPropertyOfType(nativeType, name)));
+      return properties.get(name);
+    },
     // TypeScript 6 names the value type `type`; the native API calls it `valueType`.
     getIndexInfosOfType: (type) =>
       native.getIndexInfosOfType(nativeTypeOf(type)).map((info) => ({

@@ -5,10 +5,16 @@ import test from 'node:test';
 import { tempDirectory, tempProject } from '../../shared/temp-project.js';
 import assert from 'node:assert/strict';
 import type { Node } from 'typescript';
-import type { Finding } from '../../../lib/shared/types.js';
+import type { Finding, ProgramAdapter } from '../../../lib/shared/types.js';
+import type { PerformancePolicy } from '../../../lib/performance/types/performance-policy.js';
+import { analyzeFile } from '../../../lib/performance/analyze.js';
+import { withSyntax } from '../../../lib/performance/engine/compiler.js';
 import { forEachSourceCandidate } from '../../../lib/performance/engine/native-checker.js';
 import { executable, requireNative } from '../../../lib/performance/engine/native-runtime.js';
+import nativeSyntax from '../../../lib/performance/engine/native-syntax.js';
+import { validateParallelReads } from '../../../lib/performance/query-loops/parallel-reads.js';
 import { packageRoot } from '../../../lib/shared/package-root.js';
+import { withNativeFixture } from '../native-fixture.js';
 
 const root = packageRoot;
 const bin = path.join(root, 'dist/bin/loadwise.js');
@@ -151,6 +157,128 @@ test('native frontend and phase 5 dispatch visits only the selected syntax in co
     }
   } finally {
     api.close();
+  }
+});
+
+const viewSource = `import { useEffect } from 'react';
+export function Page() {
+  useEffect(() => { window.addEventListener('keydown', () => {}); }, []);
+  useEffect(() => { setInterval(() => {}, 100); }, []);
+  return <main />;
+}`;
+const workerSource = `import { fetchUser, fetchPosts } from '@app/reads';
+export async function render(rows: string[], id: string) {
+  const user = await fetchUser(id);
+  const posts = await fetchPosts(id);
+  const matched = rows.filter(row => JSON.stringify(row) !== JSON.stringify(posts));
+  return [user, matched.filter(row => JSON.stringify(row) !== JSON.stringify(user))];
+}`;
+const nativeDependencies = {
+  'node_modules/react/index.d.ts': 'export function useEffect(handle: () => void, deps: unknown[]): void;',
+  'node_modules/@app/reads/index.d.ts': [
+    'export function fetchUser(id: string): Promise<string>;',
+    'export function fetchPosts(id: string): Promise<string>;',
+  ].join('\n'),
+};
+
+type ScanRoute = 'indexed' | 'split' | 'recursive';
+
+function measureNativeScan(file: string, text: string, route: ScanRoute, policy?: PerformancePolicy) {
+  return withNativeFixture(
+    file,
+    { ...nativeDependencies, [file]: text },
+    (adapter, source) => {
+      let visits = 0;
+      let fullFileCandidates = 0;
+      let usedCandidates = false;
+      const syntax: typeof nativeSyntax = {
+        ...nativeSyntax,
+        forEachChild(node, visit) {
+          if (node.getSourceFile() === source) visits++;
+          return nativeSyntax.forEachChild(node, visit);
+        },
+      };
+      const program: ProgramAdapter = {
+        ...adapter,
+        forEachSourceCandidate:
+          route !== 'recursive'
+            ? (file, core, full) => {
+                usedCandidates = true;
+                adapter.forEachSourceCandidate?.(
+                  file,
+                  (node) => {
+                    visits++;
+                    core(node);
+                  },
+                  full &&
+                    ((node) => {
+                      visits++;
+                      fullFileCandidates++;
+                      full(node);
+                    }),
+                );
+              }
+            : undefined,
+      };
+      // A visitor supplied by the caller uses a core candidate pass and the separate full-file walks.
+      const splitVisitor: ProgramAdapter['forEachSourceCandidate'] = (file, visit) =>
+        program.forEachSourceCandidate?.(file, visit);
+      const start = performance.now();
+      const findings = withSyntax(syntax, () =>
+        analyzeFile(program, source, policy, route === 'split' ? splitVisitor : undefined),
+      );
+      const elapsedMs = performance.now() - start;
+      return {
+        findings,
+        elapsedMs,
+        visits,
+        materialized: source.nodes.filter(Boolean).length,
+        fullFileCandidates,
+        usedCandidates,
+      };
+    },
+    ['es2022', 'dom'],
+  );
+}
+
+test('native full-file dispatch preserves ordered findings and leaves control routes intact', { skip }, (context) => {
+  const parallelReads = validateParallelReads([{ from: '@app/reads', exports: ['fetchUser', 'fetchPosts'] }]);
+  const cases = [
+    { file: 'view.tsx', text: viewSource, rule: 'react-missing-cleanup', expected: 2, dispatch: true },
+    { file: 'worker.ts', text: workerSource, rule: 'json-stringify-in-loop', expected: 2, dispatch: true },
+    {
+      file: 'worker.ts',
+      text: workerSource,
+      rule: 'known-reads-awaited-serially',
+      expected: 1,
+      dispatch: false,
+      policy: { parallelReads },
+    },
+    { file: 'view.test.tsx', text: viewSource, rule: 'react-missing-cleanup', expected: 0, dispatch: false },
+  ];
+  for (const { file, text, rule, expected, dispatch, policy } of cases) {
+    const indexed = measureNativeScan(file, text, 'indexed', policy);
+    const recursive = measureNativeScan(file, text, 'recursive', policy);
+    assert.deepEqual(indexed.findings, recursive.findings, file);
+    assert.equal(indexed.findings.filter(({ ruleId }) => ruleId === rule).length, expected, file);
+    assert.equal(indexed.fullFileCandidates > 0, dispatch, file);
+    assert.equal(indexed.usedCandidates, !policy, file);
+    if (!dispatch) continue;
+    const split = measureNativeScan(file, text, 'split', policy);
+    assert.deepEqual(indexed.findings, split.findings, file);
+    for (const [route, sample] of [
+      ['indexed', indexed],
+      ['split', split],
+      ['recursive', recursive],
+    ] as const) {
+      context.diagnostic(
+        `${file} ${route}: ${sample.visits} visits, ${sample.materialized} materialized, ${sample.elapsedMs.toFixed(2)} ms`,
+      );
+    }
+    assert.ok(indexed.visits < recursive.visits, file);
+    assert.ok(indexed.materialized <= recursive.materialized, file);
+    assert.ok(indexed.visits < split.visits, file);
+    assert.ok(indexed.materialized <= split.materialized, file);
   }
 });
 
