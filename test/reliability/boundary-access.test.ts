@@ -470,6 +470,67 @@ test('distinguishes tracked, source-relative package manifest fields from unveri
   assert.deepEqual(lineCount(findings), [9, 12, 13, 16, 19]);
 });
 
+test('keeps verified manifest primitives through calls and subsequent reads, but withholds proof after object escapes', () => {
+  const source = [
+    "import fs from 'node:fs';",
+    'declare function consume(value: unknown): void;',
+    "const manifest = JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));",
+    'consume(manifest.scripts.build);',
+    'export const scriptLength = manifest.scripts.test.length;',
+    'consume(manifest.scripts);',
+    'export const afterCall = manifest.scripts.test;',
+    "const other = JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));",
+    'const wrapped = { other };',
+    'export const afterAlias = other.scripts.test;',
+    "const shared = JSON.parse(fs.readFileSync(new URL('../../../package.json', import.meta.url), 'utf8'));",
+    'export { shared };',
+    'export function afterExport() { return shared.scripts.test; }',
+  ].join('\n');
+  const findings = withProgram(source, {}, (program, file) =>
+    checkBoundaryAccess(file, 'source/tool.ts', program.getTypeChecker()),
+  );
+  assert.deepEqual(lineCount(findings), [7, 10, 13]);
+});
+
+test('requires a committed manifest that matches the file read at runtime', (context) => {
+  const directory = scratch(context);
+  const projectManifest = path.join(directory, 'package.json');
+  const source = [
+    "import fs from 'node:fs';",
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'export const command = manifest.scripts.build;',
+  ].join('\n');
+  const git = (...args: string[]) => {
+    const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+  };
+  git('init', '--quiet');
+  fs.writeFileSync(projectManifest, '{"scripts":{"build":"original"}}\n');
+  git('add', 'package.json');
+  const analyzeManifest = () => {
+    const file = path.join(directory, 'tool.mts');
+    fs.writeFileSync(file, source);
+    const program = ts.createProgram([file], { noEmit: true, types: [], module: ts.ModuleKind.NodeNext });
+    const sourceFile = program.getSourceFile(file);
+    assert.ok(sourceFile);
+    return lineCount(checkBoundaryAccess(sourceFile, 'source/tool.mts', program.getTypeChecker()));
+  };
+  assert.deepEqual(analyzeManifest(), [3]);
+  git(
+    '-c',
+    'user.name=Fixture',
+    '-c',
+    'user.email=fixture@example.invalid',
+    'commit',
+    '--quiet',
+    '-m',
+    'Track manifest',
+  );
+  assert.deepEqual(analyzeManifest(), []);
+  fs.writeFileSync(projectManifest, '{"scripts":{"build":"modified"}}\n');
+  assert.deepEqual(analyzeManifest(), [3]);
+});
+
 test('does not report a project config file', (context) => {
   const configBody = 'export function b(req: Req) { return req.body.user.email; }';
   assert.deepEqual(analyze(context, configBody, true, 'ts', 'rollup.config.js').findings, []);
