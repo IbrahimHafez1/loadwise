@@ -120,6 +120,9 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 2. After it merges, tag the merge commit `vX.Y.Z` and push the tag. The `release` workflow runs the full check and stages the npm publish through Trusted Publishing (no token).
 3. Approve the staged version on npmjs.com with 2FA; only then does it go live. A `-` in the version (for example `v0.6.0-rc.1`) publishes under the `next` dist-tag instead of `latest`. Approve stages in version order and reject an older pending one, since approving it later would move the dist-tag back to the older version.
 4. The GitHub release job waits up to two hours for npm approval, publishes the versioned VSIX editor packages as release assets, and moves the `v0` Action tag for a stable `v0.x` release. If the wait times out, approve the version and re-run the failed job.
+
+   If approval will be delayed, you can cancel the waiting GitHub release job after npm staging succeeds. After approving on npmjs.com, run the **release** workflow manually with `release-tag` and the original `source-run-id`. It checks the approved npm tarball and the release tag against the original run, then reuses its verified editor artifacts. Both artifact sets must still be available.
+
 5. If npm approval is still pending after a failure, settle the stage on npmjs.com before retrying. Approve a good build to continue from the published version, or reject the stage before staging it again. A duplicate stage fails with `409 Conflict`.
 6. After the GitHub release, the **Sentry release** workflow records the published version and associates its commit range when a previous release is available. Eligible tag pushes also upload source maps from the matching npm commit. If this step fails, retry the failed release jobs. To backfill release metadata for an existing public tag, run **Sentry release** manually. The manual backfill skips source maps.
 

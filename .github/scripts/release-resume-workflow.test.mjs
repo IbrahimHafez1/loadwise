@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+
+const repository = fileURLToPath(new URL('../..', import.meta.url));
+const workflow = fs.readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8');
+const version = '0.7.0';
+const commit = 'a'.repeat(40);
+
+function shellStep(name) {
+  const lines = workflow.split(/\r?\n/);
+  const nameIndex = lines.indexOf(`      - name: ${name}`);
+  assert.ok(nameIndex >= 0, `Missing workflow step: ${name}`);
+  const lineIndex = lines.indexOf('        run: |', nameIndex + 1);
+  assert.ok(lineIndex >= 0 && !lines.slice(nameIndex + 1, lineIndex).some((line) => line.startsWith('      - ')));
+  const endIndex = lines.findIndex((line, index) => index > lineIndex && line && !line.startsWith('          '));
+  return lines
+    .slice(lineIndex + 1, endIndex)
+    .map((line) => line.slice(10))
+    .join('\n');
+}
+
+function runStep(name, stubs, env, expectedStatus = 0) {
+  const bash = process.env.LOADWISE_TEST_BASH || 'bash';
+  const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-c', `${stubs}\n${shellStep(name)}`], {
+    cwd: repository,
+    env: { ...process.env, RELEASE_TAG: `v${version}`, ...env },
+    encoding: 'utf8',
+  });
+  assert.ifError(result.error);
+  assert.equal(result.status, expectedStatus, result.stderr || result.stdout);
+}
+
+function withFixture(context) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-release-resume-'));
+  context.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+test('release resumption passes the original run query and filters as separate arguments', (context) => {
+  const runner = withFixture(context);
+  const output = path.join(runner, 'output');
+  runStep(
+    'Verify the original run',
+    `gh() {
+      if [[ $# == 2 && $1 == api && $2 == /repos/test/loadwise/actions/runs/42 ]]; then
+        echo '{}'
+      elif [[ $# == 5 && $1 == api && $2 == '/repos/test/loadwise/actions/runs/42/jobs?filter=all' && $3 == --paginate && $4 == --jq && $5 == .jobs* ]]; then
+        echo '11'
+      else
+        echo 'Unexpected gh arguments' >&2; return 1
+      fi
+    }
+    jq() {
+      if [[ $# == 5 && $1 == -e && $2 == --arg && $3 == tag && $4 == v${version} && $5 == .event* ]]; then
+        echo true
+      elif [[ $# == 2 && $1 == -er && $2 == .head_sha* ]]; then
+        echo '${commit}'
+      else
+        echo 'Unexpected jq arguments' >&2; return 1
+      fi
+    }`,
+    { SOURCE_RUN_ID: '42', GITHUB_REPOSITORY: 'test/loadwise', GITHUB_OUTPUT: output, RUNNER_TEMP: runner },
+  );
+  assert.equal(fs.readFileSync(output, 'utf8').trim(), `commit=${commit}`);
+});
+
+test('release resumption passes registry metadata and verified bytes to the real verifier', (context) => {
+  const runner = withFixture(context);
+  const packageDirectory = path.join(runner, 'release-package');
+  const artifact = Buffer.from('verified package fixture');
+  const integrity = 'sha512-' + createHash('sha512').update(artifact).digest('base64');
+  fs.mkdirSync(packageDirectory);
+  fs.writeFileSync(path.join(packageDirectory, `loadwise-${version}.tgz`), artifact);
+  const metadata = JSON.stringify({ name: 'loadwise', version, gitHead: commit, dist: { integrity } });
+  runStep(
+    'Match the approved registry version to the verified tarball',
+    `npm() {
+      if [[ $# != 3 || $1 != view || $2 != loadwise@${version} || $3 != --json ]]; then return 1; fi
+      echo '${metadata}'
+    }`,
+    { VERIFIED_COMMIT: commit, RUNNER_TEMP: runner },
+  );
+});
+
+test('tag checkout is verified after approval against either the push ref or the source run', () => {
+  const wait = workflow.indexOf('- name: Wait for the npm approval');
+  const guard = workflow.indexOf('- name: Recheck the verified commit before finalizing');
+  const download = workflow.indexOf('- name: Download the verified editor packages');
+  assert.ok(wait >= 0 && wait < guard && guard < download);
+  assert.match(
+    workflow.slice(guard, download),
+    /VERIFIED_REF: \$\{\{ github\.event_name == 'push' && github\.sha \|\| needs\.resume-verification\.outputs\.commit \}\}/,
+  );
+  const pushedTagObject = 'b'.repeat(40);
+  const otherCommit = 'c'.repeat(40);
+  const stubs = `git() {
+    if [[ $# == 6 && $1 == fetch && $2 == --quiet && $3 == --force && $4 == --depth=1 && $5 == origin && $6 == refs/tags/v${version} ]]; then
+      return 0
+    elif [[ $# == 2 && $1 == rev-parse && $2 == 'FETCH_HEAD^{commit}' ]]; then
+      echo "$LATEST_TAG"
+    elif [[ $# == 2 && $1 == rev-parse && $2 == HEAD ]]; then
+      echo "$CHECKED_OUT_HEAD"
+    elif [[ $# == 5 && $1 == rev-parse && $2 == --verify && $3 == --quiet && $4 == --end-of-options ]]; then
+      case "$5" in
+        '${pushedTagObject}^{commit}'|'${commit}^{commit}') echo '${commit}' ;;
+        *) return 1 ;;
+      esac
+    else
+      return 1
+    fi
+  }`;
+  for (const verifiedRef of [pushedTagObject, commit]) {
+    const env = { VERIFIED_REF: verifiedRef, CHECKED_OUT_HEAD: commit, LATEST_TAG: commit };
+    runStep('Recheck the verified commit before finalizing', stubs, env);
+    runStep('Recheck the verified commit before finalizing', stubs, { ...env, CHECKED_OUT_HEAD: otherCommit }, 1);
+    runStep('Recheck the verified commit before finalizing', stubs, { ...env, LATEST_TAG: otherCommit }, 1);
+  }
+});
+
+test('tag pushes require exact registry bytes before GitHub release finalization', (context) => {
+  const runner = withFixture(context);
+  const packageDirectory = path.join(runner, 'release-package');
+  const tarball = path.join(packageDirectory, `loadwise-${version}.tgz`);
+  const artifact = Buffer.from('verified push package fixture');
+  fs.mkdirSync(packageDirectory);
+  fs.writeFileSync(tarball, artifact);
+  const integrity = 'sha512-' + createHash('sha512').update(artifact).digest('base64');
+  const metadata = JSON.stringify({ name: 'loadwise', version, gitHead: commit, dist: { integrity } });
+  const stubs = `npm() { echo '${metadata}'; }
+    git() { if [[ $# == 2 && $1 == rev-parse && $2 == HEAD ]]; then echo '${commit}'; else return 1; fi; }`;
+  const step = 'Verify the approved push package before finalizing';
+  const op = workflow.indexOf(`- name: ${step}`);
+  assert.ok(op > workflow.indexOf('- name: Recheck the verified commit before finalizing'));
+  assert.ok(op < workflow.indexOf('- name: Create GitHub Release'));
+  runStep(step, stubs, { RUNNER_TEMP: runner });
+  fs.writeFileSync(tarball, 'different published bytes');
+  runStep(step, stubs, { RUNNER_TEMP: runner }, 1);
+});

@@ -284,17 +284,19 @@ function checkPluginHook(project: string): void {
   }
 }
 
-function main(): number {
+function main(packagedFile?: string): number {
   const started = performance.now();
   // The real path: Windows runners report an 8.3 short temp path, which the hook would not match with the payload.
   const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-pack-smoke-')));
   const project = path.join(root, 'project');
   fs.mkdirSync(project);
   try {
-    let tarball = '';
-    step('npm pack', () => {
-      tarball = packTarball(root);
-    });
+    let tarball = packagedFile ? path.resolve(packagedFile) : '';
+    if (!packagedFile) {
+      step('npm pack', () => {
+        tarball = packTarball(root);
+      });
+    }
     step(`npm install ${path.basename(tarball)}`, () => createProject(project, tarball));
     const cli = path.join(project, 'node_modules', 'loadwise', 'dist', 'bin', 'loadwise.js');
     step('npm exec loadwise --version', () => checkBinShim(project));
@@ -312,4 +314,4 @@ function main(): number {
   }
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) process.exitCode = main();
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) process.exitCode = main(process.argv[2]);
