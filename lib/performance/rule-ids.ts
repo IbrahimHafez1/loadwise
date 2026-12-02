@@ -265,7 +265,7 @@ const descriptionByRule = {
   'db-duplicate-index': 'A database index is covered by another index on the same table.',
   'db-missing-index': 'A query plan scans a table that a suggested index would let it seek.',
   'db-seq-scan-heavy-table': 'A large table is read by many sequential scans on the live database.',
-  'db-slow-query-plan': 'One of the slowest statements reads a table with a full table scan.',
+  'db-slow-query-plan': 'A plan uses full scans or large MySQL filesorts or temporary tables.',
   'db-unindexed-foreign-key': 'A foreign key on the live database has no index that leads with its columns.',
   'db-unused-index': 'A database index has not been scanned since statistics were last reset.',
   'dom-layout-thrashing':

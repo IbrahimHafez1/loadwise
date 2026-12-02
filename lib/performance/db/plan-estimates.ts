@@ -4,6 +4,7 @@ import type { JsonObject, JsonValue, MysqlTableAccess, PlanDocument, PlanNode } 
 import type {
   HypotheticalResult,
   MysqlFullScan,
+  MysqlPlanOperator,
   SeqScanCandidate,
   SizedTable,
   SourceLocation,
@@ -168,14 +169,48 @@ function isTableAccess(value: JsonObject): value is JsonObject & MysqlTableAcces
   return typeof value.access_type === 'string' && typeof value.table_name === 'string';
 }
 
-function* mysqlTableAccesses(value: JsonValue | undefined): Generator<MysqlTableAccess> {
+function* mysqlPlanNodes(value: JsonValue | undefined): Generator<JsonObject> {
   if (Array.isArray(value)) {
-    for (const item of value) yield* mysqlTableAccesses(item);
+    for (const item of value) yield* mysqlPlanNodes(item);
     return;
   }
   if (!value || typeof value !== 'object') return;
-  if (isTableAccess(value)) yield value;
-  for (const child of Object.values(value)) yield* mysqlTableAccesses(child);
+  yield value;
+  for (const child of Object.values(value)) yield* mysqlPlanNodes(child);
+}
+
+function mysqlOperatorRows(input: JsonValue | undefined): number | undefined {
+  const table = jsonField(input, 'table');
+  if (table !== undefined) return nonnegativeEstimate(jsonField(table, 'rows_produced_per_join'));
+  const join = jsonField(input, 'nested_loop');
+  if (Array.isArray(join)) return mysqlOperatorRows(join.at(-1));
+  // Ordering preserves row count. Grouping and duplicate removal can change it without reporting their output size.
+  const ordering = jsonField(input, 'ordering_operation');
+  return ordering === undefined ? undefined : mysqlOperatorRows(ordering);
+}
+
+function nonnegativeEstimate(value: JsonValue | undefined): number | undefined {
+  if (typeof value !== 'number' && (typeof value !== 'string' || !value.trim())) return undefined;
+  const cost = Number(value);
+  return Number.isFinite(cost) && cost >= 0 ? cost : undefined;
+}
+
+function mysqlExpensiveOperators(value: JsonObject): MysqlPlanOperator[] {
+  if (value.using_filesort !== true && value.using_temporary_table !== true) return [];
+  const estimatedRows = mysqlOperatorRows(value);
+  if (estimatedRows === undefined || estimatedRows < sizeGateRows) return [];
+  const operators: MysqlPlanOperator[] = [];
+  if (value.using_filesort === true) {
+    operators.push({
+      kind: 'filesort',
+      estimatedRows,
+      cost: nonnegativeEstimate(jsonField(value.cost_info, 'sort_cost')),
+    });
+  }
+  if (value.using_temporary_table === true) {
+    operators.push({ kind: 'temporary table', estimatedRows, cost: undefined });
+  }
+  return operators;
 }
 
 function jsonField(value: JsonValue | undefined, key: string): JsonValue | undefined {
@@ -193,7 +228,10 @@ function hasRowEstimate(table: TableModel): table is SizedTable {
 function mysqlFullScans(document: PlanDocument, model: SchemaModel) {
   const queryBlock = Array.isArray(document) ? undefined : document?.query_block;
   const scans: MysqlFullScan[] = [];
-  for (const access of mysqlTableAccesses(queryBlock)) {
+  const operators: MysqlPlanOperator[] = [];
+  for (const access of mysqlPlanNodes(queryBlock)) {
+    operators.push(...mysqlExpensiveOperators(access));
+    if (!isTableAccess(access)) continue;
     // A scan with no attached condition reads every row by design (COUNT(*), exports); no index
     // helps it.
     if (access.access_type !== 'ALL' || !access.attached_condition) continue;
@@ -202,7 +240,7 @@ function mysqlFullScans(document: PlanDocument, model: SchemaModel) {
     scans.push({ table, rowsPerScan: Number(access.rows_examined_per_scan) || undefined });
   }
   const cost = Number(jsonField(jsonField(queryBlock, 'cost_info'), 'query_cost'));
-  return { scans, queryCost: Number.isFinite(cost) ? cost : undefined };
+  return { scans, operators, queryCost: Number.isFinite(cost) ? cost : undefined };
 }
 
 export {
