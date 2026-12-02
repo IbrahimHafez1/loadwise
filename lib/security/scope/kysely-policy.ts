@@ -12,6 +12,18 @@ const packageNames = ['kysely'];
 const selectBuilderTypes = ['SelectQueryBuilder'];
 const executors = new Set(['execute', 'executeTakeFirst', 'executeTakeFirstOrThrow']);
 const simpleName = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const joinedTableName = /^([a-z_]\w*)(?:\s+as\s+[a-z_]\w*)?$/i;
+const joins = new Set([
+  'crossJoin',
+  'crossJoinLateral',
+  'fullJoin',
+  'innerJoin',
+  'innerJoinLateral',
+  'leftJoin',
+  'leftJoinLateral',
+  'rightJoin',
+]);
+const composedSources = new Set(['$if', 'except', 'exceptAll', 'intersect', 'intersectAll', 'union', 'unionAll']);
 
 function simpleProjection(argument: Expression | undefined): boolean {
   const expression = plain(argument);
@@ -22,6 +34,7 @@ function simpleProjection(argument: Expression | undefined): boolean {
 
 function readChain(receiver: Expression, checker: CheckerAdapter) {
   const predicates: CallExpression[] = [];
+  const sources: (string | undefined)[] = [];
   const visited = new Set<Node>();
   let opaque = false;
   let current: Expression | undefined = plain(receiver);
@@ -37,9 +50,11 @@ function readChain(receiver: Expression, checker: CheckerAdapter) {
     }
     if (!ts.isCallExpression(current) || !ts.isPropertyAccessExpression(current.expression)) break;
     const access = current.expression;
-    if (ts.isOptionalChain(current) || !declaredInPackage(access, checker, packageNames)) break;
+    if (!declaredInPackage(access, checker, packageNames)) break;
     const name = access.name.text;
-    if (name === 'selectFrom') return { root: current, predicates, opaque };
+    if (name === 'selectFrom') return { root: current, predicates, sources, opaque };
+    if (joins.has(name)) sources.push(joinedTableName.exec(stringValue(current.arguments[0]) ?? '')?.[1]);
+    if (composedSources.has(name)) sources.push(undefined);
     if (name === 'where') predicates.push(current);
     else if (name === 'select' && current.arguments.length === 1) opaque ||= !simpleProjection(current.arguments[0]);
     else if (name !== 'selectAll' || current.arguments.length) opaque = true;
@@ -52,7 +67,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   const access = call.expression;
   const checker = context.checker;
   if (!scopes || !ts.isPropertyAccessExpression(access) || !executors.has(access.name.text)) return;
-  if (ts.isOptionalChain(call) || !declaredInPackage(access, checker, packageNames)) return;
+  if (!declaredInPackage(access, checker, packageNames)) return;
   const chain = readChain(access.expression, checker);
   const dynamicTableReason = 'Static table identity is needed to verify the Kysely row scope.';
   const complexQueryReason = 'Review Kysely query composition before relying on the configured row scope.';
@@ -68,7 +83,11 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     context.report(access.name, ruleId, message, dynamicTableReason);
     return;
   }
-  if (!Object.hasOwn(scopes, table)) return;
+  if (!Object.hasOwn(scopes, table)) {
+    if (chain.sources.some((source) => source === undefined || Object.hasOwn(scopes, source)))
+      context.report(access.name, ruleId, message, complexQueryReason);
+    return;
+  }
   const scope = scopes[table];
 
   let opaque = chain.opaque || !context.strictNullChecks;

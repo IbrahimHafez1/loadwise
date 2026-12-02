@@ -15,6 +15,9 @@ const files = {
       selectAll(): this;
       select(columns: string | string[] | (() => string)): this;
       where(...expression: unknown[]): this;
+      innerJoin(...expression: unknown[]): this;
+      limit(limit: number): this;
+      union(query: SelectQueryBuilder): this;
       execute(): Promise<object[]>;
     }
     export declare class DeleteQueryBuilder {
@@ -125,5 +128,40 @@ db.selectFrom('__proto__').execute();
   assert.deepEqual(
     found.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
     [[3, false]],
+  );
+});
+
+test('Kysely checks optional executions and joins that can read a scoped table', () => {
+  const source = `import { Kysely, SelectQueryBuilder } from 'kysely';
+import { requireOrg } from '@app/auth';
+declare const db: Kysely<{invoice: object; publicData: object; audit: object}>;
+declare const optionalDb: typeof db | undefined;
+declare const builder: SelectQueryBuilder | undefined;
+declare const fake: { execute(): Promise<object[]> } | undefined;
+declare const joinedTable: string;
+db.selectFrom('invoice').execute?.();
+optionalDb?.selectFrom('invoice').execute();
+optionalDb?.selectFrom('invoice').where('organizationId', '=', requireOrg()).execute();
+builder?.execute();
+fake?.execute();
+db.selectFrom('publicData').innerJoin('invoice as selected', 'selected.id', 'publicData.id').execute();
+db.selectFrom('publicData').innerJoin(joinedTable, 'audit.id', 'publicData.id').execute();
+db.selectFrom('publicData').innerJoin('audit', 'audit.id', 'publicData.id').execute();
+db.selectFrom('publicData').limit(10).execute();
+db.selectFrom('publicData').union(db.selectFrom('invoice')).execute();
+`;
+  const found = lint(source, files, validateQueryPolicy(policyInput)).filter(
+    ({ ruleId }) => ruleId === 'kysely-scope-unverified',
+  );
+  assert.deepEqual(
+    found.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [8, false],
+      [9, false],
+      [11, true],
+      [13, true],
+      [14, true],
+      [17, true],
+    ],
   );
 });
