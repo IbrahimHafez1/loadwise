@@ -16,20 +16,25 @@ function linkDestination(element: MarkupElement, ancestors: readonly MarkupEleme
   return boundary?.tagName === 'svg' ? xlink.value : undefined;
 }
 
-const placeholderLinkAction: ElementRule = (element, { document, ancestors, includesOtherTemplates }) => {
+function isHiddenLinkAncestor(element: MarkupElement, cache: WeakMap<MarkupElement, boolean>): boolean {
+  const known = cache.get(element);
+  if (known !== undefined) return known;
+  const hidden = !element.isIntrinsic || ['iframe', 'template'].includes(element.tagName) || isPossiblyHidden(element);
+  cache.set(element, hidden);
+  return hidden;
+}
+
+const placeholderLinkAction: ElementRule = (
+  element,
+  { document, ancestors, includesOtherTemplates, hiddenLinkAncestors },
+) => {
   if (element.tagName !== 'a' || !element.isIntrinsic || element.hasSpreadAttributes || includesOtherTemplates)
     return [];
   const click = attributeNamed(element, 'onclick')?.value;
   if (!click || (click.kind === 'static' && !click.text.trim())) return [];
   if (['download', 'routerlink', 'to'].some((name) => hasAttribute(element, name)) || isPossiblyHidden(element))
     return [];
-  if (
-    ancestors.some(
-      (ancestor) =>
-        !ancestor.isIntrinsic || ['iframe', 'template'].includes(ancestor.tagName) || isPossiblyHidden(ancestor),
-    )
-  )
-    return [];
+  if (ancestors.some((ancestor) => isHiddenLinkAncestor(ancestor, hiddenLinkAncestors))) return [];
   const destination = linkDestination(element, ancestors);
   if (destination?.kind === 'dynamic') return [];
   const href = destination?.text.trim() ?? '';

@@ -25,6 +25,7 @@ interface RuleContext extends FormContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
   isStaticHtml: boolean;
+  hiddenLinkAncestors: WeakMap<MarkupElement, boolean>;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -657,6 +658,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     ...formAndLabelTargets(document),
     includesOtherTemplates: includesOtherTemplates(document),
     isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
+    hiddenLinkAncestors: new WeakMap(),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);

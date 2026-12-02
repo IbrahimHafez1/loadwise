@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import ts from 'typescript';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
+import { attributeNamed } from '../../lib/accessibility/markup.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
+import { templateDocument } from '../../lib/accessibility/template-elements.js';
 import { checkTemplateFile } from './check-template-file.js';
 
 const missingChecked = 'a11y-aria-role-missing-checked';
@@ -91,4 +93,29 @@ test('anchors with click actions and unusable destinations are reviewed as actio
     jsxFindings(jsx, placeholderLink).map(({ line }) => line),
     [2],
   );
+});
+
+test('placeholder links reuse ancestor visibility within one markup scan', () => {
+  const linkCount = 24;
+  const maxReadsPerScan = 4;
+  const links = '<a onclick="show()">Open dialog</a>'.repeat(linkCount);
+  const document = templateDocument('page.html', `<main aria-hidden="false">${links}</main>`, 'html');
+  const visibility = attributeNamed(document.roots[0], 'aria-hidden')?.value;
+  assert.ok(visibility?.kind === 'static');
+  let value = ' '.repeat(4096) + 'FALSE';
+  let reads = 0;
+  Object.defineProperty(visibility, 'text', {
+    get() {
+      reads++;
+      return value;
+    },
+  });
+  const findings = () => checkMarkup(document).filter(({ ruleId }) => ruleId === placeholderLink);
+
+  assert.equal(findings().length, linkCount);
+  assert.ok(reads <= maxReadsPerScan, `Read shared aria-hidden value ${reads} times`);
+  value = 'TRUE';
+  reads = 0;
+  assert.deepEqual(findings(), []);
+  assert.ok(reads <= maxReadsPerScan, `Read shared aria-hidden value ${reads} times`);
 });
