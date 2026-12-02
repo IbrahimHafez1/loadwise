@@ -57,6 +57,8 @@ Register organization-specific imports under `security.trustedBindings`. The sec
 
 Each match adds the import identity and a verification prompt to the existing finding. Finding visibility, severity and exit behavior are unchanged by the registration. Review what the imported code does and whether it provides the expected protection.
 
+Enable `security.trustedBindings` after upgrading every Loadwise CLI that reads the shared config, including CI and editor integrations. Older CLIs reject the top-level `security` section before running any checker. Before rolling back, restore a config without that section for the older CLI. For a one-off run, select a compatible file with `loadwise check --config <file>` or pass `--loadwise-config <file>` to a direct checker command.
+
 ## Impact levels
 
 Every finding carries an impact level, shown after the rule in text output, where the most severe finding comes first within each file. JSON findings carry it as `impactLevel` (`impact` is the before/after estimate). `--min-impact <low|medium|high|critical>` reports only findings at that level or above, and the filtered ones do not count toward the exit code; an unknown level exits 2. The rule lists on each checker page give each rule's default level, and dependency findings use the advisory severity.
