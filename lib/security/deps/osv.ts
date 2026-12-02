@@ -40,10 +40,10 @@ function defaultCacheDirectory() {
   const home = os.homedir();
   const base =
     process.platform === 'win32'
-      ? (process.env.LOCALAPPDATA ?? path.join(home, 'AppData', 'Local'))
+      ? process.env.LOCALAPPDATA || path.join(home, 'AppData', 'Local')
       : process.platform === 'darwin'
         ? path.join(home, 'Library', 'Caches')
-        : (process.env.XDG_CACHE_HOME ?? path.join(home, '.cache'));
+        : process.env.XDG_CACHE_HOME || path.join(home, '.cache');
   return path.join(base, 'loadwise');
 }
 
