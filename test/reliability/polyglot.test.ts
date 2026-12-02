@@ -32,7 +32,7 @@ const rulesDirectory = packagePath('polyglot/reliability/rules');
 test('every reliability polyglot rule id is registered and every registered id has a rule', () => {
   const declared = fs
     .readdirSync(rulesDirectory)
-    .filter((name) => name.endsWith('.yml'))
+    .filter((name) => name.endsWith('.yml') && name !== 'input.yml')
     .flatMap((name) => [...fs.readFileSync(path.join(rulesDirectory, name), 'utf8').matchAll(/^id: (\S+)$/gm)])
     .map((match) => match[1]);
   assert.deepEqual([...declared].sort(), [...polyglotRules].sort());
@@ -902,5 +902,218 @@ func nested(db *sql.DB, enabled bool) (bool, error) {
       'rows.go:29:go-sql-rows-unchecked-err',
       'rows.go:79:go-sql-rows-leaked',
     ]);
+  },
+);
+
+test('C# async Task waits require a recognized receiver in the async body', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Service.cs': `using System;
+using System.Threading.Tasks;
+class Service {
+    async Task<int> Read(Task<int> task) {
+        await Task.Yield();
+        return task.Result;
+    }
+    async Task Wait(global::System.Threading.Tasks.Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+    async Task<int> Inspect(Task<int> task, Other other) {
+        if (task.IsCompletedSuccessfully) return task.Result;
+        Func<int> get = () => task.Result;
+        return other.Result;
+    }
+    int ReadSync(Task<int> task) {
+        return task.Result;
+    }
+    async Task<int> AlreadyAwaited(Task<int> task) {
+        await task;
+        return task.Result;
+    }
+    async Task<int> Reassigned(Task<int> task, Task<int> other) {
+        await task;
+        task = other;
+        return task.Result;
+    }
+}
+`,
+    'Alias.cs': `using System.Threading.Tasks;
+using Task = Vendor.CustomTask;
+class Alias {
+    async System.Threading.Tasks.Task Read(Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+}
+`,
+    'BlockingTests.cs': `using System.Threading.Tasks;
+class BlockingTests {
+    async Task Read(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'Service.cs:6:csharp-sync-task-wait-in-async',
+    'Service.cs:9:csharp-sync-task-wait-in-async',
+    'Service.cs:27:csharp-sync-task-wait-in-async',
+  ]);
+});
+
+test(
+  'Kotlin runBlocking reports direct imported, aliased and qualified calls in suspend functions',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'example.kt': `import kotlinx.coroutines.runBlocking
+
+suspend fun bad() {
+    runBlocking { delay(1) }
+}
+suspend fun qualified() {
+    kotlinx.coroutines.runBlocking { delay(1) }
+}
+suspend fun normal() {
+    delay(1)
+}
+fun bridge() {
+    runBlocking { delay(1) }
+}
+suspend fun deferred() {
+    val work = { runBlocking { delay(1) } }
+}
+`,
+      'alias.kts': `import kotlinx.coroutines.runBlocking as waitFor
+suspend fun call() {
+    waitFor { delay(1) }
+}
+`,
+      'shadow.kt': `import kotlinx.coroutines.runBlocking
+suspend fun withParameter(runBlocking: (() -> Unit) -> Unit) {
+    runBlocking { Unit }
+}
+suspend fun withNamespace(kotlinx: CustomLibrary) {
+    kotlinx.coroutines.runBlocking { Unit }
+}
+`,
+    });
+    const report = await checkPolyglot([directory], 'reliability');
+    assert.equal(report.scannedFiles, 3);
+    const script = path.join(directory, 'alias.kts');
+    assert.equal((await checkPolyglot([script], 'reliability')).scannedFiles, 1);
+    await assert.rejects(checkPolyglot([script], 'performance'), /Expected a directory or a .*\.rb file/);
+    const filtered = await checkPolyglot([directory], 'reliability', (_root, file) => file === script);
+    assert.equal(filtered.scannedFiles, 2);
+    assert.deepEqual(await reliabilityIds(directory), [
+      'alias.kts:3:kotlin-run-blocking-in-suspend',
+      'example.kt:4:kotlin-run-blocking-in-suspend',
+      'example.kt:7:kotlin-run-blocking-in-suspend',
+    ]);
+  },
+);
+
+test('C# Task type parameters shadow the import only in their declared scope', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Shadowed.cs': `using System.Threading.Tasks;
+class Reader {
+    async System.Threading.Tasks.Task Read<Task>(Task task) where Task : CustomOperation {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+    async Task ReadReal(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+class GenericReader<Task> where Task : CustomOperation {
+    async System.Threading.Tasks.Task Read(Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+    async System.Threading.Tasks.Task ReadReal(System.Threading.Tasks.Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'Shadowed.cs:8:csharp-sync-task-wait-in-async',
+    'Shadowed.cs:18:csharp-sync-task-wait-in-async',
+  ]);
+});
+
+test('Kotlin import evidence excludes calls with implicit receivers', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'bridge.kt': `import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runBlocking as waitFor
+suspend fun Bridge.work() {
+    runBlocking { Unit }
+    waitFor { Unit }
+    kotlinx.coroutines.runBlocking { Unit }
+}
+class Service : Bridge() {
+    suspend fun work() {
+        runBlocking { Unit }
+    }
+}
+suspend fun work() {
+    runBlocking { Unit }
+}
+`,
+    'receivers.kt': `open class Bridge {
+    fun runBlocking(action: () -> Unit) { action() }
+}
+fun Bridge.waitFor(action: () -> Unit) { action() }
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'bridge.kt:6:kotlin-run-blocking-in-suspend',
+    'bridge.kt:14:kotlin-run-blocking-in-suspend',
+  ]);
+});
+
+test(
+  'a Kotlin parse error skips only the malformed file and keeps healthy reliability findings',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'invalid.kt': `import kotlinx.coroutines.runBlocking
+suspend fun otherwiseRecognized() {
+    runBlocking { Unit }
+}
+??? broken syntax !!!
+`,
+      'valid.kt': `import kotlinx.coroutines.runBlocking
+suspend fun work() { runBlocking { Unit } }
+`,
+      'Reader.cs': `using System.Threading.Tasks;
+class Reader {
+    async Task Read(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+`,
+    });
+    const report = await checkPolyglot([directory], 'reliability');
+    assert.equal(report.scannedFiles, 2);
+    assert.ok(Array.isArray(report.skippedFiles));
+    assert.equal(report.skippedFiles.length, 1);
+    assert.equal(path.basename(report.skippedFiles[0].file), 'invalid.kt');
+    assert.match(report.skippedFiles[0].reason, /invalid or unsupported syntax/);
+    const invalid = await checkPolyglot([path.join(directory, 'invalid.kt')], 'reliability');
+    assert.equal(invalid.scannedFiles, 0);
+    assert.deepEqual(invalid.findings, []);
+    assert.deepEqual(invalid.skippedFiles, report.skippedFiles);
+    assert.deepEqual(
+      report.findings.map((finding) => [path.basename(finding.file), finding.ruleId]),
+      [
+        ['Reader.cs', 'csharp-sync-task-wait-in-async'],
+        ['valid.kt', 'kotlin-run-blocking-in-suspend'],
+      ],
+    );
   },
 );
