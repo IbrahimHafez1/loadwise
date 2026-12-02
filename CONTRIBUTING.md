@@ -87,6 +87,8 @@ When moving a published rule page, keep a one-link Markdown alias at its old Git
 
 For a new rule or a large change, open an issue first so we can agree on the approach. Small fixes can go straight to a pull request. Report a vulnerability in Loadwise privately as [SECURITY.md](SECURITY.md) describes, not in an issue.
 
+Use the [rule request form](https://github.com/IbrahimHafez1/loadwise/issues/new?template=rule-request.yml) to propose a rule or edit. The [rule and fix walkthrough](docs/contributing.mdx#walkthrough-from-a-rule-to-a-verified-fix) traces an existing finding through its detector, report, editor guidance and fix tests.
+
 Run the full verification suite from the repository root:
 
 ```sh
