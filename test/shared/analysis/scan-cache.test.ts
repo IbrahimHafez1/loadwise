@@ -389,3 +389,47 @@ test('a nested tsconfig base outside Git invalidates a cached accessibility repo
     delete process.env.LOADWISE_NO_CACHE;
   }
 });
+
+test('workspacePackagesAround discovers sibling packages from a Lerna root without package.json', async (context) => {
+  const { workspacePackagesAround } = await import('../../../lib/shared/workspaces.js');
+  const root = project(context);
+  const monorepo = path.join(root, 'lerna-only');
+  fs.mkdirSync(path.join(monorepo, 'packages', 'lib'), { recursive: true });
+  fs.mkdirSync(path.join(monorepo, 'packages', 'app'), { recursive: true });
+  fs.writeFileSync(path.join(monorepo, 'lerna.json'), JSON.stringify({ packages: ['packages/*'] }));
+  fs.writeFileSync(path.join(monorepo, 'packages', 'lib', 'package.json'), JSON.stringify({ name: '@acme/lib' }));
+  fs.writeFileSync(path.join(monorepo, 'packages', 'app', 'package.json'), JSON.stringify({ name: '@acme/app' }));
+
+  const found = workspacePackagesAround(path.join(monorepo, 'packages', 'app'));
+  assert.equal(found.get('@acme/lib'), path.join(monorepo, 'packages', 'lib'));
+  assert.equal(found.get('@acme/app'), path.join(monorepo, 'packages', 'app'));
+});
+
+test('an empty cache environment variable uses the user cache directory', (context) => {
+  const directory = createTempDirectory('loadwise-cache-root-');
+  context.after(() => removeTempDirectory(directory));
+  const moduleUrl = new URL('../../../lib/security/deps/osv.js', import.meta.url).href;
+  const cacheVariable = process.platform === 'win32' ? 'LOCALAPPDATA' : 'XDG_CACHE_HOME';
+  const cachePath = (value?: string) => {
+    const env = { ...process.env };
+    delete env[cacheVariable];
+    if (value !== undefined) env[cacheVariable] = value;
+    const result = spawnSync(
+      process.execPath,
+      [
+        '--input-type=module',
+        '-e',
+        `import {defaultCacheDirectory} from ${JSON.stringify(moduleUrl)}; console.log(defaultCacheDirectory());`,
+      ],
+      { cwd: directory, env, encoding: 'utf8', windowsHide: true },
+    );
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  const fallback = cachePath();
+  assert.ok(path.isAbsolute(fallback));
+  assert.equal(cachePath(''), fallback);
+  const override = path.join(directory, 'configured');
+  assert.equal(cachePath(override), process.platform === 'darwin' ? fallback : path.join(override, 'loadwise'));
+  assert.deepEqual(fs.readdirSync(directory), []);
+});

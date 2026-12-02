@@ -467,22 +467,57 @@ export const resolvers = {
 // --- 4. react-context-value-recreated ------------------------------------------------------------
 
 test('react-context-value-recreated flags inline object and array literals in Provider value', () => {
-  const tsxObj = `declare const AuthContext: { Provider: (props: { value: unknown; children?: unknown }) => unknown };
+  const tsxObj = `declare const AuthContext: { Provider: (props: { value: unknown; children?: unknown }) => unknown; Consumer: unknown };
   export function App({ user, logout }: { user: unknown; logout: () => void }) {
     return <AuthContext.Provider value={{ user, logout }}>hi</AuthContext.Provider>;
   }`;
   assert.equal(findingsFor(tsxObj, 'react-context-value-recreated', {}, 'app.tsx').length, 1);
 
-  const tsxArr = `declare const ThemeContext: { Provider: (props: { value: unknown; children?: unknown }) => unknown };
+  const tsxArr = `declare const ThemeContext: { Provider: (props: { value: unknown; children?: unknown }) => unknown; Consumer: unknown };
   export function App({ theme, setTheme }: { theme: string; setTheme: (t: string) => void }) {
     return <ThemeContext.Provider value={[theme, setTheme]}>hi</ThemeContext.Provider>;
   }`;
   assert.equal(findingsFor(tsxArr, 'react-context-value-recreated', {}, 'app.tsx').length, 1);
 });
 
+test('react-context-value-recreated supports React 19 direct context syntax and skips lookalikes', () => {
+  const react19 = `declare function createContext<T>(v: T): (props: { value: T; children?: unknown }) => unknown;
+  const ThemeContext = createContext({ dark: false });
+  export function App({ dark }: { dark: boolean }) {
+    return <ThemeContext value={{ dark }}>hi</ThemeContext>;
+  }`;
+  const react19Findings = findingsFor(react19, 'react-context-value-recreated', {}, 'app.tsx');
+  assert.equal(react19Findings.length, 1);
+  assert.equal(react19Findings[0]?.line, 4);
+  assert.equal(react19Findings[0]?.column, 26);
+
+  const lookalike = `const Fake = { Provider: (props: { value: unknown; children?: unknown }) => null };
+  declare function OtherComponent(props: { value: unknown; children?: unknown }): unknown;
+  export function App() {
+    return <><Fake.Provider value={{ a: 1 }}>x</Fake.Provider><OtherComponent value={{ b: 2 }} /></>;
+  }`;
+  assert.equal(findingsFor(lookalike, 'react-context-value-recreated', {}, 'app.tsx').length, 0);
+
+  const localFactory = `function createContext() {
+    return function Widget(props: { value: unknown }) { return null; };
+  }
+  const Widget = createContext();
+  interface Context { (props: { value: unknown }): null }
+  declare const Other: Context;
+  export function App() {
+    return <><Widget value={{ count: 1 }} /><Other value={{ count: 1 }} /></>;
+  }`;
+  assert.equal(findingsFor(localFactory, 'react-context-value-recreated', {}, 'app.tsx').length, 0);
+
+  const moduleLevel = `declare function createContext<T>(v: T): (props: { value: T }) => unknown;
+  const ThemeContext = createContext({ dark: false });
+  export const staticTree = <ThemeContext value={{ dark: true }} />;`;
+  assert.equal(findingsFor(moduleLevel, 'react-context-value-recreated', {}, 'app.tsx').length, 0);
+});
+
 test('react-context-value-recreated stays quiet when value is memoized', () => {
   const memoized = `declare function useMemo<T>(fn: () => T, deps: unknown[]): T;
-  declare const AuthContext: { Provider: (props: { value: unknown; children?: unknown }) => unknown };
+  declare const AuthContext: { Provider: (props: { value: unknown; children?: unknown }) => unknown; Consumer: unknown };
   export function App({ user, logout }: { user: unknown; logout: () => void }) {
     const value = useMemo(() => ({ user, logout }), [user, logout]);
     return <AuthContext.Provider value={value}>hi</AuthContext.Provider>;
