@@ -14,6 +14,7 @@ type OpenApiSchema = OpenApiNode | boolean;
 interface OpenApiNode {
   $ref?: string;
   type?: string | string[];
+  nullable?: boolean;
   items?: OpenApiSchema;
   properties?: Record<string, OpenApiSchema>;
   allOf?: OpenApiSchema[];
@@ -48,7 +49,7 @@ type Locator = (segments: readonly string[]) => SourcePosition;
 interface OpenApiReferenceOptions {
   entryFile: string;
   readDocument: (side: ContractSide, file: string) => string | null;
-  onUnresolved: (side: ContractSide, fromFile: string, reference: string) => void;
+  onUnresolved: (side: ContractSide, fromFile: string, reference: string, reason?: string) => void;
 }
 
 interface OpenApiSource {
@@ -61,7 +62,7 @@ interface OpenApiSources {
   entry: OpenApiSource & { value: OpenApiDocument };
   jsonSchema31: boolean;
   read: (file: string) => OpenApiSource | undefined;
-  unresolved: (file: string, reference: string) => void;
+  unresolved: (file: string, reference: string, reason?: string) => void;
 }
 
 function lineStarts(text: string) {
@@ -122,13 +123,21 @@ function isOpenApiNode(value: unknown): value is OpenApiNode {
   return isRecord(value) && !Array.isArray(value);
 }
 
+function isPathMap(value: unknown, allowExtensions = false) {
+  return (
+    isRecord(value) &&
+    !Array.isArray(value) &&
+    Object.entries(value).every(([key, item]) => (allowExtensions && key.startsWith('x-')) || isOpenApiNode(item))
+  );
+}
+
 function isOpenApiDocument(value: unknown): value is OpenApiDocument {
   return (
     isRecord(value) &&
     !Array.isArray(value) &&
     (value.openapi === undefined || typeof value.openapi === 'string') &&
-    (value.paths === undefined || isOpenApiNode(value.paths)) &&
-    (value.webhooks === undefined || isOpenApiNode(value.webhooks))
+    (value.paths === undefined || isPathMap(value.paths, true)) &&
+    (value.webhooks === undefined || isPathMap(value.webhooks))
   );
 }
 
@@ -140,7 +149,7 @@ function createSources(text: string, side: ContractSide, options: OpenApiReferen
   };
   const parsed = parse(text);
   if (!isOpenApiDocument(parsed.value))
-    throw new Error('expected an OpenAPI document with object-valued paths and webhooks');
+    throw new Error('expected an OpenAPI document with object-valued paths, webhooks, and Path Items');
   const entry = { ...parsed, value: parsed.value };
   const entryFile = options?.entryFile ?? '';
   const sources = new Map<string, OpenApiSource | undefined>([[entryFile, entry]]);
@@ -159,7 +168,7 @@ function createSources(text: string, side: ContractSide, options: OpenApiReferen
       }
       return sources.get(file);
     },
-    unresolved: (fromFile, reference) => options?.onUnresolved(side, fromFile, reference),
+    unresolved: (fromFile, reference, reason) => options?.onUnresolved(side, fromFile, reference, reason),
   };
 }
 
@@ -199,6 +208,53 @@ function resolveReference(document: OpenApiSources, fromFile: string, reference:
 
 const unrestrictedSchema: OpenApiNode = {};
 const forbiddenSchema: OpenApiNode = {};
+const unknownSchema: OpenApiNode = {};
+const referenceMetadata = new Set([
+  '$ref',
+  '$schema',
+  '$id',
+  '$comment',
+  '$anchor',
+  '$dynamicAnchor',
+  '$defs',
+  'title',
+  'summary',
+  'description',
+  'default',
+  'deprecated',
+  'example',
+  'examples',
+]);
+
+function hasIdBase(document: OpenApiSources, [file, ...segments]: string[]) {
+  let value = document.read(file)?.value;
+  for (const segment of segments) {
+    if (!isRecord(value) || !Object.hasOwn(value, segment)) return false;
+    if (Object.hasOwn(value, '$id') && typeof value.$id === 'string') return true;
+    value = value[segment];
+  }
+  return isRecord(value) && Object.hasOwn(value, '$id') && typeof value.$id === 'string';
+}
+
+interface SchemaSiblings {
+  schema: OpenApiNode;
+  segments: string[];
+  reference: string;
+}
+
+function intersectSchemaReference(
+  document: OpenApiSources,
+  resolved: ResolvedNode,
+  siblings: SchemaSiblings[],
+): ResolvedNode {
+  if (!siblings.length || resolved.schema === forbiddenSchema) return resolved;
+  const [first] = siblings;
+  if (siblings.length === 1 && resolved.schema === unrestrictedSchema) {
+    return { schema: first.schema, segments: first.segments };
+  }
+  document.unresolved(first.segments[0], first.reference, 'schema reference sibling constraints are unsupported');
+  return { schema: unknownSchema, segments: first.segments };
+}
 
 function resolveDocumentNode(
   document: OpenApiSources,
@@ -212,22 +268,36 @@ function resolveDocumentNode(
   }
   let schema = isOpenApiNode(value) ? value : undefined;
   const seen = new Set<OpenApiNode>();
+  const siblings: SchemaSiblings[] = [];
   while (typeof schema?.$ref === 'string') {
-    const target = resolveReference(document, segments[0], schema.$ref);
+    const { $ref: reference, ...siblingSchema } = schema;
+    if (allowBoolean && hasIdBase(document, segments)) {
+      document.unresolved(segments[0], reference, 'schema base URI declared by $id is unsupported');
+      return { schema: unknownSchema, segments };
+    }
+    const target = resolveReference(document, segments[0], reference);
     const booleanSchema = typeof target?.value === 'boolean' && allowBoolean;
     if (!target || (!booleanSchema && !isOpenApiNode(target.value)) || seen.has(schema)) {
-      document.unresolved(segments[0], schema.$ref);
+      document.unresolved(segments[0], reference);
       return { schema: undefined, segments };
+    }
+    if (allowBoolean && Object.keys(siblingSchema).some((key) => !referenceMetadata.has(key))) {
+      siblings.push({ schema: siblingSchema, segments, reference });
     }
     visit?.(schema, segments);
     seen.add(schema);
-    if (booleanSchema)
-      return { schema: target.value ? unrestrictedSchema : forbiddenSchema, segments: target.segments };
+    if (booleanSchema) {
+      return intersectSchemaReference(
+        document,
+        { schema: target.value ? unrestrictedSchema : forbiddenSchema, segments: target.segments },
+        siblings,
+      );
+    }
     schema = isOpenApiNode(target.value) ? target.value : undefined;
     segments = target.segments;
   }
   if (schema) visit?.(schema, segments);
-  return { schema, segments };
+  return intersectSchemaReference(document, { schema, segments }, siblings);
 }
 
 function resolveSchema(document: OpenApiSources, schema: OpenApiSchema | undefined, segments: string[]): ResolvedNode {
@@ -257,5 +327,14 @@ function resolvePathItem(document: OpenApiSources, pathItem: PathItem | undefine
   if (resolved.schema) return { item, segmentsFor: (member: PathMember) => location.get(member) ?? segments };
 }
 
-export { createSources, forbiddenSchema, httpMethods, resolveNode, resolvePathItem, resolveSchema, unrestrictedSchema };
+export {
+  createSources,
+  forbiddenSchema,
+  httpMethods,
+  resolveNode,
+  resolvePathItem,
+  resolveSchema,
+  unknownSchema,
+  unrestrictedSchema,
+};
 export type { OpenApiNode, OpenApiReferenceOptions, OpenApiSchema, OpenApiSources, PathItem };

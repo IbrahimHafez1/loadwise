@@ -6,6 +6,7 @@ import {
   resolveNode,
   resolvePathItem,
   resolveSchema,
+  unknownSchema,
   unrestrictedSchema,
 } from './openapi-sources.js';
 import type {
@@ -92,6 +93,29 @@ const opaqueSchemaKeywords = ['allOf', 'anyOf', 'oneOf', 'not', 'if', 'const', '
 
 type SchemaType = string | SchemaType[] | { items: SchemaType };
 
+function jsonValueKind(value: unknown) {
+  if (value === null) return 'null';
+  if (Array.isArray(value)) return 'array';
+  if (typeof value === 'number' && Number.isInteger(value)) return 'integer';
+  return typeof value;
+}
+
+function explicitSchemaKinds(document: OpenApiSources, schema: OpenApiNode) {
+  if (schema.type === undefined) return undefined;
+  const kinds = new Set(Array.isArray(schema.type) ? schema.type : [schema.type]);
+  if (typeof schema.type === 'string' && schema.nullable && document.entry.value.openapi?.startsWith('3.0.')) {
+    kinds.add('null');
+  }
+  if (!kinds.size || (Array.isArray(schema.type) && [...kinds].some((kind) => !jsonSchemaTypes.has(kind)))) {
+    return ['any'];
+  }
+  if (!Array.isArray(schema.enum)) return [...kinds].sort();
+  const matching = schema.enum
+    .map(jsonValueKind)
+    .filter((kind) => kinds.has(kind) || (kind === 'integer' && kinds.has('number')));
+  return [...new Set(matching)].sort();
+}
+
 function schemaType(
   document: OpenApiSources,
   rawSchema: OpenApiSchema | undefined,
@@ -99,7 +123,7 @@ function schemaType(
   seen = new Set<OpenApiNode>(),
 ): SchemaType {
   const { schema, segments: schemaSegments } = resolveSchema(document, rawSchema, segments);
-  if (!schema || seen.has(schema)) return 'any';
+  if (!schema || schema === unknownSchema || seen.has(schema)) return 'any';
   if (schema === unrestrictedSchema) return 'unrestricted';
   if (schema === forbiddenSchema) return 'never';
   seen.add(schema);
@@ -109,13 +133,12 @@ function schemaType(
       if (schema.items === undefined && document.jsonSchema31) return { items: 'unrestricted' };
       return { items: schemaType(document, schema.items, [...schemaSegments, 'items'], seen) };
     };
-    if (schema.type === 'array') return arrayType();
-    if (Array.isArray(schema.type)) {
-      const kinds = [...new Set(schema.type)].sort();
-      if (!kinds.length || kinds.some((kind) => !jsonSchemaTypes.has(kind))) return 'any';
-      return kinds.map((kind) => (kind === 'array' ? arrayType() : kind));
+    const kinds = explicitSchemaKinds(document, schema);
+    if (kinds) {
+      if (!kinds.length) return 'never';
+      const types = kinds.map((kind) => (kind === 'array' ? arrayType() : kind));
+      return types.length === 1 ? types[0] : types;
     }
-    if (typeof schema.type === 'string') return schema.type;
     if (document.jsonSchema31) {
       return opaqueSchemaKeywords.some((keyword) => Object.hasOwn(schema, keyword)) ? 'any' : 'unrestricted';
     }
@@ -166,7 +189,12 @@ function flattenSchema(
   if (depth > maxSchemaDepth) return flattened;
   const { schema, segments: schemaSegments } = resolveSchema(document, rawSchema, segments);
   if (!schema || seen.has(schema)) return flattened;
-  const typeSet = schema === forbiddenSchema ? [] : typeof schema.type === 'string' ? [schema.type] : schema.type;
+  const typeSet =
+    schema === forbiddenSchema || schema === unknownSchema
+      ? []
+      : typeof schema.type === 'string'
+        ? [schema.type]
+        : schema.type;
   const arrayBranch = `array:${prefix}`;
   const objectBranch = `object:${prefix}`;
   if (typeSet && !typeSet.includes('array')) flattened.excludedBranches.add(arrayBranch);
@@ -319,8 +347,8 @@ function parameterMap(
         type: schemaType(document, schema.schema, schema.segments),
         enumValues: schema.schema?.enum ?? parameter.enum,
         segments: resolved.segments,
-        typeSegments: schema.segments,
-        enumSegments: schema.schema?.enum === undefined ? resolved.segments : schema.segments,
+        typeSegments: [...schema.segments, 'type'],
+        enumSegments: [...(schema.schema?.enum === undefined ? resolved.segments : schema.segments), 'enum'],
       });
     });
   }

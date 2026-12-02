@@ -18,9 +18,20 @@ function contract(request: unknown, response: unknown) {
 
 test('invalid entry shapes do not masquerade as an empty contract', () => {
   const valid = contract({}, {});
-  for (const invalid of ['[]', 'true', '{"paths":[]}', '{"webhooks":false}']) {
+  for (const invalid of [
+    '[]',
+    'true',
+    '{"paths":[]}',
+    '{"webhooks":false}',
+    '{"paths":{"/orders":false}}',
+    '{"webhooks":{"created":null}}',
+  ]) {
     assert.throws(() => compareOpenApi(valid, invalid), /expected an OpenAPI document/);
   }
+  assert.deepEqual(
+    compareOpenApi(valid, '{"paths":{}}').map(({ ruleId }) => ruleId),
+    ['api-removed-operation'],
+  );
 });
 
 test('OpenAPI 3.1 accepts Boolean schemas and treats false as accepting no values', () => {
@@ -43,6 +54,73 @@ test('OpenAPI 3.1 accepts Boolean schemas and treats false as accepting no value
   compare(pathReference, inlinePath);
   compare(inlinePath, pathReference);
   assert.deepEqual(unresolved, ['./input.json', './input.json']);
+});
+
+test('schema bases from $id never fall back to the physical document location', () => {
+  const before = contract({ $ref: './schema.json#/properties/item' }, {});
+  const after = before;
+  const loaded: string[] = [];
+  const unresolved = new Set<string>();
+  const findings = compareOpenApi(before, after, {
+    entryFile: 'openapi.json',
+    readDocument: (side, file) => {
+      loaded.push(file);
+      if (file === 'schema.json') return '{"$id":"v2/schema.json","properties":{"item":{"$ref":"./item.json"}}}';
+      return side === 'old' ? '{"type":"string"}' : '{"type":"integer"}';
+    },
+    onUnresolved: (side, _file, _ref, reason) => unresolved.add(`${side}: ${reason}`),
+  });
+  assert.deepEqual(findings, []);
+  assert.deepEqual(loaded, ['schema.json', 'schema.json']);
+  assert.deepEqual([...unresolved].sort(), [
+    'new: schema base URI declared by $id is unsupported',
+    'old: schema base URI declared by $id is unsupported',
+  ]);
+});
+
+test('reference siblings constrain true schemas and withhold unmodelled intersections', () => {
+  const next = contract({ type: 'string' }, {});
+  const previous = contract({ $ref: './base.json', type: 'string' }, {});
+  const unresolved = new Set<string>();
+  const options = {
+    entryFile: 'openapi.json',
+    readDocument: () => 'true',
+    onUnresolved: () => assert.fail('Expected a resolved schema'),
+  };
+  assert.deepEqual(compareOpenApi(previous, next, options), []);
+  assert.deepEqual(
+    compareOpenApi(previous, contract({ type: 'integer' }, {}), {
+      ...options,
+      readDocument: () => '{"type":["string","null"]}',
+      onUnresolved: (_side, _file, _ref, reason) => unresolved.add(reason ?? ''),
+    }),
+    [],
+  );
+  assert.deepEqual([...unresolved], ['schema reference sibling constraints are unsupported']);
+});
+
+test('nullable OpenAPI 3.0 responses compare with their OpenAPI 3.1 equivalent', () => {
+  const next = contract({}, { type: ['string', 'null'] });
+  const previous = (nullable: boolean) => contract({}, { type: 'string', nullable }).replace('"3.1.0"', '"3.0.3"');
+  assert.deepEqual(compareOpenApi(previous(true), next), []);
+  assert.deepEqual(
+    compareOpenApi(previous(false), next).map(({ ruleId }) => ruleId),
+    ['api-type-changed'],
+  );
+});
+
+test('only enum values allowed by an explicit type contribute to type changes', () => {
+  const next = contract({ type: 'string', enum: ['ready'] }, {});
+  const previous = (values: unknown[]) => contract({ type: ['string', 'null'], enum: values }, {});
+  assert.deepEqual(compareOpenApi(previous(['ready']), next), []);
+  assert.deepEqual(
+    compareOpenApi(previous(['ready', null]), next).map(({ ruleId }) => ruleId),
+    ['api-type-changed'],
+  );
+  assert.deepEqual(
+    compareOpenApi(contract({ type: 'number', enum: [1] }, {}), contract({ type: 'integer', enum: [1] }, {})),
+    [],
+  );
 });
 
 test('only shared array and object branches compare their fields', () => {
@@ -73,14 +151,15 @@ test('referenced parameter schema changes point to the schema file', () => {
   });
   const findings = compareOpenApi(original, original, {
     entryFile: 'openapi.json',
-    readDocument: (side) => (side === 'old' ? '{"type":"number","enum":[1,2]}' : '{"type":"integer","enum":[1]}'),
+    readDocument: (side) =>
+      JSON.stringify(side === 'old' ? { type: 'number', enum: [1, 2.5] } : { type: 'integer', enum: [1] }, null, 2),
     onUnresolved: () => assert.fail('Expected a resolved schema'),
   });
   assert.deepEqual(
-    findings.map(({ ruleId, file }) => [ruleId, file]),
+    findings.map(({ ruleId, file, line, column }) => [ruleId, file, line, column]),
     [
-      ['api-type-changed', 'count.json'],
-      ['api-enum-value-removed', 'count.json'],
+      ['api-type-changed', 'count.json', 2, 11],
+      ['api-enum-value-removed', 'count.json', 3, 11],
     ],
   );
 });
@@ -92,14 +171,14 @@ test('inline and referenced Path Item members retain their operations and source
   const next = entry({ get: {}, $ref: './path.json' });
   const options = {
     entryFile: 'openapi.json',
-    readDocument: () => JSON.stringify({ post: {}, parameters }),
+    readDocument: () => JSON.stringify({ post: {}, parameters }, null, 2),
     onUnresolved: () => assert.fail('Expected a resolved Path Item'),
   };
   assert.deepEqual(
-    compareOpenApi(previous, next, options).map(({ ruleId, file }) => [ruleId, file]),
+    compareOpenApi(previous, next, options).map(({ ruleId, file, line, column }) => [ruleId, file, line, column]),
     [
-      ['api-required-input', 'path.json'],
-      ['api-required-input', 'path.json'],
+      ['api-required-input', 'path.json', 4, 5],
+      ['api-required-input', 'path.json', 4, 5],
     ],
   );
 });
