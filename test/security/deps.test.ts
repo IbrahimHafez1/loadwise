@@ -4,6 +4,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { scanDependencies } from '../../lib/security/deps/scan.js';
+import { applyBaselineOptions } from '../../lib/shared/reporting/baseline.js';
+import { assignFindingIds, selectFindings } from '../../lib/shared/reporting/source-report.js';
 import { findLockfile, readLockfilePackages } from '../../lib/security/deps/lockfiles.js';
 import { cvssScore } from '../../lib/security/deps/cvss-score.js';
 import { main as depsMain } from '../../lib/security/deps/cli.js';
@@ -881,7 +883,7 @@ test('a vulnerable direct dependency is one finding at its package.json line wit
   assert.match(finding.message, /Fix: npm install alpha@1\.0\.5/);
 });
 
-test('npm transitive advisories show the resolved path to every installed occurrence', async (context) => {
+function projectWithNpmAdvisoryPaths(context: TestContext) {
   const lock = JSON.stringify(
     {
       lockfileVersion: 3,
@@ -903,6 +905,55 @@ test('npm transitive advisories show the resolved path to every installed occurr
     'leaf@3.0.0': [vulnerability('LOCAL-LEAF')],
     'orphan@4.0.0': [vulnerability('LOCAL-ORPHAN')],
   });
+  return { root, options };
+}
+
+test('npm advisory paths are expanded only for the report fields a consumer reads', async (context) => {
+  const { root, options } = projectWithNpmAdvisoryPaths(context);
+  const { findings } = await scanDependencies(root, options);
+  const affected = findings[0];
+  assert.ok(affected.package && typeof affected.package === 'object');
+  const details = affected.package;
+  const deferred = (object: object, field: string) =>
+    typeof Object.getOwnPropertyDescriptor(object, field)?.get === 'function';
+  assert.ok(Object.keys(affected).includes('message'));
+  assert.ok(Object.keys(details).includes('dependencyPaths'));
+  assert.ok(deferred(affected, 'message') && deferred(details, 'dependencyPaths'));
+  assignFindingIds(findings, root);
+  assert.deepEqual(
+    selectFindings({ scannedFiles: 1, findings }, { ignore: [affected.ruleId], projectDirectory: root }),
+    [],
+  );
+  const baseline = {
+    pillar: 'security' as const,
+    findings,
+    projectRoot: root,
+    idRoot: root,
+    absoluteFileOf: (finding: Finding) => finding.file ?? '',
+  };
+  const written = applyBaselineOptions({ ...baseline, options: { writeBaseline: {} } });
+  assert.ok(written && 'written' in written && written.written === findings.length);
+  const hidden = applyBaselineOptions({ ...baseline, options: { baseline: {} } });
+  assert.ok(hidden && 'hidden' in hidden && hidden.hidden === findings.length);
+  assert.ok(deferred(affected, 'message') && deferred(details, 'dependencyPaths'));
+  assert.match(affected.message, /Dependency paths:/);
+  assert.equal(deferred(affected, 'message'), false);
+  assert.ok(deferred(details, 'dependencyPaths'));
+  const paths: unknown = Reflect.get(details, 'dependencyPaths');
+  assert.ok(Array.isArray(paths));
+  assert.equal(Reflect.get(details, 'dependencyPaths'), paths);
+  assert.equal(Object.getOwnPropertyDescriptor(details, 'dependencyPaths')?.writable, true);
+
+  const fresh = (await scanDependencies(root, options)).findings[0];
+  assert.ok(fresh.package && typeof fresh.package === 'object');
+  assert.deepEqual(Reflect.get(fresh.package, 'dependencyPaths'), paths);
+  assert.ok(deferred(fresh, 'message'));
+  fresh.message = 'updated';
+  assert.equal(fresh.message, 'updated');
+});
+
+test('npm transitive advisories show the resolved path to every installed occurrence', async (context) => {
+  const { root, options } = projectWithNpmAdvisoryPaths(context);
   const { findings } = await scanDependencies(root, options);
   assert.equal(findings.length, 2);
   assert.match(findings[0].message, /alpha@1\.0\.0 → leaf@3\.0\.0/);
