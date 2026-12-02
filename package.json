@@ -98,6 +98,7 @@
     "bench:corpus": "node dist/scripts/score-corpus.js",
     "bench:scorecard": "node dist/scripts/score-corpus.js --scorecard",
     "bench:parity": "node dist/scripts/engine-parity.js",
+    "bench:parity:fixtures": "node dist/scripts/engine-parity.js --require-scanned-files bench/recall/cases/perf-http-call-without-timeout bench/recall/cases/perf-array-repeated-membership bench/recall/cases/perf-floating-promise",
     "bench:patterns": "node dist/bench/patterns.js",
     "bench:scan": "node dist/bench/scanner.js",
     "bench:security": "node dist/bench/security.js",
