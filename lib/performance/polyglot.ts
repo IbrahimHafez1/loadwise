@@ -81,6 +81,25 @@ async function collectNonIgnoredDirectory(
   return allKept ? { items: [directory], allKept: true } : { items, allKept: false };
 }
 
+// The scanner reports paths as given, but process.cwd() is the real path, so a symlinked
+// spelling (macOS /var -> /private/var) must be compared through its real path.
+function relativeToCwd(filePath: string): string {
+  const cwd = process.cwd();
+  const relative = path.relative(cwd, filePath);
+  const normalized = relative.startsWith('..') ? (realRelativeToCwd(cwd, filePath) ?? relative) : relative;
+  return normalized.split(path.sep).join('/');
+}
+
+// Best effort: a file deleted after the scanner reported it keeps its original spelling instead of failing the scan.
+function realRelativeToCwd(cwd: string, filePath: string): string | undefined {
+  try {
+    const real = path.relative(cwd, fs.realpathSync(filePath));
+    return real.startsWith('..') ? undefined : real;
+  } catch {
+    return undefined;
+  }
+}
+
 async function applyIgnoreFilter(
   inputs: Set<string>,
   explicitFiles: Set<string>,
@@ -269,12 +288,13 @@ async function scanPolyglot(
   const evidence = new Map<string, AstGrepMatch[]>();
   const scanned = new Set<string>();
   const skippedFiles: SkippedFile[] = [];
+  const skippedPaths = new Set<string>();
   let finished = false;
   let failure: string | undefined;
   async function readMatches() {
     for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
       const match: AstGrepMatch = JSON.parse(line);
-      const file = path.relative(process.cwd(), match.file).split(path.sep).join('/');
+      const file = relativeToCwd(match.file);
       if (!compatibilityMatch(match)) findings.push(finding(file, match));
       else {
         if (!evidence.has(file)) evidence.set(file, []);
@@ -287,7 +307,8 @@ async function scanPolyglot(
       scanned.add(path.resolve(filePath));
       return;
     }
-    const relative = path.relative(process.cwd(), filePath).split(path.sep).join('/');
+    const relative = relativeToCwd(filePath);
+    skippedPaths.add(path.resolve(filePath));
     if (!skippedFiles.some((entry) => entry.file === relative)) skippedFiles.push({ file: relative, reason: status });
   }
   async function readScanStatus() {
@@ -306,9 +327,8 @@ async function scanPolyglot(
     const [[code, signal]] = await Promise.all([once(child, 'close'), readMatches(), readScanStatus()]);
     if (code !== 0 || failure) throw new Error(failure || 'ast-grep failed: ' + (signal ?? code));
     if (!finished) throw new Error('ast-grep did not report a scan summary.');
-    const skippedSet = new Set(skippedFiles.map((entry) => path.resolve(entry.file)));
     for (const input of explicitFiles) {
-      if (!scanned.has(input) && !skippedSet.has(input))
+      if (!scanned.has(input) && !skippedPaths.has(input))
         throw new Error('No polyglot scan result for explicit source file: ' + input);
     }
     if (!scanned.size && !skippedFiles.length) throw new Error('No supported source files were scanned.');
