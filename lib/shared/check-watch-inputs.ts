@@ -6,6 +6,21 @@ import { errorCode } from './system/error-code.js';
 const filePollMilliseconds = 250;
 const ignoredDirectories = new Set(['.git', 'node_modules']);
 
+type WatchHandle = { close(): void };
+
+function watchWithErrors(watcher: FSWatcher, failed: (error: Error) => void): WatchHandle {
+  watcher.on('error', failed);
+  return {
+    close() {
+      try {
+        watcher.close();
+      } finally {
+        watcher.off('error', failed);
+      }
+    },
+  };
+}
+
 function isIgnoredPath(file: string): boolean {
   return file.split(/[\\/]/).some((segment) => ignoredDirectories.has(segment));
 }
@@ -15,8 +30,8 @@ function watchPrunedDirectory(
   root: string,
   changed: (file: string | null) => void,
   failed: (error: Error) => void,
-): { close(): void } {
-  const watchers = new Map<string, FSWatcher>();
+): WatchHandle {
+  const watchers = new Map<string, WatchHandle>();
 
   function remove(directory: string): void {
     for (const [watched, watcher] of watchers) {
@@ -44,8 +59,7 @@ function watchPrunedDirectory(
             failed(error instanceof Error ? error : new Error(String(error)));
           }
         });
-        watchers.set(folder, watcher);
-        watcher.on('error', failed);
+        watchers.set(folder, watchWithErrors(watcher, failed));
         for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
           if (entry.isDirectory() && !ignoredDirectories.has(entry.name)) pending.push(path.join(folder, entry.name));
         }
@@ -79,7 +93,7 @@ function watchCheckInputs(
   dependencyFiles: readonly string[],
   rerun: () => void,
   failed: (error: Error) => void,
-): { close(): void } {
+): WatchHandle {
   const key = (file: string) => (process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file));
   const dependencyPaths = new Map(dependencyFiles.map((file) => [key(file), file]));
   const outputs = [outputFileIdentity(1), outputFileIdentity(2)].filter((identity) => identity !== undefined);
@@ -101,15 +115,14 @@ function watchCheckInputs(
     rerun();
   }
 
-  let tree: { close(): void };
+  let tree: WatchHandle;
   if (process.platform === 'linux') {
     tree = watchPrunedDirectory(directory, changed, failed);
   } else {
     const watcher = fs.watch(directory, { recursive: true }, (_event, file) => {
       changed(file === null ? null : path.join(directory, file));
     });
-    watcher.on('error', failed);
-    tree = watcher;
+    tree = watchWithErrors(watcher, failed);
   }
   const polls = new Map<string, (current: Stats, previous: Stats) => void>();
   function close(): void {
@@ -132,4 +145,4 @@ function watchCheckInputs(
   return { close };
 }
 
-export { watchCheckInputs, watchPrunedDirectory };
+export { watchCheckInputs };

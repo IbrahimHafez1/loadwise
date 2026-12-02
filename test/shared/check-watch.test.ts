@@ -8,8 +8,8 @@ import { syncBuiltinESMExports } from 'node:module';
 import { PassThrough } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
-import { watchCheckInputs, watchPrunedDirectory } from '../../lib/shared/check-watch-inputs.js';
-import { stopProcessGroup, stopWatchWorker } from '../../lib/shared/check-watch-process.js';
+import { watchCheckInputs } from '../../lib/shared/check-watch-inputs.js';
+import { stopWatchWorker, verifyClosedWatchWorker } from '../../lib/shared/check-watch-process.js';
 import { watchCheck } from '../../lib/shared/check-watch.js';
 import { tempDirectory, tempProject } from './temp-project.js';
 
@@ -436,8 +436,16 @@ test(
       '.git/refs/head': '',
     });
     const watch = context.mock.method(fs, 'watch');
-    const changed = new Set<string | null>();
-    const watcher = watchPrunedDirectory(root, (file) => changed.add(file), assert.ifError);
+    let refreshes = 0;
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+    assert.ok(platform);
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+    let watcher: ReturnType<typeof watchCheckInputs>;
+    try {
+      watcher = watchCheckInputs(root, [], () => refreshes++, assert.ifError);
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
     context.after(() => watcher.close());
     const watched = () => watch.mock.calls.map(({ arguments: [directory] }) => directory);
     assert.deepEqual(watched(), [root, path.join(root, 'src')]);
@@ -451,10 +459,21 @@ test(
       assert.fail('Expected directory watch event');
     }
     await waitFor(() => watched().includes(added));
-    const page = path.join(added, 'page.html');
-    fs.writeFileSync(page, '<p>Added page</p>');
-    await waitFor(() => changed.has(page));
+    const addedWatcher = watch.mock.calls.find(({ arguments: [directory] }) => directory === added)?.result;
+    assert.ok(addedWatcher);
+    const beforeWrite = refreshes;
+    const changed = once(addedWatcher, 'change');
+    fs.writeFileSync(path.join(added, 'page.html'), '<p>Added page</p>');
+    const [, filename] = await changed;
+    assert.equal(filename, 'page.html');
+    assert.ok(refreshes > beforeWrite);
     assert.deepEqual(watched(), [root, path.join(root, 'src'), added]);
+    assert.equal(addedWatcher.listenerCount('error'), 1);
+    watcher.close();
+    assert.deepEqual(
+      watch.mock.calls.map(({ result }) => result?.listenerCount('error')),
+      [0, 0, 0],
+    );
   },
 );
 
@@ -469,8 +488,15 @@ test('process-group shutdown escalates while a descendant remains', { timeout: 1
     if (signal === 'SIGKILL') groupAlive = false;
     return true;
   });
-  assert.equal(await stopProcessGroup(processGroup), true);
-  assert.equal(signals[0], 'SIGTERM');
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(platform);
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  try {
+    assert.equal(await verifyClosedWatchWorker(processGroup, false), true);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+  assert.deepEqual(signals.slice(0, 2), [0, 'SIGTERM']);
   assert.equal(signals.at(-2), 'SIGKILL');
   assert.equal(signals.at(-1), 0);
 });

@@ -54,4 +54,4 @@ async function verifyClosedWatchWorker(pid: number | undefined, expectedExit: bo
   return !signalProcessGroup(pid, 0) || stopProcessGroup(pid);
 }
 
-export { stopProcessGroup, stopWatchWorker, verifyClosedWatchWorker };
+export { stopWatchWorker, verifyClosedWatchWorker };
