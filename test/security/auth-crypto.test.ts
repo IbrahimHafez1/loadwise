@@ -230,6 +230,26 @@ test('bcrypt-low-cost checks the non-test branch and ignores unknown costs and o
   assert.deepEqual(summary(findings, 'bcrypt-low-cost'), [[8, false]]);
 });
 
+test('bcrypt-low-cost resolves rule options once per file analysis', () => {
+  const source = "import { genSalt } from 'bcrypt';\nvoid genSalt(8);\nvoid genSalt(11);";
+  const seen: string[] = [];
+  const checkWithMinimum = (minCost?: number) =>
+    lint(
+      source,
+      {},
+      {
+        projectDirectory: 'test/performance/virtual-project',
+        ruleOptions(ruleId, relativeFile) {
+          seen.push(`${ruleId}/${relativeFile}`);
+          return minCost === undefined ? undefined : { minCost };
+        },
+      },
+    );
+  assert.deepEqual(lines(checkWithMinimum(12), 'bcrypt-low-cost'), [2, 3]);
+  assert.deepEqual(lines(checkWithMinimum(), 'bcrypt-low-cost'), [2]);
+  assert.deepEqual(seen, ['bcrypt-low-cost/main.ts', 'bcrypt-low-cost/main.ts']);
+});
+
 test('insecure-cipher reports createCipher, broken algorithms, ECB and fixed IVs', () => {
   const source = [
     "import crypto, { createCipheriv } from 'node:crypto';",
