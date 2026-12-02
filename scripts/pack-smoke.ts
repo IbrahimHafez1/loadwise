@@ -126,14 +126,17 @@ function windowsNpmCli(): string {
   if (currentNpm && path.isAbsolute(currentNpm) && path.basename(currentNpm) === 'npm-cli.js' && isFile(currentNpm)) {
     return currentNpm;
   }
-  // For direct runs, look beside installed npm.cmd launchers in PATH order before falling back to Node's bundled npm.
-  const pathDirectories = (process.env.PATH ?? '')
+  // For direct runs, use the first npm.cmd on PATH. Its layout may require a launcher to select the CLI.
+  const pathNpm = (process.env.PATH ?? '')
     .split(path.delimiter)
     .map((directory) => directory.replace(/^"(.*)"$/, '$1'))
-    .filter((directory) => path.isAbsolute(directory) && isFile(path.join(directory, 'npm.cmd')));
-  for (const directory of [...pathDirectories, path.dirname(process.execPath)]) {
-    const npmCli = path.join(directory, 'node_modules', 'npm', 'bin', 'npm-cli.js');
-    if (isFile(npmCli)) return npmCli;
+    .find((directory) => path.isAbsolute(directory) && isFile(path.join(directory, 'npm.cmd')));
+  const npmCli = path.join(pathNpm ?? path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  if (isFile(npmCli)) return npmCli;
+  if (pathNpm) {
+    throw new Error(
+      `Could not find npm-cli.js beside ${path.join(pathNpm, 'npm.cmd')}. Run npm run pack:smoke with your npm launcher.`,
+    );
   }
   throw new Error(
     'Package smoke needs npm. Install npm alongside Node.js or run npm run pack:smoke with your npm launcher.',

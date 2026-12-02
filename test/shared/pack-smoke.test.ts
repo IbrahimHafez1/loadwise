@@ -51,3 +51,16 @@ test(
     assert.equal(result.stdout.trim(), 'npm from PATH');
   },
 );
+
+test(
+  'an unsupported npm.cmd on Windows PATH does not fall through to another npm installation',
+  { skip: process.platform !== 'win32' },
+  (context) => {
+    const project = tempProject(context, { 'custom npm/npm.cmd': '@exit /b 17' });
+    const customNpm = path.join(project, 'custom npm');
+    setNpmEnvironment(context, 'npm_execpath');
+    setNpmEnvironment(context, 'PATH', [customNpm, process.env.PATH ?? ''].join(path.delimiter));
+
+    assert.throws(() => runNpm(['--version'], project), /custom npm.*npm\.cmd.*npm run pack:smoke/);
+  },
+);
