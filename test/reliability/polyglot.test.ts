@@ -210,6 +210,39 @@ class ReaderTest {
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
 });
 
+test('Java reports an unsynchronized static SimpleDateFormat use only', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Dates.java': `import java.text.SimpleDateFormat;
+import java.time.format.DateTimeFormatter;
+import java.util.Date;
+class Dates {
+  static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy-MM-dd");
+  static final ThreadLocal<SimpleDateFormat> ISOLATED = ThreadLocal.withInitial(() -> new SimpleDateFormat("yyyy"));
+  static final DateTimeFormatter IMMUTABLE = DateTimeFormatter.ISO_LOCAL_DATE;
+  String unsafe(Date value) { return SHARED.format(value); }
+  static synchronized String methodLock(Date value) { return SHARED.format(value); }
+  String blockLock(Date value) { synchronized (SHARED) { return SHARED.format(value); } }
+  String classLock(Date value) { synchronized (Dates.class) { return SHARED.format(value); } }
+  synchronized String instanceMethod(Date value) { return SHARED.format(value); }
+  String instanceBlock(Date value) { synchronized (this) { return SHARED.format(value); } }
+  String unrelatedBlock(Date value) { synchronized (value) { return SHARED.format(value); } }
+  static SimpleDateFormat MUTABLE = new SimpleDateFormat("yyyy");
+  String mutable(Date value) { return MUTABLE.format(value); }
+  String local(Date value) { return new SimpleDateFormat("yyyy").format(value); }
+  String threadLocal(Date value) { return ISOLATED.get().format(value); }
+  String shadowed(SimpleDateFormat SHARED, Date value) { return SHARED.format(value); }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, [
+    'Dates.java:8:java-shared-date-format',
+    'Dates.java:12:java-shared-date-format',
+    'Dates.java:13:java-shared-date-format',
+    'Dates.java:14:java-shared-date-format',
+    'Dates.java:16:java-shared-date-format',
+  ]);
+});
+
 test('C# rule flags undisposed streams and connections but not using or HttpClient', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'Store.cs': `using System.IO;

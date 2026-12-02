@@ -1,3 +1,71 @@
+id: java-shared-date-format
+language: Java
+severity: warning
+ignores: ['**/src/test/**', '**/*Test.java', '**/*Tests.java', '**/*IT.java']
+message: This static SimpleDateFormat instance is mutable. If this method can run concurrently, synchronize every use or use a separate formatter per thread.
+rule:
+  all:
+    - any:
+        - pattern: $FORMAT.format($$$ARGS)
+        - pattern: $FORMAT.parse($$$ARGS)
+    - inside:
+        kind: class_declaration
+        stopBy: { kind: class_declaration }
+        all:
+          - has: { field: name, pattern: $OWNER }
+          - has:
+              kind: class_body
+              has:
+                kind: field_declaration
+                all:
+                  - has: { kind: modifiers, regex: '\bstatic\b' }
+                  - has: { field: type, regex: '^SimpleDateFormat$' }
+                  - has:
+                      kind: variable_declarator
+                      has: { field: name, pattern: $FORMAT }
+    - inside:
+        kind: program
+        stopBy: end
+        has: { pattern: import java.text.SimpleDateFormat; }
+        not:
+          has:
+            stopBy: end
+            any: [{ kind: class_declaration }, { kind: interface_declaration }, { kind: enum_declaration }]
+            has: { field: name, regex: '^SimpleDateFormat$' }
+    - not:
+        inside:
+          kind: synchronized_statement
+          stopBy: { kind: class_declaration }
+          has:
+            kind: parenthesized_expression
+            has:
+              any:
+                - pattern: $FORMAT
+                - kind: class_literal
+                  has: { kind: type_identifier, pattern: $OWNER }
+    - not:
+        inside:
+          kind: method_declaration
+          stopBy: { kind: class_declaration }
+          any:
+            - has:
+                kind: modifiers
+                all: [{ regex: '\bstatic\b' }, { regex: '\bsynchronized\b' }]
+            - has:
+                stopBy: end
+                any:
+                  - kind: formal_parameters
+                    has:
+                      kind: formal_parameter
+                      has: { field: name, pattern: $FORMAT }
+                  - kind: local_variable_declaration
+                    has:
+                      kind: variable_declarator
+                      has: { field: name, pattern: $FORMAT }
+constraints:
+  FORMAT: { kind: identifier }
+
+---
 # Test sources are ignored. try-with-resources declarations are not local_variable_declaration nodes, so they never match.
 # A declaration is skipped when a later statement in the same block is a try with a finally block, returns the variable, or
 # assigns it to a field or another variable (ownership leaves the method).
