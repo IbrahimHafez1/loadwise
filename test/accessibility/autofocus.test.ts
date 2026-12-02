@@ -62,3 +62,26 @@ test('autofocus review defers fragments, managed focus, separate scopes and unce
   assert.deepEqual(autofocusFindings(page(controls), 'view.component.html'), []);
   assert.deepEqual(autofocusFindings(`<template>${controls}</template>`, 'Page.vue'), []);
 });
+
+test('fallback buttons do not compete with a visible autofocus control', () => {
+  for (const container of ['audio', 'video', 'object']) {
+    const fallback = `<${container}>${launch}</${container}>`;
+    assert.deepEqual(autofocusFindings(page([search, fallback].join('\n'))), [], container);
+  }
+  assert.deepEqual(
+    autofocusFindings(page([search, launch].join('\n'))).map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [[ruleId, 5, 1]],
+  );
+});
+
+test('encoded input types defer autofocus while a literal text input still counts', () => {
+  for (const inputType of ['h&#105;dden', 'h&#x69;dden']) {
+    const input = `<input autofocus type="${inputType}" aria-label="Search">`;
+    assert.deepEqual(autofocusFindings(page([input, launch].join('\n'))), [], inputType);
+  }
+  const text = '<input autofocus type="text" aria-label="Search">';
+  assert.deepEqual(
+    autofocusFindings(page([text, launch].join('\n'))).map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [[ruleId, 5, 1]],
+  );
+});

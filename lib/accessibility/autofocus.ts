@@ -3,7 +3,17 @@ import { attributeNamed, serverTemplateMarker, staticAttributeText, walkElements
 import type { MarkupDocument, MarkupElement } from './markup.js';
 
 const focusControls = new Set(['button', 'input', 'select', 'textarea']);
-const unavailableContainers = new Set(['datalist', 'iframe', 'math', 'noscript', 'svg', 'template']);
+const unavailableContainers = new Set([
+  'audio',
+  'datalist',
+  'iframe',
+  'math',
+  'noscript',
+  'object',
+  'svg',
+  'template',
+  'video',
+]);
 const visibilityAttributes = new Set(['hidden', 'inert', 'popover', 'style']);
 const stylesheetToken = /(?:^|[\t\n\f\r ])stylesheet(?=$|[\t\n\f\r ])/i;
 
@@ -49,7 +59,11 @@ function isAutofocusControl(element: MarkupElement): boolean {
     return false;
   if (element.tagName !== 'input') return true;
   const type = attributeNamed(element, 'type')?.value;
-  return !type || (type.kind === 'static' && !['hidden', 'radio'].includes(type.text.trim().toLowerCase()));
+  if (!type) return true;
+  // A character reference preserved by the tokenizer can change the browser's input type.
+  return (
+    type.kind === 'static' && !type.text.includes('&') && !['hidden', 'radio'].includes(type.text.trim().toLowerCase())
+  );
 }
 
 function competingAutofocusFindings(document: MarkupDocument): Finding[] {
