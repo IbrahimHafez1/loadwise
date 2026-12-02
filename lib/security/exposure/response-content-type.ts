@@ -1,4 +1,6 @@
 import { ts } from '../../performance/engine/compiler.js';
+import { walkNodes } from '../../reliability/walk.js';
+import { constInitializer } from '../../shared/analysis/ast-semantics.js';
 import { declaredTypeImport } from '../bindings.js';
 import { isExpressRegistration } from '../express-registration.js';
 import { isReassigned } from '../taint/guards.js';
@@ -23,20 +25,23 @@ function mediaType(value: Expression | undefined, shorthand: boolean): MediaType
 function responseChain(expression: Expression) {
   let receiver = ts.skipOuterExpressions(expression);
   let type: MediaType | undefined;
+  let status: number | 'unknown' | undefined;
   while (ts.isCallExpression(receiver) && ts.isPropertyAccessExpression(receiver.expression)) {
     const method = receiver.expression.name.text;
     if (!chainMethods.has(method) || ts.isOptionalChain(receiver)) break;
     const [first, second] = receiver.arguments;
-    if (receiver.arguments.some((argument) => !ts.isStringLiteralLike(argument) && !ts.isNumericLiteral(argument)))
+    if (receiver.arguments.some((argument) => !ts.isStringLiteralLike(argument) && !ts.isNumericLiteral(argument))) {
       type ??= 'unknown';
+      status ??= 'unknown';
+    } else if (method === 'status') status ??= first && ts.isNumericLiteral(first) ? Number(first.text) : 'unknown';
     else if (method === 'type' || method === 'contentType') type ??= mediaType(first, true);
-    else if (method !== 'status') {
+    else {
       if (!first || !ts.isStringLiteralLike(first)) type ??= 'unknown';
       else if (first.text.toLowerCase() === 'content-type') type ??= mediaType(second, false);
     }
     receiver = ts.skipOuterExpressions(receiver.expression.expression);
   }
-  return { receiver, type };
+  return { receiver, type, status };
 }
 
 function expressParameter(receiver: Identifier, context: SecurityRuleContext): ParameterDeclaration | undefined {
@@ -78,7 +83,7 @@ function expressParameter(receiver: Identifier, context: SecurityRuleContext): P
 
 // Only inherit an unconditional header immediately before the sink. An intervening
 // call or branch can replace the content type, including through an alias.
-function precedingType(call: CallExpression, receiver: Identifier, context: SecurityRuleContext) {
+function precedingResponse(call: CallExpression, receiver: Identifier, context: SecurityRuleContext) {
   const statement = call.parent;
   if ((!ts.isExpressionStatement(statement) && !ts.isReturnStatement(statement)) || !ts.isBlock(statement.parent))
     return;
@@ -88,16 +93,55 @@ function precedingType(call: CallExpression, receiver: Identifier, context: Secu
   const prior = responseChain(previous.expression);
   return ts.isIdentifier(prior.receiver) &&
     context.checker.getSymbolAtLocation(prior.receiver) === context.checker.getSymbolAtLocation(receiver)
-    ? prior.type
+    ? prior
     : undefined;
+}
+
+function refersToResponse(identifier: Identifier, response: SymbolAdapter, checker: CheckerAdapter): boolean {
+  const seen = new Set<Expression>();
+  let current: Expression | undefined = identifier;
+  while (current && ts.isIdentifier(current) && !seen.has(current)) {
+    if (checker.getSymbolAtLocation(current) === response) return true;
+    seen.add(current);
+    current = constInitializer(current, checker);
+  }
+  return false;
+}
+
+function sinkArgumentsMayChangeResponse(call: CallExpression, receiver: Identifier, checker: CheckerAdapter): boolean {
+  const response = checker.getSymbolAtLocation(receiver);
+  if (!response) return true;
+  return call.arguments.some((argument) => {
+    let mayChange = false;
+    walkNodes(argument, (node) => {
+      mayChange = ts.isIdentifier(node) && refersToResponse(node, response, checker);
+      return mayChange;
+    });
+    return mayChange;
+  });
+}
+
+function hasNoBody(call: CallExpression, status: number | 'unknown' | undefined, method: string): boolean {
+  if (typeof status !== 'number' || !Number.isInteger(status)) return false;
+  // Express 4's two-argument send overload may supply its own status code.
+  if (method === 'send' && (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0]))) return false;
+  // Node's end skips the body for these statuses. Express send also clears a 205 body.
+  return status === 204 || status === 304 || (status >= 100 && status < 200) || (status === 205 && method === 'send');
 }
 
 function expressResponseType(call: CallExpression, context: SecurityRuleContext) {
   if (!ts.isPropertyAccessExpression(call.expression) || ts.isOptionalChain(call)) return;
-  const { receiver, type } = responseChain(call.expression.expression);
+  const { receiver, type, status } = responseChain(call.expression.expression);
   if (!ts.isIdentifier(receiver)) return;
   const parameter = expressParameter(receiver, context);
-  if (parameter) return { parameter, type: type ?? precedingType(call, receiver, context) };
+  if (!parameter) return;
+  const prior = type === undefined || status === undefined ? precedingResponse(call, receiver, context) : undefined;
+  const media = type ?? prior?.type;
+  const responseStatus = status ?? prior?.status;
+  // Arguments run after the chain and before send/end. A response reference can replace either setting.
+  const hasEvidence = media === 'html' || media === 'non-html' || typeof responseStatus === 'number';
+  if (hasEvidence && sinkArgumentsMayChangeResponse(call, receiver, context.checker)) return { parameter };
+  return { parameter, type: media, noBody: hasNoBody(call, responseStatus, call.expression.name.text) };
 }
 
 export { expressResponseType };

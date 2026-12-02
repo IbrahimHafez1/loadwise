@@ -36,15 +36,16 @@ test('immutable local HTML bindings are also traced for Koa response bodies', ()
 });
 
 test('explicit HTML on the Express response reports direct request fields by default', () => {
-  for (const body of [
-    "res.type('html').send('<p>' + req.query.name + '</p>');",
-    "res.set('Content-Type', 'text/html; charset=utf-8'); res.end('<p>' + req.query.name + '</p>');",
-    "const name = req.query.name; res.type('text').type('html').end('<p>' + name + '</p>');",
-    "const unrelated = 'application/json'; res.status(200).type('html').send('<p>' + req.query.name + '</p>');",
+  for (const [body, column] of [
+    ["res.type('html').send('<p>' + req.query.name + '</p>');", 65],
+    ["res.set('Content-Type', 'text/html; charset=utf-8'); res.end('<p>' + req.query.name + '</p>');", 104],
+    ["const name = req.query.name; res.type('text').type('html').end('<p>' + name + '</p>');", 106],
+    ["const unrelated = 'application/json'; res.status(200).type('html').send('<p>' + req.query.name + '</p>');", 115],
   ]) {
     const findings = findingsOf(xssRule, route(body), stubs.express);
     assert.equal(findings.length, 1, body);
     assert.equal(findings[0].contextualReason, undefined, body);
+    assert.deepEqual([findings[0].line, findings[0].column], [4, column], body);
   }
 });
 
@@ -65,6 +66,43 @@ test('response type evidence is ordered, receiver-specific and invalidated by un
     assert.deepEqual(findingsOf(xssRule, route(body), stubs.express), [], body);
 });
 
+test('the explicit Express response status keeps bodyless responses quiet', () => {
+  for (const body of [
+    "res.status(204).type('html').end('<p>' + req.query.name + '</p>');",
+    "res.status(304); res.type('html').send('<p>' + req.query.name + '</p>');",
+    "res.status(103).type('html').end('<p>' + req.query.name + '</p>');",
+    "res.type('html').status(205).send('<p>' + req.query.name + '</p>');",
+  ])
+    assert.deepEqual(findingsOf(xssRule, route(body), stubs.express), [], body);
+
+  for (const [body, column] of [
+    ["res.status(204).status(200).type('html').end('<p>' + req.query.name + '</p>');", 88],
+    ["res.status(204); res.status(200).type('html').send('<p>' + req.query.name + '</p>');", 94],
+    ["res.status(205).type('html').end('<p>' + req.query.name + '</p>');", 76],
+    ["res.status(204).type('html').send('<p>' + req.query.name + '</p>', 200);", 77],
+  ]) {
+    const [finding] = findingsOf(xssRule, route(body), stubs.express);
+    assert.ok(finding, body);
+    assert.equal(finding.contextualReason, undefined, body);
+    assert.deepEqual([finding.line, finding.column], [4, column], body);
+  }
+});
+
+test('response state in sink arguments cannot prove the earlier HTML type or status', () => {
+  for (const body of [
+    "res.type('html').end('<p>' + req.query.name + (res.type('text/plain'), '') + '</p>');",
+    "res.type('html'); res.end('<p>' + req.query.name + (configure(res), '') + '</p>');",
+    "const output = res; res.type('html').end('<p>' + req.query.name + (output.type('text/plain'), '') + '</p>');",
+  ])
+    assert.deepEqual(findingsOf(xssRule, route(body), stubs.express), [], body);
+
+  const body = "res.status(204).type('html').send('<p>' + req.query.name + (res.status(200), '') + '</p>');";
+  const findings = findingsOf(xssRule, route(body), stubs.express);
+  assert.equal(findings.length, 1);
+  assert.ok(findings[0].contextualReason);
+  assert.deepEqual([findings[0].line, findings[0].column], [4, 77]);
+});
+
 test('send retains contextual traces while end requires a direct request field', () => {
   const source = route("res.type('html').send('<p>' + req.query.name.trim() + '</p>');");
   const findings = findingsOf(xssRule, source, stubs.express);
@@ -78,6 +116,7 @@ test('send retains contextual traces while end requires a direct request field',
   const direct = findingsOf(xssRule, mixed, stubs.express);
   assert.equal(direct.length, 1);
   assert.equal(direct[0].contextualReason, undefined);
+  assert.deepEqual([direct[0].line, direct[0].column], [4, 89]);
 });
 
 test('an imported Express response parameter is recognized in a standalone handler', () => {
@@ -87,6 +126,7 @@ test('an imported Express response parameter is recognized in a standalone handl
   const findings = findingsOf(xssRule, source, stubs.express);
   assert.equal(findings.length, 1);
   assert.equal(findings[0].contextualReason, undefined);
+  assert.deepEqual([findings[0].line, findings[0].column], [1, 147]);
 });
 
 test('escaped values, JSON, plain text and server data are clean', () => {

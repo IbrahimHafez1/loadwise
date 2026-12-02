@@ -115,7 +115,7 @@ function checkCall(call: CallExpression, context: SecurityRuleContext) {
   const body = call.arguments[0];
   if (!body || (method !== 'send' && method !== 'end')) return;
   const response = expressResponseType(call, context);
-  if (response?.type === 'non-html' || (method === 'end' && response?.type !== 'html')) return;
+  if (response?.noBody || response?.type === 'non-html' || (method === 'end' && response?.type !== 'html')) return;
   if (!response && !responseNames.has(chainRootName(call.expression) ?? '')) return;
   checkBody(body, context, response?.type === 'html' ? response.parameter : undefined, method === 'send');
 }
