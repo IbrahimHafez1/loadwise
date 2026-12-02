@@ -9,6 +9,7 @@ import { loadSettings } from '../shared/config.js';
 import { resolveFormat } from '../shared/formats/index.js';
 import { parseMinImpact } from '../shared/reporting/impact-levels.js';
 import { fixPresentation } from '../shared/fix/fix-presentation.js';
+import { terminalSafe } from '../shared/system/terminal-safe.js';
 import { exitCodeWithSkips } from '../performance/cli/scan-outcome.js';
 import type { Finding, ScanResult } from '../shared/types.js';
 import type { LoadwiseSettings } from '../shared/types/settings.js';
@@ -29,7 +30,7 @@ import {
 } from '../shared/workspaces.js';
 import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
-import { scanDependencies } from './deps/scan.js';
+import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
 import { scanProjectFiles } from './files/index.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
@@ -66,7 +67,7 @@ Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --
 --online also checks the lockfile's packages against the OSV vulnerability database (only names and versions are sent; see loadwise sec deps -h); without it dependency checks are skipped with a note.
 --include-contextual includes contextual findings (test sources, reviewed lines) with their reasons.
 --ignore accepts any loadwise rule id. --fail-on contract exits 1 only for contract rules; no security rule is one yet.
-Exit codes: 0 passed, 1 findings meeting the exit threshold, 2 invalid input or configuration.`;
+Exit codes: 0 passed, 1 findings meeting the exit threshold, 2 invalid input, configuration or incomplete coverage.`;
 
 const options = {
   help: { type: 'boolean', short: 'h' },
@@ -140,7 +141,7 @@ interface SourceScan {
   project: string | undefined;
   directory: string;
   filesOnly: boolean;
-  result: SourceReportResult & { scannedPackages?: number };
+  result: SourceReportResult;
 }
 
 const pillar: SourceReportPillar = { command: 'sec', contractRules };
@@ -324,6 +325,7 @@ async function addDependencyFindings(
   result.findings.push(...dependencies.findings);
   result.scannedFiles += dependencies.scannedFiles;
   result.scannedPackages = dependencies.scannedPackages;
+  result.dependencyCoverage = dependencies.dependencyCoverage;
 }
 
 function runFixMode(
@@ -420,8 +422,14 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
   if (fileReport.skippedFiles?.length) {
     result.skippedFiles = [...(result.skippedFiles ?? []), ...fileReport.skippedFiles];
   }
-  if (values.fix)
+  if (values.fix) {
+    const incomplete = incompleteDependencyCoverage(result);
+    if (incomplete) {
+      console.error(terminalSafe(`Cannot apply security fixes because ${incomplete}. No fixes applied.`));
+      return 2;
+    }
     return exitCodeWithSkips(result, await runFixMode({ result, project, directory }, values, positionals, format));
+  }
   const fixCommand = report.fixAllCommand('sec', project, positionals, values);
   const code = await report.printResult(
     result,
