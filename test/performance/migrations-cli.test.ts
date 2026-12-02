@@ -340,7 +340,9 @@ describe('loadwise rel migrations', () => {
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
-      findings.toSorted((first, second) => first.line - second.line).map(({ line, ruleId }) => [line, ruleId]),
+      findings
+        .toSorted((first, second) => (first.line ?? 0) - (second.line ?? 0))
+        .map(({ line, ruleId }) => [line, ruleId]),
       [
         [1, 'migration-breaking-drop'],
         [3, 'migration-breaking-rename'],
