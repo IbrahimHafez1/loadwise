@@ -152,13 +152,15 @@ function htmlDialect(file: string): TemplateDialect {
   return isAngularTemplate(file) ? 'angular' : 'html';
 }
 
+function readVueTemplate(file: string, text: string): MarkupDocument | undefined {
+  const start = vueTemplateStart(text);
+  return start === undefined ? undefined : vueBlockDocument(file, text, start);
+}
+
 function markupDocument(file: string, text: string): MarkupDocument | undefined {
   const extension = path.extname(file).toLowerCase();
   if (extension === '.svelte') return templateDocument(file, text, 'svelte');
-  if (extension === '.vue') {
-    const start = vueTemplateStart(text);
-    return start === undefined ? undefined : vueBlockDocument(file, text, start);
-  }
+  if (extension === '.vue') return readVueTemplate(file, text);
   if (extension === '.html' || extension === '.htm') return templateDocument(file, text, htmlDialect(file));
   return undefined;
 }
@@ -203,4 +205,4 @@ function analyzeTemplateFile(file: string, text: string): { findings: Finding[];
   }
 }
 
-export { analyzeTemplateFile };
+export { analyzeTemplateFile, readVueTemplate, withReviewedReasons };

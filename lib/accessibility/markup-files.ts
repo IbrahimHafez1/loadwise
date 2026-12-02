@@ -23,12 +23,15 @@ interface MarkupScanInput {
   explicitFiles: readonly string[];
   /** Whether a listed file is scanned: the config's ignore paths and the changed files. */
   isScanned?: (absoluteFile: string) => boolean;
+  acceptsFile?: (file: string) => boolean;
+  analyze?: typeof analyzeTemplateFile;
+  checker?: string;
 }
 
-function listedMarkupFiles({ roots, isScanned }: Pick<MarkupScanInput, 'roots' | 'isScanned'>): string[] {
+function listedMarkupFiles({ roots, isScanned, acceptsFile = isMarkupFile }: MarkupScanInput): string[] {
   const files = roots.flatMap((root) =>
     listFrontendCandidateFiles(root)
-      .filter((file) => isMarkupFile(file) && !isVendoredMinified(file))
+      .filter((file) => acceptsFile(file) && !isVendoredMinified(file))
       .map((file) => path.resolve(root, file)),
   );
   return files.filter((absolute) => isScanned?.(absolute) ?? true);
@@ -57,19 +60,24 @@ function readAstroSource(file: string): string {
 }
 
 /** The findings of one markup file; a file that cannot be read or analyzed is recorded as skipped instead. */
-function findingsOfFile(absolute: string, skippedFiles: SkippedFile[]): Finding[] {
+function findingsOfFile(
+  absolute: string,
+  skippedFiles: SkippedFile[],
+  analyze: typeof analyzeTemplateFile,
+  checker: string,
+): Finding[] {
   const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
   try {
     // The absolute path lets Angular .html templates find their component's sibling .ts file; findings report the path
     // relative to the working directory, as program findings do.
     const source =
       path.extname(absolute).toLowerCase() === '.astro' ? readAstroSource(absolute) : fs.readFileSync(absolute, 'utf8');
-    const result = analyzeTemplateFile(absolute, source);
+    const result = analyze(absolute, source);
     if (result.skipReason) {
       recordSkippedFile(
         skippedFiles,
         { file, reason: result.skipReason },
-        `The accessibility analysis of ${file} was skipped (${result.skipReason}).`,
+        `The ${checker} analysis of ${file} was skipped (${result.skipReason}).`,
       );
       return [];
     }
@@ -79,7 +87,7 @@ function findingsOfFile(absolute: string, skippedFiles: SkippedFile[]): Finding[
     recordSkippedFile(
       skippedFiles,
       { file, reason: message },
-      `The accessibility analysis of ${file} failed (${message}). Skipped that file.`,
+      `The ${checker} analysis of ${file} failed (${message}). Skipped that file.`,
     );
     return [];
   }
@@ -89,7 +97,9 @@ function findingsOfFile(absolute: string, skippedFiles: SkippedFile[]): Finding[
 function scanMarkupFiles(input: MarkupScanInput): ScanResult {
   const files = new Set([...input.explicitFiles.map((file) => path.resolve(file)), ...listedMarkupFiles(input)]);
   const skippedFiles: SkippedFile[] = [];
-  const findings = [...files].flatMap((file) => findingsOfFile(file, skippedFiles));
+  const findings = [...files].flatMap((file) =>
+    findingsOfFile(file, skippedFiles, input.analyze ?? analyzeTemplateFile, input.checker ?? 'accessibility'),
+  );
   return { scannedFiles: files.size - skippedFiles.length, findings, ...(skippedFiles.length && { skippedFiles }) };
 }
 

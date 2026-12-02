@@ -74,6 +74,10 @@ function listFrontendCandidateFiles(root: string): readonly string[] {
   return files;
 }
 
+function hasVueTemplates(root: string): boolean {
+  return listFrontendCandidateFiles(root).some((file) => /\.vue$/i.test(file));
+}
+
 const frontendByDirectory = new Map<string, boolean>();
 
 /** True when the folder, or any workspace package under it, has JSX, HTML, Vue or Svelte files or a frontend dependency. */
@@ -103,4 +107,4 @@ function hasFrontendSourcesInWorkspaces(directory: string, selectors: readonly s
   }
 }
 
-export { hasFrontendSources, hasFrontendSourcesInWorkspaces, listFrontendCandidateFiles };
+export { hasFrontendSources, hasFrontendSourcesInWorkspaces, hasVueTemplates, listFrontendCandidateFiles };
