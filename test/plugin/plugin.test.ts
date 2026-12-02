@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { setTimeout } from 'node:timers/promises';
 import { tempProject } from '../shared/temp-project.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
@@ -245,6 +246,27 @@ test('a hung loadwise is cut off by the timeout and the hook still exits 0', (co
   assert.equal(result.stderr, '');
 });
 
+test('a timed-out hook cleans up its own checker descendants', async (context) => {
+  const root = makeProject(
+    context,
+    `
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+if (process.argv[2] === 'perf') {
+  const worker = spawn(process.execPath, ['-e', "require('node:fs').writeFileSync('descendant-started', ''); setTimeout(() => require('node:fs').writeFileSync('descendant-finished', ''), 2200);"], { stdio: 'ignore', windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
+  worker.on('error', () => {});
+  setInterval(() => {}, 1000);
+} else console.log(JSON.stringify({ findings: [] }));
+`,
+  );
+  const result = runHook(root, 'src/a.ts', { LOADWISE_HOOK_TIMEOUT_MS: '1800' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.ok(fs.existsSync(path.join(root, 'descendant-started')));
+  await setTimeout(2400);
+  assert.equal(fs.existsSync(path.join(root, 'descendant-finished')), false);
+});
+
 for (const timeout of ['1500.5', '3000000000']) {
   test(`the edit hook falls back to the default timeout for ${timeout} ms`, (context) => {
     const result = runHook(makeProject(context, FAKE_WITH_FINDINGS), 'src/a.ts', {
@@ -255,16 +277,18 @@ for (const timeout of ['1500.5', '3000000000']) {
   });
 }
 
-test('a slow performance check leaves time for accessibility feedback', (context) => {
+test('two slow source checks leave time for accessibility and later feedback', (context) => {
   const root = makeProject(
     context,
     `
 const [, , checker] = process.argv;
-if (checker === 'perf') setInterval(() => {}, 1000);
+if (checker === 'perf' || checker === 'sec') setInterval(() => {}, 1000);
 else console.log(JSON.stringify({
   findings: checker === 'a11y' ? [
     { file: 'src/example.tsx', line: 1, ruleId: 'a11y-img-missing-alt', id: 'image', message: 'Missing label' },
     { file: 'src/unrelated.tsx', line: 1, ruleId: 'a11y-img-missing-alt', id: 'other', message: 'Unrelated image' }
+  ] : checker === 'maint' ? [
+    { file: 'src/example.tsx', line: 1, ruleId: 'large-module', id: 'maint', message: 'Large module' }
   ] : []
 }));
 `,
@@ -273,6 +297,7 @@ else console.log(JSON.stringify({
   const result = runHook(root, 'src/example.tsx', { LOADWISE_HOOK_TIMEOUT_MS: '3200' });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /#image a11y-img-missing-alt/);
+  assert.match(result.stdout, /#maint large-module/);
   assert.doesNotMatch(result.stdout, /#other/);
 });
 
@@ -286,7 +311,7 @@ const [, , checker, subcommand, file, format] = process.argv;
 fs.appendFileSync('checker-runs.log', checker + ' ' + subcommand + '\\n');
 const polyglot = checker === 'perf' && subcommand === 'polyglot' && format === '--json';
 const migration = checker === 'rel' && subcommand === 'migrations' && format === '--json';
-const docker = checker === 'sec' && subcommand === '--changed-since' && file === 'HEAD' && format === '--json';
+const docker = checker === 'sec' && subcommand === 'dockerfile' && file === 'Dockerfile' && format === '--json';
 if (checker === 'rel' && subcommand === 'polyglot') process.exit(2);
 const findings = polyglot || migration || docker ? [
   { file: docker ? 'Dockerfile' : path.resolve(file), line: 1, id: 'scoped', ruleId: 'scoped-rule', message: 'Edited input', fixable: true },
@@ -303,7 +328,7 @@ console.log(JSON.stringify({ findings }));
     ['src/edited.py', ['perf polyglot', 'rel polyglot', 'sec polyglot']],
     ['db/migrations/001-edit.sql', ['rel migrations']],
     ['db/drizzle/0000_edit.sql', ['rel migrations']],
-    ['Dockerfile', ['sec --changed-since']],
+    ['Dockerfile', ['sec dockerfile']],
   ] as const) {
     fs.writeFileSync(path.join(root, file), '# Edited input');
     fs.writeFileSync(log, '');

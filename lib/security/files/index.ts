@@ -69,8 +69,14 @@ function isSkippedFile(absolute: string) {
 
 // In git only the config files and the files git's search found a token in are opened; outside git
 // every file is.
-function filesToRead(root: string, isChangedFile?: PathPredicate, isIgnored?: PathPredicate) {
-  const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored);
+interface ProjectFileScan {
+  isChangedFile?: PathPredicate;
+  isIgnored?: PathPredicate;
+  includeUntracked?: boolean;
+}
+
+function filesToRead(root: string, { isChangedFile, isIgnored, includeUntracked }: ProjectFileScan) {
+  const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored, includeUntracked);
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
   if (isChangedFile) {
     // A changed-file scan already has a small candidate set and needs no repository-wide token
@@ -93,15 +99,23 @@ function hasInfrastructureFiles(root: string) {
 }
 
 // Selected workspaces can share repository-level configuration files.
-function scanProjectFiles(
-  roots: readonly string[],
-  isChangedFile?: PathPredicate,
-  isIgnored?: PathPredicate,
-): ScanResult {
+function scanProjectFiles(roots: readonly string[], scope: ProjectFileScan): ScanResult {
+  return scanFiles(roots.flatMap((root) => filesToRead(root, scope)));
+}
+
+function scanDockerfiles(paths: readonly string[], isIgnored?: PathPredicate): ScanResult {
+  const files = paths.map((file) => path.resolve(file));
+  for (const file of files) {
+    if (!isDockerfile(path.basename(file)) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
+      throw new Error('Expected an existing Dockerfile: ' + file);
+  }
+  return scanFiles(files.filter((file) => !isIgnored?.(file) && !isSkippedFile(file)));
+}
+
+function scanFiles(files: readonly string[]): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
   let scannedFiles = 0;
-  const files = new Set(roots.flatMap((root: string) => filesToRead(root, isChangedFile, isIgnored)));
-  for (const absolute of files) {
+  for (const absolute of new Set(files)) {
     const text = readText(absolute);
     if (text === undefined) continue;
     scannedFiles++;
@@ -115,4 +129,4 @@ function scanProjectFiles(
   return { scannedFiles, findings };
 }
 
-export { hasInfrastructureFiles, isNamedConfigFile, scanProjectFiles };
+export { hasInfrastructureFiles, isNamedConfigFile, scanDockerfiles, scanProjectFiles };

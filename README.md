@@ -900,9 +900,10 @@ npx loadwise sec src/orders.ts        # explicit files
 npx loadwise sec --staged             # only findings on staged lines
 npx loadwise sec deps --online        # known-vulnerable packages in the lockfile
 npx loadwise sec polyglot src/        # ast-grep rules for Python, Go, Java, C#, Rust
+npx loadwise sec dockerfile Dockerfile # only inspect the named Dockerfile
 ```
 
-Run `loadwise sec deps --help` or `loadwise sec polyglot --help` for the options specific to those checks.
+Run `loadwise sec deps --help`, `loadwise sec polyglot --help`, or `loadwise sec dockerfile --help` for the options specific to those checks.
 
 It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6, because the native engine finds less; `--engine native` (alias `--native`) prints a note that cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
 

@@ -2,7 +2,7 @@
 // It must never break a session, so every failure path ends in a silent exit 0.
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFile } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
 // The only files the accessibility checker reads besides the script files that can hold JSX.
 const MARKUP_EXTENSIONS = new Set(['.html', '.htm', '.vue', '.svelte']);
@@ -15,6 +15,7 @@ const DEFAULT_TIMEOUT_MS = 20000;
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const CONCURRENT_CHECKERS = 2;
+const WINDOWS_TREE_KILL_TIMEOUT_MS = 500;
 
 function readStdin() {
   try {
@@ -53,32 +54,76 @@ function launcherFor(binary, args) {
   return { command: binary, args };
 }
 
-async function runLoadwise(binary, args, cwd, deadline) {
+function stopChecker(child, cleanupTimeout) {
+  if (child.pid === undefined) return;
+  if (process.platform !== 'win32') {
+    try {
+      // This group was created for this checker, including its native scanner children.
+      process.kill(-child.pid, 'SIGKILL');
+    } catch {
+      child.kill('SIGKILL');
+    }
+    return;
+  }
+  if (child.exitCode !== null || child.signalCode !== null) return;
+  const systemRoot = process.env.SystemRoot;
+  if (!cleanupTimeout || !systemRoot || !path.isAbsolute(systemRoot)) {
+    child.kill('SIGKILL');
+    return;
+  }
+  execFile(
+    path.join(systemRoot, 'System32', 'taskkill.exe'),
+    ['/PID', String(child.pid), '/T', '/F'],
+    { windowsHide: true, timeout: cleanupTimeout, killSignal: 'SIGKILL' },
+    () => {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+    },
+  );
+}
+
+function parseCheckerReport(chunks) {
+  try {
+    const report = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+    return Array.isArray(report?.findings) ? report : null;
+  } catch {
+    return null;
+  }
+}
+
+async function runLoadwise(binary, args, cwd, deadline, wavesRemaining) {
   const remaining = deadline - Date.now();
   if (remaining <= 0) return null;
   const launcher = launcherFor(binary, args);
+  const checkerBudget = Math.ceil(remaining / wavesRemaining);
+  const cleanupTimeout =
+    process.platform === 'win32' ? Math.min(WINDOWS_TREE_KILL_TIMEOUT_MS, Math.floor(checkerBudget / 4)) : 0;
   return new Promise((resolve) => {
-    execFile(
-      launcher.command,
-      launcher.args,
-      {
-        cwd,
-        encoding: 'utf8',
-        timeout: remaining,
-        killSignal: 'SIGKILL',
-        windowsHide: true,
-        maxBuffer: MAX_OUTPUT_BYTES,
-      },
-      (error, stdout) => {
-        if (error && (typeof error.code !== 'number' || error.killed || error.signal)) return resolve(null);
-        try {
-          const report = JSON.parse(stdout);
-          resolve(Array.isArray(report?.findings) ? report : null);
-        } catch {
-          resolve(null);
-        }
-      },
-    );
+    const child = spawn(launcher.command, launcher.args, {
+      cwd,
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'ignore'],
+      windowsHide: true,
+    });
+    const chunks = [];
+    let size = 0;
+    let cancelled = false;
+    const cancel = () => {
+      if (cancelled) return;
+      cancelled = true;
+      child.stdout.destroy();
+      stopChecker(child, cleanupTimeout);
+    };
+    const timer = setTimeout(cancel, checkerBudget - cleanupTimeout);
+    child.stdout.on('data', (chunk) => {
+      size += chunk.length;
+      if (size > MAX_OUTPUT_BYTES) cancel();
+      else chunks.push(chunk);
+    });
+    child.on('error', cancel);
+    child.once('close', (code, signal) => {
+      clearTimeout(timer);
+      resolve(cancelled || code === null || signal ? null : parseCheckerReport(chunks));
+    });
   });
 }
 
@@ -115,10 +160,18 @@ function formatFeedback(projectRoot, relativeFile, findings) {
 async function checkFindings(local, relativeFile, deadline, checks) {
   const reports = [];
   const pending = checks.entries();
+  const workers = Math.min(CONCURRENT_CHECKERS, checks.length);
   await Promise.all(
-    Array.from({ length: Math.min(CONCURRENT_CHECKERS, checks.length) }, async () => {
+    Array.from({ length: workers }, async () => {
       for (const [index, { args, fixCommand }] of pending) {
-        const report = await runLoadwise(local.binary, [...args, '--json'], local.projectRoot, deadline);
+        const wavesRemaining = Math.ceil((checks.length - index) / workers);
+        const report = await runLoadwise(
+          local.binary,
+          [...args, '--json'],
+          local.projectRoot,
+          deadline,
+          wavesRemaining,
+        );
         reports[index] = findingsFor(report, local.projectRoot, relativeFile, fixCommand);
       }
     }),
@@ -195,7 +248,7 @@ async function main() {
     for (const checker of ['perf', 'rel', 'sec']) checks.push({ args: [checker, 'polyglot', safeRelativeFile] });
   }
   if (isMigration) checks.push({ args: ['rel', 'migrations', safeRelativeFile] });
-  if (isDockerfile) checks.push({ args: ['sec', '--changed-since', 'HEAD'] });
+  if (isDockerfile) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
   const findings = await checkFindings(local, relativeFile, deadline, checks);
   if (findings.length === 0) return;
   process.stdout.write(
