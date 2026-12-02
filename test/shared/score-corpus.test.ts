@@ -349,6 +349,24 @@ test('scorecard registry includes newly registered unmeasured rules and matches 
   }
 });
 
+test('parseArgs and main reject unknown, misspelled, or malformed options before scanning or writing', async (context) => {
+  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-opts-'));
+  context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
+  context.mock.method(console, 'log', () => {});
+  context.mock.method(console, 'error', () => {});
+  const writes = context.mock.method(fs, 'writeFileSync', () => {});
+
+  assert.equal(parseArgs(['--min-precision=0.9', '--json'])['min-precision'], '0.9');
+  assert.throws(() => parseArgs(['--min-precsion']), /Unknown option: --min-precsion/);
+  assert.throws(() => parseArgs(['--min-precision']), /Missing value for --min-precision/);
+  assert.throws(() => parseArgs(['--json=true']), /does not take a value/);
+
+  assert.equal(await main(['--from', reports, '--min-precision=2', '--json']), 1);
+  assert.equal(await main(['--from', reports, '--min-precision', '2']), 1);
+  assert.equal(await main(['--from', reports, '--min-precsion', '--write-scores']), 1);
+  assert.equal(writes.mock.callCount(), 0);
+});
+
 test('incomplete corpus scans are excluded from recall and fail precision/write gates when nothing complete remains', async (context) => {
   const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-incomplete-'));
   context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
