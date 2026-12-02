@@ -206,10 +206,31 @@ def nested_new_list_before_write(items=[0]):
 def nested_write_before_new_list(items=[0]):
     [items[0], count], items = [1, 0], [0]
 `,
+    'assignment-value.py': `def new_list_in_value(items=[0]):
+    items[0] = (items := [1])[0] + 1
+
+def new_list_in_unpacking_value(items=[0]):
+    items[0], count = (items := [1])[0], 0
+
+def ordinary_write(items=[0]):
+    items[0] = 2
+
+def unrelated_name(items=[0]):
+    items[0] = (count := 2)
+
+def lambda_body_binds_locally(items=[0]):
+    items[0] = lambda: (items := [1])
+
+def lambda_default_rebinds_eagerly(items=[0]):
+    items[0] = lambda value=(items := [1]): value
+`,
   });
   assert.deepEqual(await reliabilityIds(directory), [
     'annotation.py:3:python-mutated-mutable-default',
     'annotation.py:7:python-mutated-mutable-default',
+    'assignment-value.py:8:python-mutated-mutable-default',
+    'assignment-value.py:11:python-mutated-mutable-default',
+    'assignment-value.py:14:python-mutated-mutable-default',
     'unpack-order.py:5:python-mutated-mutable-default',
     'unpack-order.py:14:python-mutated-mutable-default',
   ]);
