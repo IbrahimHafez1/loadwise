@@ -102,6 +102,7 @@ const polyglotRules = [
   'go-sql-rows-leaked',
   'go-sql-rows-unchecked-err',
   'java-resource-without-try',
+  'java-shared-date-format',
   'python-bare-except',
   'python-swallowed-exception',
   'rust-unwrap-in-production',
@@ -146,6 +147,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'interval-not-cleared': 'medium',
   'invalid-typeof-comparison': 'high',
   'java-resource-without-try': 'high',
+  'java-shared-date-format': 'medium',
   'json-parse-unguarded': 'medium',
   'loop-index-past-length': 'high',
   'migration-breaking-drop': 'critical',
@@ -255,6 +257,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
     'A typeof result is compared to a string typeof never returns, so the check never matches.',
   'java-resource-without-try':
     'A Java stream, reader or connection is opened outside try-with-resources, so an exception leaks it.',
+  'java-shared-date-format': 'A shared Java SimpleDateFormat is used without visible synchronization.',
   'json-parse-unguarded':
     'JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.',
   'loop-index-past-length': 'A loop runs its index up to and including length, so the last pass reads past the end.',

@@ -13,11 +13,11 @@ import { printResult } from '../../shared/reporting/source-report.js';
 const usage = `Usage:
   loadwise sec deps --online [directory] [--format text|json] [--json] [--include-contextual] [--ignore rule-id] [--fail-on all|contract] [--min-impact low|medium|high|critical] [--baseline [file] | --write-baseline [file]]
 
-Reads npm-shrinkwrap.json, package-lock.json, pnpm-lock.yaml or yarn.lock from the directory (default: the current folder) or the nearest parent that has one.
---online is required: it sends the package names and versions in the lockfile, and nothing else, to the OSV vulnerability database (api.osv.dev, which includes the GitHub Advisory Database). Answers are cached for 24 hours in the loadwise folder of the OS cache directory.
+Looks for npm-shrinkwrap.json, package-lock.json, pnpm-lock.yaml or yarn.lock at or above the directory (default: the current folder). If none exists, it uses the nearest deno.lock, bun.lock or Cargo.lock.
+--online is required: it sends package names, ecosystems and versions to the OSV vulnerability database (api.osv.dev, which includes the GitHub Advisory Database). Answers are cached for 24 hours in the loadwise folder of the OS cache directory.
 Development-only dependencies are contextual and reported with --include-contextual.
-A network failure exits 2; it is never reported as a pass.
-Exit codes: 0 passed, 1 findings, 2 invalid input or a network failure.`;
+If all identities are skipped, the scan exits 2 and keeps its report. Baseline writes also require checking every identity in the selected inventory.
+Exit codes: 0 passed, 1 findings, 2 invalid input, network failure or incomplete inventory coverage.`;
 
 const options = {
   help: { type: 'boolean', short: 'h' },

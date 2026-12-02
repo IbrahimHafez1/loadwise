@@ -242,6 +242,7 @@
                   "rules/reliability/interval-not-cleared",
                   "rules/reliability/invalid-typeof-comparison",
                   "rules/reliability/java-resource-without-try",
+                  "rules/reliability/java-shared-date-format",
                   "rules/reliability/json-parse-unguarded",
                   "rules/reliability/loop-index-past-length",
                   "rules/reliability/mongoose-aggregate-uncast-id",
@@ -1021,6 +1022,10 @@
     {
       "source": "/rules/java-runtime-exec",
       "destination": "/rules/security/java-runtime-exec"
+    },
+    {
+      "source": "/rules/java-shared-date-format",
+      "destination": "/rules/reliability/java-shared-date-format"
     },
     {
       "source": "/rules/java-sql-string-concat",
