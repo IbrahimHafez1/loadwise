@@ -214,6 +214,19 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   assert.ok(packedPaths.includes('docs/assets/cli-workflow.gif'), 'npm pack should include the README demo');
   assert.ok(packedPaths.includes('examples/slow.ts'), 'npm pack should include examples/slow.ts');
   assert.ok(packedPaths.includes('examples/indexed.ts'), 'npm pack should include examples/indexed.ts');
+  for (const guidePath of [
+    'README.md',
+    'findings/tsconfig.json',
+    'findings/source.ts',
+    'findings/avatar.html',
+    'clean/tsconfig.json',
+    'clean/source.ts',
+    'clean/avatar.html',
+    'labels.py',
+    'labels-clean.py',
+  ]) {
+    assert.ok(packedPaths.includes(`examples/${guidePath}`), `npm pack should include examples/${guidePath}`);
+  }
   assert.ok(packedPaths.includes('plugin/hooks/check-edited-file.mjs'), 'npm pack should include the plugin hook');
   assert.ok(packedPaths.includes('plugin/hooks/hooks.json'), 'npm pack should include the plugin hook manifest');
   for (const template of ['sublime/plugin.py', 'zed/extension.toml', 'zed/Cargo.toml', 'zed/src/lib.rs']) {
