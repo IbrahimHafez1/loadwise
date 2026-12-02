@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { writeVimPlugin } from '../../lib/editor/setup-vim.js';
+import { vimDirectory, writeVimPlugin } from '../../lib/editor/setup-vim.js';
 import type { EditorServerCommand } from '../../lib/editor/setup-server.js';
 import { tempDirectory } from '../shared/temp-project.js';
 
@@ -63,4 +63,19 @@ test('an untouched Vim plugin from setup before checksums is upgraded', (context
   fs.writeFileSync(filename, legacy);
   writeVimPlugin(directory, server);
   assert.equal(fs.readFileSync(filename, 'utf8'), generated);
+});
+
+test('Vim setup refuses a relative HOME instead of writing into the working directory', (context) => {
+  const originalHome = process.env.HOME;
+  const originalUserProfile = process.env.USERPROFILE;
+  context.after(() => {
+    if (originalHome === undefined) delete process.env.HOME;
+    else process.env.HOME = originalHome;
+    if (originalUserProfile === undefined) delete process.env.USERPROFILE;
+    else process.env.USERPROFILE = originalUserProfile;
+  });
+  // os.homedir() falls back to USERPROFILE on Windows, so both must be invalid.
+  process.env.HOME = 'relative-home';
+  process.env.USERPROFILE = 'relative-home';
+  assert.throws(() => vimDirectory(), /HOME must be an absolute path/);
 });

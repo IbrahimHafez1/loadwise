@@ -5,8 +5,11 @@ import type { PolyglotFinding, PolyglotScan } from '../performance/polyglot.js';
 const securityConfig = packagePath('polyglot/security/sgconfig.yml');
 
 /** Run ast-grep polyglot security checks on the given files or directories. */
-async function checkSecurityPolyglot(paths: readonly string[]): Promise<PolyglotScan> {
-  return scanPolyglot(securityConfig, paths);
+async function checkSecurityPolyglot(
+  paths: readonly string[],
+  isIgnored?: (fileBase: string, file: string) => boolean,
+): Promise<PolyglotScan> {
+  return scanPolyglot(securityConfig, paths, isIgnored);
 }
 
 export { checkSecurityPolyglot };

@@ -45,11 +45,83 @@ const FIXABLE_METHODS: Record<string, string> = {
 };
 const NEST_METHODS: Record<string, string> = { log: 'log', info: 'log', debug: 'debug', warn: 'warn', error: 'error' };
 
+function bindingHasName(name: ts.BindingName, target: string): boolean {
+  if (ts.isIdentifier(name)) return name.text === target;
+  return name.elements.some((element) => !ts.isOmittedExpression(element) && bindingHasName(element.name, target));
+}
+
+function statementDeclaresName(statement: ts.Statement, target: string): boolean {
+  if (ts.isVariableStatement(statement)) {
+    return statement.declarationList.declarations.some((declaration) => bindingHasName(declaration.name, target));
+  }
+  if ((ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement)) && statement.name) {
+    return statement.name.text === target;
+  }
+  if (ts.isImportDeclaration(statement) && statement.importClause && !statement.importClause.isTypeOnly) {
+    return valueBindingNames(statement.importClause).includes(target);
+  }
+  return false;
+}
+
+// `var` is hoisted to the enclosing function or file, even from a nested block.
+function declaresHoistedVar(scope: Node, target: string): boolean {
+  const visit = (node: Node): boolean => {
+    if (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node)) return false;
+    if (
+      ts.isVariableDeclaration(node) &&
+      ts.isVariableDeclarationList(node.parent) &&
+      !(node.parent.flags & ts.NodeFlags.BlockScoped) &&
+      bindingHasName(node.name, target)
+    ) {
+      return true;
+    }
+    return ts.forEachChild(node, visit) ?? false;
+  };
+  return ts.forEachChild(scope, visit) ?? false;
+}
+
+function hasLocalConsoleBinding(node: Node): boolean {
+  for (let current: Node | undefined = node.parent; current; current = current.parent) {
+    if (
+      (ts.isFunctionLike(current) || ts.isClassStaticBlockDeclaration(current) || ts.isSourceFile(current)) &&
+      declaresHoistedVar(current, 'console')
+    ) {
+      return true;
+    }
+    if (
+      (ts.isBlock(current) || ts.isSourceFile(current)) &&
+      current.statements.some((s) => statementDeclaresName(s, 'console'))
+    ) {
+      return true;
+    }
+    if (ts.isFunctionLike(current) && current.parameters.some((p) => bindingHasName(p.name, 'console'))) {
+      return true;
+    }
+    if (
+      ts.isCatchClause(current) &&
+      current.variableDeclaration &&
+      bindingHasName(current.variableDeclaration.name, 'console')
+    ) {
+      return true;
+    }
+    if (
+      (ts.isForStatement(current) || ts.isForOfStatement(current) || ts.isForInStatement(current)) &&
+      current.initializer &&
+      ts.isVariableDeclarationList(current.initializer) &&
+      current.initializer.declarations.some((d) => bindingHasName(d.name, 'console'))
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function consoleMethodOf(node: Node): string | undefined {
   if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
   const { expression, name } = node.expression;
   if (!ts.isIdentifier(expression) || expression.text !== 'console') return;
-  return CONSOLE_METHODS.has(name.text) ? name.text : undefined;
+  if (!CONSOLE_METHODS.has(name.text) || hasLocalConsoleBinding(node)) return undefined;
+  return name.text;
 }
 
 function loggerCandidateName(node: Node): string | undefined {
