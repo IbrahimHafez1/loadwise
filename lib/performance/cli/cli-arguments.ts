@@ -76,3 +76,5 @@ export function showHelp(text: string = usage): number {
   console.log(text);
   return 0;
 }
+
+export { usage as performanceUsage };
