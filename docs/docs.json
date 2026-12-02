@@ -203,6 +203,7 @@
                   "rules/performance/db-missing-index",
                   "rules/performance/db-seq-scan-heavy-table",
                   "rules/performance/db-slow-query-plan",
+                  "rules/performance/db-sqlite-large-scan",
                   "rules/performance/db-unindexed-foreign-key",
                   "rules/performance/db-unused-index",
                   "rules/performance/mongo-collection-scan-observed"
@@ -301,6 +302,7 @@
                   "rules/reliability/migration-mysql-table-copy",
                   "rules/reliability/migration-not-null-without-default",
                   "rules/reliability/migration-set-not-null-scan",
+                  "rules/reliability/migration-sqlserver-offline-index",
                   "rules/reliability/migration-table-access-exclusive-lock",
                   "rules/reliability/migration-table-rewrite-command",
                   "rules/reliability/migration-unparsed",
@@ -733,6 +735,10 @@
     {
       "source": "/rules/db-slow-query-plan",
       "destination": "/rules/performance/db-slow-query-plan"
+    },
+    {
+      "source": "/rules/db-sqlite-large-scan",
+      "destination": "/rules/performance/db-sqlite-large-scan"
     },
     {
       "source": "/rules/db-unindexed-foreign-key",
@@ -1177,6 +1183,10 @@
     {
       "source": "/rules/migration-set-not-null-scan",
       "destination": "/rules/reliability/migration-set-not-null-scan"
+    },
+    {
+      "source": "/rules/migration-sqlserver-offline-index",
+      "destination": "/rules/reliability/migration-sqlserver-offline-index"
     },
     {
       "source": "/rules/migration-table-access-exclusive-lock",

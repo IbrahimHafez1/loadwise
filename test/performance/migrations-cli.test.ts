@@ -508,6 +508,64 @@ describe('loadwise rel migrations', () => {
       [[5, 'migration-breaking-drop']],
     );
   });
+
+  test('SQL Server only flags known offline index builds on existing tables', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-migrations-');
+    write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');
+    write(
+      root,
+      'migrations/001.sql',
+      [
+        'CREATE TABLE [dbo].[fresh] ([id] INT NOT NULL);',
+        'GO',
+        'CREATE INDEX [fresh_idx] ON [dbo].[fresh] ([id]);',
+        'CREATE UNIQUE NONCLUSTERED INDEX [old_idx] ON [dbo].[orders] ([id]);',
+        'CREATE INDEX [online_idx] ON [dbo].[orders] ([id]) WITH (ONLINE = ON);',
+        'CREATE INDEX [offline_idx] ON [dbo].[orders] ([id]) WITH (ONLINE = OFF);',
+        'CREATE SPATIAL INDEX [unknown] ON [dbo].[orders] ([location]);',
+      ].join('\n'),
+    );
+    const { code, stdout, stderr } = migrations(root, '--dialect', 'sqlserver', '--json');
+    assert.equal(code, 1, stderr);
+    const findings: Finding[] = JSON.parse(stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId, line }) => [ruleId, line]),
+      [
+        ['migration-sqlserver-offline-index', 4],
+        ['migration-sqlserver-offline-index', 6],
+      ],
+    );
+    assert.ok(findings.every(({ fix }) => fix === undefined));
+    assert.deepEqual(JSON.parse(migrations(root, '--json').stdout).findings, findings);
+  });
+
+  test('SQL Server checks TypeORM literal index statements without parsing them as PostgreSQL', (context) => {
+    const root = tempDirectory(context, 'loadwise-typeorm-sqlserver-');
+    write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');
+    write(
+      root,
+      'migrations/1712000000000-Index.ts',
+      `
+      import type { MigrationInterface, QueryRunner } from 'typeorm';
+      export class Index1712000000000 implements MigrationInterface {
+        async up(queryRunner: QueryRunner) {
+          await queryRunner.query('CREATE INDEX orders_idx ON [dbo].[orders] ([id]);');
+          await queryRunner.query('CREATE INDEX orders_online ON [dbo].[orders] ([id]) WITH (ONLINE = ON);');
+        }
+        async down(queryRunner: QueryRunner) {}
+      }
+    `,
+    );
+    const result = migrations(root, '--json');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId }) => ruleId),
+      ['migration-sqlserver-offline-index'],
+    );
+    assert.match(findings[0].message, /orders_idx/);
+  });
+
   test('migration text reports sanitize file names and JSON preserves them', (context) => {
     const root = temporaryProject(context);
     const file = 'prisma/migrations/20240102_\u007f/migration.sql';

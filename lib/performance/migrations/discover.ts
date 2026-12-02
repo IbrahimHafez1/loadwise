@@ -51,6 +51,7 @@ const MYSQL_PACKAGES = [
   '@mikro-orm/mariadb',
 ];
 const SQLITE_PACKAGES = ['sqlite3', 'better-sqlite3', '@mikro-orm/sqlite', '@mikro-orm/better-sqlite'];
+const SQL_SERVER_PACKAGES = ['tedious', 'mssql', '@mikro-orm/mssql'];
 const DIALECT_NAMES: Record<string, MigrationDialect> = {
   postgresql: 'postgres',
   postgres: 'postgres',
@@ -62,6 +63,8 @@ const DIALECT_NAMES: Record<string, MigrationDialect> = {
   sqlite: 'sqlite',
   sqlite3: 'sqlite',
   'better-sqlite3': 'sqlite',
+  sqlserver: 'sqlserver',
+  mssql: 'sqlserver',
 };
 
 function isDirectory(target: string) {
@@ -250,8 +253,11 @@ function packageDialects(startDirectory: string): MigrationDialect[] {
       const dialects = new Set<MigrationDialect>();
       if (POSTGRES_PACKAGES.some((name) => name in dependencies)) dialects.add('postgres');
       if (MYSQL_PACKAGES.some((name) => name in dependencies)) dialects.add('mysql');
+      if (SQL_SERVER_PACKAGES.some((name) => name in dependencies)) dialects.add('sqlserver');
       const production = packageJson.dependencies ?? {};
-      const hasProductionServer = [...POSTGRES_PACKAGES, ...MYSQL_PACKAGES].some((name) => name in production);
+      const hasProductionServer = [...POSTGRES_PACKAGES, ...MYSQL_PACKAGES, ...SQL_SERVER_PACKAGES].some(
+        (name) => name in production,
+      );
       const sqliteDrivers = hasProductionServer ? production : dependencies;
       if (SQLITE_PACKAGES.some((name) => name in sqliteDrivers)) dialects.add('sqlite');
       if (dialects.size > 0) return [...dialects];
@@ -268,9 +274,13 @@ function resolveProjectDialect(root: string, groups: MigrationGroup[]): Migratio
   const candidates = fromPackages.length > 0 ? new Set(fromPackages) : fromConfigs;
   if (candidates.size === 1) return [...candidates][0];
   if (candidates.size > 1) {
-    throw new Error('This project uses multiple migration dialects. Pass --dialect postgres, mysql, or sqlite.');
+    throw new Error(
+      'This project uses multiple migration dialects. Pass --dialect postgres, mysql, sqlite, or sqlserver.',
+    );
   }
-  throw new Error('Cannot tell the database dialect of these migrations. Pass --dialect postgres, mysql, or sqlite.');
+  throw new Error(
+    'Cannot tell the database dialect of these migrations. Pass --dialect postgres, mysql, sqlite, or sqlserver.',
+  );
 }
 
 function sortedUnique(files: readonly string[]) {

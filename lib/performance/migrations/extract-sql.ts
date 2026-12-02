@@ -4,6 +4,7 @@ import { parseMysqlStatements } from '../sql/mysql-tokens.js';
 import { createOperation, containsPlaceholder } from './operations.js';
 import { extractSqlite } from './extract-sqlite.js';
 import { selectedSettings, variableSettings } from './postgres-settings.js';
+import { extractSqlServer } from './sqlserver.js';
 import type {
   AlterTableCmd,
   ColumnDef,
@@ -575,6 +576,7 @@ function extractSqlText(sqlText: string, { dialect, file, mapOffset }: SqlExtrac
   const mapper = mapOffset ?? defaultMapper(text);
   if (dialect === 'mysql') return extractMysql(text, { file, mapOffset: mapper });
   if (dialect === 'sqlite') return extractSqlite(text, file, mapper);
+  if (dialect === 'sqlserver') return extractSqlServer(text, file, mapper);
   return extractPostgres(text, { file, mapOffset: mapper });
 }
 

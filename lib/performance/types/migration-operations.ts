@@ -3,7 +3,7 @@
 import type { Node as PgNode } from '@pgsql/types';
 import type { ParseErrorInfo } from './pg-statements.js';
 
-export type MigrationDialect = 'postgres' | 'mysql' | 'sqlite';
+export type MigrationDialect = 'postgres' | 'mysql' | 'sqlite' | 'sqlserver';
 
 export type OperationKind =
   | 'create-table'
@@ -71,6 +71,7 @@ export interface OperationInit extends OperationPosition {
   createIfAbsent?: boolean;
   columnName?: string | null;
   concurrent?: boolean;
+  online?: boolean;
   notValid?: boolean;
   usingIndex?: boolean;
   inTransaction?: boolean;

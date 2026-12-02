@@ -109,14 +109,24 @@ describe('migration discovery', () => {
       'package.json': '{"dependencies":{"pg":"8","mysql2":"3"}}',
       'migrations/1.sql': 'SELECT 1;',
     });
-    assert.throws(() => discoverMigrations(both), /--dialect postgres, mysql, or sqlite/);
+    assert.throws(() => discoverMigrations(both), /--dialect postgres, mysql, sqlite, or sqlserver/);
     assert.equal(discoverMigrations(both, { dialect: 'mysql' }).files[0].dialect, 'mysql');
+  });
+
+  test('a production SQL Server driver does not resolve ambiguity with another production server', (context) => {
+    const root = project(context, {
+      'package.json': '{"dependencies":{"pg":"8","mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.throws(() => discoverMigrations(root), /multiple migration dialects/);
+    assert.equal(discoverMigrations(root, { dialect: 'sqlserver' }).files[0].dialect, 'sqlserver');
   });
 
   test('a development-only SQLite driver does not mask a production migration dialect', (context) => {
     for (const [driver, dialect] of [
       ['pg', 'postgres'],
       ['mysql2', 'mysql'],
+      ['mssql', 'sqlserver'],
     ]) {
       const root = project(context, {
         'package.json': JSON.stringify({

@@ -19,6 +19,7 @@ import {
 import { MIGRATION_RULES, annotateUnit } from './operations.js';
 import { checkMysqlUnit } from './rules-mysql.js';
 import { checkSqliteUnit } from './rules-sqlite.js';
+import { checkSqlServerUnit } from './sqlserver.js';
 import { checkPostgresUnit, createPostgresRegistry } from './rules-postgres.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
@@ -43,7 +44,7 @@ interface MigrationsResult {
 }
 
 const usage = `Usage:
-  loadwise rel migrations [paths...] [--changed-since <git-ref>] [--baseline <file>] [--write-baseline] [--dialect postgres|mysql|sqlite] [--json] [--include-contextual] [--ignore rule-id] [--min-impact low|medium|high|critical]
+  loadwise rel migrations [paths...] [--changed-since <git-ref>] [--baseline <file>] [--write-baseline] [--dialect postgres|mysql|sqlite|sqlserver] [--json] [--include-contextual] [--ignore rule-id] [--min-impact low|medium|high|critical]
 
 With no paths, find Prisma, Drizzle, TypeORM, Knex and Sequelize migrations under the current directory.
 Only new migrations fail. --changed-since <ref> enforces files added or modified since the merge base of <ref> and HEAD, plus untracked files.
@@ -53,7 +54,7 @@ Findings in other migrations are contextual: counted, listed with --include-cont
 Migration checks read files only and never connect to a database.
 Exit codes: 0 passed, 1 findings in enforced migrations, 2 invalid input or configuration.`;
 
-const DIALECTS = new Set(['postgres', 'mysql', 'sqlite']);
+const DIALECTS = new Set(['postgres', 'mysql', 'sqlite', 'sqlserver']);
 const KNOWN_RULES = new Set(MIGRATION_RULES);
 
 function isMigrationDialect(value: string): value is MigrationDialect {
@@ -77,7 +78,7 @@ function parseOptions(argv: string[]) {
     },
   });
   if (values.dialect !== undefined && !isMigrationDialect(values.dialect)) {
-    throw new Error('--dialect must be postgres, mysql, or sqlite.');
+    throw new Error('--dialect must be postgres, mysql, sqlite, or sqlserver.');
   }
   parseMinImpact(values['min-impact']);
   for (const ruleId of values.ignore) {
@@ -101,7 +102,9 @@ function findMigrations(positionals: string[], dialect: MigrationDialect | undef
   const found =
     positionals.length > 0 ? collectPaths(positionals, { dialect, cwd }) : discoverMigrations(cwd, { dialect });
   for (const skipped of found.skipped) {
-    console.error(`Skipped ${skipped} migrations: only Postgres, MySQL, and SQLite migrations are checked.`);
+    console.error(
+      `Skipped ${skipped} migrations: only Postgres, MySQL, SQLite, and SQL Server migrations are checked.`,
+    );
   }
   const { migrations, skippedSqlite } = readMigrations(found.files, cwd, positionals);
   if (skippedSqlite > 0) {
@@ -161,6 +164,7 @@ function selectPolicy(values: MigrationOptions, cwd: string, fileCount: number):
 
 function checkUnit(unit: MigrationUnit, registry: PostgresRegistry) {
   if (unit.dialect === 'sqlite') return checkSqliteUnit(unit);
+  if (unit.dialect === 'sqlserver') return checkSqlServerUnit(unit);
   return unit.dialect === 'mysql' ? checkMysqlUnit(unit) : checkPostgresUnit(unit, registry);
 }
 

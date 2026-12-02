@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { DatabaseSync } from 'node:sqlite';
 import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { run } from '../../lib/performance/db/cli.js';
@@ -77,6 +78,54 @@ const seqScan = [
 const indexScan = [
   { Plan: { 'Node Type': 'Index Scan', 'Index Name': '<16401>btree_orders_customer_id', 'Total Cost': 8.44 } },
 ];
+
+test('SQLite explains local SELECTs read-only and flags only the proven large unindexed scan', async (context) => {
+  const root = temporaryDirectory(context);
+  const filename = path.join(root, 'sample.sqlite');
+  const queries = path.join(root, 'queries.sql');
+  const database = new DatabaseSync(filename);
+  database.exec(`
+    CREATE TABLE orders(id INTEGER PRIMARY KEY, value TEXT);
+    CREATE TABLE small(value TEXT);
+    WITH RECURSIVE numbers(i) AS (VALUES(1) UNION ALL SELECT i + 1 FROM numbers WHERE i < 2000)
+    INSERT INTO orders SELECT i, 'item' FROM numbers;
+    INSERT INTO small VALUES ('ok');
+  `);
+  database.close();
+  fs.writeFileSync(
+    queries,
+    [
+      'SELECT * FROM orders WHERE id = 2;',
+      "SELECT * FROM orders WHERE value = 'none;';",
+      'SELECT * FROM small;',
+      'DELETE FROM orders;',
+      'SELECT * FROM small AS orders WHERE value = NULL;',
+      "SELECT * FROM ORDERS WHERE value = 'none';",
+    ].join('\n'),
+  );
+  const bytes = fs.readFileSync(filename);
+  const output: string[] = [];
+  const errors: string[] = [];
+  const code = await run(['--engine', 'sqlite', '--sqlite-file', filename, '--queries', queries, '--json'], {
+    stdout: (line) => output.push(line),
+    stderr: (line) => errors.push(line),
+    loadDriver: () => {
+      throw new Error('SQLite must not load a project driver');
+    },
+  });
+  assert.equal(code, 1, errors.join('\n'));
+  const report = JSON.parse(output.join(''));
+  assert.equal(report.engine, 'sqlite');
+  assert.deepEqual(
+    report.findings.map((finding: { line: number }) => finding.line),
+    [2, 6],
+  );
+  assert.match(report.findings[1].message, /scan of orders with/);
+  assert.match(report.plans[0].details[0], /SEARCH.*PRIMARY KEY/);
+  assert.match(report.plans[1].details[0], /SCAN.*orders/);
+  assert.match(report.notes.join('\n'), /:4.*not a SELECT/);
+  assert.deepEqual(fs.readFileSync(filename), bytes);
+});
 
 function postgresResponses({
   serverInfo = {},
@@ -213,6 +262,41 @@ test('--help prints usage and exits 0', async () => {
   const { code, stdout } = await runDb(['--help']);
   assert.equal(code, 0);
   assert.match(stdout, /^Usage: loadwise perf db/);
+});
+
+test('MySQL still explains a concrete query through its catalog driver', async (context) => {
+  const root = temporaryDirectory(context);
+  const queries = path.join(root, 'mysql.sql');
+  fs.writeFileSync(queries, 'SELECT id FROM orders WHERE customer_id = 7;');
+  const adapter = createRecordingAdapter({
+    engine: 'mysql',
+    catalog: mysqlCatalog,
+    responses: {
+      serverInfo: [{ version: '8.4.0', database_name: 'shop' }],
+      tables: [{ schema_name: 'shop', table_name: 'orders', row_estimate: 200_000, size_bytes: 1_000_000 }],
+      explain: [
+        {
+          EXPLAIN: JSON.stringify({
+            query_block: {
+              table: {
+                table_name: 'orders',
+                access_type: 'ALL',
+                attached_condition: 'orders.customer_id = 7',
+                rows_examined_per_scan: 200_000,
+              },
+            },
+          }),
+        },
+      ],
+    },
+  });
+  const result = await runDb(['--engine', 'mysql', '--queries', queries, '--json'], {
+    env: { DATABASE_URL: 'mysql://example:example@localhost/shop' },
+    connect: async () => adapter,
+  });
+  assert.equal(result.code, 1, result.stderr);
+  assert.ok(adapter.sent.some(({ text }) => text.startsWith('EXPLAIN FORMAT=JSON SELECT')));
+  assert.equal(JSON.parse(result.stdout).findings[0].ruleId, 'db-slow-query-plan');
 });
 
 test('DB text reports sanitize catalog metadata and JSON preserves it', async () => {

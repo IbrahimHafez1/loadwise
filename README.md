@@ -666,6 +666,8 @@ npx loadwise perf --schema snapshot.json
 
 `--include-contextual`, `--ignore RULE` and `--json` work as in the other commands.
 
+For a local SQLite file, use `loadwise perf db --engine sqlite --sqlite-file app.sqlite --queries queries.sql`. Loadwise opens the file read-only with Node's SQLite module and returns `EXPLAIN QUERY PLAN` details for SELECT statements. It skips other statements, leaves the SELECTs unevaluated, and uses no project driver.
+
 <!-- loadwise:rules:start checker=performance group=database-inspection-optional -->
 
 | Rule                                                                                                                                    | Impact | What it flags                                                                |
@@ -674,6 +676,7 @@ npx loadwise perf --schema snapshot.json
 | <a id="db-missing-index"></a>[`db-missing-index`](docs/rules/performance/db-missing-index.md)                                           | high   | A query plan scans a table that a suggested index would let it seek.         |
 | <a id="db-seq-scan-heavy-table"></a>[`db-seq-scan-heavy-table`](docs/rules/performance/db-seq-scan-heavy-table.md)                      | high   | A large table is read by many sequential scans on the live database.         |
 | <a id="db-slow-query-plan"></a>[`db-slow-query-plan`](docs/rules/performance/db-slow-query-plan.md)                                     | high   | A plan uses full scans or large MySQL filesorts or temporary tables.         |
+| <a id="db-sqlite-large-scan"></a>[`db-sqlite-large-scan`](docs/rules/performance/db-sqlite-large-scan.md)                               | medium | A filtered SQLite query plans an unindexed scan of a large table.            |
 | <a id="db-unindexed-foreign-key"></a>[`db-unindexed-foreign-key`](docs/rules/performance/db-unindexed-foreign-key.md)                   | high   | A foreign key on the live database has no index that leads with its columns. |
 | <a id="db-unused-index"></a>[`db-unused-index`](docs/rules/performance/db-unused-index.md)                                              | low    | A database index has not been scanned since statistics were last reset.      |
 | <a id="mongo-collection-scan-observed"></a>[`mongo-collection-scan-observed`](docs/rules/performance/mongo-collection-scan-observed.md) | high   | Profiled MongoDB operations scanned a whole collection.                      |
@@ -769,13 +772,15 @@ Some rules moved here from the performance and maintainability checkers and kept
 
 ## Migration safety
 
-`npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags potentially unsafe schema changes. It reads files only. `--dialect postgres|mysql|sqlite` selects the rule set, `--json` gives structured output, and `--ignore RULE` skips a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
+`npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags potentially unsafe schema changes. It reads files only. `--dialect postgres|mysql|sqlite|sqlserver` selects the rule set, `--json` gives structured output, and `--ignore RULE` skips a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
 
 SQLite checks detect drops and renames on existing tables. A rebuild avoids the drop finding when it disables foreign keys before an explicit transaction, uses an unfiltered `INSERT … SELECT *` with an implicit destination column order, swaps the replacement into place, and runs a schema-wide `foreign_key_check` immediately before committing and re-enabling enforcement. Confirm the check results, column mapping, constraints and indexes separately. SQLite-specific syntax outside the supported subset is identified as `migration-unparsed`. Hosted Turso and libSQL are not inferred as SQLite.
 
 SQLite migration contents must resolve inside the project root by default. Pass an external file or directory explicitly to check it. Dialect discovery can still inspect configured directories and provider metadata before applying this content boundary.
 
 Prisma and Drizzle migrations with a known provider use their own dialect. For generic migrations in a project with multiple plausible dialects, pass `--dialect` explicitly.
+
+For SQL Server, use `--dialect sqlserver`. Loadwise checks literal T-SQL and TypeORM query strings for a supported subset of offline rowstore index builds on existing tables. Unsupported statements are skipped without a rewrite.
 
 <!-- loadwise:rules:start checker=reliability group=migration-safety -->
 
@@ -793,6 +798,7 @@ Prisma and Drizzle migrations with a known provider use their own dialect. For g
 | <a id="migration-mysql-table-copy"></a>[`migration-mysql-table-copy`](docs/rules/reliability/migration-mysql-table-copy.md)                                  | critical | A MySQL ALTER copies the whole table.                                                  |
 | <a id="migration-not-null-without-default"></a>[`migration-not-null-without-default`](docs/rules/reliability/migration-not-null-without-default.md)          | high     | A NOT NULL column is added without a default, which fails once rows exist.             |
 | <a id="migration-set-not-null-scan"></a>[`migration-set-not-null-scan`](docs/rules/reliability/migration-set-not-null-scan.md)                               | high     | SET NOT NULL scans the whole table while holding a lock.                               |
+| <a id="migration-sqlserver-offline-index"></a>[`migration-sqlserver-offline-index`](docs/rules/reliability/migration-sqlserver-offline-index.md)             | high     | A SQL Server rowstore index may be built offline on an existing table.                 |
 | <a id="migration-table-access-exclusive-lock"></a>[`migration-table-access-exclusive-lock`](docs/rules/reliability/migration-table-access-exclusive-lock.md) | high     | LOCK TABLE takes an ACCESS EXCLUSIVE lock on an existing PostgreSQL table.             |
 | <a id="migration-table-rewrite-command"></a>[`migration-table-rewrite-command`](docs/rules/reliability/migration-table-rewrite-command.md)                   | critical | A migration runs VACUUM FULL, CLUSTER or REINDEX, which rewrites or locks the table.   |
 | <a id="migration-unparsed"></a>[`migration-unparsed`](docs/rules/reliability/migration-unparsed.md)                                                          | low      | A migration statement could not be parsed and needs a manual review.                   |
