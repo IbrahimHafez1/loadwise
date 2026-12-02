@@ -20,6 +20,11 @@ On a primary Git checkout with no effective `core.hooksPath`, the install enable
 
 ## Development Loop
 
+When updating the native TypeScript compiler, pin all `@typescript/typescript-*` optional dependencies
+in `package.json` to the same published version and refresh the lockfile. After building, run
+`node dist/scripts/vendor-native.js <path-to-typescript-package>` with the matching upstream
+`typescript` package to regenerate the bindings. Update the pins, lockfile, and vendored bindings together.
+
 Build the TypeScript sources (`npm run build` emits `.js` / `.cjs` files into `dist/`, mirroring the source folders) and run targeted tests while iterating:
 
 ```sh
@@ -97,6 +102,7 @@ npm run bench:recall
 `npm run check` runs Prettier format checks, `oxlint --deny-warnings`, `tsc -p tsconfig.json`, and the full Node test suite.
 
 - Keep rules, autofixes, and `--help` docs in sync. Add a new rule page alongside that checker’s existing canonical pages, such as `docs/rules/performance/<rule-id>.md` for a performance rule. Copy a neighbouring canonical page for the frontmatter and sections, then run `npm run docs:rules` to refresh the rule index in `README.md` and the docs site (`test/shared/docs-sync.test.ts` enforces this).
+- For a new maintainability rule, run `npm run build` and then `node dist/scripts/scaffold-rule.js --id example-rule --description "Describe what the rule checks." --impact low` from the repository root. The scaffold inserts sorted registry and config schema entries, creates a canonical rule page, and reserves positive and safe-control tests. Implement the detector, fill in the fixtures, and run `npm run docs:rules` to refresh the indexes.
 - For each detector or parser change, pair a small buggy example with its closest safe counterpart under `test/<checker>/`. When fixing a real report, reduce the original source to the smallest example that reproduces the mistake. Assert the rule ID and source location for the warning and check that the safe example has no warning from that rule. Keep these tests offline so they run in ordinary CI.
 - For an autofix, use the CLI to apply the edit and rescan the file. Check that the finding clears, compare the original and fixed behavior on representative inputs and edge cases, and verify that a second fix leaves the file byte-for-byte identical.
 - Insert a new rule id in sorted position in every rule registry list (`test/shared/registry-order.test.ts` enforces this), so parallel rule pull requests do not conflict.

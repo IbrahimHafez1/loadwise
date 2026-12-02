@@ -310,6 +310,10 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     checkers: config.checkers,
     ...(loaded?.declarativeRules && { declarativeRules: loaded.declarativeRules }),
     ruleOptions,
+    isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean {
+      const relativeFile = relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file));
+      return levelFor(ruleId, relativeFile) !== 'off';
+    },
     // Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level.
     // fileBase is the folder the findings' file paths are relative to.
     apply(findings: Finding[], fileBase: string): Finding[] {

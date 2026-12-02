@@ -10,6 +10,7 @@ import type { withProgram } from '../test/performance/helpers.js';
 import type { analyzeFile } from '../lib/performance/analyze.js';
 import type { benchmarkLarge } from './large.js';
 import type { ensureLoaded } from '../lib/performance/sql/pg-parser.js';
+import { cleanupBenchmarkFixture } from './cleanup.js';
 
 interface LoadedScannerModules {
   typescriptVersion: string;
@@ -182,11 +183,13 @@ function benchmarkCli(): void {
       );
     }
   } finally {
-    for (const name of Object.keys(artifacts)) fs.rmSync(path.join(root, name), { force: true });
-    for (const directory of ['node_modules/pg', 'node_modules', '.']) {
-      const folder = path.join(root, directory);
-      if (fs.existsSync(folder)) fs.rmdirSync(folder);
-    }
+    cleanupBenchmarkFixture(root, () => {
+      for (const name of Object.keys(artifacts)) fs.rmSync(path.join(root, name), { force: true });
+      for (const directory of ['node_modules/pg', 'node_modules', '.']) {
+        const folder = path.join(root, directory);
+        if (fs.existsSync(folder)) fs.rmdirSync(folder);
+      }
+    });
   }
 }
 

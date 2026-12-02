@@ -52,6 +52,7 @@ export interface LoadwiseSettings {
   declarativeRules?: readonly DeclarativeImportRule[];
   /** Returns the effective per-rule options for a rule and optional relative file path, if any. */
   ruleOptions(ruleId: string, relativeFile?: string): RuleOptions | undefined;
+  isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean;
   /** Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level. */
   apply(findings: Finding[], fileBase: string): Finding[];
   /** "warn" never counts, "error" always counts, and the rest count when isContract allows them. */
