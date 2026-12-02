@@ -159,14 +159,18 @@ test('tag pushes require exact registry bytes before GitHub release finalization
   runStep(step, stubs, { RUNNER_TEMP: runner }, 1);
 });
 
-test('verified releases request Sentry source maps and standalone metadata backfills do not', () => {
+test('resumed releases reuse source maps built in the original tag run', () => {
+  const verify = workflowJob(workflow, 'verify');
+  assert.match(verify, /if: github\.event_name == 'push'/);
+  assert.match(verify, /npm run build:sentry/);
+  assert.match(verify, /name: release-sentry-maps-\$\{\{ steps\.sourcemaps\.outputs\.commit \}\}/);
   const sentryRelease = workflowJob(workflow, 'sentry-release');
   assert.match(sentryRelease, /needs: github-release/);
-  assert.match(sentryRelease, /upload-sourcemaps: true/);
-  assert.match(sentryWorkflow, /upload-sourcemaps:\n        type: boolean\n        default: false/);
-  assert.doesNotMatch(sentryWorkflow.split('  workflow_dispatch:')[1].split('permissions:')[0], /upload-sourcemaps/);
-  const build = workflowJob(sentryWorkflow, 'build');
-  assert.match(build, /if: inputs\.upload-sourcemaps && needs\.verify\.outputs\.maps == 'true'/);
-  assert.match(build, /ref: \$\{\{ needs\.verify\.outputs\.commit \}\}/);
-  assert.match(build, /persist-credentials: false/);
+  assert.match(sentryRelease, /source-run-id: \$\{\{ inputs\.source-run-id \|\| github\.run_id \}\}/);
+  assert.doesNotMatch(sentryWorkflow, /npm run build:sentry|npm ci/);
+  assert.doesNotMatch(sentryWorkflow.split('  workflow_dispatch:')[1].split('permissions:')[0], /source-run-id/);
+  const associate = workflowJob(sentryWorkflow, 'associate');
+  assert.match(associate, /if: inputs\.source-run-id != '' && needs\.verify\.outputs\.maps == 'true'/);
+  assert.match(associate, /name: release-sentry-maps-\$\{\{ needs\.verify\.outputs\.commit \}\}/);
+  assert.match(associate, /run-id: \$\{\{ inputs\.source-run-id \}\}/);
 });
