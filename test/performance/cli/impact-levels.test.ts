@@ -45,6 +45,8 @@ const unignorableRules = [
   'java-string-concat-in-loop',
   'java-jdbc-query-in-loop',
   'csharp-string-concat-in-loop',
+  'php-eloquent-query-in-loop',
+  'ruby-active-record-query-in-loop',
   'rust-clone-in-loop',
   'rust-format-in-loop',
 ];

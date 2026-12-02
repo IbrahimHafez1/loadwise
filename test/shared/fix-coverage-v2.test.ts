@@ -506,7 +506,7 @@ test('performance & maintainability new fixers + idempotency + no-op', () => {
     "import { debounce } from 'lodash';\n",
     'lodash',
   );
-  assert.equal(barrel?.after, "import debounce from 'lodash/debounce';\n");
+  assert.equal(barrel, undefined, 'a builder without project module evidence leaves the import manual');
 
   const comp = runBuilder(
     backendPerf['express-missing-compression'],

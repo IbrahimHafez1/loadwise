@@ -54,6 +54,7 @@ function watchProject(configPath: string | undefined, { onResult, onError, polic
           ts.isCallExpression(node) ||
           ts.isNewExpression(node) ||
           ts.isTaggedTemplateExpression(node) ||
+          ts.isImportDeclaration(node) ||
           ts.isReturnStatement(node) ||
           ts.isPrefixUnaryExpression(node) ||
           (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken)

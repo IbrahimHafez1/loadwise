@@ -13,6 +13,7 @@
 import { ts } from '../engine/compiler.js';
 import { effectCleanup, effectDisposes, releases, type EffectCleanup } from './effect-cleanup.js';
 import { angularTeardown, subscriptionField, thisField, type AngularTeardown } from './angular-teardown.js';
+import { inZonelessAngularApp } from './angular-bootstrap.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { declaredInPackage, initializerOf, packageOf, propertyName } from '../schema/ts-helpers.js';
 import { checkComponentInComponent, checkNgForTrackBy, isFunctionNode } from './frontend-render-perf.js';
@@ -491,15 +492,11 @@ function componentMetadata(
   }
 }
 
-// Zoneless apps do not re-check on every browser event, so OnPush buys little there.
-function mentionsZonelessProvider(sourceFile: SourceFile) {
-  return sourceFile.text.includes('ZonelessChangeDetection');
-}
-
 function checkAngularChangeDetection(classNode: ClassDeclaration, context: PerformanceRuleContext) {
   const component = componentMetadata(classNode, context.checker);
-  if (!component || mentionsZonelessProvider(classNode.getSourceFile())) return;
+  if (!component) return;
   if (component.metadata.properties.some((property) => propertyName(property) === 'changeDetection')) return;
+  if (inZonelessAngularApp(classNode.getSourceFile(), context)) return;
   context.report(
     component.decorator,
     'angular-default-change-detection',
