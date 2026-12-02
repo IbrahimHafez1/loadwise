@@ -31,12 +31,12 @@ test('selects the nearest compatible project installation, including hoisted dep
   assert.equal(await projectCli(nested), undefined);
   const hoisted = await installFixture(root);
   assert.equal(await projectCli(nested), hoisted);
-  const local = await installFixture(nested, { version: '0.7.0' });
+  const local = await installFixture(nested, { version: '0.8.0' });
   assert.equal(await projectCli(nested), local);
 
   for (const overrides of [
     { version: '0.5.1' },
-    { version: '0.8.0' },
+    { version: '0.9.0' },
     { engines: { node: '>999' } },
     { bin: { loadwise: 'missing.js' } },
   ]) {
