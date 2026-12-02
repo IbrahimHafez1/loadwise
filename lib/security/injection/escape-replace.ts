@@ -1,5 +1,6 @@
 // Detect incomplete literal string replacements used for escaping.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
+import { isStandardArrayCall } from '../../performance/collections/repeated.js';
 import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { referencesOf } from '../auth-crypto/shared.js';
 import { declarationsOf, declaredInDefaultLibrary, unwrap } from '../exposure/frontend-security.js';
@@ -234,6 +235,32 @@ interface ChainWalk {
   seen: Set<Node>;
 }
 
+function returnsUnchangedElement(callback: Expression | undefined, context: SecurityRuleContext): boolean {
+  const mapper = unwrap(callback);
+  if (!mapper || (!ts.isArrowFunction(mapper) && !ts.isFunctionExpression(mapper))) return false;
+  if (mapper.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) return false;
+  if (ts.isFunctionExpression(mapper) && mapper.asteriskToken) return false;
+  const [element] = mapper.parameters;
+  if (
+    !element ||
+    mapper.parameters.length !== 1 ||
+    !ts.isIdentifier(element.name) ||
+    element.dotDotDotToken ||
+    element.initializer
+  )
+    return false;
+  const body = mapper.body;
+  const returned = ts.isBlock(body)
+    ? body.statements.length === 1 && ts.isReturnStatement(body.statements[0]) && body.statements[0].expression
+    : body;
+  const value = returned && unwrap(returned);
+  return (
+    !!value &&
+    ts.isIdentifier(value) &&
+    context.checker.getSymbolAtLocation(value)?.declarations?.includes(element) === true
+  );
+}
+
 // A call into project code is opaque and counts as escaped; a library call passes on its input.
 function escapedByCall(
   call: CallExpression,
@@ -242,10 +269,17 @@ function escapedByCall(
 ): EscapeEvidence {
   if (escapesBackslash(call, walk.context)) return true;
   const callee = unwrap(call.expression);
-  const nameNode = ts.isIdentifier(callee) ? callee : methodName(call)?.nameNode;
+  const method = methodName(call);
+  const nameNode = ts.isIdentifier(callee) ? callee : method?.nameNode;
   if (!nameNode || !declaredInDefaultLibrary(nameNode, walk.context)) return true;
+  if (
+    method?.name === 'map' &&
+    isStandardArrayCall(call, walk.context.checker) &&
+    !returnsUnchangedElement(call.arguments[0], walk.context)
+  )
+    return false;
   if (ts.isIdentifier(callee) && BACKSLASH_FREE_RESULTS.has(callee.text)) return true;
-  const input = ts.isIdentifier(callee) ? call.arguments[0] : methodName(call)?.receiver;
+  const input = ts.isIdentifier(callee) ? call.arguments[0] : method?.receiver;
   return input !== undefined && next(input);
 }
 

@@ -17,6 +17,8 @@ A `replace` or `replaceAll` call on a string that escapes markup, quote or delim
 
 The rule resolves the receiver to the built-in string method. The missing-backslash diagnostic skips direct comparison operands and direct inputs to the built-in `JSON.stringify` when it takes only that input. It also skips return values from a local named replacer whose only uses pass it as the replacer to the built-in `JSON.stringify`.
 
+The check carries earlier escape evidence through a built-in array `map` only when a direct callback returns its sole parameter unchanged.
+
 ## How to review or fix
 
 Use `replaceAll` or a regex with the `g` flag. Escape backslashes before the delimiter, for example `text.replaceAll('\\', '\\\\').replaceAll('|', '\\|')`, or use the target format's own escaping function (`JSON.stringify`, an HTML escaper, a parameterized query).

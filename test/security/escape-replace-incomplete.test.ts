@@ -220,3 +220,23 @@ test('escape-replace-incomplete defers when the receiver walk exhausts its depth
     String.raw`export function formatCell(cell: string) { return cell.replaceAll('\\', '\\\\')${normalizers}.replaceAll('|', '\\|'); }`,
   ]);
 });
+
+test('escape-replace-incomplete only carries escape evidence through value-preserving array maps', () => {
+  const source = (callback: string) =>
+    String.raw`export function format(input: string, raw: string) {
+      const lines = input.replaceAll('\\', '\\\\').split('\n');
+      const output = lines.map(${callback}).join('\n');
+      return output.replaceAll('|', '\\|');
+    }`;
+  assertQuiet([source('(line) => line'), source('function (line) { return (line); }')]);
+  assertReported(
+    [
+      source('() => raw'),
+      source('(line) => line.slice(1)'),
+      source('(line, index) => index === 0 ? raw : line'),
+      source('(line) => { line = raw; return line; }'),
+      source('(line, index, items, ignored = (line = raw)) => line'),
+    ],
+    'leaves backslashes unescaped',
+  );
+});
