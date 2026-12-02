@@ -39,9 +39,7 @@ const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
   'long-parameter-list': { maxParams: { type: 'integer', min: 1 } },
   'large-module': { maxLines: { type: 'integer', min: 1 } },
   'large-class': { maxMethods: { type: 'integer', min: 1 }, maxLines: { type: 'integer', min: 1 } },
-  'bcrypt-low-cost': { minCost: { type: 'integer', min: 1 } },
-  'graphql-query-depth-unbounded': { maxDepth: { type: 'integer', min: 1 } },
-  'graphql-batching-unbounded': { maxBatchSize: { type: 'integer', min: 1 } },
+  'bcrypt-low-cost': { minCost: { type: 'integer', min: 1, max: 31 } },
   'orm-deep-offset': { maxOffset: { type: 'integer', min: 1 } },
   'upload-without-size-limit': { maxBytes: { type: 'integer', min: 1 } },
 };

@@ -256,7 +256,11 @@ async function scanProjectSources(
             project: inferredFiles ? [] : (workspace?.configs ?? values.project),
             files: positionals,
             standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
-            policy: sourcePolicy(values.policy, values.settings).read(),
+            policy: {
+              ...sourcePolicy(values.policy, values.settings).read(),
+              ruleOptions: values.settings.ruleOptions,
+              projectDirectory: values.settings.directory ?? directory,
+            },
             onlyFiles: scanFilter(values.settings, scope),
             analyzers: [analyzer],
           },

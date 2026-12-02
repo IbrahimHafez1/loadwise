@@ -1,4 +1,5 @@
 // Password storage: fast unsalted hashes and bcrypt work factors that are cheap to brute-force.
+import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
 import {
   fileMentions,
@@ -25,7 +26,8 @@ const notPasswordWords = new Set(['token', 'reset', 'code', 'otp', 'salt', 'leng
 const bcryptHashFunctions = new Set(['hash', 'hashSync']);
 const bcryptCostFunctions = new Set(['hash', 'hashSync', 'genSalt', 'genSaltSync']);
 const bcryptModules = ['bcrypt', 'bcryptjs'];
-const minimumBcryptCost = 10;
+const defaultMinimumBcryptCost = 10;
+const bcryptCostRule = 'bcrypt-low-cost';
 // The HaveIBeenPwned range API takes the first five hex characters of a SHA-1 digest (k-anonymity).
 const rangePrefixLength = 5;
 const suggestedBcryptCost = 12;
@@ -325,11 +327,20 @@ function checkBcryptCost(call: CallExpression, context: SecurityRuleContext) {
   const argument = call.arguments[costIndex];
   if (!argument) return;
   const cost = literalCost(argument, context.checker);
-  if (cost === undefined || cost >= minimumBcryptCost || underTestEnvironmentBranch(call)) return;
+  if (cost === undefined || underTestEnvironmentBranch(call)) return;
+  const configDirectory = context.policy?.projectDirectory;
+  const relativeFile =
+    configDirectory && path.relative(configDirectory, context.sourceFile.fileName).split(path.sep).join('/');
+  const configuredMinimum = context.policy?.ruleOptions?.(bcryptCostRule, relativeFile)?.minCost;
+  const minimumBcryptCost = typeof configuredMinimum === 'number' ? configuredMinimum : defaultMinimumBcryptCost;
+  if (cost >= minimumBcryptCost) return;
+  const guidance = minimumBcryptCost <= suggestedBcryptCost ? ' (' + suggestedBcryptCost + ' is a common choice)' : '';
   context.report(
     argument,
-    'bcrypt-low-cost',
-    `bcrypt cost ${cost} is below the minimum of ${minimumBcryptCost} and is cheap to brute-force. Use ${minimumBcryptCost} or higher (${suggestedBcryptCost} is a common choice) and measure the hashing time on your hardware.`,
+    bcryptCostRule,
+    `bcrypt cost ${cost} is below the minimum of ${minimumBcryptCost} and is cheap to brute-force. Use ${minimumBcryptCost} or higher${guidance} and measure the hashing time on your hardware.`,
+    undefined,
+    typeof configuredMinimum === 'number' ? { bcryptMinimumCost: configuredMinimum } : undefined,
   );
 }
 
