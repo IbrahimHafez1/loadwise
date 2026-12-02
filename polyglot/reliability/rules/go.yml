@@ -4,6 +4,31 @@ language: Go
 severity: warning
 message: This assignment drops the error result with _, so a failure goes unnoticed. Check the error and return or log it.
 ignores: ['**/*_test.go']
+utils:
+  selector-extra-signature-shadow:
+    inside:
+      stopBy: end
+      any:
+        - has:
+            field: receiver
+            has: { kind: parameter_declaration, has: { kind: identifier, pattern: $OWNER } }
+        - has:
+            field: result
+            has: { kind: parameter_declaration, has: { kind: identifier, pattern: $OWNER } }
+  selector-local-shadow:
+    inside:
+      kind: block
+      stopBy: end
+      has:
+        kind: statement_list
+        has:
+          any:
+            - all:
+                - kind: short_var_declaration
+                - has: { field: left, has: { kind: identifier, pattern: $OWNER } }
+            - all:
+                - kind: var_declaration
+                - has: { kind: var_spec, stopBy: end, has: { kind: identifier, pattern: $OWNER } }
 rule:
   any:
     # value, _ := call(...): reported only for an allow-list of calls known to return (T, error): selected stdlib packages,
@@ -49,6 +74,57 @@ rule:
                 has:
                   field: field
                   regex: '^(Write|WriteString|Flush|Sync|Encode|Exec|ExecContext|Commit)$'
+    # A single discarded result from these standard APIs is an error. Require the matching
+    # import and, for Scan, a visible database/sql receiver type.
+    - all:
+        - pattern: _ = $OWNER.$METHOD($$$ARGS)
+        - any:
+            - all:
+                - pattern: _ = json.Unmarshal($$$ARGS)
+                - inside:
+                    {
+                      kind: source_file,
+                      stopBy: end,
+                      has: { kind: import_spec, regex: '^"encoding/json"$', stopBy: end },
+                    }
+            - all:
+                - pattern: _ = os.WriteFile($$$ARGS)
+                - inside: { kind: source_file, stopBy: end, has: { kind: import_spec, regex: '^"os"$', stopBy: end } }
+        - not:
+            inside:
+              any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
+              stopBy: end
+              has:
+                field: parameters
+                has: { kind: parameter_declaration, has: { kind: identifier, pattern: $OWNER } }
+        - not: { matches: selector-local-shadow }
+        - not: { matches: selector-extra-signature-shadow }
+    - all:
+        - pattern: _ = $OWNER.Scan($$$ARGS)
+        - not: { matches: selector-local-shadow }
+        - not: { matches: selector-extra-signature-shadow }
+        - inside: { kind: source_file, stopBy: end, has: { kind: import_spec, regex: '^"database/sql"$', stopBy: end } }
+        - inside:
+            any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
+            stopBy: end
+            has:
+              field: parameters
+              has:
+                kind: parameter_declaration
+                all:
+                  - has: { kind: identifier, pattern: $OWNER }
+                  - has: { field: type, regex: '^\*sql\.(Row|Rows)$' }
+        - not:
+            inside:
+              any: [{ kind: function_declaration }, { kind: method_declaration }, { kind: func_literal }]
+              stopBy: end
+              has:
+                field: parameters
+                has:
+                  kind: parameter_declaration
+                  all:
+                    - has: { kind: identifier, pattern: $OWNER }
+                    - not: { has: { field: type, regex: '^\*sql\.(Row|Rows)$' } }
 
 ---
 id: go-defer-before-error-check
@@ -64,13 +140,17 @@ rule:
         - pattern: defer $RES.Body.Close()
         - follows:
             any:
-              - pattern: $RES, err := $CALL
-              - pattern: $RES, err = $CALL
+              - pattern: $RES, $ERR := $CALL($$$ARGS)
+              - pattern: $RES, $ERR = $CALL($$$ARGS)
     - all:
         - pattern: defer $RES.Close()
         - follows:
             any:
-              - pattern: $RES, err := $DB.Query($$$ARGS)
-              - pattern: $RES, err = $DB.Query($$$ARGS)
-              - pattern: $RES, err := $DB.QueryContext($$$ARGS)
-              - pattern: $RES, err = $DB.QueryContext($$$ARGS)
+              - pattern: $RES, $ERR := $DB.Query($$$ARGS)
+              - pattern: $RES, $ERR = $DB.Query($$$ARGS)
+              - pattern: $RES, $ERR := $DB.QueryContext($$$ARGS)
+              - pattern: $RES, $ERR = $DB.QueryContext($$$ARGS)
+constraints:
+  ERR:
+    not:
+      regex: '^_$'

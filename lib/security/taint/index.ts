@@ -2,8 +2,8 @@
 // request data. The interface is frozen (security design section 2.1); rule groups depend on
 // exactly these three functions.
 import { stripExpression as strip } from '../bindings.js';
-import path from 'node:path';
 import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
+import { oneLine, eitherField, step, propertyName, declarationOf, promiseOfThenCallback } from './trace-nodes.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { parameterSource, h3SourceCall } from './sources.js';
 import { archiveParameter, archiveLoopEntry } from './archive-sources.js';
@@ -13,11 +13,20 @@ import { validatedField, schemaCall, schemaShape } from './validators.js';
 import { createSummaries, argumentValidations } from './summaries.js';
 import { assignmentsTo, fieldWritesTo, alwaysOverwrites } from './guards.js';
 import { createUrlControl, isUrlConstructor } from './url-parts.js';
+import {
+  argumentsRecord,
+  bindingPath,
+  bindingWritesBefore,
+  collectRestArguments,
+  restProjection,
+  selectedBindingDefault,
+  parameterInput,
+  writesAfter,
+} from './binding-inputs.js';
 import { createResolutionCache } from './resolution-cache.js';
 import type {
   BinaryExpression,
   BindingElement,
-  BindingPattern,
   CallExpression,
   ElementAccessExpression,
   Expression,
@@ -30,7 +39,6 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type {
-  CheckerAdapter,
   ParameterSource,
   ProgramAdapter,
   SchemaShape,
@@ -40,7 +48,6 @@ import type {
   TaintState,
   TaintSummaries,
   Trace,
-  TraceStep,
 } from '../../shared/types.js';
 import type { Propagation } from '../types/propagation.js';
 import type { SchemaCall } from '../types/schema-call.js';
@@ -71,15 +78,8 @@ const sanitizedKinds = new Map<string, string[]>([
 // Caller-direction hops tracked; a fourth is not followed.
 const maxHops = 3;
 const maxLabelLength = 60;
-const maxStepTextLength = 80;
 
 const summariesByProgram = new WeakMap<ProgramAdapter, TaintSummaries>();
-
-/**
- * The property path of a destructured binding: a name, undefined for an array index, null for a
- * rest element.
- */
-type BindingPathSegment = string | null | undefined;
 
 type ResolveNext = (node: Expression | undefined) => TaintResult | undefined;
 
@@ -96,60 +96,6 @@ function summariesOf(program: ProgramAdapter): TaintSummaries {
 
 function isTraced(result: TaintResult | undefined): result is TracedResult {
   return !!result?.taint && result.label !== undefined && result.sourceNode !== undefined;
-}
-
-function oneLine(text: string, limit: number) {
-  const line = text.replaceAll(/\s+/g, ' ').trim();
-  return line.length > limit ? line.slice(0, limit - 3) + '...' : line;
-}
-
-// The taint of a field that holds either its earlier value or the written one.
-function eitherField(earlier: TaintResult | undefined, written: TaintResult): TaintResult {
-  if (!earlier?.objectFields) return earlier ?? written;
-  if (!written.objectFields) return written;
-  const fields = new Map(earlier.objectFields);
-  for (const [name, field] of written.objectFields) fields.set(name, eitherField(fields.get(name), field));
-  const unknownObjectField = earlier.unknownObjectField ?? written.unknownObjectField;
-  const cleanObjectFields = new Set(
-    [...(earlier.cleanObjectFields ?? []), ...(written.cleanObjectFields ?? [])].filter(
-      (name) =>
-        !fields.has(name) &&
-        (!earlier.unknownObjectField || earlier.cleanObjectFields?.has(name)) &&
-        (!written.unknownObjectField || written.cleanObjectFields?.has(name)),
-    ),
-  );
-  return { ...written, objectFields: fields, unknownObjectField, cleanObjectFields };
-}
-
-function step(node: Node): TraceStep {
-  const sourceFile = node.getSourceFile();
-  const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-  const file = path.relative(process.cwd(), sourceFile.fileName).split(path.sep).join('/');
-  return { file, line: line + 1, text: oneLine(node.getText(sourceFile), maxStepTextLength) };
-}
-
-function propertyName(access: PropertyAccessExpression | ElementAccessExpression): string | undefined {
-  if (ts.isPropertyAccessExpression(access)) return access.name.text;
-  const argument = strip(access.argumentExpression);
-  return argument && ts.isStringLiteralLike(argument) ? argument.text : undefined;
-}
-
-function declarationOf(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
-  const symbol = ts.isShorthandPropertyAssignment(identifier.parent)
-    ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
-    : checker.getSymbolAtLocation(identifier);
-  if (!symbol || symbol.flags & ts.SymbolFlags.Alias) return;
-  return symbol.valueDeclaration ?? symbol.declarations?.[0];
-}
-
-// `promise.then((value) => ...)`: the promise whose settled value the callback's first parameter
-// receives.
-function promiseOfThenCallback(fn: Node): Expression | undefined {
-  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return;
-  const call = fn.parent;
-  if (!ts.isCallExpression(call) || call.arguments[0] !== fn) return;
-  const callee = strip(call.expression);
-  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'then' ? callee.expression : undefined;
 }
 
 // Internal results: { taint } for a tainted value, { container } for a request object whose listed
@@ -254,6 +200,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (name === 'length') return;
     const receiver = next(expression.expression);
     if (!receiver) return;
+    if (receiver.wrapper) return withStep(fieldOf(receiver, name, state.sinkKind), expression);
     if (receiver.objectFields) return withStep(objectField(receiver, name), expression);
     if (receiver.container) {
       const field =
@@ -297,7 +244,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (receiver.schema?.kind === 'object') {
       const fieldSchema = name === undefined ? undefined : receiver.schema.fields?.get(name);
       schema = fieldSchema && schemaShape(fieldSchema, checker);
-      if (!schema || schema.kind === 'closed') return;
+      if ((!fieldSchema && !receiver.schema.keepsUnknownFields) || schema?.kind === 'closed') return;
     }
     const part = partOf(receiver);
     return part && { ...part, schema, dto: undefined };
@@ -383,8 +330,48 @@ function createTaint(program: ProgramAdapter): TaintApi {
     )
       return;
     if (ts.isParameter(declaration)) return resolveParameter(declaration, state);
+    if (
+      ts.isBindingElement(declaration) ||
+      (ts.isVariableDeclaration(declaration) && !(declaration.parent.flags & ts.NodeFlags.Const))
+    ) {
+      const writes = bindingWritesBefore(declaration, identifier, checker);
+      if (writes) {
+        const bound = resolveBindingWrites(writes.inputs, state);
+        if (ts.isBindingElement(declaration)) return bound;
+        return withFieldWrites(bound, declaration, identifier, state, (write) =>
+          writesAfter(write, writes.last, identifier),
+        );
+      }
+    }
     if (ts.isBindingElement(declaration)) return resolveBinding(declaration, state);
     if (ts.isVariableDeclaration(declaration)) return resolveVariable(declaration, identifier, state);
+  }
+
+  function resolveBindingWrites(
+    writes: NonNullable<ReturnType<typeof bindingWritesBefore>>['inputs'],
+    state: TaintState,
+  ) {
+    let reachable: TaintResult | undefined;
+    for (const write of writes) {
+      const traced = 'kind' in write ? traceDeclaration(write) : traceWrite(write);
+      if (traced) reachable = eitherField(reachable, traced);
+    }
+    return reachable;
+    function traceDeclaration(declaration: BindingElement | VariableDeclaration) {
+      if (ts.isBindingElement(declaration)) return resolveBinding(declaration, state);
+      const { initializer } = declaration;
+      return withStep(initializer ? resolve(initializer, state) : resolveLoopVariable(declaration, state), declaration);
+    }
+    function traceWrite(write: { assignment: BinaryExpression; field?: string }) {
+      const value = resolve(write.assignment.right, state);
+      const projected =
+        value && write.field !== undefined
+          ? value.objectFields
+            ? objectField(value, write.field)
+            : boundField(value, write.field, state.sinkKind)
+          : value;
+      return withStep(projected, write.assignment);
+    }
   }
 
   function resolveParameter(parameter: ParameterDeclaration, state: TaintState): TaintResult | undefined {
@@ -407,34 +394,53 @@ function createTaint(program: ProgramAdapter): TaintApi {
     // A whole Nest parameter keeps its declaration, so fields its DTO class validates can be pruned
     // on access.
     if (found) return { ...source(found.taint, found.label, parameter, state.hops), dto: parameter };
-    if (state.hops >= maxHops || parameter.dotDotDotToken) return;
-    for (const call of summaries.callSites(fn)) {
-      const argument = call.arguments[index];
-      const result = argument && resolve(argument, { ...state, hops: state.hops + 1 });
+    return parameterFromCalls(parameter, index, state);
+  }
+
+  function parameterFromCalls(
+    parameter: ParameterDeclaration,
+    index: number,
+    state: TaintState,
+  ): TaintResult | undefined {
+    const fn = parameter.parent;
+    if (state.hops >= maxHops) return;
+    const nextState = { ...state, hops: state.hops + 1 };
+    const restFields = new Map<string, TaintResult>();
+    const calls = state.defaultCall?.fn === fn ? [state.defaultCall.call] : summaries.callSites(fn);
+    for (const call of calls) {
+      if (parameter.dotDotDotToken) {
+        collectRestArguments(call, index, restFields, (item) => withStep(partOf(resolve(item, nextState), true), call));
+        continue;
+      }
+      const input = parameterInput(parameter, call.arguments[index], call, checker);
+      const result = resolve(
+        input,
+        input && input === parameter.initializer ? { ...nextState, defaultCall: { fn, call } } : nextState,
+      );
       if (result?.taint || result?.container || result?.sourceKind === 'archive-entry')
         return { ...result, steps: [...result.steps, step(call), step(parameter)] };
     }
+    return withStep(argumentsRecord(restFields), parameter);
   }
 
   // `const { body: { name } } = req`: the property path below the bound value, outermost first.
   function resolveBinding(element: BindingElement, state: TaintState): TaintResult | undefined {
-    const names: BindingPathSegment[] = [];
-    let current: BindingElement | ParameterDeclaration | VariableDeclaration = element;
-    while (ts.isBindingElement(current)) {
-      const pattern: BindingPattern = current.parent;
-      prependBindingPathSegment(current, names, pattern);
-      current = pattern.parent;
-    }
+    const fallback = selectedBindingDefault(element, checker);
+    if (fallback) return withStep(resolve(fallback, state), element);
+    const { current, names } = bindingPath(element);
     let result: TaintResult | undefined;
     if (ts.isParameter(current)) result = resolveParameter(current, state);
     else if (ts.isVariableDeclaration(current) && current.initializer) result = resolve(current.initializer, state);
     else if (ts.isVariableDeclaration(current)) result = resolveLoopVariable(current, state);
     for (const name of names) {
       if (!result) return;
-      // A rest element keeps every remaining field.
-      if (name === null) continue;
+      if (typeof name === 'number' || name instanceof Set) {
+        result = restProjection(result, name);
+        continue;
+      }
       if (result.container) {
-        const field = name === undefined ? result.container.element : result.container.fields?.[name];
+        const field =
+          name === undefined || /^\d+$/.test(name) ? result.container.element : result.container.fields?.[name];
         if (!field) return;
         result = field.taint
           ? {
@@ -443,7 +449,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
               steps: [...result.steps, step(element)],
             }
           : { ...result, container: field };
-      } else if (result.objectFields) result = name === null ? result : objectField(result, name);
+      } else if (result.objectFields && !result.wrapper) result = objectField(result, name);
       else result = boundField(result, name, state.sinkKind);
     }
     return withStep(result, element);
@@ -597,6 +603,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     declaration: VariableDeclaration,
     use: Identifier,
     state: TaintState,
+    reaches?: (assignment: BinaryExpression) => boolean,
   ): TaintResult | undefined {
     if (initial && !initial.objectFields) return initial;
     const initializer = strip(declaration.initializer);
@@ -618,6 +625,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       result = { ...result, cleanObjectFields: undefined };
     const writes = fieldWritesTo(declaration, scope, checker);
     for (const { path, assignment } of writes) {
+      if (reaches && !reaches(assignment)) continue;
       const sequential = alwaysOverwrites(assignment, declaration);
       const loopCarried = loopCarriedBeforeInitializer(declaration, assignment, use);
       if (loopCarried && overwrittenBeforeReadInLoop(writes, { path, assignment }, declaration, use)) continue;
@@ -722,15 +730,14 @@ function createTaint(program: ProgramAdapter): TaintApi {
   }
 
   // A schema that only admits numbers, booleans, dates, fixed values or a closed alphabet returns
-  // clean data; an open schema (`z.string()`) returns its input. A schema that cannot be read is an
-  // unknown call, so clean.
+  // clean data. A recognized parser with an open or unknown output retains its input provenance.
   function resolveValidated(
     call: CallExpression,
     { input, schema, wrapper }: SchemaCall,
     state: TaintState,
   ): TaintResult | undefined {
     const shape = schema && schemaShape(schema, checker);
-    if (!shape || shape.kind === 'closed' || !input) return;
+    if (shape?.kind === 'closed' || !input) return;
     const result = partOf(resolve(input, state), true);
     return result && withStep({ ...result, schema: shape, wrapper, dto: undefined }, call);
   }
@@ -802,19 +809,6 @@ function createTaint(program: ProgramAdapter): TaintApi {
 
 function propertyKey(name: PropertyName): string | undefined {
   if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) return name.text;
-}
-
-function prependBindingPathSegment(
-  current: BindingElement,
-  names: BindingPathSegment[],
-  pattern: BindingPattern,
-): void {
-  if (current.dotDotDotToken) names.unshift(null);
-  else if (ts.isArrayBindingPattern(pattern)) names.unshift(undefined);
-  else {
-    const property = current.propertyName ?? current.name;
-    names.unshift(ts.isIdentifier(property) || ts.isStringLiteralLike(property) ? property.text : undefined);
-  }
 }
 
 export { createTaint };
