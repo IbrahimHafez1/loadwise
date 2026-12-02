@@ -89,9 +89,13 @@ function proveSmallLocalDrain(receiver: Identifier, binding: SymbolAdapter, chec
   if (!ts.isVariableStatement(statement)) return false;
   const scope = statement.parent;
   if (!ts.isBlock(scope) && !ts.isSourceFile(scope)) return false;
-  return (identifiersByName(scope).get(receiver.text) ?? []).every(
-    (reference) => valueSymbol(reference, checker) !== binding || keepsArrayBound(reference, checker),
-  );
+  const references = referencesBySymbol(scope.getSourceFile(), receiver.text, checker).get(binding) ?? [];
+  for (let index = firstReferenceInScope(references, scope); index < references.length; index++) {
+    const reference = references[index];
+    if (reference.end > scope.end) break;
+    if (!keepsArrayBound(reference, checker)) return false;
+  }
+  return true;
 }
 
 function typeMembers(type: TypeAdapter): readonly TypeAdapter[] {
@@ -215,12 +219,12 @@ function adjacentCounterDeclarations(scope: Block | SourceFile): ReadonlyMap<Whi
   return declarations;
 }
 
-type CounterReferencesByName = Map<string, ReadonlyMap<SymbolAdapter, readonly Identifier[]>>;
-const counterReferences = new WeakMap<CheckerAdapter, WeakMap<SourceFile, CounterReferencesByName>>();
+type DrainReferencesByName = Map<string, ReadonlyMap<SymbolAdapter, readonly Identifier[]>>;
+const drainReferences = new WeakMap<CheckerAdapter, WeakMap<SourceFile, DrainReferencesByName>>();
 
-function counterReferencesBySymbol(source: SourceFile, name: string, checker: CheckerAdapter) {
-  let bySource = counterReferences.get(checker);
-  if (!bySource) counterReferences.set(checker, (bySource = new WeakMap()));
+function referencesBySymbol(source: SourceFile, name: string, checker: CheckerAdapter) {
+  let bySource = drainReferences.get(checker);
+  if (!bySource) drainReferences.set(checker, (bySource = new WeakMap()));
   let byName = bySource.get(source);
   if (!byName) bySource.set(source, (byName = new Map()));
   const cached = byName.get(name);
@@ -239,10 +243,8 @@ function counterReferencesBySymbol(source: SourceFile, name: string, checker: Ch
   return bySymbol;
 }
 
-function hasAdditionalCounterReference(references: readonly Identifier[], scope: Block | SourceFile): boolean {
-  if (references.length <= 2) return false;
-  // The syntax walk records references in source order. Find the first in this scope
-  // and check for a third, beyond the known declaration and increment operand.
+function firstReferenceInScope(references: readonly Identifier[], scope: Block | SourceFile): number {
+  // The syntax walk records references in source order, including those outside this scope.
   let start = 0;
   let end = references.length;
   while (start < end) {
@@ -250,7 +252,12 @@ function hasAdditionalCounterReference(references: readonly Identifier[], scope:
     if (references[middle].pos < scope.pos) start = middle + 1;
     else end = middle;
   }
-  const third = references[start + 2];
+  return start;
+}
+
+function hasAdditionalCounterReference(references: readonly Identifier[], scope: Block | SourceFile): boolean {
+  if (references.length <= 2) return false;
+  const third = references[firstReferenceInScope(references, scope) + 2];
   return third !== undefined && third.end <= scope.end;
 }
 
@@ -265,7 +272,7 @@ function counterStart(operand: Identifier, owner: WhileStatement, checker: Check
   if (!binding || checker.getSymbolAtLocation(operand) !== binding) return;
   const start = literalInteger(declaration.initializer);
   if (start === undefined) return;
-  const references = counterReferencesBySymbol(scope.getSourceFile(), operand.text, checker).get(binding) ?? [];
+  const references = referencesBySymbol(scope.getSourceFile(), operand.text, checker).get(binding) ?? [];
   if (!hasAdditionalCounterReference(references, scope)) return start;
 }
 

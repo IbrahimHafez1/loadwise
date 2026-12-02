@@ -349,3 +349,42 @@ test('counter guard reference checks retain the enclosing block boundary', () =>
     [14],
   );
 });
+
+test('small local drain proofs share traversal across nested declaration scopes', () => {
+  const loopCount = 64;
+  const blocks = Array.from(
+    { length: loopCount },
+    (_, index) =>
+      `{ const queue = ['first', 'second'];
+      while (queue.length) queue.shift();
+      ${index % 2 === 0 ? 'const alias = { queue };' : ''}`,
+  );
+  withProgram(`function drain() { ${blocks.join('\n')} ${'}'.repeat(loopCount)} }`, {}, (program, sourceFile) => {
+    const [fn] = sourceFile.statements;
+    assert.ok(ts.isFunctionDeclaration(fn) && fn.body);
+    let scope = fn.body;
+    const calls = [];
+    let indexedReads = 0;
+    for (let index = 0; index < loopCount; index++) {
+      const block = scope.statements[scope.statements.length - 1];
+      assert.ok(ts.isBlock(block));
+      const [, loop] = block.statements;
+      assert.ok(ts.isWhileStatement(loop) && ts.isExpressionStatement(loop.statement));
+      assert.ok(isMethodCall(loop.statement.expression));
+      calls.push(loop.statement.expression);
+      const countedStatements = new Proxy(block.statements, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) indexedReads++;
+          return Reflect.get(target, key, receiver);
+        },
+      });
+      Object.defineProperty(block, 'statements', { value: countedStatements });
+      scope = block;
+    }
+    let reports = 0;
+    const context = createRuleContext(program, { report: () => reports++ });
+    for (const call of calls) checkArrayDrain(call, context);
+    assert.equal(reports, loopCount / 2);
+    assert.ok(indexedReads <= loopCount * 20, `read ${indexedReads} statement entries for ${loopCount} loops`);
+  });
+});
