@@ -35,3 +35,18 @@ test('a missing npm publication, tag mismatch or different published commit bloc
   const moved = new Map(tags).set(tag, 'different');
   assert.throws(() => identifyRelease({ ...options, head: 'different', tags: moved }), /public npm version/);
 });
+
+test('staged packages without gitHead require the verified commit and matching integrity', () => {
+  const integrity = 'sha512-verified';
+  const staged = {
+    ...published,
+    versions: { ...published.versions, [manifest.version]: { dist: { integrity } } },
+  };
+  const verified = { ...options, published: staged, verifiedCommit: 'head', verifiedIntegrity: integrity };
+  assert.equal(identifyRelease(verified).commit, 'head');
+  assert.throws(() => identifyRelease({ ...verified, verifiedCommit: 'different' }), /public npm version/);
+  assert.throws(() => identifyRelease({ ...verified, verifiedIntegrity: 'sha512-different' }), /public npm version/);
+  assert.throws(() => identifyRelease({ ...options, published: staged }), /public npm version/);
+  staged.versions[manifest.version].gitHead = 'different';
+  assert.throws(() => identifyRelease(verified), /public npm version/);
+});
