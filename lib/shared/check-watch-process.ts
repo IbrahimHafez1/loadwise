@@ -47,4 +47,11 @@ async function stopWatchWorker(worker: ChildProcess, immediate = false): Promise
   return worker.exitCode === null && worker.signalCode === null && killWindowsTree(worker.pid);
 }
 
-export { stopProcessGroup, stopWatchWorker };
+async function verifyClosedWatchWorker(pid: number | undefined, expectedExit: boolean): Promise<boolean> {
+  if (pid === undefined) return true;
+  // A closed Windows leader no longer identifies a tree that taskkill can verify.
+  if (process.platform === 'win32') return expectedExit;
+  return !signalProcessGroup(pid, 0) || stopProcessGroup(pid);
+}
+
+export { stopProcessGroup, stopWatchWorker, verifyClosedWatchWorker };

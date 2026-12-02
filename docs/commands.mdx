@@ -36,6 +36,8 @@ Run `loadwise check --help` for scan options and `loadwise fix --help` for edit 
 
 **Terminal watch.** Run `loadwise check --watch` with the same checker, configuration and workspace options as an ordinary check. It groups rapid changes and runs one refresh at a time. Each result replaces the earlier snapshot, including findings removed by a file deletion. JSON writes one report per line, including `_coverage` when a checker is incomplete or inapplicable. Direct redirection to a regular file does not trigger a refresh. If another process writes the watch output, place its output file outside the watched directory. A failed refresh with no report writes a `watchError` object and waits for the next change. Use Ctrl+C to stop. The exit code reflects the latest refresh, or is 2 if a pending refresh was canceled. Watch supports text and JSON output. Git change filters, `--review` and `--write-baseline` are unavailable in watch mode.
 
+If watch cannot confirm that a checker tree stopped, it reports an error and exits 2. On Windows, forced tree cleanup requires a running worker and a successful operating-system tree stop.
+
 **Cache.** `loadwise check` reuses the previous result for an unchanged Git project from the `loadwise` folder of the OS cache directory. Any edit to a tracked or untracked (not ignored) file, a package install that rewrites `node_modules`, a different flag or a new Loadwise version runs a fresh scan; `LOADWISE_NO_CACHE=1` always scans afresh. Fixes, `--staged`, `--changed-since`, `--online` and `--write-baseline` runs are never cached.
 
 ### CI and shareable check reports

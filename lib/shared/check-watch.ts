@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { watchCheckInputs } from './check-watch-inputs.js';
-import { stopWatchWorker } from './check-watch-process.js';
+import { stopWatchWorker, verifyClosedWatchWorker } from './check-watch-process.js';
 import { packagePath } from './package-root.js';
 import { terminalSafe } from './system/terminal-safe.js';
 
@@ -87,7 +87,7 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
       child.on('error', (error: Error) => {
         errorMessage = error.message;
       });
-      child.on('close', (code) => {
+      child.on('close', (code, signal) => {
         const complete = (treeStopped: boolean): void => {
           worker = undefined;
           stopping = undefined;
@@ -108,8 +108,10 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
           }
           if (dirty) rerun();
         };
-        if (stopping) void stopping.then(complete);
-        else complete(true);
+        // Checker pipes belong to the worker, so the leader can close while its group is still running.
+        const expectedExit = signal === null && (code === 0 || code === 1 || code === 2);
+        stopping ??= verifyClosedWatchWorker(child.pid, expectedExit).catch(() => false);
+        void stopping.then(complete);
       });
     }
 

@@ -341,6 +341,92 @@ test(
 );
 
 test(
+  'an abnormal Windows worker close stops watch with unconfirmed cleanup',
+  { skip: process.platform !== 'win32' },
+  async (context) => {
+    const root = tempProject(context, {});
+    const worker = Object.assign(new EventEmitter(), { pid: -1, stdout: new PassThrough() });
+    const launch = context.mock.method(childProcess, 'spawn', () => worker);
+    const terminate = context.mock.method(childProcess, 'spawnSync', () => ({ status: 1 }));
+    const output = context.mock.method(console, 'log', () => {});
+    syncBuiltinESMExports();
+    const previous = new Set(process.rawListeners('SIGTERM'));
+    try {
+      const stopped = watchCheck({ args: [], directory: root, format: 'json', dependencyFiles: [] });
+      const handler = process.rawListeners('SIGTERM').find((listener) => !previous.has(listener));
+      try {
+        worker.emit('close', null, 'SIGKILL');
+        assert.equal(await Promise.race([stopped, delay(400, 'watch remains active')]), 2);
+        assert.equal(launch.mock.callCount(), 1);
+        assert.equal(terminate.mock.callCount(), 0);
+        assert.match(String(output.mock.calls[0].arguments[0]), /could not confirm.*process tree stopped/);
+      } finally {
+        if (handler && process.rawListeners('SIGTERM').includes(handler)) handler.call(process, 'SIGTERM');
+        await stopped;
+      }
+    } finally {
+      launch.mock.restore();
+      terminate.mock.restore();
+      syncBuiltinESMExports();
+    }
+  },
+);
+
+test('watch holds a queued refresh until a closed worker process group is gone', async (context) => {
+  const root = tempProject(context, { 'source.ts': 'export const data = 1;' });
+  const recorded: { changed(event: string, file: string): void } = {
+    changed: () => assert.fail('No watch installed'),
+  };
+  context.mock.method(fs, 'watch', (_root: string, changed: typeof recorded.changed) => {
+    recorded.changed = changed;
+    return Object.assign(new EventEmitter(), { close() {} });
+  });
+  const worker = Object.assign(new EventEmitter(), { pid: 4321, stdout: new PassThrough() });
+  const replacement = Object.assign(new EventEmitter(), { stdout: new PassThrough() });
+  let launches = 0;
+  const launch = context.mock.method(childProcess, 'spawn', () => (launches++ ? replacement : worker));
+  const output = context.mock.method(console, 'log', () => {});
+  const signals: (NodeJS.Signals | number | undefined)[] = [];
+  let groupAlive = true;
+  context.mock.method(process, 'kill', (pid: number, signal?: NodeJS.Signals | number) => {
+    assert.equal(pid, -worker.pid);
+    signals.push(signal);
+    if (!groupAlive) throw Object.assign(new Error('Fixture group is gone'), { code: 'ESRCH' });
+    return true;
+  });
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(platform);
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  syncBuiltinESMExports();
+  const previous = new Set(process.rawListeners('SIGTERM'));
+  try {
+    const stopped = watchCheck({ args: [], directory: root, format: 'json', dependencyFiles: [] });
+    const handler = process.rawListeners('SIGTERM').find((listener) => !previous.has(listener));
+    try {
+      recorded.changed('change', 'source.ts');
+      worker.emit('close', null, 'SIGKILL');
+      await delay(250);
+      assert.equal(launches, 1);
+      assert.equal(output.mock.callCount(), 0);
+      assert.equal(signals[0], 0);
+      assert.ok(signals.includes('SIGTERM'));
+      groupAlive = false;
+      for (let attempt = 0; launches === 1 && attempt < 20; attempt++) await delay(50);
+      assert.equal(launches, 2);
+    } finally {
+      groupAlive = false;
+      if (handler && process.rawListeners('SIGTERM').includes(handler)) handler.call(process, 'SIGTERM');
+      if (launches > 1) replacement.emit('close', 0, null);
+      await stopped;
+    }
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+    launch.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+test(
   'pruned watcher registers ordinary directories including newly created ones',
   { timeout: 10000 },
   async (context) => {
