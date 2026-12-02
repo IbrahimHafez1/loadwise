@@ -1,6 +1,6 @@
 import type { Finding, RulePolicy } from '../types.js';
 
-export type RuleOptionValue = number | boolean | string;
+export type RuleOptionValue = number | boolean | string | readonly string[];
 export type RuleOptions = Record<string, RuleOptionValue>;
 
 /**

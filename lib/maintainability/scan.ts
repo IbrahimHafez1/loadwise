@@ -32,7 +32,7 @@ const BATCH_SIZE = 16;
 
 type ScanAnalysisOptions = AnalysisOptions & Pick<MaintainabilityPolicy, 'limitsFor'>;
 
-// Resolve per-file settings on the main thread; only numeric limits cross the worker boundary.
+// Resolve per-file settings on the main thread; only data crosses the worker boundary.
 
 async function analyzeInParallel(
   root: string,

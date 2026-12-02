@@ -306,6 +306,12 @@ test('the config schema enforces per-rule option keys matching ruleOptionSchemas
       const objBranch = ruleSchema.oneOf[1];
       assert.deepEqual(Object.keys(objBranch.properties.options.properties).sort(), Object.keys(spec).sort());
       assert.equal(objBranch.properties.options.additionalProperties, false);
+      if (ruleId === 'stray-console') {
+        const allowed = objBranch.properties.options.properties.allowedMethods;
+        assert.equal(allowed.type, 'array');
+        assert.equal(allowed.items.type, 'string');
+        assert.deepEqual(allowed.items.enum, spec.allowedMethods.values);
+      }
     }
     // Optionless rules use additionalProperties, which must reject `options`.
     const optionlessObj = target.additionalProperties.oneOf[1];
