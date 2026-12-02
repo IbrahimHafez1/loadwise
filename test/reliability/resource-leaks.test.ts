@@ -460,3 +460,66 @@ test('interval-not-cleared resolves lexical this, inherited and static owners', 
   assert.deepEqual(ruleIds(inherited), []);
   assert.deepEqual(ruleIds(staticOwner), []);
 });
+
+test('interval-not-cleared matches object-method this with the object named receiver', () => {
+  const named = lines(
+    'declare function poll(): void;',
+    'const poller: { timer?: ReturnType<typeof setInterval>; begin(): void; stop(): void } = {',
+    '  begin() { this.timer = setInterval(poll, 1000); },',
+    '  stop() { if (poller.timer) clearInterval(poller.timer); },',
+    '};',
+  );
+  const separate = lines(
+    'declare function poll(): void;',
+    'const first: { timer?: ReturnType<typeof setInterval>; begin(): void } = {',
+    '  begin() { this.timer = setInterval(poll, 1000); },',
+    '};',
+    'const second: { timer?: ReturnType<typeof setInterval> } = {};',
+    'clearInterval(second.timer);',
+  );
+  assert.deepEqual(ruleIds(named), []);
+  assert.deepEqual(ruleIds(separate), ['interval-not-cleared']);
+});
+
+test('interval-not-cleared stays active for type-only framework imports', () => {
+  const wholeTypeImport = lines(
+    "import type { ReactNode } from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start(): ReactNode { this.timer = setInterval(poll, 1000); return null; }',
+    '}',
+  );
+  const inlineTypeImport = lines(
+    "import { type ReactNode } from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start(): ReactNode { this.timer = setInterval(poll, 1000); return null; }',
+    '}',
+  );
+  const runtimeLifecycle = lines(
+    "import { Component } from 'react';",
+    'declare function poll(): void;',
+    'export class Widget extends Component {',
+    '  componentDidMount() { setInterval(poll, 1000); }',
+    '}',
+  );
+  const emptyImport = lines(
+    "import {} from 'react';",
+    'declare function poll(): void;',
+    'export class Service {',
+    '  private timer?: ReturnType<typeof setInterval>;',
+    '  start() { this.timer = setInterval(poll, 1000); }',
+    '}',
+  );
+  for (const source of [wholeTypeImport, inlineTypeImport]) {
+    const [finding, ...rest] = scan(source);
+    assert.equal(rest.length, 0);
+    assert.equal(finding.ruleId, 'interval-not-cleared');
+    assert.equal(finding.line, 5);
+    assert.equal(finding.column, 37);
+  }
+  assert.deepEqual(ruleIds(runtimeLifecycle), []);
+  assert.deepEqual(ruleIds(emptyImport), []);
+});

@@ -11,6 +11,7 @@ import type {
   Expression,
   Identifier,
   ImportClause,
+  ImportDeclaration,
   ImportEqualsDeclaration,
   ImportSpecifier,
   NamespaceImport,
@@ -217,10 +218,23 @@ function createsTypeormQueryRunner(call: CallExpression, checker: CheckerAdapter
   return declaration !== undefined && typeormPackage.test(declaration.getSourceFile().fileName);
 }
 
+function isRuntimeImport(statement: ImportDeclaration): boolean {
+  const clause = statement.importClause;
+  if (!clause) return true;
+  if (clause.isTypeOnly) return false;
+  if (clause.name) return true;
+  const bindings = clause.namedBindings;
+  if (!bindings) return false;
+  if (ts.isNamespaceImport(bindings)) return true;
+  // An empty `import {}` is kept at runtime under verbatimModuleSyntax.
+  return bindings.elements.length === 0 || bindings.elements.some((element) => !element.isTypeOnly);
+}
+
 function importsModule(sourceFile: SourceFile, matches: (moduleName: string) => boolean): boolean {
   return sourceFile.statements.some(
     (statement) =>
       ts.isImportDeclaration(statement) &&
+      isRuntimeImport(statement) &&
       ts.isStringLiteralLike(statement.moduleSpecifier) &&
       matches(statement.moduleSpecifier.text),
   );
@@ -487,11 +501,29 @@ function thisOwner(handle: Node): { owner: Node | undefined; isStatic: boolean }
   return { owner: undefined, isStatic: false };
 }
 
+// `this` in a method of `const poller = { ... }` is the same object as the named receiver `poller.member`.
+function namedObjectDeclaration(literal: Node): Node | undefined {
+  let wrapper = literal;
+  while (
+    ts.isParenthesizedExpression(wrapper.parent) ||
+    ts.isAsExpression(wrapper.parent) ||
+    ts.isSatisfiesExpression(wrapper.parent)
+  ) {
+    wrapper = wrapper.parent;
+  }
+  const parent = wrapper.parent;
+  return ts.isVariableDeclaration(parent) && parent.initializer === wrapper && ts.isIdentifier(parent.name)
+    ? parent
+    : undefined;
+}
+
 // An inherited member resolves to its declaring class, so a derived assignment matches a base cleanup;
 // a static `this` matches the explicit `Class.member` form.
 function thisHandleKey(handle: PropertyAccessExpression, checker: CheckerAdapter): string {
   const { owner, isStatic } = thisOwner(handle);
   if (isStatic && owner) return `prop:${owner.pos}:${handle.name.text}`;
+  const namedObject = owner && ts.isObjectLiteralExpression(owner) ? namedObjectDeclaration(owner) : undefined;
+  if (namedObject) return `prop:${namedObject.pos}:${handle.name.text}`;
   const declaration = checker.getSymbolAtLocation(handle)?.valueDeclaration;
   const declaringClass = declaration && ts.isClassLike(declaration.parent) ? declaration.parent : owner;
   return `this:${declaringClass ? declaringClass.pos : 'file'}:${handle.name.text}`;

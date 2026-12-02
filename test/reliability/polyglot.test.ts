@@ -320,6 +320,53 @@ func run() {
   assert.deepEqual(await reliabilityIds(directory), ['main.go:10:go-error-discarded', 'main.go:13:go-error-discarded']);
 });
 
+test('Go single-result error discards use standard package and SQL receiver evidence', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'store.go': `package example
+import ("database/sql"; "encoding/json"; "os")
+func run(rows *sql.Rows, data []byte, target any, path string, unrelated custom) error {
+  _ = json.Unmarshal(data, target)
+  _ = rows.Scan(target)
+  _ = os.WriteFile(path, data, 0644)
+  _ = unrelated.Unmarshal(data, target)
+  _ = unrelated.Scan(target)
+  _ = unrelated.WriteFile(path, data, 0644)
+  if err := json.Unmarshal(data, target); err != nil { return err }
+  { rows := unrelated; _ = rows.Scan(target) }
+  return nil
+}
+func shadowed(json custom, data []byte, target any) { _ = json.Unmarshal(data, target) }
+func grouped(other, json custom) { _ = json.Unmarshal(nil, nil) }
+func declared(data []byte, target any) { var json custom; _ = json.Unmarshal(data, target) }
+func outerScope(other custom) { json := other; { _ = json.Unmarshal(nil, nil) } }
+func innerScope(rows *sql.Rows, other custom) {
+  func(rows custom) { _ = rows.Scan() }(other)
+}
+func scanCaptured(rows *sql.Rows) {
+  func() { _ = rows.Scan() }()
+}
+func (json custom) methodShadow() { _ = json.Unmarshal(nil, nil) }
+func (worker custom) methodCall() { _ = json.Unmarshal(nil, nil) }
+func namedResult() (json custom) { _ = json.Unmarshal(nil, nil); return }
+func nestedResult(rows *sql.Rows) {
+  func() (rows custom) { _ = rows.Scan(); return }()
+}
+`,
+    'similar_names.go': `package example
+import ("example.com/json"; "example.com/os"; "example.com/sql")
+func run(rows *sql.Rows, data []byte, target any, path string) {
+  _ = json.Unmarshal(data, target)
+  _ = rows.Scan(target)
+  _ = os.WriteFile(path, data, 0644)
+}
+`,
+  });
+  assert.deepEqual(
+    await reliabilityIds(directory),
+    [4, 5, 6, 22, 25].map((line) => `store.go:${line}:go-error-discarded`),
+  );
+});
+
 test('regression: Java later try/finally, return and field assignment', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'Owned.java': `import java.io.*;
@@ -348,6 +395,49 @@ class Owned {
   });
   assert.deepEqual(await reliabilityIds(directory), ['Owned.java:19:java-resource-without-try']);
 });
+
+test(
+  'regression: Java finally block requires disposal or ownership transfer rather than any mention',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'FinallyEvidence.java': `import java.sql.*;
+
+class FinallyEvidence {
+  void printOnly(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      System.out.println(conn);
+    }
+  }
+  void closeOther(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    Connection other = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      other.close();
+    }
+  }
+  void closeSelf(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      conn.close();
+    }
+  }
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'FinallyEvidence.java:5:java-resource-without-try',
+      'FinallyEvidence.java:13:java-resource-without-try',
+    ]);
+  },
+);
 
 test('regression: Python re-raising bare except and only broad swallowed catches', nativeOnly, async (context) => {
   const directory = fixture(context, {
@@ -411,3 +501,30 @@ fn check() { "1".parse::<i32>().unwrap(); }
   });
   assert.deepEqual(await reliabilityIds(directory), ['lib.rs:1:rust-unwrap-in-production']);
 });
+
+test(
+  'C# recognizes nullable event arguments and qualified or target-typed disposable resources',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Cases.cs': [
+        'class Cases {',
+        '  async void Event(object sender, System.EventArgs? args) {}',
+        '  async void NotAnEvent(object sender, int? value) {}',
+        '  void Read(string path) {',
+        '    var direct = new System.IO.FileStream(path, FileMode.Open);',
+        '    FileStream target = new(path, FileMode.Open);',
+        '    using System.IO.FileStream owned = new(path, FileMode.Open);',
+        '    var custom = new Example.FileStream(path);',
+        '    var other = new Example.StreamReader(path);',
+        '  }',
+        '}',
+      ].join('\n'),
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'Cases.cs:3:csharp-async-void',
+      'Cases.cs:5:csharp-disposable-without-using',
+      'Cases.cs:6:csharp-disposable-without-using',
+    ]);
+  },
+);
