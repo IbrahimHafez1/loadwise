@@ -44,6 +44,7 @@ import { checkOrmQuery } from './orm/orm-queries.js';
 import { createTransactionLoopCheck } from './orm/typeorm-transaction-loops.js';
 import { checkPromiseAwait } from './async/awaits.js';
 import { checkSortExtreme } from './collections/sort-extreme.js';
+import { checkRebuiltRegExp } from './collections/regex-allocation.js';
 import { checkNodeBlockingCall, flushBlockingCalls } from './request/node-fs.js';
 import { checkPoolCreation } from './datastores/pooling.js';
 import { check as checkLlmMaxTokens } from './request/llm-max-tokens.js';
@@ -240,6 +241,7 @@ function scanFile(
     } else if (ts.isNewExpression(node)) {
       checkPoolCreation(node, context);
       checkAwsClient(node, context);
+      checkRebuiltRegExp(node, context);
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       checkCollectionAssignment(node, context);
       checkCacheAssignment(node, context);

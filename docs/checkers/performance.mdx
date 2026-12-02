@@ -46,6 +46,7 @@ Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.
 - [`frontend-barrel-heavy-import`](/rules/performance/frontend-barrel-heavy-import) (low): A client module imports the whole of lodash or moment instead of subpaths or a lighter library.
 - [`graphql-n-plus-one-resolver`](/rules/performance/graphql-n-plus-one-resolver) (high): A GraphQL field resolver executes a database or HTTP query per parent item without DataLoader batching.
 - [`heavy-media-in-request-handler`](/rules/performance/heavy-media-in-request-handler) (medium): Heavy image (sharp) or PDF rendering runs directly inside an HTTP request handler.
+- [`js-fixed-regexp-in-loop`](/rules/performance/js-fixed-regexp-in-loop) (low): A stateless RegExp is repeatedly constructed from fixed arguments.
 - [`json-roundtrip-clone`](/rules/performance/json-roundtrip-clone) (low): A value is deep-cloned with JSON.parse(JSON.stringify(...)) on a request path.
 - [`json-stringify-in-loop`](/rules/performance/json-stringify-in-loop) (medium): JSON.stringify runs inside a loop instead of serializing once or streaming.
 - [`list-count-per-request`](/rules/performance/list-count-per-request) (medium): A list endpoint runs a full count query on every request.

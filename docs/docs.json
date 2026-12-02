@@ -59,6 +59,7 @@
                   "rules/performance/frontend-barrel-heavy-import",
                   "rules/performance/graphql-n-plus-one-resolver",
                   "rules/performance/heavy-media-in-request-handler",
+                  "rules/performance/js-fixed-regexp-in-loop",
                   "rules/performance/json-roundtrip-clone",
                   "rules/performance/json-stringify-in-loop",
                   "rules/performance/list-count-per-request",
@@ -1044,6 +1045,10 @@
     {
       "source": "/rules/java-string-concat-in-loop",
       "destination": "/rules/performance/java-string-concat-in-loop"
+    },
+    {
+      "source": "/rules/js-fixed-regexp-in-loop",
+      "destination": "/rules/performance/js-fixed-regexp-in-loop"
     },
     {
       "source": "/rules/json-parse-unguarded",
