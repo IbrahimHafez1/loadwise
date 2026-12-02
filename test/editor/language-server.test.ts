@@ -943,6 +943,49 @@ test('a tracked fix never edits an identical line left at its former position', 
   });
   assert.deepEqual(ambiguous, []);
 });
+
+test('closing either spelling of a Windows editor buffer keeps the other URI authoritative', async (context) => {
+  if (process.platform !== 'win32') return context.skip('Windows path identity');
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  if (!fs.existsSync(path.join(workspace.root, 'Orders.ts'))) return context.skip('case-sensitive workspace');
+  seedOrders(workspace);
+  const client = await startServer(context, workspace);
+  const original = fileUri(workspace, 'orders.ts');
+  const alias = fileUri(workspace, 'Orders.ts');
+  const open = (uri: string, text: string, version: number) =>
+    client.notify('textDocument/didOpen', {
+      textDocument: { uri, languageId: 'typescript', version, text },
+    });
+  const close = (uri: string) => client.notify('textDocument/didClose', { textDocument: { uri } });
+  const editTarget = async (uri: string) => {
+    const [action] = await codeActions(client, uri, 0);
+    const [change] = list(record(record(action).edit).documentChanges);
+    return record(change).textDocument;
+  };
+  for (const [closed, kept] of [
+    [original, alias],
+    [alias, original],
+  ]) {
+    open(original, ordersText, 1);
+    open(alias, ordersText + 'extra();\n', 4);
+    await until(() => client.diagnostics.get(alias)?.length === 4, 'diagnostics on the newest URI');
+    close(closed);
+    await until(() => client.diagnostics.get(kept)?.length === 4, 'diagnostics on the remaining URI');
+    assert.deepEqual(await editTarget(kept), { uri: kept, version: kept === alias ? 4 : 1 });
+    client.notify('textDocument/didChange', {
+      textDocument: { uri: kept, version: 5 },
+      contentChanges: [{ text: ordersText + 'updated();\n' }],
+    });
+    assert.deepEqual(await editTarget(kept), { uri: kept, version: 5 });
+    close(kept);
+    await until(
+      () => client.diagnostics.get(original)?.length === 4,
+      'diagnostics at the canonical URI after final close',
+    );
+    assert.deepEqual(await editTarget(original), { uri: original, version: null });
+  }
+});
+
 test('a dismissal from a buffer opened with unsaved edits records the saved line', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   seedOrders(workspace);
