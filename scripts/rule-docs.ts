@@ -5,7 +5,7 @@
 // A README marker block looks like
 //   <!-- loadwise:rules:start checker=reliability group=migration-safety -->
 //   <!-- loadwise:rules:end -->
-// and holds one table row per page whose frontmatter has that checker and a group with that slug. MDX rejects
+// and holds one anchored link per rule page with that checker and group slug. MDX rejects
 // HTML comments, so a guide page (docs/**/*.mdx) marks its block with MDX comments instead
 //   {/* loadwise:rules:start checker=reliability group=migration-safety */}
 //   {/* loadwise:rules:end */}
@@ -31,7 +31,7 @@ import {
   descriptionByRule as reliabilityDescriptions,
 } from '../lib/reliability/rule-ids.js';
 import { descriptionByRule as securityDescriptions } from '../lib/security/rule-descriptions.js';
-import { undocumentedRules } from '../lib/shared/reporting/rule-docs.js';
+import { repositoryUrl, undocumentedRules } from '../lib/shared/reporting/rule-docs.js';
 import {
   impactByRule as securityImpact,
   polyglotRules as securityPolyglotRules,
@@ -219,26 +219,19 @@ const groupSlug = (group: string): string =>
     .replaceAll(/[^a-z0-9]+/g, '-')
     .replaceAll(/^-|-$/g, '');
 
-// loadwise-reviewed escape-replace-incomplete -- GFM consumes the added delimiter escape before inline parsing, so existing backslashes must stay unchanged to preserve inline Markdown.
-const escapeCell = (text: string): string => text.replaceAll('|', '\\|');
-
-function indexRow(page: RulePage): string {
-  const rule = `<a id="${page.id}"></a>[\`${page.id}\`](${SITE_DIR}/${page.route}.md)`;
-  return `| ${rule} | ${page.impact} | ${escapeCell(page.description)} |`;
-}
-
 function indexBlock(checker: string, groupKey: string, pages: readonly RulePage[]): string {
-  const rows = pages
-    .filter((page) => page.checker === checker && groupSlug(page.group) === groupKey)
-    .sort((left, right) => (left.id < right.id ? -1 : 1))
-    .map(indexRow);
-  if (rows.length === 0) throw new Error(`README marker checker=${checker} group=${groupKey} matches no rule page`);
+  const linksByInitial = new Map<string, string[]>();
+  for (const { id, route } of groupPages(checker, groupKey, pages)) {
+    const initial = id.charAt(0);
+    const links = linksByInitial.get(initial) ?? [];
+    links.push(`<a id="${id}"></a>[\`${id}\`](${repositoryUrl}/blob/main/${SITE_DIR}/${route}.md)`);
+    linksByInitial.set(initial, links);
+  }
+  if (!linksByInitial.size) throw new Error(`README marker checker=${checker} group=${groupKey} matches no rule page`);
   return [
     `<!-- loadwise:rules:start checker=${checker} group=${groupKey} -->`,
     '',
-    '| Rule | Impact | What it flags |',
-    '| --- | --- | --- |',
-    ...rows,
+    [...linksByInitial.values()].map((links) => links.join(' · ')).join(' ·\n'),
     '',
     '<!-- loadwise:rules:end -->',
   ].join('\n');
@@ -439,7 +432,6 @@ export {
   renderReadme,
   renderSiteConfig,
   renderSitePages,
-  escapeCell,
   escapeMdx,
   siteGuideFiles,
 };
