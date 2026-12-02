@@ -73,10 +73,56 @@ export async function quiet(redis: Redis, other: Redis, cache: LocalCache, key: 
 export async function expireFirst(redis: Redis, key: string) {
   await redis.expire(key, 60);
   return redis.incr(key);
+}
+export async function dormantClosure(redis: Redis, key: string) {
+  await redis.incr(key);
+  return () => redis.expire(key, 60);
+}
+export async function oppositeBranches(redis: Redis, key: string, flag: boolean) {
+  if (flag) {
+    await redis.incr(key);
+  } else {
+    await redis.expire(key, 60);
+  }
+}
+export async function unreachableExpire(redis: Redis, key: string, flag: boolean) {
+  await redis.incr(key);
+  if (flag) {
+    return;
+    await redis.expire(key, 60);
+  }
+}
+export async function switchCases(redis: Redis, key: string, mode: number) {
+  switch (mode) {
+    case 1:
+      await redis.incr(key);
+      break;
+    case 2:
+      await redis.expire(key, 60);
+      break;
+  }
 }`,
     redisFiles,
   );
   assert.deepEqual(ruleFindings(findings, 'redis-incr-then-expire'), []);
+});
+
+test('an expire before a return inside a nested branch is still reported', () => {
+  const findings = lint(
+    `import { Redis } from 'ioredis';
+export async function hit(redis: Redis, key: string, flag: boolean) {
+  await redis.incr(key);
+  if (flag) {
+    await redis.expire(key, 60);
+    return;
+  }
+}`,
+    redisFiles,
+  );
+  assert.deepEqual(
+    ruleFindings(findings, 'redis-incr-then-expire').map(({ line }) => line),
+    [3],
+  );
 });
 
 const serviceSource = `import { CryptoRepository } from './main';

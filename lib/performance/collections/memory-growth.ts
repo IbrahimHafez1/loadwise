@@ -28,7 +28,7 @@ const CACHE_NAME = /(?:cache|memo|lookup)s?$/i;
 // Name parts that mark a key as coming from a request, a tenant or a user, so its space grows with
 // traffic.
 const REQUEST_KEY_PARTS = new Set(
-  'id ids uuid tenant user userid workspace workspaceid session email slug token req request args input params query body'.split(
+  'id ids uuid tenant user userid workspace workspaceid session email slug token req request args input params query body locale lang language'.split(
     ' ',
   ),
 );
@@ -259,8 +259,12 @@ function nameParts(text: string): string[] {
 }
 
 function derivesFromRequest(key: Expression, checker: CheckerAdapter): boolean {
+  if (ts.isCallExpression(unwrap(key) ?? key)) return false;
   const declaration = ts.isIdentifier(key) ? checker.getSymbolAtLocation(key)?.valueDeclaration : undefined;
-  const initializer = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+  const declared = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+  // A call may map a request value onto a small set (`normalizeLocale(locale)`), so only the key's own
+  // name counts as evidence; a firm finding needs the raw value in the key.
+  const initializer = declared && !ts.isCallExpression(unwrap(declared) ?? declared) ? declared : undefined;
   const text = key.getText() + (initializer ? ' ' + initializer.getText() : '');
   return nameParts(text).some((part) => REQUEST_KEY_PARTS.has(part));
 }

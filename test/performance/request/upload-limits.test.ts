@@ -41,7 +41,7 @@ test('previews the upload size policy and leaves the endpoint unchanged under --
     `export const a = FileInterceptor('file', { limits: { fileSize: MAX_UPLOAD_FILE_SIZE_BYTES } });`,
   );
   assert.equal(fixOf(findings[0]).requiresReview, true);
-  assert.match(noteOf(findings[0]), /placeholder.*real upload/);
+  assert.match(noteOf(findings[0]), /starting value.*real upload/);
   await applyFixes(findings, { all: true });
   assert.equal(fs.readFileSync(fileOf(findings[0]), 'utf8'), source);
 });
@@ -369,5 +369,53 @@ test('preserves TypeScript file references and leading declaration comments', (c
       'src/app.cjs': comment + "\nconst upload = require('multer');\nexports.upload = upload();\n",
     }).findings.filter((candidate) => candidate.ruleId === 'upload-without-size-limit');
     assert.equal(upload.fix, undefined);
+  }
+});
+
+test('uploadLimitFix uses configured maxBytes from ruleOptions including per-file overrides', async () => {
+  const { loadSettings } = await import('../../../lib/shared/config.js');
+  const { withProgram } = await import('../helpers.js');
+  const { analyzeFile } = await import('../../../lib/performance/analyze.js');
+  const { attachSiteFixes } = await import('../../../lib/performance/site-fix.js');
+  const { findSourceFile } = await import('../../types/source-files.js');
+  const fs = await import('node:fs');
+  const os = await import('node:os');
+  const path = await import('node:path');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-upload-limit-'));
+  try {
+    fs.writeFileSync(
+      path.join(dir, 'loadwise.config.json'),
+      JSON.stringify({
+        rules: { 'upload-without-size-limit': { level: 'error', options: { maxBytes: 2048 } } },
+        overrides: [
+          {
+            files: ['src/avatar.ts'],
+            rules: { 'upload-without-size-limit': { level: 'error', options: { maxBytes: 1048576 } } },
+          },
+        ],
+      }),
+    );
+    const settings = loadSettings({ directory: dir });
+    const srcDir = path.join(dir, 'src');
+    fs.mkdirSync(srcDir, { recursive: true });
+    const avatarFile = path.join(srcDir, 'avatar.ts');
+    const code = "import multer from 'multer';\nexport const upload = multer();\n";
+    fs.writeFileSync(avatarFile, code);
+    const findings = withProgram('export {};', { ...files, 'src/avatar.ts': code }, (program) => {
+      const sf = findSourceFile(program, (f) => f.fileName.endsWith('src/avatar.ts'));
+      return analyzeFile(program, sf, {
+        ruleOptions: settings.ruleOptions,
+        projectDirectory: path.dirname(sf.fileName).replace(/[/\\]src$/, ''),
+      }).filter((f) => f.ruleId === 'upload-without-size-limit');
+    });
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].uploadMaxBytes, 1048576);
+    findings[0].file = avatarFile;
+    attachSiteFixes(findings);
+    const fixText = findings[0].fix?.changes.map((c) => c.after).join('\n') ?? '';
+    assert.match(fixText, /MAX_UPLOAD_FILE_SIZE_BYTES = 1048576;/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
   }
 });
