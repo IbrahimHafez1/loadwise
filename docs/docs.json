@@ -378,6 +378,7 @@
                   "rules/security/hardcoded-secret",
                   "rules/security/insecure-cipher",
                   "rules/security/insecure-random-for-secret",
+                  "rules/security/js-yaml-unsafe-schema",
                   "rules/security/jsx-javascript-url",
                   "rules/security/jwt-decode-for-auth",
                   "rules/security/jwt-none-algorithm",
@@ -1016,6 +1017,10 @@
     {
       "source": "/rules/java-string-concat-in-loop",
       "destination": "/rules/performance/java-string-concat-in-loop"
+    },
+    {
+      "source": "/rules/js-yaml-unsafe-schema",
+      "destination": "/rules/security/js-yaml-unsafe-schema"
     },
     {
       "source": "/rules/json-parse-unguarded",
