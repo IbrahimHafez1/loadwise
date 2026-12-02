@@ -28,6 +28,7 @@ import type { SourceFacts } from './types/source-facts.js';
 // Starting a thread and loading TypeScript in it costs more than analysing a small project.
 const PARALLEL_FROM_FILES = 600;
 const MAXIMUM_WORKERS = 8;
+const WORKER_LIMIT_VARIABLE = 'LOADWISE_MAINT_WORKERS';
 const BATCH_SIZE = 16;
 
 type ScanAnalysisOptions = AnalysisOptions & Pick<MaintainabilityPolicy, 'limitsFor'>;
@@ -105,7 +106,12 @@ function analyzeFiles(
   parallelFrom: number,
   analysisOptions: ScanAnalysisOptions,
 ): Promise<SourceAnalysis[]> {
-  const workerCount = Math.min(MAXIMUM_WORKERS, os.availableParallelism() - 1);
+  const configuredLimit = process.env[WORKER_LIMIT_VARIABLE];
+  const workerLimit = configuredLimit === undefined ? MAXIMUM_WORKERS : Number(configuredLimit);
+  if (!Number.isSafeInteger(workerLimit) || workerLimit < 1) {
+    throw new Error(`${WORKER_LIMIT_VARIABLE} must be a positive integer.`);
+  }
+  const workerCount = Math.min(workerLimit, MAXIMUM_WORKERS, os.availableParallelism() - 1);
   return jsFiles.length >= parallelFrom && workerCount > 1
     ? analyzeInParallel(root, jsFiles, workerCount, analysisOptions)
     : analyzeSequentially(root, jsFiles, analysisOptions);
