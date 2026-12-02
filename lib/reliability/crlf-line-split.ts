@@ -34,6 +34,8 @@ type LocalFunction = ArrowFunction | FunctionDeclaration | FunctionExpression;
 interface Scan {
   readonly sourceFile: SourceFile;
   readonly checker: CheckerAdapter;
+  readonly referencesByName: Map<string, Map<Node, Identifier[]>>;
+  identifiersByName?: Map<string, Identifier[]>;
 }
 
 const maxFollowDepth = 4;
@@ -145,7 +147,7 @@ function fsModuleOf(expression: Expression, checker: CheckerAdapter): FsModule |
     return 'fs/promises';
 }
 
-function readKind(call: CallExpression, checker: CheckerAdapter): 'sync' | 'promise' | undefined {
+function readKind(call: CallExpression, checker: CheckerAdapter): 'sync' | 'promise' | 'callback' | undefined {
   const callee = unwrapExpression(call.expression);
   let module: FsModule | undefined;
   let name: string | undefined;
@@ -158,6 +160,7 @@ function readKind(call: CallExpression, checker: CheckerAdapter): 'sync' | 'prom
     name = staticMemberName(callee);
   }
   if (module === 'fs' && name === 'readFileSync') return 'sync';
+  if (module === 'fs' && name === 'readFile') return 'callback';
   if (module === 'fs/promises' && name === 'readFile') return 'promise';
 }
 
@@ -200,20 +203,7 @@ function methodName(call: CallExpression): string | undefined {
   return staticMemberName(call.expression);
 }
 
-// The string a file read evaluates to: the read itself with an encoding, its `await` for fs/promises, or a
-// `.toString()` of the buffer.
-function readText(call: CallExpression, checker: CheckerAdapter): Expression | undefined {
-  const kind = readKind(call, checker);
-  if (!kind) return;
-  let value: Expression = call;
-  if (kind === 'promise') {
-    const awaited = outermost(call).parent;
-    if (!ts.isAwaitExpression(awaited)) return;
-    value = awaited;
-  }
-  const encoding = readEncoding(call, checker);
-  if (encoding === 'text') return value;
-  if (encoding !== 'buffer') return;
+function decodedRead(value: Expression, checker: CheckerAdapter): Expression | undefined {
   const conversion = methodCall(value, (name) => name === 'toString');
   if (!conversion || conversion.arguments.length > 1) return;
   const [codec] = conversion.arguments;
@@ -226,18 +216,61 @@ function readText(call: CallExpression, checker: CheckerAdapter): Expression | u
     return conversion;
 }
 
-function references(name: Identifier, declaration: Node, scope: Node, checker: CheckerAdapter): Identifier[] {
-  const found: Identifier[] = [];
-  walkNodes(scope, (node) => {
-    if (
-      ts.isIdentifier(node) &&
-      node !== name &&
-      node.text === name.text &&
-      identifierBinding(node, checker)?.declarations?.includes(declaration)
-    )
-      found.push(node);
+// Text comes from a synchronous read, the awaited promise (including const aliases), or a successful read callback.
+function readText(call: CallExpression, scan: Scan): Expression[] {
+  const { checker } = scan;
+  const kind = readKind(call, checker);
+  if (!kind) return [];
+  const encoding = readEncoding(call, checker);
+  if (kind === 'callback') {
+    if (encoding !== 'text' || call.arguments.length !== 3 || call.arguments.some(ts.isSpreadElement)) return [];
+    const callback = localFunction(call.arguments[2], scan);
+    return callback ? parameterReferences(callback, 1, scan) : [];
+  }
+  const values =
+    kind === 'promise'
+      ? sameValues(call, scan).flatMap((value) => {
+          const awaited = outermost(value).parent;
+          return ts.isAwaitExpression(awaited) ? [awaited] : [];
+        })
+      : [call];
+  if (encoding === 'text') return values;
+  if (encoding !== 'buffer') return [];
+  return values.flatMap((value) => {
+    const text = decodedRead(value, checker);
+    return text ? [text] : [];
   });
-  return found;
+}
+
+function identifiersByName(sourceFile: SourceFile): Map<string, Identifier[]> {
+  const identifiers = new Map<string, Identifier[]>();
+  walkNodes(sourceFile, (node) => {
+    if (!ts.isIdentifier(node)) return;
+    const sameName = identifiers.get(node.text);
+    if (sameName) sameName.push(node);
+    else identifiers.set(node.text, [node]);
+  });
+  return identifiers;
+}
+
+function references(name: Identifier, declaration: Node, scope: Node, scan: Scan): Identifier[] {
+  let referencesByDeclaration = scan.referencesByName.get(name.text);
+  if (!referencesByDeclaration) {
+    referencesByDeclaration = new Map();
+    scan.referencesByName.set(name.text, referencesByDeclaration);
+    const identifiers = (scan.identifiersByName ??= identifiersByName(scan.sourceFile));
+    // Resolve each spelling only on demand. Separate declarations keep shadowed names apart.
+    for (const node of identifiers.get(name.text) ?? []) {
+      for (const binding of identifierBinding(node, scan.checker)?.declarations ?? []) {
+        const matches = referencesByDeclaration.get(binding);
+        if (matches) matches.push(node);
+        else referencesByDeclaration.set(binding, [node]);
+      }
+    }
+  }
+  return (referencesByDeclaration.get(declaration) ?? []).filter(
+    (node) => node !== name && node.pos >= scope.pos && node.end <= scope.end,
+  );
 }
 
 function isWritten(reference: Node): boolean {
@@ -269,7 +302,7 @@ function localFunction(expression: Expression | undefined, scan: Scan): LocalFun
 function parameterReferences(fn: LocalFunction, index: number, scan: Scan): Identifier[] {
   const parameter = fn.parameters.at(index);
   if (!parameter || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) return [];
-  const found = references(parameter.name, parameter, fn, scan.checker);
+  const found = references(parameter.name, parameter, fn, scan);
   return found.some(isWritten) ? [] : found;
 }
 
@@ -295,7 +328,7 @@ function callsOf(fn: LocalFunction, scan: Scan): CallExpression[] {
   }
   if (!name) return [];
   const calls: CallExpression[] = [];
-  for (const reference of references(name, declaration, scan.sourceFile, scan.checker)) {
+  for (const reference of references(name, declaration, scan.sourceFile, scan)) {
     const outer = outermost(reference);
     if (ts.isCallExpression(outer.parent) && outer.parent.expression === outer) calls.push(outer.parent);
   }
@@ -311,7 +344,7 @@ function nextValues(value: Expression, scan: Scan, seen: Set<Node>): Expression[
     if (parent.initializer !== outer || !ts.isIdentifier(parent.name) || !isConstDeclaration(parent)) return [];
     if (seen.has(parent)) return [];
     seen.add(parent);
-    return references(parent.name, parent, scan.sourceFile, scan.checker);
+    return references(parent.name, parent, scan.sourceFile, scan);
   }
   if (ts.isCallExpression(parent) && parent.expression !== outer) {
     const fn = localFunction(parent.expression, scan);
@@ -392,7 +425,7 @@ function forOfLineReferences(outer: Node, scan: Scan): Identifier[] {
   if (!ts.isVariableDeclarationList(list)) return [];
   const [declaration] = list.declarations;
   if (!declaration || !ts.isIdentifier(declaration.name)) return [];
-  const found = references(declaration.name, declaration, loop, scan.checker);
+  const found = references(declaration.name, declaration, loop, scan);
   return found.some(isWritten) ? [] : found;
 }
 
@@ -452,7 +485,7 @@ function collectDestructuredLines(declaration: VariableDeclaration, scan: Scan, 
       element.initializer
     )
       continue;
-    for (const line of references(element.name, element, scan.sourceFile, scan.checker)) {
+    for (const line of references(element.name, element, scan.sourceFile, scan)) {
       sources.indexed.push({ line, index: String(index), use: declaration });
     }
   }
@@ -616,15 +649,15 @@ function firstExactMatch(split: CallExpression, scan: Scan): Node | undefined {
 function checkCrlfLineSplit(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   const text = sourceFile.text;
   if (!text.includes('readFile') || !text.includes('split') || isIgnoredSource(sourceFile, file)) return [];
-  const scan: Scan = { sourceFile, checker };
+  const scan: Scan = { sourceFile, checker, referencesByName: new Map() };
   const splits = new Set<CallExpression>();
   walkNodes(sourceFile, (node) => {
     if (!ts.isCallExpression(node)) return;
-    const read = readText(node, checker);
-    if (!read) return;
-    for (const value of sameValues(read, scan)) {
-      const split = newlineSplit(value, scan);
-      if (split) splits.add(split);
+    for (const read of readText(node, scan)) {
+      for (const value of sameValues(read, scan)) {
+        const split = newlineSplit(value, scan);
+        if (split) splits.add(split);
+      }
     }
   });
   const findings: Finding[] = [];
