@@ -1,6 +1,13 @@
 id: java-imported-jca-cipher
 language: Java
 rule:
+  not:
+    inside:
+      stopBy: end
+      inside:
+        kind: enhanced_for_statement
+        field: body
+        has: { field: name, regex: '^Cipher$' }
   inside:
     kind: program
     stopBy: end

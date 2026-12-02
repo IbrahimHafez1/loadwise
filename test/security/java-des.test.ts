@@ -29,6 +29,11 @@ test(
         '    String label = "DES";',
         '    Cipher selected = select(Cipher.getInstance("DES"));',
         '    selected.init(Cipher.DECRYPT_MODE, key);',
+        '    String transformation = "DES";',
+        '    Cipher.getInstance(transformation);',
+        '    Cipher assigned;',
+        '    assigned = Cipher.getInstance("DES");',
+        '    assigned.init(Cipher.ENCRYPT_MODE, key);',
         '  }',
         '  Cipher select(Cipher ignored) throws Exception { return Cipher.getInstance("AES/GCM/NoPadding"); }',
         '}',
@@ -44,10 +49,12 @@ test(
         [5, true],
         [7, false],
         [12, false],
+        [17, false],
       ],
     );
     assert.match(selected[0]?.contextualReason ?? '', /initializes this cipher for decryption/i);
     assert.match(selected[2]?.message ?? '', /operation mode is not visible/i);
+    assert.match(selected[3]?.message ?? '', /operation mode is not visible/i);
   },
 );
 
@@ -81,6 +88,18 @@ test(
         '  void use() { Cipher.getInstance("DES"); }',
         '}',
       ].join('\n'),
+      'LoopShadow.java': [
+        'import javax.crypto.Cipher;',
+        'class LoopShadow {',
+        '  static class Factory { void getInstance(String name) {} }',
+        '  void use(Factory[] factories) throws Exception {',
+        '    for (Factory Cipher : factoriesFor(Cipher.getInstance("DES"))) {',
+        '      if (ready()) Cipher.getInstance("DES");',
+        '    }',
+        '    Cipher.getInstance("DES");',
+        '  }',
+        '}',
+      ].join('\n'),
       'ModeShadow.java': [
         'import javax.crypto.Cipher;',
         'class ModeShadow {',
@@ -111,6 +130,8 @@ test(
     });
     const report = await checkSecurityPolyglot([root]);
     assert.deepEqual(report.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]).sort(), [
+      ['LoopShadow.java', 5, 'java-des-cipher'],
+      ['LoopShadow.java', 8, 'java-des-cipher'],
       ['ModeShadow.java', 4, 'java-des-cipher'],
       ['Qualified.java', 4, 'java-des-cipher'],
       ['RecordModeShadow.java', 5, 'java-des-cipher'],
