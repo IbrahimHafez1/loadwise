@@ -110,7 +110,7 @@ test('disabled Kubernetes checks leave other security diagnostics and path overr
   assert.equal(check('--ignore', ruleId).code, 0);
 });
 
-test('incomplete Kubernetes coverage prevents security fixes before editing source', (context) => {
+test('incomplete Kubernetes coverage blocks bulk fixes and reports explicitly chosen edits', (context) => {
   const original = 'export const database = { ssl: { rejectUnauthorized: false } };\n';
   const root = project(context, { 'database.config.ts': original, 'pod.yaml': unresolvedPod });
   const filename = path.join(root, 'database.config.ts');
@@ -119,13 +119,25 @@ test('incomplete Kubernetes coverage prevents security fixes before editing sour
   assert.equal(listed.code, 1, listed.stderr);
   const [finding] = JSON.parse(listed.stdout).findings;
   assert.equal(finding.ruleId, 'tls-verification-disabled');
-  const args = ['--fix', '--only', finding.id, '--no-comments', '--no-format'];
-  const blocked = sec(root, ...args);
+  const blocked = sec(root, '--fix', '--yes');
   assert.equal(blocked.code, 2, blocked.stderr);
   assert.match(blocked.stderr, /Cannot apply security fixes.*pod\.yaml/);
   assert.equal(fs.readFileSync(filename, 'utf8'), original);
-  const fixed = sec(root, ...args, ...ignored);
-  assert.equal(fixed.code, 0, fixed.stderr);
+  const args = ['--fix', '--only', finding.id, '--no-comments', '--no-format', '--json'];
+  const fixed = sec(root, ...args);
+  assert.equal(fixed.code, 2, fixed.stderr);
+  assert.match(fixed.stderr, /pod\.yaml.*needs rendering/);
+  assert.deepEqual(JSON.parse(fixed.stdout), {
+    applied: [finding.id],
+    alreadyApplied: [],
+    failed: [],
+    skippedFiles: [{ file: 'pod.yaml', reason: 'A Kubernetes template needs rendering before review.' }],
+  });
+  assert.match(fs.readFileSync(filename, 'utf8'), /rejectUnauthorized: true/);
+  fs.writeFileSync(filename, original);
+  const complete = sec(root, ...args, ...ignored);
+  assert.equal(complete.code, 0, complete.stderr);
+  assert.deepEqual(JSON.parse(complete.stdout), { applied: [finding.id], alreadyApplied: [], failed: [] });
   assert.match(fs.readFileSync(filename, 'utf8'), /rejectUnauthorized: true/);
 });
 

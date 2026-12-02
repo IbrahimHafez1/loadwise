@@ -350,6 +350,7 @@ function runFixMode(
   if (values.onlyIds.length) {
     return applyChosenFixes(result.findings, values.onlyIds, {
       json: format === 'json',
+      skippedFiles: result.skippedFiles,
       checker: 'sec',
       project: historyProject,
       roots,
@@ -433,7 +434,8 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
     result.skippedFiles = [...(result.skippedFiles ?? []), ...fileReport.skippedFiles];
   }
   if (values.fix) {
-    const skipped = fileReport.skippedFiles?.[0];
+    // Named IDs explicitly authorize independent edits. Keep the coverage loss in their receipt.
+    const skipped = values.onlyIds.length ? undefined : fileReport.skippedFiles?.[0];
     const incomplete = incompleteDependencyCoverage(result) ?? (skipped && `the scan skipped ${skipped.file}`);
     if (incomplete) {
       console.error(terminalSafe(`Cannot apply security fixes because ${incomplete}. No fixes applied.`));

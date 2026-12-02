@@ -14,7 +14,7 @@ Reads Kubernetes YAML as a document tree and reviews explicit boolean `privilege
 
 Render supported deployment manifests before scanning when the source uses unresolved Helm templates. Findings are contextual and carry no automatic edit.
 
-If a recognized workload needs rendering, the security scan reports the skipped file and exits with code 2 before writing the security baseline or applying `sec --fix` edits. A multi-checker `check --write-baseline` updates each checker section independently, so complete checkers can still update their sections.
+If a recognized workload needs rendering, the security scan reports the skipped file and exits with code 2. It withholds the security baseline and bulk `sec --fix` edits. Explicit `sec --fix --only <id>` edits can still apply, and the JSON fix receipt lists the skipped files. A multi-checker `check --write-baseline` updates each checker section independently, so complete checkers can still update their sections.
 
 ## Configuration
 
