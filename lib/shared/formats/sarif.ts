@@ -3,7 +3,7 @@ import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
 import { findingLevel, positivePosition, repositoryPathFor } from './finding-location.js';
-import { conflictingFixes, createFixReadBudget, proposeFixes } from './sarif-fixes.js';
+import { conflictingFixes, createFixVerification, proposeFixes } from './sarif-fixes.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
 import type { VerifiedChange, VerifiedFix } from './sarif-fixes.js';
@@ -227,13 +227,15 @@ function hasReport(entry: ReportEntry): entry is RanReportEntry {
 }
 
 function formatSarif(entries: readonly ReportEntry[]): string {
-  const budget = createFixReadBudget();
+  const verification = createFixVerification();
   const prepared = entries.filter(hasReport).map((entry) => {
     const repositoryPath = repositoryPathFor(entry.root, entry.repositoryDirectory);
-    return { entry, repositoryPath, proposals: proposeFixes(entry, repositoryPath, budget) };
+    return { entry, repositoryPath, proposals: proposeFixes(entry, repositoryPath, verification) };
   });
   // With incomplete source coverage, we cannot rule out a conflict with an unchecked proposal.
-  const conflicts = budget.exhausted ? undefined : conflictingFixes(prepared.flatMap(({ proposals }) => proposals));
+  const conflicts = verification.incomplete
+    ? undefined
+    : conflictingFixes(prepared.flatMap(({ proposals }) => proposals));
   const runs = prepared.map(({ entry, repositoryPath, proposals }) =>
     runFor(
       entry,

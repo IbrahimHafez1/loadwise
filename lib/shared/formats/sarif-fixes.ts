@@ -9,21 +9,32 @@ import type { RanReportEntry, RepositoryPath } from '../types/report-formats.js'
 const byteOrderMark = '\uFEFF';
 const maxSourceBytes = 1 << 20;
 const maxReportSourceBytes = 8 * maxSourceBytes;
-const maxReportSourceFiles = 256;
+const maxReportPathLookups = 256;
 const lineBreak = /[\r\n\u2028\u2029]/u;
 
-function createFixReadBudget() {
-  return { bytes: maxReportSourceBytes, files: maxReportSourceFiles, exhausted: false };
+function createFixVerification() {
+  return {
+    bytes: maxReportSourceBytes,
+    lookups: maxReportPathLookups,
+    incomplete: false,
+    paths: new Map<string, string | undefined>(),
+    snapshots: new Map<string, SourceSnapshot | undefined>(),
+  };
 }
 
-type FixReadBudget = ReturnType<typeof createFixReadBudget>;
+type FixVerification = ReturnType<typeof createFixVerification>;
 
-interface FixSource {
+interface FixTarget {
   path: string;
   uriPath: string;
+}
+
+interface SourceSnapshot {
   sha256: string;
   lines: string[];
 }
+
+type FixSource = FixTarget & SourceSnapshot;
 
 interface VerifiedChange {
   source: FixSource;
@@ -51,14 +62,14 @@ function isInDirectory(relative: string): boolean {
   return Boolean(relative) && !path.isAbsolute(relative) && !relative.split(/[\\/]/).some((part) => part === '..');
 }
 
-function readVerifiedBytes(descriptor: number, size: number, budget: FixReadBudget): Buffer | undefined {
+function readVerifiedBytes(descriptor: number, size: number, verification: FixVerification): Buffer | undefined {
   // Reserve an extra byte to detect a file that grew after opening without reading the new content.
   const capacity = size + 1;
-  if (capacity > budget.bytes) {
-    budget.exhausted = true;
+  if (capacity > verification.bytes) {
+    verification.incomplete = true;
     return;
   }
-  budget.bytes -= capacity;
+  verification.bytes -= capacity;
   const bytes = Buffer.allocUnsafe(capacity);
   let offset = 0;
   while (offset < capacity) {
@@ -69,7 +80,7 @@ function readVerifiedBytes(descriptor: number, size: number, budget: FixReadBudg
   if (offset === size) return bytes.subarray(0, size);
 }
 
-function readSource(file: string, budget: FixReadBudget): Buffer | undefined {
+function readSource(file: string, verification: FixVerification): Buffer | undefined {
   const stat = fs.lstatSync(file, { bigint: true });
   if (!stat.isFile() || stat.nlink !== 1n || stat.size > maxSourceBytes) return;
   const descriptor = fs.openSync(
@@ -87,54 +98,68 @@ function readSource(file: string, budget: FixReadBudget): Buffer | undefined {
       fs.realpathSync.native(file) !== file
     )
       return;
-    return readVerifiedBytes(descriptor, Number(opened.size), budget);
+    return readVerifiedBytes(descriptor, Number(opened.size), verification);
   } finally {
     fs.closeSync(descriptor);
   }
 }
 
-function sourceReader(root: string, projectDirectory: string, repositoryPath: RepositoryPath, budget: FixReadBudget) {
-  const project = path.resolve(projectDirectory);
-  const sources = new Map<string, FixSource | undefined>();
-  function read(file: string): FixSource | undefined {
-    if (budget.exhausted) return;
-    const absolute = path.resolve(root, file);
-    try {
-      const canonicalProject = fs.realpathSync.native(project);
-      if (!isInDirectory(path.relative(project, absolute)) && !isInDirectory(path.relative(canonicalProject, absolute)))
-        return;
-      const real = fs.realpathSync.native(absolute);
-      if (!isInDirectory(path.relative(canonicalProject, real))) return;
-      if (sources.has(real)) return sources.get(real);
-      const uriPath = repositoryPath(real);
-      // Never publish a replacement against repository internals or a relative URI that can escape.
-      if (!isInDirectory(uriPath) || uriPath.split('/').some((part) => part.toLowerCase() === '.git')) return;
-      if (budget.files === 0) {
-        budget.exhausted = true;
-        return;
-      }
-      budget.files--;
-      const bytes = readSource(real, budget);
-      let source: FixSource | undefined;
-      if (bytes && isUtf8(bytes)) {
-        const text = bytes.toString('utf8');
-        if (!text.includes('\0') && !/[\u2028\u2029]|\r(?!\n)/u.test(text)) {
-          source = {
-            path: real,
-            uriPath,
-            sha256: createHash('sha256').update(bytes).digest('hex'),
-            lines: text.split(/\r?\n/),
-          };
-        }
-      }
-      sources.set(real, source);
-      return source;
-    } catch {
-      // Suggested fixes are optional when the target is unreadable or changed.
-      return undefined;
-    }
+function canonicalPath(filename: string, verification: FixVerification): string | undefined {
+  if (verification.paths.has(filename)) return verification.paths.get(filename);
+  if (verification.lookups === 0) {
+    verification.incomplete = true;
+    return;
   }
-  return read;
+  verification.lookups--;
+  let canonical: string | undefined;
+  try {
+    canonical = fs.realpathSync.native(filename);
+  } catch (error) {
+    // Missing paths cannot identify an existing target. Other errors leave that identity unknown.
+    if (!isRecord(error) || error.code !== 'ENOENT') verification.incomplete = true;
+  }
+  verification.paths.set(filename, canonical);
+  return canonical;
+}
+
+function targetResolver(
+  root: string,
+  projectDirectory: string,
+  repositoryPath: RepositoryPath,
+  verification: FixVerification,
+) {
+  const project = path.resolve(projectDirectory);
+  return (file: string): FixTarget | undefined => {
+    if (verification.incomplete || file.includes('\0')) return;
+    const absolute = path.resolve(root, file);
+    const canonicalProject = canonicalPath(project, verification);
+    if (!canonicalProject) return;
+    if (!isInDirectory(path.relative(project, absolute)) && !isInDirectory(path.relative(canonicalProject, absolute)))
+      return;
+    const real = canonicalPath(absolute, verification);
+    if (!real || !isInDirectory(path.relative(canonicalProject, real))) return;
+    const uriPath = repositoryPath(real, 'canonical');
+    // Never publish a replacement against repository internals or a relative URI that can escape.
+    if (!isInDirectory(uriPath) || uriPath.split('/').some((part) => part.toLowerCase() === '.git')) return;
+    return { path: real, uriPath };
+  };
+}
+
+function readSnapshot(file: string, verification: FixVerification): SourceSnapshot | undefined {
+  if (verification.snapshots.has(file)) return verification.snapshots.get(file);
+  let snapshot: SourceSnapshot | undefined;
+  try {
+    const bytes = readSource(file, verification);
+    if (bytes && isUtf8(bytes)) {
+      const text = bytes.toString('utf8');
+      if (!text.includes('\0') && !/[\u2028\u2029]|\r(?!\n)/u.test(text))
+        snapshot = { sha256: createHash('sha256').update(bytes).digest('hex'), lines: text.split(/\r?\n/) };
+    }
+  } catch {
+    // No verified fix can use unreadable source, but its resolved path can still reserve lines.
+  }
+  verification.snapshots.set(file, snapshot);
+  return snapshot;
 }
 
 function isLowSurrogate(value: number): boolean {
@@ -212,22 +237,31 @@ function verifyFix(
   return { ...(typeof fix.note === 'string' && fix.note && { description: { text: fix.note } }), changes };
 }
 
-function touchedLines(change: unknown, read: (file: string) => FixSource | undefined): TouchedLines | undefined {
+function touchedLines(change: unknown, targetFor: (file: string) => FixTarget | undefined): TouchedLines | undefined {
   if (!isRecord(change)) return;
   const { file, line, before, create } = change;
   if (typeof file !== 'string' || !file || typeof line !== 'number' || !Number.isSafeInteger(line) || line < 1) return;
   if (typeof before !== 'string') return;
-  const source = read(file);
-  if (!source) return;
+  const target = targetFor(file);
+  if (!target) return;
   return {
-    file: source.path,
+    file: target.path,
     first: create ? 1 : line,
     last: create ? Infinity : line + before.split('\n').length - 1,
   };
 }
 
-function proposeFixes(entry: RanReportEntry, repositoryPath: RepositoryPath, budget: FixReadBudget): FixProposal[] {
-  const read = sourceReader(entry.root, entry.repositoryDirectory ?? entry.root, repositoryPath, budget);
+function proposeFixes(
+  entry: RanReportEntry,
+  repositoryPath: RepositoryPath,
+  verification: FixVerification,
+): FixProposal[] {
+  const targetFor = targetResolver(entry.root, entry.repositoryDirectory ?? entry.root, repositoryPath, verification);
+  function read(file: string): FixSource | undefined {
+    const target = targetFor(file);
+    const snapshot = target && readSnapshot(target.path, verification);
+    return target && snapshot && { ...target, ...snapshot };
+  }
   return entry.report.findings.map(({ fix }) => {
     const verified = verifyFix(fix, read);
     const changes = Array.isArray(fix?.changes) ? fix.changes : [];
@@ -237,7 +271,7 @@ function proposeFixes(entry: RanReportEntry, repositoryPath: RepositoryPath, bud
           first: deletedRegion.startLine,
           last: deletedRegion.startLine,
         }))
-      : changes.map((change) => touchedLines(change, read)).filter((range) => range !== undefined);
+      : changes.map((change) => touchedLines(change, targetFor)).filter((range) => range !== undefined);
     return { fix: verified, touched };
   });
 }
@@ -269,5 +303,5 @@ function conflictingFixes(proposals: readonly FixProposal[]): Set<VerifiedFix> {
   return conflicts;
 }
 
-export { conflictingFixes, createFixReadBudget, proposeFixes };
+export { conflictingFixes, createFixVerification, proposeFixes };
 export type { VerifiedFix, VerifiedChange };

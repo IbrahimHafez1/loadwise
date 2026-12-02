@@ -33,4 +33,4 @@ export interface ReportEntry {
 export type RanReportEntry = ReportEntry & { report: FormatReport };
 
 /** Maps a finding's file to a path relative to the repository root. */
-export type RepositoryPath = (file: string | undefined) => string;
+export type RepositoryPath = (file: string | undefined, mode?: 'canonical') => string;

@@ -369,6 +369,60 @@ test('SARIF shares the fix verification read budget across runs and preserves fi
   for (const run of runs) for (const result of run.results) assert.equal(result.fixes, undefined);
 });
 
+test('SARIF verifies proposals from different runs using a shared source snapshot', (context) => {
+  const directory = project(context, { 'source.ts': 'first;\nsecond;\n' });
+  const source = fs.realpathSync.native(path.join(directory, 'source.ts'));
+  const opened = context.mock.method(fs, 'openSync');
+  const first: Finding = {
+    file: 'source.ts',
+    ruleId: 'test-rule',
+    message: 'First proposal.',
+    fix: { changes: [{ file: 'source.ts', line: 1, before: 'first;', after: 'updateFirst;' }] },
+  };
+  const second: Finding = {
+    file: source,
+    ruleId: 'test-rule',
+    message: 'Second proposal.',
+    fix: { changes: [{ file: source, line: 2, before: 'second;', after: 'updateSecond;' }] },
+  };
+  const { runs } = JSON.parse(
+    formatSarif([
+      { pillar: 'performance', root: directory, report: { findings: [first] } },
+      { pillar: 'maintainability', root: directory, report: { findings: [second] } },
+    ]),
+  );
+  assert.equal(opened.mock.calls.filter(({ arguments: [file] }) => file === source).length, 1);
+  assert.equal(runs[0].results[0].fixes.length, 1);
+  assert.equal(runs[1].results[0].fixes.length, 1);
+});
+
+test('SARIF caps verification path lookups even when proposals name missing files', (context) => {
+  const directory = project(context, { 'source.ts': 'first;\n' });
+  const resolved = context.mock.method(fs.realpathSync, 'native');
+  const finding: Finding = {
+    file: 'source.ts',
+    ruleId: 'test-rule',
+    message: 'Test finding.',
+    fix: { changes: [{ file: 'source.ts', line: 1, before: 'first;', after: 'updateFirst;' }] },
+  };
+  const missingFiles = Array.from({ length: 260 }, (_, index) => ({
+    ...finding,
+    fix: {
+      changes: [{ file: `missing-${index}.ts`, line: 1, before: 'first;', after: 'missing;' }],
+      requiresReview: true,
+    },
+  }));
+  const [run] = JSON.parse(
+    formatSarif([{ pillar: 'performance', root: directory, report: { findings: [finding, ...missingFiles] } }]),
+  ).runs;
+  assert.ok(
+    resolved.mock.calls.filter(({ arguments: [file] }) => typeof file === 'string' && /missing-\d+\.ts$/.test(file))
+      .length < missingFiles.length,
+  );
+  assert.equal(run.results.length, 261);
+  assert.equal(run.results[0].fixes, undefined);
+});
+
 test('scanning another checkout locates source findings in the checked repository', (context) => {
   const caller = project(context, {});
   const repository = project(context, {});
