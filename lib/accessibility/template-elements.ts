@@ -19,6 +19,7 @@ const voidElements: ReadonlySet<string> = new Set([
   'col',
   'embed',
   'hr',
+  'param',
   'source',
   'track',
   'wbr',
@@ -26,6 +27,17 @@ const voidElements: ReadonlySet<string> = new Set([
 // Their content is text or code, never markup.
 const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'title']);
 const foreignContentRoots: ReadonlySet<string> = new Set(['svg', 'math']);
+const buttonScopeBoundaries = new Set([
+  'applet',
+  'caption',
+  'html',
+  'marquee',
+  'object',
+  'table',
+  'td',
+  'template',
+  'th',
+]);
 const linkTextClosingTag = /([^<{}]*)<\/a(?=[\s>])/iy;
 const captionTextClosingTag = /([^<{}]*)<\/caption(?=[\s>])/iy;
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
@@ -441,6 +453,14 @@ class TemplateParser {
   }
 
   private applyImpliedClosures(tagName: string): void {
+    if (tagName === 'button') {
+      const boundary = this.stack.findLastIndex(
+        ({ matchKey }) =>
+          matchKey === 'button' || buttonScopeBoundaries.has(matchKey) || foreignContentRoots.has(matchKey),
+      );
+      if (this.stack[boundary]?.matchKey === 'button') this.closeDownTo(boundary);
+      return;
+    }
     const closable = impliedClosures.get(tagName);
     if (!closable) return;
     while (this.stack.length > 1 && closable.has(this.top().matchKey)) this.closeTop();

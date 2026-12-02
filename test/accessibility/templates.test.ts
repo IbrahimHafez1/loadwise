@@ -130,6 +130,41 @@ test('standalone HTML keeps non-void tags open and preserves foreign self-closin
   }
 });
 
+test('a new HTML button closes the previous button through inline descendants', () => {
+  for (const nested of ['', '<span>']) {
+    const source = `<main><button type="button" aria-hidden="true" tabindex="-1"/>${nested}<button type="button">Save</button></main>`;
+    const { children } = only(source, 'html');
+    assert.deepEqual(
+      children.map(({ tagName }) => tagName),
+      ['button', 'button'],
+    );
+    assert.deepEqual(
+      checkTemplateFile('page.html', source).filter(({ ruleId }) => ruleId === 'a11y-aria-hidden-focus'),
+      [],
+    );
+  }
+  const scoped = only('<button><template><button>Template</button></template></button>', 'html');
+  assert.deepEqual(
+    scoped.children.map(({ tagName }) => tagName),
+    ['template'],
+  );
+});
+
+test('obsolete HTML param remains void with or without a self-closing slash', () => {
+  for (const slash of ['', '/']) {
+    const source = `<main><param aria-hidden="true"${slash}><button type="button">Save</button></main>`;
+    const { children } = only(source, 'html');
+    assert.deepEqual(
+      children.map(({ tagName }) => tagName),
+      ['param', 'button'],
+    );
+    assert.deepEqual(
+      checkTemplateFile('page.html', source).filter(({ ruleId }) => ruleId === 'a11y-aria-hidden-focus'),
+      [],
+    );
+  }
+});
+
 test('unclosed elements close at the end and unmatched end tags are ignored', () => {
   const document = parse('</span><div><p>one<span>two</div></b><p>three');
   assert.deepEqual(tagNames(document), ['div', 'p', 'span', 'p']);
