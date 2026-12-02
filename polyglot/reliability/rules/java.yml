@@ -188,6 +188,21 @@ rule:
               has: { field: name, pattern: $FORMAT }
     - not:
         inside:
+          kind: lambda_expression
+          field: body
+          stopBy: { kind: class_declaration }
+          has:
+            field: parameters
+            any:
+              - { kind: identifier, pattern: $FORMAT }
+              - kind: inferred_parameters
+                has: { kind: identifier, pattern: $FORMAT }
+              - kind: formal_parameters
+                has:
+                  kind: formal_parameter
+                  has: { field: name, pattern: $FORMAT }
+    - not:
+        inside:
           kind: method_declaration
           stopBy: { kind: class_declaration }
           any:

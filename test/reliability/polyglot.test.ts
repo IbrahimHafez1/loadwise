@@ -399,6 +399,31 @@ class LoopDates {
   assert.deepEqual(findings, ['LoopDates.java:6:java-shared-date-format', 'LoopDates.java:9:java-shared-date-format']);
 });
 
+test('Java date formatter lambda parameters shadow only their own bodies', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'LambdaDates.java': `import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.function.Function;
+import java.util.function.Supplier;
+class LambdaDates {
+  private static final SimpleDateFormat SHARED = new SimpleDateFormat("yyyy");
+  Function<SimpleDateFormat, String> typed = (SimpleDateFormat SHARED) -> SHARED.format(new Date(0));
+  Function<SimpleDateFormat, String> inferred = SHARED -> SHARED.format(new Date(0));
+  Function<SimpleDateFormat, String> parenthesized = (SHARED) -> SHARED.format(new Date(0));
+  Function<SimpleDateFormat, Supplier<String>> nested = SHARED -> () -> SHARED.format(new Date(0));
+  Supplier<String> captured = () -> SHARED.format(new Date(0));
+  Function<Date, String> another = date -> SHARED.format(date);
+  String outside(Date date) { return SHARED.format(date); }
+}`,
+  });
+  const findings = (await reliabilityIds(directory)).filter((item) => item.endsWith(':java-shared-date-format'));
+  assert.deepEqual(findings, [
+    'LambdaDates.java:11:java-shared-date-format',
+    'LambdaDates.java:12:java-shared-date-format',
+    'LambdaDates.java:13:java-shared-date-format',
+  ]);
+});
+
 test('C# rule flags undisposed streams and connections but not using or HttpClient', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'Store.cs': `using System.IO;
