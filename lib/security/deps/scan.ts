@@ -1,7 +1,9 @@
 // Scans a project's lockfile for packages with known vulnerabilities and reports one finding per
 // package@version.
 import path from 'node:path';
-import { findLockfile, readLockfilePackages, manifestLocation } from './lockfiles.js';
+import { findLockfile, readLockfilePackages, manifestLocation, legacyLockfileShadowedBy } from './lockfiles.js';
+import { noteOnce } from '../../shared/reporting/coverage-notes.js';
+import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { findVulnerabilities, packageKey } from './osv.js';
 import { severityLevel, highestSeverity, fixedVersion, advisoryGroups } from './advisory.js';
 import type { Finding } from '../../shared/types.js';
@@ -119,7 +121,15 @@ async function scanDependencies(directory: string, options?: VulnerabilityLookup
     throw new Error(
       `No package-lock.json, npm-shrinkwrap.json, pnpm-lock.yaml, yarn.lock, deno.lock, bun.lock or Cargo.lock found in ${directory} or above it.`,
     );
-  const packages: LockfilePackage[] = readLockfilePackages(lockfile);
+  let skippedIdentities = 0;
+  const packages = readLockfilePackages(lockfile, (count) => (skippedIdentities += count));
+  const shadowed = legacyLockfileShadowedBy(directory, lockfile);
+  if (shadowed) {
+    noteOnce(
+      `${lockfile.filename}:shadowed-advisory-inventory`,
+      terminalSafe(`Note: dependency advice checks ${lockfile.filename}. This scan excludes ${shadowed.filename}.`),
+    );
+  }
   const vulnerable = await findVulnerabilities(packages, options);
   const findings = packages
     .flatMap((entry) => {
@@ -127,7 +137,17 @@ async function scanDependencies(directory: string, options?: VulnerabilityLookup
       return vulnerabilities ? [buildFinding(entry, vulnerabilities, lockfile)] : [];
     })
     .sort((left, right) => left.file.localeCompare(right.file) || left.line - right.line);
-  return { scannedFiles: 1, scannedPackages: packages.length, findings };
+  return {
+    scannedFiles: 1,
+    scannedPackages: packages.length,
+    dependencyCoverage: {
+      lockfile: lockfile.filename,
+      manager: lockfile.manager,
+      skippedIdentities,
+      ...(shadowed && { shadowedLockfile: shadowed.filename }),
+    },
+    findings,
+  };
 }
 
 export const hasLockfile = (directory: string) => Boolean(findLockfile(directory));

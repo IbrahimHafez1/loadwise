@@ -18,7 +18,7 @@ const maxBatchSize = 1000;
 const detailConcurrency = 8;
 const requestTimeoutMs = 30_000;
 const cacheLifetimeMs = 24 * 60 * 60 * 1000;
-const cacheFileName = 'osv-npm-v1.json';
+const cacheFileName = 'osv-ecosystem-v2.json';
 
 function configuredOrigin() {
   const configured = process.env.LOADWISE_OSV_URL;

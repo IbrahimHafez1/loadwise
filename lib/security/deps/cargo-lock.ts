@@ -13,10 +13,14 @@ interface CargoPin {
   name?: string;
   version?: string;
   source?: string;
+  replaced?: boolean;
 }
 
 // Cargo emits canonical package tables with quoted identities and an integer format version.
-function parseCargoLock(text: string, { filename }: { filename: string }): LockfilePackage[] {
+function parseCargoLock(
+  text: string,
+  { filename, onSkipped }: { filename: string; onSkipped?: (count: number) => void },
+): LockfilePackage[] {
   const pins: CargoPin[] = [];
   let format: number | undefined;
   let pin: CargoPin | undefined;
@@ -28,6 +32,7 @@ function parseCargoLock(text: string, { filename }: { filename: string }): Lockf
       continue;
     }
     if (pin) {
+      if (/^(?:replace|"replace"|'replace')\s*=/.test(line)) pin.replaced = true;
       const identity = /^(name|version|source)\s*=\s*"([^"]+)"\s*(?:#.*)?$/.exec(line);
       if (!identity) continue;
       const [, field, value] = identity;
@@ -42,8 +47,9 @@ function parseCargoLock(text: string, { filename }: { filename: string }): Lockf
   }
   const packages = new Map<string, LockfilePackage>();
   let skipped = 0;
-  for (const { name, version, source, line } of pins) {
+  for (const { name, version, source, replaced, line } of pins) {
     if (
+      replaced ||
       !name ||
       !/^[a-z0-9_-]+$/i.test(name) ||
       !version ||
@@ -66,6 +72,7 @@ function parseCargoLock(text: string, { filename }: { filename: string }): Lockf
     });
   }
   if (skipped) {
+    onSkipped?.(skipped);
     noteOnce(
       `${filename}:cargo-advisory-inputs`,
       `Note: ${skipped} unqueried Cargo identities in ${filename} were local, replaced, non-public or unresolved.`,

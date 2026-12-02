@@ -60,6 +60,7 @@ interface PnpmImporter {
 interface ParseContext {
   root: string;
   filename: string;
+  onSkipped?: (count: number) => void;
 }
 
 type LockfileParser = (text: string, context: ParseContext) => LockfilePackage[];
@@ -71,11 +72,14 @@ interface LockfileLocation extends Lockfile {
   parse: LockfileParser;
 }
 
-const lockfileKinds: { file: string; manager: string; parse: LockfileParser }[] = [
+const legacyLockfileKinds: { file: string; manager: string; parse: LockfileParser }[] = [
   { file: 'npm-shrinkwrap.json', manager: 'npm', parse: parsePackageLock },
   { file: 'package-lock.json', manager: 'npm', parse: parsePackageLock },
   { file: 'pnpm-lock.yaml', manager: 'pnpm', parse: parsePnpmLock },
   { file: 'yarn.lock', manager: 'yarn', parse: parseYarnLock },
+];
+const lockfileKinds = [
+  ...legacyLockfileKinds,
   { file: 'Cargo.lock', manager: 'cargo', parse: parseCargoLock },
   { file: 'deno.lock', manager: 'deno', parse: parseDenoLock },
   { file: 'bun.lock', manager: 'bun', parse: parseBunLock },
@@ -93,7 +97,7 @@ const nonRegistryVersion = /^(?:link|file|workspace|portal|patch|git|github|http
 // The nearest folder at or above `directory` that holds a lockfile, so a package inside a monorepo
 // finds the root one. The search stops below the home folder, where a stray lockfile would belong
 // to no project.
-function findLockfile(directory: string): LockfileLocation | undefined {
+function findLockfile(directory: string, kinds = lockfileKinds): LockfileLocation | undefined {
   // Real paths, because Windows may name the same folder with a short 8.3 name.
   let home: string;
   try {
@@ -103,7 +107,7 @@ function findLockfile(directory: string): LockfileLocation | undefined {
   }
   for (let current = path.resolve(directory); ; current = path.dirname(current)) {
     if (isTempRoot(current)) return undefined;
-    const kind = lockfileKinds.find(({ file }) => safeExists(path.join(current, file)));
+    const kind = kinds.find(({ file }) => safeExists(path.join(current, file)));
     if (kind) return { ...kind, filename: path.join(current, kind.file), root: current };
     const parent = path.dirname(current);
     let realParent: string | undefined;
@@ -414,7 +418,7 @@ function pinnedNpmPackage(key: string, line: number, allowPeerSuffix = false): L
   return { name, version, line, direct: false, dev: false, declarations: [], productionReachability: 'unknown' };
 }
 
-function parseDenoLock(text: string, { filename }: ParseContext): LockfilePackage[] {
+function parseDenoLock(text: string, { filename, onSkipped }: ParseContext): LockfilePackage[] {
   const lock: unknown = JSON.parse(text);
   if (!isRecord(lock) || lock.version !== '5') {
     const version = isRecord(lock) && typeof lock.version === 'string' ? lock.version : 'unknown';
@@ -435,7 +439,9 @@ function parseDenoLock(text: string, { filename }: ParseContext): LockfilePackag
     if (pin) addPackage(packages, pin);
     else unsupportedNpmCount++;
   }
-  if (jsrCount || urlCount || unsupportedNpmCount) {
+  const skipped = jsrCount + urlCount + unsupportedNpmCount;
+  if (skipped) {
+    onSkipped?.(skipped);
     noteOnce(
       `${filename}:deno-advisory-inputs`,
       `Note: dependency advice skipped ${jsrCount} JSR, ${urlCount} URL and ${unsupportedNpmCount} non-public-registry or unresolved npm identities in ${filename}.`,
@@ -444,7 +450,32 @@ function parseDenoLock(text: string, { filename }: ParseContext): LockfilePackag
   return [...packages.values()];
 }
 
-function parseBunLock(text: string, { filename }: ParseContext): LockfilePackage[] {
+function npmrcOverridesRegistry(filename: string): boolean {
+  try {
+    return /^\s*(?:@[^:\s]+:)?registry\s*=/im.test(fs.readFileSync(filename, 'utf8'));
+  } catch (error) {
+    return !isRecord(error) || (error.code !== 'ENOENT' && error.code !== 'ENOTDIR');
+  }
+}
+
+function bunUsesDefaultRegistry(root: string): boolean {
+  const home = os.homedir();
+  const { BUN_CONFIG_REGISTRY, NPM_CONFIG_REGISTRY, NPM_CONFIG_USERCONFIG, XDG_CONFIG_HOME } = process.env;
+  const configHome = XDG_CONFIG_HOME && path.isAbsolute(XDG_CONFIG_HOME) ? XDG_CONFIG_HOME : home;
+  const userNpmrc = NPM_CONFIG_USERCONFIG ? path.resolve(root, NPM_CONFIG_USERCONFIG) : path.join(configHome, '.npmrc');
+  // An empty lockfile entry carries no provenance when Bun's default or scoped registry can be overridden.
+  return (
+    !BUN_CONFIG_REGISTRY &&
+    !NPM_CONFIG_REGISTRY &&
+    !safeExists(path.join(root, 'bunfig.toml')) &&
+    !safeExists(path.join(configHome, '.bunfig.toml')) &&
+    !npmrcOverridesRegistry(path.join(root, '.npmrc')) &&
+    !npmrcOverridesRegistry(userNpmrc) &&
+    (configHome === home || Boolean(NPM_CONFIG_USERCONFIG) || !npmrcOverridesRegistry(path.join(home, '.npmrc')))
+  );
+}
+
+function parseBunLock(text: string, { root, filename, onSkipped }: ParseContext): LockfilePackage[] {
   // This parser understands JSON with comments while keeping TypeScript off the ordinary lookup path.
   const loadPackage = createRequire(import.meta.url);
   const compiler: Pick<typeof TypeScript, 'parseConfigFileTextToJson'> = loadPackage('typescript');
@@ -456,6 +487,7 @@ function parseBunLock(text: string, { filename }: ParseContext): LockfilePackage
   }
   if (!isRecord(lock.packages)) throw new Error('bun.lock has an invalid packages map.');
   const lines = lineIndex(text, /^\s*"([^"]+)":\s*\[/);
+  const defaultRegistry = bunUsesDefaultRegistry(root);
   const packages = new Map<string, LockfilePackage>();
   let skipped = 0;
   for (const [key, entry] of Object.entries(lock.packages)) {
@@ -463,12 +495,13 @@ function parseBunLock(text: string, { filename }: ParseContext): LockfilePackage
     const pin =
       typeof identity === 'string' &&
       typeof registry === 'string' &&
-      (registry === '' || publicNpmRegistry.test(registry)) &&
+      ((registry === '' && defaultRegistry) || publicNpmRegistry.test(registry)) &&
       pinnedNpmPackage(identity, lines.get(key) ?? 1);
     if (pin) addPackage(packages, pin);
     else skipped++;
   }
   if (skipped) {
+    onSkipped?.(skipped);
     noteOnce(
       `${filename}:bun-advisory-inputs`,
       `Note: dependency advice skipped ${skipped} non-public-registry or unresolved identities in ${filename}.`,
@@ -483,9 +516,9 @@ function unsupportedBunBinaryLock(): never {
   );
 }
 
-function readLockfilePackages(lockfile: LockfileLocation): LockfilePackage[] {
+function readLockfilePackages(lockfile: LockfileLocation, onSkipped?: (count: number) => void): LockfilePackage[] {
   const text = fs.readFileSync(lockfile.filename, 'utf8');
-  return lockfile.parse(text, { root: lockfile.root, filename: lockfile.filename });
+  return lockfile.parse(text, { root: lockfile.root, filename: lockfile.filename, onSkipped });
 }
 
 // The 1-based line of `"name":` in the package.json files that declare the dependency, or
@@ -506,4 +539,9 @@ function manifestLocation(declarations: readonly ManifestDeclaration[]): { file:
   return undefined;
 }
 
-export { findLockfile, readLockfilePackages, manifestLocation };
+function legacyLockfileShadowedBy(directory: string, lockfile: LockfileLocation): Lockfile | undefined {
+  if (legacyLockfileKinds.some(({ file }) => file === lockfile.file)) return;
+  return findLockfile(directory, legacyLockfileKinds);
+}
+
+export { findLockfile, readLockfilePackages, manifestLocation, legacyLockfileShadowedBy };

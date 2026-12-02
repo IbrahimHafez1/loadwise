@@ -317,6 +317,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f6e8f8f2118938465b10baed5b476e1cb0b183bd849c944358af33127c18df2"
 
 [[package]]
+name = "fixture-replaced"
+version = "1.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+replace = "fixture-replaced 1.0.0"
+
+[[package]]
 name = "fixture-patched"
 version = "1.0.0"
 source = "git+https://example.test/fixture-patched#0123456789"
@@ -353,8 +359,9 @@ source = "registry+https://example.test/index"
     },
   };
   assert.equal((await findVulnerabilities([{ name: 'fixture-leaf', version: '1.0.0' }], options)).size, 0);
-  const { findings, scannedPackages } = await scanDependencies(root, options);
+  const { findings, scannedPackages, dependencyCoverage } = await scanDependencies(root, options);
   assert.equal(scannedPackages, 1);
+  assert.equal(dependencyCoverage.skippedIdentities, 4);
   assert.deepEqual(queries, [
     { package: { name: 'fixture-leaf', ecosystem: 'npm' }, version: '1.0.0' },
     { package: { name: 'fixture-leaf', ecosystem: 'crates.io' }, version: '1.0.0' },
@@ -369,7 +376,7 @@ source = "registry+https://example.test/index"
       .map(({ arguments: args }) => args)
       .flat()
       .join(' '),
-    /3 unqueried/,
+    /4 unqueried/,
   );
   fs.writeFileSync(path.join(root, 'Cargo.lock'), 'version = 20');
   await assert.rejects(scanDependencies(root, options), /Cargo\.lock version 20 is not supported/);
@@ -467,6 +474,34 @@ for (const version of [1, 2, 3]) {
     assert.match(lock.split('\n')[findings[0].line - 1], /"num-check"/);
   });
 }
+
+test('Bun skips empty registry entries when the project configures a scoped registry', async (context) => {
+  const root = project(context, {
+    'package-lock.json': npmLock,
+    'packages/fixture/bunfig.toml': '[install.scopes]\nexample = "https://registry.example.test/"\n',
+    'packages/fixture/bun.lock': JSON.stringify({
+      lockfileVersion: 3,
+      packages: {
+        '@example/library': ['@example/library@1.0.0', '', {}, 'sha512-benign-value'],
+        'is-number': ['is-number@7.0.0', 'https://registry.npmjs.org/', {}, 'sha512-benign-value'],
+      },
+    }),
+  });
+  const directory = path.join(root, 'packages', 'fixture');
+  const { fetchImpl, calls } = fakeOsv({});
+  const result = await captured(() =>
+    depsMain(['--online', '--json', directory], { fetchImpl, cacheDirectory: cacheDirectory(context) }),
+  );
+  const report = JSON.parse(result.lines[0]);
+  assert.equal(report.scannedPackages, 1);
+  assert.deepEqual(report.dependencyCoverage, {
+    manager: 'bun',
+    lockfile: path.join(directory, 'bun.lock'),
+    skippedIdentities: 1,
+    shadowedLockfile: path.join(root, 'package-lock.json'),
+  });
+  assert.deepEqual(calls[0].body?.queries, [{ package: { name: 'is-number', ecosystem: 'npm' }, version: '7.0.0' }]);
+});
 
 test('unknown Bun text lock format is rejected before advisory lookup', async (context) => {
   const root = project(context, { 'bun.lock': '{ "lockfileVersion": 4, "packages": {} }' });
@@ -989,9 +1024,16 @@ test('sec --online adds dependency findings to the source report', async (contex
     'a.ts': 'export const one = 1;\n',
   });
   const options = scanOptionsFor(context, { 'alpha@1.0.0': [vulnerability('GHSA-aaaa')] });
-  const run = await captured(() => securityMain(['--online', '-p', path.join(root, 'tsconfig.json')], options));
+  const run = await captured(() =>
+    securityMain(['--online', '--json', '-p', path.join(root, 'tsconfig.json')], options),
+  );
   assert.equal(run.code, 1);
   assert.match(run.lines.join('\n'), /dependency-known-vulnerability/);
+  assert.deepEqual(JSON.parse(run.lines[0]).dependencyCoverage, {
+    manager: 'npm',
+    lockfile: path.join(root, 'package-lock.json'),
+    skippedIdentities: 0,
+  });
 });
 
 test('without --online, sec, sec deps and check print one note and make no request', (context) => {
@@ -1153,7 +1195,7 @@ test('numeric prerelease identifiers use npm SemVer ordering in upgrade suggesti
   assert.match(findingOfPackage(report.findings, 'alpha').message, /npm install alpha@1\.5\.0-rc\.10/);
 });
 
-test('fresh legacy advisory cache still reports findings without unsafe advice or network access', async (context) => {
+test('ecosystem-aware advisory cache leaves the legacy cache untouched', async (context) => {
   const root = project(context, { 'package-lock.json': npmLock });
   const cache = cacheDirectory(context);
   const now = Date.now();
@@ -1171,20 +1213,14 @@ test('fresh legacy advisory cache still reports findings without unsafe advice o
     summary: 'existing record',
     affected: [{ name: 'alpha', ranges: [{ type: 'SEMVER', events: [{ introduced: '0' }, { fixed: '1.2.0' }] }] }],
   };
-  fs.writeFileSync(
-    path.join(cache, 'osv-npm-v1.json'),
-    JSON.stringify({ queries, vulnerabilities: { OLD: { at: now, vulnerability: old } } }),
-  );
-  const report = await scanDependencies(root, {
-    cacheDirectory: cache,
-    now,
-    fetchImpl: async () => {
-      throw new Error('unexpected network request');
-    },
-  });
-  const finding = findingOfPackage(report.findings, 'alpha');
-  assert.match(finding.message, /OLD/);
-  assert.equal(finding.fixedVersion, undefined);
+  const legacyPath = path.join(cache, 'osv-npm-v1.json');
+  const legacy = JSON.stringify({ queries, vulnerabilities: { OLD: { at: now, vulnerability: old } } });
+  fs.writeFileSync(legacyPath, legacy);
+  const osv = fakeOsv({ 'alpha@1.0.0': [vulnerability('CURRENT')] });
+  const report = await scanDependencies(root, { cacheDirectory: cache, now, fetchImpl: osv.fetchImpl });
+  assert.match(findingOfPackage(report.findings, 'alpha').message, /CURRENT/);
+  assert.equal(fs.readFileSync(legacyPath, 'utf8'), legacy);
+  assert.ok(fs.existsSync(path.join(cache, 'osv-ecosystem-v2.json')));
 });
 
 test('Yarn Berry patch: protocol retains qualified coverage without replacement commands', async (context) => {

@@ -140,7 +140,10 @@ interface SourceScan {
   project: string | undefined;
   directory: string;
   filesOnly: boolean;
-  result: SourceReportResult & { scannedPackages?: number };
+  result: SourceReportResult & {
+    scannedPackages?: number;
+    dependencyCoverage?: Awaited<ReturnType<typeof scanDependencies>>['dependencyCoverage'];
+  };
 }
 
 const pillar: SourceReportPillar = { command: 'sec', contractRules };
@@ -320,6 +323,7 @@ async function addDependencyFindings(
   result.findings.push(...dependencies.findings);
   result.scannedFiles += dependencies.scannedFiles;
   result.scannedPackages = dependencies.scannedPackages;
+  result.dependencyCoverage = dependencies.dependencyCoverage;
 }
 
 function runFixMode(

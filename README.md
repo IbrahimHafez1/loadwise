@@ -997,7 +997,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 The dependency check also accepts `Cargo.lock` versions 3 and 4 and includes the ecosystem in OSV queries. The Cargo adapter queries exact crates.io package identities and reports skipped local, patched, Git, private-registry and unresolved entries. Cargo production reachability is unknown. Python requirements and Go checksum files do not establish a supported dependency inventory.
 
-Deno `deno.lock` (version 5) and Bun `bun.lock` (text versions 1–3) contribute exact npm package identities. The scan reports skipped JSR, URL and other unsupported identities, and labels the production reachability of reported Deno and Bun packages as unknown. For legacy Bun binary locks, use `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` to produce a text lock.
+Deno `deno.lock` (version 5) and Bun `bun.lock` (text versions 1–3) contribute exact npm package identities. The scan reports skipped JSR, URL and other unsupported identities, and labels the production reachability of reported Deno and Bun packages as unknown. Bun entries with an empty registry are skipped when registry configuration makes their provenance uncertain. JSON reports include the selected lockfile and the skipped identity count under `dependencyCoverage`. When a nearer lockfile shadows an npm, pnpm, or Yarn workspace lockfile, the report also identifies the parent lockfile excluded from the scan. For legacy Bun binary locks, use `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` to produce a text lock.
 
 <!-- loadwise:rules:start checker=security group=dependency-checks -->
 
