@@ -4,6 +4,10 @@ import { ts } from '../engine/compiler.js';
 import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { prismaModelName } from './prisma.js';
 import { MONGOOSE_CHAIN_STEPS, isIdListOperator } from './unbounded-list-chain.js';
+import { searchClientOwner } from '../datastores/search-clients.js';
+import { supabaseRead } from '../datastores/supabase.js';
+import { methodOwner } from './orm-owners.js';
+import { isDrizzleRelationalList } from './drizzle.js';
 import { querySite } from '../schema/query-sites.js';
 import { declaredInPackage, propertyName, objectProperty } from '../schema/ts-helpers.js';
 import { drizzleColumn } from '../schema/drizzle-schema.js';
@@ -81,6 +85,7 @@ const PG_RECEIVERS = ['Pool', 'Client', 'ClientBase', 'PoolClient'];
 const TYPEORM_LIST_METHODS = new Set(['find', 'findBy']);
 const SEQUELIZE_PACKAGES = ['sequelize', 'sequelize-typescript'];
 const SEQUELIZE_LIST_METHODS = new Set(['findAll', 'findAndCountAll']);
+const MIKRO_ORM_CORE = ['@mikro-orm/core'];
 const BUILDER_LIMITS = new Set(['take', 'limit']);
 const DRIZZLE_SELECTS = new Set(['select', 'selectDistinct']);
 const DRIZZLE_CHAIN_STEPS = new Set([
@@ -206,6 +211,26 @@ const sequelizeList: ListRecogniser = (call, access, context) => {
   const where = objectProperty(unwrap(options), 'where');
   if (pinsUniqueRow(where, undefined)) return;
   return { label: `${method}()`, top: call, reportNode: access.name, idList: idListOf(where, undefined) };
+};
+
+const mikroOrmList: ListRecogniser = (call, access, context) => {
+  const method = access.name.text;
+  if ((method !== 'find' && method !== 'findAll') || methodOwner(access.name, context.checker) !== 'MikroORM') return;
+  const receiver = access.expression;
+  const manager = context.isPackageType(receiver, MIKRO_ORM_CORE, ['EntityManager']);
+  if (!manager && !context.isPackageType(receiver, MIKRO_ORM_CORE, ['EntityRepository'])) return;
+  const parameters = manager ? call.arguments.slice(1) : call.arguments;
+  const options = parameters[method === 'find' ? 1 : 0];
+  if (!lacksLimit(options, 'limit')) return;
+  const where = method === 'find' ? parameters[0] : objectProperty(unwrap(options), 'where');
+  const table = querySite(call, context.checker)?.table;
+  if (pinsUniqueRow(where, table)) return;
+  return { label: `${method}()`, top: call, reportNode: access.name, idList: idListOf(where, table) };
+};
+
+const drizzleRelationalList: ListRecogniser = (call, access, context) => {
+  if (!isDrizzleRelationalList(access.name, context.checker) || !lacksLimit(call.arguments[0], 'limit')) return;
+  return { label: 'findMany()', top: call, reportNode: access.name };
 };
 
 function pinsDocumentId(filter: Expression | undefined): boolean {
@@ -385,8 +410,10 @@ const recognisers: readonly ListRecogniser[] = [
   typeormFind,
   typeormBuilder,
   drizzleList,
+  drizzleRelationalList,
   pgList,
   sequelizeList,
+  mikroOrmList,
   mongooseList,
 ];
 
@@ -599,6 +626,41 @@ function checkHandlerLimit(
   context.report(access.name, RULE_ID, limitMessage(limitLabel(access)), reason);
 }
 
+function checkSearchWindow(
+  call: CallExpression,
+  handler: RequestHandlerFunction,
+  context: PerformanceRuleContext,
+): boolean {
+  const access = call.expression;
+  if (
+    !ts.isPropertyAccessExpression(access) ||
+    access.name.text !== 'search' ||
+    searchClientOwner(access, context) !== 'Elasticsearch'
+  ) {
+    return false;
+  }
+  const options = call.arguments[0];
+  const body = optionValue(options, 'body');
+  const requestInput = requestInputOf(handler);
+  for (const parameter of ['size', 'from']) {
+    const value = optionValue(options, parameter) ?? optionValue(body, parameter);
+    if (
+      !value ||
+      !traceInputs(value, handler, requestInput).some((source) => boundOf(source, handler, context) === 'unbounded')
+    ) {
+      continue;
+    }
+    const suggestion =
+      parameter === 'from' ? 'Cap the offset or use cursor pagination.' : 'Cap the size to a supported page size.';
+    context.report(
+      value,
+      RULE_ID,
+      `Elasticsearch \`${parameter}\` comes from request input without a local upper bound. A large search window increases work on each shard. ${suggestion}`,
+    );
+  }
+  return true;
+}
+
 function limitCallsIn(method: FunctionWithBody, context: PerformanceRuleContext): LimitCall[] {
   const found: LimitCall[] = [];
   (function visit(node: Node): void {
@@ -676,6 +738,25 @@ function checkIdList(
 function check(call: CallExpression, context: PerformanceRuleContext): void {
   const handler = enclosingRequestHandler(call);
   if (!handler) return;
+  if (checkSearchWindow(call, handler, context)) return;
+  const read = supabaseRead(call, context);
+  if (read) {
+    if (
+      !read.headOnly &&
+      !read.steps.has('range') &&
+      !read.steps.has('limit') &&
+      !read.steps.has('single') &&
+      !read.steps.has('maybeSingle') &&
+      reachesResponse(call, handler)
+    ) {
+      context.report(
+        call,
+        RULE_ID,
+        'This Supabase list response has no requested page size. The server row cap depends on deployment settings. Set a bounded range or limit and return pagination metadata.',
+      );
+    }
+    return;
+  }
   const pageSize = limitValue(call, context);
   const access = call.expression;
   if (pageSize && ts.isPropertyAccessExpression(access))

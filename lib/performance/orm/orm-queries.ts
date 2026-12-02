@@ -6,6 +6,8 @@ import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import { modelFallback } from '../models/index.js';
 import { declaredTypeormOwner, isTypeormPackage, methodOwner, symbolOwner, typeormImportOf } from './orm-owners.js';
 import { returnedRowMap, checkTypeormProjection, isWhereOnlyOptions } from './typeorm-projection.js';
+import { searchClientOwner } from '../datastores/search-clients.js';
+import { supabaseReadSteps, supabaseRead } from '../datastores/supabase.js';
 import type {
   AwaitExpression,
   Block,
@@ -89,10 +91,16 @@ const knexReads = new Set([
 const kyselyExecutors = new Set(['execute', 'executeTakeFirst', 'executeTakeFirstOrThrow']);
 const mikroOrmReads = new Set(['find', 'findOne', 'findOneOrFail', 'findAll', 'findAndCount', 'count']);
 const payloadReads = new Set(['find', 'findByID', 'findGlobal', 'findVersions', 'findVersionByID', 'count']);
+const dynamoPointReads = [
+  { packages: ['@aws-sdk/client-dynamodb'], client: 'DynamoDBClient', command: 'GetItemCommand' },
+  { packages: ['@aws-sdk/lib-dynamodb'], client: 'DynamoDBDocumentClient', command: 'GetCommand' },
+];
 // How each owner reads many keys in one call, for the read message.
 const batchReadExamples: Record<string, string> = {
   MikroORM: '`{ id: ids }`, which MikroORM reads as `$in`',
   Payload: '`where: { id: { in: ids } }`',
+  DynamoDB: '`BatchGetItem` or `BatchGetCommand` in supported batch sizes, retrying unprocessed keys',
+  Supabase: 'one bounded PostgREST `.in(column, ids)` read',
 };
 // ORMs whose project models are recognised from source when the package types are missing (reduced
 // precision).
@@ -118,6 +126,10 @@ const candidateNames = new Set([
   ...kyselyExecutors,
   ...mikroOrmReads,
   ...payloadReads,
+  'get',
+  'search',
+  'send',
+  ...supabaseReadSteps,
 ]);
 const knexPackages = ['knex'];
 const knexDatabases = ['Knex', 'Transaction'];
@@ -482,6 +494,12 @@ function reportLoopQuery(call: CallExpression, facts: LoopQueryFacts, context: P
   )
     return;
   const operation = `${owner}${name ? '.' + name : ''}()`;
+  const batchRead =
+    owner === 'Elasticsearch' || owner === 'OpenSearch'
+      ? name === 'get'
+        ? '`mget`'
+        : '`msearch`'
+      : (batchReadExamples[owner] ?? '`In(ids)` or `$in`');
   const combinator = promiseCombinatorOf(findRepeatOwner(call, context.checker));
   // Started together through a Promise combinator, the calls overlap instead of adding up.
   const cost = combinator
@@ -492,9 +510,57 @@ function reportLoopQuery(call: CallExpression, facts: LoopQueryFacts, context: P
     'orm-query-in-loop',
     write
       ? `${operation} runs one write per item, ${cost ?? 'adding a round trip each time.'} Write the rows in one statement where the per-row values allow it (for example \`insert(rows)\`, \`save(entities)\` in chunks, or \`update({ id: In(ids) }, values)\` when every row gets the same change); keep per-row hooks, ordering and transaction.`
-      : `${operation} can run one database operation per item, ${cost ?? 'adding a round trip each time.'} For independent reads, fetch all keys at once (for example ${batchReadExamples[owner] ?? '`In(ids)` or `$in`'}) and index the rows in a Map; keep per-item filters, ordering and transaction.`,
+      : `${operation} can run one database operation per item, ${cost ?? 'adding a round trip each time.'} For independent reads, fetch all keys at once (for example ${batchRead}) and index the rows in a Map; keep per-item filters, ordering and transaction.`,
     recognisedFromSource && write && !isObjectLiteralArgument(call) ? UNKNOWN_WRITE_SHAPE_REASON : undefined,
   );
+}
+
+function datastoreReadOwner(call: CallExpression, access: PropertyAccessExpression, context: PerformanceRuleContext) {
+  if (access.name.text === 'get' || access.name.text === 'search') return searchClientOwner(access, context);
+  if (supabaseReadSteps.has(access.name.text) && consumesLazyQuery(call, context.checker)) {
+    if (supabaseRead(call, context)) return 'Supabase';
+  }
+  const first = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
+  if (access.name.text !== 'send' || !first || !ts.isNewExpression(first)) return;
+  if (
+    dynamoPointReads.some(
+      ({ packages, client, command }) =>
+        context.isPackageType(access.expression, packages, [client]) &&
+        context.isPackageType(first, packages, [command]),
+    )
+  )
+    return 'DynamoDB';
+}
+
+function reusesAssignedDatastoreResult(call: CallExpression): boolean {
+  const awaited = awaitedResult(call);
+  if (!awaited) return false;
+  let result = outsideWrappers(awaited);
+  while (
+    (ts.isPropertyAccessExpression(result.parent) || ts.isElementAccessExpression(result.parent)) &&
+    result.parent.expression === result
+  )
+    result = outsideWrappers(result.parent);
+  const assignment = result.parent;
+  if (
+    !ts.isBinaryExpression(assignment) ||
+    assignment.right !== result ||
+    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !ts.isIdentifier(assignment.left)
+  )
+    return false;
+  const cursor = assignment.left.text;
+  const readsCursor = (node: Node): boolean => {
+    if (ts.isFunctionLike(node)) return false;
+    if (ts.isIdentifier(node) && node.text === cursor) {
+      return !(
+        (ts.isPropertyAssignment(node.parent) || ts.isPropertyAccessExpression(node.parent)) &&
+        node.parent.name === node
+      );
+    }
+    return Boolean(ts.forEachChild(node, (child) => readsCursor(child) || undefined));
+  };
+  return call.arguments.some(readsCursor);
 }
 
 interface QueryShape {
@@ -604,6 +670,15 @@ function checkOrmQuery(call: CallExpression, context: PerformanceRuleContext) {
   if (callableTable && !length && !consumesLazyQuery(call, context.checker)) return;
   const repeated = context.isRepeated(call);
   if (!length && !repeated && !exists && !rowMap) return;
+  if (repeated && propertyAccess) {
+    const owner = datastoreReadOwner(call, propertyAccess, context);
+    if (owner) {
+      if (!reusesAssignedDatastoreResult(call)) {
+        reportLoopQuery(call, { owner, name, write: false, recognisedFromSource: false }, context);
+      }
+      return;
+    }
+  }
   const { owner: resolvedOwner, recognisedFromSource } = resolveOrmOwner(access, propertyAccess, member, context);
   const { owner, executes, countMethod, write } = classifyExecution(
     call,

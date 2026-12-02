@@ -87,6 +87,33 @@ function declarationFile(name: Node, checker: CheckerAdapter): DrizzleOrigin | u
   return origin;
 }
 
+function isDrizzleRelationalList(name: MemberName, checker: CheckerAdapter): boolean {
+  if (name.text !== 'findMany') return false;
+  const origin = declarationFile(name, checker);
+  return Boolean(origin && dialects.has(origin.module) && origin.file === 'query-builders/query');
+}
+
+function isDrizzleSql(argument: Expression | undefined, checker: CheckerAdapter): boolean {
+  if (!argument || !ts.isTaggedTemplateExpression(argument)) return false;
+  const declaration = checker.getResolvedSignature(argument)?.declaration;
+  return Boolean(
+    declaration &&
+    ts.isFunctionDeclaration(declaration) &&
+    declaration.name?.text === 'sql' &&
+    /\/node_modules\/drizzle-orm\/sql\/sql\.d\.[cm]?ts$/.test(
+      declaration.getSourceFile().fileName.replaceAll('\\', '/'),
+    ),
+  );
+}
+
+function isRawRead(call: CallExpression, checker: CheckerAdapter): boolean {
+  const first = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
+  if (!first || !ts.isTaggedTemplateExpression(first) || !isDrizzleSql(first, checker)) return false;
+  const template = first.template;
+  const leading = ts.isNoSubstitutionTemplateLiteral(template) ? template.text : template.head.text;
+  return /^\s*select\b/i.test(leading) && !template.getText().includes(';');
+}
+
 const isBuilderRoot = (name: MemberName): name is DrizzleRoot =>
   ts.isPropertyAccessExpression(name.parent) && ts.isCallExpression(name.parent.parent);
 
@@ -215,15 +242,7 @@ function ineffectivePredicate(expression: Expression, checker: CheckerAdapter): 
     ts.isStringLiteralLike(argument.template) &&
     /^(?:true|1\s*=\s*1)$/i.test(argument.template.text.trim())
   ) {
-    const declaration = checker.getResolvedSignature(argument)?.declaration;
-    return (
-      declaration !== undefined &&
-      ts.isFunctionDeclaration(declaration) &&
-      declaration.name?.text === 'sql' &&
-      /\/node_modules\/drizzle-orm\/sql\/sql\.d\.[cm]?ts$/.test(
-        declaration.getSourceFile().fileName.replaceAll('\\', '/'),
-      )
-    );
+    return isDrizzleSql(argument, checker);
   }
   if (!ts.isCallExpression(argument)) return false;
   const declaration = checker.getResolvedSignature(argument)?.declaration;
@@ -307,6 +326,24 @@ function checkDrizzleCall(call: CallExpression, context: PerformanceRuleContext)
     if (!possibleTerminal || !context.isRepeated(call)) return;
     const origin = declarationFile(access.name, context.checker);
     if (
+      origin?.file === 'db' &&
+      method === 'execute' &&
+      dialects.has(origin.module) &&
+      isRawRead(call, context.checker)
+    ) {
+      if (
+        !isSequentialByDesign(call, findRepeatOwner(call, context.checker)) &&
+        shouldReportLoopQuery(call, context.checker)
+      ) {
+        context.report(
+          access.name,
+          'drizzle-query-in-loop',
+          'This Drizzle SELECT runs once per iteration. Batch independent reads, and keep the original ordering and missing-row behavior.',
+        );
+      }
+      return;
+    }
+    if (
       !origin ||
       !(origin.file.startsWith('query-builders/') || origin.file === 'session') ||
       !/(?:PreparedQuery|SelectBase|InsertBase|DeleteBase|UpdateBase|RelationalQuery)$/.test(origin.owner ?? '')
@@ -356,4 +393,4 @@ function checkDrizzleCall(call: CallExpression, context: PerformanceRuleContext)
   }
 }
 
-export { checkDrizzleCall, executedQuery };
+export { checkDrizzleCall, executedQuery, isDrizzleRelationalList };
