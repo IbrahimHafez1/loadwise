@@ -9,7 +9,17 @@ const MARKUP_EXTENSIONS = new Set(['.html', '.htm', '.vue', '.svelte']);
 const ACCESSIBILITY_EXTENSIONS = new Set(['.tsx', '.jsx', ...MARKUP_EXTENSIONS]);
 const POLYGLOT_EXTENSIONS = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const DOCKERFILE_NAME = /^(?:.+\.)?Dockerfile(?:\..+)?$/i;
-const NON_MIGRATION_DIRECTORIES = new Set(['node_modules', 'dist', 'build', 'coverage', 'fixtures', '__fixtures__']);
+const NON_MIGRATION_DIRECTORIES = new Set([
+  'node_modules',
+  'dist',
+  'build',
+  'coverage',
+  'fixtures',
+  '__fixtures__',
+  'test',
+  'tests',
+  '__tests__',
+]);
 const DEFAULT_TIMEOUT_MS = 20000;
 // Node timers above this limit fire after 1 ms.
 const MAX_TIMEOUT_MS = 2 ** 31 - 1;

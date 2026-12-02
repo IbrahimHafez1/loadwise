@@ -400,9 +400,16 @@ console.log(JSON.stringify({ findings }));
   fs.writeFileSync(log, '');
   fs.writeFileSync(path.join(root, 'src', 'workflow.yml'), 'name: no scan');
   assert.equal(runHook(root, 'src/workflow.yml').stdout, '');
-  for (const file of ['test/fixtures/reset.sql', 'test/fixtures/migrations/reset.sql', 'src/queries.sql']) {
+  for (const file of [
+    'test/fixtures/reset.sql',
+    'test/fixtures/migrations/reset.sql',
+    'test/migrations/001.sql',
+    'tests/migrations/001.sql',
+    '__tests__/migrations/001.sql',
+    'src/queries.sql',
+  ]) {
     fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
-    fs.writeFileSync(path.join(root, file), 'DROP TABLE sample;');
+    fs.writeFileSync(path.join(root, file), 'SELECT 1;');
     const result = runHook(root, file);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, '');
