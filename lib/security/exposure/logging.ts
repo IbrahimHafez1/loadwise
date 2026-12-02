@@ -1,5 +1,6 @@
 // secret-in-log: a credential-like value passed to a logger call.
 import { ts } from '../../performance/engine/compiler.js';
+import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { unwrap, nameText, chainRootName } from './literals.js';
 import type {
@@ -101,24 +102,69 @@ interface SecretSite {
   name: string;
 }
 
-function collectSecrets(expression: Expression, secrets: SecretSite[]): void {
+function isNullishArgument(argument: Expression | undefined, checker: CheckerAdapter): boolean {
+  if (!argument) return true;
+  const value = unwrap(argument);
+  if (value.kind === ts.SyntaxKind.NullKeyword) return true;
+  return ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker);
+}
+
+function collectSecrets(
+  expression: Expression,
+  secrets: SecretSite[],
+  checker: CheckerAdapter,
+  serialized = false,
+): void {
   const node = unwrap(expression);
   if (!node) return;
-  if (ts.isTemplateExpression(node))
-    return node.templateSpans.forEach((span) => collectSecrets(span.expression, secrets));
-  if (ts.isBinaryExpression(node) && joiningOperators().has(node.operatorToken.kind)) {
-    collectSecrets(node.left, secrets);
-    return collectSecrets(node.right, secrets);
+  if (ts.isCallExpression(node) && isJsonStringify(node)) {
+    const callee = unwrap(node.expression);
+    if (
+      ts.isPropertyAccessExpression(callee) &&
+      ts.isIdentifier(callee.expression) &&
+      isUnshadowedGlobal(callee.expression, 'JSON', checker) &&
+      isNullishArgument(node.arguments[1], checker)
+    ) {
+      const payload = node.arguments[0] && unwrap(node.arguments[0]);
+      if (payload && (ts.isObjectLiteralExpression(payload) || ts.isArrayLiteralExpression(payload))) {
+        collectSecrets(payload, secrets, checker, true);
+      }
+    }
+    return;
   }
-  if (ts.isArrayLiteralExpression(node)) return node.elements.forEach((element) => collectSecrets(element, secrets));
-  if (ts.isObjectLiteralExpression(node))
-    return node.properties.forEach((property) => collectProperty(property, secrets));
+  if (ts.isTemplateExpression(node))
+    return node.templateSpans.forEach((span) => collectSecrets(span.expression, secrets, checker, serialized));
+  if (ts.isBinaryExpression(node) && joiningOperators().has(node.operatorToken.kind)) {
+    collectSecrets(node.left, secrets, checker, serialized);
+    return collectSecrets(node.right, secrets, checker, serialized);
+  }
+  if (ts.isArrayLiteralExpression(node))
+    return node.elements.forEach((element) => collectSecrets(element, secrets, checker, serialized));
+  if (ts.isObjectLiteralExpression(node)) {
+    // A custom toJSON decides what JSON.stringify emits, so the sibling properties may never be logged.
+    // Raw logger arguments are inspected instead, so toJSON does not protect them.
+    if (serialized && node.properties.some((property) => property.name && nameText(property.name) === 'toJSON')) return;
+    // A later spread may overwrite an earlier property (`{ token, ...redacted }`), so serialized
+    // properties written before a spread are skipped rather than risk a false positive.
+    const lastSpreadIndex = serialized
+      ? node.properties.findLastIndex((property) => ts.isSpreadAssignment(property))
+      : -1;
+    return node.properties.forEach((property, index) => {
+      if (index < lastSpreadIndex) return;
+      collectProperty(property, secrets, checker, serialized);
+    });
+  }
   if (!ts.isIdentifier(node) && !ts.isPropertyAccessExpression(node) && !ts.isElementAccessExpression(node)) return;
   const name = lastSegment(node) ?? '';
   if (secretNamePattern.test(name)) secrets.push({ node, name });
 }
 
-function collectProperty(property: ObjectLiteralElementLike, secrets: SecretSite[]) {
+function collectProperty(
+  property: ObjectLiteralElementLike,
+  secrets: SecretSite[],
+  checker: CheckerAdapter,
+  serialized: boolean,
+) {
   if (ts.isShorthandPropertyAssignment(property)) {
     if (secretNamePattern.test(property.name.text)) secrets.push({ node: property, name: property.name.text });
     return;
@@ -127,10 +173,12 @@ function collectProperty(property: ObjectLiteralElementLike, secrets: SecretSite
   if (!ts.isPropertyAssignment(property)) return;
   const value = unwrap(property.initializer);
   const key = nameText(property.name);
+  // JSON.stringify omits properties whose value is undefined, so nothing is logged for them.
+  if (serialized && ts.isIdentifier(value) && isUnshadowedGlobal(value, 'undefined', checker)) return;
   const isReference =
     ts.isIdentifier(value) || ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value);
   if (isReference && key && secretNamePattern.test(key)) secrets.push({ node: property, name: key });
-  else collectSecrets(value, secrets);
+  else collectSecrets(value, secrets, checker, serialized);
 }
 
 function requestObjectText(argument: Expression) {
@@ -182,7 +230,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
       continue;
     }
     const secrets: SecretSite[] = [];
-    collectSecrets(argument, secrets);
+    collectSecrets(argument, secrets, context.checker);
     for (const { node, name } of secrets) {
       if (commandOutput && isNewCredential(node, call, context.checker)) continue;
       if (!isScalarType(ts.isShorthandPropertyAssignment(node) ? node.name : node, context.checker))

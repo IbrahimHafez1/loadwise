@@ -66,7 +66,8 @@ test('safe tests, other values and regexes meant as patterns are clean', () => {
 
 test('the fix anchors and escapes when the intent has one reading', () => {
   const cases: [string, string | undefined][] = [
-    [String.raw`/example\.com$/`, String.raw`/(?:\/\/|\.)example\.com$/`],
+    [String.raw`/example\.com$/`, undefined],
+    [String.raw`/example.com/`, undefined],
     [String.raw`/https:\/\/app.example.com/`, String.raw`/https:\/\/app\.example\.com$/`],
     [String.raw`/^https:\/\/app\.example\.com(:\d+)?/i`, String.raw`/^https:\/\/app\.example\.com(:\d+)?$/i`],
     [String.raw`/^https:\/\/.*example\.com$/`, undefined],
@@ -76,14 +77,29 @@ test('the fix anchors and escapes when the intent has one reading', () => {
   for (const [before, after] of cases) assert.equal(fixedRegexLiteral(before), after, before);
 });
 
-test('the site-fix builder replaces the literal and asks for review', () => {
-  const text = 'const allowed = /example\\.com$/;';
-  const sourceFile = ts.createSourceFile('a.ts', text, ts.ScriptTarget.Latest, true);
-  const [statement] = sourceFile.statements;
-  assert.ok(statement && ts.isVariableStatement(statement));
-  const literal = statement.declarationList.declarations[0]?.initializer;
-  const fix = buildFix({ finding: { ruleId, message: '' }, node: literal, sourceFile, load: () => null });
+test('the site-fix builder replaces an explicit scheme literal and withholds ambiguous host-only patterns', () => {
+  const explicitText = 'const allowed = /https:\\/\\/app.example.com/;';
+  const explicitFile = ts.createSourceFile('a.ts', explicitText, ts.ScriptTarget.Latest, true);
+  const [explicitStmt] = explicitFile.statements;
+  assert.ok(explicitStmt && ts.isVariableStatement(explicitStmt));
+  const explicitLiteral = explicitStmt.declarationList.declarations[0]?.initializer;
+  const fix = buildFix({
+    finding: { ruleId, message: '' },
+    node: explicitLiteral,
+    sourceFile: explicitFile,
+    load: () => null,
+  });
   assert.ok(fix);
   assert.equal(fix.requiresReview, true);
-  assert.deepEqual(fix.edits, [{ start: 16, end: 31, text: String.raw`/(?:\/\/|\.)example\.com$/` }]);
+  assert.deepEqual(fix.edits, [{ start: 16, end: 43, text: String.raw`/https:\/\/app\.example\.com$/` }]);
+
+  const hostOnlyText = 'const allowed = /example\\.com$/;';
+  const hostOnlyFile = ts.createSourceFile('b.ts', hostOnlyText, ts.ScriptTarget.Latest, true);
+  const [hostOnlyStmt] = hostOnlyFile.statements;
+  assert.ok(hostOnlyStmt && ts.isVariableStatement(hostOnlyStmt));
+  const hostOnlyLiteral = hostOnlyStmt.declarationList.declarations[0]?.initializer;
+  assert.equal(
+    buildFix({ finding: { ruleId, message: '' }, node: hostOnlyLiteral, sourceFile: hostOnlyFile, load: () => null }),
+    undefined,
+  );
 });

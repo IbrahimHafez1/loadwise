@@ -110,10 +110,15 @@ rule:
                 context: 'class C { void M() { $ACC = $ACC + $LIT; } }'
                 selector: assignment_expression
             - has:
-                stopBy: end
-                any:
-                  - kind: string_literal
-                  - kind: interpolated_string_expression
+                field: right
+                has:
+                  stopBy:
+                    any:
+                      - kind: bracketed_argument_list
+                      - kind: argument_list
+                  any:
+                    - kind: string_literal
+                    - kind: interpolated_string_expression
         - inside:
             kind: method_declaration
             stopBy: end

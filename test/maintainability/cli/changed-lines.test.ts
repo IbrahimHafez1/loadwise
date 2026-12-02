@@ -307,3 +307,27 @@ test('workspace counts describe the selected files in both full and changed scan
     assert.equal(report.dependencyFiles, report.scannedFiles);
   }
 });
+
+test('scoped changed-line scans work when diff.noprefix or diff.mnemonicPrefix is enabled', (context) => {
+  const root = tempRepo(context);
+  fs.writeFileSync(path.join(root, 'index.ts'), 'export function main() {\n  return 1;\n}\n');
+  git(root, 'add', '.');
+  git(root, 'commit', '-q', '-m', 'init');
+
+  for (const [key, value] of [
+    ['diff.noprefix', 'true'],
+    ['diff.mnemonicPrefix', 'true'],
+  ]) {
+    git(root, 'config', key, value);
+    fs.writeFileSync(path.join(root, 'index.ts'), deepFunction);
+    git(root, 'add', 'index.ts');
+    const result = run(root, '--staged', '--json');
+    assert.equal(result.status, 1, result.stderr);
+    const report = parseReport(result.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.ok(report.findings.length > 0, `expected findings with ${key}=${value}: ${result.stdout}`);
+    git(root, 'config', '--unset', key);
+    git(root, 'checkout', 'HEAD', '--', 'index.ts');
+    git(root, 'reset', '-q', 'HEAD', '--', 'index.ts');
+  }
+});

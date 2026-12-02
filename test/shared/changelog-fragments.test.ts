@@ -98,3 +98,24 @@ test('accepts a changelog with CRLF line endings', (context) => {
   foldFragments(root);
   assert.ok(fs.readFileSync(changelogPath, 'utf8').includes('- Existing fix.\n- Crlf fix.\n'));
 });
+
+test('folds multiline CRLF fragments with consistent LF line endings in existing and new sections', (context) => {
+  const crlfFragment = ['---\r\nsection: Fixed\r\n---\r\n\r\n- First bullet.\r\n- Second bullet.\r\n'].join('');
+  const newSectionFragment = [
+    '---\r\nsection: Security\r\n---\r\n\r\n- First security note.\r\n- Second security note.\r\n',
+  ].join('');
+  const root = project(context, {
+    '01-fixed.md': crlfFragment,
+    '02-security.md': newSectionFragment,
+  });
+  foldFragments(root);
+  const actual = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  assert.equal(actual.includes('\r'), false, 'folded changelog should not contain stray CR characters');
+  const expected = sampleChangelog
+    .replace('- Existing fix.\n', '- Existing fix.\n- First bullet.\n- Second bullet.\n')
+    .replace(
+      '- Duplicate heading entry.\n',
+      '- Duplicate heading entry.\n\n### Security\n\n- First security note.\n- Second security note.\n',
+    );
+  assert.equal(actual, expected);
+});
