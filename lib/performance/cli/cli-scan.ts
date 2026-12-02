@@ -185,7 +185,7 @@ function markupScan(
 function appendMarkupFindings(result: PerformanceScanResult, input: MarkupScanInput, mode: 'a11y' | 'perf'): void {
   const markup = markupScan(input, mode);
   result.scannedFiles += markup.scannedFiles;
-  result.findings.push(...markup.findings);
+  for (const finding of markup.findings) result.findings.push(finding);
   if (markup.skippedFiles) result.skippedFiles = [...(result.skippedFiles ?? []), ...markup.skippedFiles];
 }
 

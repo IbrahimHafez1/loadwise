@@ -565,7 +565,9 @@ const elementRules: readonly ElementRule[] = [
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {
-  for (const rule of elementRules) findings.push(...rule(element, context));
+  for (const rule of elementRules) {
+    for (const finding of rule(element, context)) findings.push(finding);
+  }
   stack.push(element);
   for (const child of element.children) checkElement(child, context, stack, findings);
   stack.pop();
