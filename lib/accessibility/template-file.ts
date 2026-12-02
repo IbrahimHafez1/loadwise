@@ -104,6 +104,13 @@ class UnsupportedVuePreprocessorError extends Error {
   }
 }
 
+class UnterminatedVueTagError extends Error {
+  constructor() {
+    super('Vue template discovery stopped at an unterminated opening tag.');
+    this.name = 'UnterminatedVueTagError';
+  }
+}
+
 /** The value of the exact `lang` attribute of an opening tag; ignores `data-lang` and text inside other quoted values. */
 function langAttribute(openingTag: string): string | undefined {
   const attributePattern = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
@@ -114,7 +121,7 @@ function langAttribute(openingTag: string): string | undefined {
 }
 
 /** The content of the top-level `<template>` block of a .vue file; undefined when absent. Throws on unsupported `lang`. */
-function vueTemplateStart(text: string): number | undefined {
+function vueTemplateStart(text: string, reportUnterminatedTag = false): number | undefined {
   let index = 0;
   while (index < text.length) {
     const tagStart = text.indexOf('<', index);
@@ -128,6 +135,7 @@ function vueTemplateStart(text: string): number | undefined {
     const name = openingTagStartPattern.exec(text.slice(tagStart, tagStart + 64))?.[1];
     const tagEnd = name ? openingTagEnd(text, tagStart) : -1;
     if (!name || tagEnd === -1) {
+      if (name && reportUnterminatedTag) throw new UnterminatedVueTagError();
       index = tagStart + 1;
       continue;
     }
@@ -213,9 +221,11 @@ function readComponentBindings(
     scripts.push(source);
   };
   try {
-    const vueStart = isSvelte ? undefined : vueTemplateStart(text);
+    if (isSkippedMarkup(file, text)) return { bindings, scripts };
+    // Unsupported dialects cannot be ruled out with a native-template token prefilter.
+    const vueStart = isSvelte ? undefined : vueTemplateStart(text, true);
     const hasRawHtml = isSvelte ? text.includes('{@html') : text.includes('v-html');
-    if (!hasRawHtml || isSkippedMarkup(file, text)) return { bindings, scripts };
+    if (!hasRawHtml) return { bindings, scripts };
     if (isSvelte) {
       templateDocument(file, text, 'svelte', { observers: { rawHtml, script } });
     } else if (vueStart !== undefined) {
@@ -224,7 +234,11 @@ function readComponentBindings(
     }
     return { bindings, scripts };
   } catch (error) {
-    if (error instanceof UnsupportedVuePreprocessorError || error instanceof TemplateBraceBudgetError)
+    if (
+      error instanceof UnsupportedVuePreprocessorError ||
+      error instanceof UnterminatedVueTagError ||
+      error instanceof TemplateBraceBudgetError
+    )
       return { bindings, scripts, skipReason: error.message };
     throw error;
   }

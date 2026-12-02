@@ -74,9 +74,17 @@ function isSkippedFile(absolute: string) {
   );
 }
 
-// In git only the config files and the files git's search found a token in are opened; outside git
-// every file is.
-function filesToRead(root: string, isChangedFile?: PathPredicate, isIgnored?: PathPredicate) {
+function includesMarkupCheck(file: string, shouldCheckMarkup: PathPredicate | undefined): boolean {
+  return componentFile.test(file) && shouldCheckMarkup?.(file) !== false;
+}
+
+// In git, candidate files come from the file checks and the token search. Outside git every file is eligible.
+function filesToRead(
+  root: string,
+  isChangedFile: PathPredicate | undefined,
+  isIgnored: PathPredicate | undefined,
+  shouldCheckMarkup: PathPredicate | undefined,
+) {
   const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored);
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
   if (isChangedFile) {
@@ -90,10 +98,22 @@ function filesToRead(root: string, isChangedFile?: PathPredicate, isIgnored?: Pa
   // A failed prefilter gives no information about the files it would have matched.
   const projectFiles = withTokens
     ? files.filter(
-        (absolute) => isNamedConfigFile(absolute) || componentFile.test(absolute) || withTokens.has(absolute),
+        (absolute) =>
+          isNamedConfigFile(absolute) || withTokens.has(absolute) || includesMarkupCheck(absolute, shouldCheckMarkup),
       )
     : files;
   return [...new Set([...projectFiles, ...topLevelConfig])].filter((absolute) => !isSkippedFile(absolute));
+}
+
+function readScannedFile(absolute: string, markupFile: string | undefined, skippedFiles: SkippedFile[]) {
+  try {
+    return readText(absolute);
+  } catch (error) {
+    if (!markupFile) throw error;
+    const reason = 'Component could not be read during raw HTML template analysis.';
+    recordSkippedFile(skippedFiles, { file: markupFile, reason }, `${markupFile}: ${reason}`);
+    return undefined;
+  }
 }
 
 function hasInfrastructureFiles(root: string) {
@@ -113,17 +133,15 @@ function scanProjectFiles(
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles: SkippedFile[] = [];
   let scannedFiles = 0;
-  const files = new Set(roots.flatMap((root: string) => filesToRead(root, isChangedFile, isIgnored)));
+  const files = new Set(roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup)));
   for (const absolute of files) {
-    const text = readText(absolute);
+    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
+    const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
+    const text = readScannedFile(absolute, checkMarkup ? file : undefined, skippedFiles);
     if (text === undefined) continue;
     scannedFiles++;
-    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const fileFindings = findingsFor(file, text);
-    const configuration =
-      componentFile.test(file) && shouldCheckMarkup?.(absolute) !== false
-        ? checkComponentMarkup(file, text)
-        : undefined;
+    const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
     if (configuration) {
       fileFindings.push(...configuration.findings);
       if (configuration.skipReason)

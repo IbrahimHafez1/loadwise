@@ -43,7 +43,7 @@ function vueScopeNames(attribute: string, value: string | undefined): string[] {
   if (expression === undefined) return [unknownVueBinding];
   if (isLoop) {
     const parameters = expression
-      .split(/\s+(?:in|of)\s+/, 1)[0]
+      .split(/\s(?:in|of)\s/, 1)[0]
       .trim()
       .replace(/^\(([\s\S]*)\)$/, '$1');
     return bindingNames(parameters);
@@ -51,11 +51,41 @@ function vueScopeNames(attribute: string, value: string | undefined): string[] {
   return bindingNames(expression);
 }
 
-function svelteScopeNames(block: string, expression: string): string[] {
-  if (block === 'each') {
-    const pattern = /\bas\s+([\s\S]+)$/.exec(expression)?.[1].replace(/\s+\([\s\S]*\)\s*$/, '');
-    return bindingNames(pattern);
+function eachBindingPattern(expression: string): string | undefined {
+  const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, expression);
+  let depth = 0;
+  let bindingStart = -1;
+  let keyStart = -1;
+  for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
+    if (
+      depth === 0 &&
+      token === ts.SyntaxKind.AsKeyword &&
+      /\s/.test(expression[scanner.getTokenStart() - 1] ?? '') &&
+      /\s/.test(expression[scanner.getTokenEnd()] ?? '')
+    ) {
+      bindingStart = scanner.getTokenEnd();
+      keyStart = -1;
+    }
+    if (depth === 0 && bindingStart !== -1 && keyStart === -1 && token === ts.SyntaxKind.OpenParenToken)
+      keyStart = scanner.getTokenStart();
+    if (
+      token === ts.SyntaxKind.OpenParenToken ||
+      token === ts.SyntaxKind.OpenBraceToken ||
+      token === ts.SyntaxKind.OpenBracketToken
+    )
+      depth++;
+    if (
+      token === ts.SyntaxKind.CloseParenToken ||
+      token === ts.SyntaxKind.CloseBraceToken ||
+      token === ts.SyntaxKind.CloseBracketToken
+    )
+      depth--;
   }
+  return bindingStart === -1 ? undefined : expression.slice(bindingStart, keyStart === -1 ? undefined : keyStart);
+}
+
+function svelteScopeNames(block: string, expression: string): string[] {
+  if (block === 'each') return bindingNames(eachBindingPattern(expression));
   if (block === 'snippet') return bindingNames(/^[\w$]+\(([\s\S]*)\)$/.exec(expression.trim())?.[1]);
   if (block === 'await') return bindingNames(/\s(?:then|catch)\s+([\s\S]+)$/.exec(expression)?.[1]);
   if (block === 'then' || block === 'catch') return bindingNames(expression);

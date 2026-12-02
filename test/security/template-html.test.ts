@@ -85,8 +85,8 @@ test('template sanitizer bindings remain visible outside actual loop and slot sc
     'Preview.vue': [
       "<script setup>import Purify from 'dompurify';</script>",
       '<template>',
-      '  <div v-for="item in items" v-html="Purify.sanitize(item)"></div>',
-      '  <div v-for="Purify in items"><span v-html="Purify.sanitize(preview)"></span></div>',
+      '  <div v-for="item  in   items" v-html="Purify.sanitize(item)"></div>',
+      '  <div v-for="Purify  of   items"><span v-html="Purify.sanitize(preview)"></span></div>',
       '  <Panel v-slot="{ item: Purify }"><span v-html="Purify.sanitize(preview)"></span></Panel>',
       '  <div v-html="Purify.sanitize(preview)"></div>',
       '  <div v-html="&quot;static notice&quot;"></div>',
@@ -95,8 +95,8 @@ test('template sanitizer bindings remain visible outside actual loop and slot sc
     ].join('\n'),
     'Preview.svelte': [
       "<script>import Purify from 'dompurify';</script>",
-      '{#each items as item}{@html Purify.sanitize(item)}{/each}',
-      '{#each items as Purify}{@html Purify.sanitize(preview)}{:else}{@html Purify.sanitize(preview)}{/each}',
+      '{#each items as item (item.id)}{@html Purify.sanitize(item)}{/each}',
+      '{#each (items as Preview[]) as Purify (key(Purify))}{@html Purify.sanitize(preview)}{:else}{@html Purify.sanitize(preview)}{/each}',
       '<Panel let:Purify>{@html Purify.sanitize(preview)}</Panel>',
       '<div>{@html Purify.sanitize(preview)}</div>',
     ].join('\n'),
@@ -111,6 +111,26 @@ test('template sanitizer bindings remain visible outside actual loop and slot sc
       ['Preview.vue', 5],
     ],
   );
+});
+
+test('tracked components without other file checks are admitted only when the template rule is enabled', (context) => {
+  const root = tempProject(context, {
+    'Preview.vue': '<template lang="pug">p Preview</template>',
+    'Snippet.svelte': '<p>Preview</p>',
+  });
+  for (const args of [
+    ['init', '--quiet'],
+    ['add', 'Preview.vue', 'Snippet.svelte'],
+  ]) {
+    const run = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', windowsHide: true });
+    assert.equal(run.status, 0, run.stderr);
+  }
+  const disabled = scanProjectFiles([root], undefined, undefined, () => false);
+  assert.equal(disabled.scannedFiles, 0);
+  assert.deepEqual(disabled.skippedFiles ?? [], []);
+  const enabled = scanProjectFiles([root]);
+  assert.equal(enabled.scannedFiles, 2);
+  assert.equal(enabled.skippedFiles?.length, 1);
 });
 
 test('disabled raw HTML rule leaves unsupported template coverage out of direct and combined security reports', (context) => {
