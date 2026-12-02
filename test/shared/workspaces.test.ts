@@ -466,6 +466,17 @@ test('pnpm flow sequences require quotes around base-prefixed integers', (contex
   assert.deepEqual(names(root).sort(), ['hex', 'octal', 'upper-x']);
 });
 
+test('pnpm flow sequences preserve dotted glob strings and reject decimal numbers', (context) => {
+  const root = monorepo(context, { ...packageFiles('.1.2', 'dotted') });
+  const workspace = path.join(root, 'pnpm-workspace.yaml');
+  fs.writeFileSync(workspace, 'packages: [.1.2]');
+  assert.deepEqual(names(root), ['dotted']);
+  for (const entry of ['.12', '+.12', '-.12', '1.2e3']) {
+    fs.writeFileSync(workspace, `packages: [${entry}]`);
+    assert.throws(() => names(root), /Invalid packages flow sequence/, entry);
+  }
+});
+
 test('explicit workspace selectors report an error when no typed workspace can run', (context) => {
   const root = monorepo(context, { 'package.json': { name: 'plain' }, 'index.ts': quietSource });
   for (const checkers of ['perf', 'sec', 'perf,sec']) {

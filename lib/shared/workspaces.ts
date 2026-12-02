@@ -64,7 +64,7 @@ function projectConfig(directory: string): string | undefined {
 function isPlainWorkspaceGlob(pattern: string): boolean {
   // YAML permits compact mappings as flow entries and resolves unquoted base-prefixed integers.
   if (/(?:^\?(?:[ \t]|$)|:(?:[ \t]|$))/.test(pattern) || /^(?:0o[0-7]+|0x[0-9a-fA-F]+)$/.test(pattern)) return false;
-  return !/^(?:[!&*]|[-+.]?\d+(?:\.\d*)?(?:e[-+]?\d+)?$|true$|false$|null$|~$)/i.test(pattern);
+  return !/^(?:[!&*]|[-+]?(?:\.\d+|\d+(?:\.\d*)?)(?:e[-+]?\d+)?$|true$|false$|null$|~$)/i.test(pattern);
 }
 
 function pnpmFlowPatterns(text: string, filename: string): string[] {
