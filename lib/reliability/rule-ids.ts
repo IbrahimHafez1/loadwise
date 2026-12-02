@@ -6,7 +6,9 @@ import type { ImpactLevel } from '../shared/types.js';
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const sourceRules = [
   'assignment-in-condition',
+  'async-array-predicate',
   'async-callback-unhandled-rejection',
+  'async-promise-executor',
   'async-route-unhandled-rejection',
   'browser-not-closed',
   'check-then-update-race',
@@ -123,7 +125,9 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'api-required-input': 'high',
   'api-type-changed': 'high',
   'assignment-in-condition': 'high',
+  'async-array-predicate': 'high',
   'async-callback-unhandled-rejection': 'high',
+  'async-promise-executor': 'high',
   'async-route-unhandled-rejection': 'high',
   'browser-not-closed': 'high',
   'check-then-update-race': 'high',
@@ -220,8 +224,10 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'api-type-changed':
     'A field or parameter changed type, or a GraphQL type changed nullability in a breaking direction.',
   'assignment-in-condition': 'A condition assigns with = where a comparison was probably meant.',
+  'async-array-predicate': 'A native synchronous array predicate definitely returns a promise.',
   'async-callback-unhandled-rejection':
     'An async callback given to an event emitter, timer or scheduler has no error handling, so a rejection is unhandled.',
+  'async-promise-executor': 'The built-in Promise constructor is given an async executor.',
   'async-route-unhandled-rejection':
     'An Express 4 async route handler has no error handling, so a rejection never reaches the error middleware.',
   'browser-not-closed':
