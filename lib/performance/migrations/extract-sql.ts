@@ -267,6 +267,17 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
     }
     case 'TransactionStmt':
       return [transactionOperation(node.TransactionStmt ?? {}, base)];
+    case 'AlterObjectSchemaStmt': {
+      const move = node.AlterObjectSchemaStmt;
+      return [
+        {
+          ...base,
+          kind: 'other',
+          ...relationFields(move?.relation),
+          postgresNewSchema: move?.objectType === 'OBJECT_TABLE' ? move.newschema : undefined,
+        },
+      ];
+    }
     case 'LockStmt': {
       const lock = node.LockStmt;
       if (lock?.mode !== pgAccessExclusiveLock) return [{ ...base, kind: 'other' }];
@@ -274,6 +285,7 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
         ...base,
         kind: 'lock-table-access-exclusive',
         onlyParent: relation.RangeVar?.inh !== true,
+        postgresLockNowait: lock.nowait,
         ...relationFields(relation.RangeVar),
       }));
     }

@@ -138,6 +138,40 @@ describe('Postgres locking rules', () => {
     assert.deepEqual(findings('ROLLBACK TO before_drop;'), []);
   });
 
+  test('LOCK TABLE accounts for schema moves and skips the timeout warning for NOWAIT', () => {
+    const findings = checkSql(
+      [
+        'BEGIN;',
+        'CREATE TABLE staging.orders (id int);',
+        'ALTER TABLE staging.orders SET SCHEMA archive;',
+        'ALTER TABLE public.orders SET SCHEMA staging;',
+        'LOCK TABLE staging.orders IN ACCESS EXCLUSIVE MODE NOWAIT;',
+        'LOCK TABLE public.customers IN ACCESS EXCLUSIVE MODE;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    assert.deepEqual(locations(only(findings, 'migration-table-access-exclusive-lock')), [
+      [5, 1],
+      [6, 1],
+    ]);
+    assert.deepEqual(locations(only(findings, 'migration-missing-lock-timeout')), [[6, 1]]);
+    assert.deepEqual(
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'CREATE TABLE staging.fresh (id int);',
+            'ALTER TABLE staging.fresh SET SCHEMA archive;',
+            'LOCK TABLE archive.fresh;',
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      ),
+      [],
+    );
+  });
+
   test('recursive LOCK TABLE may reach existing descendants attached to a new parent', () => {
     for (const { createParent, attach } of [
       {
@@ -207,6 +241,60 @@ describe('Postgres locking rules', () => {
       'migration-table-access-exclusive-lock',
     );
     assert.deepEqual(locations(nested), [[6, 1]]);
+  });
+
+  test('recursive LOCK TABLE checks all known grandchildren at the lock point', () => {
+    const attach = 'ALTER TABLE child INHERIT parent;';
+    const attachGrandchild = 'ALTER TABLE grandchild INHERIT child;';
+    const warnings = (createGrandchild: string, attachments = [attach, attachGrandchild]) =>
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'CREATE TABLE parent (id int);',
+            'CREATE TABLE child (id int);',
+            createGrandchild,
+            ...attachments,
+            'LOCK TABLE parent;',
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(warnings('CREATE TABLE grandchild (id int);'), []);
+    assert.deepEqual(warnings('CREATE TABLE grandchild (id int);', [attachGrandchild, attach]), []);
+    assert.deepEqual(locations(warnings('-- Existing grandchild')), [[7, 1]]);
+  });
+
+  test('LOCK TABLE follows the current Knex connection and active intermediate savepoints', () => {
+    const findings = checkCode(
+      [
+        'exports.config = { transaction: false };',
+        'exports.up = async (knex) => {',
+        '  await knex.transaction(async (trx) => {',
+        "    await trx.raw('CREATE TABLE fresh (id int);');",
+        '    await knex.transaction(async (otherTrx) => {',
+        "      await otherTrx.raw('LOCK TABLE fresh;');",
+        '    });',
+        "    await trx.raw('LOCK TABLE fresh;');",
+        '    await trx.transaction(async (innerTrx) => {',
+        "      await innerTrx.raw('CREATE TABLE intermediate (id int);');",
+        '      await innerTrx.transaction(async (deepTrx) => {',
+        "        await deepTrx.raw('LOCK TABLE intermediate;');",
+        '      });',
+        '    });',
+        '    await trx.transaction(async (siblingTrx) => {',
+        "      await siblingTrx.raw('LOCK TABLE intermediate;');",
+        '    });',
+        '  });',
+        '};',
+      ].join('\n'),
+      '20260101_setup.js',
+    );
+    assert.deepEqual(
+      only(findings, 'migration-table-access-exclusive-lock').map(({ line }) => line),
+      [6, 16],
+    );
   });
 
   test('LOCK TABLE follows outer creation across non-replacing Knex savepoint changes', () => {
@@ -890,7 +978,8 @@ describe('Postgres constraint rules', () => {
       );
     assert.deepEqual(findings('public.orders'), []);
     assert.deepEqual(findings('staging.invoices'), []);
-    assert.deepEqual(findings('orders'), []);
+    assert.deepEqual(locations(findings('orders')), [[4, 40]]);
+    assert.match(findings('orders')[0].contextualReason ?? '', /search path/);
     assert.deepEqual(locations(findings('staging.orders')), [[4, 48]]);
   });
 
@@ -997,7 +1086,28 @@ describe('Postgres constraint rules', () => {
       '});',
     ].join('\n');
     assert.deepEqual(locations(findings(nested)), [[4, 57]]);
-    assert.deepEqual(findings(nested.replace('await trx.transaction(', 'await knex.transaction(')), []);
+    assert.deepEqual(locations(findings(nested.replace('await trx.transaction(', 'await knex.transaction('))), [
+      [4, 57],
+    ]);
+  });
+
+  test('VALIDATE reports possible mixed qualification as contextual', () => {
+    const warnings = (table: string) =>
+      only(
+        checkSql(
+          [
+            'BEGIN;',
+            'ALTER TABLE app.orders ADD CONSTRAINT positive CHECK (total > 0) NOT VALID;',
+            `ALTER TABLE ${table} VALIDATE CONSTRAINT positive;`,
+            'COMMIT;',
+          ].join('\n'),
+        ),
+        'migration-constraint-not-valid',
+      );
+    assert.deepEqual(warnings('public.orders'), []);
+    const contextual = warnings('orders');
+    assert.deepEqual(locations(contextual), [[3, 40]]);
+    assert.match(contextual[0].contextualReason ?? '', /search path/);
   });
 
   test('UNIQUE and PRIMARY KEY without USING INDEX', () => {

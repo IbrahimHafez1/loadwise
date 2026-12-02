@@ -3,7 +3,7 @@
 
 import { containsPlaceholder, createFinding } from './operations.js';
 import { operationsWithoutLockTimeout } from './postgres-lock-timeout.js';
-import { attachedChildWasCreatedInTransaction, tableHistoryInCurrentTransaction } from './postgres-table-history.js';
+import { attachedSubtreeWasCreatedInTransaction, tableHistoryInCurrentTransaction } from './postgres-table-history.js';
 import {
   createPostgresRegistry,
   hasValidatedNotNullCheck,
@@ -227,7 +227,7 @@ function lockTimeoutFix(framework: string): string {
 // lock_timeout set before it.
 function missingLockTimeout(operations: MigrationOperation[], unit: MigrationUnit): MigrationFinding | null {
   for (const operation of operationsWithoutLockTimeout(operations)) {
-    if (!LOCK_TAKING_KINDS.has(operation.kind) || operation.concurrent) continue;
+    if (!LOCK_TAKING_KINDS.has(operation.kind) || operation.concurrent || operation.postgresLockNowait) continue;
     if (!holdsRows(operation) && !isDropOfUnknownIndex(operation)) continue;
     const fix = lockTimeoutFix(unit.framework);
     const lockTarget = operation.table ? `\`${displayTable(operation)}\`` : 'its table';
@@ -384,28 +384,36 @@ function addedWithoutNotValid(operation: MigrationOperation): MigrationFinding {
   });
 }
 
-function wasAddedInCurrentTransaction(operation: MigrationOperation, unit: MigrationUnit): boolean {
+function wasAddedInCurrentTransaction(operation: MigrationOperation, unit: MigrationUnit): boolean | 'possible-alias' {
   if (containsPlaceholder(operation.table) || containsPlaceholder(operation.constraintName)) return false;
-  for (const { earlier } of tableHistoryInCurrentTransaction(operation, unit)) {
+  for (const { earlier, matchesAlias } of tableHistoryInCurrentTransaction(operation, unit)) {
     if (earlier.constraintName !== operation.constraintName) continue;
-    if (earlier.kind === 'add-constraint') return earlier.notValid;
+    if (earlier.kind === 'add-constraint') return earlier.notValid && (matchesAlias ? 'possible-alias' : true);
     if (earlier.kind === 'drop-constraint' || earlier.kind === 'rename-constraint') return false;
   }
   return false;
 }
 
 function validatedInSameTransaction(operation: MigrationOperation, unit: MigrationUnit): MigrationFinding | null {
-  if (!operation.inTransaction || !operation.constraintName || !wasAddedInCurrentTransaction(operation, unit))
-    return null;
+  if (!operation.inTransaction || !operation.constraintName) return null;
+  const match = wasAddedInCurrentTransaction(operation, unit);
+  if (!match) return null;
   const name = display(operation.constraintName);
-  return createFinding(operation, 'migration-constraint-not-valid', {
-    message: `\`VALIDATE CONSTRAINT ${name}\` runs in the same transaction as its \`NOT VALID\` add, so the add's lock is held for the whole validation scan and \`NOT VALID\` gains nothing. Move \`VALIDATE CONSTRAINT ${name}\` to a later migration (or commit between the two). The constraint already applies to new rows after the add.`,
+  const ambiguous = match === 'possible-alias';
+  const finding = createFinding(operation, 'migration-constraint-not-valid', {
+    message: ambiguous
+      ? `\`VALIDATE CONSTRAINT ${name}\` may validate a constraint added in the same transaction. If both references resolve to the same table, the add's lock is held through validation.`
+      : `\`VALIDATE CONSTRAINT ${name}\` runs in the same transaction as its \`NOT VALID\` add, so the add's lock is held for the whole validation scan and \`NOT VALID\` gains nothing. Move \`VALIDATE CONSTRAINT ${name}\` to a later migration (or commit between the two). The constraint already applies to new rows after the add.`,
     suggestion: `Move \`VALIDATE CONSTRAINT ${name}\` to a later migration.`,
     example: {
       before: `ADD CONSTRAINT ${name} ... NOT VALID; VALIDATE CONSTRAINT ${name}; -- one transaction`,
       after: `ADD CONSTRAINT ${name} ... NOT VALID; -- next migration: VALIDATE CONSTRAINT ${name}`,
     },
   });
+  if (ambiguous)
+    finding.contextualReason =
+      'The search path determines whether these qualified and unqualified references name the same table.';
+  return finding;
 }
 
 function hasNonNullDefaultOrComputed(operation: MigrationOperation): boolean {
@@ -505,7 +513,7 @@ function accessExclusiveLock(operation: MigrationOperation, unit: MigrationUnit)
   if (operation.kind !== 'lock-table-access-exclusive' || !isExistingTable(operation, false)) return null;
   let mayReachExistingDescendants = false;
   for (const { earlier, reachesDescendant } of tableHistoryInCurrentTransaction(operation, unit)) {
-    if (reachesDescendant && !attachedChildWasCreatedInTransaction(earlier, unit)) {
+    if (reachesDescendant && !attachedSubtreeWasCreatedInTransaction(earlier, operation, unit)) {
       mayReachExistingDescendants = true;
       break;
     }
