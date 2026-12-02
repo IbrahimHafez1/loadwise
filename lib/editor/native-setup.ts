@@ -1,20 +1,21 @@
 import os from 'node:os';
 import path from 'node:path';
 import { writeManagedConfig } from './managed-config.js';
-import type { EditorServerCommand } from './setup-server.js';
+import { absoluteSetting, type EditorServerCommand } from './setup-server.js';
 
 type NativeEditor = 'nvim' | 'helix' | 'emacs';
 
 function configDirectory(editor: NativeEditor): string {
   const windows = process.platform === 'win32';
   if (editor === 'nvim') {
-    const base = process.env.XDG_CONFIG_HOME || (windows ? process.env.LOCALAPPDATA : undefined);
+    const base =
+      absoluteSetting(process.env.XDG_CONFIG_HOME) || (windows ? absoluteSetting(process.env.LOCALAPPDATA) : undefined);
     return path.join(
       base || path.join(os.homedir(), windows ? 'AppData/Local' : '.config'),
       process.env.NVIM_APPNAME || 'nvim',
     );
   }
-  const base = windows ? process.env.APPDATA : process.env.XDG_CONFIG_HOME;
+  const base = windows ? absoluteSetting(process.env.APPDATA) : absoluteSetting(process.env.XDG_CONFIG_HOME);
   return path.join(
     base || path.join(os.homedir(), windows ? 'AppData/Roaming' : '.config'),
     editor === 'helix' ? 'helix' : 'loadwise',
