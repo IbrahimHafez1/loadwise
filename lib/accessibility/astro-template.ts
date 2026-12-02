@@ -23,6 +23,7 @@ function opaqueMarkup(point: Pick<Point, 'line' | 'column'> | undefined): Markup
       isIntrinsic: false,
       attributes: [],
       hasSpreadAttributes: false,
+      mayContainLabels: true,
       children: [],
       line: point.line,
       column: point.column,

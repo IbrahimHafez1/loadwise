@@ -250,7 +250,7 @@ test('static Astro markup discovery ignores frontmatter, expressions and unknown
   }
 });
 
-test('Astro preserves opaque heading boundaries and labels with replaced content', (context) => {
+test('Astro preserves opaque heading boundaries', (context) => {
   const directory = createProject(context, {
     'src/Context.astro': [
       '<main>',
@@ -267,6 +267,30 @@ test('Astro preserves opaque heading boundaries and labels with replaced content
       '  <h1>Static title</h1>',
       '  <h3>Static gap</h3>',
       '</article>',
+    ].join('\n'),
+  });
+  const result = run(directory, ['a11y', 'src/Context.astro', '--json']);
+  assert.equal(result.status, 1, result.stderr);
+  assert.deepEqual(
+    JSON.parse(result.stdout).findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+    [['a11y-heading-level-skipped', 13, 3]],
+  );
+});
+
+test('Astro preserves uncertain label targets without hiding unlabelled static controls', (context) => {
+  const directory = createProject(context, {
+    'src/Uncertain.astro': [
+      '<form>',
+      '  <label for="one">One</label>',
+      '  <input id="one" />',
+      '  {true && <label for="two">Two</label>}',
+      '  <input id="two" />',
+      '  {true && <label for="image">Submit</label>}',
+      '  <input id="image" type="image" src="/go.png" />',
+      '  <input />',
+      '</form>',
+    ].join('\n'),
+    'src/Static.astro': [
       '<form>',
       '  <label for="one">One</label>',
       '  <input id="one" />',
@@ -276,13 +300,18 @@ test('Astro preserves opaque heading boundaries and labels with replaced content
       '</form>',
     ].join('\n'),
   });
-  const result = run(directory, ['a11y', 'src/Context.astro', '--json']);
+  const result = run(directory, ['a11y', 'src/Uncertain.astro', 'src/Static.astro', '--json']);
   assert.equal(result.status, 1, result.stderr);
   assert.deepEqual(
-    JSON.parse(result.stdout).findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+    JSON.parse(result.stdout).findings.map(({ file, ruleId, line, column }: Finding) => [
+      path.basename(file ?? ''),
+      ruleId,
+      line,
+      column,
+    ]),
     [
-      ['a11y-missing-form-label', 20, 3],
-      ['a11y-heading-level-skipped', 13, 3],
+      ['Uncertain.astro', 'a11y-missing-form-label', 8, 3],
+      ['Static.astro', 'a11y-missing-form-label', 6, 3],
     ],
   );
 });
