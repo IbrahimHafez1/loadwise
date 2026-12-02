@@ -367,6 +367,7 @@
                   "rules/security/cors-credentials-any-origin",
                   "rules/security/cors-origin-regex-unanchored",
                   "rules/security/database-error-in-response",
+                  "rules/security/discarded-signature-verification-result",
                   "rules/security/dockerfile-add-remote-url",
                   "rules/security/dockerfile-runs-as-root",
                   "rules/security/dockerfile-secret-in-build",
@@ -766,6 +767,10 @@
     {
       "source": "/rules/discarded-error-result",
       "destination": "/rules/reliability/discarded-error-result"
+    },
+    {
+      "source": "/rules/discarded-signature-verification-result",
+      "destination": "/rules/security/discarded-signature-verification-result"
     },
     {
       "source": "/rules/dockerfile-add-remote-url",

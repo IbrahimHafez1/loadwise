@@ -32,6 +32,13 @@ function fixed(text: string) {
   return findings.map((finding) => fixedAt(text, finding, sourceFile));
 }
 
+function assertDeprecationLines(findings: Finding[], lines: readonly number[]): void {
+  assert.deepEqual(
+    findings.map(({ ruleId, line }) => ({ ruleId, line })),
+    lines.map((line) => ({ ruleId: 'deprecated-node-api', line })),
+  );
+}
+
 test('flags new Buffer and Buffer calls', () => {
   assert.equal(scan('const a = new Buffer(10);\nconst b = Buffer(x);\n').findings.length, 2);
   assert.equal(scan('const a = Buffer.alloc(10);\n').findings.length, 0);
@@ -61,6 +68,92 @@ test('flags fs.exists but not existsSync, fs/promises or unrelated parse calls',
   assert.equal(scan("import fs from 'fs/promises';\nfs.exists(p);\n").findings.length, 0);
   assert.equal(scan("import fs from 'fs-extra';\nfs.exists(p);\n").findings.length, 0);
   assert.equal(scan('JSON.parse(text);\nconst parse = (v) => v;\nparse(1);\n').findings.length, 0);
+});
+
+test('reports removed crypto APIs, only recursive rmdir, and proven deprecated Node modules', () => {
+  const source = [
+    "import { createCipher as cipher } from 'node:crypto';",
+    "const crypto = require('crypto');",
+    "import fs from 'node:fs';",
+    "import { rmdir as remove } from 'node:fs/promises';",
+    "import punycode from 'node:punycode';",
+    "const domain = require('node:domain');",
+    "import userland from 'punycode/';",
+    "cipher('algorithm', password);",
+    "crypto.createDecipher('algorithm', password);",
+    'fs.rmdir(path, callback);',
+    'fs.rmdir(path, { recursive: false }, callback);',
+    'fs.rmdir(path, { recursive: true, ...unknown }, callback);',
+    'fs.rmdirSync(path, { recursive: true });',
+    'fs.promises.rmdir(path, { recursive: true });',
+    'remove(path, { ...unknown, recursive: true });',
+    'function local(createDecipher) { createDecipher(password); }',
+    "userland.encode('sample');",
+  ].join('\n');
+  const { findings } = scan(source);
+  assertDeprecationLines(findings, [5, 6, 8, 9, 13, 14, 15]);
+  assert.match(findings[2].message, /Node.js 22/);
+  assert.match(findings[4].message, /Node.js 25/);
+  assert.ok(fixed(source).every((fix) => fix === undefined));
+  assert.deepEqual(
+    scan("function local(require) { require('node:domain'); require('crypto').createCipher('algorithm', password); }")
+      .findings,
+    [],
+  );
+});
+
+test('keeps reassigned, shadowed and userland Node API lookalikes quiet', () => {
+  for (const source of [
+    "let crypto = require('crypto'); crypto = alternate; crypto.createCipher('algorithm', password);",
+    "let { createCipher: cipher } = require('node:crypto'); cipher = replacement; cipher('algorithm', password);",
+    "require = replacement; require('node:domain'); require('node:crypto').createCipher('algorithm', password);",
+    "const fs = require('node:fs'); fs.promises.rmdir = replacement; fs.promises.rmdir(name, { recursive: true });",
+    "import { createCipher as cipher } from 'node:crypto'; function local(cipher) { cipher('algorithm', password); }",
+    "import domain from 'userland-domain'; import punycode from 'punycode/'; domain.create(); punycode.toASCII('example');",
+  ]) {
+    assert.deepEqual(scan(source).findings, [], source);
+  }
+});
+
+test('distinguishes proven fs and fs/promises namespaces and aliases', () => {
+  const source = [
+    "import { promises as fs } from 'node:fs';",
+    "const { promises: callbacks } = require('fs');",
+    "const asyncFs = require('node:fs').promises;",
+    "import standalone from 'node:fs/promises';",
+    'fs.rmdir(target, { recursive: true });',
+    'callbacks.rmdir(target, { recursive: true });',
+    'asyncFs.rmdir(target, { recursive: true });',
+    'standalone.rmdir(target, { recursive: true });',
+    'standalone.promises.rmdir(target, { recursive: true });',
+    'fs.promises.rmdir(target, { recursive: true });',
+    "require('fs').promises.rmdir(target, { recursive: true });",
+    "require('fs/promises').promises.rmdir(target, { recursive: true });",
+  ].join('\n');
+  assertDeprecationLines(scan(source).findings, [5, 6, 7, 8, 11]);
+  assert.ok(fixed(source).every((fix) => fix === undefined));
+});
+
+test('detects proven deprecated modules in runtime re-exports and literal loads', () => {
+  const source = [
+    "export * from 'node:domain';",
+    "export { default as codec } from 'node:punycode';",
+    "export type * from 'node:domain';",
+    "export { type Domain } from 'node:domain';",
+    "void import('node:punycode');",
+    "void import('node:domain', {});",
+    "const legacy = require('domain');",
+    "const encoder = require('punycode');",
+    "const userland = require('punycode/');",
+    "void import('punycode/');",
+    "export * from './domain';",
+    "import type { Domain as Type } from 'node:domain';",
+  ].join('\n');
+  assertDeprecationLines(scan(source).findings, [1, 2, 5, 6, 7, 8]);
+  assert.ok(fixed(source).every((fix) => fix === undefined));
+  assert.equal(scan("require('domain'); require('punycode');").findings.length, 2);
+  assert.deepEqual(scan("function use(require) { require('domain'); require('punycode'); }").findings, []);
+  assert.deepEqual(scan('const name = getModule(); void import(name); require(name);').findings, []);
 });
 
 test('names the replacement in the message', () => {
@@ -177,4 +270,70 @@ test('a parameter or local that shadows the imported name is not the deprecated 
 test('an unshadowed import is still reported next to code that never names it', () => {
   assert.equal(scan("import url from 'node:url';\nurl.parse(input);\n").findings.length, 1);
   assert.deepEqual(scan("const text = 'nothing deprecated here';\n").findings, []);
+});
+
+test('only ordinary destructuring proves a removed Node member', () => {
+  assert.deepEqual(
+    scan(
+      ["const { createCipher: cipher = localCipher } = require('node:crypto');", "cipher('algorithm', password);"].join(
+        '\n',
+      ),
+    ).findings,
+    [],
+  );
+  assertDeprecationLines(
+    scan(["const { createCipher: cipher } = require('node:crypto');", "cipher('algorithm', password);"].join('\n'))
+      .findings,
+    [2],
+  );
+});
+
+test('a named function expression can shadow the Node loader', () => {
+  assert.deepEqual(
+    scan("const load = function require(name) { return name === 'entry' ? require('node:domain') : {}; };").findings,
+    [],
+  );
+  assertDeprecationLines(scan("require('node:domain');").findings, [1]);
+});
+
+test('shared builtin export writes also invalidate direct require calls', () => {
+  for (const source of [
+    "const fs = require('node:fs'); fs.rmdir = replacement; require('fs').rmdir(name, { recursive: true }, cb);",
+    "const fs = require('node:fs'); fs.promises.rmdir = replacement; require('fs/promises').rmdir(name, { recursive: true });",
+    "require('crypto').createCipher = replacement; require('node:crypto').createCipher('algorithm', password);",
+  ])
+    assert.deepEqual(scan(source).findings, [], source);
+  assertDeprecationLines(
+    scan(
+      [
+        "const fs = require('node:fs');",
+        'fs.rmdir = replacement;',
+        "require('node:fs/promises').rmdir(name, { recursive: true });",
+        "require('crypto').createCipher('algorithm', password);",
+      ].join('\n'),
+    ).findings,
+    [3, 4],
+  );
+});
+
+test('captured removed functions retain their built-in module provenance', () => {
+  const capture = "const { rmdir } = require('node:fs'); rmdir(name, { recursive: true }, callback);";
+  assertDeprecationLines(scan(capture).findings, [1]);
+  assert.deepEqual(scan("require('fs').rmdir = localRmdir;\n" + capture).findings, []);
+  assertDeprecationLines(scan("require('node:crypto').createCipher = localCipher;\n" + capture).findings, [2]);
+});
+
+test('a named class expression can shadow a built-in module import', () => {
+  const source = [
+    "import fs from 'node:fs';",
+    'const Local = class fs {',
+    '  static rmdir(path, options, callback) { callback(); }',
+    '  static run() { fs.rmdir(name, { recursive: true }, callback); }',
+    '};',
+  ].join('\n');
+  assert.deepEqual(scan(source).findings, []);
+  assertDeprecationLines(
+    scan("import fs from 'node:fs'; fs.rmdir(name, { recursive: true }, callback);").findings,
+    [1],
+  );
 });

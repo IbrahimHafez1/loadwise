@@ -32,6 +32,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`cors-credentials-any-origin`](/rules/security/cors-credentials-any-origin) (high): A credentialed CORS response allows arbitrary origins.
 - [`cors-origin-regex-unanchored`](/rules/security/cors-origin-regex-unanchored) (medium): A CORS origin regex also accepts look-alike hosts.
 - [`database-error-in-response`](/rules/security/database-error-in-response) (medium): An HTTP response includes a raw database error message.
+- [`discarded-signature-verification-result`](/rules/security/discarded-signature-verification-result) (high): A standalone call discards the result of Node.js synchronous signature verification.
 - [`dockerfile-add-remote-url`](/rules/security/dockerfile-add-remote-url) (medium): A Dockerfile ADD instruction retrieves a resource from a remote URL.
 - [`dockerfile-runs-as-root`](/rules/security/dockerfile-runs-as-root) (medium): The final image selects root or inherits an unverified base-image user.
 - [`dockerfile-secret-in-build`](/rules/security/dockerfile-secret-in-build) (high): A Dockerfile exposes a secret through a build argument or environment variable.
