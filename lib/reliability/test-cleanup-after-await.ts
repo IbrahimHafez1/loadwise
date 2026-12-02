@@ -50,6 +50,12 @@ interface TestBody {
   awaits: readonly AwaitExpression[];
 }
 
+interface ScanContext {
+  checker: CheckerAdapter;
+  bindings: RequireBindings;
+  hasJest: () => boolean;
+}
+
 const testNames = new Set(['it', 'test', 'specify', 'fit']);
 const testModules = new Set(['test', 'vitest', '@jest/globals', 'mocha', '@playwright/test', 'bun:test']);
 const hookNames = new Set(['after', 'onTestFinished']);
@@ -343,9 +349,7 @@ function cleanupAfterAwait(
   declaration: VariableDeclaration,
   method: Cleanup,
   { callback, awaits }: TestBody,
-  checker: CheckerAdapter,
-  bindings: RequireBindings,
-  hasJest: () => boolean,
+  { checker, bindings, hasJest }: ScanContext,
 ): Node | undefined {
   const waitsAfterCreation = awaits.filter((awaited) => awaited.pos >= declaration.end);
   if (waitsAfterCreation.length === 0) return;
@@ -400,7 +404,7 @@ function checkTestCleanupAfterAwait(sourceFile: SourceFile, file: string, checke
     for (const declaration of declarations) {
       const method = cleanupMethod(declaration, checker, bindings);
       if (!method) continue;
-      const cleanup = cleanupAfterAwait(declaration, method, { callback, awaits }, checker, bindings, hasJest);
+      const cleanup = cleanupAfterAwait(declaration, method, { callback, awaits }, { checker, bindings, hasJest });
       if (!cleanup) continue;
       findings.push(
         findingAt(
