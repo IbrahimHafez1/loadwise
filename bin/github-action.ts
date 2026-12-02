@@ -1,7 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { runCheck } from '../lib/shared/check.js';
+import { loadSettings } from '../lib/shared/config.js';
 import { renderReports } from '../lib/shared/formats/index.js';
+import { selectPillars } from '../lib/shared/reporting/pillars.js';
 import { mergeBaseSince } from '../lib/performance/migrations/enforce.js';
 import { isRecord } from '../lib/shared/system/is-record.js';
 import type { ReportEntry } from '../lib/shared/types/report-formats.js';
@@ -60,20 +62,35 @@ function changedOnlyBase(directory: string): string | undefined {
   }
 }
 
+function requiresContractBase(directory: string): boolean {
+  if (LOADWISE_FAIL_ON !== 'contract') return false;
+  const only = LOADWISE_CHECKERS || loadSettings({ directory }).checkers?.join(',');
+  return selectPillars({ only }).some(({ name }) => name === 'rel');
+}
+
 const upload = LOADWISE_UPLOAD_SARIF === 'true';
 const annotate = LOADWISE_ANNOTATIONS === 'true';
+const incompleteScanCode = 2;
 
 async function run(): Promise<number> {
   const args: string[] = [];
   const directory = LOADWISE_PATH || '.';
   if (LOADWISE_CHECKERS) args.push('--only', LOADWISE_CHECKERS);
+  let incompleteContractComparison = false;
   if (LOADWISE_CHANGED_ONLY === 'true') {
-    const base = changedOnlyBase(path.resolve(directory));
+    const absoluteDirectory = path.resolve(directory);
+    const base = changedOnlyBase(absoluteDirectory);
     if (base) args.push('--changed-since', base);
-    else
+    else {
       console.warn(
         'Warning: changed-only has no usable base commit; running a full scan. Fetch the base and full history with actions/checkout fetch-depth: 0.',
       );
+      incompleteContractComparison = requiresContractBase(absoluteDirectory);
+      if (incompleteContractComparison)
+        console.error(
+          'Cannot compare API contracts without a usable base commit. The contract-gated scan is incomplete.',
+        );
+    }
   }
   if (LOADWISE_FAIL_ON) args.push('--fail-on', LOADWISE_FAIL_ON);
   if (upload || annotate) args.push('--format', upload ? 'sarif' : 'github');
@@ -85,8 +102,9 @@ async function run(): Promise<number> {
     return annotate ? renderReports('github', entries) : '';
   }
 
-  const exitCode = await runCheck(args, undefined, actionFormats);
-  if (reportsForUpload && exitCode !== 2) {
+  const sourceExitCode = await runCheck(args, undefined, actionFormats);
+  const exitCode = incompleteContractComparison ? incompleteScanCode : sourceExitCode;
+  if (reportsForUpload && exitCode !== incompleteScanCode) {
     const directory = await fs.promises.mkdtemp(
       path.join(requiredEnvironment(RUNNER_TEMP, 'RUNNER_TEMP'), 'loadwise-report-'),
     );
@@ -101,11 +119,11 @@ async function run(): Promise<number> {
 run()
   .catch((error: unknown) => {
     console.error(messageOf(error));
-    return 2;
+    return incompleteScanCode;
   })
   // The composite action uploads SARIF before applying the checker exit code.
   .then((exitCode) => fs.appendFileSync(requiredEnvironment(GITHUB_OUTPUT, 'GITHUB_OUTPUT'), `exit-code=${exitCode}\n`))
   .catch((error: unknown) => {
     console.error(messageOf(error));
-    process.exitCode = 2;
+    process.exitCode = incompleteScanCode;
   });

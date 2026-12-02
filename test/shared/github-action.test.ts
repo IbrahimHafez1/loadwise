@@ -85,16 +85,18 @@ function fixture(context: TestContext) {
   };
 }
 
+function fixtureGit(directory: string, ...args: string[]) {
+  const result = spawnSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args], {
+    cwd: directory,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
 test('changed-only derives each event base and falls back on missing or unusable history', (context) => {
   const fixtureRun = fixture(context);
-  function git(...args: string[]) {
-    const result = spawnSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args], {
-      cwd: fixtureRun.project,
-      encoding: 'utf8',
-    });
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  }
+  const git = (...args: string[]) => fixtureGit(fixtureRun.project, ...args);
   git('init', '-q');
   git('add', '--', '.');
   git('commit', '-q', '-m', 'base');
@@ -129,6 +131,36 @@ test('changed-only derives each event base and falls back on missing or unusable
     assert.match(result.stderr, /running a full scan/);
     assert.doesNotMatch(result.stderr, /--invalid/);
   }
+});
+
+test('changed-only contract gating reports an incomplete comparison when the base cannot be used', (context) => {
+  const actionRun = fixture(context);
+  const git = (...args: string[]) => fixtureGit(actionRun.project, ...args);
+  const apiFile = path.join(actionRun.project, 'openapi.json');
+  const api = (paths: object) => JSON.stringify({ openapi: '3.0.0', info: { title: 'Demo', version: '1.0.0' }, paths });
+  fs.writeFileSync(apiFile, api({ '/demo': { get: { responses: { '200': { description: 'OK' } } } } }));
+  git('init', '-q');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  fs.writeFileSync(apiFile, api({}));
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'removed operation');
+  const gates = { LOADWISE_CHECKERS: 'reliability', LOADWISE_CHANGED_ONLY: 'true', LOADWISE_FAIL_ON: 'contract' };
+  const unavailable = '1'.repeat(40);
+  const incomplete = actionRun.run({ ...gates, LOADWISE_BASE_SHA: unavailable });
+  assert.deepEqual(incomplete.outputs, { 'exit-code': '2' });
+  assert.match(incomplete.stderr, /cannot compare API contracts without a usable base commit/i);
+  assert.deepEqual(incomplete.invocations, ['rel']);
+
+  const text = { LOADWISE_UPLOAD_SARIF: 'false', LOADWISE_ANNOTATIONS: 'false' };
+  const available = actionRun.run({ ...gates, ...text, LOADWISE_BASE_SHA: base });
+  assert.equal(available.outputs['exit-code'], '1');
+  assert.match(available.stdout, /api-removed-operation/);
+  const sourceOnly = actionRun.run({ ...gates, ...text, LOADWISE_CHECKERS: 'perf', LOADWISE_BASE_SHA: unavailable });
+  assert.equal(sourceOnly.outputs['exit-code'], '0');
+  assert.match(sourceOnly.stderr, /running a full scan/);
+  assert.doesNotMatch(sourceOnly.stderr, /cannot compare API contracts/);
 });
 
 test('the action installs locked dependencies for its own source in a fresh runner directory', (context) => {
