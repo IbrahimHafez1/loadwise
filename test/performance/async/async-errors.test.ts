@@ -63,13 +63,6 @@ test('async callbacks distinguish a local helper fallback from reachable rejecti
       'async function recover() { try { return await load(); } catch { return undefined; } finally { await load(); } }',
     ),
     source('async function recover(value: string) { try { await load(); } catch { return undefined; } }', 'getValue()'),
-    `async function recover(value: string) { try { await load(); } catch { return undefined; } }
-      function schedule() {
-        setTimeout(async () => { await recover(later); }, 0);
-        return;
-        const later = "uninitialized";
-      }
-      schedule();`,
     source(
       'declare const fallback: string; async function recover() { try { return await load(); } catch { return fallback; } }',
     ),
@@ -78,8 +71,23 @@ test('async callbacks distinguish a local helper fallback from reachable rejecti
       'async function recover() { try { return await load(); } catch { return undefined; } } ({ recover } = { recover: load });',
     ),
   ]) {
-    assert.equal(callbackFindings(escaping).length, 1, escaping);
+    assert.deepEqual(
+      callbackFindings(escaping).map(({ line, column }) => [line, column]),
+      [[4, 12]],
+      escaping,
+    );
   }
+  const uninitialized = `async function recover(value: string) { try { await load(); } catch { return undefined; } }
+      function schedule() {
+        setTimeout(async () => { await recover(later); }, 0);
+        return;
+        const later = "uninitialized";
+      }
+      schedule();`;
+  assert.deepEqual(
+    callbackFindings(uninitialized).map(({ line, column }) => [line, column]),
+    [[5, 20]],
+  );
 });
 
 test('a local recovery helper with an untyped return remains contextual', () => {
@@ -91,7 +99,10 @@ test('a local recovery helper with an untyped return remains contextual', () => 
     }
     setTimeout(async () => { await recover(); }, 0);
   `);
-  assert.equal(findings.length, 1);
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [[9, 16]],
+  );
   assert.match(reasonOf(findings[0]), /returned value is untyped/);
 });
 
