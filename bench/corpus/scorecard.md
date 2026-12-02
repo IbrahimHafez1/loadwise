@@ -24,7 +24,7 @@ Manifest repositories: 17
 | Rule                                 | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------ | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | angular-default-change-detection     | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| angular-ngfor-missing-trackby        | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| angular-ngfor-missing-trackby        | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | angular-subscribe-without-cleanup    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | count-then-page-serial               | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | db-duplicate-index                   | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -73,7 +73,7 @@ Manifest repositories: 17
 | typeorm-transaction-in-loop          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | typeorm-unused-count                 | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | typeorm-wide-projection              | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| vue-v-for-missing-key                | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| vue-v-for-missing-key                | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | vue-watch-missing-cleanup            | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | orm-cartesian-include                | high     |   0 |   1 |      0 |      2 |        0% (1) |                  0% |          - |                - | yes | thin       |
 | json-roundtrip-clone                 | low      |   1 |   9 |      0 |     10 |      10% (10) |                  1% |   100% (1) |               5% | yes | measured   |

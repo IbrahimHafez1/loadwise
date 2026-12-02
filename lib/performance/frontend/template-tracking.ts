@@ -1,0 +1,144 @@
+import { walkElements } from '../../accessibility/markup.js';
+import { readVueTemplate, withReviewedReasons } from '../../accessibility/template-file.js';
+import { templateDocument } from '../../accessibility/template-elements.js';
+import type { MarkupDocument, MarkupElement } from '../../accessibility/markup.js';
+import type { Finding } from '../../shared/types.js';
+
+type Attribute = { name: string; value?: string; start: number; end: number };
+
+const member = /^([$\w]+)\.([$A-Z_a-z][$\w]*)$/;
+const vueAlias =
+  /^\s*(?:\(\s*([$A-Z_a-z][$\w]*)(?:\s*,\s*[$A-Z_a-z][$\w]*){0,2}\s*\)|([$A-Z_a-z][$\w]*))\s+(?:in|of)\s+\S/;
+const angularAlias = /^\s*let\s+([$A-Z_a-z][$\w]*)\s+of\s+([$A-Z_a-z][$\w]*)(?=\s*(?:;|$))/;
+const vueIdBindings = new Set([':id', 'v-bind:id']);
+const angularAttributeIdBindings = new Set(['[attr.id]']);
+const angularIdBindings = new Set(['[id]', ...angularAttributeIdBindings]);
+
+function openingAttributes(document: MarkupDocument, element: MarkupElement, starts: number[]): Attribute[] {
+  const start = starts[element.line - 1] + element.column - 1;
+  const text = document.text;
+  const tag = /<[\w:.-]+/y;
+  tag.lastIndex = start;
+  if (!tag.exec(text)) return [];
+  const attribute = /\s+([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>\x60]+)))?/y;
+  attribute.lastIndex = tag.lastIndex;
+  const attributes: Attribute[] = [];
+  for (let match = attribute.exec(text); match; match = attribute.exec(text)) {
+    attributes.push({
+      name: match[1],
+      value: match[2] ?? match[3],
+      start: match.index + match[0].length - match[0].trimStart().length,
+      end: attribute.lastIndex,
+    });
+  }
+  const end = attributes.at(-1)?.end ?? tag.lastIndex;
+  return /^\s*\/?>/.test(text.slice(end, end + 100)) ? attributes : [];
+}
+
+function explicitIdentity(attributes: Attribute[], names: ReadonlySet<string>, alias: string | undefined) {
+  if (!alias) return;
+  const ids = attributes.filter(({ name }) => names.has(name));
+  const binding = ids.length === 1 && ids[0].value?.trim();
+  const match = binding && member.exec(binding);
+  if (match && match[1] === alias) return { binding: match[0], property: match[2] };
+}
+
+function lineStarts(text: string): number[] {
+  return [0, ...Array.from(text.matchAll(/\r\n|\r|\n/g), (match) => match.index + match[0].length)];
+}
+
+function* vueLoops(
+  document: MarkupDocument,
+  elements: readonly MarkupElement[],
+  starts: number[],
+): Generator<{
+  line: number;
+  column: number;
+  preview?: { binding: string; end: number };
+}> {
+  for (const element of elements) {
+    const attributes = openingAttributes(document, element, starts);
+    if (attributes.some(({ name }) => name === 'v-pre')) continue;
+    const loops = attributes.filter(({ name }) => name === 'v-for');
+    const hasKey = attributes.some(({ name }) => name === 'key' || /^(?::|v-bind:)key(?:\.|$)/.test(name));
+    const mayBindKey = attributes.some(({ name }) => /^v-bind(?:\.|$)|^(?::|v-bind:)\[/.test(name));
+    if (loops.length === 1 && !hasKey && !mayBindKey) {
+      const [loop] = loops;
+      const match = loop.value && vueAlias.exec(loop.value);
+      const identity =
+        element.isIntrinsic &&
+        element.tagName !== 'template' &&
+        !element.hasSpreadAttributes &&
+        match &&
+        explicitIdentity(attributes, vueIdBindings, match[1] ?? match[2]);
+      let line = element.line;
+      while (starts[line] !== undefined && starts[line] <= loop.start) line++;
+      yield {
+        line,
+        column: loop.start - starts[line - 1] + 1,
+        preview: identity ? { binding: identity.binding, end: loop.end } : undefined,
+      };
+    }
+    yield* vueLoops(document, element.children, starts);
+  }
+}
+
+const vueRule = 'vue-v-for-missing-key';
+
+function scanVueTracking(file: string, text: string): { findings: Finding[] } {
+  const document = readVueTemplate(file, text);
+  if (!document) return { findings: [] };
+  const findings = Array.from(vueLoops(document, document.roots, lineStarts(text)), ({ line, column }) => ({
+    file,
+    line,
+    column,
+    ruleId: vueRule,
+    message:
+      'This `v-for` has no `key`. Use a stable unique item identifier so Vue can reuse the matching nodes when the list changes.',
+  }));
+  return { findings: withReviewedReasons(text, findings) };
+}
+
+function vueTrackingPreview(file: string, text: string, line: number, column: number) {
+  const document = readVueTemplate(file, text);
+  if (!document) return;
+  for (const candidate of vueLoops(document, document.roots, lineStarts(text))) {
+    if (candidate.line === line && candidate.column === column) return candidate.preview;
+  }
+}
+
+function angularLocalNames(template: string): Set<string> {
+  // The markup view flattens structural containers. Treat a possible declaration anywhere
+  // in the template as ambiguous instead of assigning the component field's type to it.
+  const declarations = /(?:\b(?:as|let)\s+|(?:^|\s)(?:#|ref-|let-)|@for\s*\(\s*)([$A-Z_a-z][$\w]*)/g;
+  return new Set(Array.from(template.matchAll(declarations), (match) => match[1]));
+}
+
+function angularTrackingCandidate(template: string, expression: string) {
+  // Encoded identifiers, prefixes or whitespace can hide template declarations from this scan.
+  if (/&#(?:\d|x[\da-f])|&(?:Tab|NewLine|num|dollar);/i.test(template)) return;
+  const locals = angularLocalNames(template);
+  const document = templateDocument('', template, 'angular');
+  const starts = lineStarts(template);
+  const matches = Array.from(walkElements(document.roots)).flatMap((element) => {
+    const attributes = openingAttributes(document, element, starts);
+    const loop = attributes.find(({ name }) => name === '*ngFor');
+    if (!loop?.value || loop.value.trim() !== expression) return [];
+    const alias = angularAlias.exec(loop.value);
+    if (!alias || locals.has(alias[2])) return [];
+    const bindings = element.isIntrinsic ? angularIdBindings : angularAttributeIdBindings;
+    const identity = explicitIdentity(attributes, bindings, alias[1]);
+    if (!identity) return [];
+    return [
+      {
+        list: alias[2],
+        property: identity.property,
+        end: loop.end - 1,
+        separator: /;\s*$/.test(loop.value) ? ' ' : '; ',
+      },
+    ];
+  });
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+export { angularTrackingCandidate, scanVueTracking, vueRule, vueTrackingPreview };

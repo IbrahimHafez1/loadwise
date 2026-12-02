@@ -18,7 +18,7 @@ import { isRecord } from '../system/is-record.js';
 import { automaticFixSignal, collectFixSignals } from './automatic-fix-signal.js';
 import { rulesByPillar } from '../rule-registry.js';
 import { hasInfrastructureFiles } from '../../security/files/index.js';
-import { hasFrontendSourcesInWorkspaces } from '../../accessibility/frontend-detect.js';
+import { hasFrontendSourcesInWorkspaces, mayHaveVueTemplates } from '../../accessibility/frontend-detect.js';
 
 /** The reports of the source checkers when one child ran them together. */
 interface SharedRun {
@@ -200,7 +200,8 @@ function runSourceChecker(
     projectConfig(directory) ||
     hasWorkspaceSources(directory) ||
     configlessSources(directory) ||
-    coveringConfig(directory)
+    coveringConfig(directory) ||
+    (command === 'perf' && mayHaveVueTemplates(directory))
   ) {
     return runChecker([command, '-p', relative(directory), ...workspaceFlags, ...flags]);
   }
@@ -384,16 +385,21 @@ async function runWithoutSourceConfig(
 ): Promise<SharedRun> {
   const security = shared.find(({ name }) => name === 'sec');
   const fileSecurity = security && runFileSecurity(options(security));
-  const needsConfig = shared.filter(({ name }) => name !== 'a11y').map(({ name }) => name);
+  const vuePerformance = shared.some(({ name }) => name === 'perf') && mayHaveVueTemplates(directory);
+  const needsConfig = shared
+    .filter(({ name }) => name !== 'a11y' && !(name === 'perf' && vuePerformance))
+    .map(({ name }) => name);
   const skipped = fileSecurity ? 'the source checks' : `the ${titleList(needsConfig)} checkers`;
-  console.error(
-    `Note: no tsconfig.json or jsconfig.json in ${directory}${missingSourcesDetail(directory)}; skipped ${skipped}.`,
-  );
+  if (needsConfig.length)
+    console.error(
+      `Note: no tsconfig.json or jsconfig.json in ${directory}${missingSourcesDetail(directory)}; skipped ${skipped}.`,
+    );
   const runs = await Promise.all(
     shared.map((pillar) => {
       if (pillar.name === 'sec') return fileSecurity;
       if (pillar.name === 'rel') return runContractChecks(options(pillar));
       if (pillar.name === 'a11y') return runAccessibilityChecker(options(pillar));
+      if (pillar.name === 'perf' && vuePerformance) return runSourceChecker('perf', options(pillar));
       return undefined;
     }),
   );

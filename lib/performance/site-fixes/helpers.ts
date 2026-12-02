@@ -159,9 +159,10 @@ function nameTaken(sourceFile: SourceFile, name: string): boolean {
   return identifiersIn(sourceFile).has(name);
 }
 
-function freshName(sourceFile: SourceFile, base: string): string | undefined {
-  if (!nameTaken(sourceFile, base)) return base;
-  for (let suffix = 2; suffix < 100; suffix++) if (!nameTaken(sourceFile, base + suffix)) return base + suffix;
+function freshName(sourceFile: SourceFile, base: string, reserved?: ReadonlySet<string>): string | undefined {
+  const unavailable = (name: string) => reserved?.has(name) || nameTaken(sourceFile, name);
+  if (!unavailable(base)) return base;
+  for (let suffix = 2; suffix < 100; suffix++) if (!unavailable(base + suffix)) return base + suffix;
 }
 
 function spansLines(text: string, from: number, to: number): boolean {

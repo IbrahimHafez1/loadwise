@@ -231,3 +231,173 @@ test('barrel preview checks the emitted import condition under Preserve and Bund
   useImportTarget('./format.js');
   assert.deepEqual(proveBarrelSubpaths(declaration, options), { format: 'date-fns/format' });
 });
+
+test('list tracking previews use explicit item IDs and preserve existing directives', (context) => {
+  const root = tempProject(context, {
+    'package.json': packageJson,
+    'tsconfig.json': tsconfig,
+    'component.ts': [
+      "import { Component } from '@angular/core';",
+      `@Component({ template: '<li *ngFor="let row of rows; index as i" [id]="row.uid">{{row.text}}</li>' })`,
+      'export class Widget { readonly rows: readonly { readonly uid: string; text: string }[] = []; }',
+    ].join('\n'),
+    'node_modules/@angular/core/index.d.ts': 'export declare function Component(metadata: object): ClassDecorator;',
+    'View.vue': [
+      '<template>',
+      '<div v-for="(row, index) in rows" :id="row.uid" v-show="show">{{ row.text }}</div>',
+      '<div v-for="row in rows" :id="row.uid + row.kind">{{ row.text }}</div>',
+      '<div v-for="row in rows" :key="row.uid" :id="row.uid">{{ row.text }}</div>',
+      '</template>',
+    ].join('\n'),
+    'external.ts': [
+      "import { Component } from '@angular/core';",
+      "@Component({ templateUrl: './external.html' })",
+      'export class External { items: { id: number }[] = []; }',
+      "@Component({ templateUrl: './external.html' })",
+      'export class AnotherOwner { items: { id: number }[] = []; }',
+    ].join('\n'),
+    'external.html':
+      '<li *ngFor="let item of items;" [attr.id]="item.id">{{item.id}}</li>\n@for (item of items; track item.id) { <p>{{item.id}}</p> }\n',
+  });
+  const findings = performanceFindings(root);
+  const angular = findings.find(
+    ({ ruleId, file }) => ruleId === 'angular-ngfor-missing-trackby' && file === 'component.ts',
+  );
+  assert.ok(angular?.fix?.requiresReview);
+  assert.match(angular.fix.changes.map(({ after }) => after).join('\n'), /index as i; trackBy: \w+/);
+  assert.match(angular.fix.changes.map(({ after }) => after).join('\n'), /return item\.uid/);
+  const vue = findings.filter(({ ruleId }) => ruleId === 'vue-v-for-missing-key');
+  assert.equal(vue.length, 2);
+  assert.ok(vue[0].fix?.requiresReview);
+  assert.match(
+    vue[0].fix.changes[0].after,
+    /v-for="\(row, index\) in rows" :key="row.uid" :id="row.uid" v-show="show"/,
+  );
+  assert.equal(vue[1].fix, undefined);
+  const external = findings.filter(
+    ({ ruleId, file }) => ruleId === 'angular-ngfor-missing-trackby' && file === 'external.ts',
+  );
+  assert.equal(external.length, 2);
+  assert.ok(external.every((finding) => finding.fix === undefined));
+  const externalFile = path.join(root, 'external.html');
+  const sharedTemplate = fs.readFileSync(externalFile);
+  previewAndApply(root, [angular, vue[0]]);
+  assert.deepEqual(fs.readFileSync(externalFile), sharedTemplate);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'View.vue'), 'utf8'), /:key="row.uid \+ row.kind"/);
+});
+
+test('Vue-only projects report previews through standalone and combined scans', (context) => {
+  const root = tempProject(context, {
+    'View.vue': '<template><span v-for="item of items" v-bind:id="item.id" /></template>',
+  });
+  const combined = run(root, ['perf', '--with=a11y', '--json']);
+  assert.equal(combined.status, 1, combined.stderr);
+  const { performance }: { performance: { stdout: string } } = JSON.parse(combined.stdout);
+  const { findings }: { findings: Finding[] } = JSON.parse(performance.stdout);
+  assert.ok(findings.some(({ ruleId, fix }) => ruleId === 'vue-v-for-missing-key' && fix?.requiresReview));
+  for (const args of [
+    ['perf', 'View.vue', '--json'],
+    ['perf', '--json'],
+    ['check', '--only', 'perf', '--json'],
+  ]) {
+    const result = run(root, args);
+    assert.equal(result.status, 1, result.stderr || result.stdout);
+    const report = JSON.parse(result.stdout);
+    const finding = (report.performance?.findings ?? report.findings)?.[0];
+    assert.equal(finding?.ruleId, 'vue-v-for-missing-key');
+    assert.ok(finding.fix?.requiresReview);
+  }
+  const editor = run(root, ['a11y', '-p', '.', '--json'], { LOADWISE_EDITOR_SCAN: '1' });
+  assert.equal(editor.status, 1, editor.stderr || editor.stdout);
+  const report: { findings: Finding[] } = JSON.parse(editor.stdout);
+  assert.ok(report.findings.find(({ ruleId }) => ruleId === 'vue-v-for-missing-key')?.fix?.requiresReview);
+});
+
+test('Vue tracking reports honor review comments on the same or previous line', (context) => {
+  const root = tempProject(context, {
+    'View.vue': [
+      '<template>',
+      '  <!-- loadwise-reviewed vue-v-for-missing-key -- previous line -->',
+      '  <div v-for="item of items" />',
+      '  <div v-for="item of items" /> <!-- loadwise-reviewed vue-v-for-missing-key -- same line -->',
+      '  <div v-for="item of items" />',
+      '</template>',
+    ].join('\n'),
+  });
+  const result = run(root, ['perf', 'View.vue', '--json']);
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  const active: { findings: Finding[] } = JSON.parse(result.stdout);
+  assert.deepEqual(
+    active.findings.map(({ line }) => line),
+    [5],
+  );
+  const contextual = run(root, ['perf', 'View.vue', '--include-contextual', '--json']);
+  assert.equal(contextual.status, 1, contextual.stderr || contextual.stdout);
+  const all: { findings: Finding[] } = JSON.parse(contextual.stdout);
+  assert.deepEqual(
+    all.findings
+      .sort((left, right) => (left.line ?? 0) - (right.line ?? 0))
+      .map(({ line, contextualReason }) => [line, contextualReason]),
+    [
+      [3, 'Reviewed in source: previous line'],
+      [4, 'Reviewed in source: same line'],
+      [5, undefined],
+    ],
+  );
+});
+
+test('Vue tracking defers when object bindings or dynamic arguments could supply a key', (context) => {
+  const root = tempProject(context, {
+    'View.vue': [
+      '<template>',
+      '  <div v-for="row in rows" v-bind="{ key: row.id }" />',
+      '  <div v-for="row in rows" v-bind="row.attributes" />',
+      '  <div v-for="row in rows" :[attribute]="row.id" />',
+      '  <div v-for="row in rows" :id="row.id" />',
+      '  <div v-for="row in rows" v-on="listeners" />',
+      '</template>',
+    ].join('\n'),
+  });
+  const result = run(root, ['perf', 'View.vue', '--json']);
+  assert.equal(result.status, 1, result.stderr || result.stdout);
+  const { findings }: { findings: Finding[] } = JSON.parse(result.stdout);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [5, 6],
+  );
+  assert.ok(findings[0].fix?.requiresReview);
+});
+
+test('explicit Vue scans keep project-wide schema and security findings out of scope', (context) => {
+  const root = tempProject(context, {
+    'View.vue': '<template><span v-for="item of items" :id="item.id" /></template>',
+    'prisma/schema.prisma': [
+      'datasource db {',
+      '  provider = "postgresql"',
+      '}',
+      'model Category {',
+      '  id String @id',
+      '  storeId String',
+      '  slug String',
+      '  @@index([storeId])',
+      '  @@unique([storeId, slug])',
+      '}',
+    ].join('\n'),
+    Dockerfile: 'FROM node:latest\nUSER node\n',
+  });
+  const standalone = run(root, ['perf', 'View.vue', '--include-contextual', '--json']);
+  assert.equal(standalone.status, 1, standalone.stderr);
+  const { findings }: { findings: Finding[] } = JSON.parse(standalone.stdout);
+  assert.deepEqual(
+    findings.map(({ file }) => file),
+    ['View.vue'],
+  );
+  const combined = run(root, ['perf', 'View.vue', '--with=sec', '--include-contextual', '--json']);
+  assert.equal(combined.status, 1, combined.stderr);
+  const { performance, security } = JSON.parse(combined.stdout);
+  assert.deepEqual(
+    JSON.parse(performance.stdout).findings.map((finding: Finding) => finding.file),
+    ['View.vue'],
+  );
+  assert.deepEqual(JSON.parse(security.stdout).findings, []);
+});
