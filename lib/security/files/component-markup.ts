@@ -42,7 +42,7 @@ function isKnownSafe({ expression, scopes }: RawHtmlBinding, sanitizers: Readonl
 }
 
 function isVisibleSanitizer(name: string, sanitizers: ReadonlySet<string>, scopes: RawHtmlBinding['scopes']): boolean {
-  return sanitizers.has(name) && !scopes.some((names) => names.includes(name) || names.includes(unknownVueBinding));
+  return sanitizers.has(name) && !scopes.some((names) => names.has(name) || names.has(unknownVueBinding));
 }
 
 function checkComponentMarkup(file: string, text: string): { findings: FileFinding[]; skipReason?: string } {

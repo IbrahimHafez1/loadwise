@@ -239,7 +239,7 @@ function readComponentBindings(
       error instanceof UnterminatedVueTagError ||
       error instanceof TemplateBraceBudgetError
     )
-      return { bindings, scripts, skipReason: error.message };
+      return { bindings: [], scripts: [], skipReason: error.message };
     throw error;
   }
 }

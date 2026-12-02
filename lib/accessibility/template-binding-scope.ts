@@ -55,7 +55,6 @@ function eachBindingPattern(expression: string): string | undefined {
   const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, expression);
   let depth = 0;
   let bindingStart = -1;
-  let keyStart = -1;
   for (let token = scanner.scan(); token !== ts.SyntaxKind.EndOfFileToken; token = scanner.scan()) {
     if (
       depth === 0 &&
@@ -64,10 +63,11 @@ function eachBindingPattern(expression: string): string | undefined {
       /\s/.test(expression[scanner.getTokenEnd()] ?? '')
     ) {
       bindingStart = scanner.getTokenEnd();
-      keyStart = -1;
     }
-    if (depth === 0 && bindingStart !== -1 && keyStart === -1 && token === ts.SyntaxKind.OpenParenToken)
-      keyStart = scanner.getTokenStart();
+    if (depth === 0 && bindingStart !== -1 && token === ts.SyntaxKind.OpenParenToken) {
+      const bindings = expression.slice(bindingStart, scanner.getTokenStart()).trim();
+      if (bindings) return bindings;
+    }
     if (
       token === ts.SyntaxKind.OpenParenToken ||
       token === ts.SyntaxKind.OpenBraceToken ||
@@ -81,7 +81,7 @@ function eachBindingPattern(expression: string): string | undefined {
     )
       depth--;
   }
-  return bindingStart === -1 ? undefined : expression.slice(bindingStart, keyStart === -1 ? undefined : keyStart);
+  return bindingStart === -1 ? undefined : expression.slice(bindingStart);
 }
 
 function svelteScopeNames(block: string, expression: string): string[] {

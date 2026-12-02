@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import test from 'node:test';
 import { scanProjectFiles } from '../../lib/security/files/index.js';
+import { checkComponentMarkup } from '../../lib/security/files/component-markup.js';
 import { tempProject } from '../shared/temp-project.js';
 
 test('Vue and Svelte report actual raw template sinks without changing interpolation or sanitizer behavior', (context) => {
@@ -99,6 +100,7 @@ test('template sanitizer bindings remain visible outside actual loop and slot sc
       '{#each (items as Preview[]) as Purify (key(Purify))}{@html Purify.sanitize(preview)}{:else}{@html Purify.sanitize(preview)}{/each}',
       '<Panel let:Purify>{@html Purify.sanitize(preview)}</Panel>',
       '<div>{@html Purify.sanitize(preview)}</div>',
+      String.raw`{#each items as item (/\) as Purify (x)/.test(item))}{@html Purify.sanitize(item)}{/each}`,
     ].join('\n'),
   });
   const findings = scanProjectFiles([root]).findings.filter(({ ruleId }) => ruleId === 'template-raw-html-binding');
@@ -111,6 +113,21 @@ test('template sanitizer bindings remain visible outside actual loop and slot sc
       ['Preview.vue', 5],
     ],
   );
+});
+
+test('incomplete component coverage does not classify bindings against a partial import list', () => {
+  const binding = '{@html Purify.sanitize(preview)}';
+  const script = "<script>import Purify from 'dompurify';</script>";
+  const branch = '{#if true}\n';
+  const endBranch = '{/if}\n';
+  const complete = checkComponentMarkup('Preview.svelte', `${binding}${branch}${endBranch}${script}`);
+  assert.deepEqual(complete, { findings: [] });
+
+  const depthBeyondLimit = 501;
+  const nested = `${branch.repeat(depthBeyondLimit)}${endBranch.repeat(depthBeyondLimit)}`;
+  const incomplete = checkComponentMarkup('Preview.svelte', `${binding}${nested}${script}`);
+  assert.match(incomplete.skipReason ?? '', /processing budget/i);
+  assert.deepEqual(incomplete.findings, []);
 });
 
 test('tracked components without other file checks are admitted only when the template rule is enabled', (context) => {

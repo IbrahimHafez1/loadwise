@@ -101,7 +101,7 @@ interface OpenElement {
   hasSpreadAttributes: boolean;
   isConditional: boolean;
   vueLiteral: boolean;
-  scopedNames: string[];
+  scopedNames: Set<string>;
   staticText?: string;
   children: MarkupElement[];
   line: number;
@@ -135,7 +135,7 @@ export interface RawHtmlBinding {
   expression: string | undefined;
   line: number;
   column: number;
-  scopes: readonly (readonly string[])[];
+  scopes: readonly ReadonlySet<string>[];
 }
 
 interface TemplateObservers {
@@ -158,8 +158,8 @@ class TemplateParser {
   private readonly lineStarts: number[];
   private readonly stack: OpenElement[];
   private readonly lastIndexByNeedle = new Map<string, number>();
-  private readonly svelteScopes: { block: string; names: string[]; elementDepth: number }[] = [];
-  private readonly svelteRootNames: string[] = [];
+  private readonly svelteScopes: { block: string; names: Set<string>; elementDepth: number }[] = [];
+  private readonly svelteRootNames = new Set<string>();
   private braceWorkLeft: number;
 
   constructor(
@@ -224,7 +224,7 @@ class TemplateParser {
       hasSpreadAttributes,
       isConditional,
       vueLiteral: init.vueLiteral ?? false,
-      scopedNames: init.scopedNames ?? [],
+      scopedNames: new Set(init.scopedNames),
       children: [],
       line,
       column,
@@ -290,17 +290,18 @@ class TemplateParser {
     const [, prefix, block, expression] = marker;
     if (prefix === '#') {
       if (this.svelteScopes.length >= maxOpenElements) throw new TemplateBraceBudgetError();
-      this.svelteScopes.push({ block, names: svelteScopeNames(block, expression), elementDepth: this.stack.length });
+      const names = new Set(svelteScopeNames(block, expression));
+      this.svelteScopes.push({ block, names, elementDepth: this.stack.length });
     } else if (prefix === '/') {
       if (this.svelteScopes.at(-1)?.block === block) this.svelteScopes.pop();
     } else if (prefix === ':') {
       const scope = this.svelteScopes.at(-1);
-      if (scope) scope.names = svelteScopeNames(block, expression);
+      if (scope) scope.names = new Set(svelteScopeNames(block, expression));
     } else if (block === 'const') {
       const blockScope = this.svelteScopes.at(-1);
       const localScope = this.stack.length > 1 ? this.top().scopedNames : this.svelteRootNames;
       const names = blockScope?.elementDepth === this.stack.length ? blockScope.names : localScope;
-      names.push(...bindingNames(expression));
+      for (const name of bindingNames(expression)) names.add(name);
     } else if (block === 'html' && expression) {
       this.observers?.rawHtml?.({
         expression,
