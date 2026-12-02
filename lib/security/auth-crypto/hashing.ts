@@ -28,6 +28,7 @@ const bcryptCostFunctions = new Set(['hash', 'hashSync', 'genSalt', 'genSaltSync
 const bcryptModules = ['bcrypt', 'bcryptjs'];
 const defaultMinimumBcryptCost = 10;
 const bcryptCostRule = 'bcrypt-low-cost';
+const bcryptMinimums = new WeakMap<SecurityRuleContext, number | undefined>();
 // The HaveIBeenPwned range API takes the first five hex characters of a SHA-1 digest (k-anonymity).
 const rangePrefixLength = 5;
 const suggestedBcryptCost = 12;
@@ -319,6 +320,18 @@ function underTestEnvironmentBranch(node: Node) {
   return false;
 }
 
+function configuredBcryptMinimum(context: SecurityRuleContext): number | undefined {
+  if (!bcryptMinimums.has(context)) {
+    const directory = context.policy?.projectDirectory;
+    const minimum = context.policy?.ruleOptions?.(
+      bcryptCostRule,
+      directory && relativeToBase(directory, context.sourceFile.fileName),
+    )?.minCost;
+    bcryptMinimums.set(context, typeof minimum === 'number' ? minimum : undefined);
+  }
+  return bcryptMinimums.get(context);
+}
+
 function checkBcryptCost(call: CallExpression, context: SecurityRuleContext) {
   if (!fileMentions(context.sourceFile, bcryptModules)) return;
   const name = libraryFunction(call, context, bcryptModules);
@@ -328,10 +341,8 @@ function checkBcryptCost(call: CallExpression, context: SecurityRuleContext) {
   if (!argument) return;
   const cost = literalCost(argument, context.checker);
   if (cost === undefined || underTestEnvironmentBranch(call)) return;
-  const configDirectory = context.policy?.projectDirectory;
-  const relativeFile = configDirectory && relativeToBase(configDirectory, context.sourceFile.fileName);
-  const configuredMinimum = context.policy?.ruleOptions?.(bcryptCostRule, relativeFile)?.minCost;
-  const minimumBcryptCost = typeof configuredMinimum === 'number' ? configuredMinimum : defaultMinimumBcryptCost;
+  const configuredMinimum = configuredBcryptMinimum(context);
+  const minimumBcryptCost = configuredMinimum ?? defaultMinimumBcryptCost;
   if (cost >= minimumBcryptCost) return;
   const guidance = minimumBcryptCost <= suggestedBcryptCost ? ' (' + suggestedBcryptCost + ' is a common choice)' : '';
   context.report(
@@ -339,7 +350,7 @@ function checkBcryptCost(call: CallExpression, context: SecurityRuleContext) {
     bcryptCostRule,
     `bcrypt cost ${cost} is below the minimum of ${minimumBcryptCost} and is cheap to brute-force. Use ${minimumBcryptCost} or higher${guidance} and measure the hashing time on your hardware.`,
     undefined,
-    typeof configuredMinimum === 'number' ? { bcryptMinimumCost: configuredMinimum } : undefined,
+    configuredMinimum === undefined ? undefined : { bcryptMinimumCost: configuredMinimum },
   );
 }
 
