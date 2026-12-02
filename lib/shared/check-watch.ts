@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { watchCheckInputs } from './check-watch-inputs.js';
-import { killWatchWorker, stopWatchWorker } from './check-watch-process.js';
+import { stopWatchWorker } from './check-watch-process.js';
 import { packagePath } from './package-root.js';
 import { terminalSafe } from './system/terminal-safe.js';
 
@@ -22,8 +22,8 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
     let worker: ChildProcess | undefined;
     let dirty = false;
     let closing = false;
-    let exitCode = 0;
-    let stopping: Promise<void> | undefined;
+    let exitCode = 2;
+    let stopping: Promise<boolean> | undefined;
 
     function finish(): void {
       for (const signal of stopSignals) process.off(signal, close);
@@ -31,22 +31,23 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
       resolve(exitCode);
     }
 
+    function stopScan(child: ChildProcess, immediate = false): void {
+      stopping ??= stopWatchWorker(child, immediate)
+        .catch(() => false)
+        .then((stopped) => {
+          if (!stopped && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+          return stopped;
+        });
+    }
+
     function close(): void {
       if (closing) return;
       closing = true;
+      if (dirty || worker) exitCode = 2;
       if (debounce) clearTimeout(debounce);
       inputs.close();
       if (!worker) return finish();
-      const stoppingWorker = worker;
-      stopping = stopWatchWorker(stoppingWorker)
-        .then((stopped) => {
-          if (!stopped) throw new Error('Watch could not confirm that the checker process tree stopped.');
-        })
-        .catch((error: unknown) => {
-          if (stoppingWorker.exitCode === null && stoppingWorker.signalCode === null) stoppingWorker.kill('SIGKILL');
-          exitCode = 2;
-          printWatchError(error instanceof Error ? error.message : String(error));
-        });
+      stopScan(worker);
     }
 
     function rerun(): void {
@@ -57,6 +58,7 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
     }
 
     function printWatchError(message: string): void {
+      exitCode = 2;
       if (format === 'json') console.log(JSON.stringify({ watchError: terminalSafe(message) }));
       else console.error(terminalSafe(message));
     }
@@ -79,33 +81,40 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
         else if (stdout.length + text.length <= maximumReportChars) stdout += text;
         else {
           errorMessage = 'Watch report exceeded the output limit.';
-          killWatchWorker(child);
+          stopScan(child, true);
         }
       });
       child.on('error', (error: Error) => {
         errorMessage = error.message;
       });
       child.on('close', (code) => {
-        worker = undefined;
-        if (closing) {
-          void (stopping ?? Promise.resolve()).then(finish);
-          return;
-        }
-        if (errorMessage) printWatchError(errorMessage);
-        else if (format === 'json') {
-          try {
-            console.log(JSON.stringify(JSON.parse(stdout)));
-          } catch {
-            printWatchError(`Check exited with status ${code} without a JSON report. See stderr for details.`);
+        const complete = (treeStopped: boolean): void => {
+          worker = undefined;
+          stopping = undefined;
+          if (!treeStopped) {
+            const failure = 'Watch could not confirm that the checker process tree stopped.';
+            printWatchError(errorMessage ? errorMessage + ' ' + failure : failure);
+            return closing ? finish() : close();
           }
-        }
-        if (dirty) rerun();
+          if (closing) return finish();
+          exitCode = code === 0 || code === 1 ? code : 2;
+          if (errorMessage) printWatchError(errorMessage);
+          else if (format === 'json') {
+            try {
+              console.log(JSON.stringify(JSON.parse(stdout)));
+            } catch {
+              printWatchError(`Check exited with status ${code} without a JSON report. See stderr for details.`);
+            }
+          }
+          if (dirty) rerun();
+        };
+        if (stopping) void stopping.then(complete);
+        else complete(true);
       });
     }
 
     // A fresh ordinary check preserves each checker's coverage and can reuse cached reports for unchanged inputs.
     const inputs = watchCheckInputs(directory, dependencyFiles, rerun, (error) => {
-      exitCode = 2;
       printWatchError(error.message);
       close();
     });

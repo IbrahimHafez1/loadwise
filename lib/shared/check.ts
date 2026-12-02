@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkOptions } from './check-options.js';
-import { loadSettings } from './config.js';
+import { configFileName, loadSettings } from './config.js';
 import { isRecord } from './system/is-record.js';
 import { realTarget } from './system/real-target.js';
 import { selectPillars, runPillars } from './reporting/pillars.js';
@@ -439,7 +439,7 @@ async function runCheck(
       (argument, index) => argument !== '--watch' || (endOfOptions !== -1 && index > endOfOptions),
     );
     const inputFiles = [
-      options.settings.filename,
+      options.settings.filename ?? path.join(directory, configFileName),
       options.baselineOptions.baseline && resolveBaselineFile(options.baselineOptions.baseline, directory),
     ];
     return watchCheck({

@@ -1,5 +1,5 @@
 import fs from 'node:fs';
-import type { FSWatcher } from 'node:fs';
+import type { FSWatcher, Stats } from 'node:fs';
 import path from 'node:path';
 import { errorCode } from './system/error-code.js';
 
@@ -111,7 +111,7 @@ function watchCheckInputs(
     watcher.on('error', failed);
     tree = watcher;
   }
-  const polls = new Map<string, () => void>();
+  const polls = new Map<string, (current: Stats, previous: Stats) => void>();
   function close(): void {
     tree.close();
     for (const [file, changed] of polls) fs.unwatchFile(file, changed);
@@ -119,8 +119,8 @@ function watchCheckInputs(
   try {
     // Poll the supplied path so changes to symlink targets and symlink retargeting are both observed.
     for (const file of dependencyPaths.values()) {
-      const changed = () => {
-        if (!isWatchOutput(file)) rerun();
+      const changed = (current: Stats, previous: Stats) => {
+        if ((current.nlink || previous.nlink) && !isWatchOutput(file)) rerun();
       };
       fs.watchFile(file, { interval: filePollMilliseconds }, changed);
       polls.set(file, changed);

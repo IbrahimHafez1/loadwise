@@ -227,6 +227,9 @@ test('watch notices in-place writes through a directory symlink', { timeout: 300
   const updated = await snapshots.next();
   assert.equal(updated.done, false, stderr);
   assert.match(JSON.parse(updated.value).watchError, /without a JSON report/);
+  child.disconnect();
+  const [exitCode] = await exited;
+  assert.equal(exitCode, 2);
   lines.close();
 });
 
@@ -277,4 +280,49 @@ test('process-group shutdown escalates while a descendant remains', { timeout: 1
   assert.equal(signals[0], 'SIGTERM');
   assert.equal(signals.at(-2), 'SIGKILL');
   assert.equal(signals.at(-1), 0);
+});
+
+test('watch follows the implicit config linked after startup', { timeout: 30000 }, async (context) => {
+  const cleanups: (() => void)[] = [];
+  const temp = { after: (cleanup: () => void) => cleanups.push(cleanup) };
+  const root = tempProject(temp, { 'page.html': '<img src="photo.png" alt="Preview">' });
+  const external = tempProject(temp, { 'config.json': '{"checkers":["a11y"]}' });
+  const target = path.join(external, 'config.json');
+  const child = spawn(process.execPath, [cli, 'check', '--watch', '--json', '--only', 'a11y'], {
+    cwd: root,
+    env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    windowsHide: true,
+  });
+  const exited = once(child, 'exit');
+  context.after(async () => {
+    if (child.connected) child.disconnect();
+    await exited;
+    for (const cleanup of cleanups) cleanup();
+  });
+  assert.ok(child.stdout && child.stderr);
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const lines = readline.createInterface({ input: child.stdout });
+  const snapshots = lines[Symbol.asyncIterator]();
+  async function report() {
+    const line = await snapshots.next();
+    assert.equal(line.done, false, stderr);
+    return JSON.parse(line.value);
+  }
+
+  assert.deepEqual((await report()).accessibility.findings, []);
+  try {
+    fs.symlinkSync(target, path.join(root, 'loadwise.config.json'), 'file');
+  } catch (error) {
+    if (process.platform === 'win32' && error instanceof Error && 'code' in error && error.code === 'EPERM') {
+      fs.linkSync(target, path.join(root, 'loadwise.config.json'));
+    } else throw error;
+  }
+  assert.deepEqual((await report()).accessibility.findings, []);
+  fs.writeFileSync(target, '{"checkers":');
+  assert.match((await report()).watchError, /without a JSON report/);
+  lines.close();
 });
