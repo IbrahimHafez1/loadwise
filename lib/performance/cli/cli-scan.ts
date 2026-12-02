@@ -224,10 +224,10 @@ export async function checkCode(
     projectDirectory: directory,
     sourcePillar: pillar.jsonKey,
   };
-  const basePolicySource = sourcePolicy(values.policy, values.settings);
+  const policyFilename = sourcePolicy(values.policy, values.settings).filename;
   const runsPerformance = pillar.command === 'perf' || withCommands.includes('perf');
   const policyForSettings = (settings: typeof values.settings) => ({
-    ...basePolicySource.read(),
+    ...sourcePolicy(values.policy, settings).read(),
     ruleOptions: settings.ruleOptions,
     // Override globs are relative to the config file's folder, which can differ from the scan folder.
     projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
@@ -252,7 +252,7 @@ export async function checkCode(
       commands: [pillar.command, ...withCommands],
       markupFiles,
     });
-  if (values.watch) return watchSource(values, basePolicySource.filename, policyForSettings);
+  if (values.watch) return watchSource(values, policyFilename, policyForSettings, policy);
   const scanned = await scanSource({
     values,
     positionals,
@@ -329,10 +329,12 @@ async function watchSource(
   values: ScanValues,
   policyFilename: string | undefined,
   policyForSettings: (settings: ScanValues['settings']) => ReturnType<PolicySource['read']>,
+  initialPolicy: ReturnType<PolicySource['read']>,
 ): Promise<number> {
   const { watchProject } = await import('./watch.js');
-  let settings = values.settings;
-  const settingsFilename = settings.filename ?? path.join(values.projectDirectory, configFileName);
+  let current = { settings: values.settings, policy: initialPolicy };
+  const settingsFilename = current.settings.filename ?? path.join(values.projectDirectory, configFileName);
+  const requiredSettings = settingsFilename === policyFilename ? settingsFilename : values['loadwise-config'];
   const logError = (error: unknown) => {
     const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : error;
     // The editor must distinguish an unusable refresh from ordinary stderr coverage notes.
@@ -347,13 +349,23 @@ async function watchSource(
       filename: policyFilename,
       settingsFilename,
       read() {
-        settings = loadSettings({ directory: values.projectDirectory, explicit: values['loadwise-config'] });
-        return policyForSettings(settings);
+        let candidateSettings: ScanValues['settings'] | undefined;
+        try {
+          candidateSettings = loadSettings({ directory: values.projectDirectory, explicit: requiredSettings });
+          const policy = policyForSettings(candidateSettings);
+          current = { settings: candidateSettings, policy };
+          return policy;
+        } catch (error) {
+          // Keep the existing error behavior for the original query-policy inputs.
+          if (settingsFilename === policyFilename || (values.policy !== undefined && candidateSettings)) throw error;
+          console.error('Keeping previous watch settings: ' + terminalSafe(errorMessage(error)));
+          return values.policy === undefined ? current.policy : policyForSettings(current.settings);
+        }
       },
     },
     onResult(result) {
       appendPrismaSchemaFindings(result, [values.project ?? '.']);
-      void printResult(result, { ...values, settings }).catch(logError);
+      void printResult(result, { ...values, settings: current.settings }).catch(logError);
     },
     onError: logError,
   });

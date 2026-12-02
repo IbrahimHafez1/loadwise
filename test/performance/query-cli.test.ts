@@ -213,6 +213,19 @@ globalThis.RegExp = new Proxy(globalThis.RegExp, {
       assert.equal(fs.statSync(marker).size, validationCount, 'the ignored file must not reach RegExp validation');
       setRegExpLevel('off');
       await expectSnapshot([expectedProject[0]], 'disabling the fixed RegExp rule');
+
+      write('app/' + policyName, '{');
+      const invalidSettings = [
+        await nextLine('invalid settings warning and report'),
+        await nextLine('invalid settings warning and report'),
+      ];
+      assert.ok(invalidSettings.some((line) => line.startsWith('Keeping previous watch settings:')));
+      const retained = invalidSettings.find((line) => line.startsWith('{'));
+      assert.ok(retained);
+      assert.deepEqual(locations(parseReport(retained)), [expectedProject[0]]);
+
+      setRegExpLevel('off');
+      await expectSnapshot([expectedProject[0]], 'restoring valid settings');
     }
     write(filename, contentsFor('Invoice'));
     await expectSnapshot([expectedProject[0]], 'enabling the Invoice policy');
