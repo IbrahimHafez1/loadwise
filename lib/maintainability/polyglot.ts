@@ -49,6 +49,64 @@ const config = packagePath('polyglot/maintainability/sgconfig.yml');
 // prefix.
 const maxCommandUnits = 28000;
 const maxFilesPerBatch = 400;
+const pythonDebuggerRule = 'python-interactive-debugger';
+
+function addPythonDebuggerFindings(file: string, matches: readonly AstGrepMatch[], findings: LocatedFinding[]): void {
+  if (
+    !file.endsWith('.py') ||
+    /(?:^|\/)(?:tests?|testing|scripts?|tools?|debug|dev|examples|fixtures)\/|(?:^|\/)(?:test_.*|.*_test|__main__|conftest|debug)\.py$/i.test(
+      file,
+    )
+  )
+    return;
+  const calls = matches.filter(({ ruleId }) => ruleId === 'python-debugger-call');
+  if (!calls.length) return;
+  const callStarts = new Set(calls.map(({ range }) => range.byteOffset.start));
+  const imports = matches.filter(({ ruleId }) => ruleId === 'python-debugger-import');
+  const guards = matches.filter(({ ruleId }) => ruleId === 'python-debugger-script-guard');
+  const wildcardImportEnd = matches.reduce(
+    (end, match) =>
+      match.ruleId === 'python-debugger-wildcard-import' ? Math.max(end, match.range.byteOffset.end) : end,
+    -1,
+  );
+  const possibleShadows = new Set<string>();
+  for (const match of matches) {
+    if (match.ruleId !== 'python-debugger-binding' || callStarts.has(match.range.byteOffset.start)) continue;
+    if (
+      match.text === 'pdb' &&
+      imports.some(
+        ({ range }) =>
+          range.byteOffset.start <= match.range.byteOffset.start && range.byteOffset.end >= match.range.byteOffset.end,
+      )
+    )
+      continue;
+    possibleShadows.add(match.text);
+  }
+  for (const call of calls) {
+    const moduleCall = call.text.startsWith('pdb');
+    const name = moduleCall ? 'pdb' : 'breakpoint';
+    const offset = call.range.byteOffset.start;
+    if (possibleShadows.has(name)) continue;
+    if (moduleCall) {
+      if (!imports.some(({ range }) => range.byteOffset.end < offset && range.byteOffset.start > wildcardImportEnd))
+        continue;
+    } else if (wildcardImportEnd !== -1) {
+      continue;
+    }
+    if (
+      guards.some(({ range }) => range.byteOffset.start <= offset && range.byteOffset.end >= call.range.byteOffset.end)
+    )
+      continue;
+    const { line, column } = call.range.start;
+    findings.push({
+      file,
+      line: line + 1,
+      column: column + 1,
+      ruleId: pythonDebuggerRule,
+      message: 'This Python call enters an interactive debugger and can pause production work.',
+    });
+  }
+}
 
 async function recordFileMatches(
   binary: string,
@@ -76,6 +134,7 @@ async function recordFileMatches(
   }
   for (const match of completeMatches) {
     if (compatibilityMatch(match)) continue;
+    if (match.ruleId.startsWith('python-debugger-')) continue;
     if (match.ruleId === 'duplicate-body-candidate') {
       if (hasRangeEnd(match)) duplicates.add(language, file, match);
     } else {
@@ -83,6 +142,7 @@ async function recordFileMatches(
       findings.push({ file, line: row + 1, column: column + 1, ruleId: match.ruleId, message: match.message });
     }
   }
+  if (language === 'Python') addPythonDebuggerFindings(file, completeMatches, findings);
 }
 
 async function scanBatch(

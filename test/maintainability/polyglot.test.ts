@@ -33,6 +33,50 @@ function fixture(context: TestContext) {
 const braced = (prefix: string, decision: string, work: string, suffix: string) => (depth: number) =>
   [prefix, ...Array(depth).fill(decision + ' {'), work, ...Array(depth).fill('}'), suffix].join('\n');
 
+test(
+  'Python reports production debugger stops and excludes shadows and development entrypoints',
+  nativeOnly,
+  async (context) => {
+    const { root, files, write } = fixture(context);
+    write('service.py', 'import pdb\n\ndef serve():\n    breakpoint()\n    pdb.set_trace()\n');
+    write('shadow.py', 'import pdb\ndef simulate(pdb, breakpoint):\n    breakpoint()\n    pdb.set_trace()\n');
+    write('nested.py', 'def init():\n    import pdb\ndef serve():\n    pdb.set_trace()\n');
+    write('hooks.py', 'def breakpoint():\n    return None\n');
+    write('hooked.py', 'from hooks import *\nimport pdb\n\ndef serve():\n    breakpoint()\n    pdb.set_trace()\n');
+    write('test_service.py', 'breakpoint()\n');
+    write('cli.py', 'if __name__ == "__main__":\n    breakpoint()\n');
+    const { findings } = await analyzePolyglot({ root, files });
+    assert.deepEqual(
+      findings
+        .filter(({ ruleId }) => ruleId === 'python-interactive-debugger')
+        .map(({ file, line }) => `${file}:${line}`)
+        .sort(),
+      ['hooked.py:6', 'service.py:4', 'service.py:5'],
+    );
+  },
+);
+
+test('Python debugger calls in the alternatives to a script guard still run on import', nativeOnly, async (context) => {
+  const { root, files, write } = fixture(context);
+  write(
+    'service.py',
+    [
+      'if __name__ == "__main__":',
+      '    breakpoint()',
+      'elif enabled:',
+      '    breakpoint()',
+      'else:',
+      '    breakpoint()',
+    ].join('\n'),
+  );
+  const { findings, unparsable } = await analyzePolyglot({ root, files });
+  assert.deepEqual(unparsable, []);
+  assert.deepEqual(
+    findings.filter(({ ruleId }) => ruleId === 'python-interactive-debugger').map(({ line }) => line),
+    [4, 6],
+  );
+});
+
 test('polyglot compares original C# bodies after retrying conditional assignments', nativeOnly, async (context) => {
   const { root, files, write } = fixture(context);
   const body = `{

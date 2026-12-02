@@ -54,6 +54,7 @@ const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --handoff] [di
   --patch  Write a read-only Git patch to redirected stdout. Compare to an apply with the same options and --no-format.
   --record-reversal  Save original text spanning the first and last edits for reversal.
   --reverse <run-id>  Preview undoing an opted-in run. Add --apply to confirm.
+  --polyglot-preview <sha256>  Review a single saved Python debugger finding, without writes.
   --recipe <name|file.cjs>  With --all, use verified-private-types or a trusted local fix recipe.
   --only   Select checkers by name. Spaces or commas separate multiple names.
   --no-verify-types  Skip Layer-2 semantic type-check verification on modified TS files.
@@ -91,6 +92,7 @@ function parseFixArgs(args: string[]) {
       patch: { type: 'boolean' },
       'record-reversal': { type: 'boolean' },
       reverse: { type: 'string' },
+      'polyglot-preview': { type: 'string' },
       only: { type: 'string', multiple: true },
       recipe: { type: 'string' },
       comments: { type: 'boolean' },
@@ -151,6 +153,8 @@ function fixTarget(values: FixValues, positionals: readonly string[]) {
 
 function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<typeof parseFixArgs>) {
   const applyAutomatic = values.apply || values.yes;
+  const polyglotPreview = values['polyglot-preview']?.toLowerCase();
+  if (polyglotPreview !== undefined && values.patch) throw new Error('Choose either --patch or --polyglot-preview.');
   if (values.patch && (applyAutomatic || values.json || values.handoff || values.review))
     throw new Error(
       '--patch is read-only and prints only a Git patch. Use it without --apply, --yes, --json, --handoff, or --review.',
@@ -164,8 +168,23 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
   if (values.handoff && (values.comments || values['no-comments'] || values['no-format']))
     throw new Error('--handoff cannot be combined with --comments, --no-comments or --no-format.');
   const ids = values.id?.flatMap((entry) => entry.split(',').map((id) => id.trim()));
+  if (polyglotPreview !== undefined) {
+    if (!/^[\da-f]{64}$/.test(polyglotPreview) || ids?.length !== 1 || !ids[0])
+      throw new Error(
+        '--polyglot-preview needs the saved SHA-256 source hash and one finding --id. Multiple edits may overlap.',
+      );
+    if (
+      applyAutomatic ||
+      values.all ||
+      values.handoff ||
+      values.review ||
+      values['record-reversal'] ||
+      values.recipe !== undefined
+    )
+      throw new Error('--polyglot-preview is read-only. It cannot use an apply or review-recording mode.');
+  }
   const dryRun = Boolean(
-    values.patch || values['dry-run'] || (!applyAutomatic && !values.all && !ids && !values.handoff),
+    values.patch || polyglotPreview || values['dry-run'] || (!applyAutomatic && !values.all && !ids && !values.handoff),
   );
   if (values['record-reversal'] && (dryRun || values.handoff))
     throw new Error('--record-reversal requires an applied run with --apply, --all, or --id.');
@@ -175,6 +194,8 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
     throw new Error('--recipe needs --all and a recipe name or local filename.');
   }
   const target = fixTarget(values, positionals);
+  if (polyglotPreview && target.selected && (target.selected.length !== 1 || target.selected[0] !== 'maint'))
+    throw new Error('--polyglot-preview only supports the maintainability checker.');
   const rules = (values.rule ?? []).flatMap((entry) => entry.split(',').map((rule) => rule.trim()));
   if (rules.includes('')) throw new Error('--rule must be a nonempty rule ID for each selection.');
   if (rules.length) {
@@ -201,6 +222,7 @@ function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<
     requestReview: Boolean(values.review),
     json: Boolean(values.json),
     patch: Boolean(values.patch),
+    polyglotPreview,
     recipe: values.recipe,
     comments: !values['no-comments'],
     format: !values['no-format'],
@@ -434,14 +456,29 @@ async function runFix(args: string[]): Promise<number> {
     json,
     patch,
     recordReversal,
+    polyglotPreview,
     format,
     verifyTypes,
     scope,
     scopeArgs,
   } = options;
   const action = dryRun ? 'Previewing fixes' : 'Applying fixes';
-  const scannedAll = await scanForFixes(selected, scopeArgs, json || handoff || patch ? undefined : action);
+  const scannedAll = await scanForFixes(
+    polyglotPreview ? ['maint'] : selected,
+    scopeArgs,
+    json || handoff || patch || polyglotPreview ? undefined : action,
+  );
   const scanned = selectFindingIds(rules ? scannedAll.filter((finding) => rules.has(finding.ruleId)) : scannedAll, ids);
+  if (polyglotPreview) {
+    const { previewPythonDebugger } = await import('./fix/fix-polyglot-preview.js');
+    await previewPythonDebugger(scanned[0], {
+      directory: scope.directory,
+      sourceHash: polyglotPreview,
+      guard: fixScopeGuard(scope),
+      json,
+    });
+    return 0;
+  }
   if (handoff) {
     console.log(terminalSafe(formatHandoff(scanned, selected, scopeArgs, rules)));
     return 0;

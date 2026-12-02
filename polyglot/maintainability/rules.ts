@@ -24,6 +24,32 @@ interface RulesOptions {
   includeDuplicates?: boolean;
 }
 
+const pythonDebugEvidence = [
+  {
+    id: 'python-debugger-call',
+    rule: { any: [{ pattern: 'breakpoint($$$ARGS)' }, { pattern: 'pdb.set_trace($$$ARGS)' }] },
+  },
+  { id: 'python-debugger-binding', rule: { kind: 'identifier', regex: '^(?:breakpoint|pdb)$' } },
+  { id: 'python-debugger-import', rule: { pattern: 'import pdb', inside: { kind: 'module' } } },
+  { id: 'python-debugger-wildcard-import', rule: { kind: 'wildcard_import' } },
+  {
+    id: 'python-debugger-script-guard',
+    rule: {
+      kind: 'block',
+      inside: {
+        field: 'consequence',
+        kind: 'if_statement',
+        has: { field: 'condition', regex: '^__name__\\s*==\\s*[\'"]__main__[\'"]$' },
+      },
+    },
+  },
+].map((evidence) => ({
+  ...evidence,
+  language: 'Python',
+  severity: 'warning',
+  message: 'Python debugger binding evidence.',
+}));
+
 type LanguageEntry = [
   name: string,
   parser: string,
@@ -189,7 +215,13 @@ function rulesFor(language: string, { includeDuplicates = true }: RulesOptions =
     rule: { kind: 'ERROR' },
     message: 'The parser encountered invalid or unsupported syntax.',
   };
-  return [diagnostic, parseError, includeDuplicates && duplicateRule(language), parser === 'CSharp' && csharpCandidate]
+  return [
+    diagnostic,
+    parseError,
+    includeDuplicates && duplicateRule(language),
+    parser === 'CSharp' && csharpCandidate,
+    ...(language === 'Python' ? pythonDebugEvidence : []),
+  ]
     .filter(Boolean)
     .map((rule) => JSON.stringify(rule))
     .join('\n---\n');
