@@ -513,7 +513,7 @@ function pushesSettledBatch(reference: Identifier, checker: CheckerAdapter): boo
   return ts.isCallExpression(aggregate) && isGlobalMethodCall(aggregate, 'Promise', 'all', checker);
 }
 
-// A local helper can prove settlement even during a file-only scan without dependency types.
+// A helper-local accumulator can prove settlement even when dependency types are unavailable.
 function awaitsLocalSettledBatches(source: Expression, checker: CheckerAdapter): boolean {
   const call = unwrapExpression(source);
   if (!ts.isCallExpression(call)) return false;
@@ -538,6 +538,7 @@ function awaitsLocalSettledBatches(source: Expression, checker: CheckerAdapter):
   const binding = valueSymbol(result, checker);
   const declaration = binding?.valueDeclaration;
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  if (ts.findAncestor(declaration, ts.isFunctionLike) !== helper) return false;
   if (containsMatchingNode(helper.body, (node) => ts.isReturnStatement(node) && node !== returned)) return false;
   const references = (identifiersByName(helper.body).get(result.text) ?? []).filter(
     (reference) =>

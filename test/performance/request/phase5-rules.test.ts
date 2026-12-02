@@ -142,6 +142,32 @@ test('unbounded-promise-all keeps unproven or subsequently mutated await results
   );
 });
 
+test('unbounded-promise-all keeps accumulators shared outside the helper visible', () => {
+  const source = `
+    const shared: unknown[] = [];
+    async function readBatches(ids: string[], read: (id: string) => Promise<unknown>) {
+      for (let index = 0; index < ids.length; index += 5) {
+        shared.push(...await Promise.all(ids.slice(index, index + 5).map(read)));
+      }
+      return shared;
+    }
+    async function finish(ids: string[], read: (id: string) => Promise<unknown>) {
+      const values = await readBatches(ids, read);
+      shared.push(...ids.map(read));
+      await Promise.all(values);
+    }
+  `;
+  const closure = `function makeHandler() {${source}\nreturn finish;\n}`;
+  for (const candidate of [source, closure]) {
+    assert.deepEqual(
+      lint(candidate)
+        .filter(({ ruleId }) => ruleId === 'unbounded-promise-all')
+        .map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [['unbounded-promise-all', 12, 13]],
+    );
+  }
+});
+
 test('unbounded-promise-all stays quiet for small array literals, p-limit, and chunking loops', () => {
   const smallLiteral = `async function loadPair(a: () => Promise<number>, b: () => Promise<string>) {
     return Promise.all([a(), b()]);
