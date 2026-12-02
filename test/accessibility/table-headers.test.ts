@@ -38,3 +38,43 @@ test('only complete relationships in static tables support a header review', () 
     assert.deepEqual(findings(source), [], source);
   assert.deepEqual(findings(`<template><table><caption>Sales</caption>${rows}</table></template>`, 'Table.vue'), []);
 });
+
+test('defers tables with inline styles on the table or an ancestor', () => {
+  const table = `<table><caption>Sales</caption>${rows}</table>`;
+  for (const source of [
+    table.replace('<table>', '<table style="display:none">'),
+    `<div style="visibility:hidden">${table}</div>`,
+  ])
+    assert.deepEqual(findings(source), [], source);
+  assert.deepEqual(
+    findings(table).map(({ line, column }) => [line, column]),
+    [[1, 1]],
+  );
+});
+
+test('character references that render only whitespace do not provide a table name', () => {
+  for (const caption of ['&#32;', '&#X0020', '&nbsp;&Tab;&#10;', '&ThickSpace;']) {
+    const table = `<table><caption>${caption}</caption>${rows}</table>`;
+    assert.deepEqual(findings(table), [], table);
+  }
+  assert.deepEqual(findings(`<table aria-label="&#32;">${rows}</table>`), []);
+  for (const caption of ['&#83;ales', 'Sales &amp; costs']) {
+    const table = `<table><caption>${caption}</caption>${rows}</table>`;
+    assert.deepEqual(
+      findings(table).map(({ line, column }) => [line, column]),
+      [[1, 1]],
+    );
+  }
+});
+
+test('a named keypad layout is quiet while data tables may contain an action cell', () => {
+  const controls =
+    '<tr><td><button>1</button></td><td><button>2</button></td></tr>' +
+    '<tr><td><button>3</button></td><td><span><button>4</button></span></td></tr>';
+  assert.deepEqual(findings(`<table aria-label="Calculator keypad">${controls}</table>`), []);
+  const sales = `<table><caption>Sales</caption>${rows.replace('18', '<button>Details</button>')}</table>`;
+  assert.deepEqual(
+    findings(sales).map(({ line, column }) => [line, column]),
+    [[1, 1]],
+  );
+});

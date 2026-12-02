@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A static HTML table has a caption or explicit label, at least two rows and columns, and no header cells or header roles.
+A static HTML table has a nonblank caption or explicit label, at least two rows and columns, and no header cells or header roles. Inline styles and grids with a native form control in every cell make visibility or data-table intent uncertain.
 
 ## How to review or fix
 

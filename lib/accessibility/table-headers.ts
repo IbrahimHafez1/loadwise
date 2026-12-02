@@ -4,6 +4,10 @@ import { finding, hasAttribute, isPossiblyHidden } from './rule-utilities.js';
 import type { ElementRule } from './rules.js';
 
 const tableSections: ReadonlySet<string> = new Set(['thead', 'tbody', 'tfoot']);
+const nativeControls: ReadonlySet<string> = new Set(['button', 'input', 'select', 'textarea']);
+const namedWhitespace =
+  /&(?:nbsp;?|(?:NewLine|Tab|NonBreakingSpace|ensp|emsp|emsp13|emsp14|numsp|puncsp|thinsp|ThinSpace|hairsp|VeryThinSpace|MediumSpace|ThickSpace);)/g;
+const numericReference = /&#(?:[xX]([0-9a-fA-F]+)|([0-9]+));?/g;
 const minimumDataTableRows = 2;
 const minimumDataTableColumns = 2;
 
@@ -12,8 +16,26 @@ function uncertainTableMarkup(element: MarkupElement): boolean {
     !element.isIntrinsic ||
     element.hasSpreadAttributes ||
     element.isConditional === true ||
+    hasAttribute(element, 'style') ||
     ['iframe', 'slot', 'template'].includes(element.tagName)
   );
+}
+
+function hasNonblankName(text: string | undefined): boolean {
+  if (!text) return false;
+  // The markup reader preserves source text. Only references that decode to whitespace affect this check.
+  const normalized = text.replaceAll(namedWhitespace, ' ').replaceAll(numericReference, (reference, hex, decimal) => {
+    const codePoint = Number.parseInt(hex ?? decimal, hex === undefined ? 10 : 16);
+    return codePoint <= 0x10ffff && !String.fromCodePoint(codePoint).trim() ? ' ' : reference;
+  });
+  return Boolean(normalized.trim());
+}
+
+function cellHasControl(cell: MarkupElement): boolean {
+  for (const element of walkElements(cell.children)) {
+    if (nativeControls.has(element.tagName)) return true;
+  }
+  return false;
 }
 
 const dataTableMissingHeaders: ElementRule = (table, { document, ancestors, includesOtherTemplates, isStaticHtml }) => {
@@ -35,7 +57,10 @@ const dataTableMissingHeaders: ElementRule = (table, { document, ancestors, incl
   }
 
   const captions = table.children.filter((child) => child.tagName === 'caption');
-  if (captions.length > 1 || (!staticAttributeText(table, 'aria-label')?.trim() && !captions[0]?.staticText?.trim()))
+  if (
+    captions.length > 1 ||
+    (!hasNonblankName(staticAttributeText(table, 'aria-label')) && !hasNonblankName(captions[0]?.staticText))
+  )
     return [];
   const rows = table.children.flatMap((child) => {
     if (child.tagName === 'caption') return [];
@@ -53,6 +78,8 @@ const dataTableMissingHeaders: ElementRule = (table, { document, ancestors, incl
     )
       return [];
   }
+  // An interactive control in every cell may be a keypad or form layout.
+  if (rows.every((row) => row.children.every(cellHasControl))) return [];
   return [
     finding(
       document,
