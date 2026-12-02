@@ -481,6 +481,79 @@ test('a malformed tRPC factory is reported even when neither router inventory ca
   );
 });
 
+test('a malformed root with a provable imported tRPC factory marks comparison incomplete', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const api =
+    "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) }); const broken = ;";
+  const root = repository(context, { 'factory.ts': factory, 'api.ts': api }, { 'api.ts': api + '\n// changed' });
+  const stderr = context.mock.method(console, 'error', () => {});
+  const result = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(result.findings, []);
+  assert.ok(stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*invalid syntax/i.test(String(message))));
+});
+
+test('an unrelated malformed helper call is not tRPC factory evidence', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const api = t.router({});";
+  const config = "import { helper } from './helper'; export const value = helper();";
+  const helper = 'export const helper = ;';
+  const root = repository(
+    context,
+    { 'api.ts': router, 'config.ts': config, 'helper.ts': helper },
+    { 'helper.ts': helper + '\n// changed' },
+  );
+  const result = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(result.incomplete, undefined);
+  assert.deepEqual(result.findings, []);
+});
+
+test('an unreadable unchanged Protobuf worktree root marks dependency-only comparison incomplete', (context) => {
+  const source = 'import "types.proto"; service Orders { rpc Get (Order) returns (Order); }';
+  const root = repository(
+    context,
+    { 'api.proto': source, 'types.proto': 'message Order { string id = 1; }' },
+    { 'types.proto': 'message Order { int32 id = 1; }' },
+  );
+  const file = path.join(root, 'api.proto');
+  const readFile = fs.readFileSync;
+  context.mock.method(fs, 'readFileSync', (...call: Parameters<typeof readFile>) => {
+    if (call[0] === file) throw new Error('worktree fixture unavailable');
+    return readFile(...call);
+  });
+  const stderr = context.mock.method(console, 'error', () => {});
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+  assert.ok(
+    stderr.mock.calls.some(({ arguments: [message] }) => /api\.proto.*source.*unavailable/i.test(String(message))),
+  );
+});
+
+test('Protobuf falls back only when the preferred import is absent', (context) => {
+  const api = 'import "types.proto"; message Result { Order value = 1; }';
+  const source = 'message Order { string id = 1; }';
+  const root = repository(
+    context,
+    { 'src/api.proto': api, 'src/types.proto': source, 'types.proto': source },
+    { 'src/api.proto': api + '\n// changed' },
+  );
+  const stderr = context.mock.method(console, 'error', () => {});
+  withUnavailableBaseline(context, ['src/types.proto'], () => {
+    assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+    assert.ok(
+      stderr.mock.calls.some(({ arguments: [message] }) =>
+        /Protobuf import src\/types\.proto is unavailable for comparison in src\/api\.proto/.test(String(message)),
+      ),
+    );
+  });
+
+  const absent = repository(
+    context,
+    { 'src/api.proto': api, 'types.proto': source },
+    { 'src/api.proto': api + '\n// changed' },
+  );
+  assert.equal(checkContracts({ cwd: absent, ref: 'HEAD' }).incomplete, undefined);
+});
+
 test('unreadable changed baseline roots are incomplete while newly added files have no baseline', (context) => {
   const router =
     "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const api = t.router({ get: t.procedure.query(() => null) });";

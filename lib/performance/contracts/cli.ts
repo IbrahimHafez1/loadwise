@@ -387,7 +387,13 @@ function movedProtobufRpcs(
   return moved;
 }
 
-function protobufFindings(context: ContractContext, files: string[], scanned: Set<string>, baseline: Set<string>) {
+function protobufFindings(
+  context: ContractContext,
+  files: string[],
+  scanned: Set<string>,
+  baseline: ReadonlySet<string>,
+  worktree: ReadonlySet<string>,
+) {
   const read = cacheContractReads((side, file) => readProjectFile(context, side, file));
   let incomplete = false;
   const skipped = new Set<string>();
@@ -407,7 +413,7 @@ function protobufFindings(context: ContractContext, files: string[], scanned: Se
     }
     const newText = context.deleted.has(file) ? '' : read('new', file);
     if (newText === null) {
-      if (context.changed.has(file)) unavailable(file, 'Protobuf source is unavailable.');
+      unavailable(file, 'Protobuf source is unavailable.');
       return [];
     }
     let affected = changedContractFile(context, file);
@@ -421,6 +427,8 @@ function protobufFindings(context: ContractContext, files: string[], scanned: Se
           return read(side, dependency);
         },
         movedRpcs.get(file),
+        (side, dependency) =>
+          side === 'old' ? baseline.has(dependency) : worktree.has(dependency) && !context.deleted.has(dependency),
       );
       if (!affected) return [];
       scanned.add(file);
@@ -554,7 +562,7 @@ function checkContracts({
   const protobufFiles = byFormat('.proto');
   const baseline = trpcFiles.length || protobufFiles.length ? listBaselineFiles(base, cwd) : new Set<string>();
   const trpc = trpcFindings(context, trpcFiles, comparedFormats, baseline, projectFiles, readTrpc);
-  const protobuf = protobufFindings(context, protobufFiles, comparedFormats, baseline);
+  const protobuf = protobufFindings(context, protobufFiles, comparedFormats, baseline, projectFiles);
   const findings = [
     ...openApi.findings,
     ...documents.flatMap((file) => documentFindings(context, file)),

@@ -146,7 +146,7 @@ function sourceModules(side: ContractSide, read: ModuleReader, incomplete: Set<s
     if (importedScope.source.parseDiagnostics?.length) {
       const reason = `tRPC module ${module.file} has invalid syntax.`;
       incomplete.add(reason);
-      malformed?.add(reason);
+      if (malformed && hasTrpcInitializer(importedScope)) malformed.add(reason);
       return;
     }
     const localName = importedScope.exported.get(binding.name);
@@ -262,7 +262,7 @@ export function hasTrpcInitializerImport(text: string, file: string): boolean {
 
 function hasRouterEvidence(scope: Scope, lookup: Lookup): boolean {
   if (hasTrpcInitializer(scope)) return true;
-  if (scope.source.parseDiagnostics?.length) return false;
+  // The parser can retain a valid router declaration before a later syntax error.
   for (const name of scope.exported.values()) {
     const expression = name && scope.values.get(name);
     if (expression && inventory({ scope, expression }, lookup)) return true;
@@ -295,12 +295,21 @@ export function traceBaselineTrpcModules(text: string, file: string, read: Modul
   }
 }
 
-function hasLocalCall(scope: Scope, expression: ts.Expression): boolean {
-  const root = resolve({ scope, expression }, (local, name) => {
+function hasLocalRouterCall(scope: Scope, expression: ts.Expression): boolean {
+  const localValue: Lookup = (local, name) => {
     const value = local.values.get(name);
     if (value) return { scope: local, expression: value };
-  });
-  return root !== undefined && ts.isCallExpression(root.expression);
+  };
+  const root = resolve({ scope, expression }, localValue);
+  if (!root || !ts.isCallExpression(root.expression)) return false;
+  const callee = root.expression.expression;
+  const resolved = resolve({ scope, expression: callee }, localValue)?.expression ?? callee;
+  const name = ts.isPropertyAccessExpression(resolved)
+    ? resolved.name.text
+    : ts.isIdentifier(resolved)
+      ? scope.imports.get(resolved.text)?.name
+      : undefined;
+  return name === 'router' || name === 'mergeRouters';
 }
 
 export function trpcRouterSignatures(text: string, file: string, side: ContractSide, read: ModuleReader) {
@@ -361,7 +370,7 @@ export function compareTrpc(
     const newRoot = newName && after.values.get(newName);
     const next = newRoot ? inventory({ scope: after, expression: newRoot }, newLookup) : undefined;
     if (previous || next) unavailable.forEach((reason) => incomplete.add(reason));
-    else if (malformed.size && (hasLocalCall(before, oldRoot) || (newRoot && hasLocalCall(after, newRoot))))
+    else if (malformed.size && (hasLocalRouterCall(before, oldRoot) || (newRoot && hasLocalRouterCall(after, newRoot))))
       malformed.forEach((reason) => incomplete.add(reason));
     if (!previous) continue;
     if (!next && (after.exported.has(name) || after.runtimeWildcard)) {

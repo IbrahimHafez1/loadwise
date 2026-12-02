@@ -10,6 +10,7 @@ type ProtoImport = { filename: string; required: boolean };
 type Module = { imports: ProtoImport[]; messages: Message[]; enums: string[]; operations: Rpc[] };
 type Snapshot = { root: Module; messages: Set<string>; enums: Set<string>; unavailable: Set<string> };
 type ReadProto = (side: ContractSide, file: string) => string | null;
+type HasProto = (side: ContractSide, file: string) => boolean;
 
 const identifier = /^[a-z_][a-z0-9_]*$/i;
 const rpcType = String.raw`(?:stream )?(?:\. )?[a-zA-Z_]\w*(?: \. [a-zA-Z_]\w*)*`;
@@ -125,7 +126,7 @@ function protobufModule(text: string): Module {
   return { imports, messages, enums, operations };
 }
 
-function snapshot(side: ContractSide, file: string, text: string, read: ReadProto): Snapshot {
+function snapshot(side: ContractSide, file: string, text: string, read: ReadProto, exists?: HasProto): Snapshot {
   const root = protobufModule(text);
   const messages = new Set(root.messages.map(({ name }) => name));
   const enums = new Set(root.enums);
@@ -144,7 +145,13 @@ function snapshot(side: ContractSide, file: string, text: string, read: ReadProt
           break;
         }
         const imported = read(side, candidate);
-        if (imported === null) continue;
+        if (imported === null) {
+          if (!exists?.(side, candidate)) continue;
+          // A failed read of a preferred file must not substitute a differently scoped declaration.
+          unavailable.add(candidate);
+          resolved = true;
+          break;
+        }
         seen.add(candidate);
         try {
           const child = protobufModule(imported);
@@ -190,9 +197,10 @@ export function compareProtobuf(
   file: string,
   read: ReadProto,
   movedRpcs?: ReadonlySet<string>,
+  exists?: HasProto,
 ) {
-  const before = snapshot('old', file, oldText, read);
-  const after = snapshot('new', file, newText, read);
+  const before = snapshot('old', file, oldText, read, exists);
+  const after = snapshot('new', file, newText, read, exists);
   const nextMessages = new Map(after.root.messages.map((message) => [message.name, message]));
   const nextRpcs = new Set(after.root.operations.map(({ name }) => name));
   const oldLocations = createPositionIndex(oldText);
