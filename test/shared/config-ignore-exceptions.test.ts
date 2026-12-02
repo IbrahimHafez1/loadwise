@@ -213,3 +213,55 @@ test('unverified tracked infrastructure activates Security and reports only in-s
     assert.equal(scanProjectFiles([directory]).skippedFiles, undefined);
   }
 });
+
+test('overlapping roots clear a parent omission only when one actually reads that path', (context) => {
+  const directory = tempDirectory(context, 'loadwise-overlapping-tracked-');
+  const nested = path.join(directory, 'package');
+  const parent = path.join(nested, 'components');
+  const tracked = path.join(parent, 'Preview.vue');
+  fs.mkdirSync(parent, { recursive: true });
+  fs.writeFileSync(tracked, '<template><p>Preview</p></template>');
+  for (const args of [
+    ['init', '-q'],
+    ['add', '.'],
+  ]) {
+    const result = spawnSync('git', args, { cwd: directory, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  const alternate = path.join(directory, 'shared');
+  const readable = path.join(alternate, 'Preview.vue');
+  fs.mkdirSync(alternate);
+  fs.writeFileSync(readable, '<template><p>Preview</p></template>');
+  const canonical = fs.realpathSync.native;
+  context.mock.method(fs.realpathSync, 'native', (...args: Parameters<typeof canonical>) =>
+    args[0] === parent ? canonical(alternate) : canonical(...args),
+  );
+  const note = context.mock.method(console, 'error', () => {});
+  const inScope = (file: string) => file === tracked;
+  for (const roots of [
+    [nested, directory],
+    [directory, nested],
+  ]) {
+    const result = scanProjectFiles(roots, inScope);
+    assert.equal(result.scannedFiles, 1);
+    assert.equal(result.skippedFiles, undefined);
+  }
+  assert.equal(note.mock.callCount(), 0);
+
+  fs.writeFileSync(readable, Buffer.from([0]));
+  const binary = scanProjectFiles([nested, directory], inScope);
+  assert.equal(binary.scannedFiles, 0);
+  assert.match(binary.skippedFiles?.[0]?.reason ?? '', /parent could not be verified/);
+
+  fs.writeFileSync(readable, ' '.repeat((1 << 20) + 1));
+  const oversized = scanProjectFiles([nested, directory], inScope);
+  assert.equal(oversized.scannedFiles, 0);
+  assert.equal(oversized.skippedFiles?.length, 1);
+  assert.match(oversized.skippedFiles?.[0]?.reason ?? '', /exceeds the 1 MiB analysis limit/);
+
+  fs.writeFileSync(readable, '<template lang="pug">p Preview</template>');
+  const unsupported = scanProjectFiles([nested, directory], inScope);
+  assert.equal(unsupported.scannedFiles, 1);
+  assert.equal(unsupported.skippedFiles?.length, 1);
+  assert.match(unsupported.skippedFiles?.[0]?.reason ?? '', /unsupported preprocessor/);
+});

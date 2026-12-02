@@ -77,7 +77,7 @@ function filesToRead(
   isChangedFile: PathPredicate | undefined,
   isIgnored: PathPredicate | undefined,
   shouldCheckMarkup: PathPredicate | undefined,
-  skippedFiles: Map<string, SkippedFile>,
+  unverifiedPaths: Set<string>,
 ) {
   const {
     files,
@@ -90,11 +90,7 @@ function filesToRead(
   } = listProjectFiles(root, isIgnored);
   for (const file of unverifiedTrackedFiles ?? []) {
     if (isSkippedFile(file) || isChangedFile?.(file) === false) continue;
-    recordFileSkip(
-      skippedFiles,
-      reportPath(file),
-      'Tracked file parent could not be verified inside the workspace. Check directory permissions and links.',
-    );
+    unverifiedPaths.add(reportPath(file));
   }
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
   function readable(selected: readonly string[]) {
@@ -169,15 +165,17 @@ function scanProjectFiles(
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles = new Map<string, SkippedFile>();
+  const unverifiedPaths = new Set<string>();
   let scannedFiles = 0;
   const files = new Map(
-    roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup, skippedFiles)),
+    roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup, unverifiedPaths)),
   );
   for (const [absolute, readPath] of files) {
     const file = reportPath(absolute);
     const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
     const text = readScannedFile(readPath, checkMarkup ? file : undefined, skippedFiles);
     if (text === undefined) continue;
+    unverifiedPaths.delete(file);
     scannedFiles++;
     const fileFindings = findingsFor(file, text);
     const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
@@ -188,6 +186,14 @@ function scanProjectFiles(
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);
     for (const finding of fileFindings) findings.push(completeFinding(file, finding, review?.(finding)));
+  }
+  // Another selected root may have safely read the same path. Keep read and parser skips when present.
+  for (const file of unverifiedPaths) {
+    recordFileSkip(
+      skippedFiles,
+      file,
+      'Tracked file parent could not be verified inside the workspace. Check directory permissions and links.',
+    );
   }
   findings.sort((first, second) => first.file.localeCompare(second.file) || first.line - second.line);
   return { scannedFiles, findings, ...(skippedFiles.size && { skippedFiles: [...skippedFiles.values()] }) };
