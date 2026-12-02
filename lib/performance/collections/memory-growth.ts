@@ -39,9 +39,19 @@ const STARTUP_FUNCTION =
 const LIST_CACHE_NAME = /cache|memo|history/i;
 const WRITE_METHODS = new Set(['set', 'add', 'push']);
 const READ_METHODS = new Set(['get', 'has']);
-// Any use of these shows the collection is trimmed, measured or reset, so it may be bounded
-// elsewhere.
-const BOUNDING_MEMBERS = new Set(['delete', 'clear', 'size', 'length', 'shift', 'pop', 'splice', 'unshift']);
+// Any use of these shows the collection is trimmed or reset, so it may be bounded elsewhere.
+const EVICTION_MEMBERS = new Set(['delete', 'clear', 'shift', 'pop', 'splice', 'unshift']);
+const SIZE_MEMBERS = new Set(['size', 'length']);
+const COMPARISON_TOKENS = new Set([
+  ts.SyntaxKind.LessThanToken,
+  ts.SyntaxKind.LessThanEqualsToken,
+  ts.SyntaxKind.GreaterThanToken,
+  ts.SyntaxKind.GreaterThanEqualsToken,
+  ts.SyntaxKind.EqualsEqualsToken,
+  ts.SyntaxKind.EqualsEqualsEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsToken,
+  ts.SyntaxKind.ExclamationEqualsEqualsToken,
+]);
 const SCOPE_OPTOUT_ARGUMENTS = /REQUEST|TRANSIENT/;
 const REQUEST_SCOPED_NAMES = /^(?:res|response|reply|next|h)$/;
 
@@ -93,12 +103,31 @@ interface GrowthFinding {
 function isEmptyCollection(initializer: Expression | undefined): CollectionShape | undefined {
   const value = unwrap(initializer);
   if (!value) return;
-  if (ts.isObjectLiteralExpression(value) && value.properties.length === 0) return 'object';
-  if (ts.isArrayLiteralExpression(value) && value.elements.length === 0) return 'array';
-  if (ts.isNewExpression(value) && ts.isIdentifier(value.expression) && !value.arguments?.length) {
+  if (ts.isObjectLiteralExpression(value)) return 'object';
+  if (ts.isArrayLiteralExpression(value)) return 'array';
+  if (ts.isNewExpression(value) && ts.isIdentifier(value.expression) && (value.arguments?.length ?? 0) <= 1) {
     if (value.expression.text === 'Map') return 'map';
     if (value.expression.text === 'Set') return 'set';
   }
+}
+
+function isSizeCapCheck(access: PropertyAccessExpression): boolean {
+  let current: Node = access;
+  while (
+    current.parent &&
+    (ts.isParenthesizedExpression(current.parent) ||
+      (ts.isBinaryExpression(current.parent) && !COMPARISON_TOKENS.has(current.parent.operatorToken.kind)))
+  ) {
+    current = current.parent;
+  }
+  const parent = current.parent;
+  if (!parent) return false;
+  if (ts.isBinaryExpression(parent) && COMPARISON_TOKENS.has(parent.operatorToken.kind)) return true;
+  if (ts.isPrefixUnaryExpression(parent) && parent.operator === ts.SyntaxKind.ExclamationToken) return true;
+  return (
+    (ts.isIfStatement(parent) || ts.isWhileStatement(parent) || ts.isDoStatement(parent)) &&
+    parent.expression === current
+  );
 }
 
 function isLiteralKey(key: Expression | undefined): boolean {
@@ -122,7 +151,9 @@ function classifyUse(reference: Node): CollectionUse {
   const parent = reference.parent;
   if (ts.isPropertyAccessExpression(parent) && parent.expression === reference) {
     const member = parent.name.text;
-    if (BOUNDING_MEMBERS.has(member)) return { kind: 'bounded' };
+    if (EVICTION_MEMBERS.has(member)) return { kind: 'bounded' };
+    if (member === 'length' && isAssignmentTarget(parent)) return { kind: 'bounded' };
+    if (SIZE_MEMBERS.has(member)) return { kind: isSizeCapCheck(parent) ? 'bounded' : 'read' };
     const call = parent.parent;
     const isCall = ts.isCallExpression(call) && call.expression === parent;
     if (isCall && WRITE_METHODS.has(member)) {
