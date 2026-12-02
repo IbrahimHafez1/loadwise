@@ -3,7 +3,7 @@ import { isUnshadowedGlobal, staticMemberName } from '../../shared/analysis/ast-
 import { walkNodes } from '../../reliability/walk.js';
 import { findRepeatOwner, outerExpression, standardInterface } from './repeated.js';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
-import type { CallExpression, NewExpression, Node, SourceFile, WhileStatement } from 'typescript';
+import type { CallExpression, NewExpression, Node, SourceFile, Statement } from 'typescript';
 
 const overwritten = new WeakMap<CheckerAdapter, WeakMap<SourceFile, boolean>>();
 const matchMethods = new Set(['test', 'exec']);
@@ -87,9 +87,9 @@ function validPattern(pattern: string, flags: string | undefined): boolean {
   }
 }
 
-function immediatelyBreaksAfter(loop: WhileStatement, call: CallExpression): boolean {
-  if (!ts.isBlock(loop.statement) || loop.statement.statements.length !== 2) return false;
-  const [match, exit] = loop.statement.statements;
+function immediatelyBreaksAfter(body: Statement, call: CallExpression): boolean {
+  if (!ts.isBlock(body) || body.statements.length !== 2) return false;
+  const [match, exit] = body.statements;
   return (
     ts.isExpressionStatement(match) &&
     ts.skipOuterExpressions(match.expression) === call &&
@@ -101,9 +101,12 @@ function immediatelyBreaksAfter(loop: WhileStatement, call: CallExpression): boo
 function inRepeatedWork(node: NewExpression, call: CallExpression, checker: CheckerAdapter): boolean {
   const owner = findRepeatOwner(node, checker);
   if (!owner) return false;
-  if (ts.isWhileStatement(owner) && immediatelyBreaksAfter(owner, call)) return false;
-  if (ts.isDoStatement(owner) || ts.isWhileStatement(owner))
-    return ts.skipOuterExpressions(owner.expression).kind !== ts.SyntaxKind.FalseKeyword;
+  if (ts.isDoStatement(owner) || ts.isWhileStatement(owner)) {
+    return (
+      ts.skipOuterExpressions(owner.expression).kind !== ts.SyntaxKind.FalseKeyword &&
+      !immediatelyBreaksAfter(owner.statement, call)
+    );
+  }
   return true;
 }
 

@@ -24,6 +24,7 @@ const source = `function scan(values: string[], pattern: string, flags: string) 
   for (const item of ['one']) new RegExp('abc').test(item);
   do { new RegExp('abc').test(pattern); } while (false);
   while (true) { new RegExp('abc').test(pattern); break; }
+  do { new RegExp('abc').test(pattern); break; } while (true);
 }
 function custom(RegExp: new (text: string) => { test(value: string): boolean }, values: string[]) {
   for (const value of values) new RegExp('abc').test(value);
@@ -78,10 +79,18 @@ function assertCanBypassBreak(scan: (input: string) => readonly Finding[]): void
     if (repeat) continue;
     break;
   }
+  do {
+    new RegExp('def').test(value);
+    if (repeat) continue;
+    break;
+  } while (repeat);
 }`).filter((finding) => finding.ruleId === ruleId);
   assert.deepEqual(
     findings.map(({ line, column }) => [line, column]),
-    [[3, 5]],
+    [
+      [3, 5],
+      [8, 5],
+    ],
   );
 }
 
