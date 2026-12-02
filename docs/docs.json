@@ -229,6 +229,7 @@
                   "rules/reliability/crlf-unsafe-line-split",
                   "rules/reliability/csharp-async-void",
                   "rules/reliability/csharp-disposable-without-using",
+                  "rules/reliability/csharp-sync-task-wait-in-async",
                   "rules/reliability/db-pool-client-not-released",
                   "rules/reliability/discarded-error-result",
                   "rules/reliability/drizzle-unfiltered-write",
@@ -248,6 +249,7 @@
                   "rules/reliability/java-resource-without-try",
                   "rules/reliability/java-shared-date-format",
                   "rules/reliability/json-parse-unguarded",
+                  "rules/reliability/kotlin-run-blocking-in-suspend",
                   "rules/reliability/loop-index-past-length",
                   "rules/reliability/mongoose-aggregate-uncast-id",
                   "rules/reliability/nan-comparison",
@@ -728,6 +730,10 @@
       "destination": "/rules/performance/csharp-string-concat-in-loop"
     },
     {
+      "source": "/rules/csharp-sync-task-wait-in-async",
+      "destination": "/rules/reliability/csharp-sync-task-wait-in-async"
+    },
+    {
       "source": "/rules/data-access-boundary",
       "destination": "/rules/maintainability/data-access-boundary"
     },
@@ -1114,6 +1120,10 @@
     {
       "source": "/rules/known-reads-awaited-serially",
       "destination": "/rules/performance/known-reads-awaited-serially"
+    },
+    {
+      "source": "/rules/kotlin-run-blocking-in-suspend",
+      "destination": "/rules/reliability/kotlin-run-blocking-in-suspend"
     },
     {
       "source": "/rules/large-class",
