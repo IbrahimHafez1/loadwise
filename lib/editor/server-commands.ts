@@ -198,13 +198,30 @@ async function showDismissed(context: ServerContext): Promise<void> {
   const dismissed = allDismissed(context);
   if (!dismissed.length) return window.showInformationMessage('No Loadwise findings are dismissed.');
   const restoreAll = { title: 'Restore all (' + dismissed.length + ')' };
-  const restoreOne = dismissed.slice(0, maxRestoreButtons).map((_item, index) => ({ title: 'Restore ' + (index + 1) }));
   const message = ['Dismissed Loadwise findings:', ...dismissed.map(describe)].join('\n');
-  const picked = await window.showInformationMessage(message, restoreAll, ...restoreOne);
-  if (!picked) return;
-  if (picked === restoreAll || picked.title === restoreAll.title) return restore(context, dismissed);
-  const index = restoreOne.findIndex((action) => action.title === picked.title);
-  if (index !== -1) await restore(context, [dismissed[index]]);
+  let offset = 0;
+  for (;;) {
+    const page = dismissed.slice(offset, offset + maxRestoreButtons);
+    const restoreOne = page.map((_item, index) => ({ title: 'Restore ' + (offset + index + 1) }));
+    const navButtons = [
+      ...(offset > 0 ? [{ title: 'Previous' }] : []),
+      ...(offset + maxRestoreButtons < dismissed.length ? [{ title: 'Next' }] : []),
+    ];
+    const picked = await window.showInformationMessage(message, restoreAll, ...restoreOne, ...navButtons);
+    if (!picked) return;
+    if (picked === restoreAll || picked.title === restoreAll.title) return restore(context, dismissed);
+    if (picked.title === 'Next') {
+      offset += maxRestoreButtons;
+      continue;
+    }
+    if (picked.title === 'Previous') {
+      offset = Math.max(0, offset - maxRestoreButtons);
+      continue;
+    }
+    const index = restoreOne.findIndex((action) => action.title === picked.title);
+    if (index !== -1) return restore(context, [dismissed[offset + index]]);
+    return;
+  }
 }
 
 // With a dismissal entry it restores that one; without arguments it restores every dismissal.

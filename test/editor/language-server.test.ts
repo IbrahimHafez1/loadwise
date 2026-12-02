@@ -489,6 +489,60 @@ test('dismissing persists to .loadwise/dismissed.json, hides the diagnostic, and
   await until(() => client.diagnostics.get(uri)?.length === 4, 'restore all');
 });
 
+test('showDismissed pages beyond ten entries so any individual dismissal can be restored', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+  });
+  seedOrders(workspace);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => (client.diagnostics.get(uri)?.length ?? 0) === 4, 'initial diagnostics');
+
+  const stored = path.join(workspace.root, '.loadwise', 'dismissed.json');
+  fs.mkdirSync(path.dirname(stored), { recursive: true });
+  const eleven = Array.from({ length: 11 }, (_, i) => ({
+    file: 'orders.ts',
+    ruleId: `rule-${i + 1}`,
+    lineText: `line-${i + 1}`,
+  }));
+  fs.writeFileSync(stored, JSON.stringify(eleven));
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: pathToFileURL(stored).href, type: 2 }] });
+  await new Promise((r) => setTimeout(r, 100));
+
+  let page = 0;
+  const seenActions: unknown[][] = [];
+  client.onRequest('window/showMessageRequest', (params) => {
+    const actions = list(record(params).actions);
+    seenActions.push(titles(actions));
+    page += 1;
+    if (page === 1) return actions.find((a) => record(a).title === 'Next');
+    return actions.find((a) => record(a).title === 'Restore 11');
+  });
+  await client.request('workspace/executeCommand', { command: 'loadwise.showDismissed', arguments: [] });
+  assert.deepEqual(seenActions[0], [
+    'Restore all (11)',
+    'Restore 1',
+    'Restore 2',
+    'Restore 3',
+    'Restore 4',
+    'Restore 5',
+    'Restore 6',
+    'Restore 7',
+    'Restore 8',
+    'Restore 9',
+    'Restore 10',
+    'Next',
+  ]);
+  assert.deepEqual(seenActions[1], ['Restore all (11)', 'Restore 11', 'Previous']);
+  const remaining: Array<{ ruleId: string }> = JSON.parse(fs.readFileSync(stored, 'utf8'));
+  assert.equal(remaining.length, 10);
+  assert.deepEqual(
+    remaining.map((entry) => entry.ruleId),
+    eleven.slice(0, 10).map((entry) => entry.ruleId),
+  );
+});
+
 test('the severity and codeLens settings apply from initialization options and configuration changes', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',
