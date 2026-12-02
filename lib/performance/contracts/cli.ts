@@ -15,7 +15,7 @@ import { loadSettings } from '../../shared/config.js';
 import { annotateImpact, filterMinImpact, parseMinImpact } from '../../shared/reporting/impact-levels.js';
 import { printTerminalLine, terminalSafe } from '../../shared/system/terminal-safe.js';
 import { impactByRule } from '../../reliability/rule-ids.js';
-import { discoverWorkspaces, selectWorkspaces } from '../../shared/workspaces.js';
+import { discoverWorkspaces, isWithin, selectWorkspaces } from '../../shared/workspaces.js';
 import type { Finding } from '../../shared/types.js';
 import type {
   ContractCompare,
@@ -30,6 +30,7 @@ interface ContractContext {
   cwd: string;
   base: string;
   changed: Set<string>;
+  deleted: Set<string>;
   includesFile: (file: string) => boolean;
   forbidsUnknownInput: boolean;
 }
@@ -53,6 +54,7 @@ interface CheckContractsInput {
 interface ContractsResult {
   scannedFiles: number;
   findings: Finding[];
+  incomplete?: true;
 }
 
 type LoadedSettings = ReturnType<typeof loadSettings>;
@@ -64,7 +66,7 @@ Compares the working tree with the merge base of <git-ref> (default HEAD) and fl
   OpenAPI/Swagger JSON documents, GraphQL SDL files, and NestJS controller @Body and return classes.
 Removed or required-now inputs behind a version bump (a new /v2 next to a kept /v1) are not flagged.
 Reads files and git history only; never uses the network.
-Exit codes: 0 no breaking changes, 1 breaking changes found, 2 invalid input or configuration.`;
+Exit codes: 0 no breaking changes, 1 breaking changes found, 2 incomplete comparison or invalid input/configuration.`;
 
 const openApiNames = new Set(['openapi.json', 'swagger.json']);
 const yamlOpenApiNames = new Set(['openapi.yaml', 'openapi.yml', 'swagger.yaml', 'swagger.yml']);
@@ -116,9 +118,65 @@ function documentFindings(context: ContractContext, file: string) {
     );
     return [];
   }
-  if (openApiNames.has(name)) return comparison(context, file, compareOpenApi);
   if (/\.(graphql|gql)$/.test(name)) return comparison(context, file, compareGraphql);
   return [];
+}
+
+function readProjectDocument(root: string, file: string) {
+  const actual = fs.realpathSync.native(path.join(root, file));
+  if (!isWithin(root, actual) || !fs.statSync(actual).isFile()) return null;
+  return fs.readFileSync(actual, 'utf8');
+}
+
+function openApiFindings(context: ContractContext, projectFiles: Set<string>, inScope: (file: string) => boolean) {
+  const root = fs.realpathSync.native(context.cwd);
+  const findings: (ContractFinding & { file: string })[] = [];
+  let compared = 0;
+  let incomplete = false;
+  for (const file of projectFiles) {
+    if (!openApiNames.has(path.posix.basename(file)) || !inScope(file) || context.deleted.has(file)) continue;
+    const oldText = readAtBase(context.base, file, context.cwd);
+    if (oldText === null) continue;
+    let affected = context.changed.has(file);
+    const unresolved = new Set<string>();
+    try {
+      const newText = readProjectDocument(root, file);
+      if (newText === null) throw new Error('document is outside the project or is not a regular file');
+      const comparedFindings = compareOpenApi(oldText, newText, {
+        entryFile: file,
+        readDocument(side, dependency) {
+          affected ||= context.changed.has(dependency) || context.deleted.has(dependency);
+          if (insideNodeModules(dependency) || dependency.split('/').includes('.git')) return null;
+          if (side === 'old') return readAtBase(context.base, dependency, context.cwd);
+          return projectFiles.has(dependency) ? readProjectDocument(root, dependency) : null;
+        },
+        onUnresolved(side, fromFile, reference) {
+          const version = side === 'old' ? 'comparison base' : 'working tree';
+          unresolved.add(`${fromFile} refers to ${JSON.stringify(reference)} in the ${version}`);
+        },
+      });
+      if (!affected) continue;
+      compared++;
+      if (unresolved.size) {
+        incomplete = true;
+        console.error(
+          terminalSafe(`Skipped ${file}: incomplete OpenAPI comparison: cannot resolve ${[...unresolved].join('; ')}`),
+        );
+        continue;
+      }
+      findings.push(...comparedFindings.map((finding) => ({ ...finding, file: finding.file ?? file })));
+    } catch (error) {
+      if (affected) {
+        incomplete = true;
+        console.error(
+          terminalSafe(
+            `Skipped ${file}: incomplete OpenAPI comparison: ${error instanceof Error ? error.message : String(error)}`,
+          ),
+        );
+      }
+    }
+  }
+  return { findings, compared, incomplete };
 }
 
 function resolveDtoFile(controllerFile: string, specifier: string | null, cwd: string) {
@@ -217,18 +275,19 @@ function checkContracts({
   reportRoot = cwd,
   includesFile = () => true,
 }: CheckContractsInput): ContractsResult {
-  const { base, changed } = changedSince(ref, cwd);
-  const context: ContractContext = { cwd, base, changed, includesFile, forbidsUnknownInput: false };
+  const { base, changed, deleted } = changedSince(ref, cwd);
+  const context: ContractContext = { cwd, base, changed, deleted, includesFile, forbidsUnknownInput: false };
   const inScope = (file: string) => !insideNodeModules(file) && includesFile(file);
-  const documents = [...changed].filter(inScope);
+  const documents = [...changed].filter((file) => inScope(file) && !openApiNames.has(path.posix.basename(file)));
+  const projectFiles = changed.size || deleted.size ? new Set(listProjectFiles(cwd)) : new Set<string>();
+  const openApi = openApiFindings(context, projectFiles, inScope);
   const files = documents.some((file) => file.endsWith('.ts'))
-    ? listProjectFiles(cwd).filter(
-        (file) => file.endsWith('.ts') && inScope(file) && fs.existsSync(path.join(cwd, file)),
-      )
+    ? [...projectFiles].filter((file) => file.endsWith('.ts') && inScope(file) && fs.existsSync(path.join(cwd, file)))
     : [];
   const controllers = files.filter((file) => file.endsWith('.controller.ts'));
   context.forbidsUnknownInput = controllers.length > 0 && projectForbidsUnknownInput(context, files);
   const findings = [
+    ...openApi.findings,
     ...documents.flatMap((file) => documentFindings(context, file)),
     ...controllerFindings(context, controllers),
   ];
@@ -241,7 +300,11 @@ function checkContracts({
       .split(path.sep)
       .join('/'),
   }));
-  return { scannedFiles: documents.length + controllers.length, findings: result };
+  return {
+    scannedFiles: documents.length + openApi.compared + controllers.length,
+    findings: result,
+    ...(openApi.incomplete && { incomplete: true }),
+  };
 }
 
 function contractScope(
@@ -293,6 +356,7 @@ async function run(argv: string[]): Promise<number> {
       const note = settings.warningNote(result.findings);
       if (note) console.log(note);
     }
+    if (result.incomplete) return 2;
     return settings.exitCount(result.findings) ? 1 : 0;
   } catch (error) {
     console.error(terminalSafe(error instanceof Error ? error.message : String(error)));

@@ -14,11 +14,12 @@ function changedSince(ref: string, cwd: string) {
     git(['diff', '--name-status', '-z', '--no-renames', '--relative', '--end-of-options', base, '--', '.'], cwd),
   );
   const changed = new Set<string>();
+  const deleted = new Set<string>();
   for (let index = 0; index + 1 < entries.length; index += 2) {
-    if (entries[index] !== 'D') changed.add(entries[index + 1]);
+    (entries[index] === 'D' ? deleted : changed).add(entries[index + 1]);
   }
   for (const file of splitNul(git(['ls-files', '--others', '--exclude-standard', '-z'], cwd))) changed.add(file);
-  return { base, changed };
+  return { base, changed, deleted };
 }
 
 // Every tracked or untracked, not ignored, file under `cwd`.

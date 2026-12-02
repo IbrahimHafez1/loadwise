@@ -1,4 +1,5 @@
 // Breaking changes between two versions of an OpenAPI 3 or Swagger 2 JSON document.
+import path from 'node:path';
 import { ts } from '../engine/compiler.js';
 import type { Node } from 'typescript';
 import type { ContractFinding, ContractSide } from '../types/contract-findings.js';
@@ -12,7 +13,7 @@ type HttpMethod = 'get' | 'put' | 'post' | 'delete' | 'options' | 'head' | 'patc
  */
 interface OpenApiNode {
   $ref?: string;
-  type?: string;
+  type?: string | string[];
   items?: OpenApiNode;
   properties?: Record<string, OpenApiNode>;
   allOf?: OpenApiNode[];
@@ -29,10 +30,12 @@ interface OpenApiNode {
   parameters?: OpenApiNode[];
 }
 
-type PathItem = { parameters?: OpenApiNode[] } & Partial<Record<HttpMethod, OpenApiNode>>;
+type PathItem = OpenApiNode & Partial<Record<HttpMethod, OpenApiNode>>;
 
 interface OpenApiDocument {
+  openapi?: string;
   paths?: Record<string, PathItem>;
+  webhooks?: Record<string, PathItem>;
 }
 
 interface ResolvedNode {
@@ -49,14 +52,14 @@ interface FlattenState {
 }
 
 interface SchemaSource {
-  document: OpenApiDocument;
+  document: OpenApiSources;
   rawSchema: OpenApiNode | undefined;
   segments: string[];
 }
 
 /** One field of a flattened object schema, keyed by its dotted path. */
 interface FlatField {
-  type: string;
+  type: SchemaType;
   required: boolean;
   readOnly: boolean;
   enumValues: unknown[] | undefined;
@@ -81,13 +84,13 @@ interface BodyPart {
 interface ParameterPart {
   label: string;
   required: boolean;
-  type: string;
+  type: SchemaType;
   enumValues: unknown[] | undefined;
   segments: string[];
 }
 
 interface OperationPart {
-  document: OpenApiDocument;
+  document: OpenApiSources;
   responses: ResponsePart[];
   body: BodyPart | undefined;
   parameters: Map<string, ParameterPart>;
@@ -97,6 +100,24 @@ type Locator = (segments: readonly string[]) => SourcePosition;
 
 type OpenApiReport = (ruleId: string, side: ContractSide, segments: readonly string[], message: string) => void;
 
+interface OpenApiReferenceOptions {
+  entryFile: string;
+  readDocument: (side: ContractSide, file: string) => string | null;
+  onUnresolved: (side: ContractSide, fromFile: string, reference: string) => void;
+}
+
+interface OpenApiSource {
+  value: OpenApiDocument;
+  locate: Locator;
+}
+
+interface OpenApiSources {
+  entryFile: string;
+  entry: OpenApiSource;
+  read: (file: string) => OpenApiSource | undefined;
+  unresolved: (file: string, reference: string) => void;
+}
+
 interface ComparisonContext {
   report: OpenApiReport;
   label: string;
@@ -104,6 +125,9 @@ interface ComparisonContext {
 
 const httpMethods: readonly HttpMethod[] = ['get', 'put', 'post', 'delete', 'options', 'head', 'patch'];
 const maxSchemaDepth = 8;
+const jsonSchemaTypes = new Set(['array', 'boolean', 'integer', 'null', 'number', 'object', 'string']);
+
+type SchemaType = string | SchemaType[] | { items: SchemaType };
 
 function lineStarts(text: string) {
   const starts = [0];
@@ -163,39 +187,100 @@ function isOpenApiNode(value: unknown): value is OpenApiNode {
   return isRecord(value);
 }
 
-function resolveReference(document: OpenApiDocument, reference: string) {
-  if (!reference.startsWith('#/')) return undefined;
-  const segments: string[] = [];
-  for (const part of reference.slice(2).split('/')) {
-    try {
-      segments.push(decodeURIComponent(part).replaceAll('~1', '/').replaceAll('~0', '~'));
-    } catch {
-      return undefined;
-    }
+function createSources(text: string, side: ContractSide, options: OpenApiReferenceOptions | undefined): OpenApiSources {
+  const parse = (source: string): OpenApiSource => {
+    const value: OpenApiDocument = JSON.parse(source);
+    let locate: Locator | undefined;
+    return { value, locate: (segments) => (locate ??= createLocator(source))(segments) };
+  };
+  const entry = parse(text);
+  const entryFile = options?.entryFile ?? '';
+  const sources = new Map<string, OpenApiSource | undefined>([[entryFile, entry]]);
+  return {
+    entryFile,
+    entry,
+    read(file) {
+      if (!sources.has(file)) {
+        try {
+          const source = options?.readDocument(side, file);
+          sources.set(file, source == null ? undefined : parse(source));
+        } catch {
+          sources.set(file, undefined);
+        }
+      }
+      return sources.get(file);
+    },
+    unresolved: (fromFile, reference) => options?.onUnresolved(side, fromFile, reference),
+  };
+}
+
+function localReferencePath(fromFile: string, resource: string): string | undefined {
+  // Decode each component without introducing new separators or Windows path syntax.
+  const parts = resource.split('/').map((part) => decodeURIComponent(part));
+  if (resource.startsWith('/') || parts.some((part) => /[/:\\?\0]/.test(part))) return undefined;
+  const file = path.posix.join(path.posix.dirname(fromFile), ...parts);
+  if (file !== '..' && !file.startsWith('../')) return file;
+}
+
+function resolveReference(document: OpenApiSources, fromFile: string, reference: string) {
+  const fragmentStart = reference.indexOf('#');
+  const resource = fragmentStart < 0 ? reference : reference.slice(0, fragmentStart);
+  const fragment = fragmentStart < 0 ? '' : reference.slice(fragmentStart + 1);
+  let file: string | undefined;
+  let pointer: string;
+  try {
+    file = resource ? localReferencePath(fromFile, resource) : fromFile;
+    pointer = decodeURIComponent(fragment);
+  } catch {
+    return undefined;
   }
-  let value: unknown = document;
+  if (file === undefined || (pointer && !pointer.startsWith('/'))) return undefined;
+  const segments = pointer
+    ? pointer
+        .slice(1)
+        .split('/')
+        .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'))
+    : [];
+  let value: unknown = document.read(file)?.value;
   for (const segment of segments) {
     value = isRecord(value) && Object.hasOwn(value, segment) ? value[segment] : undefined;
   }
-  return isOpenApiNode(value) ? { value, segments } : undefined;
+  return isOpenApiNode(value) ? { value, segments: [file, ...segments] } : undefined;
 }
 
-function resolveSchema(document: OpenApiDocument, schema: OpenApiNode | undefined, segments: string[]): ResolvedNode {
+function resolveSchema(document: OpenApiSources, schema: OpenApiNode | undefined, segments: string[]): ResolvedNode {
   if (typeof schema?.$ref !== 'string') return { schema, segments };
-  const target = resolveReference(document, schema.$ref);
-  return target ? { schema: target.value, segments: target.segments } : { schema: undefined, segments };
+  const seen = new Set<OpenApiNode>();
+  while (typeof schema?.$ref === 'string') {
+    const target = resolveReference(document, segments[0], schema.$ref);
+    if (!target || seen.has(schema)) {
+      document.unresolved(segments[0], schema.$ref);
+      return { schema: undefined, segments };
+    }
+    seen.add(schema);
+    schema = target.value;
+    segments = target.segments;
+  }
+  return { schema, segments };
 }
 
 function schemaType(
-  document: OpenApiDocument,
+  document: OpenApiSources,
   rawSchema: OpenApiNode | undefined,
+  segments: string[],
   seen = new Set<OpenApiNode>(),
-): string {
-  const { schema } = resolveSchema(document, rawSchema, []);
+): SchemaType {
+  const { schema, segments: schemaSegments } = resolveSchema(document, rawSchema, segments);
   if (!schema || seen.has(schema)) return 'any';
   seen.add(schema);
   try {
-    if (schema.type === 'array') return `array<${schemaType(document, schema.items, seen)}>`;
+    const arrayType = () => ({ items: schemaType(document, schema.items, [...schemaSegments, 'items'], seen) });
+    if (schema.type === 'array') return arrayType();
+    if (Array.isArray(schema.type)) {
+      const kinds = [...new Set(schema.type)].sort();
+      if (!kinds.length || kinds.some((kind) => !jsonSchemaTypes.has(kind))) return 'any';
+      return kinds.map((kind) => (kind === 'array' ? arrayType() : kind));
+    }
     if (typeof schema.type === 'string') return schema.type;
     return schema.properties ? 'object' : 'any';
   } finally {
@@ -209,7 +294,7 @@ interface SchemaPart {
 }
 
 function compositeParts(
-  document: OpenApiDocument,
+  document: OpenApiSources,
   schema: OpenApiNode | undefined,
   segments: string[],
   seen: Set<OpenApiNode>,
@@ -242,11 +327,16 @@ function flattenSchema(
 ): Map<string, FlatField> {
   if (depth > maxSchemaDepth) return fields;
   const { schema, segments: schemaSegments } = resolveSchema(document, rawSchema, segments);
-  if (schema?.type === 'array') {
-    return flattenSchema(
+  if (!schema || seen.has(schema)) return fields;
+  const typeSet = Array.isArray(schema.type) ? schema.type : undefined;
+  if (schema.type === 'array' || typeSet?.includes('array')) {
+    const arrayAncestors = new Set(seen);
+    arrayAncestors.add(schema);
+    flattenSchema(
       { document, rawSchema: schema.items, segments: [...schemaSegments, 'items'] },
-      { fields, prefix: `${prefix}[]`, depth: depth + 1, seen, parentReadOnly },
+      { fields, prefix: `${prefix}[]`, depth: depth + 1, seen: arrayAncestors, parentReadOnly },
     );
+    if (!typeSet?.includes('object')) return fields;
   }
   const visited = new Set(seen);
   const parts = compositeParts(document, schema, schemaSegments, visited);
@@ -269,11 +359,11 @@ function flattenSchema(
       const fieldPath = prefix ? `${prefix}.${name}` : name;
       const readOnly = parentReadOnly || readOnlyNames.has(name);
       fields.set(fieldPath, {
-        type: schemaType(document, property),
+        type: schemaType(document, resolved.schema, resolved.segments),
         required: required.has(name),
         readOnly,
         enumValues: resolved.schema?.enum,
-        segments: propertySegments,
+        segments: resolved.segments[0] === propertySegments[0] ? propertySegments : resolved.segments,
       });
       flattenSchema(
         { document, rawSchema: property, segments: propertySegments },
@@ -290,7 +380,7 @@ function pickContent(content: Record<string, OpenApiNode> | undefined) {
   return mime ? { schema: content[mime]?.schema, key: ['content', mime, 'schema'] } : undefined;
 }
 
-function successResponses(document: OpenApiDocument, operation: OpenApiNode, operationSegments: string[]) {
+function successResponses(document: OpenApiSources, operation: OpenApiNode, operationSegments: string[]) {
   const responses: ResponsePart[] = [];
   for (const [status, rawResponse] of Object.entries(operation.responses ?? {})) {
     if (!status.startsWith('2')) continue;
@@ -304,7 +394,7 @@ function successResponses(document: OpenApiDocument, operation: OpenApiNode, ope
 }
 
 function requestBodySchema(
-  document: OpenApiDocument,
+  document: OpenApiSources,
   pathItem: PathItem,
   operation: OpenApiNode,
   pathSegments: string[],
@@ -344,7 +434,7 @@ function requestBodySchema(
 }
 
 function parameterMap(
-  document: OpenApiDocument,
+  document: OpenApiSources,
   pathItem: PathItem,
   operation: OpenApiNode,
   pathSegments: string[],
@@ -361,11 +451,14 @@ function parameterMap(
       const resolved = resolveSchema(document, rawParameter, segments);
       const parameter = resolved.schema;
       if (!parameter || parameter.in === 'body') return;
+      const schema = parameter.schema
+        ? resolveSchema(document, parameter.schema, [...resolved.segments, 'schema'])
+        : resolved;
       parameters.set(`${parameter.in}:${parameter.name}`, {
         label: `${parameter.in} parameter "${parameter.name}"`,
         required: parameter.required === true || parameter.in === 'path',
-        type: schemaType(document, parameter.schema ?? parameter),
-        enumValues: parameter.schema?.enum ?? parameter.enum,
+        type: schemaType(document, schema.schema, schema.segments),
+        enumValues: schema.schema?.enum ?? parameter.enum,
         segments: resolved.segments,
       });
     });
@@ -378,41 +471,68 @@ function removedValues(oldValues: unknown, newValues: unknown) {
   return oldValues.filter((value) => !newValues.includes(value));
 }
 
-function comparable(left: string, right: string) {
-  return left !== 'any' && right !== 'any' && left !== right;
+// Every integer is a number, so `number` accepts all `integer` values (also as array items).
+function acceptsAll(widerType: SchemaType, narrowerType: SchemaType): boolean {
+  if (Array.isArray(narrowerType)) return narrowerType.every((member) => acceptsAll(widerType, member));
+  if (Array.isArray(widerType)) return widerType.some((member) => acceptsAll(member, narrowerType));
+  if (widerType === narrowerType || (widerType === 'number' && narrowerType === 'integer')) return true;
+  return (
+    typeof widerType === 'object' && typeof narrowerType === 'object' && acceptsAll(widerType.items, narrowerType.items)
+  );
 }
 
-// Every integer is a number, so `number` accepts all `integer` values (also as array items).
-function acceptsAll(widerType: string, narrowerType: string): boolean {
-  if (widerType === narrowerType || (widerType === 'number' && narrowerType === 'integer')) return true;
-  const widerItems = /^array<(.*)>$/.exec(widerType);
-  const narrowerItems = /^array<(.*)>$/.exec(narrowerType);
-  return Boolean(widerItems && narrowerItems && acceptsAll(widerItems[1], narrowerItems[1]));
+function displayType(type: SchemaType): string {
+  if (Array.isArray(type)) return type.map(displayType).join(' | ');
+  return typeof type === 'string' ? type : `array<${displayType(type.items)}>`;
 }
 
 // Widening a request type and narrowing a response type keep old clients working.
-function requestTypeBreaks(oldType: string, newType: string) {
-  return comparable(oldType, newType) && !acceptsAll(newType, oldType);
+function requestTypeBreaks(oldType: SchemaType, newType: SchemaType) {
+  return oldType !== 'any' && newType !== 'any' && !acceptsAll(newType, oldType);
 }
 
-function responseTypeBreaks(oldType: string, newType: string) {
-  return comparable(oldType, newType) && !acceptsAll(oldType, newType);
+function responseTypeBreaks(oldType: SchemaType, newType: SchemaType) {
+  return requestTypeBreaks(newType, oldType);
 }
 
-function compareResponses({ report, label }: ComparisonContext, oldPart: OperationPart, newPart: OperationPart) {
+function compareBodyType(
+  { report, label }: ComparisonContext,
+  bodyLabel: string,
+  typeBreaks: (oldType: SchemaType, newType: SchemaType) => boolean,
+  oldBody: SchemaSource,
+  newBody: SchemaSource,
+) {
+  const oldType = schemaType(oldBody.document, oldBody.rawSchema, oldBody.segments);
+  const newRoot = resolveSchema(newBody.document, newBody.rawSchema, newBody.segments);
+  const newType = schemaType(newBody.document, newRoot.schema, newRoot.segments);
+  if (typeBreaks(oldType, newType)) {
+    report(
+      'api-type-changed',
+      'new',
+      newRoot.segments,
+      `${bodyLabel} of ${label} changed type from ${displayType(oldType)} to ${displayType(newType)}.`,
+    );
+  }
+}
+
+function compareResponses(context: ComparisonContext, oldPart: OperationPart, newPart: OperationPart) {
+  const { report, label } = context;
   for (const oldResponse of oldPart.responses) {
     const newResponse = newPart.responses.find((response) => response.status === oldResponse.status);
     if (!newResponse) continue;
-    const oldFields = flattenSchema({
+    const oldBody = {
       document: oldPart.document,
       rawSchema: oldResponse.schema,
       segments: oldResponse.segments,
-    });
-    const newFields = flattenSchema({
+    };
+    const newBody = {
       document: newPart.document,
       rawSchema: newResponse.schema,
       segments: newResponse.segments,
-    });
+    };
+    compareBodyType(context, `Response body (${oldResponse.status})`, responseTypeBreaks, oldBody, newBody);
+    const oldFields = flattenSchema(oldBody);
+    const newFields = flattenSchema(newBody);
     for (const [fieldPath, oldField] of oldFields) {
       const newField = newFields.get(fieldPath);
       if (!newField) {
@@ -427,14 +547,15 @@ function compareResponses({ report, label }: ComparisonContext, oldPart: Operati
           'api-type-changed',
           'new',
           newField.segments,
-          `Response field "${fieldPath}" of ${label} changed type from ${oldField.type} to ${newField.type}. Clients that parse it as ${oldField.type} break.`,
+          `Response field "${fieldPath}" of ${label} changed type from ${displayType(oldField.type)} to ${displayType(newField.type)}. Clients that parse it as ${displayType(oldField.type)} break.`,
         );
       }
     }
   }
 }
 
-function compareRequestBody({ report, label }: ComparisonContext, oldPart: OperationPart, newPart: OperationPart) {
+function compareRequestBody(context: ComparisonContext, oldPart: OperationPart, newPart: OperationPart) {
+  const { report, label } = context;
   if (newPart.body?.required && !oldPart.body?.required && !oldPart.body?.unknown) {
     report(
       'api-required-input',
@@ -444,16 +565,19 @@ function compareRequestBody({ report, label }: ComparisonContext, oldPart: Opera
     );
   }
   if (!oldPart.body?.schema || !newPart.body?.schema) return;
-  const oldFields = flattenSchema({
+  const oldBody = {
     document: oldPart.document,
     rawSchema: oldPart.body.schema,
     segments: oldPart.body.segments,
-  });
-  const newFields = flattenSchema({
+  };
+  const newBody = {
     document: newPart.document,
     rawSchema: newPart.body.schema,
     segments: newPart.body.segments,
-  });
+  };
+  compareBodyType(context, 'Request body', requestTypeBreaks, oldBody, newBody);
+  const oldFields = flattenSchema(oldBody);
+  const newFields = flattenSchema(newBody);
   for (const [fieldPath, newField] of newFields) {
     const oldField = oldFields.get(fieldPath);
     const parentPath = fieldPath.replace(/\.?[^.]+$/, '');
@@ -472,7 +596,7 @@ function compareRequestBody({ report, label }: ComparisonContext, oldPart: Opera
         'api-type-changed',
         'new',
         newField.segments,
-        `Request field "${fieldPath}" of ${label} changed type from ${oldField.type} to ${newField.type}. Clients that send ${oldField.type} are rejected.`,
+        `Request field "${fieldPath}" of ${label} changed type from ${displayType(oldField.type)} to ${displayType(newField.type)}. Clients that send ${displayType(oldField.type)} are rejected.`,
       );
     }
     const removed = removedValues(oldField?.enumValues, newField.enumValues);
@@ -502,7 +626,7 @@ function compareParameters({ report, label }: ComparisonContext, oldPart: Operat
         'api-type-changed',
         'new',
         newParameter.segments,
-        `The ${newParameter.label} of ${label} changed type from ${oldParameter.type} to ${newParameter.type}. Clients that send ${oldParameter.type} are rejected.`,
+        `The ${newParameter.label} of ${label} changed type from ${displayType(oldParameter.type)} to ${displayType(newParameter.type)}. Clients that send ${displayType(oldParameter.type)} are rejected.`,
       );
     }
     const removed = removedValues(oldParameter?.enumValues, newParameter.enumValues);
@@ -524,7 +648,7 @@ function compareOperation(context: ComparisonContext, oldPart: OperationPart, ne
 }
 
 function operationParts(
-  document: OpenApiDocument,
+  document: OpenApiSources,
   pathItem: PathItem,
   operation: OpenApiNode,
   pathSegments: string[],
@@ -540,22 +664,29 @@ function operationParts(
 
 // Returns findings { ruleId, side: 'old' | 'new', line, column, message }; `side` says which text
 // the line is in.
-function compareOpenApi(oldText: string, newText: string): ContractFinding[] {
-  const oldDocument: OpenApiDocument = JSON.parse(oldText);
-  const newDocument: OpenApiDocument = JSON.parse(newText);
-  const locators: Record<ContractSide, Locator> = { old: createLocator(oldText), new: createLocator(newText) };
+function compareOpenApi(oldText: string, newText: string, options?: OpenApiReferenceOptions): ContractFinding[] {
+  const oldDocument = createSources(oldText, 'old', options);
+  const newDocument = createSources(newText, 'new', options);
+  const sources = { old: oldDocument, new: newDocument };
   const findings: ContractFinding[] = [];
-  for (const [pathName, oldItem] of Object.entries(oldDocument.paths ?? {})) {
+  const report: OpenApiReport = (ruleId, side, [file, ...segments], message) => {
+    const position = sources[side].read(file)?.locate(segments);
+    if (position) findings.push({ ruleId, side, ...position, message, ...(options ? { file } : {}) });
+  };
+  for (const [pathName, rawOldItem] of Object.entries(oldDocument.entry.value.paths ?? {})) {
+    const pathSegments = [oldDocument.entryFile, 'paths', pathName];
+    const oldPath = resolveSchema(oldDocument, rawOldItem, pathSegments);
+    const oldItem: PathItem | undefined = oldPath.schema;
+    if (!oldItem) continue;
+    const rawNewItem = newDocument.entry.value.paths?.[pathName];
+    const newPath = resolveSchema(newDocument, rawNewItem, pathSegments);
+    const newItem: PathItem | undefined = newPath.schema;
+    if (rawNewItem && !newItem) continue;
     for (const method of httpMethods) {
-      const oldOperation = oldItem?.[method];
+      const oldOperation = oldItem[method];
       if (!oldOperation) continue;
       const label = `${method.toUpperCase()} ${pathName}`;
-      const pathSegments = ['paths', pathName];
-      const operationSegments = [...pathSegments, method];
-      const report: OpenApiReport = (ruleId, side, segments, message) => {
-        findings.push({ ruleId, side, ...locators[side](segments), message });
-      };
-      const newItem = newDocument.paths?.[pathName];
+      const operationSegments = [...oldPath.segments, method];
       const newOperation = newItem?.[method];
       if (!newItem || !newOperation) {
         report(
@@ -568,9 +699,32 @@ function compareOpenApi(oldText: string, newText: string): ContractFinding[] {
       }
       compareOperation(
         { report, label },
-        operationParts(oldDocument, oldItem, oldOperation, pathSegments, operationSegments),
-        operationParts(newDocument, newItem, newOperation, pathSegments, operationSegments),
+        operationParts(oldDocument, oldItem, oldOperation, oldPath.segments, operationSegments),
+        operationParts(newDocument, newItem, newOperation, newPath.segments, [...newPath.segments, method]),
       );
+    }
+  }
+  if (oldDocument.entry.value.openapi?.startsWith('3.1.')) {
+    const newWebhooks = newDocument.entry.value.openapi?.startsWith('3.1.')
+      ? newDocument.entry.value.webhooks
+      : undefined;
+    for (const [name, rawOldItem] of Object.entries(oldDocument.entry.value.webhooks ?? {})) {
+      const oldPath = resolveSchema(oldDocument, rawOldItem, [oldDocument.entryFile, 'webhooks', name]);
+      const oldItem: PathItem | undefined = oldPath.schema;
+      if (!oldItem) continue;
+      const rawNewItem = newWebhooks?.[name];
+      const newPath = resolveSchema(newDocument, rawNewItem, [newDocument.entryFile, 'webhooks', name]);
+      const newItem: PathItem | undefined = newPath.schema;
+      if (rawNewItem && !newItem) continue;
+      for (const method of httpMethods) {
+        if (!oldItem[method] || newItem?.[method]) continue;
+        report(
+          'api-removed-operation',
+          'old',
+          [...oldPath.segments, method],
+          `Webhook ${method.toUpperCase()} ${name} was removed. Clients that rely on it stop receiving events.`,
+        );
+      }
     }
   }
   return findings;

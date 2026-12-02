@@ -159,7 +159,7 @@ function mergeContractReport(
     ? invalidInputCode
     : Math.max(source.code, contracts.code);
   const stderr = source.stderr + contracts.stderr;
-  if (contracts.code === invalidInputCode) return { ...source, code, stderr };
+  if (contracts.code === invalidInputCode && !contracts.stdout.trim()) return { ...source, code, stderr };
   if (!contractFlags?.includes('--json')) return { ...source, code, stdout: source.stdout + contracts.stdout, stderr };
   let sourceReport: FindingsReport;
   let contractReport: FindingsReport;
@@ -180,7 +180,11 @@ function mergeContractReport(
   }
   return {
     code,
-    stdout: JSON.stringify({ ...sourceReport, findings: [...sourceReport.findings, ...contractReport.findings] }),
+    stdout: JSON.stringify({
+      ...sourceReport,
+      findings: [...sourceReport.findings, ...contractReport.findings],
+      ...(contractReport.incomplete === true && { incomplete: true }),
+    }),
     stderr,
   };
 }
