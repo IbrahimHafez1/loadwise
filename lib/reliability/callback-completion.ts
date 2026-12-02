@@ -49,6 +49,8 @@ const synchronousCallbackMethods = new Set([
 ]);
 const synchronousCallbackOwner =
   /^(?:(?:Readonly)?(?:Array|Map|Set)|ArrayConstructor|String|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array)$/;
+const groupingMethods = new Set(['groupBy']);
+const groupingOwner = /^(?:Map|Object)Constructor$/;
 // Methods whose callback results form the list they return.
 const listMappingMethods = new Set(['flatMap', 'from', 'map']);
 // Promise methods that run a callback before the promise they return settles.
@@ -60,6 +62,7 @@ const arrayForEachMethods = new Set(['forEach']);
 // only passed along.
 const callbackPositions = new Map([
   ['from', [1]],
+  ['groupBy', [1]],
   ['replace', [1]],
   ['replaceAll', [1]],
   ['then', [0, 1]],
@@ -663,6 +666,7 @@ function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter):
   // An async callback returns at its first `await`; only waiting for the mapped promises finishes it.
   if (isAsync(callback)) return isAwaitedMapping(call, checker);
   if (isBuiltInMethodCall(call, synchronousCallbackMethods, synchronousCallbackOwner, checker)) return true;
+  if (isBuiltInMethodCall(call, groupingMethods, groupingOwner, checker)) return true;
   const callee = unwrapExpression(call.expression);
   if (isTransitionStarter(callee, checker)) return true;
   return [...synchronousCallbackExports].some(([name, modules]) => importedName(callee, checker, modules) === name);
