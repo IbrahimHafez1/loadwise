@@ -75,3 +75,20 @@ test('a cookie that is not a session or token cookie has no finding to fix', (co
   const { findings } = scanWithFixes(context, { 'main.ts': source }, { analyzers: withSecurity });
   assert.equal(findings.filter((finding) => finding.ruleId === 'cookie-missing-security-flags').length, 0);
 });
+
+test('a script-readable XSRF token cookie without secure keeps its finding and omits httpOnly auto-fix', (context) => {
+  const source = [
+    'declare const res: any;',
+    "res.cookie('XSRF-TOKEN', 't', { secure: false, sameSite: 'strict' });",
+    "res.cookie('session', 's', { secure: true, sameSite: 'lax' });",
+  ].join('\n');
+  const { findings } = scanWithFixes(context, { 'main.ts': source }, { analyzers: withSecurity });
+  const cookieFindings = findings.filter((finding) => finding.ruleId === 'cookie-missing-security-flags');
+  assert.equal(cookieFindings.length, 2);
+  const [xsrf, session] = cookieFindings;
+  assert.ok(xsrf && session);
+  assert.equal(xsrf.fix, undefined);
+  assert.doesNotMatch(xsrf.message, /`httpOnly: true`/);
+  assert.ok(session.fix);
+  assert.match(session.fix.changes[0]?.after ?? '', /httpOnly: true/);
+});
