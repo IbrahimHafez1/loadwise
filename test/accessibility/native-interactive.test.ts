@@ -120,7 +120,14 @@ test('buttons hidden by an inline display declaration do not need a name', () =>
 test('non-visible inline visibility defers the button-name check', () => {
   const vue = '<template><button style="visibility:hidden"></button></template>';
   assert.deepEqual(templateFindings('Page.vue', vue, missingName), []);
-  assert.equal(templateFindings('Page.vue', vue.replace('hidden', 'visible'), missingName).length, 1);
+  assert.deepEqual(
+    templateFindings('Page.vue', vue.replace('hidden', 'visible'), missingName).map(({ ruleId, line, column }) => [
+      ruleId,
+      line,
+      column,
+    ]),
+    [[missingName, 1, 11]],
+  );
 
   const jsx = `const view = <main>
     <button style="visibility: hidden" />
@@ -136,12 +143,16 @@ test('non-visible inline visibility defers the button-name check', () => {
 test('SVG presentation display hides descendants without changing HTML display attributes', () => {
   const hidden = '<svg display="none"><foreignObject><button></button></foreignObject></svg>';
   assert.deepEqual(templateFindings('page.html', hidden, missingName), []);
-  for (const source of [
-    hidden.replace('none', 'inline'),
-    '<div display="none"><button></button></div>',
-    '<svg><foreignObject><div display="none"><button></button></div></foreignObject></svg>',
-  ])
-    assert.equal(templateFindings('page.html', source, missingName).length, 1, source);
+  for (const [source, column] of [
+    [hidden.replace('none', 'inline'), 38],
+    ['<div display="none"><button></button></div>', 21],
+    ['<svg><foreignObject><div display="none"><button></button></div></foreignObject></svg>', 41],
+  ] as const)
+    assert.deepEqual(
+      templateFindings('page.html', source, missingName).map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [[missingName, 1, column]],
+      source,
+    );
 });
 
 test('the name check skips buttons in initially hidden popovers', () => {
@@ -186,6 +197,23 @@ test('a conditional first summary does not make a later Vue summary eligible', (
   </details>
 </template>`;
   assert.deepEqual(templateFindings('Page.vue', source, missingName), []);
+});
+
+test('components before a native summary can occupy the first summary position', () => {
+  const jsx = `const view = <main>
+    <details><Summary /><summary><button /></summary></details>
+    <details><summary><button /></summary><Summary /></details>
+    <details><div /><summary><button /></summary></details>
+    <details open><Summary /><summary><button /></summary></details>
+  </main>;`;
+  assert.deepEqual(
+    jsxFindings(jsx, missingName).map(({ ruleId, line, column }) => [ruleId, line, column]),
+    [
+      [missingName, 3, 23],
+      [missingName, 4, 30],
+      [missingName, 5, 39],
+    ],
+  );
 });
 
 test('native anchor and button nesting reports the inner tag and relates the outer tag', () => {

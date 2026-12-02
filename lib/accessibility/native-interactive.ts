@@ -33,8 +33,9 @@ function isOutsideButtonNamingTree(element: MarkupElement): boolean {
 function hidesDetailsBranch(ancestor: MarkupElement, branch: MarkupElement): boolean {
   if (ancestor.tagName !== 'details' || hasAttribute(ancestor, 'open')) return false;
   if (branch.tagName !== 'summary') return true;
-  const firstSummary = ancestor.children.find((child) => child.isIntrinsic && child.tagName === 'summary');
-  return firstSummary !== branch;
+  // A component may render a summary before the first native summary in the source.
+  const firstPossibleSummary = ancestor.children.find((child) => !child.isIntrinsic || child.tagName === 'summary');
+  return firstPossibleSummary !== branch;
 }
 
 const buttonMissingName: ElementRule = (element, context) => {
