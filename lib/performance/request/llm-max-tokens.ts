@@ -1,4 +1,5 @@
 import { ts } from '../engine/compiler.js';
+import { modulePathOf } from '../analysis/call-syntax.js';
 import {
   effectiveProperty,
   isUnshadowedGlobal,
@@ -32,13 +33,15 @@ function memberAccess(
   return name !== undefined && names.includes(name) ? access : undefined;
 }
 
-function isOpenAiCreate(call: CallExpression, context: PerformanceRuleContext): boolean {
+function openAiCapKey(call: CallExpression, context: PerformanceRuleContext): string | undefined {
   const callee = memberAccess(call.expression, ['create']);
   const resource = callee && memberAccess(callee.expression, ['completions', 'responses']);
-  if (!resource) return false;
+  if (!resource) return;
   // The legacy `client.completions` resource takes only `max_tokens`, so the chat remedy would not apply.
-  if (staticMemberName(resource) === 'completions' && !memberAccess(resource.expression, ['chat'])) return false;
-  return context.isPackageType(resource, ['openai'], RESOURCE_TYPES);
+  const chat = staticMemberName(resource) === 'completions';
+  if (chat && !memberAccess(resource.expression, ['chat'])) return;
+  if (!context.isPackageType(resource, ['openai'], RESOURCE_TYPES)) return;
+  return chat ? 'max_completion_tokens' : 'max_output_tokens';
 }
 
 // `undefined` and `void 0` are dropped on serialization and `null` is the API's "no limit", so none
@@ -62,15 +65,33 @@ function lacksOutputCap(options: ObjectLiteralExpression, checker: CheckerAdapte
   });
 }
 
+function acceptsOutputCap(call: CallExpression, checker: CheckerAdapter, key: string): boolean {
+  // Check the installed SDK signature. Some chat versions support only the legacy max_tokens key.
+  const declaration = checker.getResolvedSignature(call)?.declaration;
+  if (!declaration || !ts.isFunctionLike(declaration) || !modulePathOf(declaration)?.startsWith('openai/'))
+    return false;
+  const parameter = declaration.parameters[0];
+  return parameter !== undefined && checker.getTypeAtLocation(parameter).getProperty(key) !== undefined;
+}
+
 function check(call: CallExpression, context: PerformanceRuleContext): void {
   const [firstArgument] = call.arguments;
   const options = unwrapExpression(firstArgument);
   if (!options || !ts.isObjectLiteralExpression(options) || !lacksOutputCap(options, context.checker)) return;
-  if (!isOpenAiCreate(call, context)) return;
+  const outputCapKey = openAiCapKey(call, context);
+  if (!outputCapKey) return;
+  const budget = context.ruleOption?.(RULE_ID, 'maxOutputTokens');
+  const canReview =
+    typeof budget === 'number' &&
+    Number.isSafeInteger(budget) &&
+    budget > 0 &&
+    acceptsOutputCap(call, context.checker, outputCapKey);
   context.report(
     call,
     RULE_ID,
     'This OpenAI call sets no output token limit, so a long or runaway completion is billed in full and holds the request open. Set `max_completion_tokens` (chat completions) or `max_output_tokens` (responses) to a limit the feature can justify.',
+    undefined,
+    canReview ? { configuredOutputBudget: budget, outputCapKey } : undefined,
   );
 }
 

@@ -5,7 +5,7 @@ description: "A pg Pool or Client sets no connectionTimeoutMillis, so its defaul
 checker: reliability
 group: "Source rules"
 impact: medium
-fixable: manual
+fixable: inline
 ---
 
 ## What it flags
@@ -14,14 +14,14 @@ A `pg` `Pool` or `Client` is created without `connectionTimeoutMillis`; its defa
 
 ## How to review or fix
 
-Set a few seconds.
+Choose a timeout that fits the caller's connection acquisition budget. A configured timeout can add the option to a literal PostgreSQL config or replace a literal zero. Review the callers' timeout and error handling before applying the edit.
 
 ## Configuration
 
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
+Set `connectionTimeoutMillis` to your timeout in milliseconds to enable a review-only edit. The accepted range is 1 to 2,147,483,647, and the option has no default.
 
 ```json
 {
-  "rules": { "pool-without-connection-timeout": "off" }
+  "rules": { "pool-without-connection-timeout": { "level": "warn", "options": { "connectionTimeoutMillis": 2500 } } }
 }
 ```

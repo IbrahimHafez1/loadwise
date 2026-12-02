@@ -35,7 +35,12 @@ function lacksTimeout(node: NewExpression, checker: CheckerAdapter): boolean {
   return isEffectivelySet(expression, timeoutOption, checker) === false;
 }
 
-function checkPoolTimeout(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
+function checkPoolTimeout(
+  sourceFile: SourceFile,
+  file: string,
+  checker: CheckerAdapter,
+  configuredTimeout?: unknown,
+): Finding[] {
   if (!sourceFile.text.includes('new ') || isIgnoredSource(sourceFile, file)) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
@@ -47,7 +52,8 @@ function checkPoolTimeout(sourceFile: SourceFile, file: string, checker: Checker
       column: position.character + 1,
       ruleId: 'pool-without-connection-timeout',
       message:
-        'This pg connection is created without connectionTimeoutMillis, whose default of 0 waits forever, so an exhausted pool or unreachable database hangs the caller. Set connectionTimeoutMillis to a few seconds.',
+        'This pg connection is created without connectionTimeoutMillis, whose default of 0 waits forever. Choose a timeout that fits the caller’s connection acquisition budget.',
+      ...(typeof configuredTimeout === 'number' && { configuredTimeout }),
     });
   });
   return findings;
