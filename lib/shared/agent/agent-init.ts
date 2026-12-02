@@ -4,7 +4,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { configFileName } from '../config.js';
 import { packagePath } from '../package-root.js';
+import { errorCode } from '../system/error-code.js';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { isTempRoot, safeExists } from '../project-root.js';
 import { realTarget } from '../system/real-target.js';
@@ -25,11 +27,17 @@ const agentsFile = 'AGENTS.md';
 const claudeFile = 'CLAUDE.md';
 const claudeImport = '@AGENTS.md';
 const modes = ['ask', 'auto'];
-const initUsage = 'Usage: loadwise agent init [--mode ask|auto] [--hook [block|warn|off]]';
+const installedSchema = './node_modules/loadwise/schema/loadwise.config.schema.json';
+const publishedSchema =
+  'https://raw.githubusercontent.com/IbrahimHafez1/loadwise/main/schema/loadwise.config.schema.json';
+const initUsage =
+  'Usage: loadwise agent init [--mode ask|auto] [--hook [block|warn|off]]\n' +
+  '       loadwise agent init --print-config | --write-config';
 const usage = `Usage: loadwise agent <command> [options]
 
 Setup
   loadwise agent init          Set up project instructions and an optional Git hook
+  loadwise agent init --print-config  Preview an optional starter configuration
   loadwise agent mcp           Start the MCP server or print its configuration
 
 Review
@@ -191,21 +199,48 @@ function runAgentCommand(args: string[]): number | Promise<number> {
   return runAgentInit(args.slice(1));
 }
 
+function runStarterConfig(directory: string, write: boolean): number {
+  const schema = safeExists(path.join(directory, installedSchema)) ? installedSchema : publishedSchema;
+  const starter = JSON.stringify({ $schema: schema, rules: {} }, null, 2);
+  if (!write) {
+    console.log(starter);
+    return 0;
+  }
+  const filename = path.join(directory, configFileName);
+  try {
+    fs.writeFileSync(filename, starter + '\n', { flag: 'wx' });
+  } catch (error) {
+    if (errorCode(error) === 'EEXIST') throw new Error(configFileName + ' already exists.');
+    throw error;
+  }
+  console.log('Wrote ' + filename);
+  return 0;
+}
+
 function runAgentInit(args: string[]): number {
   const { values, positionals } = parseArgs({
     args: withDefaultHookMode(args),
     allowPositionals: true,
     options: {
       help: { type: 'boolean', short: 'h' },
-      mode: { type: 'string', default: 'ask' },
+      mode: { type: 'string' },
       hook: { type: 'string' },
+      'print-config': { type: 'boolean' },
+      'write-config': { type: 'boolean' },
     },
   });
   if (values.help) {
     console.log(initUsage);
     return 0;
   }
-  if (positionals.length) throw new Error('agent init accepts only --mode ask|auto and --hook block|warn|off.');
+  if (positionals.length) throw new Error(initUsage);
+  const preview = values['print-config'];
+  const write = values['write-config'];
+  if (preview || write) {
+    if ((preview && write) || values.mode !== undefined || values.hook !== undefined)
+      throw new Error('Choose one starter configuration option on its own.');
+    return runStarterConfig(findProjectRoot(process.cwd()), write === true);
+  }
   const written = initAgent(process.cwd(), values.mode);
   for (const filename of written) console.log('Wrote ' + filename);
   if (!written.length) console.log('AGENTS.md and CLAUDE.md are already up to date.');
