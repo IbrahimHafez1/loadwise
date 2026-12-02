@@ -13,6 +13,7 @@ import { checkSwitchExhaustive } from './switch-exhaustive.js';
 import { checkPoolTimeout } from './pool-timeout.js';
 import { checkUncaughtException } from './uncaught-exception.js';
 import { checkParseFailureReset } from './parse-failure-reset.js';
+import { checkLossyTextRewrite } from './lossy-text-rewrite.js';
 import { checkCrlfLineSplit } from './crlf-line-split.js';
 import { ts } from '../performance/engine/compiler.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
@@ -67,6 +68,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
     ...checkPoolTimeout(sourceFile, file, checker),
     ...checkUncaughtException(sourceFile, file, checker),
     ...checkParseFailureReset(sourceFile, file, checker),
+    ...checkLossyTextRewrite(sourceFile, file, checker),
     ...checkCrlfLineSplit(sourceFile, file, checker),
   ];
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));

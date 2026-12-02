@@ -1,0 +1,45 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { analyzeFile } from '../../lib/reliability/analyze.js';
+import { withProgram } from '../performance/helpers.js';
+
+test('a lossy text rewrite requires an external string path and a proven synchronous UTF-8 round trip', () => {
+  const source = [
+    "import { readFileSync as read, writeFileSync as write } from 'node:fs';",
+    'export function edit(file: string, other: string, descriptor: number) {',
+    '  const original = file;',
+    '  const bytes = read(original);',
+    "  const changed = bytes.toString('utf-8').replace('old', 'new');",
+    "  write(file, changed, 'utf8');",
+    "  write(file, read(file, 'utf8').replaceAll('old', 'new'));",
+    '  write(other, changed);',
+    "  write(file, new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes).replace('old', 'new'));",
+    "  write(file, bytes.toString('latin1').replace('old', 'new'));",
+    "  write(file, changed, 'base64');",
+    "  write(descriptor, read(descriptor, 'utf8').replace('old', 'new'));",
+    "  void read(file, 'utf8').replace('old', 'new');",
+    '}',
+    "export function fixed(file: 'README.md') { write(file, read(file, 'utf8').replace('old', 'new')); }",
+    "export function owned() { write('owned.txt', read('owned.txt', 'utf8').replace('old','new')); }",
+    "function privateEdit(file: string) { write(file, read(file, 'utf8').replace('old', 'new')); }",
+    "export function reassigned(file: string) { const text = read(file, 'utf8'); file = 'fixed'; write(file, text.replace('old','new')); }",
+    "export function custom(file: string, fs: any) { fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replace('old', 'new')); }",
+  ].join('\n');
+  const results = withProgram(source, {}, analyzeFile).filter(
+    ({ ruleId }) => ruleId === 'lossy-same-file-text-rewrite',
+  );
+  assert.deepEqual(
+    results.map(({ line }) => line),
+    [6, 7],
+  );
+  assert.ok(results.every(({ contextualReason, fix }) => contextualReason?.includes('guarantee valid UTF-8') && !fix));
+});
+
+test('permissive UTF-8 replacement can change untouched bytes, while a fatal decoder rejects them', () => {
+  const input = Buffer.from([0xe9, 0x20, 0x61]);
+  assert.deepEqual([...Buffer.from(input.toString('utf8').replace('a', 'b'))], [0xef, 0xbf, 0xbd, 0x20, 0x62]);
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  assert.throws(() => decoder.decode(input), TypeError);
+  const valid = Buffer.from('\uFEFFcafé a');
+  assert.deepEqual(Buffer.from(decoder.decode(valid).replace(' a', ' b')), Buffer.from('\uFEFFcafé b'));
+});

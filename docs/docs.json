@@ -247,6 +247,7 @@
                   "rules/reliability/java-shared-date-format",
                   "rules/reliability/json-parse-unguarded",
                   "rules/reliability/loop-index-past-length",
+                  "rules/reliability/lossy-same-file-text-rewrite",
                   "rules/reliability/mongoose-aggregate-uncast-id",
                   "rules/reliability/nan-comparison",
                   "rules/reliability/next-server-env-in-client",
@@ -1135,6 +1136,10 @@
     {
       "source": "/rules/loop-index-past-length",
       "destination": "/rules/reliability/loop-index-past-length"
+    },
+    {
+      "source": "/rules/lossy-same-file-text-rewrite",
+      "destination": "/rules/reliability/lossy-same-file-text-rewrite"
     },
     {
       "source": "/rules/mass-assignment",
