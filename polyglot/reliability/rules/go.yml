@@ -302,6 +302,16 @@ language: Go
 severity: warning
 message: This HTTP handler uses a package-level call that does not carry the inbound request context. Review the upstream timeout and cancellation policy.
 ignores: ['**/*_test.go']
+utils:
+  request-package-parameter:
+    kind: parameter_declaration
+    has: { field: name, pattern: $PKG }
+  request-package-for-clause:
+    kind: for_clause
+    has:
+      field: initializer
+      kind: short_var_declaration
+      has: { field: left, has: { kind: identifier, pattern: $PKG } }
 rule:
   all:
     - pattern:
@@ -324,11 +334,9 @@ rule:
                   - has: { field: package, pattern: $PKG }
                   - has: { field: name, regex: '^Request$' }
         not:
-          has:
-            field: parameters
-            has:
-              kind: parameter_declaration
-              has: { field: name, pattern: $PKG }
+          any:
+            - has: { field: parameters, has: { matches: request-package-parameter } }
+            - has: { field: result, has: { matches: request-package-parameter } }
     - any:
         - all:
             - pattern:
@@ -366,6 +374,21 @@ rule:
           has:
             kind: range_clause
             has: { field: left, has: { kind: identifier, pattern: $PKG } }
+    - not:
+        any:
+          - inside:
+              field: body
+              kind: for_statement
+              stopBy: { kind: function_declaration }
+              has: { matches: request-package-for-clause }
+          - inside:
+              field: condition
+              matches: request-package-for-clause
+              stopBy: { kind: function_declaration }
+          - inside:
+              field: update
+              matches: request-package-for-clause
+              stopBy: { kind: function_declaration }
     - not:
         inside:
           kind: if_statement

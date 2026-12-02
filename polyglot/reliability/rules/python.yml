@@ -130,6 +130,27 @@ id: python-requests-without-timeout
 language: Python
 severity: warning
 message: The direct requests call has no visible timeout. Review the caller’s timeout, retry, and streaming requirements before setting one.
+utils:
+  request-unpacking-target:
+    any: [{ kind: pattern_list }, { kind: tuple_pattern }, { kind: list_pattern }, { kind: list_splat_pattern }]
+  request-binding-target:
+    any:
+      - { kind: identifier, pattern: $CLIENT }
+      - matches: request-unpacking-target
+        has:
+          kind: identifier
+          pattern: $CLIENT
+          stopBy: { not: { matches: request-unpacking-target } }
+  request-assignment:
+    kind: assignment
+    has: { field: left, pattern: $CLIENT }
+  request-loop-binding:
+    kind: for_statement
+    has: { field: left, matches: request-binding-target }
+  request-scope-binding:
+    any: [{ matches: request-assignment }, { matches: request-loop-binding }]
+  request-scope-boundary:
+    any: [{ kind: class_definition }, { kind: function_definition }]
 rule:
   all:
     - pattern: $CLIENT.$METHOD($$$ARGS)
@@ -154,9 +175,17 @@ rule:
           kind: module
           stopBy: end
           has:
-            kind: assignment
-            stopBy: { any: [{ kind: class_definition }, { kind: function_definition }] }
-            has: { field: left, pattern: $CLIENT }
+            matches: request-scope-binding
+            stopBy: { matches: request-scope-boundary }
+    - not:
+        inside:
+          kind: class_definition
+          stopBy: { matches: request-scope-boundary }
+          has:
+            field: body
+            has:
+              matches: request-scope-binding
+              stopBy: { matches: request-scope-boundary }
     - not:
         has:
           field: arguments
@@ -174,9 +203,8 @@ rule:
             - has:
                 field: body
                 has:
-                  kind: assignment
-                  stopBy: end
-                  has: { field: left, pattern: $CLIENT }
+                  matches: request-scope-binding
+                  stopBy: { matches: request-scope-boundary }
 constraints:
   CLIENT: { kind: identifier }
   METHOD: { regex: '^(request|get|post|put|patch|delete|head|options)$' }
