@@ -6,6 +6,210 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-02
+
+### Added
+
+- Accessibility flags keyboard focus stops hidden from assistive technology by `aria-hidden="true"`. Vue scans keep reading after tag-like text in comments and attributes. Inline Angular scans recognize aliased and namespace Component imports and ignore unrelated decorators.
+- `db-pool-client-not-released` flags local PostgreSQL and MySQL promise pool checkouts that can leave without returning their connection to the pool.
+- Security checks now report request data interpolated into LDAP search filters (`ldap-filter-injection`).
+- `pg-advisory-lock-session` and `pg-listen-session` flag visible PostgreSQL session locks and subscriptions whose connection can be returned to its pool without cleanup.
+
+### Fixed
+
+- Accessibility checks distinguish false native JSX properties from explicit ARIA false values, recognize blank autocomplete and disabled viewport scaling, and skip propagation-only Svelte block handlers. HTML missing-type suggestions preserve the authored case of the button tag.
+- Accessibility checks identify missing-language findings in test data fixtures and describe zoom restrictions in known frame head fragments in the context of the embedded document.
+- Image-map areas without a link stay unreported, image submit buttons receive action-specific alternative-text advice, and custom role buttons are checked separately for focus and keyboard activation.
+- Dependency scans recognize CVSS v4 severity, report missing severity explicitly and preserve severity from equivalent OSV advisories linked by direct, shared or transitive aliases.
+- Include `checker`, `file`, and `line` in `loadwise fix --json` `notApplied` entries and account for `notApplied` findings in `loadwise agent verify`.
+- Read `strictNullChecks` and `verbatimModuleSyntax` from the active TypeScript program in `analyzeFile` even when no `PerformancePolicy` is passed.
+- Accessibility checks parse escaped HTML attributes in inline Angular templates and report findings at their original positions in TypeScript source.
+- Require a verified `@angular/core/rxjs-interop` `takeUntilDestroyed` import and either an Angular injection context (constructor or field initializer) or an injected `DestroyRef` member before generating `takeUntilDestroyed` cleanup fixes.
+- Measure `bench/scanner.ts` module load duration around dynamic `import()` and SQL parser initialization rather than between hoisted static imports.
+- Replace the repeated full-list fixed-point scan in `aliasCandidateNames` (`lib/reliability/boundary-access.ts`) with a dependency-indexed worklist queue so alias candidate propagation runs linearly regardless of declaration order.
+- The weak-password-hash check preserves prefix-only breach checks and reports fast digests also consumed in full.
+- Scans invalidate their cached reports when TypeScript project settings inherited from outside the Git repository change.
+- Recognize `locale`, `lang`, and `language` as request-derived cache keys in `unbounded-module-cache` when the cached key retains an unbounded string type.
+- Invalidate cached checker reports when an ignored `loadwise.config.json` or `loadwise-baseline.json` in a scanned subproject directory changes.
+- Require `.size` or `.length` references to participate in a cap or conditional check rather than telemetry reads to treat a cache as bounded, and include seeded collections in `unbounded-module-cache` analysis.
+- Normalize CRLF line endings inside changelog fragments before folding them into `CHANGELOG.md` so multiline fragments do not leave stray `\r` characters.
+- Dispatch `loadwise check --help` and `-h` before project directory validation and configuration loading even when `--only` or a target directory is also supplied.
+- The Claude edit hook checks accessibility in Angular inline templates when a TypeScript component is edited.
+- Classify CLI option validation errors using `CliUsageError` instead of relying only on message text matching in `isExpectedCliError`.
+- Give package-specific barrel import advice for Moment and report MUI icon namespace imports in client modules.
+- Trim both leading and trailing unchanged text when coalescing import edits so the resulting fix change spans only the minimal modified range.
+- Keep native schema tooling findings contextual when a companion JavaScript configuration adds separate inputs.
+- Check YAML flow mappings under Compose `environment:` for hardcoded secrets while keeping pass-through variable references quiet.
+- Keep scanning same-indent YAML sequence entries under `environment:` in Docker Compose files while still closing the block at the next sibling key.
+- Exclude incomplete corpus checker runs (non-empty `skippedFiles` or exit status 2) from `score-corpus` scanned units so skipped files are not scored as detector misses.
+- The corpus benchmark preserves saved scores when no units were scanned and fails an explicit precision gate when no labelled true or false positives were measured.
+- Withhold `cors-origin-regex-unanchored` automated rewrites when the regex lacks an explicit start/scheme boundary instead of inventing a subdomain/scheme prefix.
+- Ignore string dictionary subscript keys inside `csharp-string-concat-in-loop` so numeric dictionary accumulation in C# loops is not misclassified as string concatenation.
+- Recognize nullable C# event arguments, qualified stream and connection types, and target-typed disposable construction.
+- Cookie-auth CSRF findings use router and middleware bindings and retain uncertainty about external protection.
+  State-changing routes that feed request cookies into authentication-service operations receive default findings, including through a statically resolved request-forwarding wrapper.
+  Cookie-auth CSRF checks recognize array middleware, csrf-csrf, csrf-sync and Fastify addHook protection. Routers with no recognized mount carry a parent-app caveat, and non-literal mount paths add no cookie scope.
+- Include eager decorator metadata type references in the maintainability dependency graph even when the imported binding has no deferred runtime read.
+- Dependency advisory reports use the registry identity of npm aliases and locate direct findings at their declared manifest key. Yarn reports keep production-reachable versions visible even when another version is declared as development-only.
+- The editor maps saved findings, related locations and hovers to unchanged lines in a dirty buffer and withholds ambiguous changed blocks until the next save.
+  Hovers reuse the original saved snapshot for each published finding and the mapping for the current buffer version.
+- Dockerfile checks now skip heredoc contents. The reviewed root-user fix can restore an explicit numeric user from the final stage and otherwise leaves the finding for manual review.
+- React HTML sanitizer previews require a visible runtime DOMPurify import at the finding location.
+- The Claude edit hook finds the local checker when the workspace and edited file use different paths to the same directory.
+- Quote Windows paths with PowerShell single-quote doubling in the edit hook's suggested fix command so filenames containing apostrophes do not break command parsing.
+- Concurrent editor sessions preserve unrelated dismissals. An overlapping update reports a retryable conflict.
+- C# diagnostics use the correct UTF-16 columns in Vim and Neovim buffers identified as cs.
+- Dismissing an editor finding keeps other occurrences of the same statement visible.
+- Editor dismissals retain their saved path spelling and recognize equivalent filename casing on case-insensitive filesystems.
+- The editor shows findings from healthy files when a checker also reports incomplete coverage. Coverage warnings remain available in the language server log.
+- Ignore relative `XDG_CONFIG_HOME`, `APPDATA`, `LOCALAPPDATA`, and `HOME` paths during editor setup so generated editor files are never written into the current working directory.
+- Editor quick fixes and dismissals follow the selected diagnostic when unsaved edits shift its displayed location.
+- Editor watch events recognize equivalent configuration and dependency path spellings on case-insensitive filesystems.
+- The editor clears obsolete incremental findings when its TypeScript watcher loses project coverage and shows fresh findings when the project recovers.
+- Fixes that add the first named import still produce valid code when whitespace inside the original import changed.
+- Attribute each declarator's type annotation and function signature in multi-declarator `export` statements to its own exported binding.
+- Insert `app.use(compression())` immediately after unambiguous `express()` app creation before routes, preserving existing compression configuration and imports.
+- Verify the effective `root` option of Express `sendFile` and `download` calls before treating the file path as confined, retaining findings for missing, undefined, overwritten, or request-controlled roots.
+- Treat `sameSite: false` in cookie and session options as an omitted `SameSite` attribute.
+- Mark generated `react-fetch-in-effect-no-abort` cleanup edits as requiring review with cancellation-rejection guidance unless a cancellation-aware failure handler is already present.
+
+A `signal.aborted` check no longer counts as cancellation handling, and a `.then(onFulfilled, onRejected)` rejection callback only counts when `onFulfilled` is absent, because neither covers the abort the generated cleanup triggers.
+
+- Require `autoClose: true` (or returning the stream) before treating `FileHandle.readableWebStream()` as a handoff in `file-handle-not-closed`, and respect `autoClose: false` on `createReadStream`/`createWriteStream`.
+- Path checks now keep reporting request-controlled filenames after partial separator checks or filename patterns that permit a dot-only directory name.
+- Record each target file's generated fix comment row against its own `target.file` instead of attaching the last target's row to `finding.file`.
+- Append a pass-limit explanation to findings still deferred when `writeFixes` reaches the 4-pass convergence cap so they are distinguishable from permanent refusals.
+- The unified fix command recognizes help alongside other options and identifies missing or invalid project directory paths.
+  Misspelled rule IDs now produce a usage error before any fix scan or write.
+- Preserve per-line LF and CRLF terminators on untouched lines when applying fixes to files with mixed line endings.
+- Stop upward `tsconfig.json` discovery in `introducedTypeErrors` at the enclosing Git repository root so unrelated parent TypeScript configurations do not influence fix verification.
+- Resolve symlinked workspace module targets via `fs.realpathSync.native` so `folder-boundary` enforces boundaries even when TypeScript `preserveSymlinks` is enabled.
+- Guard empty `for-of` variable declaration lists in loop data-flow analysis so malformed source does not throw a `TypeError`.
+- Redact quoted Windows and POSIX local paths containing spaces from `report-fp` issue URLs.
+- React effect and Angular subscription checks match cleanup to the resource it releases. Listener cleanup suggestions preserve capture and skip mutable targets.
+- Support nested brace alternatives up to a bounded depth in `globSource` and `createGlobMatcher`.
+- Match any non-underscore error binding in `go-defer-before-error-check` so `defer resp.Body.Close()` and `defer rows.Close()` are reported even when the error variable is not literally named `err`.
+- Report single-result error discards from Go's `json.Unmarshal`, `os.WriteFile` and typed `database/sql` row scans.
+- Scoped `go-sql-sprintf-injection` in Go SQL calls to inspect only the SQL text argument (including after `ctx` in `*Context` methods) so formatting a bound parameter no longer triggers a false positive.
+- Avoid suppressing unbatched database/HTTP calls in `graphql-n-plus-one-resolver` just because another relationship in the same resolver uses `DataLoader`, and ignore native `Array.find` / `select` calls with named predicate functions.
+- Resolve a hoisted repository-root `loadwise` binary as a fallback in generated workspace pre-commit hooks without leaving the selected package directory.
+- Prefix nested project directories starting with `-` with `./` in generated pre-commit hooks and Lefthook instructions, using consistent real-path comparisons.
+- Compare parent directory identity case-insensitively on Windows in `hooks/pre-commit.mjs` so fully staged files still sync to the working tree when git runs from an differently cased working directory.
+- Retry transient Windows index replacement failures (`EPERM`/`EACCES`/`EBUSY`) in `hooks/pre-commit.mjs` with bounded backoff while preserving primary errors on lock cleanup.
+- Show the rule explanation and documentation link on LSP hover even when a finding has no safe rewrite example, suggestion, or fix.
+- Treat self-closing `<svg/>` and `<math/>` tags as closed in `htmlScriptEntries` so subsequent `<script>` entry points remain reachable while nested foreign-element scripts stay inert.
+- Redirect checks use the HTTP client binding and its actual configuration argument, including Axios POST options. A comment mentioning an allowlist no longer hides a finding.
+- Combining import fixes now leaves earlier unchanged lines available to independent edits.
+- Scope `interval-not-cleared` clearance and `.unref()` matching to the owning class, receiver, or variable declaration instead of matching property names file-wide.
+- Keep `interval-not-cleared` checks active when a file only imports frontend frameworks via type-only imports.
+- Require actual disposal (such as `close()`), try-with-resources, or ownership transfer in a Java `finally` block before suppressing `java-resource-without-try`.
+- Resolve `jwt-weak-secret-literal` constant identifiers through their actual lexical scope instead of matching unrelated declarations by name.
+- Restrict `jwt-weak-secret-literal` to calls resolved to supported JWT libraries (`jsonwebtoken`, `jose`, `@nestjs/jwt`, `hono/jwt`) so unrelated local `verify` or `sign` helpers stay quiet.
+  NestJS `JwtService` calls are checked only through `options.secret`, so a string payload is not treated as the signing key.
+- JWT verification previews use signing calls from jsonwebtoken with the same resolved key binding. Authentication code using decoded tokens now asks for manual review of the issuer, key and verification API.
+- Recognize aliased `jsonwebtoken` / `@nestjs/jwt` `verify` imports before `decode` in `jwt-decode-for-auth`.
+- Discover sibling workspace packages from a Lerna monorepo root (`lerna.json`) even when the root directory has no `package.json`.
+- Security checks follow selected defaults, fixed-position rest arguments and block-local object destructuring assignments when tracing request input.
+- Uncaught CLI failures print a local diagnostic to stderr when crash reporting is enabled, even when the report cannot be delivered.
+- Page `loadwise.showDismissed` action buttons in groups of ten with `Next`/`Previous` navigation so any individual dismissed finding beyond the tenth can be restored without restoring all.
+- Force standard `a/` and `b/` diff prefixes when reading Git changed-line ranges so repositories with `diff.noprefix` or `diff.mnemonicPrefix` resolve paths accurately.
+- Include `tsconfig*.json` and `jsconfig*.json` files when collecting Git changed-line ranges for maintainability scans.
+- Staged and changed-since maintainability checks preserve destination paths across Git prefix settings and file renames, and include changed lines inside multiline TypeScript strictness settings.
+- JavaScript and TypeScript maintainability scans honor all five configurable rule thresholds and file overrides, including for changed files and worker scans.
+- Avoid splitting UTF-16 surrogate pairs across `loadwise_read_report` page boundaries.
+- Normalize Windows backslash separators, bracket classes, and negation exclusions in Mocha and config entry-point globs.
+- The security checker recognizes shorthand MongoDB filter operators and checks document predicates inside an element match while preserving literal equality matches.
+- Follow Mongoose query modifiers such as `.session()`, `.where()`, and `.collation()` in `unbounded-list-query` so chained `.limit()` bounds and `.exec()` endpoints are recognized accurately.
+- Avoid recommending `.lean()` on returned or serialized Mongoose documents when instance methods (such as `validate()` or custom methods) or schema virtuals are used.
+- Remove all lines of a multiline forwarded `export type` statement when eliminating an unused forwarded type re-export.
+- Insert MySQL online DDL options before trailing comments and verify that the revised statement contains active `ALGORITHM=INPLACE` and `LOCK=NONE` clauses.
+- Keep the project's runtime evidence when the native scanner translates legacy TypeScript options.
+- Cached checker runs track the selected subproject’s ignored Loadwise configuration and baseline, and read the contents of explicitly named configuration files reached through a symlink.
+- Apply the owning workspace folder's `loadwise.severity` setting to findings reported by a parent scanner.
+- An empty platform cache environment variable falls back to the user's cache directory for scans and dependency advisories.
+- Recognize `Promise.allSettled` on safe iterables and two-argument native `Promise.prototype.then` calls with literal-return handlers as non-rejecting awaits in `test-cleanup-after-await`.
+- Dependency advisory scans honor npm shrinkwrap precedence and include packages installed beneath workspace directories, with direct findings linked to the declaring manifest.
+- Ignore `readOnly: true` properties when checking for newly required OpenAPI request body inputs.
+- Use the configured `rules.orm-deep-offset.options.maxOffset` (including per-file `overrides`) in `orm-deep-offset` comparisons and messages.
+- Dependency upgrade suggestions check the proposed npm version against every affected range and explicit version in the advisories. The checker withholds the command when the records cannot establish an upgrade.
+- Treat omitted `resourceSpans`, `scopeSpans`, and `spans` fields in OTLP trace exports as empty arrays while continuing to reject invalid field types and malformed members.
+- Canonicalize nested `kvlistValue` entry order when computing OTLP resource identities so equivalent map-valued resource attributes merge across batches.
+- SARIF uploads from separate package directories now have distinct code-scanning categories. Repository-root scans keep their existing category for each checker.
+- Preserve completed API contract findings in the reliability report when the parallel source checker fails.
+- Security checks retain request provenance through recognized schema parsers with unproven output constraints, including transformed strings and undeclared fields preserved by loose Zod objects.
+- Keep dotted PostgreSQL schema and relation names distinct in catalog findings, plan lookups and schema snapshots so that index recommendations identify the correct relation.
+- Recognize `pg.escapeIdentifier` (including aliased imports and local re-exports) as a safe identifier fragment in `pg-dynamic-query-text`.
+- Capture inline `FOREIGN KEY` and `CHECK` constraints on PostgreSQL `ADD COLUMN` operations so `migration-constraint-not-valid` reports non-null/computed foreign keys and inline checks while keeping nullable default-free foreign keys clean.
+- Ignore PostgreSQL `InitPlan` and `SubPlan` auxiliary children when identifying the single primary child of a `Limit` node in execution plans.
+- Recognize incrementing `$N` placeholder lists built with `Array.from` or `Array.prototype.map` in `pg-dynamic-query-text` when values are passed as separate bind parameters.
+- Parse YAML flow maps (`{ ... }`) in `parseYamlMaps` so pnpm importer and snapshot dependencies written in flow syntax retain production reachability and manifest attribution.
+- Apply configured `ignore` globs relative to the config directory before parsing polyglot inputs across `perf`, `rel`, and `sec` polyglot commands.
+- Reliability and security polyglot scans now report parser failures for supported files and directories.
+  Explicit polyglot scans also identify skipped inputs and exit with status 2 when the optional scanner is unavailable.
+- Return partial polyglot findings and `skippedFiles` metadata when `ast-grep` skips individual undecodable files instead of discarding findings from valid files.
+- Detect fixed regex compilations inside loops when constant regex flags or options (`re.*`, `Pattern.*`, `RegexOptions.*`) are passed, while leaving dynamic per-iteration options unflagged.
+- Require persistent storage outside the repeated owner before treating `??=`, `||=`, or guarded pool assignments as cached in `pool-created-per-request-or-item`.
+- Keep PostgreSQL migration relation identities distinct across schemas when checking destructive and locking operations.
+- Withhold invalid concurrent-drop SQL for multi-index and `CASCADE` drops while still reporting the lock.
+- Check the effective PostgreSQL `lock_timeout` at locking statements, including resets and transaction-local settings.
+- Warn again about PostgreSQL migration changes to a table whose `TRUNCATE` was undone by `ROLLBACK TO SAVEPOINT`.
+- Stop trusting recorded PostgreSQL column types and `NOT NULL` checks after the same table is changed with or without its schema name.
+- Baseline refreshes keep a checker's existing section when its scan skips files. A partial comparison leaves the number of stale findings unknown.
+- Use the resolved Prisma model's `@id` or `@@id` primary key fields instead of a hardcoded `id` check in `prisma-distinct-in-memory`.
+- Prisma grouping fixes preserve selected fields and only join relation counts on scalar keys that JavaScript can compare by value.
+- The security checker verifies that key checks protect object writes and recursive merge operations before treating them as guarded. An ownership test or an unrelated condition now leaves the finding visible.
+- Require an unaliased `import requests` binding in the module and exclude calls where a parameter or local assignment shadows `requests` in `python-sync-requests-in-async`.
+- Detect materialized list comprehensions in Python `sum([...], start)` and `sum([...], start=...)` calls while preserving generator and sequence-consumer controls.
+- Detect PyYAML multi-document loader calls (`yaml.load_all` without a keyword or positional `SafeLoader` and `yaml.unsafe_load_all`) in `python-unsafe-yaml-load`.
+- Recognize quoted and static computed property names (`'idempotencyKey'`, `'session'`, `'transaction'`, `'store'`) in payment idempotency, transaction option, and session store checks.
+- Verify real React context bindings/types in `react-context-value-recreated` and support React 19 direct `<Context value={...}>` syntax while ignoring non-context lookalike components.
+- Recognize boolean toggle updaters (`prev => !prev`) and treat empty-string concatenation (`prev + ''`) as a no-op identity updater in `react-effect-sets-state-every-render`.
+- Withhold the generated `react-fetch-in-effect-no-abort` cleanup edit when a conditional or nested effect-level `return` after `fetch()` can bypass cleanup, while preserving early returns before `fetch()` and returns inside nested callbacks.
+- Security checks track known nested record writes and null-prototype records, and distinguish an overwritten field from the remaining fields of a request-object spread.
+- Require `incr` and `expire` calls in `redis-incr-then-expire` to be reachable on the same execution path, ignoring dormant closures and mutually exclusive branches.
+- Trace immutable `const` HTML string bindings when collecting response body parts in `reflected-xss-response` for Express and Koa handlers.
+- Regex fixes edit the reported pattern argument inside nested calls. Fixed-pattern checks continue tracing request text after its metacharacters have been escaped.
+- Recognize built-in `RegExp.escape`, `.replaceAll()`, and reordered complete metacharacter classes as regex-escaping sanitizers while keeping shadowed or incomplete forms flagged.
+- Reliability boundary-access checks now respect guard polarity and distinguish handler exits from returns inside nested functions.
+- Track 100%-similarity Git rename destinations in changed-lines mode so `file-placement` checks run on moved files without surfacing unchanged-line findings.
+- Resource-release fixes keep hoisted helper functions accessible to earlier callers when adding a try/finally block.
+- Allow the RFC 3394 standard `0xA6A6A6A6A6A6A6A6` default IV when using AES Key Wrap (`aes*-wrap` / `id-aes*-wrap`) ciphers.
+- Report placeholder-word secret literals in runtime configuration files and `process.env` fallbacks while keeping `.example`/documentation samples and explicit template placeholders quiet.
+- Keep generated bcrypt calls bound, preserve structured log fields during secret redaction, and skip type-only lazy import candidates.
+- Clamp zero, negative, or missing finding line/column coordinates to positive 1-based integers in SARIF regions and GitHub workflow annotations.
+- Align `schema/loadwise.config.schema.json` with `ruleOptionSchemas` so each configurable rule accepts only its own option keys and optionless rules reject `options` in both `rules` and `overrides[].rules`.
+- Changed-file scans on the JavaScript and native TypeScript engines retain project declarations for ambient types and module augmentations while reporting only selected sources.
+- Recognize unbounded work passed to Promise.allSettled, follow limiter bindings, and distinguish module caches from unrelated names.
+- Withhold filename rewrites in CommonJS files and when a local binding would intercept the generated Node path call.
+- Regenerate `bench/corpus/scorecard.md` from the current source rule registry so newly registered unmeasured rules are listed explicitly.
+- Use byte-aware bounded `stdout`/`stderr` capture in `scripts/score-corpus.ts` and fail explicitly when scanner output is truncated or exits non-zero with empty `stdout`.
+- Reject unknown, misspelled, or missing-value CLI options and support `--flag=value` syntax in `scripts/score-corpus.ts`.
+- Inspect inline object and array payloads inside replacer-free, unshadowed `JSON.stringify(...)` calls in `secret-in-log`.
+- Parse top-level `SELECT` projections past CTEs, comments, and string literals in `sql-select-star-in-query` while preserving `COUNT(*)` exemptions and full-template `LIMIT 1` detection.
+- Command safety checks recognize literal shell options behind shorthand and constant aliases, account for later unknown overrides, and treat an empty shell string as disabled.
+- Recognize single-return block callbacks in `Array.prototype.map` and `Array.from` SQL placeholder lists.
+- Verify that a configured SSRF-filtering agent covers every HTTP/HTTPS transport selectable by the client and URL before suppressing `ssrf-request-url`.
+- Ignore empty string literals in `frontend-storage-secret-token` when clearing a web storage key.
+- Ignore `console.*` calls in `stray-console` when `console` is locally bound in scope (such as `new Console(output)` or a `console` parameter).
+- Follow value-producing arguments on built-in `concat`, `replace`, and `replaceAll` calls during security taint propagation while keeping search patterns and non-builtin methods clean.
+- Suppress `json-roundtrip-clone` fixes when `structuredClone` is shadowed, support static bracket `JSON['parse']`/`JSON['stringify']` calls, and support two-step `JSON.stringify` + `JSON.parse` when the intermediate binding has no other uses or intervening effects.
+- The security checker preserves whole-object request provenance through the built-in structuredClone.
+- Sublime editor setup identifies a stale package link and explains how to restore the registration.
+- Require error/fallback wording on comments above `try` before excusing empty `catch` blocks, and flag empty or log-only `Promise.catch` callbacks in `swallowed-error`.
+- Compute file-level Jest detection at most once per analyzed test file in `test-cleanup-after-await` rather than re-walking the AST for every in-test `afterEach` registration.
+- Check teardown after an await in Jest and Vitest tests with a trailing timeout or options argument.
+- Suppress `tls-verification-disabled` on Node `tls`, `https`, and `http2` servers when `requestCert` is false or omitted, and tailor the diagnostic message when `requestCert: true` is set.
+- Honor `upload-without-size-limit.maxBytes` from configuration when generating the `MAX_UPLOAD_FILE_SIZE_BYTES` constant in `uploadLimitFix`, falling back to `10 * 1024 * 1024` when omitted.
+- Security checks now report redirect helpers with unfinished destination prefixes and JSX links whose protocol check protects only the other branch.
+- Clear pending and failed VS Code language client startup state on rejection or deactivation so subsequent workspace or trust events can retry startup cleanly without a window reload.
+- Record `.vue` files whose `<template>` uses an unsupported preprocessor (such as `lang="pug"`) as skipped coverage in `scanMarkupFiles` instead of counting them as analyzed, while keeping script-only SFCs unskipped.
+- Webhook checks keep independent inserts visible after reads and recognize Drizzle conflict handling on the inserted event ID, and treat an atomic event claim with an empty-result early return as guarding later inserts.
+- Closing one spelling of a Windows file URI keeps the remaining open buffer and its diagnostics active.
+- Include all supported source extensions in workspace package directory-index fallbacks when dependencies are uninstalled.
+- Resolve workspace path selectors via real filesystem paths in `selectWorkspaces` so case-insensitive Windows aliases match the target workspace package while case-sensitive filesystems remain exact.
+- Tailor `cookie-missing-security-flags` guidance to the actually missing flags and avoid adding `httpOnly: true` to intentionally script-readable anti-CSRF cookies.
+- Recognize base registry identities for Yarn Berry `patch:` protocol dependencies so patched packages retain qualified advisory coverage without emitting definitive unpatched replacement commands.
+
 ## [0.7.0] - 2026-11-30
 
 ### Added

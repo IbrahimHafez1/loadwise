@@ -1,6 +1,6 @@
 {
   "name": "loadwise",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "description": "Local static analysis for TypeScript & JavaScript: catches N+1 queries, PostgreSQL pool leaks, unsafe migrations, unhandled async errors, and security/a11y bugs ESLint misses.",
   "license": "Apache-2.0",
