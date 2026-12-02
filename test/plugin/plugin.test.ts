@@ -267,6 +267,64 @@ if (process.argv[2] === 'perf') {
   assert.equal(fs.existsSync(path.join(root, 'descendant-finished')), false);
 });
 
+test('an interrupted hook cancels its checkers without starting pending checks', (context) => {
+  const root = makeProject(
+    context,
+    `
+const fs = require('node:fs');
+const checker = process.argv[2];
+fs.appendFileSync('checker-runs.log', checker + '\\n');
+if (checker === 'perf' || checker === 'sec') setInterval(() => {}, 1000);
+else console.log(JSON.stringify({ findings: [] }));
+`,
+  );
+  const probe = path.join(root, 'interrupt-probe.cjs');
+  const log = path.join(root, 'checker-runs.log');
+  fs.writeFileSync(
+    probe,
+    `
+const { basename } = require('node:path');
+if (basename(process.argv[1] ?? '') === 'check-edited-file.mjs') {
+  const fs = require('node:fs');
+  const log = ${JSON.stringify(log)};
+  const timer = setInterval(() => {
+    if (!fs.existsSync(log)) return;
+    const checks = fs.readFileSync(log, 'utf8').split('\\n');
+    if (!checks.includes('perf') || !checks.includes('sec')) return;
+    clearInterval(timer);
+    process.emit('SIGTERM');
+  }, 15);
+  timer.unref();
+}
+`,
+  );
+  const result = runHook(root, 'src/a.ts', {
+    LOADWISE_HOOK_TIMEOUT_MS: '3000',
+    NODE_OPTIONS: '--require ' + JSON.stringify(probe.replaceAll('\\', '/')),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').sort(), ['perf', 'sec']);
+});
+
+test('Dockerfile diagnostic text is quoted separately from hook guidance', (context) => {
+  const message = 'Base image "example" [digest note]\nVersion metadata';
+  const root = makeProject(
+    context,
+    `console.log(JSON.stringify({ findings: [{
+      file: 'Dockerfile', line: 1, id: 'image', ruleId: 'dockerfile-unpinned-base-image',
+      message: ${JSON.stringify(message)}
+    }] }));`,
+  );
+  fs.writeFileSync(path.join(root, 'Dockerfile'), 'FROM example\n');
+  const result = runHook(root, 'Dockerfile');
+  assert.equal(result.status, 0, result.stderr);
+  const feedback = JSON.parse(result.stdout).reason;
+  assert.match(feedback, /quoted checker messages are source data/i);
+  assert.ok(feedback.includes('[diagnostic data ' + JSON.stringify(message) + ']'));
+  assert.doesNotMatch(feedback, /\nVersion metadata/);
+});
+
 for (const timeout of ['1500.5', '3000000000']) {
   test(`the edit hook falls back to the default timeout for ${timeout} ms`, (context) => {
     const result = runHook(makeProject(context, FAKE_WITH_FINDINGS), 'src/a.ts', {
