@@ -1,3 +1,4 @@
+import { registeredRuleIds } from './reporting/pillar-rules.js';
 import fs from 'node:fs';
 import { fixScopeGuard, type FixScopeGuard } from './fix/fix-scope.js';
 import path from 'node:path';
@@ -67,6 +68,7 @@ function parseFixArgs(args: string[]) {
     allowPositionals: true,
     tokens: true,
     options: {
+      help: { type: 'boolean', short: 'h' },
       config: { type: 'string' },
       workspace: { type: 'string', multiple: true, default: [] },
       staged: { type: 'boolean' },
@@ -97,11 +99,15 @@ function fixTarget(values: FixValues, positionals: readonly string[]) {
   const selected = new Set<string>();
   const checkerFor = (selector: string) =>
     pillars.find(({ name, jsonKey }) => selector === name || selector === jsonKey);
-  const directoryOperands = positionals.filter(
-    (value) =>
-      !value.split(',').every((item) => checkerFor(item.trim())) &&
-      fs.statSync(value, { throwIfNoEntry: false })?.isDirectory(),
-  );
+  const directoryOperands = positionals.filter((value) => {
+    if (value.split(',').every((item) => checkerFor(item.trim()))) return false;
+    const target = fs.statSync(value, { throwIfNoEntry: false });
+    if (target?.isDirectory()) return true;
+    if (target || path.isAbsolute(value) || value.includes('/') || value.includes(path.sep)) {
+      throw new Error(`Project directory "${value}" ${target ? 'is not a directory' : 'does not exist'}.`);
+    }
+    return false;
+  });
   if (directoryOperands.length > 1) throw new Error('fix accepts at most one project directory.');
   const directory = path.resolve(directoryOperands[0] ?? '.');
   const scopeArgs = [
@@ -135,8 +141,7 @@ function fixTarget(values: FixValues, positionals: readonly string[]) {
   };
 }
 
-function fixOptions(args: string[]) {
-  const { values, positionals, tokens } = parseFixArgs(args);
+function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<typeof parseFixArgs>) {
   const applyAutomatic = values.apply || values.yes;
   if (values.handoff && (applyAutomatic || values.all || values.recipe !== undefined))
     throw new Error('--handoff is read-only. Use it separately from --apply, --yes, --all and --recipe.');
@@ -154,6 +159,11 @@ function fixOptions(args: string[]) {
   const target = fixTarget(values, positionals);
   const rules = (values.rule ?? []).flatMap((entry) => entry.split(',').map((rule) => rule.trim()));
   if (rules.includes('')) throw new Error('--rule must be a nonempty rule ID for each selection.');
+  if (rules.length) {
+    const knownRules = registeredRuleIds();
+    const unknown = rules.find((rule) => !knownRules.has(rule));
+    if (unknown) throw new Error(`Unknown Loadwise rule "${unknown}" in --rule.`);
+  }
   // Remove mode flags by token index so option values and operands after "--" stay verbatim.
   const modeIndexes = new Set(
     tokens
@@ -353,11 +363,12 @@ async function prepareFixes(
 }
 
 async function runFix(args: string[]): Promise<number> {
-  if (args.length === 1 && ['--help', '-h'].includes(args[0])) {
+  const parsed = parseFixArgs(args);
+  if (parsed.values.help) {
     console.log(usage);
     return 0;
   }
-  const options = fixOptions(args);
+  const options = fixOptions(args, parsed);
   const {
     selected,
     includeReview,

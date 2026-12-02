@@ -37,6 +37,8 @@ test('isExpectedCliError filters user CLI usage and validation errors', () => {
   assert.equal(isExpectedCliError(new Error('Usage: loadwise --version')), true);
   assert.equal(isExpectedCliError(new Error('Unknown option: --bad')), true);
   assert.equal(isExpectedCliError(new Error('Choose either --staged or --changed-since.')), true);
+  assert.equal(isExpectedCliError(new Error('Project directory "./nope" does not exist.')), true);
+  assert.equal(isExpectedCliError(new Error('Project directory "a.txt" is not a directory.')), true);
   assert.equal(isExpectedCliError(new Error('--yes is only valid with --fix.')), true);
   assert.equal(isExpectedCliError(new Error('Cannot find config file foo.json')), true);
   assert.equal(

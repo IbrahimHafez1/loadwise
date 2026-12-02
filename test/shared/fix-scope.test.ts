@@ -238,3 +238,44 @@ test('a scoped fix through a nested project link applies physical checker findin
   assert.equal(JSON.parse(applied.stdout).changedFiles, 1, applied.stdout);
   assert.notEqual(fs.readFileSync(file, 'utf8'), example);
 });
+
+test('fix help works with other options before inspecting the target', (context) => {
+  const directory = tempProject(context, {});
+  for (const flags of [
+    ['--help', '--apply'],
+    ['--apply', '--help'],
+    ['./missing', '-h'],
+  ]) {
+    const result = fix(directory, ...flags);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /Usage: loadwise fix/i);
+  }
+});
+
+test('fix distinguishes invalid project paths from misspelled checkers', (context) => {
+  const directory = tempProject(context, { 'source.ts': '', 'perf/app.ts': 'export const ok = true;\n' });
+  for (const operand of ['./missing', path.join(directory, 'missing'), 'source.ts']) {
+    const result = fix(directory, operand);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /Project directory .* (does not exist|is not a directory)/);
+  }
+  assert.match(fix(directory, 'perff').stderr, /Invalid checker/);
+  const selected = fix(directory, './perf', '--only', 'maint');
+  assert.equal(selected.status, 0, selected.stderr);
+});
+
+test('fix validates every rule selection before scanning', (context) => {
+  const directory = tempProject(context, { 'source.ts': 'export const ok = true;\n' });
+  for (const flags of [
+    ['--rule', 'not-a-rule'],
+    ['--rule', 'stray-console,not-a-rule'],
+    ['--rule', 'stray-console', '--rule', 'not-a-rule'],
+  ]) {
+    const result = fix(directory, '--apply', '--only', 'maint', ...flags);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /Unknown Loadwise rule "not-a-rule"/);
+  }
+  const known = fix(directory, '--only', 'maint', '--rule', 'stray-console');
+  assert.equal(known.status, 0, known.stderr);
+  assert.equal(fs.readFileSync(path.join(directory, 'source.ts'), 'utf8'), 'export const ok = true;\n');
+});
