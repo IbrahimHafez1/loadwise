@@ -23,7 +23,7 @@ export function editorDataDirectory(): string {
   );
 }
 
-function absoluteSetting(value: string | undefined): string | undefined {
+export function absoluteSetting(value: string | undefined): string | undefined {
   return value && path.isAbsolute(value) ? value : undefined;
 }
 

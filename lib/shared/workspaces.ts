@@ -243,7 +243,9 @@ function workspacePackagesAround(directory: string): Map<string, string> {
   for (let current = path.resolve(directory); ; current = path.dirname(current)) {
     if (isTempRoot(current)) return new Map<string, string>();
     const patterns =
-      isFile(path.join(current, 'package.json')) || isFile(path.join(current, 'pnpm-workspace.yaml'))
+      isFile(path.join(current, 'package.json')) ||
+      isFile(path.join(current, 'pnpm-workspace.yaml')) ||
+      isFile(path.join(current, 'lerna.json'))
         ? workspacePatterns(current)
         : [];
     if (patterns.length) {

@@ -6,6 +6,7 @@
 // - webhook-missing-idempotency-check
 import { ts } from '../engine/compiler.js';
 import { isTestSource } from '../analysis/review-context.js';
+import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { enclosingRequestHandler } from './request-handlers.js';
 import { findRepeatOwner } from '../collections/repeated.js';
@@ -14,7 +15,9 @@ import { isSequentialByDesign, iteratesArrayLiteral, loopReviewReason } from '..
 import { declaredInPackage } from '../schema/ts-helpers.js';
 import { importedFrom } from '../../security/bindings.js';
 import { calleeName, isFunctionWithBody } from '../analysis/call-syntax.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { createReferenceChecks } from '../engine/reference-checks.js';
+import { topLevelSelectStar } from './sql-select-star.js';
 import type {
   CallExpression,
   DoStatement,
@@ -24,6 +27,7 @@ import type {
   ForStatement,
   Identifier,
   Node,
+  ObjectLiteralExpression,
   PropertyAccessExpression,
   VariableDeclaration,
   WhileStatement,
@@ -98,22 +102,10 @@ const ROUTER_PACKAGES = [
 const DATABASE_PACKAGES = [...SQL_QUERY_PACKAGES, 'mongoose', 'sequelize', 'typeorm', 'drizzle-orm', 'mongodb'];
 const WEBHOOK_PATH_RE = /webhook/i;
 const INSERT_METHODS = new Set(['create', 'createMany', 'insert', 'insertOne', 'insertMany', 'bulkCreate']);
-const DATABASE_READ_METHODS = new Set([
-  'find',
-  'findOne',
-  'findUnique',
-  'findFirst',
-  'findById',
-  'findByPk',
-  'findMany',
-  'findOneBy',
-  'exists',
-  'count',
-  'select',
-]);
 const INSERT_SQL_RE = /^\s*insert\b/i;
-const IDEMPOTENT_INSERT_SQL_RE = /\bon\s+(?:conflict|duplicate)\b|\binsert\s+ignore\b/i;
-const SELECT_SQL_RE = /^\s*(?:select|with)\b/i;
+const IDEMPOTENT_INSERT_SQL_RE = /\bon\s+conflict\s*\(\s*"?event_?id"?\s*\)\s+do\s+nothing\b/i;
+const eventIdFields = new Set(['eventId', 'event_id']);
+const drizzlePackages = ['drizzle-orm'];
 
 function propertyAccessCallee(call: CallExpression): PropertyAccessExpression | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
@@ -127,136 +119,6 @@ function staticSqlText(node: Node | undefined): string | undefined {
   if (ts.isTemplateExpression(expression)) {
     return expression.head.text + expression.templateSpans.map((span) => ` ? ${span.literal.text}`).join('');
   }
-}
-
-const DOLLAR_QUOTE_TAG_RE = /^\$(?:[A-Za-z_]\w*)?\$/;
-
-// Index just past the quoted run that starts at `start` and ends at an unescaped `quote`.
-function endOfQuoted(sql: string, start: number, quote: string, backslashEscapes = false): number {
-  let index = start + 1;
-  while (index < sql.length) {
-    if (backslashEscapes && sql[index] === '\\') {
-      index += 2;
-      continue;
-    }
-    if (sql[index] === quote) {
-      if (sql[index + 1] !== quote) return index + 1;
-      index++;
-    }
-    index++;
-  }
-  return sql.length;
-}
-
-// PostgreSQL E'...' strings (not preceded by an identifier character) honour backslash escapes.
-function isEscapeStringPrefix(sql: string, quoteIndex: number): boolean {
-  return /[eE]/.test(sql[quoteIndex - 1] ?? '') && !/[\w$\u0080-￿]/.test(sql[quoteIndex - 2] ?? '');
-}
-
-function endOfBlockComment(sql: string, start: number): number {
-  let depth = 0;
-  let index = start;
-  while (index < sql.length) {
-    if (sql.startsWith('/*', index)) {
-      depth++;
-      index += 2;
-    } else if (sql.startsWith('*/', index)) {
-      depth--;
-      index += 2;
-      if (depth === 0) return index;
-    } else index++;
-  }
-  return sql.length;
-}
-
-// Comments become a space; string literals, dollar-quoted bodies and quoted identifiers become empty
-// quotes so their commas, stars and keywords are never read as SQL.
-function stripSqlCommentsAndLiterals(sql: string): string {
-  let output = '';
-  let index = 0;
-  while (index < sql.length) {
-    const rest = sql.slice(index);
-    const dollarTag = DOLLAR_QUOTE_TAG_RE.exec(rest)?.[0];
-    if (rest.startsWith('/*')) {
-      index = endOfBlockComment(sql, index);
-      output += ' ';
-    } else if (rest.startsWith('--')) {
-      const lineEnd = rest.search(/[\r\n]/);
-      index = lineEnd === -1 ? sql.length : index + lineEnd;
-      output += ' ';
-    } else if (rest[0] === "'" || rest[0] === '"') {
-      index = endOfQuoted(sql, index, rest[0], rest[0] === "'" && isEscapeStringPrefix(sql, index));
-      output += rest[0] + rest[0];
-    } else if (dollarTag) {
-      const closeIndex = sql.indexOf(dollarTag, index + dollarTag.length);
-      index = closeIndex === -1 ? sql.length : closeIndex + dollarTag.length;
-      output += "''";
-    } else {
-      output += rest[0];
-      index++;
-    }
-  }
-  return output;
-}
-
-function skipBalancedParens(sql: string, openIndex: number): number {
-  let depth = 0;
-  for (let index = openIndex; index < sql.length; index++) {
-    if (sql[index] === '(') depth++;
-    else if (sql[index] === ')') {
-      depth--;
-      if (depth === 0) return index + 1;
-    }
-  }
-  return sql.length;
-}
-
-function topLevelSelectStar(rawSql: string): { isSelectStar: boolean; fromClause: string } | undefined {
-  const sql = stripSqlCommentsAndLiterals(rawSql).trimStart();
-  let cursor = 0;
-  if (/^with\b/i.test(sql)) {
-    cursor = /^with\s+recursive\b/i.test(sql) ? sql.search(/\brecursive\b/i) + 'recursive'.length : 'with'.length;
-    for (;;) {
-      const asMatch = /\bas\s*\(/i.exec(sql.slice(cursor));
-      if (!asMatch) return undefined;
-      cursor = skipBalancedParens(sql, cursor + asMatch.index + asMatch[0].length - 1);
-      while (cursor < sql.length && /\s/.test(sql[cursor])) cursor++;
-      if (sql[cursor] === ',') {
-        cursor++;
-        continue;
-      }
-      break;
-    }
-  }
-  const rest = sql.slice(cursor).trimStart();
-  const selectMatch = /^select\s+(?:(?:distinct|all)\s+)?/i.exec(rest);
-  if (!selectMatch) return undefined;
-  let depth = 0;
-  let fromIndex = -1;
-  for (let index = selectMatch[0].length; index < rest.length; index++) {
-    const ch = rest[index];
-    if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    else if (depth === 0 && /^from\b/i.test(rest.slice(index)) && (index === 0 || /\s/.test(rest[index - 1]))) {
-      fromIndex = index;
-      break;
-    }
-  }
-  if (fromIndex === -1) return undefined;
-  const projection = rest.slice(selectMatch[0].length, fromIndex);
-  const fromClause = rest.slice(fromIndex + 4).trimStart();
-  if (/^(?:\(|information_schema\b|pg_)/i.test(fromClause)) return undefined;
-  // Split top-level projection items at paren depth 0 and look for bare `*` or `alias.*`.
-  const projectionItems: string[] = [''];
-  depth = 0;
-  for (const ch of projection) {
-    if (ch === '(') depth++;
-    else if (ch === ')') depth = Math.max(0, depth - 1);
-    if (ch === ',' && depth === 0) projectionItems.push('');
-    else projectionItems[projectionItems.length - 1] += ch;
-  }
-  const hasStar = projectionItems.some((item) => /^(?:[\w$]+\.)?\*$/.test(item.trim()));
-  return hasStar ? { isSelectStar: true, fromClause } : undefined;
 }
 
 // ---- sql-select-star-in-query ----
@@ -402,10 +264,11 @@ function hasTransactionOption(argument: Expression): boolean {
   return (
     !!expression &&
     ts.isObjectLiteralExpression(expression) &&
-    expression.properties.some(
-      (property) =>
-        ts.isSpreadAssignment(property) || (property.name && TRANSACTION_OPTIONS.has(property.name.getText())),
-    )
+    expression.properties.some((property) => {
+      if (ts.isSpreadAssignment(property)) return true;
+      const name = staticPropertyName(property.name);
+      return name !== undefined && TRANSACTION_OPTIONS.has(name);
+    })
   );
 }
 
@@ -559,7 +422,7 @@ function hasIdempotencyKey(optionsArgument: Expression): boolean {
   // Anything but a literal (a variable, a spread) may already carry the key.
   if (!ts.isObjectLiteralExpression(options)) return true;
   return options.properties.some(
-    (property) => ts.isSpreadAssignment(property) || property.name?.getText() === 'idempotencyKey',
+    (property) => ts.isSpreadAssignment(property) || staticPropertyName(property.name) === 'idempotencyKey',
   );
 }
 
@@ -583,43 +446,156 @@ function isDatabaseCall(callee: PropertyAccessExpression, context: PerformanceRu
   return declaredInPackage(callee, context.checker, DATABASE_PACKAGES);
 }
 
+function unwrapConflictTarget(expr: Expression): Expression {
+  const inner = ts.skipOuterExpressions(expr);
+  return ts.isArrayLiteralExpression(inner) && inner.elements.length === 1
+    ? ts.skipOuterExpressions(inner.elements[0])
+    : inner;
+}
+
+function insertRows(arg: Expression | undefined): readonly ObjectLiteralExpression[] | undefined {
+  if (!arg) return undefined;
+  const expr = ts.skipOuterExpressions(arg);
+  if (ts.isObjectLiteralExpression(expr)) return [expr];
+  if (!ts.isArrayLiteralExpression(expr) || expr.elements.length === 0) return undefined;
+  const rows: ObjectLiteralExpression[] = [];
+  for (const el of expr.elements) {
+    const inner = ts.skipOuterExpressions(el);
+    if (!ts.isObjectLiteralExpression(inner)) return undefined;
+    rows.push(inner);
+  }
+  return rows;
+}
+
+// Recognize the narrow Drizzle chain that inserts an event ID and ignores conflicts on that column.
+function hasEventConflictTarget(insert: CallExpression, context: PerformanceRuleContext): boolean {
+  const table = insert.arguments[0];
+  const values = chainedCall(insert, 'values');
+  const conflict = values && chainedCall(values, 'onConflictDoNothing');
+  const options = conflict?.arguments[0] && ts.skipOuterExpressions(conflict.arguments[0]);
+  const rows = insertRows(values?.arguments[0]);
+  if (!table || !ts.isIdentifier(table) || !rows || !options || !ts.isObjectLiteralExpression(options)) return false;
+  const target = effectiveProperty(options, 'target');
+  if (!target || target === 'unknown' || !ts.isPropertyAssignment(target)) return false;
+  const column = unwrapConflictTarget(target.initializer);
+  if (
+    !ts.isPropertyAccessExpression(column) ||
+    !ts.isIdentifier(column.expression) ||
+    !eventIdFields.has(column.name.text)
+  )
+    return false;
+  const binding = context.checker.getSymbolAtLocation(table);
+  if (!binding || binding !== context.checker.getSymbolAtLocation(column.expression)) return false;
+  return rows.every((row) => {
+    const value = effectiveProperty(row, column.name.text);
+    return (
+      !!value && value !== 'unknown' && (ts.isPropertyAssignment(value) || ts.isShorthandPropertyAssignment(value))
+    );
+  });
+}
+
+function chainedCall(call: CallExpression, method: string): CallExpression | undefined {
+  const member = call.parent;
+  if (!ts.isPropertyAccessExpression(member) || member.expression !== call || member.name.text !== method) return;
+  return ts.isCallExpression(member.parent) && member.parent.expression === member ? member.parent : undefined;
+}
+
 function isInsertWithoutConflictHandling(
   call: CallExpression,
   callee: PropertyAccessExpression,
   context: PerformanceRuleContext,
 ): boolean {
   if (!isDatabaseCall(callee, context)) return false;
-  if (INSERT_METHODS.has(callee.name.text)) return true;
+  if (INSERT_METHODS.has(callee.name.text))
+    return !(
+      callee.name.text === 'insert' &&
+      declaredInPackage(callee, context.checker, drizzlePackages) &&
+      hasEventConflictTarget(call, context)
+    );
   if (!SQL_QUERY_METHODS.has(callee.name.text)) return false;
   const sql = staticSqlText(call.arguments[0]);
   return !!sql && INSERT_SQL_RE.test(sql) && !IDEMPOTENT_INSERT_SQL_RE.test(sql);
 }
 
-function isDatabaseRead(
-  call: CallExpression,
-  callee: PropertyAccessExpression,
-  context: PerformanceRuleContext,
-): boolean {
-  if (!isDatabaseCall(callee, context)) return false;
-  if (DATABASE_READ_METHODS.has(callee.name.text)) return true;
-  const sql = SQL_QUERY_METHODS.has(callee.name.text) ? staticSqlText(call.arguments[0]) : undefined;
-  return !!sql && SELECT_SQL_RE.test(sql);
+// `const claimed = await db.insert(t).values(..).onConflictDoNothing({target: t.eventId}).returning(..)`
+function claimedEventVariable(statement: Node, context: PerformanceRuleContext): string | undefined {
+  if (!ts.isVariableStatement(statement)) return;
+  const [declaration] = statement.declarationList.declarations;
+  if (statement.declarationList.declarations.length !== 1 || !ts.isIdentifier(declaration.name)) return;
+  let chain = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
+  if (chain && ts.isAwaitExpression(chain)) chain = ts.skipOuterExpressions(chain.expression);
+  const steps = ['returning', 'onConflictDoNothing', 'values', 'insert'];
+  for (const step of steps) {
+    const callee = chain && ts.isCallExpression(chain) ? propertyAccessCallee(chain) : undefined;
+    if (!chain || !callee || !ts.isCallExpression(chain) || callee.name.text !== step) return;
+    if (step === 'insert') {
+      const claimsEvent =
+        declaredInPackage(callee, context.checker, drizzlePackages) &&
+        isDatabaseCall(callee, context) &&
+        hasEventConflictTarget(chain, context);
+      return claimsEvent ? declaration.name.text : undefined;
+    }
+    chain = ts.skipOuterExpressions(callee.expression);
+  }
 }
 
-// The first insert the handler runs that no earlier database read could have guarded.
+// True for `if (!claimed.length) return`, `if (claimed.length === 0) return` and `if (!claimed[0]) return`.
+function returnsWhenClaimEmpty(statement: Node, claimed: string): boolean {
+  if (!ts.isIfStatement(statement) || statement.elseStatement) return false;
+  const exits = (branch: Node): boolean =>
+    ts.isReturnStatement(branch) ||
+    (ts.isBlock(branch) && branch.statements.length > 0 && exits(branch.statements[branch.statements.length - 1]));
+  if (!exits(statement.thenStatement)) return false;
+  const condition = ts.skipOuterExpressions(statement.expression);
+  const isClaimLength = (node: Expression): boolean => {
+    const inner = ts.skipOuterExpressions(node);
+    return (
+      ts.isPropertyAccessExpression(inner) &&
+      inner.name.text === 'length' &&
+      ts.isIdentifier(inner.expression) &&
+      inner.expression.text === claimed
+    );
+  };
+  if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken) {
+    const operand = ts.skipOuterExpressions(condition.operand);
+    return (
+      isClaimLength(operand) ||
+      (ts.isElementAccessExpression(operand) &&
+        ts.isIdentifier(operand.expression) &&
+        operand.expression.text === claimed)
+    );
+  }
+  return (
+    ts.isBinaryExpression(condition) &&
+    condition.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
+    isClaimLength(condition.left) &&
+    ts.isNumericLiteral(condition.right) &&
+    condition.right.text === '0'
+  );
+}
+
+// A prior lookup cannot enforce uniqueness across concurrent deliveries; an atomic claim that returns early when empty can.
 function unguardedInsert(handler: FunctionWithBody, context: PerformanceRuleContext): CallExpression | undefined {
-  let readSeen = false;
-  let unguarded: CallExpression | undefined;
-  (function visit(node: Node): void {
-    if (unguarded) return;
+  function visitStatements(statements: readonly Node[]): CallExpression | undefined {
+    for (let index = 0; index < statements.length; index++) {
+      const found = visit(statements[index]);
+      if (found) return found;
+      const claimed = claimedEventVariable(statements[index], context);
+      if (claimed && statements[index + 1] && returnsWhenClaimEmpty(statements[index + 1], claimed))
+        // The empty-result branch itself still runs for duplicate deliveries, so inspect it before stopping.
+        return visit(statements[index + 1]);
+    }
+  }
+  function visit(node: Node): CallExpression | undefined {
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isBlock(node)) return visitStatements(node.statements);
     if (ts.isCallExpression(node)) {
       const callee = propertyAccessCallee(node);
-      if (callee && isDatabaseRead(node, callee, context)) readSeen = true;
-      else if (callee && !readSeen && isInsertWithoutConflictHandling(node, callee, context)) unguarded = node;
+      if (callee && isInsertWithoutConflictHandling(node, callee, context)) return node;
     }
-    ts.forEachChild(node, visit);
-  })(handler.body);
-  return unguarded;
+    return ts.forEachChild(node, visit);
+  }
+  return visit(handler.body);
 }
 
 function webhookHandler(call: CallExpression): FunctionWithBody | undefined {
@@ -640,7 +616,7 @@ function checkWebhookIdempotency(call: CallExpression, context: PerformanceRuleC
   context.report(
     insert,
     'webhook-missing-idempotency-check',
-    `Webhook route \`${route.text}\` inserts a row without first checking whether the event was already handled. Providers deliver webhooks at least once, so a redelivery creates a duplicate. Store the event id under a unique constraint (or insert with a conflict clause) before applying the effect.`,
+    `Webhook route \`${route.text}\` inserts a row without a visible atomic event-id guard. Concurrent deliveries can both pass a lookup. Enforce a unique event ID and handle duplicate events before applying the effect.`,
     'The check may live in middleware or the insert may be keyed by the event id through a unique index; confirm before changing.',
   );
 }

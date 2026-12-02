@@ -134,3 +134,77 @@ test('source coverage and explicit query contract work through the executable', 
   );
   assert.equal(report.contractFindingCount, 2);
 });
+
+function linkedWorkspaceFolderBoundaryFindings(context: TestContext, linkTarget: (dir: string) => string) {
+  const dir = tempDirectory(context, 'maintainability-cli-');
+  const write = (rel: string, content: string) => {
+    const file = path.join(dir, rel);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, content);
+  };
+  write('package.json', JSON.stringify({ name: 'root', private: true, workspaces: ['packages/*'] }));
+  write(
+    'tsconfig.json',
+    JSON.stringify({
+      compilerOptions: {
+        module: 'nodenext',
+        allowJs: true,
+        checkJs: true,
+        maxNodeModuleJsDepth: 1,
+        noEmit: true,
+        preserveSymlinks: true,
+      },
+      include: ['packages/**/*.js'],
+    }),
+  );
+  write(
+    'loadwise.config.json',
+    JSON.stringify({
+      maintainability: { boundaries: [{ from: 'packages/ui', disallow: ['packages/domain'] }] },
+    }),
+  );
+  write(
+    'packages/domain/package.json',
+    JSON.stringify({ name: '@fixture/domain', exports: { '.': './src/index.js' } }),
+  );
+  write('packages/domain/src/index.js', 'export const domainValue = 42;\n');
+  write('packages/ui/package.json', JSON.stringify({ name: '@fixture/ui', dependencies: { '@fixture/domain': '*' } }));
+  write(
+    'packages/ui/src/index.js',
+    "import { domainValue } from '@fixture/domain';\nexport const uiValue = domainValue;\n",
+  );
+  const scopeDir = path.join(dir, 'node_modules', '@fixture');
+  fs.mkdirSync(scopeDir, { recursive: true });
+  fs.symlinkSync(linkTarget(dir), path.join(scopeDir, 'domain'), process.platform === 'win32' ? 'junction' : 'dir');
+  const result = spawnSync(process.execPath, [cli, 'maint', '.', '--json'], {
+    cwd: dir,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  return { result, report: parseReport(result.stdout) };
+}
+
+test('folder-boundary resolves linked workspace packages when TypeScript preserveSymlinks is enabled', (context) => {
+  const { result, report } = linkedWorkspaceFolderBoundaryFindings(context, (dir) =>
+    path.join(dir, 'packages', 'domain'),
+  );
+  assert.equal(result.status, 1, result.stderr);
+  const boundaryFindings = report.findings.filter((finding) => finding.ruleId === 'folder-boundary');
+  assert.equal(boundaryFindings.length, 1);
+  assert.equal(boundaryFindings[0]?.file, 'packages/ui/src/index.js');
+  assert.equal(boundaryFindings[0]?.line, 1);
+});
+
+test('folder-boundary ignores a linked package whose real target is outside the indexed workspace', (context) => {
+  const outsideDir = tempDirectory(context, 'maintainability-cli-outside-');
+  fs.writeFileSync(
+    path.join(outsideDir, 'package.json'),
+    JSON.stringify({ name: '@fixture/domain', exports: { '.': './index.js' } }),
+  );
+  fs.writeFileSync(path.join(outsideDir, 'index.js'), 'export const domainValue = 42;\n');
+  const { report } = linkedWorkspaceFolderBoundaryFindings(context, () => outsideDir);
+  assert.deepEqual(
+    report.findings.filter((finding) => finding.ruleId === 'folder-boundary'),
+    [],
+  );
+});
