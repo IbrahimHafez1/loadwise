@@ -21,3 +21,68 @@ rule:
     - inside:
         kind: unsafe_block
         stopBy: end
+
+---
+id: rust-reqwest-danger-accept-invalid-certs
+language: Rust
+severity: warning
+message: Calling danger_accept_invalid_certs(true) on a reqwest client disables TLS certificate verification. Keep certificate verification enabled or configure an explicit root certificate.
+ignores:
+  - '**/*_test.rs'
+  - '**/tests/**'
+  - '**/test/**'
+rule:
+  all:
+    - pattern: $BUILDER.danger_accept_invalid_certs(true)
+    - has:
+        stopBy: end
+        any:
+          - pattern: Client::builder()
+          - pattern: ClientBuilder::new()
+          - pattern: reqwest::Client::builder()
+          - pattern: reqwest::ClientBuilder::new()
+    - inside:
+        kind: source_file
+        stopBy: end
+        has:
+          stopBy: end
+          kind: use_declaration
+          regex: '\breqwest\b'
+    - not:
+        inside:
+          any:
+            - kind: mod_item
+              follows:
+                stopBy:
+                  not:
+                    any:
+                      - kind: attribute_item
+                      - kind: line_comment
+                      - kind: block_comment
+                kind: attribute_item
+                regex: 'cfg\s*\(\s*test\s*\)'
+            - kind: function_item
+              follows:
+                stopBy:
+                  not:
+                    any:
+                      - kind: attribute_item
+                      - kind: line_comment
+                      - kind: block_comment
+                kind: attribute_item
+                regex: 'cfg\s*\(\s*test\s*\)'
+            - kind: function_item
+              follows:
+                stopBy:
+                  not:
+                    any:
+                      - kind: attribute_item
+                      - kind: line_comment
+                      - kind: block_comment
+                kind: attribute_item
+                regex: '^#\[\s*(?:tokio::)?test\s*(?:\(.*\))?\s*\]$'
+            - kind: source_file
+              has:
+                kind: inner_attribute_item
+                regex: 'cfg\s*\(\s*test\s*\)'
+          stopBy: end
