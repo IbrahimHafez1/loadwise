@@ -13,6 +13,7 @@ const workloadPath: Readonly<Record<string, { group: string; path: string[] }>> 
   CronJob: { group: 'batch', path: ['spec', 'jobTemplate', 'spec', 'template', 'spec'] },
 };
 const containers = ['containers', 'initContainers', 'ephemeralContainers'];
+const kubernetesRule = 'kubernetes-privileged-container';
 const helmMarker = /^\{\{\s*-?\s*(?:\.[\w$]|(?:include|template|if|with|range|end|else|define)\b)/;
 
 function isKubernetesCandidate(text: string): boolean {
@@ -72,7 +73,7 @@ function checkKubernetes(text: string): { findings: FileFinding[]; skipReason?: 
         if (privileged.value !== true || !privileged.range) continue;
         const { line, col } = lineCounter.linePos(privileged.range[0]);
         findings.push({
-          ruleId: 'kubernetes-privileged-container',
+          ruleId: kubernetesRule,
           line,
           column: col,
           message: `A Kubernetes ${kind} ${group} entry explicitly requests privileged execution. Review its need for host privileges.`,
@@ -114,4 +115,4 @@ function checkKubernetes(text: string): { findings: FileFinding[]; skipReason?: 
   };
 }
 
-export { checkKubernetes, isKubernetesCandidate };
+export { checkKubernetes, isKubernetesCandidate, kubernetesRule };

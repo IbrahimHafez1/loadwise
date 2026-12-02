@@ -6,7 +6,7 @@ import { listProjectFiles, searchTrackedText, isEnvFileName } from './project-fi
 import { checkSecrets, tokenSearchPattern } from './secrets.js';
 import { checkDockerfile, isDockerfile } from './dockerfile.js';
 import { checkCompose, isComposeFile } from './compose.js';
-import { checkKubernetes, isKubernetesCandidate } from './kubernetes.js';
+import { checkKubernetes, isKubernetesCandidate, kubernetesRule } from './kubernetes.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
 import examplesModule from '../examples/files.cjs';
@@ -15,6 +15,7 @@ import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import type { ScanResult, SkippedFile } from '../../shared/types.js';
 import type { FileFinding } from '../types/file-finding.js';
 import type { PathPredicate } from '../types/project-files.js';
+import type { LoadwiseSettings } from '../../shared/types/settings.js';
 
 const maxFileBytes = 1 << 20;
 const binarySniffBytes = 8000;
@@ -31,6 +32,11 @@ const exampleLanguages: Record<string, string> = {
   'kubernetes-privileged-container': 'yaml',
 };
 const yamlFile = /\.ya?ml$/i;
+
+function kubernetesScanFilter(settings?: LoadwiseSettings, ignoredRules: readonly string[] = []): PathPredicate {
+  const ignored = ignoredRules.includes(kubernetesRule);
+  return (file) => !ignored && yamlFile.test(file) && !settings?.isRuleOff(kubernetesRule, process.cwd(), file);
+}
 
 function readText(absolute: string) {
   const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
@@ -76,7 +82,12 @@ function isSkippedFile(absolute: string) {
 
 // In git only the config files and the files git's search found a token in are opened; outside git
 // every file is.
-function filesToRead(root: string, isChangedFile?: PathPredicate, isIgnored?: PathPredicate) {
+function filesToRead(
+  root: string,
+  shouldCheckKubernetes: PathPredicate,
+  isChangedFile?: PathPredicate,
+  isIgnored?: PathPredicate,
+) {
   const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored);
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
   if (isChangedFile) {
@@ -89,7 +100,9 @@ function filesToRead(root: string, isChangedFile?: PathPredicate, isIgnored?: Pa
   const withTokens = searchTrackedText(root, tokenSearchPattern, exclusions);
   // A failed prefilter gives no information about the files it would have matched.
   const projectFiles = withTokens
-    ? files.filter((absolute) => isNamedConfigFile(absolute) || yamlFile.test(absolute) || withTokens.has(absolute))
+    ? files.filter(
+        (absolute) => isNamedConfigFile(absolute) || shouldCheckKubernetes(absolute) || withTokens.has(absolute),
+      )
     : files;
   return [...new Set([...projectFiles, ...topLevelConfig])].filter((absolute) => !isSkippedFile(absolute));
 }
@@ -108,18 +121,21 @@ function scanProjectFiles(
   roots: readonly string[],
   isChangedFile?: PathPredicate,
   isIgnored?: PathPredicate,
+  shouldCheckKubernetes = kubernetesScanFilter(),
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles: SkippedFile[] = [];
   let scannedFiles = 0;
-  const files = new Set(roots.flatMap((root: string) => filesToRead(root, isChangedFile, isIgnored)));
+  const files = new Set(
+    roots.flatMap((root: string) => filesToRead(root, shouldCheckKubernetes, isChangedFile, isIgnored)),
+  );
   for (const absolute of files) {
     const text = readText(absolute);
     if (text === undefined) continue;
     scannedFiles++;
     const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const fileFindings = findingsFor(file, text);
-    const configuration = yamlFile.test(file) ? checkKubernetes(text) : undefined;
+    const configuration = shouldCheckKubernetes(absolute) ? checkKubernetes(text) : undefined;
     if (configuration) {
       fileFindings.push(...configuration.findings);
       if (configuration.skipReason)
@@ -137,4 +153,4 @@ function scanProjectFiles(
   return { scannedFiles, findings, ...(skippedFiles.length && { skippedFiles }) };
 }
 
-export { hasInfrastructureFiles, isNamedConfigFile, scanProjectFiles };
+export { hasInfrastructureFiles, isNamedConfigFile, kubernetesScanFilter, scanProjectFiles };

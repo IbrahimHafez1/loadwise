@@ -43,6 +43,8 @@ export interface LoadwiseSettings {
    * Lets a checker leave ignored files out of its scan; undefined when the config ignores nothing.
    */
   isIgnored: ((fileBase: string, file: string) => boolean) | undefined;
+  /** Checks whether a rule is disabled for a particular file, including path overrides. */
+  isRuleOff(ruleId: string, fileBase: string, file: string): boolean;
   performance: RulePolicy | undefined;
   maintainability: RulePolicy | undefined;
   checkers: string[] | undefined;

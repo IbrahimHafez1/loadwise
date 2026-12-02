@@ -32,7 +32,7 @@ import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
-import { scanProjectFiles } from './files/index.js';
+import { kubernetesScanFilter, scanProjectFiles } from './files/index.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
 import * as report from '../shared/reporting/source-report.js';
 import { sourceHistoryProject } from '../shared/fix/fix-history.js';
@@ -203,7 +203,7 @@ function parseSecurityArgs(args: readonly string[]): { values: SecurityFlags; po
 // program, so they run for a project (not for explicit source files) and report next to the code
 // findings.
 function scanFiles(
-  values: Pick<SecurityFlags, 'project' | 'workspace' | 'settings'>,
+  values: Pick<SecurityFlags, 'project' | 'workspace' | 'settings' | 'ignore'>,
   positionals: readonly string[],
   workspace: WorkspaceTarget | undefined,
   isChangedFile?: PathPredicate,
@@ -214,7 +214,12 @@ function scanFiles(
   const roots =
     workspace && values.workspace.length ? workspace.packages.map(({ directory }) => path.resolve(directory)) : [root];
   const isIgnored = values.settings?.isIgnored;
-  return scanProjectFiles(roots, isChangedFile, isIgnored && ((file) => isIgnored(process.cwd(), file)));
+  return scanProjectFiles(
+    roots,
+    isChangedFile,
+    isIgnored && ((file) => isIgnored(process.cwd(), file)),
+    kubernetesScanFilter(values.settings, values.ignore),
+  );
 }
 
 function changedScope(values: SecurityFlags): ChangedScope | undefined {
@@ -423,7 +428,8 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
     result.skippedFiles = [...(result.skippedFiles ?? []), ...fileReport.skippedFiles];
   }
   if (values.fix) {
-    const incomplete = incompleteDependencyCoverage(result);
+    const skipped = fileReport.skippedFiles?.[0];
+    const incomplete = incompleteDependencyCoverage(result) ?? (skipped && `the scan skipped ${skipped.file}`);
     if (incomplete) {
       console.error(terminalSafe(`Cannot apply security fixes because ${incomplete}. No fixes applied.`));
       return 2;

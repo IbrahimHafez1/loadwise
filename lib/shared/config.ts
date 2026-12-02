@@ -263,6 +263,9 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     // Lets a checker leave ignored files out of its scan; undefined when the config ignores
     // nothing.
     isIgnored: config.ignore?.length ? isIgnoredIn : undefined,
+    isRuleOff(ruleId: string, fileBase: string, file: string): boolean {
+      return levelFor(ruleId, relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file))) === 'off';
+    },
     performance: config.performance,
     maintainability: config.maintainability,
     checkers: config.checkers,

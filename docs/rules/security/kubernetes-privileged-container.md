@@ -14,11 +14,11 @@ Reads Kubernetes YAML as a document tree and reviews explicit boolean `privilege
 
 Render supported deployment manifests before scanning when the source uses unresolved Helm templates. Findings are contextual and carry no automatic edit.
 
-If a recognized workload needs rendering, the security scan reports the skipped file and exits with code 2. An incomplete scan cannot write the security baseline. An explicit `sec --fix` can still apply selected fixes for other rules before returning that coverage status.
+If a recognized workload needs rendering, the security scan reports the skipped file and exits with code 2 before writing the security baseline or applying `sec --fix` edits. A multi-checker `check --write-baseline` updates each checker section independently, so complete checkers can still update their sections.
 
 ## Configuration
 
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings. This setting and `--ignore kubernetes-privileged-container` leave scan coverage unchanged.
+Set the rule to `"off"` in `loadwise.config.json` or pass `--ignore kubernetes-privileged-container` to skip its YAML checks. File overrides can re-enable a rule disabled in the configuration. Files remain eligible for other security checks.
 
 ```json
 { "rules": { "kubernetes-privileged-container": "off" } }
