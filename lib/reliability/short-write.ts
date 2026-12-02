@@ -46,7 +46,7 @@ function neverReturns(expression: Expression | undefined, checker: CheckerAdapte
   const call = ts.isAwaitExpression(value) ? unwrapExpression(value.expression) : value;
   return (
     ts.isCallExpression(call) &&
-    !ts.isCallChain(call) &&
+    !ts.isOptionalChain(call) &&
     (checker.getTypeAtLocation(value).flags & ts.TypeFlags.Never) !== 0
   );
 }
