@@ -38,6 +38,37 @@ id: rust-blocking-std-in-async
 language: Rust
 severity: warning
 message: This synchronous standard-library call can block the executor thread. Use an async operation or move the blocking work off that thread.
+utils:
+  executor-spawn:
+    kind: call_expression
+    has:
+      field: function
+      kind: scoped_identifier
+      regex: '^(::)?tokio::(spawn|task::(spawn|spawn_local))$'
+  polls-bound-future:
+    any:
+      - pattern: $FUTURE.await
+      - matches: executor-spawn
+        has:
+          kind: arguments
+          has: { kind: identifier, pattern: $FUTURE }
+  polled-async-block:
+    inside:
+      stopBy:
+        not: { kind: parenthesized_expression }
+      any:
+        - kind: await_expression
+        - kind: arguments
+          inside: { matches: executor-spawn }
+        - kind: let_declaration
+          has: { field: pattern, kind: identifier, pattern: $FUTURE }
+          precedes:
+            any:
+              - matches: polls-bound-future
+              - kind: expression_statement
+                has: { matches: polls-bound-future }
+              - kind: let_declaration
+                has: { field: value, matches: polls-bound-future }
 rule:
   all:
     - kind: call_expression
@@ -52,6 +83,13 @@ rule:
         has:
           kind: function_modifiers
           regex: '\basync\b'
+    # Polling an inner block cannot run its body if an enclosing future is left untouched.
+    - not:
+        inside:
+          kind: async_block
+          not: { matches: polled-async-block }
+          stopBy:
+            any: [{ kind: closure_expression }, { kind: function_item }]
 
 ---
 id: rust-mutex-guard-across-await

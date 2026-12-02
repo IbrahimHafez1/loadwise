@@ -477,6 +477,44 @@ fn run_sync(delay: std::time::Duration) {
   ]);
 });
 
+test(
+  'Rust blocking calls distinguish deferred async blocks from inline polls and executor spawns',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'async-blocks.rs': `async fn do_work(path: &str) {
+    let _future = async { std::fs::read(path) };
+    let _future = async { async { std::fs::read(path) }.await };
+    let _ = async { std::fs::read(path) }.await;
+    let _ = (async move { std::fs::read(path) }).await;
+    let _ = tokio::spawn(async move { std::fs::read(path) }).await;
+    let _ = tokio::task::spawn(async move { std::fs::read(path) });
+    let _ = unknown_executor(async move { std::fs::read(path) });
+    let _ = async { let _future = async { std::fs::read(path) }; }.await;
+    let _ = tokio::task::spawn_blocking(move || async { std::fs::read(path) });
+    let _ = async { async { std::fs::read(path) }.await }.await;
+    let future = async { std::fs::read(path) };
+    let _ = future.await;
+    let scheduled = async { std::fs::read(path) };
+    let _ = tokio::spawn(scheduled);
+    let not_used = async { std::fs::read(path) };
+    let not_used = async { () };
+    not_used.await;
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'async-blocks.rs:4:rust-blocking-std-in-async',
+      'async-blocks.rs:5:rust-blocking-std-in-async',
+      'async-blocks.rs:6:rust-blocking-std-in-async',
+      'async-blocks.rs:7:rust-blocking-std-in-async',
+      'async-blocks.rs:11:rust-blocking-std-in-async',
+      'async-blocks.rs:12:rust-blocking-std-in-async',
+      'async-blocks.rs:14:rust-blocking-std-in-async',
+    ]);
+  },
+);
+
 test('Rust reports a proven standard MutexGuard spanning an adjacent await', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'lock.rs': `async fn held(lock: &std::sync::Mutex<i32>) {
