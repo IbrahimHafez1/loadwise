@@ -178,6 +178,36 @@ test('patch context and new-file bytes ignore Git display and global attributes 
   assert.deepEqual(fs.readFileSync(generated), Buffer.from(created));
 });
 
+test('patch export ignores attributes from an inherited Git repository', (context) => {
+  const repository = tempDirectory(context, 'loadwise-patch-inherited-git-');
+  const directory = tempDirectory(context, 'loadwise-patch-selected-project-');
+  execFileSync('git', ['init', '--quiet'], { cwd: repository });
+  const gitDir = path.join(repository, '.git');
+  fs.writeFileSync(path.join(gitDir, 'info', 'attributes'), '*.txt text eol=lf\n');
+  const inherited = { GIT_DIR: gitDir, GIT_WORK_TREE: repository, GIT_COMMON_DIR: gitDir };
+  for (const [name, value] of Object.entries(inherited)) {
+    const previous = process.env[name];
+    context.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+    process.env[name] = value;
+  }
+  const generated = path.join(directory, 'generated.txt');
+  const text = 'one\r\ntwo';
+  const patch = renderFixPatch([{ file: generated, before: undefined, after: text }], directory);
+  const ordinaryEnv = { ...process.env };
+  for (const name of Object.keys(inherited)) delete ordinaryEnv[name];
+  const applied = spawnSync('git', ['-c', 'core.autocrlf=false', 'apply'], {
+    cwd: directory,
+    env: ordinaryEnv,
+    input: patch,
+    encoding: 'utf8',
+  });
+  assert.equal(applied.status, 0, applied.stderr);
+  assert.deepEqual(fs.readFileSync(generated), Buffer.from(text));
+});
+
 test('a recorded apply prints an undo command for the selected project', (context) => {
   const nested = 'nested project';
   const file = nested + '/page.html';

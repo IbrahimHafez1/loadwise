@@ -6,6 +6,25 @@ import { realTarget } from '../system/real-target.js';
 import type { ProjectEdit } from '../types/fix-run.js';
 
 const patchOutputLimit = 64 * 1024 * 1024;
+// Git's repository-local variables can carry a caller's repository or local configuration into the scratch diff.
+const inheritedGitSettings = new Set([
+  'GIT_ALTERNATE_OBJECT_DIRECTORIES',
+  'GIT_COMMON_DIR',
+  'GIT_CONFIG',
+  'GIT_CONFIG_COUNT',
+  'GIT_CONFIG_PARAMETERS',
+  'GIT_DIFF_OPTS',
+  'GIT_DIR',
+  'GIT_GRAFT_FILE',
+  'GIT_IMPLICIT_WORK_TREE',
+  'GIT_INDEX_FILE',
+  'GIT_NO_REPLACE_OBJECTS',
+  'GIT_OBJECT_DIRECTORY',
+  'GIT_PREFIX',
+  'GIT_REPLACE_REF_BASE',
+  'GIT_SHALLOW_FILE',
+  'GIT_WORK_TREE',
+]);
 
 function stageText(root: string, name: string, text: string | undefined): void {
   if (text === undefined) return;
@@ -17,7 +36,7 @@ function stageText(root: string, name: string, text: string | undefined): void {
 function gitPatchEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, GIT_ATTR_NOSYSTEM: '1' };
   for (const name of Object.keys(env)) {
-    if (name.toUpperCase() === 'GIT_DIFF_OPTS') delete env[name];
+    if (inheritedGitSettings.has(name.toUpperCase())) delete env[name];
   }
   return env;
 }
