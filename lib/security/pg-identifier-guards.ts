@@ -1,7 +1,8 @@
 import { ts } from '../performance/engine/compiler.js';
 import { analyzeFragment } from '../performance/datastores/pg-fragments.js';
+import { importedFrom } from './bindings.js';
 import type { CallExpression, Expression, Identifier, Node, Statement } from 'typescript';
-import type { CheckerAdapter } from '../shared/types.js';
+import type { CheckerAdapter, SymbolAdapter } from '../shared/types.js';
 
 // A wildcard, negated class, whitespace, broad escape (\S, \x, \u, \p), quote or semicolon could
 // let SQL syntax through.
@@ -165,8 +166,103 @@ function isValidatedIdentifier(identifier: Identifier, call: CallExpression, che
   return false;
 }
 
-// True when every runtime part of the SQL text is an identifier validated before the query runs
-// or satisfies an optional caller-provided exemption (such as a bound placeholder list).
+function resolveAliasedSymbol(symbol: SymbolAdapter | undefined, checker: CheckerAdapter): SymbolAdapter | undefined {
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+function isPgSourceDeclaration(node: Node): boolean {
+  const file = node.getSourceFile().fileName.replaceAll('\\', '/');
+  return /(?:^|\/)node_modules\/(?:@types\/)?pg(?:\/|$)/.test(file);
+}
+
+function isPgReceiver(expression: Expression, checker: CheckerAdapter): boolean {
+  const receiver = ts.skipOuterExpressions(expression);
+  if (!ts.isIdentifier(receiver)) return false;
+  const binding = importedFrom(receiver, checker);
+  if (binding?.module === 'pg') return !binding.exported || binding.exported === 'default';
+  // A local re-export (`export { default } from 'pg'`) still resolves to the pg package declarations.
+  const symbol = checker.getSymbolAtLocation(receiver);
+  if (!symbol || !(symbol.flags & ts.SymbolFlags.Alias)) return false;
+  return Boolean(resolveAliasedSymbol(symbol, checker)?.declarations?.some(isPgSourceDeclaration));
+}
+
+function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, depth = 2): boolean {
+  const value = ts.skipOuterExpressions(node);
+  if (ts.isIdentifier(value)) {
+    if (depth <= 0) return false;
+    const declaration = resolveAliasedSymbol(checker.getSymbolAtLocation(value), checker)?.valueDeclaration;
+    return Boolean(
+      declaration &&
+      ts.isVariableDeclaration(declaration) &&
+      Boolean(declaration.parent.flags & ts.NodeFlags.Const) &&
+      declaration.initializer &&
+      isPgEscapeIdentifierCall(declaration.initializer, checker, depth - 1),
+    );
+  }
+  if (!ts.isCallExpression(value) || value.arguments.length !== 1) return false;
+  const callee = ts.skipOuterExpressions(value.expression);
+  if (ts.isPropertyAccessExpression(callee)) {
+    if (callee.name.text !== 'escapeIdentifier') return false;
+    return isPgReceiver(callee.expression, checker);
+  }
+  if (!ts.isIdentifier(callee)) return false;
+  const target = resolveAliasedSymbol(checker.getSymbolAtLocation(callee), checker);
+  if (target?.name === 'escapeIdentifier' && target.declarations?.some(isPgSourceDeclaration)) return true;
+  if (
+    target?.valueDeclaration &&
+    ts.isVariableDeclaration(target.valueDeclaration) &&
+    Boolean(target.valueDeclaration.parent.flags & ts.NodeFlags.Const) &&
+    target.valueDeclaration.initializer
+  ) {
+    const init = ts.skipOuterExpressions(target.valueDeclaration.initializer);
+    if (
+      ts.isPropertyAccessExpression(init) &&
+      init.name.text === 'escapeIdentifier' &&
+      isPgReceiver(init.expression, checker) &&
+      resolveAliasedSymbol(checker.getSymbolAtLocation(init.name), checker)?.declarations?.some(isPgSourceDeclaration)
+    ) {
+      return true;
+    }
+  }
+  const binding = importedFrom(callee, checker);
+  return binding?.module === 'pg' && binding.exported === 'escapeIdentifier';
+}
+
+// True when the literal SQL text before `target` leaves a single-quoted string open, where identifier
+// escaping does not protect the value.
+function isInsideSingleQuotes(query: Expression, target: Expression, checker: CheckerAdapter) {
+  let open = false;
+  let found = false;
+  const countQuotes = (text: string) => {
+    if (found) return;
+    for (const char of text) if (char === "'") open = !open;
+  };
+  const visit = (node: Expression) => {
+    if (found) return;
+    const value = ts.skipOuterExpressions(node);
+    if (value === target) found = true;
+    else if (ts.isTemplateExpression(value)) {
+      countQuotes(value.head.text);
+      for (const span of value.templateSpans) {
+        visit(span.expression);
+        countQuotes(span.literal.text);
+      }
+    } else if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+      visit(value.left);
+      visit(value.right);
+    } else {
+      // A fixed const prefix resolves to text whose quotes still count.
+      const text = analyzeFragment(value, checker);
+      if (typeof text === 'string') countQuotes(text);
+    }
+  };
+  visit(query);
+  return open;
+}
+
+// True when every runtime part of the SQL text is an identifier validated before the query runs,
+// escaped with node-postgres's `escapeIdentifier`, or satisfies an optional caller-provided exemption
+// (such as a bound placeholder list).
 function allRuntimePartsValidated(
   query: Expression,
   call: CallExpression,
@@ -178,7 +274,9 @@ function allRuntimePartsValidated(
     unknown.length > 0 &&
     unknown.every(
       (operand) =>
-        isExtraSafe?.(operand) || (ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker)),
+        isExtraSafe?.(operand) ||
+        (isPgEscapeIdentifierCall(operand, checker) && !isInsideSingleQuotes(query, operand, checker)) ||
+        (ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker)),
     )
   );
 }

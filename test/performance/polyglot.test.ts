@@ -379,6 +379,57 @@ test('explicit polyglot scans report unavailable coverage when the optional scan
 });
 
 test(
+  'regression: Java and C# fixed-regex-in-loop catch constant options and ignore dynamic options',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Flags.java': `import java.util.regex.Pattern;
+class Flags {
+  void scan(String[] values, int dynamicFlags, int[] flagList) {
+    for (int regex : flagList) {
+      Pattern.compile("abc", regex);
+    }
+    for (String value : values) {
+      Pattern.compile("abc");
+      Pattern.compile("abc", Pattern.CASE_INSENSITIVE);
+      Pattern.compile("abc", Pattern.CASE_INSENSITIVE | Pattern.MULTILINE);
+      Pattern.compile("abc", dynamicFlags);
+    }
+  }
+}
+`,
+      'Flags.cs': `using System.Text.RegularExpressions;
+class Flags {
+  void Scan(string[] values, RegexOptions dynamicOptions, RegexOptions[] optionList) {
+    foreach (var RegexOptions in optionList) {
+      new Regex("abc", RegexOptions);
+    }
+    foreach (var value in values) {
+      new Regex("abc");
+      new Regex("abc", RegexOptions.IgnoreCase);
+      new Regex("abc", RegexOptions.IgnoreCase | RegexOptions.Multiline);
+      new Regex("abc", dynamicOptions);
+    }
+  }
+}
+`,
+    });
+    const report = await checkPolyglot([directory]);
+    assert.deepEqual(
+      report.findings.map(({ ruleId, line }) => [ruleId, line]),
+      [
+        ['csharp-fixed-regex-in-loop', 8],
+        ['csharp-fixed-regex-in-loop', 9],
+        ['csharp-fixed-regex-in-loop', 10],
+        ['java-fixed-regex-in-loop', 8],
+        ['java-fixed-regex-in-loop', 9],
+        ['java-fixed-regex-in-loop', 10],
+      ],
+    );
+  },
+);
+
+test(
   'polyglot keeps real sources in a subdirectory when an ignore glob matches only underscore names',
   nativeOnly,
   (context) => {
@@ -447,4 +498,29 @@ test('polyglot excludes configured ignore globs before parsing across perf, rel,
     { cwd: project, encoding: 'utf8', windowsHide: true },
   );
   assert.equal(unignored.status, 2);
+});
+
+test('polyglot applies ignore globs when the project is reached through a symlinked root', nativeOnly, (context) => {
+  const root = fixture(context, {});
+  const realProject = path.join(root, 'real-project');
+  const linkedProject = path.join(root, 'linked-project');
+  fs.mkdirSync(path.join(realProject, 'generated'), { recursive: true });
+  fs.writeFileSync(path.join(realProject, 'app.py'), 'def grow(items):\n    return items\n');
+  fs.writeFileSync(path.join(realProject, 'generated', 'unfinished.py'), 'from (\n');
+  try {
+    fs.symlinkSync(realProject, linkedProject, 'dir');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EPERM')
+      return context.skip('symlink creation is not permitted');
+    throw error;
+  }
+  const config = path.join(linkedProject, 'loadwise.config.json');
+  fs.writeFileSync(config, JSON.stringify({ ignore: ['generated/**'] }));
+  const run = spawnSync(
+    process.execPath,
+    [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', '.', '--loadwise-config', config, '--json'],
+    { cwd: realProject, encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(JSON.parse(run.stdout).scannedFiles, 1);
 });

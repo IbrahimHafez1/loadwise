@@ -2,7 +2,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { calleeName } from '../performance/analysis/call-syntax.js';
 import { walkNodes } from './walk.js';
-import type { CallExpression, Expression, Node, SourceFile } from 'typescript';
+import type { CallExpression, Expression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 import {
   declaringStatement,
@@ -125,24 +125,87 @@ interface HandledNames {
   unreferenced: Set<string>;
 }
 
-function nameOfHandle(expression: Expression): string | undefined {
-  const handle = ts.skipOuterExpressions(expression);
-  if (ts.isIdentifier(handle)) return handle.text;
-  return ts.isPropertyAccessExpression(handle) ? handle.name.text : undefined;
+// `this` belongs to the nearest non-arrow function, so an arrow function inside an object literal keeps
+// the enclosing class as the owner while an ordinary object method makes the object the owner.
+function isStaticMember(node: Node): boolean {
+  if (ts.isClassStaticBlockDeclaration(node)) return true;
+  return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((m) => m.kind === ts.SyntaxKind.StaticKeyword);
 }
 
-function collectHandledNames(sourceFile: SourceFile): HandledNames {
+function thisOwner(handle: Node): { owner: Node | undefined; isStatic: boolean } {
+  let bindsThis = false;
+  let isStatic = false;
+  for (let current = handle.parent; current; current = current.parent) {
+    if (ts.isClassLike(current)) return { owner: current, isStatic };
+    if (ts.isObjectLiteralExpression(current) && bindsThis) return { owner: current, isStatic: false };
+    if (ts.isFunctionLike(current) && !ts.isArrowFunction(current)) bindsThis = true;
+    if (isStaticMember(current)) isStatic = true;
+  }
+  return { owner: undefined, isStatic: false };
+}
+
+// `this` in a method of `const poller = { ... }` is the same object as the named receiver `poller.member`.
+function namedObjectDeclaration(literal: Node): Node | undefined {
+  let wrapper = literal;
+  while (
+    ts.isParenthesizedExpression(wrapper.parent) ||
+    ts.isAsExpression(wrapper.parent) ||
+    ts.isSatisfiesExpression(wrapper.parent)
+  ) {
+    wrapper = wrapper.parent;
+  }
+  const parent = wrapper.parent;
+  return ts.isVariableDeclaration(parent) && parent.initializer === wrapper && ts.isIdentifier(parent.name)
+    ? parent
+    : undefined;
+}
+
+// An inherited member resolves to its declaring class, so a derived assignment matches a base cleanup;
+// a static `this` matches the explicit `Class.member` form.
+function thisHandleKey(handle: PropertyAccessExpression, checker: CheckerAdapter): string {
+  const { owner, isStatic } = thisOwner(handle);
+  if (isStatic && owner) return `prop:${owner.pos}:${handle.name.text}`;
+  const namedObject = owner && ts.isObjectLiteralExpression(owner) ? namedObjectDeclaration(owner) : undefined;
+  if (namedObject) return `prop:${namedObject.pos}:${handle.name.text}`;
+  const declaration = checker.getSymbolAtLocation(handle)?.valueDeclaration;
+  const declaringClass = declaration && ts.isClassLike(declaration.parent) ? declaration.parent : owner;
+  return `this:${declaringClass ? declaringClass.pos : 'file'}:${handle.name.text}`;
+}
+
+function handleKey(expression: Expression, checker: CheckerAdapter): string | undefined {
+  const handle = ts.skipOuterExpressions(expression);
+  if (ts.isIdentifier(handle)) {
+    const symbol = checker.getSymbolAtLocation(handle);
+    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+    return declaration ? `id:${declaration.pos}:${handle.text}` : `id:unbound:${handle.text}`;
+  }
+  if (!ts.isPropertyAccessExpression(handle)) return undefined;
+  const receiver = ts.skipOuterExpressions(handle.expression);
+  if (receiver.kind === ts.SyntaxKind.ThisKeyword || receiver.kind === ts.SyntaxKind.SuperKeyword) {
+    return thisHandleKey(handle, checker);
+  }
+  if (ts.isIdentifier(receiver)) {
+    const symbol = checker.getSymbolAtLocation(receiver);
+    const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+    return `prop:${declaration ? declaration.pos : receiver.text}:${handle.name.text}`;
+  }
+  const symbol = checker.getSymbolAtLocation(handle);
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  return `prop:${declaration ? declaration.pos : handle.expression.getText()}:${handle.name.text}`;
+}
+
+function collectHandledNames(sourceFile: SourceFile, checker: CheckerAdapter): HandledNames {
   const handled: HandledNames = { cleared: new Set(), unreferenced: new Set() };
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isCallExpression(node)) return;
     const callee = ts.skipOuterExpressions(node.expression);
     const calledName = calleeName(node);
     if (calledName === 'clearInterval' || calledName === 'clearTimeout') {
-      const name = node.arguments[0] && nameOfHandle(node.arguments[0]);
-      if (name !== undefined) handled.cleared.add(name);
+      const key = node.arguments[0] && handleKey(node.arguments[0], checker);
+      if (key !== undefined) handled.cleared.add(key);
     } else if (calledName === 'unref' && ts.isPropertyAccessExpression(callee)) {
-      const name = nameOfHandle(callee.expression);
-      if (name !== undefined) handled.unreferenced.add(name);
+      const key = handleKey(callee.expression, checker);
+      if (key !== undefined) handled.unreferenced.add(key);
     }
   });
   return handled;
@@ -190,14 +253,14 @@ function intervalLeaks(call: CallExpression, checker: CheckerAdapter, handled: H
     parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken
   )
     return false;
-  const name = nameOfHandle(parent.left);
-  return name !== undefined && !handled.cleared.has(name) && !handled.unreferenced.has(name);
+  const key = handleKey(parent.left, checker);
+  return key !== undefined && !handled.cleared.has(key) && !handled.unreferenced.has(key);
 }
 
 function checkIntervals(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]): void {
   if (!sourceFile.text.includes('setInterval')) return;
   if (importsModule(sourceFile, (moduleName) => frontendFramework.test(moduleName))) return;
-  const handled = collectHandledNames(sourceFile);
+  const handled = collectHandledNames(sourceFile, checker);
   walkNodes(sourceFile, (node: Node) => {
     if (!ts.isCallExpression(node) || !isIntervalCall(node, checker)) return;
     const owner = enclosingFunction(node);

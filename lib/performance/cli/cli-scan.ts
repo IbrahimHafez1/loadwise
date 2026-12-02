@@ -334,7 +334,12 @@ async function watchSource(values: ScanValues, policySource: PolicySource): Prom
   const { watchProject } = await import('./watch.js');
   const logError = (error: unknown) => {
     const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : error;
-    console.error(typeof message === 'string' ? terminalSafe(message) : message);
+    // The editor must distinguish an unusable refresh from ordinary stderr coverage notes.
+    if (process.env.LOADWISE_EDITOR_WATCH_EVENTS === '1' && values.json) {
+      console.log(JSON.stringify({ watchError: terminalSafe(String(message)) }));
+    } else {
+      console.error(typeof message === 'string' ? terminalSafe(message) : message);
+    }
   };
   const watcher = watchProject(values.project ?? '.', {
     policySource,
