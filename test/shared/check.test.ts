@@ -455,6 +455,12 @@ test('check help covers scan options without loading project settings', (context
   const run = loadwise(root, 'check', '--help');
   assert.equal(run.code, 0, run.stderr);
   assert.equal(loadwise(root, 'check', '-h').stdout, run.stdout);
+  assert.equal(loadwise(root, 'check', '--only', 'perf', '--help').code, 0);
+  assert.equal(loadwise(root, 'check', '--only', 'perf', '--help').stdout, run.stdout);
+  assert.equal(loadwise(root, 'check', './missing-dir', '--help').code, 0);
+  assert.equal(loadwise(root, 'check', './missing-dir', '--help').stdout, run.stdout);
+  assert.equal(loadwise(root, 'check', '--only', 'perf').code, 2);
+  assert.equal(loadwise(root, 'check', './missing-dir').code, 2);
   assert.match(run.stdout, /^Usage: loadwise check /);
   for (const flag of ['--only', '--skip', '--uncommitted', '--changed-since', '--review', '--write-baseline']) {
     assert.ok(run.stdout.includes(flag), flag);

@@ -159,6 +159,81 @@ test('the last shell setting wins across spreads, aliases and later field writes
   ]);
 });
 
+test('shell option resolution respects constant values, shorthand and unknown overrides', () => {
+  const source = route(
+    'const shell = true; const enabled = shell; let mutable = true;',
+    "spawn('tool', [req.body.value], { shell });",
+    "spawn('tool', [req.body.value], { shell: enabled });",
+    "spawn('tool', [req.body.value], { shell: '' });",
+    "spawn('tool', [req.body.value], { shell: mutable });",
+    "spawn('tool', [req.body.value], { shell, ...req.body.options });",
+    "spawn('tool', [req.body.value], { ...req.body.options, shell });",
+    "spawn('tool', [req.body.value], { shell: false });",
+  );
+  assert.deepEqual(commandFindings(source), [
+    [10, 'D'],
+    [11, 'D'],
+    [15, 'D'],
+  ]);
+});
+
+test('only field writes before the call change its shell setting, and an unresolved write disables it', () => {
+  const source = route(
+    'const enabled = true;',
+    'const early = { shell: false };',
+    "spawn('tool', [req.body.value], early);",
+    'early.shell = enabled;',
+    'const dynamic = { shell: enabled };',
+    'dynamic[req.body.optionName] = false;',
+    "spawn('tool', [req.body.value], dynamic);",
+    'const kept = { shell: enabled };',
+    "spawn('tool', [req.body.value], kept);",
+    'const before = { shell: false };',
+    'before.shell = enabled;',
+    "spawn('tool', [req.body.value], before);",
+  );
+  assert.deepEqual(commandFindings(source), [
+    [17, 'D'],
+    [20, 'D'],
+  ]);
+});
+
+test('a compound shell assignment does not replace the setting, while a plain one does', () => {
+  const source = route(
+    'const enabled = true;',
+    'const andAssigned = { shell: false };',
+    'andAssigned.shell &&= enabled;',
+    "spawn('tool', [req.body.value], andAssigned);",
+    'const nullishAssigned = { shell: false };',
+    'nullishAssigned.shell ??= enabled;',
+    "spawn('tool', [req.body.value], nullishAssigned);",
+    'const plainAssigned = { shell: false };',
+    'plainAssigned.shell = enabled;',
+    "spawn('tool', [req.body.value], plainAssigned);",
+  );
+  assert.deepEqual(commandFindings(source), [[18, 'D']]);
+});
+
+test('a write in another function is unresolved, and a spread copies only writes made before it', () => {
+  const source = route(
+    'const shared = { shell: true };',
+    'function run() {',
+    "  spawn('tool', [req.body.value], shared);",
+    '}',
+    'shared.shell = false;',
+    'run();',
+    'const copied = { shell: false };',
+    'const copy = { ...copied };',
+    'copied.shell = true;',
+    "spawn('tool', [req.body.value], copy);",
+    'const early = { shell: false };',
+    'early.shell = true;',
+    'const late = { ...early };',
+    "spawn('tool', [req.body.value], late);",
+  );
+  assert.deepEqual(commandFindings(source), [[22, 'D']]);
+});
+
 test('a literal spread passes its elements in order, so a later element is not the command', () => {
   const source = route("exec(...['echo fixed', { cwd: req.body.dir }]);", "exec(...[req.body.command, { cwd: '/' }]);");
   assert.deepEqual(commandFindings(source), [[10, 'D']]);

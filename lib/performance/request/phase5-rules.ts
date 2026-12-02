@@ -143,11 +143,21 @@ function isDbOrHttpCall(node: Node, context: PerformanceRuleContext): node is Ca
   if (method === 'find' || method === 'select') {
     const firstArg = node.arguments[0];
     if (firstArg && (ts.isArrowFunction(firstArg) || ts.isFunctionExpression(firstArg))) return false;
+    const receiverSource = ts.isIdentifier(callee.expression)
+      ? constSource(callee.expression, context.checker)
+      : undefined;
+    const receiverType = context.checker.getNonNullableType(context.checker.getTypeAtLocation(callee.expression));
+    if (
+      ts.isArrayLiteralExpression(receiverSource ?? callee.expression) ||
+      (receiverType.getProperty('length') !== undefined && receiverType.getProperty('findIndex') !== undefined)
+    ) {
+      return false;
+    }
   }
-  if (method !== 'get' && method !== 'delete') return true;
-
-  const owner = standardInterface(node, context.checker);
+  const owner =
+    standardInterface(node, context.checker) ?? context.checker.getTypeAtLocation(callee.expression).getSymbol()?.name;
   if (owner !== undefined && IN_MEMORY_COLLECTIONS.has(owner)) return false;
+  if (method !== 'get' && method !== 'delete') return true;
   if (method === 'delete') return true;
 
   // A generic get can be an in-memory read. Require independent client or return-type evidence.
@@ -215,10 +225,26 @@ function checkGraphqlNPlusOneResolver(
   context: PerformanceRuleContext,
 ): void {
   if (!node.body || !isGraphqlFieldResolver(node)) return;
-  if (usesDataLoader(node.body)) return;
   let queryCall: CallExpression | undefined;
   function findQuery(current: Node): void {
     if (queryCall) return;
+    // A named batch callback is only deferred work (e.g. DataLoader's batch function), not a direct resolver query.
+    if (ts.isFunctionDeclaration(current)) return;
+    if (
+      ts.isVariableDeclaration(current) &&
+      current.initializer &&
+      (ts.isArrowFunction(current.initializer) || ts.isFunctionExpression(current.initializer))
+    ) {
+      return;
+    }
+    if (
+      ts.isNewExpression(current) &&
+      (ts.isIdentifier(current.expression)
+        ? /dataloader/i.test(current.expression.text)
+        : ts.isPropertyAccessExpression(current.expression) && /dataloader/i.test(current.expression.name.text))
+    ) {
+      return;
+    }
     if (isDbOrHttpCall(current, context)) {
       queryCall = current;
       return;
@@ -238,23 +264,67 @@ function checkGraphqlNPlusOneResolver(
 
 // --- Rule 4: react-context-value-recreated -------------------------------------------------------
 
+function isReactContextExpression(expr: Expression, context: PerformanceRuleContext): boolean {
+  const type = context.checker.getTypeAtLocation(expr);
+  const typeSymbol = type.getSymbol();
+  const rawSymbol = context.checker.getSymbolAtLocation(expr);
+  const symbol =
+    rawSymbol && rawSymbol.flags & ts.SymbolFlags.Alias ? context.checker.getAliasedSymbol(rawSymbol) : rawSymbol;
+  const decl = symbol?.valueDeclaration;
+  const init =
+    decl && ts.isVariableDeclaration(decl) && decl.initializer ? ts.skipOuterExpressions(decl.initializer) : undefined;
+  if (init && ts.isObjectLiteralExpression(init)) return false;
+  // An application type merely named `Context` is not React's; React's lives in a declaration file.
+  const isReactNamedContext =
+    typeSymbol?.name === 'Context' &&
+    (typeSymbol.declarations ?? []).some((declaration) => declaration.getSourceFile().isDeclarationFile);
+  if (isReactNamedContext || (type.getProperty('Provider') && type.getProperty('Consumer'))) {
+    return true;
+  }
+  if (init && ts.isCallExpression(init)) {
+    const callee = ts.skipOuterExpressions(init.expression);
+    const name = ts.isIdentifier(callee)
+      ? callee.text
+      : ts.isPropertyAccessExpression(callee)
+        ? callee.name.text
+        : undefined;
+    if (name !== 'createContext') return false;
+    // A local function with a body is the application's own factory, not React's createContext.
+    const calleeSymbol = ts.isIdentifier(callee) ? context.checker.getSymbolAtLocation(callee) : undefined;
+    return !calleeSymbol?.declarations?.some(
+      (declaration) => ts.isFunctionDeclaration(declaration) && declaration.body,
+    );
+  }
+  return false;
+}
+
 function checkReactContextValueRecreated(
   node: JsxOpeningElement | JsxSelfClosingElement,
   context: PerformanceRuleContext,
 ): void {
-  if (!ts.isPropertyAccessExpression(node.tagName) || node.tagName.name.text !== 'Provider') return;
+  const targetExpr =
+    ts.isPropertyAccessExpression(node.tagName) && node.tagName.name.text === 'Provider'
+      ? node.tagName.expression
+      : node.tagName;
+  if (!ts.isExpression(targetExpr)) return;
+  let valueAttr;
   for (const attr of node.attributes.properties) {
     if (!ts.isJsxAttribute(attr) || !ts.isIdentifier(attr.name) || attr.name.text !== 'value') continue;
-    if (!attr.initializer || !ts.isJsxExpression(attr.initializer) || !attr.initializer.expression) continue;
-    const expr = ts.skipOuterExpressions(attr.initializer.expression);
-    if (ts.isObjectLiteralExpression(expr) || ts.isArrayLiteralExpression(expr)) {
-      context.report(
-        attr,
-        'react-context-value-recreated',
-        'Inline object or array literal in Context.Provider value creates a new reference on every render; wrap it in useMemo.',
-      );
-    }
+    valueAttr = attr;
+    break;
   }
+  if (!valueAttr?.initializer || !ts.isJsxExpression(valueAttr.initializer) || !valueAttr.initializer.expression)
+    return;
+  const expr = ts.skipOuterExpressions(valueAttr.initializer.expression);
+  if (!ts.isObjectLiteralExpression(expr) && !ts.isArrayLiteralExpression(expr)) return;
+  // Module-level elements are evaluated once, so their literal is not recreated per render.
+  if (!ts.findAncestor(node, ts.isFunctionLike)) return;
+  if (!isReactContextExpression(targetExpr, context)) return;
+  context.report(
+    valueAttr,
+    'react-context-value-recreated',
+    'Inline object or array literal in Context.Provider value creates a new reference on every render; wrap it in useMemo.',
+  );
 }
 
 // --- Rule 6: json-stringify-in-loop --------------------------------------------------------------
