@@ -46,8 +46,16 @@ function workspaceStatus(
   selectors: readonly string[],
   resolvePath: ReturnType<typeof projectPathWithin>,
 ) {
+  let unreadableWorkspace = false;
+  const noteUnreadableWorkspace = () => {
+    unreadableWorkspace = true;
+  };
   try {
-    const { packages, withoutConfig } = discoverWorkspaces(directory, resolvePath);
+    const { packages, withoutConfig } = discoverWorkspaces(
+      directory,
+      resolvePath,
+      selectors.length ? noteUnreadableWorkspace : undefined,
+    );
     const workspaces = selectWorkspaces<WorkspaceDirectory & { config?: string }>(
       [...packages, ...withoutConfig],
       directory,
@@ -59,7 +67,7 @@ function workspaceStatus(
     }));
     return { workspaces };
   } catch (error) {
-    if (error instanceof Error && error.message.startsWith('--workspace ')) {
+    if (!unreadableWorkspace && error instanceof Error && error.message.startsWith('--workspace ')) {
       throw new Error('Invalid --workspace selector. Use a workspace package name or path within the project.');
     }
     return {

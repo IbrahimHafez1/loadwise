@@ -207,22 +207,29 @@ function isWorkspaceMember(root: string, directory: string): boolean {
 function discoverWorkspaces(
   root: string,
   resolvePath = declaredPath,
+  onUnreadableWorkspace?: () => void,
 ): { packages: WorkspacePackage[]; withoutConfig: WorkspaceDirectory[] } {
   const packages: WorkspacePackage[] = [];
   const withoutConfig: WorkspaceDirectory[] = [];
   for (const directory of declaredWorkspaceDirectories(root, resolvePath)) {
-    const manifest = resolvePath(path.join(directory, 'package.json'));
-    if (manifest === undefined) continue;
-    const manifestName = readJson(manifest)?.name;
-    const name = typeof manifestName === 'string' ? manifestName : path.relative(root, directory);
-    const config = projectConfig(directory, resolvePath);
-    if (config) packages.push({ name, directory, config });
-    else withoutConfig.push({ name, directory });
+    try {
+      const manifest = resolvePath(path.join(directory, 'package.json'));
+      if (manifest === undefined) continue;
+      const manifestName = readJson(manifest)?.name;
+      const name = typeof manifestName === 'string' ? manifestName : path.relative(root, directory);
+      const config = projectConfig(directory, resolvePath);
+      if (config) packages.push({ name, directory, config });
+      else withoutConfig.push({ name, directory });
+    } catch (error) {
+      if (!onUnreadableWorkspace) throw error;
+      onUnreadableWorkspace();
+    }
   }
   return { packages, withoutConfig };
 }
 
 function projectPathWithin(root: string): WorkspacePath {
+  // This checks the current path. Subsequent filesystem operations are separate from resolution.
   const resolvedRoot = fs.realpathSync.native(root);
   return (filename) => {
     try {

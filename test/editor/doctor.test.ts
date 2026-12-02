@@ -119,6 +119,35 @@ test('editor doctor reports malformed workspace manifests in path-free JSON and 
   }
 });
 
+test('editor doctor isolates requested healthy workspaces from malformed siblings', async (context) => {
+  const { runDoctor } = await import('../../lib/editor/doctor.js');
+  const directory = tempDirectory(context, 'loadwise-doctor-workspace-selection-');
+  const broken = path.join(directory, 'packages', 'broken');
+  const healthy = path.join(directory, 'packages', 'healthy');
+  fs.mkdirSync(broken, { recursive: true });
+  fs.mkdirSync(healthy, { recursive: true });
+  fs.writeFileSync(path.join(directory, 'package.json'), '{"workspaces":["packages/*"]}');
+  fs.writeFileSync(path.join(broken, 'package.json'), '{');
+  fs.writeFileSync(path.join(healthy, 'package.json'), '{"name":"@demo/healthy"}');
+
+  const log = context.mock.method(console, 'log', () => {});
+  function selectedWorkspace(selector: string) {
+    assert.equal(runDoctor([directory, '--workspace', selector, '--json']), 0);
+    const call = log.mock.calls.at(-1);
+    assert.ok(call);
+    return JSON.parse(call.arguments[0]);
+  }
+  for (const selector of ['@demo/healthy', 'packages/healthy']) {
+    const report = selectedWorkspace(selector);
+    assert.deepEqual(report.workspaces, [{ name: '@demo/healthy', location: 'packages/healthy', project: null }]);
+    assert.equal(report.workspaceReason, undefined);
+  }
+
+  const report = selectedWorkspace('packages/broken');
+  assert.deepEqual(report.workspaces, []);
+  assert.match(report.workspaceReason, /workspace manifests/i);
+});
+
 test('editor doctor reads workspace metadata only from within the selected project', async (context) => {
   const { runDoctor } = await import('../../lib/editor/doctor.js');
   const directory = tempDirectory(context, 'loadwise-doctor-workspace-root-');
