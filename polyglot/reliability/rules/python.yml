@@ -47,6 +47,23 @@ utils:
           pattern: $PARAM
           stopBy:
             not: { matches: unpacking-target }
+  follows-parameter-rebind:
+    follows:
+      matches: parameter-rebind
+      stopBy: end
+  unpacked-default-write:
+    all:
+      - pattern: $PARAM[$INDEX]
+      # Targets are assigned left to right, including nested unpacking.
+      - not:
+          any:
+            - matches: follows-parameter-rebind
+            - inside:
+                all:
+                  - matches: unpacking-target
+                  - matches: follows-parameter-rebind
+                stopBy:
+                  not: { matches: unpacking-target }
 rule:
   all:
     - kind: expression_statement
@@ -54,15 +71,17 @@ rule:
         any:
           - pattern: $PARAM.$MUTATOR($$$ARGS)
           - kind: assignment
-            has:
-              field: left
-              any:
-                - pattern: $PARAM[$INDEX]
-                - matches: unpacking-target
-                  has:
-                    pattern: $PARAM[$INDEX]
-                    stopBy:
-                      not: { matches: unpacking-target }
+            all:
+              - has: { field: right, pattern: $WRITE_VALUE }
+              - has:
+                  field: left
+                  any:
+                    - pattern: $PARAM[$INDEX]
+                    - matches: unpacking-target
+                      has:
+                        matches: unpacked-default-write
+                        stopBy:
+                          not: { matches: unpacking-target }
     - inside:
         kind: block
         inside:
@@ -85,7 +104,9 @@ rule:
               has:
                 kind: assignment
                 stopBy: { not: { kind: assignment } }
-                has: { field: left, matches: parameter-rebind }
+                all:
+                  - has: { field: right, pattern: $REBIND_VALUE }
+                  - has: { field: left, matches: parameter-rebind }
             - kind: for_statement
               all:
                 - has: { field: left, matches: parameter-rebind }
