@@ -665,7 +665,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 18,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-clickable-non-interactive",
@@ -674,7 +675,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 13,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-heading-level-skipped",
@@ -683,7 +685,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 9,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-html-missing-lang",
@@ -692,7 +695,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 2,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-iframe-missing-title",
@@ -701,7 +705,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 11,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-img-missing-alt",
@@ -710,7 +715,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 10,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-input-missing-autocomplete",
@@ -719,7 +725,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 20,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-invalid-aria",
@@ -728,7 +735,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 15,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-link-text-not-descriptive",
@@ -737,7 +745,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 12,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-media-autoplay",
@@ -746,7 +755,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 16,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-missing-form-label",
@@ -755,7 +765,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 21,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-positive-tabindex",
@@ -764,7 +775,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 14,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "a11y-workshop-viewport-zoom-disabled",
@@ -773,7 +785,8 @@
       "project": "accessibility-workshop",
       "file": "registration.html",
       "line": 4,
-      "source": "Synthetic workshop registration markup"
+      "source": "Synthetic workshop registration markup",
+      "controlFile": "registration-fixed.html"
     },
     {
       "id": "loadwise-changelog-crlf-split",
@@ -809,7 +822,8 @@
       "project": "maintainability-registration",
       "file": "registration.ts",
       "line": 4,
-      "source": "Synthetic workshop registration module"
+      "source": "Synthetic workshop registration module",
+      "controlFile": "registration-fixed.ts"
     },
     {
       "id": "maint-registration-focused-test-committed",
@@ -827,7 +841,8 @@
       "project": "maintainability-registration",
       "file": "registration.ts",
       "line": 7,
-      "source": "Synthetic workshop registration module"
+      "source": "Synthetic workshop registration module",
+      "controlFile": "registration-fixed.ts"
     },
     {
       "id": "maint-registration-unused-import",
@@ -836,7 +851,103 @@
       "project": "maintainability-registration",
       "file": "registration.ts",
       "line": 1,
-      "source": "Synthetic workshop registration module"
+      "source": "Synthetic workshop registration module",
+      "controlFile": "registration-fixed.ts"
+    },
+    {
+      "id": "source-json-stringify-in-loop",
+      "project": "source-shapes",
+      "pillar": "perf",
+      "ruleId": "json-stringify-in-loop",
+      "file": "serialize.ts",
+      "line": 3,
+      "controlFile": "serialize-fixed.ts",
+      "source": "Synthetic source-shape benchmark"
+    },
+    {
+      "id": "source-async-callback-rejection",
+      "project": "source-shapes",
+      "pillar": "rel",
+      "ruleId": "async-callback-unhandled-rejection",
+      "file": "schedule.ts",
+      "line": 2,
+      "controlFile": "schedule-fixed.ts",
+      "source": "Synthetic source-shape benchmark"
+    },
+    {
+      "id": "source-dependency-cycle",
+      "project": "source-shapes",
+      "pillar": "maint",
+      "ruleId": "dependency-cycle",
+      "file": "cycle-a.ts",
+      "line": 1,
+      "controlFile": "cycle-fixed.ts",
+      "source": "Synthetic source-shape benchmark"
+    },
+    {
+      "id": "source-bcrypt-low-cost",
+      "project": "source-shapes",
+      "pillar": "sec",
+      "ruleId": "bcrypt-low-cost",
+      "file": "registration-salt.ts",
+      "line": 4,
+      "controlFile": "registration-salt-fixed.ts",
+      "source": "Synthetic source-shape benchmark"
+    },
+    {
+      "id": "polyglot-python-growing-list",
+      "project": "polyglot-workshop",
+      "pillar": "perf",
+      "ruleId": "python-copy-growing-list",
+      "file": "list.py",
+      "line": 4,
+      "controlFile": "list_fixed.py",
+      "source": "Synthetic polyglot rule benchmark",
+      "mode": "polyglot"
+    },
+    {
+      "id": "polyglot-go-discarded-error",
+      "project": "polyglot-workshop",
+      "pillar": "rel",
+      "ruleId": "go-error-discarded",
+      "file": "lookup.go",
+      "line": 6,
+      "controlFile": "lookup_fixed.go",
+      "source": "Synthetic polyglot rule benchmark",
+      "mode": "polyglot"
+    },
+    {
+      "id": "polyglot-java-fixed-regex",
+      "project": "polyglot-workshop",
+      "pillar": "perf",
+      "ruleId": "java-fixed-regex-in-loop",
+      "file": "LabelMatcher.java",
+      "line": 5,
+      "controlFile": "LabelMatcherFixed.java",
+      "source": "Synthetic polyglot rule benchmark",
+      "mode": "polyglot"
+    },
+    {
+      "id": "polyglot-rust-unwrap",
+      "project": "polyglot-workshop",
+      "pillar": "rel",
+      "ruleId": "rust-unwrap-in-production",
+      "file": "selection.rs",
+      "line": 2,
+      "controlFile": "selection_fixed.rs",
+      "source": "Synthetic polyglot rule benchmark",
+      "mode": "polyglot"
+    },
+    {
+      "id": "polyglot-csharp-async-void",
+      "project": "polyglot-workshop",
+      "pillar": "rel",
+      "ruleId": "csharp-async-void",
+      "file": "Registration.cs",
+      "line": 4,
+      "controlFile": "RegistrationFixed.cs",
+      "source": "Synthetic polyglot rule benchmark",
+      "mode": "polyglot"
     }
   ]
 }

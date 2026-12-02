@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 
 import { pillars } from '../../lib/shared/reporting/pillars.js';
+import { rulesByPillar } from '../../lib/shared/rule-registry.js';
 import type { Finding, Pillar } from '../../lib/shared/types.js';
 import { evaluateCase } from '../../bench/recall/runner.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { tempProject } from './temp-project.js';
 
 interface ManifestCase {
   id: string;
@@ -16,6 +19,7 @@ interface ManifestCase {
   file: string;
   line: number;
   source?: string;
+  controlFile?: string;
 }
 
 interface RecallManifest {
@@ -24,14 +28,14 @@ interface RecallManifest {
 
 const recallDir = packagePath('bench/recall');
 const manifest: RecallManifest = JSON.parse(fs.readFileSync(path.join(recallDir, 'manifest.json'), 'utf8'));
-const knownRuleIdsByPillar = new Map(pillars.map(({ name, ruleIds }) => [name, ruleIds()]));
+const knownRuleIdsByPillar = new Map(pillars.map(({ name, jsonKey }) => [name, rulesByPillar[jsonKey].impactByRule]));
 
 // The benchmark itself reports misses; this guards the manifest so a typo is never counted as a
 // rule miss.
 test('every recall case names a real rule id and a target line inside its file', () => {
   for (const entry of manifest.cases) {
     assert.ok(
-      knownRuleIdsByPillar.get(entry.pillar)?.has(entry.ruleId),
+      Object.hasOwn(knownRuleIdsByPillar.get(entry.pillar) ?? {}, entry.ruleId),
       `${entry.id}: unknown ${entry.pillar} rule ${entry.ruleId}`,
     );
     const source = fs.readFileSync(path.join(recallDir, 'cases', entry.project, entry.file), 'utf8');
@@ -40,6 +44,10 @@ test('every recall case names a real rule id and a target line inside its file',
       `${entry.id}: line ${entry.line} out of range`,
     );
     assert.ok(entry.source, `${entry.id}: missing source reference`);
+    if (entry.controlFile) {
+      assert.notEqual(entry.controlFile, entry.file, `${entry.id}: control must be a separate file`);
+      assert.ok(fs.statSync(path.join(recallDir, 'cases', entry.project, entry.controlFile)).isFile());
+    }
   }
 });
 
@@ -52,6 +60,26 @@ test('each checker has a recall case', () => {
   assert.deepEqual(new Set(manifest.cases.map(({ pillar }) => pillar)), new Set(knownRuleIdsByPillar.keys()));
 });
 
+test('recall manifest covers representative source and polyglot rules with paired controls', () => {
+  for (const ruleId of [
+    'json-stringify-in-loop',
+    'async-callback-unhandled-rejection',
+    'dependency-cycle',
+    'bcrypt-low-cost',
+  ]) {
+    assert.ok(
+      manifest.cases.some((entry) => entry.ruleId === ruleId && entry.controlFile),
+      ruleId,
+    );
+  }
+  for (const extension of ['.py', '.go', '.java', '.rs', '.cs']) {
+    assert.ok(
+      manifest.cases.some((entry) => path.extname(entry.file) === extension && entry.controlFile),
+      extension,
+    );
+  }
+});
+
 test('evaluateCase matches the rule within one line of the target and rejects other rules', () => {
   const entry: ManifestCase = {
     id: 'case',
@@ -61,8 +89,154 @@ test('evaluateCase matches the rule within one line of the target and rejects ot
     file: 'server.ts',
     line: 10,
   };
-  const finding: Finding = { ruleId: 'open-redirect', file: 'cases/app/server.ts', line: 11, message: '' };
+  const finding: Finding = { ruleId: 'open-redirect', file: 'server.ts', line: 11, message: '' };
   assert.equal(evaluateCase(entry, [finding]).matched, true);
   assert.equal(evaluateCase(entry, [{ ...finding, line: 13 }]).matched, false);
   assert.equal(evaluateCase(entry, [{ ...finding, ruleId: 'ssrf-request-url' }]).matched, false);
+});
+
+test('evaluateCase matches only the exact path relative to the fixture', () => {
+  const entry: ManifestCase = {
+    id: 'case',
+    project: 'app',
+    pillar: 'perf',
+    ruleId: 'example-rule',
+    file: 'server.ts',
+    line: 10,
+  };
+  const project = path.join(recallDir, 'cases', entry.project);
+  const finding = { ruleId: entry.ruleId, line: entry.line, message: '' };
+  const match = (file: string, target = entry.file) =>
+    evaluateCase({ ...entry, file: target }, [{ ...finding, file }]).matched;
+
+  assert.equal(match(path.join(project, 'server.ts')), true);
+  assert.equal(match('observer.ts'), false);
+  assert.equal(match('other/server.ts'), false);
+  assert.equal(match(path.join(project, '..', 'other', 'server.ts')), false);
+  assert.equal(match('api\\server.ts', 'api/server.ts'), true);
+  assert.equal(match(path.join(project, 'api', 'server.ts').replaceAll('/', '\\'), 'api/server.ts'), true);
+  assert.equal(match('other\\api\\server.ts', 'api/server.ts'), false);
+});
+
+const runnerPath = packagePath('dist/bench/recall/runner.js');
+const selectedCase: ManifestCase = {
+  id: 'selected-case',
+  project: 'app',
+  pillar: 'perf',
+  ruleId: 'example-rule',
+  file: 'server.ts',
+  line: 10,
+};
+
+function recallFixture(context: test.TestContext, cases: ManifestCase[]) {
+  const root = fs.realpathSync(
+    tempProject(context, {
+      'package.json': JSON.stringify({ type: 'module' }),
+      'bench/recall/manifest.json': JSON.stringify({ cases }),
+      'bench/recall/cases/app/package.json': '{}',
+      'bench/recall/cases/app/server-fixed.ts': '',
+      'dist/bench/recall/runner.js': fs.readFileSync(runnerPath, 'utf8'),
+      'dist/lib/shared/package-root.js': fs.readFileSync(packagePath('dist/lib/shared/package-root.js'), 'utf8'),
+      'dist/bin/loadwise.js': '',
+    }),
+  );
+
+  return {
+    setChecker(report: unknown, status: number) {
+      fs.writeFileSync(
+        path.join(root, 'dist/bin/loadwise.js'),
+        `import { realpathSync } from 'node:fs';
+if (realpathSync(process.cwd()) !== realpathSync(process.argv[3])) throw new Error('Expected fixture working directory');
+console.log(${JSON.stringify(JSON.stringify(report))});
+process.exitCode = ${status};`,
+      );
+    },
+    run(...args: string[]) {
+      return spawnSync(process.execPath, [path.join(root, 'dist/bench/recall/runner.js'), '--json', ...args], {
+        cwd: root,
+        encoding: 'utf8',
+      });
+    },
+  };
+}
+
+test('recall rejects a missing or unknown case ID and an empty manifest', (context) => {
+  const fixture = recallFixture(context, [selectedCase]);
+  for (const args of [['--case'], ['--case', '--json']]) {
+    const result = fixture.run(...args);
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--case requires a case ID/);
+  }
+  const unknown = fixture.run('--case', 'unknown-case');
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /unknown recall case.*unknown-case/i);
+
+  const empty = recallFixture(context, []).run();
+  assert.equal(empty.status, 2);
+  assert.match(empty.stderr, /no recall cases/i);
+});
+
+test('recall can run a bounded group of selected cases in one gate', (context) => {
+  const secondCase = { ...selectedCase, id: 'second-case', line: 40 };
+  const fixture = recallFixture(context, [selectedCase, secondCase]);
+  const finding = { ruleId: selectedCase.ruleId, line: selectedCase.line, file: selectedCase.file, message: '' };
+  fixture.setChecker({ performance: { findings: [finding, { ...finding, line: secondCase.line }] } }, 1);
+  const scored = fixture.run('--case', selectedCase.id, '--case', secondCase.id);
+  assert.equal(scored.status, 0, scored.stderr);
+  assert.equal(JSON.parse(scored.stdout).hits, 2);
+
+  const unknown = fixture.run('--case', 'unknown-case', '--case', secondCase.id);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.stderr, /unknown recall case.*unknown-case/i);
+});
+
+test('recall refuses partial checker output even when the target finding is present', (context) => {
+  const fixture = recallFixture(context, [selectedCase]);
+  const finding = { ruleId: selectedCase.ruleId, line: selectedCase.line, file: selectedCase.file, message: '' };
+  fixture.setChecker({ performance: { findings: [finding] } }, 2);
+  const incomplete = fixture.run('--case', selectedCase.id);
+  assert.equal(incomplete.status, 2);
+  assert.match(incomplete.stderr, /incomplete scan.*app.*perf.*exit status 2/i);
+  assert.equal(incomplete.stdout, '');
+
+  fixture.setChecker({ performance: null }, 0);
+  const missing = fixture.run('--case', selectedCase.id);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /incomplete scan.*missing checker findings/i);
+
+  fixture.setChecker({ performance: { findings: [finding] } }, 1);
+  const scored = fixture.run('--case', selectedCase.id);
+  assert.equal(scored.status, 0, scored.stderr);
+  const report = JSON.parse(scored.stdout);
+  assert.equal(report.total, 1);
+  assert.equal(report.hits, 1);
+
+  fixture.setChecker({ performance: { findings: [] } }, 0);
+  const miss = fixture.run('--case', selectedCase.id);
+  assert.equal(miss.status, 1, miss.stderr);
+  assert.equal(JSON.parse(miss.stdout).missed, 1);
+});
+
+test('recall fails a corrected control independently of a positive finding', (context) => {
+  const controlFile = 'server-fixed.ts';
+  const fixture = recallFixture(context, [{ ...selectedCase, controlFile }]);
+  const finding = { ruleId: selectedCase.ruleId, line: selectedCase.line, file: selectedCase.file, message: '' };
+  const unrelated = { ...finding, ruleId: 'other-rule', file: controlFile };
+  const target = { ...finding, file: controlFile, line: 4 };
+  fixture.setChecker({ performance: { findings: [finding, unrelated, target] } }, 1);
+
+  const regressed = fixture.run('--case', selectedCase.id);
+  assert.equal(regressed.status, 1, regressed.stderr);
+  const report = JSON.parse(regressed.stdout);
+  assert.equal(report.recall, 1);
+  assert.equal(report.missed, 0);
+  assert.equal(report.controlFailures, 1);
+  assert.deepEqual(report.controls, [
+    { id: selectedCase.id, pillar: selectedCase.pillar, ruleId: selectedCase.ruleId, file: controlFile, lines: [4] },
+  ]);
+
+  fixture.setChecker({ performance: { findings: [finding, unrelated] } }, 1);
+  const clean = fixture.run('--case', selectedCase.id);
+  assert.equal(clean.status, 0, clean.stderr);
+  assert.equal(JSON.parse(clean.stdout).controlFailures, 0);
 });

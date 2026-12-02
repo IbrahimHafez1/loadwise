@@ -75,6 +75,25 @@ npm --prefix test/performance/integration/orms run verify -- --native
 
 Earlier integration checks used PostgreSQL 18.0, MongoDB 8.2.3 and Redis 7.2.16: PostgreSQL and MongoDB each reported a scan of 20,000 records for one match, a deep page that walked 15,010 entries to return ten and a disk sort, and the indexed and keyset equivalents passed. Redis reported a real `KEYS` call, a batching finding for eight redacted `GET` reads and a request-local reuse finding for eight reads of a visible key.
 
+### Follow one corpus label
+
+In the pinned Immich checkout, [`session.service.ts:59`](https://github.com/immich-app/immich/blob/08fe0470fa884e1cddd42e9a19539fbe618c44bc/server/src/services/session.service.ts#L59) calls `filter` only to test whether any update field is present. The resulting array never leaves that condition. The reviewer marked the finding as a true positive because an existence check can stop at the first defined value and needs no result array.
+
+```json
+{
+  "pillar": "perf",
+  "ruleId": "filter-for-existence",
+  "file": "server/src/services/session.service.ts",
+  "line": 59,
+  "verdict": "tp",
+  "note": "filter().length === 0 used only as an existence check"
+}
+```
+
+The scorer joins review labels to default-level findings by checker, rule ID, repository-relative file and line. A matching `tp` counts toward precision and recall. A matching `fp` records a warning the reviewer judged incorrect. A `missed` label records an independently identified location that remains a recall miss until the checker reports it. A detection without an exact label stays unreviewed and contributes to neither precision nor recall.
+
+With the Immich checkout at the manifest pin, run `npm run bench:corpus -- --repos immich --concurrency 1` to scan just that repository and compare its results. Run `npm run bench:scorecard` to render saved measurements and current labels without scanning the checkout.
+
 ## Docs site
 
 The [Mintlify](https://mintlify.com) docs site lives in `docs/`, configured by `docs/docs.json`. Its guide pages (`docs/*.mdx` and `docs/checkers/*.mdx`) are written from `README.md` and `CONTRIBUTING.md`, so a change to either needs the same change on the matching page. Each rule under `docs/rules/` is also a site page. `npm run docs:rules` writes the rule lists between the `{/* loadwise:rules:start ... */}` markers of the checker pages and updates the Rules tab and legacy rule redirects in `docs/docs.json` (`test/shared/site-docs.test.ts` enforces this). MDX rejects HTML comments and a bare `<` or `{` in prose, so escape them with a backslash, as `\<` and `\{`.

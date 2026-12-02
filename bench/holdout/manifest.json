@@ -12,6 +12,14 @@
         "anchor": "res.on('drain', onDrain)",
         "expected": 0,
         "reason": "One listener is attached to the response and removed by its close callback."
+      },
+      {
+        "rule": "node-event-listener-leak",
+        "checker": "rel",
+        "line": 33,
+        "anchor": "res.on('drain', onDrain)",
+        "expected": 0,
+        "reason": "One listener is attached to the response and removed by its close callback."
       }
     ]
   },
@@ -109,6 +117,7 @@
       {
         "rule": "mongoose-missing-lean",
         "line": 4258,
+        "engines": ["js", "native"],
         "anchor": "this.constructor.findOne(options)",
         "expected": 0,
         "reason": "The SQL ORM reload retrieves a Sequelize model instance through its own findOne API."
