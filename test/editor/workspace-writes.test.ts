@@ -225,7 +225,8 @@ test('independent dismissal writers preserve unrelated entries when add and remo
   const entry = (ruleId: string) => ({ file, ruleId });
   const store = createDismissals(root, options);
   await store.add(entry('original'));
-  const filename = path.join(root, dismissalsPath);
+  // The store reads the resolved path; on macOS the temp directory is a symlink (/var -> /private/var).
+  const filename = fs.realpathSync(path.join(root, dismissalsPath));
   const read = fs.readFileSync;
   let competitor: 'add' | 'remove' | undefined;
   const concurrent = (operation: string) =>

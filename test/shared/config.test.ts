@@ -349,3 +349,19 @@ test('a repeated key in the config exits 2, including inside the performance sec
   assert.equal(run.code, 2);
   assert.match(run.stderr, /Duplicate config key/);
 });
+
+test('ignore globs match a file scanned through a symlinked subdirectory by the name it was given', (context) => {
+  const root = project(context, { 'loadwise.config.json': { ignore: ['alias/**'] }, 'actual/file.ts': '' });
+  try {
+    fs.symlinkSync(path.join(root, 'actual'), path.join(root, 'alias'), 'junction');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'EPERM')
+      return context.skip('symlink creation is not permitted');
+    throw error;
+  }
+  const settings = loadSettings({ directory: root });
+  assert.equal(settings.isIgnored?.(root, 'alias/file.ts'), true);
+  assert.equal(settings.isIgnored?.(root, 'actual/file.ts'), false);
+  const findings: Finding[] = [{ ruleId: 'x', message: 'm', file: 'alias/file.ts' }];
+  assert.deepEqual(settings.apply(findings, root), []);
+});
