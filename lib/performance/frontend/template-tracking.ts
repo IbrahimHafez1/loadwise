@@ -11,7 +11,8 @@ const vueAlias =
   /^\s*(?:\(\s*([$A-Z_a-z][$\w]*)(?:\s*,\s*[$A-Z_a-z][$\w]*){0,2}\s*\)|([$A-Z_a-z][$\w]*))\s+(?:in|of)\s+\S/;
 const angularAlias = /^\s*let\s+([$A-Z_a-z][$\w]*)\s+of\s+([$A-Z_a-z][$\w]*)(?=\s*(?:;|$))/;
 const vueIdBindings = new Set([':id', 'v-bind:id']);
-const angularIdBindings = new Set(['[id]', '[attr.id]']);
+const angularAttributeIdBindings = new Set(['[attr.id]']);
+const angularIdBindings = new Set(['[id]', ...angularAttributeIdBindings]);
 
 function openingAttributes(document: MarkupDocument, element: MarkupElement, starts: number[]): Attribute[] {
   const start = starts[element.line - 1] + element.column - 1;
@@ -106,7 +107,17 @@ function vueTrackingPreview(file: string, text: string, line: number, column: nu
   }
 }
 
+function angularLocalNames(template: string): Set<string> {
+  // The markup view flattens structural containers. Treat a possible declaration anywhere
+  // in the template as ambiguous instead of assigning the component field's type to it.
+  const declarations = /(?:\b(?:as|let)\s+|(?:^|\s)(?:#|ref-|let-)|@for\s*\(\s*)([$A-Z_a-z][$\w]*)/g;
+  return new Set(Array.from(template.matchAll(declarations), (match) => match[1]));
+}
+
 function angularTrackingCandidate(template: string, expression: string) {
+  // Encoded identifiers, prefixes or whitespace can hide template declarations from this scan.
+  if (/&#(?:\d|x[\da-f])|&(?:Tab|NewLine|num|dollar);/i.test(template)) return;
+  const locals = angularLocalNames(template);
   const document = templateDocument('', template, 'angular');
   const starts = lineStarts(template);
   const matches = Array.from(walkElements(document.roots)).flatMap((element) => {
@@ -114,8 +125,10 @@ function angularTrackingCandidate(template: string, expression: string) {
     const loop = attributes.find(({ name }) => name === '*ngFor');
     if (!loop?.value || loop.value.trim() !== expression) return [];
     const alias = angularAlias.exec(loop.value);
-    const identity = alias && explicitIdentity(attributes, angularIdBindings, alias[1]);
-    if (!identity || !alias) return [];
+    if (!alias || locals.has(alias[2])) return [];
+    const bindings = element.isIntrinsic ? angularIdBindings : angularAttributeIdBindings;
+    const identity = explicitIdentity(attributes, bindings, alias[1]);
+    if (!identity) return [];
     return [
       {
         list: alias[2],

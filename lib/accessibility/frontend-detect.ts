@@ -74,8 +74,13 @@ function listFrontendCandidateFiles(root: string): readonly string[] {
   return files;
 }
 
-function hasVueTemplates(root: string): boolean {
-  return listFrontendCandidateFiles(root).some((file) => /\.vue$/i.test(file));
+function mayHaveVueTemplates(root: string): boolean {
+  try {
+    return listFrontendCandidateFiles(root).some((file) => /\.vue$/i.test(file));
+  } catch {
+    // The markup pass reports incomplete inventory coverage if listing still fails.
+    return true;
+  }
 }
 
 const frontendByDirectory = new Map<string, boolean>();
@@ -107,4 +112,4 @@ function hasFrontendSourcesInWorkspaces(directory: string, selectors: readonly s
   }
 }
 
-export { hasFrontendSources, hasFrontendSourcesInWorkspaces, hasVueTemplates, listFrontendCandidateFiles };
+export { hasFrontendSources, hasFrontendSourcesInWorkspaces, mayHaveVueTemplates, listFrontendCandidateFiles };

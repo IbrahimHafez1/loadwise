@@ -18,7 +18,7 @@ import { isRecord } from '../system/is-record.js';
 import { automaticFixSignal, collectFixSignals } from './automatic-fix-signal.js';
 import { rulesByPillar } from '../rule-registry.js';
 import { hasInfrastructureFiles } from '../../security/files/index.js';
-import { hasFrontendSourcesInWorkspaces, hasVueTemplates } from '../../accessibility/frontend-detect.js';
+import { hasFrontendSourcesInWorkspaces, mayHaveVueTemplates } from '../../accessibility/frontend-detect.js';
 
 /** The reports of the source checkers when one child ran them together. */
 interface SharedRun {
@@ -201,7 +201,7 @@ function runSourceChecker(
     hasWorkspaceSources(directory) ||
     configlessSources(directory) ||
     coveringConfig(directory) ||
-    (command === 'perf' && hasVueTemplates(directory))
+    (command === 'perf' && mayHaveVueTemplates(directory))
   ) {
     return runChecker([command, '-p', relative(directory), ...workspaceFlags, ...flags]);
   }
@@ -385,7 +385,7 @@ async function runWithoutSourceConfig(
 ): Promise<SharedRun> {
   const security = shared.find(({ name }) => name === 'sec');
   const fileSecurity = security && runFileSecurity(options(security));
-  const vuePerformance = shared.some(({ name }) => name === 'perf') && hasVueTemplates(directory);
+  const vuePerformance = shared.some(({ name }) => name === 'perf') && mayHaveVueTemplates(directory);
   const needsConfig = shared
     .filter(({ name }) => name !== 'a11y' && !(name === 'perf' && vuePerformance))
     .map(({ name }) => name);

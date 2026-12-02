@@ -1,5 +1,6 @@
 import { ancestor, freshName, ts } from './helpers.js';
 import { angularTrackingCandidate, vueTrackingPreview } from '../frontend/template-tracking.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { isRecord } from '../../shared/system/is-record.js';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
 
@@ -57,7 +58,13 @@ function angularTrackingFix({ finding, node, sourceFile }: SiteFixInput): FixRes
     (identity.type?.kind !== ts.SyntaxKind.StringKeyword && identity.type?.kind !== ts.SyntaxKind.NumberKeyword)
   )
     return;
-  const method = freshName(sourceFile, 'trackListItem');
+  const reserved = new Set(template.match(/[$A-Z_a-z][$\w]*/g));
+  for (const member of component.members) {
+    const name = staticPropertyName(member.name);
+    if (name !== undefined) reserved.add(name);
+    else if (member.name && ts.isComputedPropertyName(member.name)) return;
+  }
+  const method = freshName(sourceFile, 'trackListItem', reserved);
   if (!method) return;
   const valueType = identity.type.kind === ts.SyntaxKind.NumberKeyword ? 'number' : 'string';
   const memberStart = component.end - 1;

@@ -55,7 +55,7 @@ import { checkRedundantSchemaIndexes } from '../index-rules/redundant-indexes.js
 import { errorMessage, parseCommand, showHelp } from './cli-arguments.js';
 import { reliabilityUsage } from '../../reliability/usage.js';
 import { accessibilityUsage } from '../../accessibility/usage.js';
-import { hasFrontendSources, hasVueTemplates } from '../../accessibility/frontend-detect.js';
+import { hasFrontendSources, mayHaveVueTemplates } from '../../accessibility/frontend-detect.js';
 import { isMarkupFile, scanMarkupFiles } from '../../accessibility/markup-files.js';
 import { scanVueTracking } from '../frontend/template-tracking.js';
 import {
@@ -130,7 +130,10 @@ function skipsProgram({
   if (markupFiles.length) return true;
   if (command === 'perf')
     return (
-      !workspace && !inferredFiles && hasVueTemplates(values.projectDirectory) && isConfiglessDirectory(values.project)
+      !workspace &&
+      !inferredFiles &&
+      isConfiglessDirectory(values.project) &&
+      mayHaveVueTemplates(values.projectDirectory)
     );
   if (command !== 'a11y') return false;
   if (!workspace && !inferredFiles && isConfiglessDirectory(values.project)) return true;
@@ -235,9 +238,9 @@ export async function checkCode(
     parsedValues,
     namedFiles,
     workspace,
-    isConfiglessDirectory(parsedValues.project) &&
-      (pillar.command === 'a11y' ||
-        (supportsMarkup && (markupFiles.length > 0 || hasVueTemplates(path.resolve(parsedValues.project ?? '.'))))),
+    !namedFiles.length &&
+      isConfiglessDirectory(parsedValues.project) &&
+      (pillar.command === 'a11y' || (supportsMarkup && mayHaveVueTemplates(path.resolve(parsedValues.project ?? '.')))),
   );
   const values: ScanValues = {
     ...parsedValues,
