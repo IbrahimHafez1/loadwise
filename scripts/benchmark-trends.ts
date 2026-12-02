@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
+import ts from 'typescript';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
 
 interface TimingSummary {
@@ -27,6 +28,7 @@ interface Snapshot {
   revision: string;
   environment: {
     node: string;
+    typescript: string;
     platform: string;
     arch: string;
     cpu: string;
@@ -98,6 +100,7 @@ function main(reportPath: string, priorPath?: string): void {
     revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: packageRoot, encoding: 'utf8' }).trim(),
     environment: {
       node: process.version,
+      typescript: ts.version,
       platform: process.platform,
       arch: process.arch,
       cpu: os.cpus()[0]?.model ?? 'unknown',
@@ -108,7 +111,7 @@ function main(reportPath: string, priorPath?: string): void {
   };
   const comparable = previous && JSON.stringify(previous.environment) === JSON.stringify(snapshot.environment);
   const summary = [
-    `## Scanner benchmark trends\n\nRevision \`${snapshot.revision}\` on ${snapshot.environment.platform} ${snapshot.environment.arch} with Node ${snapshot.environment.node}.\n`,
+    `## Scanner benchmark trends\n\nRevision \`${snapshot.revision}\` on ${snapshot.environment.platform} ${snapshot.environment.arch} with Node ${snapshot.environment.node} and TypeScript ${snapshot.environment.typescript}.\n`,
     comparable
       ? `Compared to \`${previous.revision}\` where workloads match.\n`
       : 'Baseline run for this environment.\n',
