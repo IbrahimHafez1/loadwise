@@ -258,6 +258,8 @@ test('pg.escapeIdentifier fragments are allowed when bound to pg while lookalike
     reassigned = (name: string) => name;
     const quote = pg.escapeIdentifier;
     function escapeIdentifier(name: string) { return name; }
+    const quotedPrefix = "SELECT * FROM accounts WHERE name = '";
+    const selectPrefix = "SELECT * FROM ";
     async function run(helpers: Pick<typeof pg, 'escapeIdentifier'>) {
       await pool.query(\`SELECT \${pg.escapeIdentifier(col)} FROM accounts WHERE id = $1\`, [id]);
       await pool.query(\`SELECT \${esc(col)} FROM accounts WHERE id = $1\`, [id]);
@@ -268,6 +270,8 @@ test('pg.escapeIdentifier fragments are allowed when bound to pg while lookalike
       await pool.query(\`SELECT \${helpers.escapeIdentifier(col)} FROM accounts WHERE id = $1\`, [id]); // report
       await pool.query(\`SELECT \${reassigned(col)} FROM accounts WHERE id = $1\`, [id]); // report
       await pool.query(\`SELECT * FROM accounts WHERE name = '\${pg.escapeIdentifier(col)}'\`); // report
+      await pool.query(\`\${quotedPrefix}\${pg.escapeIdentifier(col)}'\`); // report
+      await pool.query(\`\${selectPrefix}\${pg.escapeIdentifier(col)}\`);
       await pool.query(\`SELECT \${esc(col)} FROM accounts ORDER BY \${dir}\`, [id]); // report
     }`;
   const pgFiles = {

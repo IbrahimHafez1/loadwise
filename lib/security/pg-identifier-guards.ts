@@ -223,7 +223,7 @@ function isPgEscapeIdentifierCall(node: Expression, checker: CheckerAdapter, dep
 
 // True when the literal SQL text before `target` leaves a single-quoted string open, where identifier
 // escaping does not protect the value.
-function isInsideSingleQuotes(query: Expression, target: Expression) {
+function isInsideSingleQuotes(query: Expression, target: Expression, checker: CheckerAdapter) {
   let open = false;
   let found = false;
   const countQuotes = (text: string) => {
@@ -243,7 +243,11 @@ function isInsideSingleQuotes(query: Expression, target: Expression) {
     } else if (ts.isBinaryExpression(value) && value.operatorToken.kind === ts.SyntaxKind.PlusToken) {
       visit(value.left);
       visit(value.right);
-    } else if (ts.isStringLiteralLike(value)) countQuotes(value.text);
+    } else {
+      // A fixed const prefix resolves to text whose quotes still count.
+      const text = analyzeFragment(value, checker);
+      if (typeof text === 'string') countQuotes(text);
+    }
   };
   visit(query);
   return open;
@@ -257,7 +261,7 @@ function allRuntimePartsValidated(query: Expression, call: CallExpression, check
     unknown.length > 0 &&
     unknown.every(
       (operand) =>
-        (isPgEscapeIdentifierCall(operand, checker) && !isInsideSingleQuotes(query, operand)) ||
+        (isPgEscapeIdentifierCall(operand, checker) && !isInsideSingleQuotes(query, operand, checker)) ||
         (ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker)),
     )
   );
