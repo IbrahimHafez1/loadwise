@@ -427,6 +427,7 @@ function enclosingCaptureStatement(capture: Statement): Statement | undefined {
   if (!ts.isBlock(parent)) return;
   const container = parent.parent;
   if (ts.isIfStatement(container)) return container;
+  if (ts.isTryStatement(container) && container.tryBlock === parent) return container;
   if (ts.isBlock(container) || ts.isSourceFile(container)) return parent;
 }
 

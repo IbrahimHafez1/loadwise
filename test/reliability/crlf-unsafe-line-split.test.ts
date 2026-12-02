@@ -104,6 +104,19 @@ test('crlf-unsafe-line-split preserves overwrite order across if branches', () =
   }
 });
 
+test('crlf-unsafe-line-split preserves overwrite order into try bodies', () => {
+  const read = "import { readFileSync } from 'node:fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\n";
+  assertQuiet([
+    `${read}lines.fill('END');\ntry { const [first] = lines; const matched = first === 'END'; } catch {}`,
+    `${read}lines.fill('END');\ntry { try { const [first] = lines; const matched = first === 'END'; } finally {} } catch {}`,
+  ]);
+  assertReported([
+    `${read}try { const [first] = lines; lines.fill('END'); const matched = first === 'END'; } catch {}`,
+    `${read}try { lines.fill('END'); } catch { const [first] = lines; const matched = first === 'END'; }`,
+    `${read}try { lines.fill('END'); } finally { const [first] = lines; const matched = first === 'END'; }`,
+  ]);
+});
+
 test('crlf-unsafe-line-split reads quoting, parentheses, trims before the split and nested callbacks', () => {
   assertReported([
     "import { readFileSync } from 'fs';\nexport const has = readFileSync('a.txt', 'utf8').split(\"\\n\").includes('x');",
