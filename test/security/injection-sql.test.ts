@@ -171,6 +171,26 @@ test('knex raw fragments and knex.raw with request text are reported; bindings a
   ]);
 });
 
+test('Knex bindings do not make a separately composed query fragment fixed', () => {
+  const source = [
+    'export class Store {',
+    '  #db: any; #formatter: any;',
+    '  constructor(db: any, formatter: any) { this.#db = db; this.#formatter = formatter; }',
+    '  find() { return this.#db.knex("orders").where("open", true).select("id"); }',
+    '  save(rows: { id: string; label: string }[]) {',
+    '    const fragments = rows.map(({ label }) => `WHEN TRUE THEN ${label}`).join(" ");',
+    '    const placeholders = rows.map(() => "?").join(",");',
+    '    const text = `SELECT CASE ${fragments} END WHERE id IN (${placeholders})`;',
+    '    const ids = rows.map(({ id }) => id);',
+    '    this.#db.knex.raw(text, ids);',
+    '    this.#db.knex.raw(`SELECT ? WHERE id IN (${placeholders})`, ["label", ...ids]);',
+    '    this.#formatter.knex.raw(text, ids);',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(sqlFindings(source), [['knex-raw-dynamic-text', 10, 'C']]);
+});
+
 test('mysql pool queries with request text are reported; placeholders are not', () => {
   const source = route(
     [

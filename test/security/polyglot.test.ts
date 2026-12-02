@@ -315,6 +315,54 @@ fn fixture() {
 );
 
 test(
+  'Python SQLite review identifies a composed value position and keeps bound parameters quiet',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'catalog.py': `import sqlite3
+def catalogue(category_id, field):
+    connection = sqlite3.connect(":memory:")
+    cursor = connection.cursor()
+    cursor.execute(f"SELECT id FROM articles WHERE category_id = {category_id}")
+    connection.execute(f"SELECT id FROM articles WHERE category_id = {category_id}")
+    cursor.execute("SELECT id FROM articles WHERE category_id = ?", (category_id,))
+    cursor.execute("SELECT id FROM articles")
+    label_column = {"title": "title", "short": "short_title"}[field]
+    cursor.execute(f"SELECT {label_column} FROM articles WHERE category_id = ?", (category_id,))
+def unrelated(search):
+    def prepare_preview():
+        search = sqlite3.connect(":memory:")
+        return search
+    preview_category = 7
+    search.execute(f"SELECT id FROM articles WHERE category_id = {preview_category}")
+def later_setup(connection):
+    preview_category = 7
+    connection.execute(f"SELECT id FROM articles WHERE category_id = {preview_category}")
+    connection = sqlite3.connect(":memory:")
+    return connection
+def redirected_preview(preview_client):
+    preview_category = 7
+    connection = sqlite3.connect(":memory:")
+    connection = preview_client
+    cursor = connection.cursor()
+    cursor.execute(f"SELECT id FROM articles WHERE category_id = {preview_category}")
+def replaced_cursor(preview_client):
+    preview_category = 7
+    connection = sqlite3.connect(":memory:")
+    connection = preview_client.cursor()
+    connection.execute(f"SELECT id FROM articles WHERE category_id = {preview_category}")
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    const findings = result.findings.filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value');
+    assert.deepEqual(
+      findings.map(({ line }) => line),
+      [5, 6],
+    );
+  },
+);
+
+test(
   'regression: go-sql-sprintf-injection inspects only the SQL text argument across standard and context methods',
   nativeOnly,
   async (context) => {
