@@ -305,3 +305,49 @@ test('skips per-item queries over the keys of an enum or a small const object', 
     [9],
   );
 });
+
+test('declared Knex and Strapi connections report only executed per-row operations', () => {
+  const source = `import type { Knex as SqlClient } from 'knex';
+import type { Database as StrapiDatabase } from '@strapi/database';
+class Catalog {
+  constructor(private readonly database: SqlClient) {}
+  async update(table: string, rows: { id: number }[], chunks: number[][]) {
+    for (const row of rows) {
+      await this.database(table)
+        .update({ position: row.id })
+        .where({ id: row.id });
+      this.database(table).update({ position: row.id }).where({ id: row.id });
+    }
+    for (const chunk of chunks) {
+      await this.database(table).update({ position: 1 }).whereIn('id', chunk);
+    }
+  }
+}
+async function read(db: StrapiDatabase, table: string, rows: { id: number }[], chunks: number[][]) {
+  await db.connection(table).select('id').whereIn('id', rows.map(row => row.id));
+  for (const row of rows) {
+    await db
+      .connection(table)
+      .select('id')
+      .where('id', row.id)
+      .first();
+    db.connection(table).select('id').where('id', row.id).first();
+  }
+  for (const chunk of chunks) {
+    await db.connection(table).select('id').whereIn('id', chunk);
+  }
+}
+async function local(db: { connection(table: string): { first(id: number): Promise<number> } }, ids: number[]) {
+  for (const id of ids) await db.connection('local').first(id);
+}`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'orm-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [
+      [7, 13],
+      [20, 11],
+    ],
+  );
+  assert.match(findings[0].message, /Knex\.update\(\).*one write per item/);
+  assert.match(findings[1].message, /Knex\.first\(\).*one database operation per item/);
+});
