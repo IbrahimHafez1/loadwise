@@ -389,6 +389,16 @@ test('invalid skip selectors stay on a single diagnostic line', (context) => {
   assert.deepEqual(invocations, []);
 });
 
+test('the Action logs invalid config errors as one escaped diagnostic', (context) => {
+  const { stderr, outputs, invocations } = fixture(context).run({
+    LOADWISE_CONFIG: 'missing\nconfig\u2028[example].json',
+  });
+  assert.match(stderr, /^Loadwise: .*missing\\u000aconfig\\u2028\\u005bexample\]\.json/);
+  assert.equal(stderr.trimEnd().split(/[\r\n\u0085\u2028\u2029]/).length, 1);
+  assert.deepEqual(outputs, { 'exit-code': '2' });
+  assert.deepEqual(invocations, []);
+});
+
 test('the action accepts a project-relative config containing spaces and keeps one scan', (context) => {
   const actionRun = fixture(context);
   fs.writeFileSync(

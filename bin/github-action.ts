@@ -41,8 +41,14 @@ function requiredEnvironment(value: string | undefined, name: string): string {
   return value;
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function reportError(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  // A trusted prefix and escaped line separators keep details on one diagnostic line.
+  // Escape opening brackets because the legacy runner protocol also recognizes inline commands.
+  const escapedMessage = message
+    .replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'))
+    .replaceAll('[', '\\u005b');
+  console.error(`Loadwise: ${escapedMessage}`);
 }
 
 function eventBase(): unknown {
@@ -191,12 +197,12 @@ async function run(): Promise<number> {
 
 run()
   .catch((error: unknown) => {
-    console.error(messageOf(error));
+    reportError(error);
     return incompleteScanCode;
   })
   // The composite action uploads SARIF before applying the checker exit code.
   .then((exitCode) => fs.appendFileSync(requiredEnvironment(GITHUB_OUTPUT, 'GITHUB_OUTPUT'), `exit-code=${exitCode}\n`))
   .catch((error: unknown) => {
-    console.error(messageOf(error));
+    reportError(error);
     process.exitCode = incompleteScanCode;
   });
