@@ -6,6 +6,8 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import ts from 'typescript';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
+import { errorCode } from '../lib/shared/system/error-code.js';
+import { isRecord } from '../lib/shared/system/is-record.js';
 
 interface TimingSummary {
   median: number;
@@ -46,6 +48,69 @@ const workloads = [
   ['traces', ['dist/bench/traces.js']],
   ['patterns', ['dist/bench/patterns.js']],
 ] as const;
+
+function isTiming(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0;
+}
+
+function isBenchmarkResult(value: unknown, expectedSamples: number): value is BenchmarkResult {
+  if (!isRecord(value)) return false;
+  const { benchmark, workloadId, median, minimum, maximum, samples } = value;
+  return (
+    typeof benchmark === 'string' &&
+    benchmark.length > 0 &&
+    typeof workloadId === 'string' &&
+    workloadId.length > 0 &&
+    isTiming(median) &&
+    isTiming(minimum) &&
+    isTiming(maximum) &&
+    minimum <= median &&
+    median <= maximum &&
+    Array.isArray(samples) &&
+    samples.length === expectedSamples &&
+    samples.every(
+      (sample: unknown) =>
+        isRecord(sample) && isTiming(sample.milliseconds) && typeof sample.workloadOutput === 'string',
+    )
+  );
+}
+
+function isSnapshot(value: unknown): value is Snapshot {
+  if (!isRecord(value)) return false;
+  const { revision, environment, sampleCount: count, benchmarks } = value;
+  if (
+    typeof revision !== 'string' ||
+    !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(revision) ||
+    !isRecord(environment) ||
+    typeof count !== 'number' ||
+    !Number.isSafeInteger(count) ||
+    count < 1 ||
+    !Array.isArray(benchmarks) ||
+    !benchmarks.length
+  )
+    return false;
+  return (
+    ['node', 'typescript', 'platform', 'arch', 'cpu', 'image'].every((key) => typeof environment[key] === 'string') &&
+    benchmarks.every((record: unknown) => isBenchmarkResult(record, count))
+  );
+}
+
+export function readPriorSnapshot(filename?: string): Snapshot | undefined {
+  if (!filename) return;
+  let snapshot: unknown;
+  try {
+    snapshot = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  } catch (error: unknown) {
+    if (errorCode(error) === 'ENOENT') return;
+    const reason = error instanceof SyntaxError ? 'it contains invalid JSON' : 'the file could not be read';
+    console.warn(`Ignoring the prior benchmark snapshot because ${reason}. Starting a new baseline.`);
+    return;
+  }
+  if (isSnapshot(snapshot)) return snapshot;
+  console.warn(
+    'Ignoring the prior benchmark snapshot because required fields are missing or invalid. Starting a new baseline.',
+  );
+}
 
 function identifyWorkload(modules: readonly string[]): string {
   // Hash the code that generates and runs the fixtures, leaving the scanner implementation free to change.
@@ -94,8 +159,7 @@ function measure(benchmark: string): BenchmarkSample {
 
 function main(reportPath: string, priorPath?: string): void {
   if (!reportPath) throw new Error('Usage: node dist/scripts/benchmark-trends.js <output.json> [prior.json]');
-  const previous: Snapshot | undefined =
-    priorPath && fs.existsSync(priorPath) ? JSON.parse(fs.readFileSync(priorPath, 'utf8')) : undefined;
+  const previous = readPriorSnapshot(priorPath);
   const snapshot: Snapshot = {
     revision: execFileSync('git', ['rev-parse', 'HEAD'], { cwd: packageRoot, encoding: 'utf8' }).trim(),
     environment: {

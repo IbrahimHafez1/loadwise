@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
-import { classifyTrend, findComparableBenchmark, summarizeTimings } from '../../scripts/benchmark-trends.js';
+import {
+  classifyTrend,
+  findComparableBenchmark,
+  readPriorSnapshot,
+  summarizeTimings,
+} from '../../scripts/benchmark-trends.js';
+import { tempDirectory } from './temp-project.js';
 
 test('three benchmark timings retain a median and their observed range', () => {
   assert.deepEqual(summarizeTimings([25, 20, 22]), { median: 22, minimum: 20, maximum: 25 });
@@ -19,4 +27,39 @@ test('benchmarks in the same environment start a new baseline when the workload 
   const changed = { ...previous, workloadId: 'changed', median: 32, minimum: 30, maximum: 35 };
   assert.equal(findComparableBenchmark(previous, [previous]), previous);
   assert.equal(classifyTrend(changed, findComparableBenchmark(changed, [previous])), 'baseline');
+});
+
+test('an optional prior benchmark artifact with invalid data starts a new baseline', (context) => {
+  const directory = tempDirectory(context, 'loadwise-benchmark-trends-');
+  const filename = path.join(directory, 'previous.json');
+  const warn = context.mock.method(console, 'warn', () => {});
+  assert.equal(readPriorSnapshot(), undefined);
+  assert.equal(readPriorSnapshot(filename), undefined);
+  assert.equal(warn.mock.callCount(), 0);
+
+  fs.writeFileSync(filename, '{ "revision":');
+  assert.equal(readPriorSnapshot(filename), undefined);
+  assert.match(String(warn.mock.calls[0].arguments[0]), /invalid JSON.*new baseline/);
+
+  const record = {
+    benchmark: 'scanner',
+    workloadId: 'fixture',
+    median: 22,
+    minimum: 22,
+    maximum: 22,
+    samples: [{ milliseconds: 22, workloadOutput: 'fixture' }],
+  };
+  const snapshot = {
+    revision: 'a'.repeat(40),
+    environment: { node: 'node', typescript: 'ts', platform: 'os', arch: 'arch', cpu: 'cpu', image: 'image' },
+    sampleCount: 1,
+    benchmarks: [record],
+  };
+  fs.writeFileSync(filename, JSON.stringify({ ...snapshot, benchmarks: [{ ...record, median: '22' }] }));
+  assert.equal(readPriorSnapshot(filename), undefined);
+  assert.match(String(warn.mock.calls[1].arguments[0]), /required fields.*new baseline/);
+
+  fs.writeFileSync(filename, JSON.stringify(snapshot));
+  assert.deepEqual(readPriorSnapshot(filename), snapshot);
+  assert.equal(warn.mock.callCount(), 2);
 });
