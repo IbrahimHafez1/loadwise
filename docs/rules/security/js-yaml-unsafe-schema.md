@@ -14,6 +14,8 @@ Reviews js-yaml calls when the source compiler's existing module resolution iden
 
 Review where the source data comes from and use a schema limited to the necessary data types at untrusted boundaries. The finding is contextual and report-only.
 
+Use the default JavaScript engine or `--engine js` for this rule. The native engine does not expose the package version metadata it needs.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:

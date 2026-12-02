@@ -9,7 +9,6 @@ import { filenameValidation, excludedFilenameParts, excludesFilenamePart } from 
 import type {
   BinaryExpression,
   CaseClause,
-  Declaration,
   Expression,
   Identifier,
   Node,
@@ -259,7 +258,7 @@ const assignmentIndexes = new WeakMap<CheckerAdapter, WeakMap<Node, Map<Node, Bi
 // The `=`, `+=`, `||=`, `??=` and `&&=` writes to `declaration` inside `scope`, in source order. The
 // writes of a scope are indexed once per checker, so resolving each `let` of a long function or
 // module does not walk the whole scope again.
-function assignmentsTo(declaration: Declaration, scope: Node, checker: CheckerAdapter): BinaryExpression[] {
+function assignmentsTo(declaration: Node, scope: Node, checker: CheckerAdapter): BinaryExpression[] {
   let byScope = assignmentIndexes.get(checker);
   if (!byScope) assignmentIndexes.set(checker, (byScope = new WeakMap()));
   let byDeclaration = byScope.get(scope);
@@ -272,7 +271,8 @@ function assignmentsTo(declaration: Declaration, scope: Node, checker: CheckerAd
         valueAssignmentOperators.has(node.operatorToken.kind) &&
         ts.isIdentifier(node.left)
       ) {
-        const written = checker.getSymbolAtLocation(node.left)?.valueDeclaration;
+        const symbol = checker.getSymbolAtLocation(node.left);
+        const written = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
         if (written && !writes.has(written)) writes.set(written, []);
         if (written) writes.get(written)?.push(node);
       }

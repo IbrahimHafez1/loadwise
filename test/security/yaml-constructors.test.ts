@@ -53,13 +53,28 @@ test('js-yaml reviews the constructor schema of the resolved installed package',
     'yaml.load = yaml.safeLoad;',
     'yaml.load(text);',
   ].join('\n');
+  const bindingsSource = [
+    "const yaml = require('js-yaml');",
+    "let { load, safeLoad } = require('js-yaml');",
+    'const text = "title: Preview";',
+    'load(text);',
+    'load = safeLoad;',
+    'load(text);',
+    'const untouched = {};',
+    'yaml.load(text, untouched);',
+    'const options = {};',
+    'const alias = options;',
+    'alias.schema = yaml.DEFAULT_SAFE_SCHEMA;',
+    'yaml.load(text, options);',
+  ].join('\n');
   const log = context.mock.method(console, 'log', () => {});
   for (const [version, expected] of [
-    ['3.14.2', [5, 11, 14, 17, 18, 28, 31, 32, 33, 3, 5]],
+    ['3.14.2', [5, 11, 14, 17, 18, 28, 31, 32, 33, 4, 8, 3, 5]],
     ['4.2.0', [7, 13, 20, 21]],
   ] as const) {
     const root = tempProject(context, {
       'app.ts': source,
+      'bindings.cjs': bindingsSource,
       'reader.cjs': commonJsSource,
       'node_modules/js-yaml/package.json': JSON.stringify({ name: 'js-yaml', version, main: 'index.js' }),
       'node_modules/js-yaml/index.js': '',

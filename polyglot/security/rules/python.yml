@@ -58,21 +58,22 @@ utils:
   shadowed-loader:
     any:
       - inside:
-          kind: function_definition
+          kind: block
           stopBy: end
-          has:
-            field: parameters
-            has:
-              matches: loader-parameter
-      - inside:
-          kind: function_definition
-          stopBy: end
-          has:
+          inside:
+            kind: function_definition
             field: body
-            has:
-              matches: rebinds-loader
-              stopBy:
-                matches: loader-binding-scope
+            any:
+              - has:
+                  field: parameters
+                  has:
+                    matches: loader-parameter
+              - has:
+                  field: body
+                  has:
+                    matches: rebinds-loader
+                    stopBy:
+                      matches: loader-binding-scope
       - inside:
           kind: class_definition
           stopBy:
