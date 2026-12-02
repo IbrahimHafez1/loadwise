@@ -87,13 +87,23 @@ function isDecodeCall(call: CallExpression, context: SecurityRuleContext) {
   return (info.method ?? info.exported) === 'decode';
 }
 
-function isVerifiedInside(scope: Node, tokenText: string) {
+function isVerifyCall(node: CallExpression, context: SecurityRuleContext): boolean {
+  if (verifyNames.has(calleeName(node) ?? '')) return true;
+  const info = libraryInfo(node, context);
+  if (!info?.module) return false;
+  if (info.module !== 'jsonwebtoken' && info.module !== '@nestjs/jwt') return false;
+  const name = info.method ?? info.exported;
+  return name === 'verify' || name === 'verifyAsync';
+}
+
+function isVerifiedInside(scope: Node, tokenText: string, decodeCall: CallExpression, context: SecurityRuleContext) {
   let verified = false;
   (function visit(node: Node): void {
     if (verified) return;
     if (
       ts.isCallExpression(node) &&
-      verifyNames.has(calleeName(node) ?? '') &&
+      node.end <= decodeCall.getStart() &&
+      isVerifyCall(node, context) &&
       node.arguments[0]?.getText() === tokenText
     )
       verified = true;
@@ -232,7 +242,7 @@ function checkJwtDecode(call: CallExpression, context: SecurityRuleContext) {
   if (/\.[jt]sx$/.test(context.sourceFile.fileName)) return;
   if (!isDecodeCall(call, context)) return;
   const scope = enclosingFunction(call) ?? context.sourceFile;
-  if (isVerifiedInside(scope, call.arguments[0].getText())) return;
+  if (isVerifiedInside(scope, call.arguments[0].getText(), call, context)) return;
   if (isTokenSignedHere(call.arguments[0], context)) return;
   const usage = classifyDecode(call, scope, context);
   if (usage === 'harmless') return;

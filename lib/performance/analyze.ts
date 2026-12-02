@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { ts } from './engine/compiler.js';
 import { withPrismaPackageInventory } from './schema/prisma-owners.js';
 import { check as checkServiceLoops } from './query-loops/service-loops.js';
@@ -175,6 +176,13 @@ function scanFile(
       return repeated;
     },
     isPackageType: createPackageTypeChecker(checker),
+    ruleOption(ruleId: string, option: string) {
+      if (!policy?.ruleOptions) return undefined;
+      const rel = policy.projectDirectory
+        ? path.relative(policy.projectDirectory, sourceFile.fileName).split(path.sep).join('/')
+        : sourceFile.fileName;
+      return policy.ruleOptions(ruleId, rel)?.[option];
+    },
     // details carries optional suggestion and related links, which index rules attach.
     report(node: Node, ruleId: string, message: string, contextualReason?: string, details?: ReportDetails) {
       const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));

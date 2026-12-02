@@ -224,7 +224,25 @@ export async function checkCode(
     projectDirectory: directory,
     sourcePillar: pillar.jsonKey,
   };
-  const policySource = sourcePolicy(values.policy, values.settings);
+  const basePolicySource = sourcePolicy(values.policy, values.settings);
+  // Override globs are relative to the config file's folder, which can differ from the scan folder.
+  const withRuleOptions = (base: ReturnType<PolicySource['read']>, settings: typeof values.settings) =>
+    settings.ruleOptions
+      ? {
+          ...base,
+          ruleOptions: settings.ruleOptions,
+          projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
+        }
+      : base;
+  const policySource: PolicySource = {
+    filename: basePolicySource.filename,
+    // Watch refreshes reread the config so edited rule options apply without a restart.
+    read: () =>
+      withRuleOptions(
+        basePolicySource.read(),
+        values.watch ? loadSettings({ directory, explicit: values['loadwise-config'] }) : values.settings,
+      ),
+  };
   const policy = policySource.read();
   if (withCommands.length)
     return checkWithPillars({

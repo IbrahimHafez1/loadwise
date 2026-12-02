@@ -20,3 +20,61 @@ test('a secret on an application service stays a plain finding and does not inhe
   assert.equal(findings.length, 1);
   assert.equal(findings[0].contextualReason, undefined);
 });
+
+test('indentless compose environment sequences are scanned while stopping at sibling keys', () => {
+  const text = [
+    'services:',
+    '  api:',
+    '    image: my-api',
+    '    environment:',
+    '    - NODE_ENV=production',
+    `    - JWT_SECRET=${throwawayPassword}`,
+    '    labels:',
+    `      API_TOKEN: ${throwawayPassword}`,
+  ].join('\n');
+  const findings = checkCompose(text);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].ruleId, 'compose-hardcoded-secret');
+  assert.equal(findings[0].line, 6);
+  assert.equal(findings[0].contextualReason, undefined);
+  assert.ok(!JSON.stringify(findings).includes(throwawayPassword));
+});
+
+test('block scalar list items under environment are not read as entries, indented or indentless', () => {
+  for (const dash of ['    ', '      ']) {
+    const text = [
+      'services:',
+      '  api:',
+      '    environment:',
+      `${dash}- |`,
+      `${dash}  PUBLIC_MESSAGE=Allowed setting`,
+      `${dash}  API_TOKEN: ${throwawayPassword}`,
+      `${dash}- JWT_SECRET=${throwawayPassword}`,
+    ].join('\n');
+    const findings = checkCompose(text);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].ruleId, 'compose-hardcoded-secret');
+    assert.equal(findings[0].line, 7);
+  }
+});
+
+test('multiline quoted list items under environment are not read as entries, and scanning resumes after them', () => {
+  for (const [quote, text] of [
+    ['"', 'Allowed setting'],
+    ["'", "Allowed ''setting''"],
+  ]) {
+    const compose = [
+      'services:',
+      '  api:',
+      '    environment:',
+      `    - ${quote}PUBLIC_MESSAGE=${text}`,
+      `      API_TOKEN: ${throwawayPassword}`,
+      `      ${quote}`,
+      `    - JWT_SECRET=${throwawayPassword}`,
+    ].join('\n');
+    const findings = checkCompose(compose);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].ruleId, 'compose-hardcoded-secret');
+    assert.equal(findings[0].line, 7);
+  }
+});
