@@ -57,6 +57,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`jwt-verify-without-algorithms`](/rules/security/jwt-verify-without-algorithms) (high): JWT verification does not restrict the accepted signing algorithms.
 - [`jwt-weak-secret-literal`](/rules/security/jwt-weak-secret-literal) (high): JWT signing or verification uses a short (\< 32 chars) or weak literal secret susceptible to brute-force forgery.
 - [`knex-raw-dynamic-text`](/rules/security/knex-raw-dynamic-text) (critical): A dynamic SQL fragment reaches Knex without parameter binding.
+- [`ldap-filter-injection`](/rules/security/ldap-filter-injection) (high): Request data reaches an LDAP search filter without RFC 4515 filter escaping or a filter builder.
 - [`mass-assignment`](/rules/security/mass-assignment) (high): An unfiltered request body reaches a persistence operation.
 - [`mysql-dynamic-query-text`](/rules/security/mysql-dynamic-query-text) (critical): Dynamic SQL text reaches a MySQL client without parameter binding.
 - [`nest-validation-without-whitelist`](/rules/security/nest-validation-without-whitelist) (medium): A NestJS ValidationPipe permits properties outside the validated DTO.
