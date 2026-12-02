@@ -505,6 +505,38 @@ func typed(r *outbound.Request, cached cache, item any) {
   ]);
 });
 
+test('Go request advisories treat type-switch aliases as case-local', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'type-switch.go': `package example
+import outbound "net/http"
+type cache struct{}
+func (cache) Get(string) bool { return true }
+func itemFrom(*outbound.Response, error) interface { Get(string) bool } { return cache{} }
+func lookup(r *outbound.Request) {
+    switch outbound := itemFrom(outbound.Get("https://example.test/")).(type) {
+    case cache:
+        outbound.Get("cached")
+    default:
+        outbound.Get("default")
+    }
+    outbound.Get("https://example.test/")
+}
+func unshadowed(r *outbound.Request, item any) {
+    switch cached := item.(type) {
+    case cache:
+        _ = cached
+        outbound.Get("https://example.test/")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'type-switch.go:7:go-http-call-without-deadline',
+    'type-switch.go:13:go-http-call-without-deadline',
+    'type-switch.go:19:go-http-call-without-deadline',
+  ]);
+});
+
 test(
   'Python request advisories distinguish unpacked bindings and lambda parameter names',
   nativeOnly,

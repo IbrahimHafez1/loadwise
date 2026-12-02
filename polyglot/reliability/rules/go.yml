@@ -400,7 +400,11 @@ rule:
               stopBy: { kind: function_declaration }
           - inside:
               any: [{ kind: expression_case }, { kind: type_case }, { kind: default_case }]
-              inside: { matches: request-package-switch }
+              inside:
+                any:
+                  - matches: request-package-switch
+                  - kind: type_switch_statement
+                    has: { field: alias, has: { kind: identifier, pattern: $PKG } }
               stopBy: { kind: function_declaration }
     - not:
         inside:
