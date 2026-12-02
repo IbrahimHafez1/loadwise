@@ -335,6 +335,16 @@ describe('loadwise rel contracts: OpenAPI', () => {
         },
       });
     assert.deepEqual(compareOpenApi(profile(true), profile(false)), []);
+
+    // readOnly on a root schema is not a property annotation, so it must not make `name` read-only.
+    const rootSchema = (readOnly: boolean) =>
+      baseDoc({
+        type: 'object',
+        ...(readOnly ? { readOnly } : {}),
+        required: ['name'],
+        properties: { name: { type: 'string' } },
+      });
+    assert.deepEqual(compareOpenApi(rootSchema(true), rootSchema(false)), []);
   });
 });
 

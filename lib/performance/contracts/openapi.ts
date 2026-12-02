@@ -242,11 +242,10 @@ function flattenSchema(
 ): Map<string, FlatField> {
   if (depth > maxSchemaDepth) return fields;
   const { schema, segments: schemaSegments } = resolveSchema(document, rawSchema, segments);
-  const currentReadOnly = parentReadOnly || schema?.readOnly === true;
   if (schema?.type === 'array') {
     return flattenSchema(
       { document, rawSchema: schema.items, segments: [...schemaSegments, 'items'] },
-      { fields, prefix: `${prefix}[]`, depth: depth + 1, seen, parentReadOnly: currentReadOnly },
+      { fields, prefix: `${prefix}[]`, depth: depth + 1, seen, parentReadOnly },
     );
   }
   const visited = new Set(seen);
@@ -268,7 +267,7 @@ function flattenSchema(
       const propertySegments = [...part.segments, 'properties', name];
       const resolved = resolveSchema(document, property, propertySegments);
       const fieldPath = prefix ? `${prefix}.${name}` : name;
-      const readOnly = currentReadOnly || readOnlyNames.has(name);
+      const readOnly = parentReadOnly || readOnlyNames.has(name);
       fields.set(fieldPath, {
         type: schemaType(document, property),
         required: required.has(name),
