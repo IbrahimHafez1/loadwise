@@ -438,6 +438,39 @@ test('credential-consuming handlers follow transparent wrappers and direct cooki
   );
 });
 
+test('CSRF credential consumers use only ordered middleware on the application mounting their imported router', () => {
+  const source = [
+    "import { Router } from 'express';",
+    'const router = Router();',
+    'export default router;',
+    "router.post('/refresh', (req, res) => { const service = new AuthenticationService(); service.refresh(req.cookies.session); });",
+    "router.post('/login', (req, res) => { res.cookie('session', req.body.token); });",
+    "router.post('/protected/update', (req, res) => { const service = new AuthenticationService(); service.refresh(req.cookies.session); });",
+    "router.post('/sign-in', (req, res) => { const service = new AuthenticationService(); const token = service.login(req.body); res.cookie('session', token); res.send(req.cookies.display); });",
+  ].join('\n');
+  const setup = [
+    "import express from 'express'; import cookies from 'cookie-parser'; import csrf from 'csurf';",
+    "import mounted from './main.js'; import other from './other.js';",
+    'const app = express(); const anotherApp = express();',
+  ];
+  const check = (statements: string[], filename = 'app.ts') =>
+    withProgram(source, { [filename]: [...setup, ...statements].join('\n'), 'other.ts': source }, (program, file) =>
+      collectPhase5SecurityFindings(program, file)
+        .filter((finding) => finding.ruleId === 'express-cookie-auth-missing-csrf' && !finding.contextualReason)
+        .map((finding) => finding.line),
+    );
+  assert.deepEqual(
+    check(["app.use('/api', cookies());", "app.use('/api/protected', csrf());", "app.use('/api', mounted);"]),
+    [4],
+  );
+  assert.deepEqual(check(["app.use('/api', mounted);", 'app.use(cookies());']), []);
+  assert.deepEqual(check(['anotherApp.use(cookies());', "app.use('/api', mounted);"]), []);
+  assert.deepEqual(check(['app.use(cookies());', "app.use('/api', other);"]), []);
+  assert.deepEqual(check(['app.use(cookies());', 'if (enabled) app.use(csrf());', "app.use('/api', mounted);"]), []);
+  assert.deepEqual(check(["app.use('/other', cookies());", "app.use('/api', mounted);"]), []);
+  assert.deepEqual(check(['app.use(cookies());', "app.use('/api', mounted);"], 'app.test.ts'), []);
+});
+
 test('CSRF cookie middleware after a handler that cannot call next is ignored', () => {
   const source = [
     "import express from 'express'; import cookies from 'cookie-parser';",
