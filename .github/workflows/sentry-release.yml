@@ -9,6 +9,12 @@ on:
       source-run-id:
         type: string
         default: ''
+      verified-commit:
+        type: string
+        default: ''
+      verified-package-integrity:
+        type: string
+        default: ''
     secrets:
       SENTRY_AUTH_TOKEN:
         required: true
@@ -60,6 +66,8 @@ jobs:
         working-directory: source
         env:
           RELEASE_TAG: ${{ inputs.tag }}
+          VERIFIED_COMMIT: ${{ inputs.verified-commit }}
+          VERIFIED_PACKAGE_INTEGRITY: ${{ inputs.verified-package-integrity }}
         run: node ../automation/.github/scripts/sentry-release.mjs
   associate:
     needs: verify

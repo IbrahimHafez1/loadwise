@@ -148,6 +148,9 @@ jobs:
     permissions:
       contents: read
     timeout-minutes: 120
+    outputs:
+      commit: ${{ steps.approval.outputs.commit }}
+      integrity: ${{ steps.approval.outputs.integrity }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -167,6 +170,7 @@ jobs:
           name: verified-npm-package
           path: ${{ runner.temp }}/release-package
       - name: Verify the approved push package before finalizing
+        id: approval
         run: |
           version="${RELEASE_TAG#v}"
           npm view "loadwise@$version" --json > "$RUNNER_TEMP/npm-release.json"
@@ -182,7 +186,8 @@ jobs:
       contents: read
     timeout-minutes: 10
     outputs:
-      commit: ${{ steps.source.outputs.commit }}
+      commit: ${{ steps.approval.outputs.commit }}
+      integrity: ${{ steps.approval.outputs.integrity }}
     steps:
       - name: Verify the original run
         id: source
@@ -220,6 +225,7 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Match the approved registry version to the verified tarball
+        id: approval
         env:
           VERIFIED_COMMIT: ${{ steps.source.outputs.commit }}
         run: |
@@ -243,19 +249,24 @@ jobs:
       actions: read
       contents: write
     timeout-minutes: 15
+    outputs:
+      commit: ${{ steps.tag.outputs.commit }}
+      integrity: ${{ needs.push-verification.outputs.integrity || needs.resume-verification.outputs.integrity }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - name: Recheck the verified commit before finalizing
+        id: tag
         env:
-          VERIFIED_REF: ${{ github.event_name == 'push' && github.sha || needs.resume-verification.outputs.commit }}
+          VERIFIED_REF: ${{ needs.push-verification.outputs.commit || needs.resume-verification.outputs.commit }}
         run: |
           git fetch --quiet --force --depth=1 origin "refs/tags/$RELEASE_TAG"
           expected=$(git rev-parse --verify --quiet --end-of-options "$VERIFIED_REF^{commit}")
           test "$(git rev-parse FETCH_HEAD^{commit})" = "$expected"
           test "$(git rev-parse HEAD)" = "$expected"
+          echo "commit=$expected" >> "$GITHUB_OUTPUT"
       - name: Download the verified editor packages
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -345,5 +356,7 @@ jobs:
     with:
       tag: ${{ inputs.release-tag || github.ref_name }}
       source-run-id: ${{ inputs.source-run-id || github.run_id }}
+      verified-commit: ${{ needs.github-release.outputs.commit }}
+      verified-package-integrity: ${{ needs.github-release.outputs.integrity }}
     secrets:
       SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}

@@ -30,7 +30,7 @@ function runStep(name, stubs, env, expectedStatus = 0) {
   const bash = process.env.LOADWISE_TEST_BASH || 'bash';
   const result = spawnSync(bash, ['--noprofile', '--norc', '-e', '-c', `${stubs}\n${shellStep(name)}`], {
     cwd: repository,
-    env: { ...process.env, RELEASE_TAG: `v${version}`, ...env },
+    env: { ...process.env, GITHUB_OUTPUT: '', RELEASE_TAG: `v${version}`, ...env },
     encoding: 'utf8',
   });
   assert.ifError(result.error);
@@ -82,6 +82,7 @@ test('release resumption passes the original run query and filters as separate a
 test('release resumption passes registry metadata and verified bytes to the real verifier', (context) => {
   const runner = withFixture(context);
   const packageDirectory = path.join(runner, 'release-package');
+  const approvalOutput = path.join(runner, 'approval-output');
   const artifact = Buffer.from('verified package fixture');
   const integrity = 'sha512-' + createHash('sha512').update(artifact).digest('base64');
   fs.mkdirSync(packageDirectory);
@@ -93,18 +94,20 @@ test('release resumption passes registry metadata and verified bytes to the real
       if [[ $# != 3 || $1 != view || $2 != loadwise@${version} || $3 != --json ]]; then return 1; fi
       echo '${metadata}'
     }`,
-    { VERIFIED_COMMIT: commit, RUNNER_TEMP: runner },
+    { VERIFIED_COMMIT: commit, RUNNER_TEMP: runner, GITHUB_OUTPUT: approvalOutput },
   );
+  assert.equal(fs.readFileSync(approvalOutput, 'utf8'), `commit=${commit}\nintegrity=${integrity}\n`);
 });
 
-test('tag checkout is verified after approval against either the push ref or the source run', () => {
+test('tag checkout is verified against the successful approval job before writing a release', (context) => {
+  const output = path.join(withFixture(context), 'output');
   const finalizer = workflowJob(workflow, 'github-release');
   const guard = finalizer.indexOf('- name: Recheck the verified commit before finalizing');
   const download = finalizer.indexOf('- name: Download the verified editor packages');
   assert.ok(guard >= 0 && guard < download);
   assert.match(
     finalizer.slice(guard, download),
-    /VERIFIED_REF: \$\{\{ github\.event_name == 'push' && github\.sha \|\| needs\.resume-verification\.outputs\.commit \}\}/,
+    /VERIFIED_REF: \$\{\{ needs\.push-verification\.outputs\.commit \|\| needs\.resume-verification\.outputs\.commit \}\}/,
   );
   const pushedTagObject = 'b'.repeat(40);
   const otherCommit = 'c'.repeat(40);
@@ -125,22 +128,24 @@ test('tag checkout is verified after approval against either the push ref or the
     fi
   }`;
   for (const verifiedRef of [pushedTagObject, commit]) {
-    const env = { VERIFIED_REF: verifiedRef, CHECKED_OUT_HEAD: commit, LATEST_TAG: commit };
+    const env = { VERIFIED_REF: verifiedRef, CHECKED_OUT_HEAD: commit, LATEST_TAG: commit, GITHUB_OUTPUT: output };
     runStep('Recheck the verified commit before finalizing', stubs, env);
     runStep('Recheck the verified commit before finalizing', stubs, { ...env, CHECKED_OUT_HEAD: otherCommit }, 1);
     runStep('Recheck the verified commit before finalizing', stubs, { ...env, LATEST_TAG: otherCommit }, 1);
   }
+  assert.equal(fs.readFileSync(output, 'utf8'), `commit=${commit}\ncommit=${commit}\n`);
 });
 
 test('tag pushes require exact registry bytes before GitHub release finalization', (context) => {
   const runner = withFixture(context);
   const packageDirectory = path.join(runner, 'release-package');
   const tarball = path.join(packageDirectory, `loadwise-${version}.tgz`);
+  const approvalOutput = path.join(runner, 'approval-output');
   const artifact = Buffer.from('verified push package fixture');
   fs.mkdirSync(packageDirectory);
   fs.writeFileSync(tarball, artifact);
   const integrity = 'sha512-' + createHash('sha512').update(artifact).digest('base64');
-  const metadata = JSON.stringify({ name: 'loadwise', version, gitHead: commit, dist: { integrity } });
+  const metadata = JSON.stringify({ name: 'loadwise', version, dist: { integrity } });
   const stubs = `npm() { echo '${metadata}'; }
     git() { if [[ $# == 2 && $1 == rev-parse && $2 == HEAD ]]; then echo '${commit}'; else return 1; fi; }`;
   const step = 'Verify the approved push package before finalizing';
@@ -154,9 +159,11 @@ test('tag pushes require exact registry bytes before GitHub release finalization
   assert.match(finalizer, /needs\.push-verification\.result == 'success'/);
   assert.match(finalizer, /needs\.resume-verification\.result == 'success'/);
   assert.doesNotMatch(finalizer, /npm view|verify-npm-release\.mjs/);
-  runStep(step, stubs, { RUNNER_TEMP: runner });
+  const env = { RUNNER_TEMP: runner, GITHUB_OUTPUT: approvalOutput };
+  runStep(step, stubs, env);
   fs.writeFileSync(tarball, 'different published bytes');
-  runStep(step, stubs, { RUNNER_TEMP: runner }, 1);
+  runStep(step, stubs, env, 1);
+  assert.equal(fs.readFileSync(approvalOutput, 'utf8'), `commit=${commit}\nintegrity=${integrity}\n`);
 });
 
 test('resumed releases reuse source maps built in the original tag run', () => {
@@ -167,6 +174,8 @@ test('resumed releases reuse source maps built in the original tag run', () => {
   const sentryRelease = workflowJob(workflow, 'sentry-release');
   assert.match(sentryRelease, /needs: github-release/);
   assert.match(sentryRelease, /source-run-id: \$\{\{ inputs\.source-run-id \|\| github\.run_id \}\}/);
+  assert.match(sentryRelease, /verified-commit: \$\{\{ needs\.github-release\.outputs\.commit \}\}/);
+  assert.match(sentryRelease, /verified-package-integrity: \$\{\{ needs\.github-release\.outputs\.integrity \}\}/);
   assert.doesNotMatch(sentryWorkflow, /npm run build:sentry|npm ci/);
   assert.doesNotMatch(sentryWorkflow.split('  workflow_dispatch:')[1].split('permissions:')[0], /source-run-id/);
   const associate = workflowJob(sentryWorkflow, 'associate');
