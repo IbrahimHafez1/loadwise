@@ -18,9 +18,20 @@ import type {
   RuleSetting,
 } from './types/settings.js';
 import { rejectDuplicateKeys } from '../performance/query-loops/query-policy.js';
+import { loadEditorRulePacks, loadRulePacks } from './declarative-rule-packs.js';
+import type { DeclarativeImportRule } from './declarative-rule-packs.js';
 
 const configFileName = 'loadwise.config.json';
-const topLevelKeys = ['$schema', 'checkers', 'ignore', 'rules', 'overrides', 'performance', 'maintainability'];
+const topLevelKeys = [
+  '$schema',
+  'checkers',
+  'ignore',
+  'rules',
+  'overrides',
+  'performance',
+  'maintainability',
+  'rulePacks',
+];
 const overrideKeys = ['files', 'rules'];
 const levels = ['off', 'warn', 'error'];
 
@@ -54,7 +65,7 @@ function readConfigFile(filename: string): string {
   }
 }
 
-function parseConfigFile(filename: string, source: string): LoadedConfig {
+function parseConfigSource(filename: string, source: string) {
   const contents = source.replace(/^\uFEFF/, '');
   let config: unknown;
   try {
@@ -67,8 +78,31 @@ function parseConfigFile(filename: string, source: string): LoadedConfig {
     if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
     throw error;
   }
-  validateConfig(config, filename);
-  return { filename, directory: path.dirname(filename), config };
+  if (!isRecord(config)) throw new Error(`Invalid ${filename}: expected a JSON object.`);
+  const packPaths = Object.hasOwn(config, 'rulePacks') ? config.rulePacks : [];
+  const problems: string[] = [];
+  if (!stringList(packPaths, 'rulePacks', problems)) throw new Error(`Invalid ${filename}: ${problems[0]}`);
+  return { filename, directory: path.dirname(filename), config, packPaths };
+}
+
+function validatedConfig(
+  { filename, directory, config }: ReturnType<typeof parseConfigSource>,
+  knownRules: Set<string>,
+  declarativeRules: readonly DeclarativeImportRule[] | undefined,
+): LoadedConfig {
+  for (const { ruleId } of declarativeRules ?? []) knownRules.add(ruleId);
+  validateConfig(config, filename, knownRules);
+  return { filename, directory, config, ...(declarativeRules && { declarativeRules }) };
+}
+
+async function parseEditorConfigFile(filename: string, source: string, signal: AbortSignal): Promise<LoadedConfig> {
+  signal.throwIfAborted();
+  const parsed = parseConfigSource(filename, source);
+  const knownRules = registeredRuleIds();
+  const declarativeRules = parsed.packPaths.length
+    ? await loadEditorRulePacks(parsed.directory, parsed.packPaths, knownRules, signal)
+    : undefined;
+  return validatedConfig(parsed, knownRules, declarativeRules);
 }
 
 function stringList(value: unknown, label: string, problems: string[]): value is string[] {
@@ -167,10 +201,12 @@ function checkOverrides(overrides: unknown, knownRules: ReadonlySet<string>, pro
   });
 }
 
-function validateConfig(config: unknown, filename: string): asserts config is LoadwiseConfig {
+function validateConfig(
+  config: Record<string, unknown>,
+  filename: string,
+  knownRules: ReadonlySet<string>,
+): asserts config is LoadwiseConfig & Record<string, unknown> {
   const problems: string[] = [];
-  if (!isRecord(config)) throw new Error(`Invalid ${filename}: expected a JSON object.`);
-  const knownRules = registeredRuleIds();
   for (const key of Object.keys(config).filter((name) => !topLevelKeys.includes(name))) {
     problems.push(`unknown key "${key}". Allowed keys: ${topLevelKeys.join(', ')}.`);
   }
@@ -206,7 +242,12 @@ function validateConfiguredCheckers(config: Record<string, unknown>, problems: s
 function loadConfig({ directory, explicit }: { directory: string; explicit?: string }): LoadedConfig | undefined {
   const filename = explicit === undefined ? path.join(directory, configFileName) : path.resolve(explicit);
   if (explicit === undefined && !fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) return undefined;
-  return parseConfigFile(filename, readConfigFile(filename));
+  const parsed = parseConfigSource(filename, readConfigFile(filename));
+  const knownRules = registeredRuleIds();
+  const declarativeRules = parsed.packPaths.length
+    ? loadRulePacks(parsed.directory, parsed.packPaths, knownRules)
+    : undefined;
+  return validatedConfig(parsed, knownRules, declarativeRules);
 }
 
 function levelOf(setting: RuleSetting | undefined): string | undefined {
@@ -266,6 +307,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     performance: config.performance,
     maintainability: config.maintainability,
     checkers: config.checkers,
+    ...(loaded?.declarativeRules && { declarativeRules: loaded.declarativeRules }),
     ruleOptions,
     // Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level.
     // fileBase is the folder the findings' file paths are relative to.
@@ -305,11 +347,14 @@ function loadSettings({
   ignore?: readonly string[];
 }): LoadwiseSettings {
   const loaded = loadConfig({ directory, explicit });
-  const known = ignore.length ? registeredRuleIds() : undefined;
-  const unknown = known ? ignore.filter((ruleId) => !known.has(ruleId)) : [];
-  if (unknown.length) throw new Error('Unknown rule id: ' + unknown.join(', '));
+  if (ignore.length) {
+    const known = registeredRuleIds();
+    for (const { ruleId } of loaded?.declarativeRules ?? []) known.add(ruleId);
+    const unknown = ignore.filter((ruleId) => !known.has(ruleId));
+    if (unknown.length) throw new Error('Unknown rule id: ' + unknown.join(', '));
+  }
   return createSettings(loaded, ignore);
 }
 
 export { loadConfig, loadSettings, ruleOptionSchemas };
-export { configFileName, parseConfigFile };
+export { configFileName, parseEditorConfigFile };

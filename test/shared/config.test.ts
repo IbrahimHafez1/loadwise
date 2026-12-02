@@ -16,6 +16,8 @@ const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['**/*.ts'] });
 const perfRules = ['array-repeated-membership', 'array-repeated-find', 'reduce-copy-accumulator'];
 const placement = { placement: [{ suffix: '.ts', under: ['lib'] }] };
+const localRuleId = 'project-example--no-legacy';
+const rulePackName = 'config/team.loadwise-rules.json';
 
 function project(context: TestContext, files: JsonFileMap) {
   const root = tempDirectory(context, 'loadwise-config-');
@@ -30,6 +32,111 @@ function loadwise(root: string, ...args: string[]) {
   const run = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
+
+test('project rule packs produce stable unified, SARIF and baseline findings', (context) => {
+  const root = project(context, {
+    'package.json': {},
+    'loadwise.config.json': { rulePacks: [rulePackName] },
+    [rulePackName]: {
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    },
+    'main.ts': "import 'legacy';\nimport 'ordinary';\nexport {};",
+  });
+  const args = ['check', '--only', 'maint'];
+  const initial = loadwise(root, ...args, '--json');
+  assert.equal(initial.code, 0, initial.stderr);
+  const findings: Finding[] = JSON.parse(initial.stdout).maintainability.findings;
+  const custom = findings.filter(({ ruleId }) => ruleId === localRuleId);
+  assert.equal(custom.length, 1);
+  assert.equal(custom[0].file, 'main.ts');
+  assert.equal(custom[0].line, 1);
+  assert.equal(custom[0].level, 'warn');
+  assert.equal(custom[0].impactLevel, 'low');
+  assert.ok(custom[0].id);
+
+  const sarif = loadwise(root, ...args, '--format', 'sarif');
+  assert.equal(sarif.code, 0, sarif.stderr);
+  const sarifResults = JSON.parse(sarif.stdout).runs[0].results;
+  assert.ok(sarifResults.some((result: { ruleId: string }) => result.ruleId === localRuleId));
+
+  const written = loadwise(root, ...args, '--write-baseline', '--json');
+  assert.equal(written.code, 0, written.stderr);
+  const repeated = loadwise(root, ...args, '--baseline', '--json');
+  assert.equal(repeated.code, 0, repeated.stderr);
+  assert.deepEqual(JSON.parse(repeated.stdout).maintainability.findings, []);
+});
+
+test('unified checks apply project rule levels, file overrides and CLI ignores', (context) => {
+  const settings = {
+    rulePacks: [rulePackName],
+    rules: { [localRuleId]: 'error' },
+    overrides: [{ files: ['migration/**'], rules: { [localRuleId]: 'off' } }],
+  };
+  const root = project(context, {
+    'package.json': {},
+    'loadwise.config.json': settings,
+    [rulePackName]: {
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    },
+    'migration/old.ts': "import 'legacy';",
+    'src/active.ts': "import 'legacy';",
+  });
+  const args = ['check', '--only', 'maint', '--json', '--ignore', 'unreferenced-file'];
+  const checked = loadwise(root, ...args);
+  assert.equal(checked.code, 1, checked.stderr);
+  const report: { maintainability: { findings: Finding[] } } = JSON.parse(checked.stdout);
+  const custom = report.maintainability.findings.filter(({ ruleId }) => ruleId === localRuleId);
+  assert.deepEqual(
+    custom.map(({ file, level }) => [file, level]),
+    [['src/active.ts', 'error']],
+  );
+
+  const ignored = loadwise(root, ...args, '--ignore', localRuleId);
+  assert.equal(ignored.code, 0, ignored.stderr);
+  const ignoredReport: typeof report = JSON.parse(ignored.stdout);
+  assert.ok(ignoredReport.maintainability.findings.every(({ ruleId }) => ruleId !== localRuleId));
+
+  const unknownId = 'project-example--typo';
+  const unknown = loadwise(root, ...args, '--ignore', unknownId);
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /Unknown rule id: project-example--typo/);
+  fs.writeFileSync(
+    path.join(root, 'loadwise.config.json'),
+    JSON.stringify({ ...settings, overrides: [{ files: ['migration/**'], rules: { [unknownId]: 'off' } }] }),
+  );
+  assert.throws(() => loadSettings({ directory: root }), /unknown rule id "project-example--typo" in overrides/);
+});
+
+test('project rule packs reject invalid syntax, colliding IDs, and paths outside the config', (context) => {
+  const rule = { id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' };
+  const root = project(context, {
+    'loadwise.config.json': { rulePacks: [rulePackName] },
+    [rulePackName]: { version: 1, namespace: 'example', rules: [{ ...rule, kind: 'executable-plugin' }] },
+  });
+  assert.throws(() => loadSettings({ directory: root }), /unsupported rule kind/i);
+  fs.writeFileSync(path.join(root, rulePackName), '{"version": 1,');
+  assert.throws(() => loadSettings({ directory: root }), /invalid JSON rule pack/i);
+  fs.writeFileSync(
+    path.join(root, rulePackName),
+    JSON.stringify({ version: 1, namespace: 'example', rules: [rule, rule] }),
+  );
+  assert.throws(() => loadSettings({ directory: root }), /duplicate rule id/i);
+  fs.writeFileSync(
+    path.join(root, 'loadwise.config.json'),
+    JSON.stringify({ rulePacks: ['../outside.loadwise-rules.json'] }),
+  );
+  assert.throws(() => loadSettings({ directory: root }), /within the config directory/i);
+  const outside = tempDirectory(context, 'loadwise-outside-rule-pack-');
+  const basename = 'team.loadwise-rules.json';
+  fs.writeFileSync(path.join(outside, basename), JSON.stringify({ version: 1, namespace: 'example', rules: [rule] }));
+  fs.symlinkSync(outside, path.join(root, 'linked'), 'junction');
+  fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify({ rulePacks: ['linked/' + basename] }));
+  assert.throws(() => loadSettings({ directory: root }), /within the config directory/i);
+});
 
 function perfRun(root: string, ...args: string[]) {
   const run = loadwise(root, 'perf', '-p', 'tsconfig.json', '--json', ...args);
@@ -279,8 +386,13 @@ test('the shipped schema lists exactly the registered rule ids and config keys',
   const schemaFile = packagePath('schema/loadwise.config.schema.json');
   const schema = JSON.parse(fs.readFileSync(schemaFile, 'utf8'));
   const ruleIds = [...registeredRuleIds()].sort();
-  assert.deepEqual([...schema.properties.rules.propertyNames.enum].sort(), ruleIds);
-  assert.deepEqual([...schema.properties.overrides.items.properties.rules.propertyNames.enum].sort(), ruleIds);
+  for (const rules of [schema.properties.rules, schema.properties.overrides.items.properties.rules]) {
+    const [builtIn, projectRule] = rules.propertyNames.anyOf;
+    assert.deepEqual([...builtIn.enum].sort(), ruleIds);
+    const projectPattern = new RegExp(projectRule.pattern);
+    assert.match(localRuleId, projectPattern);
+    assert.doesNotMatch('made-up-rule', projectPattern);
+  }
   assert.deepEqual(schema.properties.checkers.items.enum, [...pillarNames]);
   assert.deepEqual(Object.keys(schema.properties).sort(), [
     '$schema',
@@ -289,6 +401,7 @@ test('the shipped schema lists exactly the registered rule ids and config keys',
     'maintainability',
     'overrides',
     'performance',
+    'rulePacks',
     'rules',
   ]);
 });

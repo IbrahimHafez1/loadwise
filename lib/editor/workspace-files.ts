@@ -26,6 +26,7 @@ const configPatterns = [
   /^tsconfig.*\.json$/,
   /^jsconfig.*\.json$/,
   /^loadwise\.config\.json$/,
+  /\.loadwise-rules\.json$/i,
   /\.sql$/,
 ];
 
@@ -39,6 +40,7 @@ const watchedGlobs = [
   '**/tsconfig*.json',
   '**/jsconfig*.json',
   '**/loadwise.config.json',
+  '**/*.loadwise-rules.json',
   // The files the security checker reads without a source config: env files, Dockerfiles and Compose files.
   '**/.env*',
   '**/*{Dockerfile,dockerfile}*',

@@ -1,7 +1,7 @@
 import { addAbortListener } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { configFileName, parseConfigFile } from '../shared/config.js';
+import { configFileName, parseEditorConfigFile } from '../shared/config.js';
 import { errorCode } from '../shared/system/error-code.js';
 
 const maxPolicyKiB = 256;
@@ -10,6 +10,7 @@ const maxPolicyBytes = maxPolicyKiB * 1024;
 async function readProjectCheckers(root: string, signal: AbortSignal): Promise<string[] | undefined> {
   const filename = path.join(root, configFileName);
   let file;
+  let source: string;
   try {
     file = await fs.open(filename, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK);
   } catch (error) {
@@ -34,10 +35,11 @@ async function readProjectCheckers(root: string, signal: AbortSignal): Promise<s
       used += bytesRead;
     }
     if (used > maxPolicyBytes) throw new Error(tooLarge);
-    return parseConfigFile(filename, buffer.toString('utf8', 0, used)).config.checkers;
+    source = buffer.toString('utf8', 0, used);
   } finally {
     await file.close();
   }
+  return (await parseEditorConfigFile(filename, source, signal)).config.checkers;
 }
 
 function whileActive<Result>(read: Promise<Result>, signal: AbortSignal): Promise<Result> {

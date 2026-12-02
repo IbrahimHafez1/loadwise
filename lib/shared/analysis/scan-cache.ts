@@ -10,6 +10,7 @@ import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
+import { loadConfig } from '../config.js';
 
 const formatVersion = 2;
 const maxEntries = 20;
@@ -352,6 +353,22 @@ function namedArgumentEntries(
 
 function cacheKey(args: readonly string[], cwd: string): string | undefined {
   const directory = path.resolve(cwd);
+  let declarativeRules;
+  if (args[0] === 'maint') {
+    const configIndex = args.indexOf('--loadwise-config');
+    const configured =
+      configIndex === -1
+        ? args.find((arg) => arg.startsWith('--loadwise-config='))?.slice('--loadwise-config='.length)
+        : args[configIndex + 1];
+    const explicit = configured === undefined ? undefined : path.resolve(directory, configured);
+    const project = args[1] && !args[1].startsWith('-') ? path.resolve(directory, args[1]) : directory;
+    try {
+      declarativeRules = loadConfig({ directory: project, explicit })?.declarativeRules;
+    } catch {
+      // Let the checker report invalid config or missing packs. An old report must not hide them.
+      return;
+    }
+  }
   if (launchFingerprints && !launchFingerprints.has(directory)) {
     launchFingerprints.set(directory, inputFingerprint(directory));
   }
@@ -368,7 +385,16 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
     if (!entries) return undefined;
     namedFiles.push(...entries);
   }
-  const parts = [formatVersion, loadwiseFingerprint(), directory, args, namedFiles, environment, inputs.fingerprint];
+  const parts = [
+    formatVersion,
+    loadwiseFingerprint(),
+    directory,
+    args,
+    namedFiles,
+    declarativeRules,
+    environment,
+    inputs.fingerprint,
+  ];
   return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
 }
 

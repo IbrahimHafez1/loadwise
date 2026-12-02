@@ -134,14 +134,19 @@ test('the config schema lists rule ids in sorted order', () => {
   const collect = (node: unknown): void => {
     if (typeof node !== 'object' || node === null) return;
     if ('propertyNames' in node && typeof node.propertyNames === 'object' && node.propertyNames !== null) {
-      const names = 'enum' in node.propertyNames ? node.propertyNames.enum : undefined;
-      if (Array.isArray(names)) enums.push(names.filter((name) => typeof name === 'string'));
+      const branches = 'anyOf' in node.propertyNames ? node.propertyNames.anyOf : undefined;
+      if (Array.isArray(branches)) {
+        for (const branch of branches) {
+          if (Array.isArray(branch?.enum))
+            enums.push(branch.enum.filter((name: unknown): name is string => typeof name === 'string'));
+        }
+      }
     }
     for (const child of Object.values(node)) collect(child);
   };
   collect(schema);
   assert.equal(enums.length, 2);
-  for (const names of enums) assertSorted('schema/loadwise.config.schema.json propertyNames.enum', names);
+  for (const names of enums) assertSorted('schema/loadwise.config.schema.json built-in rule IDs', names);
 });
 
 test('the order check names the first id that is out of place', () => {

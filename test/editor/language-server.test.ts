@@ -163,6 +163,33 @@ function codes(diagnostics: readonly unknown[] | undefined): unknown[] {
   return (diagnostics ?? []).map((diagnostic) => record(diagnostic).code);
 }
 
+test('the editor publishes project rule diagnostics and refreshes after a pack edit', async (context) => {
+  const packFile = 'team.loadwise-rules.json';
+  const ruleId = 'project-example--no-legacy';
+  const pack = (moduleName: string) =>
+    JSON.stringify({
+      version: 1,
+      namespace: 'example',
+      rules: [
+        { id: 'no-legacy', kind: 'forbid-static-import', module: moduleName, message: 'Use the current library.' },
+      ],
+    });
+  const workspace = createWorkspace(temporaryBase(), 'project-pack', {
+    'package.json': '{}',
+    'main.ts': "import 'legacy';\nexport {};",
+    'loadwise.config.json': JSON.stringify({ checkers: ['maint'], rulePacks: [packFile], rules: { [ruleId]: 'warn' } }),
+    [packFile]: pack('legacy'),
+  });
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: packagePath('dist/bin/loadwise.js'), useProjectCheckers: true } },
+  });
+  const file = fileUri(workspace, 'main.ts');
+  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a project rule diagnostic');
+  fs.writeFileSync(path.join(workspace.root, packFile), pack('other'));
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, packFile), type: 2 }] });
+  await until(() => client.diagnostics.get(file)?.length === 0, 'the old project rule diagnostic to clear');
+});
+
 function startLine(value: unknown): unknown {
   return record(record(record(value).range).start).line;
 }

@@ -262,6 +262,7 @@ async function scanProject(
   const { loadPolicy, checkImportedGraph } = await import('./project.js');
   const settings = loadSettings({ directory: root, explicit: values['loadwise-config'], ignore: values.ignore });
   const policy = loadPolicy(values.config, settings.maintainability);
+  policy.declarativeRules = settings.declarativeRules;
   if (settings.filename) policy.limitsFor = configuredLimits(settings, root, policy.limits);
   // Ignored files leave file discovery, so duplicates, cycles and boundaries never see them.
   const { isIgnored } = settings;

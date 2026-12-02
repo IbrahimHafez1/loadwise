@@ -72,6 +72,36 @@ test('an identical rerun replays the stored report byte for byte', async (contex
   assert.deepEqual(second, first);
 });
 
+test('changing an ignored declarative rule pack invalidates a maintainability report', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const pack = 'app.loadwise-rules.json';
+  fs.writeFileSync(path.join(root, '.gitignore'), pack + '\n');
+  fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify({ rulePacks: [pack] }));
+  function writePack(module: string) {
+    fs.writeFileSync(
+      path.join(root, pack),
+      JSON.stringify({
+        version: 1,
+        namespace: 'test',
+        rules: [{ id: 'avoid-module', kind: 'forbid-static-import', module, message: 'Use a different module.' }],
+      }),
+    );
+  }
+  let calls = 0;
+  const scan = () =>
+    cachedRun(['maint', '.', '--json'], root, async () => ({
+      code: 0,
+      stderr: '',
+      stdout: String(++calls),
+    }));
+  writePack('first');
+  assert.equal((await scan()).stdout, '1');
+  assert.equal((await scan()).stdout, '1');
+  writePack('other');
+  assert.equal((await scan()).stdout, '2');
+});
+
 test('cached text checker runs retain automatic fix availability outside stdout', async (context) => {
   isolateCache(context);
   const root = project(context);

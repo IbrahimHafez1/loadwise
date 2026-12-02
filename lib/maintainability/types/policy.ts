@@ -37,8 +37,10 @@ export interface MaintainabilityPolicy {
   boundaries: FolderBoundary[];
   placement: PlacementRule[];
   dataAccess?: DataAccessPolicy;
+  declarativeRules?: readonly DeclarativeImportRule[];
   limits: SizeLimits;
   limitsFor?: (file: string) => AnalysisLimits;
   /** Set by the CLI when the workspace config ignores files. */
   isIgnored?: (file: string) => boolean;
 }
+import type { DeclarativeImportRule } from '../../shared/declarative-rule-packs.js';

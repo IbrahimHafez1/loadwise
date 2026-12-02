@@ -1,4 +1,5 @@
 import type { Finding, RulePolicy } from '../types.js';
+import type { DeclarativeImportRule } from '../declarative-rule-packs.js';
 
 export type RuleOptionValue = number | boolean | string;
 export type RuleOptions = Record<string, RuleOptionValue>;
@@ -23,12 +24,14 @@ export interface LoadwiseConfig {
   overrides?: ConfigOverride[];
   performance?: RulePolicy;
   maintainability?: RulePolicy;
+  rulePacks?: string[];
 }
 
 export interface LoadedConfig {
   filename: string;
   directory: string;
   config: LoadwiseConfig;
+  declarativeRules?: readonly DeclarativeImportRule[];
 }
 
 /**
@@ -46,6 +49,7 @@ export interface LoadwiseSettings {
   performance: RulePolicy | undefined;
   maintainability: RulePolicy | undefined;
   checkers: string[] | undefined;
+  declarativeRules?: readonly DeclarativeImportRule[];
   /** Returns the effective per-rule options for a rule and optional relative file path, if any. */
   ruleOptions(ruleId: string, relativeFile?: string): RuleOptions | undefined;
   /** Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level. */
