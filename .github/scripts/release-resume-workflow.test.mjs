@@ -35,6 +35,7 @@ function runStep(name, stubs, env, expectedStatus = 0) {
   });
   assert.ifError(result.error);
   assert.equal(result.status, expectedStatus, result.stderr || result.stdout);
+  return result;
 }
 
 function withFixture(context) {
@@ -166,13 +167,20 @@ test('tag pushes require exact registry bytes before GitHub release finalization
   assert.equal(fs.readFileSync(approvalOutput, 'utf8'), `commit=${commit}\nintegrity=${integrity}\n`);
 });
 
-test('resumed releases reuse source maps built in the original tag run', () => {
-  const verify = workflowJob(workflow, 'verify');
-  assert.match(verify, /if: github\.event_name == 'push'/);
-  assert.match(verify, /npm run build:sentry/);
-  assert.match(verify, /name: release-sentry-maps-\$\{\{ steps\.sourcemaps\.outputs\.commit \}\}/);
+test('map preparation stays outside npm staging and resumes only from the original tag run', () => {
+  const maps = workflowJob(workflow, 'sentry-maps');
+  assert.match(maps, /if: github\.event_name == 'push'/);
+  assert.match(maps, /needs: verify/);
+  assert.match(maps, /permissions:\n      contents: read/);
+  assert.match(maps, /persist-credentials: false/);
+  assert.match(maps, /npm run build:sentry/);
+  assert.doesNotMatch(maps, /continue-on-error|inputs\.source-run-id/);
+  assert.match(maps, /name: release-sentry-maps-\$\{\{ steps\.sourcemaps\.outputs\.commit \}\}/);
+  assert.doesNotMatch(workflowJob(workflow, 'verify'), /build:sentry|release-sentry-maps/);
+  assert.match(workflowJob(workflow, 'release'), /needs: \[pack-smoke, editor-package, verify\]/);
   const sentryRelease = workflowJob(workflow, 'sentry-release');
-  assert.match(sentryRelease, /needs: github-release/);
+  assert.match(sentryRelease, /needs: \[github-release, sentry-maps\]/);
+  assert.match(sentryRelease, /if: >-\n      !cancelled\(\) && needs\.github-release\.result == 'success'/);
   assert.match(sentryRelease, /source-run-id: \$\{\{ inputs\.source-run-id \|\| github\.run_id \}\}/);
   assert.match(sentryRelease, /verified-commit: \$\{\{ needs\.github-release\.outputs\.commit \}\}/);
   assert.match(sentryRelease, /verified-package-integrity: \$\{\{ needs\.github-release\.outputs\.integrity \}\}/);
@@ -182,4 +190,53 @@ test('resumed releases reuse source maps built in the original tag run', () => {
   assert.match(associate, /if: inputs\.source-run-id != '' && needs\.verify\.outputs\.maps == 'true'/);
   assert.match(associate, /name: release-sentry-maps-\$\{\{ needs\.verify\.outputs\.commit \}\}/);
   assert.match(associate, /run-id: \$\{\{ inputs\.source-run-id \}\}/);
+});
+
+test('release finalization accepts editor assets only when their digests match the selected run', (context) => {
+  const runner = withFixture(context);
+  const editorAssets = path.join(runner, 'editor-assets');
+  fs.mkdirSync(editorAssets);
+  const assets = ['linux', 'darwin', 'win32'].flatMap((platform) =>
+    ['x64', 'arm64'].map((arch) => {
+      const name = `loadwise-${version}-${platform}-${arch}.vsix`;
+      const contents = `editor build fixture for ${platform} ${arch}`;
+      fs.writeFileSync(path.join(editorAssets, name), contents);
+      const digest = 'sha256:' + createHash('sha256').update(contents).digest('hex');
+      return name + '\t' + digest;
+    }),
+  );
+  const [first, ...remaining] = assets;
+  const mismatch = first.replace(/sha256:[0-9a-f]+$/, 'sha256:' + 'b'.repeat(64));
+  const mutations = path.join(runner, 'mutations');
+  const stubs = `gh() {
+    if [[ $1 == release && $2 == view && $5 == isDraft,author ]]; then
+      echo draft
+    elif [[ $1 == release && $2 == view && $5 == assets ]]; then
+      rows="$REMOTE_ASSETS"
+      if [[ -f "$MUTATIONS" ]]; then rows="$REFRESHED_ASSETS"; fi
+      if [[ $7 == *digest* ]]; then printf '%s\\n' "$rows"; else cut -f1 <<< "$rows"; fi
+    elif [[ $1 == release && $2 == view && $5 == isDraft ]]; then
+      echo true
+    elif [[ $1 == release && ($2 == edit || $2 == upload) ]]; then
+      echo "$2" >> "$MUTATIONS"
+    else
+      echo 'Unexpected gh arguments' >&2; return 9
+    fi
+  }`;
+  const base = { RUNNER_TEMP: runner, MUTATIONS: mutations, REFRESHED_ASSETS: assets.join('\n') };
+  runStep('Create GitHub Release', stubs, { ...base, REMOTE_ASSETS: assets.join('\n') });
+  assert.equal(fs.readFileSync(mutations, 'utf8').trim(), 'edit');
+  fs.rmSync(mutations);
+  const conflicting = [mismatch, ...remaining].join('\n');
+  const conflict = runStep('Create GitHub Release', stubs, { ...base, REMOTE_ASSETS: conflicting }, 1);
+  assert.match(conflict.stderr, /does not match the selected run/);
+  assert.equal(fs.existsSync(mutations), false);
+  const incorrectUpload = runStep(
+    'Create GitHub Release',
+    stubs,
+    { ...base, REMOTE_ASSETS: remaining.join('\n'), REFRESHED_ASSETS: conflicting },
+    1,
+  );
+  assert.match(incorrectUpload.stderr, /could not verify the uploaded asset/i);
+  assert.equal(fs.readFileSync(mutations, 'utf8').trim(), 'upload');
 });

@@ -82,12 +82,30 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run bench:recall
+
+  sentry-maps:
+    name: prepare Sentry source maps
+    needs: verify
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          package-manager-cache: false
       - name: Build source maps for the verified release
         id: sourcemaps
         run: |
           if ! node -e 'process.exit(require("./package.json").scripts?.["build:sentry"] ? 0 : 1)'; then
             exit 0
           fi
+          npm ci --ignore-scripts
           npm run build:sentry
           echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - name: Upload the source maps
@@ -301,25 +319,36 @@ jobs:
           fi
           remote_assets() {
             gh release view "$RELEASE_TAG" --json assets \
-              --jq '.assets[] | if .state == "uploaded" and .size > 0 then .name else "incomplete:" + .name end'
+              --jq '.assets[] | [.name, (if .state == "uploaded" and .size > 0 then (.digest // "unverified") else "incomplete" end)] | @tsv'
           }
           existing=$(remote_assets)
+          declare -A expected
+          upload=()
+          replace=()
           for file in "${assets[@]}"; do
             name=$(basename "$file")
-            if grep -Fxq "$name" <<< "$existing"; then continue; fi
-            if grep -Fxq "incomplete:$name" <<< "$existing"; then
-              if [[ "$state" != draft ]]; then
-                echo "Published release has an incomplete asset: $name" >&2
-                exit 1
-              fi
-              gh release delete-asset "$RELEASE_TAG" "$name" --yes
+            digest=$(sha256sum < "$file")
+            expected[$name]="sha256:${digest%% *}"
+            remote=$(awk -F '\t' -v name="$name" '$1 == name { print $2 }' <<< "$existing")
+            if [[ "$remote" == "${expected[$name]}" ]]; then continue; fi
+            if [[ "$remote" == incomplete && "$state" == draft ]]; then
+              replace+=("$name")
+            elif [[ -n "$remote" ]]; then
+              echo "Existing release asset $name does not match the selected run." >&2
+              exit 1
             fi
+            upload+=("$file")
+          done
+          for name in "${replace[@]}"; do
+            gh release delete-asset "$RELEASE_TAG" "$name" --yes
+          done
+          for file in "${upload[@]}"; do
             gh release upload "$RELEASE_TAG" "$file"
           done
           verified=$(remote_assets)
-          for file in "${assets[@]}"; do
-            if ! grep -Fxq "$(basename "$file")" <<< "$verified"; then
-              echo "GitHub has not finished uploading $(basename "$file")." >&2
+          for name in "${!expected[@]}"; do
+            if ! grep -Fxq "$name"$'\t'"${expected[$name]}" <<< "$verified"; then
+              echo "Could not verify the uploaded asset $name against the selected run." >&2
               exit 1
             fi
           done
@@ -348,7 +377,9 @@ jobs:
           git push --force-with-lease="refs/tags/v0:$current" origin refs/tags/v0
 
   sentry-release:
-    needs: github-release
+    needs: [github-release, sentry-maps]
+    if: >-
+      !cancelled() && needs.github-release.result == 'success'
     uses: ./.github/workflows/sentry-release.yml
     permissions:
       actions: read
