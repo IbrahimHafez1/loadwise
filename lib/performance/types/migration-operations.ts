@@ -115,6 +115,7 @@ export interface OperationInit extends OperationPosition {
   transactionConnectionScope?: number;
   onlyParent?: boolean;
   postgresInheritanceParent?: Pick<MigrationOperation, 'table' | 'tableSchema'>;
+  postgresPartitionChild?: Pick<MigrationOperation, 'table' | 'tableSchema'>;
   command?: string;
   subtype?: string;
   location?: number;

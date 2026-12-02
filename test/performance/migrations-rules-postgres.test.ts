@@ -162,6 +162,75 @@ describe('Postgres locking rules', () => {
     }
   });
 
+  test('recursive LOCK TABLE exempts descendants proven new when attached', () => {
+    for (const { createParent, attach } of [
+      {
+        createParent: 'CREATE TABLE app.parent (id int);',
+        attach: 'ALTER TABLE app.child INHERIT app.parent;',
+      },
+      {
+        createParent: 'CREATE TABLE app.parent (id int) PARTITION BY RANGE (id);',
+        attach: 'ALTER TABLE app.parent ATTACH PARTITION app.child FOR VALUES FROM (0) TO (100);',
+      },
+    ]) {
+      const warnings = (finish: string) =>
+        only(
+          checkSql(
+            [
+              'BEGIN;',
+              createParent,
+              'SAVEPOINT before_child;',
+              'CREATE TABLE app.child (id int);',
+              finish,
+              attach,
+              'LOCK TABLE app.parent;',
+              'COMMIT;',
+            ].join('\n'),
+          ),
+          'migration-table-access-exclusive-lock',
+        );
+      assert.deepEqual(warnings('RELEASE before_child;'), []);
+      assert.deepEqual(locations(warnings('ROLLBACK TO before_child;')), [[7, 1]]);
+    }
+    const nested = only(
+      checkSql(
+        [
+          'BEGIN;',
+          'CREATE TABLE app.parent (id int);',
+          'CREATE TABLE app.child (id int);',
+          'ALTER TABLE app.existing INHERIT app.child;',
+          'ALTER TABLE app.child INHERIT app.parent;',
+          'LOCK TABLE app.parent;',
+          'COMMIT;',
+        ].join('\n'),
+      ),
+      'migration-table-access-exclusive-lock',
+    );
+    assert.deepEqual(locations(nested), [[6, 1]]);
+  });
+
+  test('LOCK TABLE follows outer creation across non-replacing Knex savepoint changes', () => {
+    const warnings = (change: string) =>
+      only(
+        checkCode(
+          [
+            'exports.config = { transaction: false };',
+            'exports.up = async (knex) => {',
+            '  await knex.transaction(async (trx) => {',
+            "    await trx.raw('CREATE TABLE fresh (id int);');",
+            `    await trx.transaction(async (innerTrx) => { await innerTrx.raw('${change}'); });`,
+            "    await trx.raw('LOCK TABLE fresh;');",
+            '  });',
+            '};',
+          ].join('\n'),
+          '20260101_setup.js',
+        ),
+        'migration-table-access-exclusive-lock',
+      );
+    assert.deepEqual(warnings('ALTER TABLE fresh ADD COLUMN note text;'), []);
+    assert.equal(warnings('ALTER TABLE fresh RENAME TO former;')[0]?.line, 6);
+  });
+
   test('CREATE INDEX on an existing table without CONCURRENTLY, worded for Prisma', () => {
     const findings = checkSql(withLockTimeout('CREATE INDEX "order_created_idx" ON "Order" ("createdAt");'), 'prisma');
     const [finding] = only(findings, 'migration-index-not-concurrent');
