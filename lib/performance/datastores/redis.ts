@@ -2,7 +2,7 @@ import { IOREDIS_PACKAGES, NODE_REDIS_PACKAGES, candidateSymbols, receiverLabel 
 import { ts } from '../engine/compiler.js';
 import { findRepeatOwner } from '../collections/repeated.js';
 import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
-import type { CallExpression, Expression, Node, PropertyAccessExpression } from 'typescript';
+import type { CallExpression, Expression, Node, NodeArray, PropertyAccessExpression, Statement } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
 
@@ -198,6 +198,24 @@ function unconditionalExit(statement: Node): boolean {
   return false;
 }
 
+// What follows `statements[startIndex]` in one statement list: the first `expire`-family call, and
+// whether a statement always leaves the path before the list ends.
+function expireAfterStatement(
+  statements: NodeArray<Statement>,
+  startIndex: number,
+  counterEnd: number,
+  receiverText: string,
+  keyText: string,
+): { match?: PropertyAccessExpression; exited: boolean } {
+  if (unconditionalExit(statements[startIndex])) return { exited: true };
+  for (let index = startIndex + 1; index < statements.length; index++) {
+    const match = findExpireInSubtree(statements[index], counterEnd, receiverText, keyText);
+    if (match) return { match, exited: false };
+    if (unconditionalExit(statements[index])) return { exited: true };
+  }
+  return { exited: false };
+}
+
 // The first `expire`-family call reachable after `counter` on the same execution path, on the same
 // client and key.
 function followingExpire(
@@ -212,14 +230,10 @@ function followingExpire(
       const startIndex = statements.findIndex(
         (statement) => statement === child || (statement.pos <= child.pos && child.end <= statement.end),
       );
-      if (startIndex >= 0) {
-        if (unconditionalExit(statements[startIndex])) return undefined;
-        for (let index = startIndex + 1; index < statements.length; index++) {
-          const match = findExpireInSubtree(statements[index], counter.end, receiverText, keyText);
-          if (match) return match;
-          if (unconditionalExit(statements[index])) return undefined;
-        }
-      }
+      if (startIndex < 0) continue;
+      const following = expireAfterStatement(statements, startIndex, counter.end, receiverText, keyText);
+      if (following.match) return following.match;
+      if (following.exited) return undefined;
       continue;
     }
     if (
