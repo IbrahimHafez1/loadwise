@@ -69,3 +69,76 @@ rule:
                 stopBy: end
                 kind: assignment_expression
                 has: { field: right, pattern: $VAR }
+
+---
+id: csharp-sync-task-wait-in-async
+language: CSharp
+severity: warning
+message: Synchronously waiting for this Task in an async method can block its thread. Review whether it can be awaited with the same error and cancellation semantics.
+ignores: ['**/*Test.cs', '**/*Tests.cs', '**/*.Tests/**', '**/*.Test/**']
+rule:
+  all:
+    - any:
+        - pattern: $TASK.Result
+        - pattern: $TASK.Wait()
+    - inside:
+        kind: method_declaration
+        stopBy:
+          any: [{ kind: lambda_expression }, { kind: anonymous_method_expression }, { kind: local_function_statement }]
+        has: { kind: modifier, regex: '^async$' }
+    - any:
+        - inside:
+            kind: method_declaration
+            stopBy: { kind: method_declaration }
+            has:
+              field: parameters
+              has:
+                kind: parameter
+                all:
+                  - has: { field: name, pattern: $TASK }
+                  - has: { field: type, regex: '^(global::)?System\.Threading\.Tasks\.Task(<.*>)?$' }
+        - all:
+            - inside:
+                kind: method_declaration
+                stopBy: { kind: method_declaration }
+                has:
+                  field: parameters
+                  has:
+                    kind: parameter
+                    all:
+                      - has: { field: name, pattern: $TASK }
+                      - has: { field: type, regex: '^Task(<.*>)?$' }
+            - inside:
+                kind: compilation_unit
+                stopBy: end
+                has:
+                  kind: using_directive
+                  regex: '^using\s+System\.Threading\.Tasks\s*;$'
+                not:
+                  has:
+                    stopBy: end
+                    any:
+                      - all:
+                          - any:
+                              [{ kind: class_declaration }, { kind: struct_declaration }, { kind: record_declaration }]
+                          - has: { field: name, regex: '^Task$' }
+                      - all:
+                          - kind: using_directive
+                          - regex: '^(global\s+)?using\s+Task\s*='
+    - not:
+        inside:
+          kind: if_statement
+          field: consequence
+          stopBy: { kind: method_declaration }
+          has:
+            field: condition
+            any:
+              - pattern: $TASK.IsCompleted
+              - pattern: $TASK.IsCompletedSuccessfully
+    - not:
+        inside:
+          stopBy: { kind: block }
+          any: [{ kind: return_statement }, { kind: expression_statement }, { kind: local_declaration_statement }]
+          follows: { pattern: 'await $TASK;', stopBy: neighbor }
+constraints:
+  TASK: { kind: identifier }

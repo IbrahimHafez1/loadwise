@@ -1728,3 +1728,18 @@ test('partial checker output publishes healthy findings and surfaces skipped cov
     await until(hasFinding, 'the complete report recovers after ' + message);
   }
 });
+
+test('a Kotlin-only workspace schedules only the supported standalone reliability scanner', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'scripts', { 'work.kts': 'runBlocking { delay(1) }\n' });
+  const rule = 'kotlin-run-blocking-in-suspend';
+  writeReport(workspace, 'rel-polyglot.json', [finding('work.kts', rule)]);
+  const client = await startServer(context, workspace);
+  await until(
+    () => codes(client.diagnostics.get(fileUri(workspace, 'work.kts'))).includes(rule),
+    'the Kotlin reliability finding',
+  );
+  assert.deepEqual(
+    [...runLog(workspace).matchAll(/^(perf|rel|sec) polyglot /gm)].map((match) => match[1]),
+    ['rel'],
+  );
+});

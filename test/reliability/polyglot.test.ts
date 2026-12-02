@@ -34,7 +34,8 @@ test('every reliability polyglot rule id is registered and every registered id h
     .readdirSync(rulesDirectory)
     .filter((name) => name.endsWith('.yml'))
     .flatMap((name) => [...fs.readFileSync(path.join(rulesDirectory, name), 'utf8').matchAll(/^id: (\S+)$/gm)])
-    .map((match) => match[1]);
+    .map((match) => match[1])
+    .filter((id) => !id.startsWith('polyglot-parse-error-'));
   assert.deepEqual([...declared].sort(), [...polyglotRules].sort());
 });
 
@@ -901,6 +902,115 @@ func nested(db *sql.DB, enabled bool) (bool, error) {
       'rows.go:4:go-sql-rows-leaked',
       'rows.go:29:go-sql-rows-unchecked-err',
       'rows.go:79:go-sql-rows-leaked',
+    ]);
+  },
+);
+
+test('C# async Task waits require a recognized receiver in the async body', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Service.cs': `using System;
+using System.Threading.Tasks;
+class Service {
+    async Task<int> Read(Task<int> task) {
+        await Task.Yield();
+        return task.Result;
+    }
+    async Task Wait(global::System.Threading.Tasks.Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+    async Task<int> Inspect(Task<int> task, Other other) {
+        if (task.IsCompletedSuccessfully) return task.Result;
+        Func<int> get = () => task.Result;
+        return other.Result;
+    }
+    int ReadSync(Task<int> task) {
+        return task.Result;
+    }
+    async Task<int> AlreadyAwaited(Task<int> task) {
+        await task;
+        return task.Result;
+    }
+    async Task<int> Reassigned(Task<int> task, Task<int> other) {
+        await task;
+        task = other;
+        return task.Result;
+    }
+}
+`,
+    'Alias.cs': `using System.Threading.Tasks;
+using Task = Vendor.CustomTask;
+class Alias {
+    async System.Threading.Tasks.Task Read(Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+}
+`,
+    'BlockingTests.cs': `using System.Threading.Tasks;
+class BlockingTests {
+    async Task Read(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'Service.cs:6:csharp-sync-task-wait-in-async',
+    'Service.cs:9:csharp-sync-task-wait-in-async',
+    'Service.cs:27:csharp-sync-task-wait-in-async',
+  ]);
+});
+
+test(
+  'Kotlin runBlocking reports direct imported, aliased and qualified calls in suspend functions',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'example.kt': `import kotlinx.coroutines.runBlocking
+
+suspend fun bad() {
+    runBlocking { delay(1) }
+}
+suspend fun qualified() {
+    kotlinx.coroutines.runBlocking { delay(1) }
+}
+suspend fun normal() {
+    delay(1)
+}
+fun bridge() {
+    runBlocking { delay(1) }
+}
+suspend fun deferred() {
+    val work = { runBlocking { delay(1) } }
+}
+`,
+      'alias.kts': `import kotlinx.coroutines.runBlocking as waitFor
+suspend fun call() {
+    waitFor { delay(1) }
+}
+`,
+      'shadow.kt': `import kotlinx.coroutines.runBlocking
+suspend fun withParameter(runBlocking: (() -> Unit) -> Unit) {
+    runBlocking { Unit }
+}
+suspend fun withNamespace(kotlinx: CustomLibrary) {
+    kotlinx.coroutines.runBlocking { Unit }
+}
+`,
+    });
+    const report = await checkPolyglot([directory], 'reliability');
+    assert.equal(report.scannedFiles, 3);
+    const script = path.join(directory, 'alias.kts');
+    assert.equal((await checkPolyglot([script], 'reliability')).scannedFiles, 1);
+    await assert.rejects(checkPolyglot([script], 'performance'), /Expected a directory or a .*\.rb file/);
+    const filtered = await checkPolyglot([directory], 'reliability', (_root, file) => file === script);
+    assert.equal(filtered.scannedFiles, 2);
+    assert.deepEqual(await reliabilityIds(directory), [
+      'alias.kts:3:kotlin-run-blocking-in-suspend',
+      'example.kt:4:kotlin-run-blocking-in-suspend',
+      'example.kt:7:kotlin-run-blocking-in-suspend',
     ]);
   },
 );

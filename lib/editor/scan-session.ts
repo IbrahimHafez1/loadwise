@@ -88,6 +88,7 @@ interface ActivePerfWatch {
 interface FolderInputs {
   hasSource: boolean;
   hasPolyglot: boolean;
+  hasReliabilityPolyglot: boolean;
   hasMarkup: boolean;
 }
 
@@ -110,6 +111,7 @@ interface ExecFailure {
 const run = promisify(execFile);
 const debounceMs = 650;
 const maxReportBytes = 64 * 1024 * 1024;
+const kotlinSuffixes = new Set(['kt', 'kts']);
 const perf = 'loadwise perf';
 const maint = 'loadwise maint';
 const sec = 'loadwise sec';
@@ -251,7 +253,11 @@ function scanTasks(
     { id: maint, source: maint, args: hasMaintainabilityInput ? ['maint', '.'] : null },
     { id: sec, source: sec, args: securityArgs },
     { id: perf + '-polyglot', source: perf, args: inputs.hasPolyglot ? ['perf', 'polyglot', '.'] : null },
-    { id: perf + '-polyglot-reliability', source: perf, args: inputs.hasPolyglot ? ['rel', 'polyglot', '.'] : null },
+    {
+      id: perf + '-polyglot-reliability',
+      source: perf,
+      args: inputs.hasReliabilityPolyglot ? ['rel', 'polyglot', '.'] : null,
+    },
     { id: sec + '-polyglot', source: sec, args: inputs.hasPolyglot ? ['sec', 'polyglot', '.'] : null },
   ];
 }
@@ -337,7 +343,12 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       hasFileWithSuffix(root, polyglotSuffixes),
       hasFileWithSuffix(root, markupSuffixes),
     ]);
-    return { hasSource, hasPolyglot, hasMarkup };
+    return {
+      hasSource,
+      hasPolyglot,
+      hasMarkup,
+      hasReliabilityPolyglot: hasPolyglot || (await hasFileWithSuffix(root, kotlinSuffixes)),
+    };
   }
   async function sourceTarget(setting: string): Promise<SourceTarget | undefined> {
     const target = await configTarget(root, setting);

@@ -30,6 +30,7 @@ const configByPillar = {
 };
 const extensions = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const performanceExtensions = new Set([...extensions, '.php', '.rb']);
+const reliabilityExtensions = new Set([...extensions, '.kt', '.kts']);
 const excludedDirectories =
   '!**/{node_modules,dist,build,coverage,.next,.nuxt,.venv,venv,__pycache__,.cache,.turbo,target,vendor,.worktrees}';
 const excludedDirectoryNames = new Set([
@@ -190,11 +191,8 @@ async function resolveInputs(
     });
     if (!stat) throw new Error('Polyglot input does not exist: ' + input);
     if (!stat.isDirectory() && !(stat.isFile() && sourceExtensions.has(path.extname(input).toLowerCase()))) {
-      const suffixes =
-        sourceExtensions === performanceExtensions
-          ? '.py, .go, .java, .cs, .rs, .php or .rb'
-          : '.py, .go, .java, .cs or .rs';
-      throw new Error(`Expected a directory or a ${suffixes} file: ${input}`);
+      const suffixes = new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(sourceExtensions);
+      throw new Error(`Expected a directory${suffixes ? ` or a ${suffixes} file` : ''}: ${input}`);
     }
     if (process.platform === 'darwin') {
       // The default macOS volume ignores case, so a differently cased spelling of the same file
@@ -366,7 +364,7 @@ async function checkPolyglot(
     configByPillar[pillar],
     paths,
     isIgnored,
-    pillar === 'performance' ? performanceExtensions : extensions,
+    pillar === 'performance' ? performanceExtensions : reliabilityExtensions,
   );
 }
 
