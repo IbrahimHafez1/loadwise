@@ -428,12 +428,16 @@ test(
         'fn chain_local_capture(raw: *const i32) { let value: *const i32 = raw; if let Some(index) = Some(0) && index == 0 { let _ = unsafe { *value }; } }',
         'fn chain_local_shadow(raw: *const i32) { let value: *const i32 = raw; while let Some(value) = Some(&0) && *value == 0 { let _ = unsafe { *value }; break; } }',
         'fn chain_rebind(raw: *const i32) { if let Some(value) = Some(&0) && *value == 0 { let value: *const i32 = raw; let _ = unsafe { *value }; } }',
+        'fn operand_shadow(value: *const i32) { if let Some(value) = Some(&0) && true && unsafe { *value } == 0 {} }',
+        'fn operand_capture(value: *const i32) { if let Some(index) = Some(0) && unsafe { *value } == index {} }',
+        'fn operand_before_binding(value: *const i32) { if unsafe { *value } == 0 && let Some(value) = Some(&0) && *value == 0 {} }',
+        'fn operand_local_shadow(raw: *const i32) { let value: *const i32 = raw; while let Some(value) = Some(&0) && unsafe { *value } == 0 { break; } }',
       ].join('\n'),
     });
     const result = await checkSecurityPolyglot([directory]);
     assert.deepEqual(
       result.findings.filter(({ ruleId }) => ruleId === 'rust-unsafe-raw-pointer-deref').map(({ line }) => line),
-      [2, 4, 6, 10, 12, 14, 17, 18, 19, 21],
+      [2, 4, 6, 10, 12, 14, 17, 18, 19, 21, 23, 24],
     );
   },
 );

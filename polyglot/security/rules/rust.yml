@@ -61,9 +61,12 @@ utils:
   let-chain-binding:
     kind: let_chain
     has: { matches: let-condition-binding }
-  # A chain binding belongs to the guarded body and cannot shadow names in an else branch.
-  shadowing-chain-body:
+  # A chain binding scopes over later operands and the guarded body.
+  shadowing-chain-scope:
     any:
+      - all:
+          - inside: { kind: let_chain }
+          - follows: { matches: let-condition-binding, stopBy: end }
       - inside:
           kind: if_expression
           field: consequence
@@ -113,7 +116,7 @@ utils:
         has:
           field: condition
           matches: let-condition-binding
-      - matches: shadowing-chain-body
+      - matches: shadowing-chain-scope
   raw-pointer-cast:
     kind: type_cast_expression
     has:
@@ -136,7 +139,7 @@ utils:
     all:
       - not:
           inside:
-            matches: shadowing-chain-body
+            matches: shadowing-chain-scope
             stopBy:
               matches: follows-local-binding
       - inside:
