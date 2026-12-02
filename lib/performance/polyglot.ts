@@ -215,12 +215,20 @@ async function finalizePolyglotFindings(
   configPath: string,
   findings: PolyglotFinding[],
   evidence: ReadonlyMap<string, AstGrepMatch[]>,
-): Promise<PolyglotFinding[]> {
-  const retriedFiles = new Set<string>();
+): Promise<{ findings: PolyglotFinding[]; skippedFiles: SkippedFile[] }> {
+  const replacedFiles = new Set<string>();
   const recoveredFindings: PolyglotFinding[] = [];
+  const skippedFiles: SkippedFile[] = [];
   for (const [file, matches] of evidence) {
     const error = matches.find(syntaxError);
     if (!error) continue;
+    replacedFiles.add(file);
+    // Kotlin has no compatibility retry. Its syntax error only invalidates evidence from this file.
+    if (error.ruleId === 'polyglot-parse-error-kotlin') {
+      const { line, column, message } = finding(file, error);
+      skippedFiles.push({ file, reason: `Line ${line}, column ${column}: ${message}` });
+      continue;
+    }
     const retry = await retryCompatibility(
       binary,
       configPath,
@@ -232,11 +240,10 @@ async function finalizePolyglotFindings(
       const { line, column, message } = finding(file, error);
       throw new Error(`${file}:${line}:${column}: ${message}`);
     }
-    retriedFiles.add(file);
     for (const match of retry) recoveredFindings.push(finding(file, match));
   }
-  const completeFindings = retriedFiles.size
-    ? findings.filter((match) => !retriedFiles.has(match.file)).concat(recoveredFindings)
+  const completeFindings = replacedFiles.size
+    ? findings.filter((match) => !replacedFiles.has(match.file)).concat(recoveredFindings)
     : findings;
   completeFindings.sort(
     (left, right) =>
@@ -246,7 +253,7 @@ async function finalizePolyglotFindings(
       left.ruleId.localeCompare(right.ruleId),
   );
   // Explicit files can overlap with a directory passed on the same command line.
-  return completeFindings.filter((entry, index) => {
+  const unique = completeFindings.filter((entry, index) => {
     const previous = completeFindings[index - 1];
     return (
       !previous ||
@@ -256,6 +263,7 @@ async function finalizePolyglotFindings(
       previous.ruleId !== entry.ruleId
     );
   });
+  return { findings: unique, skippedFiles };
 }
 
 async function scanPolyglot(
@@ -350,8 +358,16 @@ async function scanPolyglot(
     if (child.exitCode === null && child.signalCode === null) child.kill();
     throw error;
   }
-  const unique = await finalizePolyglotFindings(binary, configPath, findings, evidence);
-  return { scannedFiles: scanned.size, skippedFiles: skippedFiles.length ? skippedFiles : 0, findings: unique };
+  const finalized = await finalizePolyglotFindings(binary, configPath, findings, evidence);
+  for (const skipped of finalized.skippedFiles) {
+    scanned.delete(path.resolve(skipped.file));
+    skippedFiles.push(skipped);
+  }
+  return {
+    scannedFiles: scanned.size,
+    skippedFiles: skippedFiles.length ? skippedFiles : 0,
+    findings: finalized.findings,
+  };
 }
 
 /** Run the ast-grep polyglot performance or reliability checks on the given files or directories. */

@@ -9,7 +9,7 @@ import { execFile } from 'node:child_process';
 import type { ExecFileOptionsWithStringEncoding } from 'node:child_process';
 import { promisify } from 'node:util';
 import { startPerfWatch } from './perf-watch.js';
-import { hasFileWithSuffix, markupSuffixes, polyglotSuffixes, sourceSuffixes } from './workspace-files.js';
+import { markupSuffixes, probeWorkspaceFiles, sourceSuffixes, type FolderInputs } from './workspace-files.js';
 import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
@@ -84,14 +84,6 @@ interface ActivePerfWatch {
   handle?: PerfWatchHandle;
 }
 
-/** Which inputs the folder has; walking the tree is slow, so it is redone only when files come or go. */
-interface FolderInputs {
-  hasSource: boolean;
-  hasPolyglot: boolean;
-  hasReliabilityPolyglot: boolean;
-  hasMarkup: boolean;
-}
-
 /** What `loadwise check` scans in a folder without a config of its own. */
 interface ConfiglessInputs {
   /** Workspace packages, plain JavaScript beside a package.json, or an ancestor config: `-p .` finds them. */
@@ -111,7 +103,6 @@ interface ExecFailure {
 const run = promisify(execFile);
 const debounceMs = 650;
 const maxReportBytes = 64 * 1024 * 1024;
-const kotlinSuffixes = new Set(['kt', 'kts']);
 const perf = 'loadwise perf';
 const maint = 'loadwise maint';
 const sec = 'loadwise sec';
@@ -277,7 +268,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   let perfWatch: ActivePerfWatch | undefined;
   // Set when the watcher dies; full rescans take over until a config change restarts it.
   let watchUnavailable = false;
-  let inputs: Promise<FolderInputs> | undefined;
+  let inputs: { includeKotlin: boolean; files: FolderInputs } | undefined;
   const savedKinds = new Set<string>();
   let configless: ConfiglessInputs | undefined;
   // Scans finished in a terminal ask the editor to refresh through the shared signal folder.
@@ -337,19 +328,6 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     log(perf, 'watching ' + project + ' incrementally (process ' + current.handle.pid + ')');
     options.onStatus();
   }
-  async function probeInputs(): Promise<FolderInputs> {
-    const [hasSource, hasPolyglot, hasMarkup] = await Promise.all([
-      hasFileWithSuffix(root, sourceSuffixes),
-      hasFileWithSuffix(root, polyglotSuffixes),
-      hasFileWithSuffix(root, markupSuffixes),
-    ]);
-    return {
-      hasSource,
-      hasPolyglot,
-      hasMarkup,
-      hasReliabilityPolyglot: hasPolyglot || (await hasFileWithSuffix(root, kotlinSuffixes)),
-    };
-  }
   async function sourceTarget(setting: string): Promise<SourceTarget | undefined> {
     const target = await configTarget(root, setting);
     if (target) return target;
@@ -400,8 +378,13 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       !watchUnavailable &&
       (!selected || watchCheckers.every((checker) => selected.includes(checker)));
     if (!watching) stopWatch();
-    inputs ??= probeInputs();
-    const tasks = scanTasks(target, watching, await inputs, configless);
+    const includeKotlin = !selected || selected.includes('rel');
+    if (!inputs || (includeKotlin && !inputs.includeKotlin)) {
+      const files = await probeWorkspaceFiles(root, includeKotlin, scanSignal);
+      if (scanSignal.aborted || disposed.signal.aborted) return;
+      inputs = { includeKotlin, files };
+    }
+    const tasks = scanTasks(target, watching, inputs.files, configless);
     const script = settings.cli || options.defaultCli;
     for (const task of tasks) {
       if (disposed.signal.aborted || version !== revision) return;

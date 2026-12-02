@@ -10,6 +10,7 @@ import { notifyEditor } from '../../lib/shared/agent/notify-editor.js';
 import { startLspClient, until } from './lsp-client.js';
 import type { LspClient } from './lsp-client.js';
 import { packagePath } from '../../lib/shared/package-root.js';
+import { probeWorkspaceFiles } from '../../lib/editor/workspace-files.js';
 
 interface Workspace {
   /** The temporary folder holding the workspace and the fake checker. */
@@ -1730,16 +1731,40 @@ test('partial checker output publishes healthy findings and surfaces skipped cov
 });
 
 test('a Kotlin-only workspace schedules only the supported standalone reliability scanner', async (context) => {
-  const workspace = createWorkspace(temporaryBase(), 'scripts', { 'work.kts': 'runBlocking { delay(1) }\n' });
+  const policy = 'loadwise.config.json';
+  const workspace = createWorkspace(temporaryBase(), 'scripts', {
+    'work.kts': 'runBlocking { delay(1) }\n',
+    [policy]: '{"checkers":["rel"]}',
+  });
   const rule = 'kotlin-run-blocking-in-suspend';
   writeReport(workspace, 'rel-polyglot.json', [finding('work.kts', rule)]);
-  const client = await startServer(context, workspace);
-  await until(
-    () => codes(client.diagnostics.get(fileUri(workspace, 'work.kts'))).includes(rule),
-    'the Kotlin reliability finding',
-  );
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: workspace.cli, useProjectCheckers: true } },
+  });
+  const hasFinding = () => codes(client.diagnostics.get(fileUri(workspace, 'work.kts'))).includes(rule);
+  await until(hasFinding, 'the Kotlin reliability finding');
   assert.deepEqual(
     [...runLog(workspace).matchAll(/^(perf|rel|sec) polyglot /gm)].map((match) => match[1]),
     ['rel'],
   );
+  fs.writeFileSync(path.join(workspace.root, policy), '{"checkers":["sec"]}');
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, policy), type: 2 }] });
+  await until(() => !hasFinding(), 'the disabled reliability scan clears Kotlin diagnostics');
+  assert.equal([...runLog(workspace).matchAll(/^rel polyglot /gm)].length, 1);
+  fs.writeFileSync(path.join(workspace.root, policy), '{"checkers":["rel"]}');
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, policy), type: 2 }] });
+  await until(hasFinding, 'the re-enabled reliability scan discovers Kotlin again');
+});
+
+test('workspace input discovery scopes Kotlin to reliability and stops when a pending scan is canceled', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'scripts', { 'nested/work.kts': 'fun work() = Unit\n' });
+  context.after(() => fs.rmSync(workspace.base, { recursive: true, force: true }));
+  const controller = new AbortController();
+  const withoutReliability = await probeWorkspaceFiles(workspace.root, false, controller.signal);
+  assert.equal(withoutReliability.hasSource, true);
+  assert.equal(withoutReliability.hasReliabilityPolyglot, false);
+  assert.equal((await probeWorkspaceFiles(workspace.root, true, controller.signal)).hasReliabilityPolyglot, true);
+  const stale = probeWorkspaceFiles(workspace.root, true, controller.signal);
+  controller.abort();
+  await assert.rejects(stale, { name: 'AbortError' });
 });

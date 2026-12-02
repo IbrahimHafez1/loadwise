@@ -26,6 +26,12 @@ rule:
         - all:
             - has: { kind: simple_identifier, pattern: $CALLEE }
             - inside:
+                kind: function_declaration
+                stopBy: { kind: function_declaration }
+                inside: { kind: source_file }
+                not:
+                  has: { field: receiver, kind: receiver_type }
+            - inside:
                 kind: source_file
                 stopBy: end
                 has:

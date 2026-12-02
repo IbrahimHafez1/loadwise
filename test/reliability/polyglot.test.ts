@@ -1014,3 +1014,107 @@ suspend fun withNamespace(kotlinx: CustomLibrary) {
     ]);
   },
 );
+
+test('C# Task type parameters shadow the import only in their declared scope', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Shadowed.cs': `using System.Threading.Tasks;
+class Reader {
+    async System.Threading.Tasks.Task Read<Task>(Task task) where Task : CustomOperation {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+    async Task ReadReal(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+class GenericReader<Task> where Task : CustomOperation {
+    async System.Threading.Tasks.Task Read(Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+    async System.Threading.Tasks.Task ReadReal(System.Threading.Tasks.Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'Shadowed.cs:8:csharp-sync-task-wait-in-async',
+    'Shadowed.cs:18:csharp-sync-task-wait-in-async',
+  ]);
+});
+
+test('Kotlin import evidence excludes calls with implicit receivers', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'bridge.kt': `import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runBlocking as waitFor
+suspend fun Bridge.work() {
+    runBlocking { Unit }
+    waitFor { Unit }
+    kotlinx.coroutines.runBlocking { Unit }
+}
+class Service : Bridge() {
+    suspend fun work() {
+        runBlocking { Unit }
+    }
+}
+suspend fun work() {
+    runBlocking { Unit }
+}
+`,
+    'receivers.kt': `open class Bridge {
+    fun runBlocking(action: () -> Unit) { action() }
+}
+fun Bridge.waitFor(action: () -> Unit) { action() }
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'bridge.kt:6:kotlin-run-blocking-in-suspend',
+    'bridge.kt:14:kotlin-run-blocking-in-suspend',
+  ]);
+});
+
+test(
+  'a Kotlin parse error skips only the malformed file and keeps healthy reliability findings',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'invalid.kt': `import kotlinx.coroutines.runBlocking
+suspend fun otherwiseRecognized() {
+    runBlocking { Unit }
+}
+??? broken syntax !!!
+`,
+      'valid.kt': `import kotlinx.coroutines.runBlocking
+suspend fun work() { runBlocking { Unit } }
+`,
+      'Reader.cs': `using System.Threading.Tasks;
+class Reader {
+    async Task Read(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+`,
+    });
+    const report = await checkPolyglot([directory], 'reliability');
+    assert.equal(report.scannedFiles, 2);
+    assert.ok(Array.isArray(report.skippedFiles));
+    assert.equal(report.skippedFiles.length, 1);
+    assert.equal(path.basename(report.skippedFiles[0].file), 'invalid.kt');
+    assert.match(report.skippedFiles[0].reason, /invalid or unsupported syntax/);
+    const invalid = await checkPolyglot([path.join(directory, 'invalid.kt')], 'reliability');
+    assert.equal(invalid.scannedFiles, 0);
+    assert.deepEqual(invalid.findings, []);
+    assert.deepEqual(invalid.skippedFiles, report.skippedFiles);
+    assert.deepEqual(
+      report.findings.map((finding) => [path.basename(finding.file), finding.ruleId]),
+      [
+        ['Reader.cs', 'csharp-sync-task-wait-in-async'],
+        ['valid.kt', 'kotlin-run-blocking-in-suspend'],
+      ],
+    );
+  },
+);

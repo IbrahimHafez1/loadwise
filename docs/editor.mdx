@@ -103,7 +103,7 @@ With Eglot, Loadwise takes the place of another server for these modes because E
 ```elisp
 (with-eval-after-load 'eglot
   (add-to-list 'eglot-server-programs
-               '((js-mode js-ts-mode typescript-ts-mode tsx-ts-mode python-mode python-ts-mode)
+               '((js-mode js-ts-mode typescript-ts-mode tsx-ts-mode python-mode python-ts-mode kotlin-mode)
                  . ("node" "/absolute/path/to/loadwise.js" "lsp" "--stdio"))))
 ```
 
