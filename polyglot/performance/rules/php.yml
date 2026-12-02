@@ -6,7 +6,11 @@ rule:
   all:
     - kind: scoped_call_expression
     - has: { field: scope, kind: name, pattern: $MODEL }
-    - has: { field: name, regex: '^(find|findOrFail|findOr)$' }
+    - has:
+        field: name
+        all:
+          - pattern: $LOOKUP
+          - regex: '^(find|findOrFail|findOr)$'
     - inside:
         kind: foreach_statement
         field: body
@@ -61,6 +65,7 @@ utils:
     kind: class_declaration
     all:
       - has: { field: name, pattern: $MODEL }
+      - matches: inherited-lookup
       - any:
           - has: { kind: base_clause, regex: '^extends\s+\\Illuminate\\Database\\Eloquent\\Model$' }
           - all:
@@ -78,9 +83,17 @@ utils:
     kind: class_declaration
     all:
       - has: { field: name, pattern: $MODEL }
+      - matches: inherited-lookup
       - has:
           kind: base_clause
           has: { kind: name, pattern: $BASE }
+  inherited-lookup:
+    not:
+      has:
+        field: body
+        has:
+          kind: method_declaration
+          has: { field: name, pattern: $LOOKUP }
   eloquent-import:
     kind: namespace_use_declaration
     has:

@@ -6,11 +6,15 @@ rule:
   all:
     - kind: call
     - has: { field: receiver, kind: constant, pattern: $MODEL }
-    - has: { field: method, regex: '^find(_by)?$' }
+    - has:
+        field: method
+        all:
+          - pattern: $LOOKUP
+          - regex: '^find(_by)?$'
     - inside:
         any: [{ kind: do_block }, { kind: block }]
         stopBy:
-          any: [{ kind: method }, { kind: singleton_method }, { kind: class }]
+          any: [{ kind: method }, { kind: singleton_method }, { kind: class }, { kind: lambda }]
         inside:
           kind: call
           has: { field: method, regex: '^each$' }
@@ -41,3 +45,20 @@ utils:
     all:
       - has: { field: name, pattern: $MODEL }
       - has: { field: superclass, regex: '^<\s*(?:::)?ActiveRecord::Base$' }
+      - not:
+          has:
+            field: body
+            has:
+              any:
+                - kind: singleton_method
+                  all:
+                    - has: { field: object, kind: self }
+                    - has: { field: name, pattern: $LOOKUP }
+                - kind: singleton_class
+                  all:
+                    - has: { field: value, kind: self }
+                    - has:
+                        field: body
+                        has:
+                          kind: method
+                          has: { field: name, pattern: $LOOKUP }

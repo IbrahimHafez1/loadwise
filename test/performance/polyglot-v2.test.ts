@@ -333,6 +333,48 @@ function load($ids) { foreach ($ids as $id) { Order::find($id); } }`,
   );
 });
 
+test('Ruby and PHP ORM lookups skip local class methods and deferred Ruby lambdas', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'overrides.php': `<?php
+use Illuminate\\Database\\Eloquent\\Model as EloquentRecord;
+class LocalOrder extends EloquentRecord {
+  public static function find($id) { return null; }
+}
+class Order extends EloquentRecord {}
+foreach ($ids as $id) {
+  LocalOrder::find($id);
+  LocalOrder::findOrFail($id);
+  Order::find($id);
+}`,
+    'overrides.rb': `class LocalOrder < ActiveRecord::Base
+  def self.find(id); nil; end
+  class << self
+    def find_by(id); nil; end
+  end
+end
+class Order < ActiveRecord::Base
+  def find(id); nil; end
+end
+ids.each do |id|
+  LocalOrder.find(id)
+  LocalOrder.find_by(order_id: id)
+  -> { Order.find(id) }
+  Order.find(id)
+  Order.find_by(order_id: id)
+end`,
+  });
+  const scan = await checkPolyglot([directory]);
+  assert.deepEqual(
+    scan.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['overrides.php', 9, 'php-eloquent-query-in-loop'],
+      ['overrides.php', 10, 'php-eloquent-query-in-loop'],
+      ['overrides.rb', 14, 'ruby-active-record-query-in-loop'],
+      ['overrides.rb', 15, 'ruby-active-record-query-in-loop'],
+    ],
+  );
+});
+
 test('standalone Ruby and PHP packs require a visible ORM model and a loop key', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'orders.rb': `class Order < ActiveRecord::Base
