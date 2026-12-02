@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { applyFix } from '../../editor/apply-fix.js';
 import { realTarget } from '../system/real-target.js';
-import { introducedSyntaxError, refusalReason, validateSource } from './fix-safety.js';
+import { explainPassLimit, introducedSyntaxError, refusalReason, validateSource } from './fix-safety.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
 import { formatUpdates } from './fix-presentation.js';
 import { coalesceImportChanges, isPureImportChange } from './fix-imports.js';
@@ -621,8 +621,9 @@ export function writeFixes(
     });
     allApplied.push(...passResult.applied);
     allRefused.push(...passResult.refused);
-    if (!passResult.deferred.length || pass === MAX_FIX_PASSES) {
-      allRefused.push(...passResult.deferred);
+    if (!passResult.deferred.length) break;
+    if (pass === MAX_FIX_PASSES) {
+      allRefused.push(...explainPassLimit(passResult.deferred, MAX_FIX_PASSES));
       break;
     }
     const { retryable, unresolvable } = relocateDeferred(

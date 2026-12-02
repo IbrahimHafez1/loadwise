@@ -16,6 +16,7 @@ import {
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
 import { constantDeclaration } from './request-forgery/shared.js';
+import { findLexicalDeclaration } from './lexical-declaration.js';
 import { hasVmMemberReplacement } from './vm-module-members.js';
 import type {
   ArrowFunction,
@@ -102,18 +103,9 @@ function resolveConstString(expr: Expression | undefined, sourceFile: SourceFile
   if (direct !== undefined) return direct;
   const unwrapped = unwrapExpr(expr);
   if (!unwrapped || !ts.isIdentifier(unwrapped) || depth > 3) return undefined;
-  let resolved: string | undefined;
-  (function findDecl(node: Node): void {
-    if (resolved !== undefined) return;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.name.text === unwrapped.text) {
-      if (node.parent.flags & ts.NodeFlags.Const && node.initializer) {
-        resolved = resolveConstString(node.initializer, sourceFile, depth + 1);
-      }
-      return;
-    }
-    ts.forEachChild(node, findDecl);
-  })(sourceFile);
-  return resolved;
+  const binding = findLexicalDeclaration(unwrapped);
+  if (!binding || binding.kind !== 'const') return undefined;
+  return resolveConstString(binding.initializer, sourceFile, depth + 1);
 }
 
 function getProperty(obj: ObjectLiteralExpression, name: string): Expression | undefined {

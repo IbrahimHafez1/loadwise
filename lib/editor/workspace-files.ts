@@ -1,8 +1,9 @@
 // Which files of a workspace folder feed the checkers, and so which changes trigger a rescan.
 import fs from 'node:fs/promises';
-import { existsSync, readdirSync, statSync } from 'node:fs';
+import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import { dismissalsPath } from './dismissals.js';
+import { samePathSpelling } from './workspace-paths.js';
 import { isNamedConfigFile } from '../security/files/index.js';
 
 /** What a changed file means for the folder's scans. */
@@ -49,24 +50,6 @@ function suffixOf(filename: string): string {
   return path.extname(filename).slice(1).toLowerCase();
 }
 
-function samePathSpelling(left: string, right: string): boolean {
-  if (left === right) return true;
-  if (left.toLowerCase() !== right.toLowerCase()) return false;
-  try {
-    // Both spellings listed in one directory are separate entries (an alias symlink), not one folded name.
-    const directory = path.dirname(left);
-    if (directory === path.dirname(right)) {
-      const listed = readdirSync(directory);
-      if (listed.includes(path.basename(left)) && listed.includes(path.basename(right))) return false;
-    }
-    const first = statSync(left, { bigint: true });
-    const second = statSync(right, { bigint: true });
-    return first.ino !== 0n && first.ino === second.ino && first.dev === second.dev;
-  } catch {
-    return false;
-  }
-}
-
 // An entry inside the directory with letters in its name shows whether lookups there fold case. A
 // case-sensitive directory can sit inside a case-insensitive parent, so the parent proves nothing.
 function foldsCase(directory: string): boolean {
@@ -99,12 +82,16 @@ function configName(name: string): boolean {
 // `project` is the folder's loadwise.project setting, which can name a config of any file name.
 function classifyChange(root: string, filename: string, project = '', deleted = false): FileChangeKind {
   const relative = path.relative(root, filename);
-  if (relative === dismissalsPath) return 'dismissals';
+  const isDismissalsSpelling = relative.toLowerCase() === dismissalsPath;
+  const store = path.join(root, dismissalsPath);
+  if (isDismissalsSpelling && samePathSpelling(store, filename)) return 'dismissals';
   if (project.trim()) {
     const configured = path.resolve(root, project.trim());
     if (samePathSpelling(configured, filename)) return 'config';
     if (deleted && configured.toLowerCase() === filename.toLowerCase() && !existsSync(configured)) return 'config';
   }
+  // After deletion neither spelling exists to compare. Reloading the absent store clears stale decisions.
+  if (isDismissalsSpelling && !existsSync(filename) && !existsSync(store)) return 'dismissals';
   const segments = relative.split(path.sep);
   let parent = root;
   let migration = false;

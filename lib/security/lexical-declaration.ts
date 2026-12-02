@@ -1,0 +1,133 @@
+// Lexical lookup of the declaration an identifier refers to, so constants resolve through real scoping.
+import { ts } from '../performance/engine/compiler.js';
+import type {
+  ArrayBindingElement,
+  BindingName,
+  CatchClause,
+  Expression,
+  ForInStatement,
+  ForOfStatement,
+  ForStatement,
+  Identifier,
+  ModuleDeclaration,
+  Node,
+  SignatureDeclaration,
+  Statement,
+  VariableDeclarationList,
+} from 'typescript';
+
+type LexicalDeclaration = { kind: 'const'; initializer: Expression } | { kind: 'other' };
+
+const OTHER: LexicalDeclaration = { kind: 'other' };
+
+function bindingDeclaresName(name: BindingName, target: string): boolean {
+  if (ts.isIdentifier(name)) return name.text === target;
+  const elements: readonly ArrayBindingElement[] = name.elements;
+  return elements.some((element) => !ts.isOmittedExpression(element) && bindingDeclaresName(element.name, target));
+}
+
+// `var` is function-scoped, so it can sit in a nested block; nested functions have their own scope.
+function declaresHoistedVar(root: Node, target: string): boolean {
+  let found = false;
+  (function visit(node: Node): void {
+    if (found || (node !== root && ts.isFunctionLike(node))) return;
+    if (
+      ts.isVariableDeclarationList(node) &&
+      !(node.flags & ts.NodeFlags.BlockScoped) &&
+      node.declarations.some((decl) => bindingDeclaresName(decl.name, target))
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  })(root);
+  return found;
+}
+
+function hasMergedNamespace(declaration: ModuleDeclaration): boolean {
+  const container = declaration.parent;
+  if (!ts.isSourceFile(container) && !ts.isModuleBlock(container) && !ts.isBlock(container)) return false;
+  return container.statements.some(
+    (stmt) =>
+      stmt !== declaration &&
+      ts.isModuleDeclaration(stmt) &&
+      ts.isIdentifier(stmt.name) &&
+      ts.isIdentifier(declaration.name) &&
+      stmt.name.text === declaration.name.text,
+  );
+}
+
+function declarationFromList(list: VariableDeclarationList, target: string): LexicalDeclaration | undefined {
+  for (const decl of list.declarations) {
+    if (!bindingDeclaresName(decl.name, target)) continue;
+    const isConstBinding = list.flags & ts.NodeFlags.Const && ts.isIdentifier(decl.name) && decl.initializer;
+    return isConstBinding && decl.initializer ? { kind: 'const', initializer: decl.initializer } : OTHER;
+  }
+  return undefined;
+}
+
+function declarationInFunction(fn: SignatureDeclaration, target: string): LexicalDeclaration | undefined {
+  if (fn.parameters.some((param) => bindingDeclaresName(param.name, target))) return OTHER;
+  if (ts.isFunctionExpression(fn) && fn.name && fn.name.text === target) return OTHER;
+  if ('body' in fn && fn.body && declaresHoistedVar(fn.body, target)) return OTHER;
+  return undefined;
+}
+
+function declarationInLoopHead(
+  loop: ForStatement | ForOfStatement | ForInStatement,
+  target: string,
+): LexicalDeclaration | undefined {
+  if (!loop.initializer || !ts.isVariableDeclarationList(loop.initializer)) return undefined;
+  return declarationFromList(loop.initializer, target);
+}
+
+function declarationInStatement(stmt: Statement, target: string): LexicalDeclaration | undefined {
+  if (ts.isFunctionDeclaration(stmt) && stmt.name?.text === target) return OTHER;
+  if (ts.isImportEqualsDeclaration(stmt) && stmt.name.text === target) return OTHER;
+  if (!ts.isVariableStatement(stmt)) return undefined;
+  return declarationFromList(stmt.declarationList, target);
+}
+
+function declarationInScope(scope: Node, target: string): LexicalDeclaration | undefined {
+  const statements = ts.isCaseBlock(scope)
+    ? scope.clauses.flatMap((clause) => clause.statements)
+    : scopeStatements(scope);
+  for (const stmt of statements) {
+    const found = declarationInStatement(stmt, target);
+    if (found) return found;
+  }
+  if (ts.isSourceFile(scope) && declaresHoistedVar(scope, target)) return OTHER;
+  // Merged namespaces share exported members across blocks, so an outer lookup could pick an unrelated binding.
+  if (ts.isModuleBlock(scope) && hasMergedNamespace(scope.parent)) return OTHER;
+  return undefined;
+}
+
+function scopeStatements(scope: Node): readonly Statement[] {
+  if (ts.isBlock(scope) || ts.isModuleBlock(scope) || ts.isSourceFile(scope)) return scope.statements;
+  return [];
+}
+
+function declarationInCatch(clause: CatchClause, target: string): LexicalDeclaration | undefined {
+  const variable = clause.variableDeclaration;
+  return variable && bindingDeclaresName(variable.name, target) ? OTHER : undefined;
+}
+
+function declarationAtNode(node: Node, target: string): LexicalDeclaration | undefined {
+  if (ts.isFunctionLike(node)) return declarationInFunction(node, target);
+  if (ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) {
+    return declarationInLoopHead(node, target);
+  }
+  if (ts.isBlock(node) || ts.isModuleBlock(node) || ts.isSourceFile(node) || ts.isCaseBlock(node)) {
+    return declarationInScope(node, target);
+  }
+  if (ts.isCatchClause(node)) return declarationInCatch(node, target);
+  return undefined;
+}
+
+export function findLexicalDeclaration(identifier: Identifier): LexicalDeclaration | undefined {
+  for (let current: Node | undefined = identifier.parent; current; current = current.parent) {
+    const found = declarationAtNode(current, identifier.text);
+    if (found) return found;
+  }
+  return undefined;
+}

@@ -383,6 +383,7 @@
                   "rules/security/jwt-verify-without-algorithms",
                   "rules/security/jwt-weak-secret-literal",
                   "rules/security/knex-raw-dynamic-text",
+                  "rules/security/ldap-filter-injection",
                   "rules/security/mass-assignment",
                   "rules/security/mysql-dynamic-query-text",
                   "rules/security/nest-validation-without-whitelist",
@@ -428,12 +429,15 @@
                   "rules/security/csharp-process-start",
                   "rules/security/go-exec-command-shell",
                   "rules/security/go-sql-sprintf-injection",
+                  "rules/security/go-tls-insecure-skip-verify",
                   "rules/security/java-runtime-exec",
                   "rules/security/java-sql-string-concat",
                   "rules/security/python-insecure-deserialization",
+                  "rules/security/python-requests-tls-verify-disabled",
                   "rules/security/python-subprocess-shell-true",
                   "rules/security/python-unsafe-yaml-load",
                   "rules/security/rust-command-shell",
+                  "rules/security/rust-reqwest-danger-accept-invalid-certs",
                   "rules/security/rust-unsafe-raw-pointer-deref"
                 ]
               },
@@ -900,6 +904,10 @@
       "destination": "/rules/performance/go-string-concat-in-loop"
     },
     {
+      "source": "/rules/go-tls-insecure-skip-verify",
+      "destination": "/rules/security/go-tls-insecure-skip-verify"
+    },
+    {
       "source": "/rules/graphql-batching-unbounded",
       "destination": "/rules/security/graphql-batching-unbounded"
     },
@@ -1050,6 +1058,10 @@
     {
       "source": "/rules/large-module",
       "destination": "/rules/maintainability/large-module"
+    },
+    {
+      "source": "/rules/ldap-filter-injection",
+      "destination": "/rules/security/ldap-filter-injection"
     },
     {
       "source": "/rules/list-count-per-request",
@@ -1420,6 +1432,10 @@
       "destination": "/rules/performance/python-n-plus-one-orm-loop"
     },
     {
+      "source": "/rules/python-requests-tls-verify-disabled",
+      "destination": "/rules/security/python-requests-tls-verify-disabled"
+    },
+    {
       "source": "/rules/python-subprocess-shell-true",
       "destination": "/rules/security/python-subprocess-shell-true"
     },
@@ -1574,6 +1590,10 @@
     {
       "source": "/rules/rust-format-in-loop",
       "destination": "/rules/performance/rust-format-in-loop"
+    },
+    {
+      "source": "/rules/rust-reqwest-danger-accept-invalid-certs",
+      "destination": "/rules/security/rust-reqwest-danger-accept-invalid-certs"
     },
     {
       "source": "/rules/rust-unsafe-raw-pointer-deref",
