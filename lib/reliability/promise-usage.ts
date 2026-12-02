@@ -8,7 +8,7 @@ import {
 } from '../shared/analysis/ast-semantics.js';
 import { findingAt } from './source-helpers.js';
 import { walkNodes } from './walk.js';
-import type { CallExpression, Expression, FunctionDeclaration, NewExpression, SourceFile } from 'typescript';
+import type { CallExpression, Expression, FunctionDeclaration, NewExpression, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, Finding, SymbolAdapter, TypeAdapter } from '../shared/types.js';
 
 const predicates = new Set(['every', 'filter', 'find', 'findIndex', 'some']);
@@ -25,15 +25,19 @@ function definitelyThenable(type: TypeAdapter, checker: CheckerAdapter): boolean
   );
 }
 
+function callsNativeArrayPredicate(call: CallExpression, checker: CheckerAdapter): boolean {
+  const member = call.expression;
+  if (!ts.isPropertyAccessExpression(member) && !ts.isElementAccessExpression(member)) return false;
+  if (!predicates.has(staticMemberName(member) ?? '') || !isStandardArrayCall(call, checker)) return false;
+  // A custom type can borrow a library call signature through an indexed access type.
+  const receiver = checker.getTypeAtLocation(member.expression);
+  const types = receiver.isUnion() ? (receiver.types ?? []) : [receiver];
+  return types.length > 0 && types.every((type) => checker.isArrayType(type) || checker.isTupleType?.(type));
+}
+
 function asyncArrayPredicate(call: CallExpression, checker: CheckerAdapter): Expression | undefined {
   const predicate = unwrapExpression(call.arguments[0]);
-  if (
-    !predicate ||
-    ts.isSpreadElement(predicate) ||
-    !predicates.has(staticMemberName(call.expression) ?? '') ||
-    !isStandardArrayCall(call, checker)
-  )
-    return;
+  if (!predicate || ts.isSpreadElement(predicate) || !callsNativeArrayPredicate(call, checker)) return;
   const signatures = checker.getTypeAtLocation(predicate).getCallSignatures();
   if (
     signatures.length &&
@@ -51,31 +55,46 @@ function isAsyncFunction(node: Expression | FunctionDeclaration): boolean {
   );
 }
 
-type IsBindingWritten = (sourceFile: SourceFile, binding: SymbolAdapter) => boolean;
+interface SourceWrites {
+  bindings: Set<SymbolAdapter>;
+  globalPromiseProperty: boolean;
+}
 
-function bindingWriteLookup(checker: CheckerAdapter): IsBindingWritten {
-  const writtenByFile = new WeakMap<SourceFile, Set<SymbolAdapter>>();
-  return (sourceFile, binding) => {
-    let written = writtenByFile.get(sourceFile);
-    if (!written) {
-      const writes = new Set<SymbolAdapter>();
-      walkNodes(sourceFile, (node) => {
-        if (!ts.isIdentifier(node) || !ts.isAssignmentTarget(node)) return;
+type GetSourceWrites = (sourceFile: SourceFile) => SourceWrites;
+
+function writesGlobalPromiseProperty(node: Node, checker: CheckerAdapter): boolean {
+  return (
+    (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+    staticMemberName(node) === 'Promise' &&
+    ts.isAssignmentTarget(node) &&
+    isUnshadowedGlobal(unwrapExpression(node.expression), 'globalThis', checker)
+  );
+}
+
+function sourceWriteLookup(checker: CheckerAdapter): GetSourceWrites {
+  const writtenByFile = new WeakMap<SourceFile, SourceWrites>();
+  return (sourceFile) => {
+    const cached = writtenByFile.get(sourceFile);
+    if (cached) return cached;
+    const writes: SourceWrites = { bindings: new Set(), globalPromiseProperty: false };
+    walkNodes(sourceFile, (node) => {
+      if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
         const parent = node.parent;
         const symbol =
           ts.isShorthandPropertyAssignment(parent) && parent.name === node
             ? checker.getShorthandAssignmentValueSymbol(parent)
             : checker.getSymbolAtLocation(node);
-        if (symbol) writes.add(symbol);
-      });
-      writtenByFile.set(sourceFile, writes);
-      written = writes;
-    }
-    return written.has(binding);
+        if (symbol) writes.bindings.add(symbol);
+      } else {
+        writes.globalPromiseProperty ||= writesGlobalPromiseProperty(node, checker);
+      }
+    });
+    writtenByFile.set(sourceFile, writes);
+    return writes;
   };
 }
 
-function asyncExecutor(executor: Expression, checker: CheckerAdapter, isBindingWritten: IsBindingWritten): boolean {
+function asyncExecutor(executor: Expression, checker: CheckerAdapter, getSourceWrites: GetSourceWrites): boolean {
   let definition = executor;
   if (ts.isIdentifier(executor)) {
     const initializer = constInitializer(executor, checker);
@@ -91,7 +110,7 @@ function asyncExecutor(executor: Expression, checker: CheckerAdapter, isBindingW
         !isAsyncFunction(declaration)
       )
         return false;
-      return !isBindingWritten(declaration.getSourceFile(), binding);
+      return !getSourceWrites(declaration.getSourceFile()).bindings.has(binding);
     }
   }
   return isAsyncFunction(definition);
@@ -100,24 +119,28 @@ function asyncExecutor(executor: Expression, checker: CheckerAdapter, isBindingW
 function ignoredAsyncExecutor(
   node: NewExpression,
   checker: CheckerAdapter,
-  isBindingWritten: IsBindingWritten,
+  getSourceWrites: GetSourceWrites,
 ): Expression | undefined {
   const executor = unwrapExpression(node.arguments?.[0]);
-  if (!executor || !isUnshadowedGlobal(unwrapExpression(node.expression), 'Promise', checker)) return;
+  const constructor = unwrapExpression(node.expression);
+  if (!executor || !isUnshadowedGlobal(constructor, 'Promise', checker)) return;
   const declaration = checker.getResolvedSignature(node)?.declaration;
   if (
     declaration &&
     ts.isInterfaceDeclaration(declaration.parent) &&
     declaration.parent.name.text === 'PromiseConstructor' &&
     isDefaultLibrary(checker, declaration.getSourceFile()) &&
-    asyncExecutor(executor, checker, isBindingWritten)
-  )
-    return executor;
+    asyncExecutor(executor, checker, getSourceWrites)
+  ) {
+    const writes = getSourceWrites(node.getSourceFile());
+    const binding = checker.getSymbolAtLocation(constructor);
+    if (!writes.globalPromiseProperty && (!binding || !writes.bindings.has(binding))) return executor;
+  }
 }
 
 function checkPromiseUsage(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   const findings: Finding[] = [];
-  const isBindingWritten = bindingWriteLookup(checker);
+  const getSourceWrites = sourceWriteLookup(checker);
   walkNodes(sourceFile, (node) => {
     if (ts.isCallExpression(node)) {
       const predicate = asyncArrayPredicate(node, checker);
@@ -132,7 +155,7 @@ function checkPromiseUsage(sourceFile: SourceFile, file: string, checker: Checke
           ),
         );
     } else if (ts.isNewExpression(node)) {
-      const executor = ignoredAsyncExecutor(node, checker, isBindingWritten);
+      const executor = ignoredAsyncExecutor(node, checker, getSourceWrites);
       if (executor)
         findings.push(
           findingAt(
