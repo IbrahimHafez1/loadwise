@@ -201,3 +201,61 @@ class Counts {
     );
   },
 );
+
+test(
+  'EF Core terminal queries using foreach keys are reported separately from query construction',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Store.cs': `using Microsoft.EntityFrameworkCore;
+class Store : DbContext {
+  public DbSet<Order> Orders { get; set; }
+  public async Task Load(int[] ids, List<Order> cache) {
+    foreach (var id in ids) {
+      var row = await Orders.FirstOrDefaultAsync(order => order.Id == id);
+      var pending = Orders.Where(order => order.Id == id);
+      var unrelated = cache.FirstOrDefault(order => order.Id == id);
+      var constant = await Orders.FirstOrDefaultAsync(order => order.id == 1);
+      var filtered = await Orders.Where(order => order.Id == id).ToListAsync();
+      var label = await Orders.FirstOrDefaultAsync(order => nameof(id) == order.Name);
+    }
+    var batch = await Orders.Where(order => ids.Contains(order.Id)).ToListAsync();
+  }
+}
+class Order { public int Id; public int id; public string Name = ""; }`,
+    });
+    const found = (await checkPolyglot([directory])).findings.filter(
+      ({ ruleId }) => ruleId === 'csharp-ef-query-in-loop',
+    );
+    assert.deepEqual(
+      found.map(({ line }) => line),
+      [6, 10],
+    );
+  },
+);
+
+test(
+  'EF Core DbSet counts after materialization are distinguished from in-memory counts',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Store.cs': `using System.Collections.Generic;
+using Microsoft.EntityFrameworkCore;
+class Store : DbContext {
+  public DbSet<Order> Orders { get; set; }
+  private DbSet<Order> records;
+  int Slow() => Orders.ToList().Count;
+  int SlowField() => records.ToArray().Length;
+  int Fast() => Orders.Count();
+  int Local(List<Order> rows) => rows.ToList().Count;
+  int Shadowed(List<Order> Orders) => Orders.ToList().Count;
+}
+class Order {}`,
+    });
+    const result = await checkPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.filter(({ ruleId }) => ruleId === 'csharp-ef-count-materialized').map(({ line }) => line),
+      [6, 7],
+    );
+  },
+);

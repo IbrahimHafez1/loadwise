@@ -70,6 +70,150 @@ constraints:
                     has: { field: expression, regex: '(^|\.)RegexOptions$' }
 
 ---
+id: csharp-ef-count-materialized
+language: CSharp
+severity: warning
+message: This Entity Framework Core query materializes all matching rows to count them. Call Count or CountAsync on the DbSet so the database can count them.
+rule:
+  all:
+    - any:
+        - pattern: $SET.ToList().Count
+        - pattern: $SET.ToArray().Length
+        - pattern: (await $SET.ToListAsync()).Count
+        - pattern: (await $SET.ToArrayAsync()).Length
+    - inside:
+        kind: class_declaration
+        stopBy: end
+        has:
+          kind: declaration_list
+          has:
+            any:
+              - kind: property_declaration
+                all:
+                  - has: { field: name, pattern: $SET }
+                  - has: { field: type, regex: '^DbSet\s*<' }
+              - kind: field_declaration
+                has:
+                  kind: variable_declaration
+                  all:
+                    - has: { field: type, regex: '^DbSet\s*<' }
+                    - has:
+                        kind: variable_declarator
+                        has: { field: name, pattern: $SET }
+    - inside:
+        kind: compilation_unit
+        stopBy: end
+        has:
+          pattern: using Microsoft.EntityFrameworkCore;
+          stopBy: end
+        not:
+          has:
+            stopBy: end
+            any:
+              - any: [{ kind: class_declaration }, { kind: struct_declaration }, { kind: record_declaration }]
+                has: { field: name, regex: '^DbSet$' }
+              - kind: using_directive
+                regex: '\busing\s+DbSet\s*='
+    - not:
+        inside:
+          stopBy: end
+          any: [{ kind: method_declaration }, { kind: local_function_statement }, { kind: lambda_expression }]
+          has:
+            stopBy: end
+            any:
+              - kind: parameter
+                has: { field: name, pattern: $SET }
+              - kind: variable_declarator
+                has: { field: name, pattern: $SET }
+constraints:
+  SET: { kind: identifier }
+
+---
+id: csharp-ef-query-in-loop
+language: CSharp
+severity: warning
+message: This Entity Framework Core query is executed for each loop key. Consider a batched read if the result order and handling of missing rows can be preserved.
+rule:
+  all:
+    - any:
+        - pattern: $SET.Where($$$FILTER).$METHOD($$$ARGS)
+        - pattern: $SET.$METHOD($$$ARGS)
+    - inside:
+        kind: foreach_statement
+        field: body
+        stopBy:
+          any: [{ kind: lambda_expression }, { kind: local_function_statement }, { kind: anonymous_method_expression }]
+        has: { field: left, kind: identifier, pattern: $KEY }
+    - has:
+        stopBy: end
+        kind: identifier
+        pattern: $KEY
+        not:
+          any:
+            - inside: { field: name, kind: member_access_expression }
+            - inside: { field: name, kind: member_binding_expression }
+            - inside: { field: name, kind: argument }
+            - inside: { field: name, kind: parameter }
+            - inside:
+                stopBy: end
+                any:
+                  - kind: type_argument_list
+                  - kind: typeof_expression
+                  - kind: default_expression
+                  - kind: sizeof_expression
+                  - kind: invocation_expression
+                    has: { field: function, regex: '^nameof$' }
+            - inside: { kind: implicit_parameter }
+    - inside:
+        kind: class_declaration
+        stopBy: end
+        has:
+          kind: declaration_list
+          has:
+            any:
+              - kind: property_declaration
+                all:
+                  - has: { field: name, pattern: $SET }
+                  - has: { field: type, regex: '^DbSet\s*<' }
+              - kind: field_declaration
+                has:
+                  kind: variable_declaration
+                  all:
+                    - has: { field: type, regex: '^DbSet\s*<' }
+                    - has:
+                        kind: variable_declarator
+                        has: { field: name, pattern: $SET }
+    - inside:
+        kind: compilation_unit
+        stopBy: end
+        has:
+          pattern: using Microsoft.EntityFrameworkCore;
+          stopBy: end
+        not:
+          has:
+            stopBy: end
+            any:
+              - any: [{ kind: class_declaration }, { kind: struct_declaration }, { kind: record_declaration }]
+                has: { field: name, regex: '^DbSet$' }
+              - kind: using_directive
+                regex: '\busing\s+DbSet\s*='
+    - not:
+        inside:
+          stopBy: end
+          any: [{ kind: method_declaration }, { kind: local_function_statement }, { kind: lambda_expression }]
+          has:
+            stopBy: end
+            any:
+              - kind: parameter
+                has: { field: name, pattern: $SET }
+              - kind: variable_declarator
+                has: { field: name, pattern: $SET }
+constraints:
+  SET: { kind: identifier }
+  METHOD:
+    regex: '^(First|FirstOrDefault|Single|SingleOrDefault|ToList|ToArray|Any|Count)(Async)?$'
+
+---
 id: csharp-string-concat-in-loop
 language: CSharp
 severity: warning
