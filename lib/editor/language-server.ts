@@ -11,8 +11,10 @@ import {
   DidChangeConfigurationNotification,
   DidChangeWatchedFilesNotification,
   FileChangeType,
+  RegistrationRequest,
   TextDocumentSyncKind,
   TextDocuments,
+  UnregistrationRequest,
   createConnection,
 } from 'vscode-languageserver/node';
 import { TextDocument } from 'vscode-languageserver-textdocument';
@@ -20,7 +22,6 @@ import type {
   ClientCapabilities,
   Connection,
   Diagnostic,
-  Disposable,
   FileEvent,
   InitializeParams,
   InitializeResult,
@@ -32,6 +33,7 @@ import { buildDiagnostics, hoverFor } from './diagnostics.js';
 import { createDismissals } from './dismissals.js';
 import { createEditorDocument, readDiskDocument } from './editor-document.js';
 import { createScanSession, explicitProject } from './scan-session.js';
+import { createProjectWatches } from './project-watches.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
 import { isInside, isRealPathInside } from './workspace-paths.js';
@@ -41,11 +43,6 @@ import type { FixWorkspace } from './fix-edits.js';
 import type { LoadwiseSettings, ScanSession } from './scan-session.js';
 import type { Dismissals } from './types/dismissal.js';
 import { isRecord } from '../shared/system/is-record.js';
-
-interface ProjectWatch {
-  project: string;
-  handle?: Disposable;
-}
 
 /** One workspace folder: its scans, dismissals and the diagnostics last built from them. */
 export interface FolderState {
@@ -156,7 +153,16 @@ function startServer(connection: Connection): void {
   const folders = new Map<string, FolderState>();
   // The latest workspace/configuration request per folder; an older answer arriving later is dropped.
   const settingsRequests = new Map<FolderState, number>();
-  const projectWatches = new Map<FolderState, ProjectWatch>();
+  const watchMethod = DidChangeWatchedFilesNotification.type.method;
+  const projectWatches = createProjectWatches({
+    register: (id, globPattern) =>
+      connection.sendRequest(RegistrationRequest.type, {
+        registrations: [{ id, method: watchMethod, registerOptions: { watchers: [{ globPattern }] } }],
+      }),
+    unregister: (id) =>
+      connection.sendRequest(UnregistrationRequest.type, { unregisterations: [{ id, method: watchMethod }] }),
+    logError: (message) => connection.console.error(message),
+  });
   const published = new Map<string, string>();
   let capabilities: ClientCapabilities = {};
   let initialSettings: Partial<LoadwiseSettings> = {};
@@ -364,36 +370,19 @@ function startServer(connection: Connection): void {
       connection.console.error('Could not read the loadwise settings: ' + String(error));
     }
   }
-  function removeProjectWatch(folder: FolderState): void {
-    projectWatches.get(folder)?.handle?.dispose();
-    projectWatches.delete(folder);
-  }
   function updateProjectWatch(folder: FolderState): void {
     const watch = capabilities.workspace?.didChangeWatchedFiles;
     if (!watch?.dynamicRegistration || folders.get(fileKey(folder.root)) !== folder) return;
     const project = explicitProject(folder.root, settingsFor(folder).project);
-    if (projectWatches.get(folder)?.project === project) return;
-    removeProjectWatch(folder);
-    if (!project) return;
-    const current: ProjectWatch = { project };
-    projectWatches.set(folder, current);
     const pattern = project
-      .split(path.sep)
+      ?.split(path.sep)
       .join('/')
       .replaceAll(/[?*[\]{}]/g, '[$&]');
-    const globPattern = watch.relativePatternSupport ? { baseUri: folder.uri, pattern } : '**/' + pattern;
-    connection.client.register(DidChangeWatchedFilesNotification.type, { watchers: [{ globPattern }] }).then(
-      (handle) => {
-        if (projectWatches.get(folder) !== current) return handle.dispose();
-        current.handle = handle;
-        // Catch changes before the client started delivering events for this project path.
-        folder.session.schedule({ restart: true });
-      },
-      (error: unknown) => {
-        if (projectWatches.get(folder) === current) projectWatches.delete(folder);
-        connection.console.error('Could not watch project ' + project + ': ' + String(error));
-      },
-    );
+    const choice =
+      project && pattern
+        ? { project, pattern: watch.relativePatternSupport ? { baseUri: folder.uri, pattern } : '**/' + pattern }
+        : undefined;
+    projectWatches.update(folder, choice, () => folder.session.schedule({ restart: true }));
   }
   async function addFolder({ uri, name }: WorkspaceFolder): Promise<void> {
     const root = filenameOf(uri);
@@ -432,7 +421,7 @@ function startServer(connection: Connection): void {
     const folder = root === undefined ? undefined : folders.get(fileKey(root));
     if (!folder || root === undefined) return;
     folder.session.dispose();
-    removeProjectWatch(folder);
+    projectWatches.remove(folder);
     folders.delete(fileKey(root));
     settingsRequests.delete(folder);
     // The enclosing folders own its files again, with their own dismissals and settings.
@@ -442,7 +431,6 @@ function startServer(connection: Connection): void {
   function disposeAll(): void {
     disposed = true;
     for (const folder of folders.values()) folder.session.dispose();
-    projectWatches.clear();
     folders.clear();
   }
 
@@ -608,12 +596,16 @@ function startServer(connection: Connection): void {
 
   connection.onShutdown(() => {
     // The protocol is still open here, so unregister watches before dropping their handles.
-    for (const folder of projectWatches.keys()) removeProjectWatch(folder);
+    projectWatches.stop();
     disposeAll();
   });
-  connection.onExit(disposeAll);
+  function closeAll(): void {
+    projectWatches.close();
+    disposeAll();
+  }
+  connection.onExit(closeAll);
   // The protocol library exits the process when the editor goes away; the checkers must not outlive it.
-  process.on('exit', disposeAll);
+  process.on('exit', closeAll);
   documents.listen(connection);
   connection.listen();
 }

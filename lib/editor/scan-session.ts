@@ -13,7 +13,7 @@ import { hasFileWithSuffix, markupSuffixes, polyglotSuffixes, sourceSuffixes } f
 import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
-import { readProjectCheckers } from './project-policy.js';
+import { createProjectCheckerReader } from './project-policy.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -258,6 +258,7 @@ function scanTasks(
 
 function createScanSession(options: ScanSessionOptions): ScanSession {
   const { root, name } = options;
+  const readProjectCheckers = createProjectCheckerReader(root);
   const disposed = new AbortController();
   const reports = new Map<string, CheckerReport>();
   let revision = 0;
@@ -364,7 +365,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   async function selectedCheckers(settings: LoadwiseSettings, scanSignal: AbortSignal): Promise<string[] | undefined> {
     if (!settings.useProjectCheckers) return undefined;
     try {
-      return await readProjectCheckers(root);
+      return await readProjectCheckers(scanSignal);
     } catch (error) {
       if (scanSignal.aborted || disposed.signal.aborted) return;
       clearScan();
@@ -378,6 +379,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     const settings = options.settings();
     if (!settings.enabled) return clearScan();
     const selected = await selectedCheckers(settings, scanSignal);
+    if (scanSignal.aborted || disposed.signal.aborted) return;
     const target = await sourceTarget(settings.project);
     if (scanSignal.aborted || disposed.signal.aborted) return;
     // The incremental watcher always runs all three source checks together.
