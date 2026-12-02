@@ -133,6 +133,54 @@ test('changed-only derives each event base and falls back on missing or unusable
   }
 });
 
+test('rollback and divergent pushes fall back instead of comparing an earlier common ancestor', (context) => {
+  const actionRun = fixture(context);
+  const git = (...args: string[]) => fixtureGit(actionRun.project, ...args);
+  const apiFile = path.join(actionRun.project, 'openapi.json');
+  const api = (paths: object) => JSON.stringify({ openapi: '3.0.0', info: { title: 'Demo', version: '1.0.0' }, paths });
+  fs.writeFileSync(apiFile, api({}));
+  git('init', '-q');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'base with source');
+  const ancestor = git('rev-parse', 'HEAD');
+  git('rm', '--', 'slow.ts');
+  fs.writeFileSync(apiFile, api({ '/demo': { get: { responses: { '200': { description: 'OK' } } } } }));
+  git('add', '--', 'openapi.json');
+  git('commit', '-q', '-m', 'previous push removed source');
+  const previous = git('rev-parse', 'HEAD');
+
+  const event = path.join(actionRun.directory, 'push.json');
+  fs.writeFileSync(event, JSON.stringify({ before: previous }));
+  const options = {
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_EVENT_PATH: event,
+    LOADWISE_CHANGED_ONLY: 'true',
+    LOADWISE_UPLOAD_SARIF: 'false',
+    LOADWISE_ANNOTATIONS: 'false',
+  };
+  git('checkout', '--detach', '-q', ancestor);
+  const gatedRollback = actionRun.run({ ...options, LOADWISE_CHECKERS: 'rel', LOADWISE_FAIL_ON: 'contract' });
+  assert.equal(gatedRollback.outputs['exit-code'], '2', gatedRollback.stderr);
+  assert.match(gatedRollback.stderr, /The contract-gated scan is incomplete/);
+  const rollback = actionRun.run(options);
+  assert.equal(rollback.outputs['exit-code'], '1', rollback.stderr);
+  assert.match(rollback.stderr, /earlier commit is outside HEAD's history.*running a full scan/);
+  assert.match(rollback.stdout, /^Scope: .* \(all files\)/m);
+
+  fs.writeFileSync(path.join(actionRun.project, 'other.ts'), 'export const score = 1;\n');
+  git('add', '--', 'other.ts');
+  git('commit', '-q', '-m', 'divergent push');
+  const divergent = actionRun.run(options);
+  assert.equal(divergent.outputs['exit-code'], '1', divergent.stderr);
+  assert.match(divergent.stderr, /earlier commit is outside HEAD's history.*running a full scan/);
+  assert.match(divergent.stdout, /^Scope: .* \(all files\)/m);
+
+  const override = actionRun.run({ ...options, LOADWISE_BASE_SHA: previous });
+  assert.ok(['0', '1'].includes(override.outputs['exit-code']), override.stderr);
+  assert.doesNotMatch(override.stderr, /running a full scan/);
+  assert.match(override.stdout, new RegExp(`^Scope: .* \\(changed since ${previous}\\)`, 'm'));
+});
+
 test('changed-only contract gating reports an incomplete comparison when the base cannot be used', (context) => {
   const actionRun = fixture(context);
   const git = (...args: string[]) => fixtureGit(actionRun.project, ...args);

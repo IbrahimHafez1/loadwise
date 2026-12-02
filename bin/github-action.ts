@@ -52,14 +52,24 @@ function eventBase(): unknown {
     return payload.pull_request.base.sha;
 }
 
-function changedOnlyBase(directory: string): string | undefined {
+const unavailableBaseWarning =
+  'Warning: changed-only has no usable base commit; running a full scan. Fetch the base and full history with actions/checkout fetch-depth: 0.';
+const nonFastForwardWarning = "Warning: the push's earlier commit is outside HEAD's history; running a full scan.";
+
+function changedOnlyComparison(directory: string): { base: string } | { warning: string } {
   const base = LOADWISE_BASE_SHA || eventBase();
-  if (typeof base !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(base) || /^0+$/.test(base)) return;
+  if (typeof base !== 'string' || !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(base) || /^0+$/.test(base))
+    return { warning: unavailableBaseWarning };
   try {
-    if (mergeBaseSince(base, directory).base) return base;
+    const commonAncestor = mergeBaseSince(base, directory).base;
+    // Changed-since compares against the common ancestor, which can omit reintroduced files on a force push.
+    if (commonAncestor && GITHUB_EVENT_NAME === 'push' && !LOADWISE_BASE_SHA && commonAncestor !== base.toLowerCase())
+      return { warning: nonFastForwardWarning };
+    if (commonAncestor) return { base };
   } catch {
     // Checkouts with incomplete history still run the check in full.
   }
+  return { warning: unavailableBaseWarning };
 }
 
 function requiresContractBase(directory: string): boolean {
@@ -79,12 +89,10 @@ async function run(): Promise<number> {
   let incompleteContractComparison = false;
   if (LOADWISE_CHANGED_ONLY === 'true') {
     const absoluteDirectory = path.resolve(directory);
-    const base = changedOnlyBase(absoluteDirectory);
-    if (base) args.push('--changed-since', base);
+    const comparison = changedOnlyComparison(absoluteDirectory);
+    if ('base' in comparison) args.push('--changed-since', comparison.base);
     else {
-      console.warn(
-        'Warning: changed-only has no usable base commit; running a full scan. Fetch the base and full history with actions/checkout fetch-depth: 0.',
-      );
+      console.warn(comparison.warning);
       incompleteContractComparison = requiresContractBase(absoluteDirectory);
       if (incompleteContractComparison)
         console.error(

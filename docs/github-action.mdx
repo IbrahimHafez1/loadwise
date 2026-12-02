@@ -36,6 +36,8 @@ jobs:
 
 For `changed-only`, a pull request uses its base SHA, a push uses its `before` SHA, and a merge queue run uses the `merge_group` base SHA. Set `base-sha` to override the event, including for other triggers. Use `actions/checkout` with `fetch-depth: 0` and make sure it has the base commit. If the base is missing, all zeros, invalid, or cannot be compared with `HEAD`, the action warns and runs a full scan.
 
+An event-derived push base must be an ancestor of `HEAD`. Rollbacks and divergent force pushes fall back to a full source scan since a common ancestor can omit files reintroduced by the push. An explicit `base-sha` still uses the regular changed-since comparison.
+
 When reliability is selected and `fail-on: contract` is set, an unusable base leaves the API contract comparison incomplete. The action runs the full source scan and reports exit code 2 without uploading the incomplete SARIF report.
 
 The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.
