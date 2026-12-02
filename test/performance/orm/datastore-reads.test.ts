@@ -5,7 +5,7 @@ import { lint } from '../helpers.js';
 const searchClients = {
   'node_modules/@elastic/elasticsearch/index.d.ts': `export class Client {
     get(query: object): Promise<{ next: string }>;
-    search(query: object): Promise<{ next: string }>;
+    search(query: object): Promise<{ next: string; hits: { hits: { sort: string }[] } }>;
     mget(query: object): Promise<object>;
     msearch(query: object): Promise<object>;
   }`,
@@ -37,6 +37,30 @@ test('repeated independent search-engine reads use package evidence and suggest 
   assert.match(findings[1].message, /msearch/);
 });
 
+test('search reads that carry a result into the next request stay quiet', () => {
+  const source = `import { Client } from '@elastic/elasticsearch';
+    declare const elastic: Client;
+    export async function consume(pageCount: number, stable: string) {
+      let after: string | undefined;
+      for (let page = 0; page < pageCount; page++) {
+        const result = await elastic.search({ search_after: after });
+        after = result.hits.hits.at(-1)?.sort;
+      }
+      for (let page = 0; page < pageCount; page++) {
+        after = (await elastic.search({ search_after: after })).hits.hits.at(-1)?.sort;
+      }
+      for (let page = 0; page < pageCount; page++) {
+        const result = await elastic.search({ search_after: after });
+        { const result = { next: stable }; after = result.next; }
+      }
+    }`;
+  const findings = lint(source, searchClients).filter(({ ruleId }) => ruleId === 'orm-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ line, ruleId }) => [line, ruleId]),
+    [[13, 'orm-query-in-loop']],
+  );
+});
+
 test('DynamoDB point reads are recognized by SDK client and command types', () => {
   const files = {
     'node_modules/@aws-sdk/client-dynamodb/index.d.ts': `export class DynamoDBClient {
@@ -61,11 +85,19 @@ test('DynamoDB point reads are recognized by SDK client and command types', () =
       for (const id of ids) await document.send(new BatchGetCommand({ ids: [id] }));
       for (const id of ids) await memory.send(new GetCommand({ Key: { id } }));
       for (const id of ids) cursor = (await document.send(new GetCommand({ Key: { id, cursor } }))).next;
+      for (const id of ids) {
+        const result = await document.send(new GetCommand({ Key: { id, cursor } }));
+        cursor = result.next;
+      }
+      for (const id of ids) {
+        await document.send(new GetCommand({ Key: { id, cursor } }));
+        cursor = id;
+      }
     }`;
   const findings = lint(source, files).filter(({ ruleId }) => ruleId === 'orm-query-in-loop');
   assert.deepEqual(
     findings.map(({ line }) => line),
-    [6, 7],
+    [6, 7, 17],
   );
   assert.ok(findings.every(({ message }) => /BatchGet.*unprocessed keys/.test(message)));
 });
@@ -162,6 +194,14 @@ test('Supabase collection reads distinguish executed queries, bounds and single-
       res.json(await supabase.from('notes').select('*', rows));
       res.json(await supabase.from('notes').select('*', changed));
       res.json(supabase.from('notes').select('id'));
+    }
+    export async function batches(ids: number[], chunks: number[][]) {
+      for (const chunk of chunks) await supabase.from('notes').select('id').in('id', chunk);
+      for (let offset = 0; offset < ids.length; offset += 100) {
+        const chunk = ids.slice(offset, offset + 100);
+        await supabase.from('notes').select('id').in('id', chunk).eq('status', 'active');
+      }
+      for (const id of ids) await supabase.from('notes').select('id').in('id', [id]);
     }`;
   const findings = lint(source, files).filter(({ ruleId }) =>
     ['unbounded-list-query', 'orm-query-in-loop'].includes(ruleId),
@@ -177,6 +217,7 @@ test('Supabase collection reads distinguish executed queries, bounds and single-
       [33, 'unbounded-list-query'],
       [41, 'unbounded-list-query'],
       [42, 'unbounded-list-query'],
+      [51, 'orm-query-in-loop'],
     ],
   );
   assert.match(findings[1].message, /server.*cap/);

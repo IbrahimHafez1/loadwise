@@ -79,6 +79,9 @@ test('reports returned MikroORM collection reads with the correct overload optio
       @Get('f') f() { return repository.findAll({ where: { id: userId } }); }
       @Get('g') g() { return local.findAll(); }
       background() { return repository.findAll(); }
+      @Get('keys') keys() { return manager.find('Item', [1, -2, 'three']); }
+      @Get('filters') filters() { return manager.find('Item', [{ name: 'x' }, { name: 'y' }]); }
+      @Get('spread') spread() { return manager.find('Item', [...ids]); }
     }`;
   const found = lint(source, owned).filter(({ ruleId }) => ruleId === RULE_ID);
   assert.deepEqual(
@@ -86,6 +89,8 @@ test('reports returned MikroORM collection reads with the correct overload optio
     [
       [13, RULE_ID],
       [14, RULE_ID],
+      [22, RULE_ID],
+      [23, RULE_ID],
     ],
   );
   assert.match(found[0].message, /find\(\) has no row limit/);

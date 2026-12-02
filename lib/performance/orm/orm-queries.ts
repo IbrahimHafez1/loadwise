@@ -6,7 +6,7 @@ import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import { modelFallback } from '../models/index.js';
 import { declaredTypeormOwner, isTypeormPackage, methodOwner, symbolOwner, typeormImportOf } from './orm-owners.js';
 import { returnedRowMap, checkTypeormProjection, isWhereOnlyOptions } from './typeorm-projection.js';
-import { datastoreReadOwner, reusesAssignedDatastoreResult } from '../datastores/repeated-reads.js';
+import { datastoreRead, skipsDatastoreRead } from '../datastores/repeated-reads.js';
 import { supabaseReadSteps } from '../datastores/supabase.js';
 import type {
   AwaitExpression,
@@ -619,10 +619,10 @@ function checkOrmQuery(call: CallExpression, context: PerformanceRuleContext) {
   const repeated = context.isRepeated(call);
   if (!length && !repeated && !exists && !rowMap) return;
   if (repeated && propertyAccess) {
-    const owner = datastoreReadOwner(call, propertyAccess, context);
-    if (owner) {
-      if (!reusesAssignedDatastoreResult(call)) {
-        reportLoopQuery(call, { owner, name, write: false, recognisedFromSource: false }, context);
+    const read = datastoreRead(call, propertyAccess, context);
+    if (read) {
+      if (!skipsDatastoreRead(call, read, context.checker)) {
+        reportLoopQuery(call, { owner: read.owner, name, write: false, recognisedFromSource: false }, context);
       }
       return;
     }

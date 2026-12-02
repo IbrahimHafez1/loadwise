@@ -203,6 +203,26 @@ const sequelizeList: ListRecogniser = (call, access, context) => {
   return { label: `${method}()`, top: call, reportNode: access.name, idList: idListOf(where, undefined) };
 };
 
+function isMikroOrmKeyList(where: Expression | undefined): boolean {
+  const filter = unwrap(where);
+  // An array of filter objects is an OR, which can match more rows than it has elements.
+  return (
+    !!filter &&
+    ts.isArrayLiteralExpression(filter) &&
+    filter.elements.every((element) => {
+      const value = unwrap(element);
+      return (
+        ts.isStringLiteralLike(value) ||
+        ts.isNumericLiteral(value) ||
+        ts.isBigIntLiteral(value) ||
+        (ts.isPrefixUnaryExpression(value) &&
+          (value.operator === ts.SyntaxKind.MinusToken || value.operator === ts.SyntaxKind.PlusToken) &&
+          ts.isNumericLiteral(value.operand))
+      );
+    })
+  );
+}
+
 const mikroOrmList: ListRecogniser = (call, access, context) => {
   const method = access.name.text;
   if ((method !== 'find' && method !== 'findAll') || methodOwner(access.name, context.checker) !== 'MikroORM') return;
@@ -214,7 +234,7 @@ const mikroOrmList: ListRecogniser = (call, access, context) => {
   if (!lacksLimit(options, 'limit')) return;
   const where = method === 'find' ? parameters[0] : objectProperty(unwrap(options), 'where');
   const table = querySite(call, context.checker)?.table;
-  if (pinsUniqueRow(where, table)) return;
+  if (isMikroOrmKeyList(where) || pinsUniqueRow(where, table)) return;
   return { label: `${method}()`, top: call, reportNode: access.name, idList: idListOf(where, table) };
 };
 

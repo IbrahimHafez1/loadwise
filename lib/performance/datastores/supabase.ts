@@ -51,6 +51,7 @@ function selectsHeadOnly(options: Expression | undefined, checker: CheckerAdapte
 function supabaseRead(call: CallExpression, context: PerformanceRuleContext) {
   let current = call;
   const steps = new Set<string>();
+  const inValues: Expression[] = [];
   let previous: string | undefined;
   let headOnly = false;
   while (ts.isPropertyAccessExpression(current.expression)) {
@@ -62,13 +63,14 @@ function supabaseRead(call: CallExpression, context: PerformanceRuleContext) {
         declaredInPackage(access, context.checker, packages) &&
         context.isPackageType(access.expression, packages, ['SupabaseClient'])
       )
-        return { steps, headOnly };
+        return { steps, headOnly, inValues };
       return;
     }
     const receiver = ts.skipOuterExpressions(access.expression);
     if (!supabaseReadSteps.has(method) || !ts.isCallExpression(receiver)) return;
     steps.add(method);
     if (method === 'select') headOnly = selectsHeadOnly(current.arguments[1], context.checker);
+    if (method === 'in' && current.arguments[1]) inValues.push(current.arguments[1]);
     previous = method;
     current = receiver;
   }
