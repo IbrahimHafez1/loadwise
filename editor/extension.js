@@ -67,6 +67,7 @@ export function activate(context) {
   stopDiscovering = stopDiscovery;
   let checking;
   let checkAgain = false;
+  let warnedSearchFailure = false;
   function start() {
     if (
       deactivated ||
@@ -118,16 +119,27 @@ export function activate(context) {
     return promise;
   }
   async function discoverInputs() {
+    let searchFailed;
     do {
       checkAgain = false;
+      searchFailed = false;
       for (const folder of vscode.workspace.workspaceFolders ?? []) {
         if (token.isCancellationRequested || !vscode.workspace.isTrusted) return;
         if (folder.uri.scheme !== 'file') continue;
         const project = vscode.workspace.getConfiguration('loadwise', folder.uri).get('project');
         if (typeof project === 'string' && project.trim()) return start();
-        const [match] = await vscode.workspace
-          .findFiles(new vscode.RelativePattern(folder, inputGlob), ignoredInputGlob, 1, token)
-          .catch(() => []);
+        let match;
+        try {
+          [match] = await vscode.workspace.findFiles(
+            new vscode.RelativePattern(folder, inputGlob),
+            ignoredInputGlob,
+            1,
+            token,
+          );
+        } catch {
+          searchFailed = true;
+          continue;
+        }
         if (
           !token.isCancellationRequested &&
           match &&
@@ -137,6 +149,18 @@ export function activate(context) {
         }
       }
     } while (checkAgain && !token.isCancellationRequested);
+    if (
+      searchFailed &&
+      !warnedSearchFailure &&
+      !token.isCancellationRequested &&
+      vscode.workspace.isTrusted &&
+      !starting
+    ) {
+      warnedSearchFailure = true;
+      void vscode.window.showWarningMessage(
+        'Loadwise could not search the workspace for supported files. Run Loadwise: Rescan Workspace to start it manually.',
+      );
+    }
   }
 
   function startWhenReady() {

@@ -16,6 +16,7 @@ interface MockState {
   >;
   filesByFolder: Map<string, string[]>;
   checkedFolders: string[];
+  warnings: string[];
   project?: string;
   beforeFind: () => Promise<void>;
   commands: Map<string, () => Promise<void>>;
@@ -36,6 +37,7 @@ const state: MockState = {
   configurationListeners: [],
   filesByFolder: new Map(),
   checkedFolders: [],
+  warnings: [],
   beforeFind: async () => {},
   commands: new Map(),
   requests: [],
@@ -68,6 +70,7 @@ function reset() {
   state.configurationListeners = [];
   state.filesByFolder = new Map([['/repo', ['src/app.ts']]]);
   state.checkedFolders = [];
+  state.warnings = [];
   state.project = undefined;
   state.beforeFind = async () => {};
   state.commands.clear();
@@ -232,6 +235,47 @@ test('a dormant extension starts when its local workspace gains a custom project
   state.project = 'config/custom.json';
   await changed('loadwise.project', '/notes');
   assert.equal(state.startCalls, 1, 'setting a project triggers startup without a file event');
+  await extension.deactivate();
+});
+
+test('a failed workspace search reports a single warning and a later event can recover', async () => {
+  const extension = await loadExtension();
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/repo' } }];
+  state.beforeFind = async () => {
+    throw new Error('file search unavailable');
+  };
+  await extension.activate({ asAbsolutePath: (file) => file, subscriptions: [] });
+  assert.equal(state.startCalls, 0);
+  assert.equal(state.warnings.length, 1);
+  assert.match(state.warnings[0], /Loadwise: Rescan Workspace/);
+  const folderChanged = async () => {
+    for (const listener of state.folderListeners) listener();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  await folderChanged();
+  assert.equal(state.startCalls, 0);
+  assert.equal(state.warnings.length, 1, 'repeated failures do not repeat the warning');
+  state.beforeFind = async () => {};
+  await folderChanged();
+  assert.equal(state.startCalls, 1);
+  await extension.deactivate();
+});
+
+test('a failed root search does not block a supported local root', async () => {
+  const extension = await loadExtension();
+  reset();
+  state.workspaceFolders = [
+    { uri: { scheme: 'file', fsPath: '/unavailable' } },
+    { uri: { scheme: 'file', fsPath: '/repo' } },
+  ];
+  state.beforeFind = async () => {
+    if (state.checkedFolders.at(-1) === '/unavailable') throw new Error('file search unavailable');
+  };
+  await extension.activate({ asAbsolutePath: (file) => file, subscriptions: [] });
+  assert.deepEqual(state.checkedFolders, ['/unavailable', '/repo']);
+  assert.equal(state.startCalls, 1);
+  assert.deepEqual(state.warnings, []);
   await extension.deactivate();
 });
 

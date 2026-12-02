@@ -52,6 +52,9 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
                 };
               },
             };
+            export const window = {
+              showWarningMessage(message) { state.warnings.push(message); return Promise.resolve(); },
+            };
             export const commands = {
               registerCommand(name, handler) {
                 state.commands.set(name, handler);
