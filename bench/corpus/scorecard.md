@@ -189,7 +189,7 @@ Manifest repositories: 17
 | upload-without-size-limit             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | webhook-missing-idempotency-check     | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | switch-not-exhaustive                 | medium   |   2 |   8 |      0 |     10 |      20% (10) |                  4% |   100% (2) |              22% | no  | measured   |
-| throw-non-error                       | medium   |   5 |   3 |      0 |      8 |       63% (8) |                 29% |   100% (5) |              55% | no  | thin       |
+| throw-non-error                       | medium   |   5 |   3 |      0 |      8 |       63% (8) |                 29% |   100% (5) |              55% | yes | thin       |
 | unbounded-promise-all                 | high     |   8 |   4 |      0 |     12 |      67% (12) |                 39% |   100% (8) |              69% | no  | measured   |
 | unguarded-boundary-access             | medium   |   8 |   4 |      0 |     12 |      67% (12) |                 39% |   100% (8) |              69% | yes | measured   |
 | async-callback-unhandled-rejection    | high     |   8 |   2 |      0 |     11 |      80% (10) |                 49% |   100% (8) |              69% | yes | measured   |

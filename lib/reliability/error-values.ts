@@ -6,6 +6,8 @@ import { isIgnoredSource } from './source-helpers.js';
 import { findingAt, insideNestedFunction, outermostWrapper } from './resource-leaks.js';
 import { errorCausePlan, planErrorCause } from './error-cause-plan.js';
 import type { CauseFinding } from './error-cause-plan.js';
+import { planThrownString, throwStringPlan } from './throw-string-plan.js';
+import type { ThrowStringFinding } from './throw-string-plan.js';
 import {
   isUnshadowedGlobal,
   resolveImportedBinding,
@@ -172,24 +174,58 @@ function nonErrorValueKind(expression: Expression, checker: CheckerAdapter | und
   return undefined;
 }
 
+function handlesLocalFallback(clause: CatchClause, checker: CheckerAdapter | undefined): boolean {
+  const final = clause.block.statements.at(-1);
+  if (!final || !ts.isReturnStatement(final)) return false;
+  if (!clause.variableDeclaration) return true;
+  const binding = caughtError(clause, checker);
+  return binding !== undefined && !mentions(clause, binding, checker);
+}
+
+function returnsLocalFallback(
+  node: ThrowStatement,
+  checker: CheckerAdapter | undefined,
+  fallbackByCatch: WeakMap<CatchClause, boolean>,
+): boolean {
+  let child: Node = node;
+  for (let parent = node.parent; parent; parent = parent.parent) {
+    if (ts.isFunctionLike(parent) || ts.isClassLike(parent)) return false;
+    if (ts.isTryStatement(parent) && parent.tryBlock === child && parent.catchClause) {
+      const clause = parent.catchClause;
+      const cached = fallbackByCatch.get(clause);
+      if (cached !== undefined) return cached;
+      const accepted = handlesLocalFallback(clause, checker);
+      fallbackByCatch.set(clause, accepted);
+      return accepted;
+    }
+    child = parent;
+  }
+  return false;
+}
+
 function checkThrowNonError(
   node: ThrowStatement,
   sourceFile: SourceFile,
   file: string,
   checker: CheckerAdapter | undefined,
   findings: Finding[],
+  fallbackByCatch: WeakMap<CatchClause, boolean>,
 ) {
-  const kind = node.expression && nonErrorValueKind(node.expression, checker);
-  if (!kind) return;
-  findings.push(
-    findingAt(
-      sourceFile,
-      file,
-      node,
-      'throw-non-error',
-      `This throws ${kind}, which has no stack trace and fails \`instanceof Error\` checks. Throw an Error (or a subclass) instead.`,
-    ),
+  const expression = node.expression && unwrapExpression(node.expression);
+  const kind = expression && nonErrorValueKind(expression, checker);
+  if (!kind || returnsLocalFallback(node, checker, fallbackByCatch)) return;
+  const finding: ThrowStringFinding = findingAt(
+    sourceFile,
+    file,
+    node,
+    'throw-non-error',
+    `This throws ${kind}, which has no stack trace and fails \`instanceof Error\` checks. Throw an Error (or a subclass) instead.`,
   );
+  if (checker && expression && ts.isStringLiteralLike(expression)) {
+    const edit = planThrownString(expression, checker);
+    if (edit) finding[throwStringPlan] = { source: sourceFile.text, edit };
+  }
+  findings.push(finding);
 }
 
 function isFailureLog(node: Node): boolean {
@@ -303,12 +339,14 @@ function checkErrorValues(
 ): Finding[] {
   if (isIgnoredSource(sourceFile, file) || looseFolder.test(file.replaceAll('\\', '/'))) return [];
   const findings: Finding[] = [];
+  const fallbackByCatch = new WeakMap<CatchClause, boolean>();
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isCatchClause(node)) {
       const rethrow = checkRethrowWithoutCause(node, sourceFile, file, checker, supportsErrorOptions);
       if (rethrow) findings.push(rethrow);
       checkLoggedWithoutStack(node, sourceFile, file, checker, findings);
-    } else if (ts.isThrowStatement(node)) checkThrowNonError(node, sourceFile, file, checker, findings);
+    } else if (ts.isThrowStatement(node))
+      checkThrowNonError(node, sourceFile, file, checker, findings, fallbackByCatch);
   });
   return findings;
 }

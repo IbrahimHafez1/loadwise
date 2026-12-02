@@ -24,6 +24,52 @@ function errorRules(source: string, useChecker = true): string[] {
 const rethrown = ['error-rethrown-without-cause'];
 const logged = ['error-logged-without-stack'];
 
+test('a local parser fallback consumes a private thrown sentinel', () => {
+  const sentinel = 'function parse() { try { throw undefined; } catch { return { enabled: true }; } }';
+  assert.deepEqual(errorRules(sentinel), []);
+  assert.deepEqual(errorRules(sentinel, false), []);
+  for (const escaping of [
+    'function parse() { throw "invalid"; }',
+    'function parse() { try { throw "invalid"; } catch (reason) { return reason; } }',
+    'function parse() { try { try { throw "invalid"; } catch (reason) { throw reason; } } catch { return null; } }',
+    'function parse() { try { register(() => { throw "later"; }); } catch { return null; } }',
+  ]) {
+    assert.ok(errorRules(escaping).includes('throw-non-error'), escaping);
+  }
+});
+
+test('a thrown string literal produces an individual review edit only for the built-in Error', async (context) => {
+  const root = tempDirectory(context, 'loadwise-throw-values-');
+  const examples = [
+    { source: "export function fail() { throw /* keep */ 'failure'; }", fix: true },
+    { source: "export function fail(Error: (text: string) => unknown) { throw 'failure'; }" },
+    {
+      source: "import { Error } from './domain.js'; export function fail() { throw 'failure'; }",
+      extras: { 'domain.ts': 'export class Error {}' },
+    },
+    { source: "globalThis.Error = TypeError; export function fail() { throw 'failure'; }" },
+    { source: "Object.defineProperty(globalThis, 'Error', { value: TypeError }); throw 'failure';" },
+    { source: "export function fail(detail: string) { throw 'failed: ' + detail; }" },
+  ];
+  await loadBuilders();
+  for (const [index, { source, extras, fix }] of examples.entries()) {
+    const file = path.join(root, `case-${index}.ts`);
+    fs.writeFileSync(file, source);
+    const findings = withProgram(source, extras ?? noPackages, (program, sourceFile) =>
+      checkErrorValues(sourceFile, file, program.getTypeChecker()),
+    ).filter(({ ruleId }) => ruleId === 'throw-non-error');
+    assert.equal(findings.length, 1, source);
+    attachSiteFixes(findings, { comments: false });
+    const edit = findings[0].fix;
+    if (fix) {
+      assert.equal(edit?.requiresReview, true, source);
+      assert.match(edit.note ?? '', /caught value/);
+      assert.equal(applyChangesToText(source, edit.changes).text, source.replace("'failure'", "new Error('failure')"));
+      assert.equal(fs.readFileSync(file, 'utf8'), source);
+    } else assert.equal(edit, undefined, source);
+  }
+});
+
 test('Error cause previews preserve messages and literal options only on supported targets', (context) => {
   const root = tempDirectory(context, 'loadwise-error-cause-');
   const source = [
