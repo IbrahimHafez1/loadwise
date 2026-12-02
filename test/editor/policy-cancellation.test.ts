@@ -222,3 +222,32 @@ test('a cancelled editor pack read closes the file and skips the remaining stale
   assert.equal(firstPackOpens, 2);
   assert.ok(opens.mock.calls.every(({ arguments: [file] }) => file !== nextFilename));
 });
+
+test('manual scans recheck readiness at the queued start', async (context) => {
+  const root = tempProject(context, {});
+  let reads = 0;
+  let ready = true;
+  const scan = createScanSession({
+    root,
+    name: 'queued settings fixture',
+    defaultCli: '',
+    settings() {
+      reads++;
+      return { enabled: false, project: '', cli: '', severity: 'default', codeLens: true, useProjectCheckers: false };
+    },
+    log() {},
+    logError(message) {
+      assert.fail(message);
+    },
+    onReports() {},
+    onStatus() {},
+  });
+  context.after(() => scan.dispose());
+  const pending = scan.scanNow(() => ready);
+  ready = false;
+  assert.equal(await pending, false);
+  assert.equal(reads, 0);
+  ready = true;
+  assert.equal(await scan.scanNow(() => ready), true);
+  assert.equal(reads, 1);
+});
