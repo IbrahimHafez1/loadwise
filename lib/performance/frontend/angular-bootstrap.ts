@@ -1,8 +1,9 @@
 import { ts } from '../engine/compiler.js';
 import { initializerOf, propertyName } from '../schema/ts-helpers.js';
-import { ANGULAR_MODULES, importedName, walkAll, walkSkippingFunctions } from './frontend-helpers.js';
+import { ANGULAR_MODULES, importedName, walkSkippingFunctions } from './frontend-helpers.js';
+import { collectEdges, exportedConstEnums } from '../../maintainability/architecture/architecture.js';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
-import type { Expression, SourceFile, Statement } from 'typescript';
+import type { CallExpression, Expression, Node, SourceFile, StringLiteralLike } from 'typescript';
 
 const angularBrowser = ['@angular/platform-browser'];
 const zonelessProviders = new Set(['provideZonelessChangeDetection', 'provideExperimentalZonelessChangeDetection']);
@@ -14,8 +15,7 @@ function literalValue(expression: Expression | undefined, checker: CheckerAdapte
   return ts.isIdentifier(value) || ts.isPropertyAccessExpression(value) ? initializerOf(value, checker) : value;
 }
 
-function hasZonelessProvider(expression: Expression | undefined, checker: CheckerAdapter): boolean {
-  const config = literalValue(expression, checker);
+function hasZonelessProvider(config: Node | undefined, checker: CheckerAdapter): boolean {
   if (!config || !ts.isObjectLiteralExpression(config) || config.properties.some(ts.isSpreadAssignment)) return false;
   const providers = config.properties.find((property) => propertyName(property) === 'providers');
   if (!providers || !ts.isPropertyAssignment(providers)) return false;
@@ -27,70 +27,168 @@ function hasZonelessProvider(expression: Expression | undefined, checker: Checke
   return names.some((name) => name && zonelessProviders.has(name)) && !names.includes('provideZoneChangeDetection');
 }
 
-function runtimeModuleSpecifier(statement: Statement): Expression | undefined {
-  if (ts.isExportDeclaration(statement)) {
-    const named = statement.exportClause;
-    if (
-      statement.isTypeOnly ||
-      (named &&
-        ts.isNamedExports(named) &&
-        named.elements.length > 0 &&
-        named.elements.every((entry) => entry.isTypeOnly))
-    )
-      return;
-    return statement.moduleSpecifier;
-  }
-  if (!ts.isImportDeclaration(statement) || statement.importClause?.isTypeOnly) return;
-  const named = statement.importClause?.namedBindings;
-  if (
-    !statement.importClause?.name &&
-    named &&
-    ts.isNamedImports(named) &&
-    named.elements.every((entry) => entry.isTypeOnly)
-  )
-    return;
-  return statement.moduleSpecifier;
+function moduleSource(literal: StringLiteralLike | undefined, checker: CheckerAdapter): SourceFile | undefined {
+  if (!literal) return;
+  return checker
+    .getSymbolAtLocation(literal)
+    ?.declarations?.find(
+      (declaration): declaration is SourceFile => ts.isSourceFile(declaration) && !declaration.isDeclarationFile,
+    );
 }
 
-function reachableSources(root: SourceFile, checker: CheckerAdapter): ReadonlySet<string> {
+function isRuntimeExport(literal: StringLiteralLike, checker: CheckerAdapter): boolean {
+  const statement = literal.parent;
+  if (!ts.isExportDeclaration(statement) || !statement.exportClause || !ts.isNamedExports(statement.exportClause))
+    return true;
+  return statement.exportClause.elements.some((element) => {
+    if (element.isTypeOnly) return false;
+    const symbol = checker.getSymbolAtLocation(element.propertyName ?? element.name);
+    if (!symbol) return true;
+    const value = symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+    return !value.declarations?.length || Boolean(value.flags & ts.SymbolFlags.Value);
+  });
+}
+
+function runtimeDependencies({ program, checker }: PerformanceRuleContext) {
+  const options = program.getCompilerOptions();
+  const cached = new Map<SourceFile, readonly SourceFile[]>();
+  const constEnums = new Map<SourceFile, readonly string[]>();
+  return (source: SourceFile): readonly SourceFile[] => {
+    const existing = cached.get(source);
+    if (existing) return existing;
+    const targets = new Map<string, SourceFile>();
+    const preserve = options.verbatimModuleSyntax || /\.[cm]?jsx?$/i.test(source.fileName);
+    const edges = collectEdges(
+      source,
+      source.fileName,
+      (_specifier, _filename, literal) => {
+        if (!literal || (!preserve && !isRuntimeExport(literal, checker))) return;
+        const target = moduleSource(literal, checker);
+        if (target) targets.set(target.fileName, target);
+        return target?.fileName;
+      },
+      options,
+    );
+    const dependencies = edges.flatMap(({ to, constEnumNames }) => {
+      const target = targets.get(to);
+      if (!target) return [];
+      if (constEnumNames?.length) {
+        const enums = constEnums.get(target) ?? exportedConstEnums(target);
+        constEnums.set(target, enums);
+        if (constEnumNames.every((name) => enums.includes(name))) return [];
+      }
+      return [target];
+    });
+    cached.set(source, dependencies);
+    return dependencies;
+  };
+}
+
+function directBody(call: CallExpression, checker: CheckerAdapter): Node | undefined {
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return ts.skipOuterExpressions(callee.body);
+  if (!ts.isIdentifier(callee)) return;
+  const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
+  if (declaration && ts.isFunctionDeclaration(declaration)) return declaration.body;
+  const value = literalValue(callee, checker);
+  if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)))
+    return ts.skipOuterExpressions(value.body);
+}
+
+function walkInvokedCalls(source: SourceFile, checker: CheckerAdapter, visit: (call: CallExpression) => void): void {
+  const visited = new Set<Node>();
+  const pending: Node[] = [source];
+  while (pending.length) {
+    const root = pending.pop();
+    if (!root || visited.has(root)) continue;
+    visited.add(root);
+    walkSkippingFunctions(root, (node) => {
+      if (!ts.isCallExpression(node)) return;
+      visit(node);
+      const body = directBody(node, checker);
+      if (body?.getSourceFile() === source && !ts.isFunctionLike(body)) pending.push(body);
+    });
+  }
+}
+
+function importSource(node: Node, checker: CheckerAdapter): SourceFile | undefined {
+  let declaration: Node | undefined = checker.getSymbolAtLocation(node)?.declarations?.[0];
+  while (declaration && !ts.isSourceFile(declaration)) {
+    if (ts.isImportSpecifier(declaration) && declaration.isTypeOnly) return;
+    if (ts.isImportDeclaration(declaration)) {
+      if (!declaration.importClause?.isTypeOnly && ts.isStringLiteralLike(declaration.moduleSpecifier))
+        return moduleSource(declaration.moduleSpecifier, checker);
+      return;
+    }
+    declaration = declaration.parent;
+  }
+}
+
+// A single entry point can bootstrap several distinct applications using inline configs.
+// Follow the imports used by this configuration rather than the entire entry point.
+function inlineConfigSources(config: Node, checker: CheckerAdapter): SourceFile[] {
+  const sources = new Set<SourceFile>();
+  const visited = new Set<Node>();
+  const pending = [config];
+  const file = config.getSourceFile();
+  while (pending.length) {
+    const node = pending.pop();
+    if (!node || visited.has(node) || ts.isTypeNode(node)) continue;
+    visited.add(node);
+    if (ts.isIdentifier(node)) {
+      const source = importSource(node, checker);
+      if (source) sources.add(source);
+      const value = source ? undefined : initializerOf(node, checker);
+      if (value?.getSourceFile() === file) pending.push(value);
+      continue;
+    }
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const target = node.arguments[0];
+      const source = target && ts.isStringLiteralLike(target) && moduleSource(target, checker);
+      if (source) sources.add(source);
+    }
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return [...sources];
+}
+
+function reachableSources(roots: SourceFile[], dependencies: (source: SourceFile) => readonly SourceFile[]) {
   const visited = new Set<string>();
-  const pending = [root];
+  const pending = [...roots];
   while (pending.length) {
     const source = pending.pop();
     if (!source || visited.has(source.fileName)) continue;
     visited.add(source.fileName);
-    const enqueue = (target: Expression | undefined) => {
-      if (!target || !ts.isStringLiteralLike(target)) return;
-      const declarations = checker.getSymbolAtLocation(target)?.declarations ?? [];
-      pending.push(...declarations.filter(ts.isSourceFile).filter((declaration) => !declaration.isDeclarationFile));
-    };
-    for (const statement of source.statements) enqueue(runtimeModuleSpecifier(statement));
-    // Angular routes can reach a component without a static import from the owning application.
-    walkAll(source, (node) => {
-      if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) enqueue(node.arguments[0]);
-    });
+    pending.push(...dependencies(source));
   }
   return visited;
 }
 
-function bootstrapModes({ program, checker }: PerformanceRuleContext): ReadonlyMap<string, boolean> {
+function bootstrapModes(context: PerformanceRuleContext): ReadonlyMap<string, boolean> {
+  const { program, checker } = context;
   const cached = zonelessByProgram.get(program);
   if (cached) return cached;
   const modes = new Map<string, boolean>();
+  const dependencies = runtimeDependencies(context);
   const sources = program.getToolingSourceFiles?.() ?? program.getSourceFiles?.() ?? [];
   for (const source of sources) {
     if (source.isDeclarationFile || !source.text.includes('bootstrapApplication')) continue;
-    walkSkippingFunctions(source, (node) => {
-      if (
-        !ts.isCallExpression(node) ||
-        importedName(node.expression, checker, angularBrowser) !== 'bootstrapApplication'
-      )
-        return;
-      const [component, config] = node.arguments;
+    walkInvokedCalls(source, checker, (call) => {
+      if (importedName(call.expression, checker, angularBrowser) !== 'bootstrapApplication') return;
+      const [component, config] = call.arguments;
       const root = literalValue(component, checker);
       if (!root || !ts.isClassDeclaration(root)) return;
-      const zoneless = hasZonelessProvider(config, checker);
-      for (const filename of reachableSources(root.getSourceFile(), checker))
+      const value = literalValue(config, checker);
+      const roots = [root.getSourceFile()];
+      if (value) {
+        const configSource = value.getSourceFile();
+        if (configSource === source) roots.push(...inlineConfigSources(value, checker));
+        else roots.push(configSource);
+      }
+      const zoneless = hasZonelessProvider(value, checker);
+      for (const filename of reachableSources(roots, dependencies))
         modes.set(filename, zoneless && modes.get(filename) !== false);
     });
   }
