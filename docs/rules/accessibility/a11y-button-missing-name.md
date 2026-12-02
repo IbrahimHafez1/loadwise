@@ -12,6 +12,8 @@ fixable: manual
 
 A native button has no direct text and all its literal child elements are hidden. A button with an explicit name or a potentially naming component remains quiet.
 
+The rule skips buttons in statically inert subtrees. Astro buttons are outside this check because the Astro parser does not establish whether they have direct text, including text supplied by `set:text`.
+
 ## How to review or fix
 
 Give the button visible text or an accessible label that describes what it does.

@@ -66,6 +66,29 @@ test('native buttons without text or visible children need an accessible name', 
   assert.deepEqual(templateFindings('page.astro', '<button>{label}</button>', missingName), []);
 });
 
+test('statically inert buttons and buttons in statically inert containers are outside the name check', () => {
+  for (const source of ['<button inert></button>', '<main inert><button></button></main>'])
+    assert.deepEqual(templateFindings('page.html', source, missingName), [], source);
+  assert.equal(templateFindings('page.html', '<button disabled></button>', missingName).length, 1);
+  assert.equal(templateFindings('page.html', '<button></button>', missingName).length, 1);
+  const jsx = `const view = <main>
+    <button inert />
+    <section inert><button /></section>
+    <button inert={false} />
+    <button disabled />
+  </main>;`;
+  assert.deepEqual(
+    jsxFindings(jsx, missingName).map(({ line }) => line),
+    [4, 5],
+  );
+});
+
+test('Astro leaves button-name conclusions open without direct text evidence', () => {
+  for (const source of ['<button set:text="Search" />', '<button />'])
+    assert.deepEqual(templateFindings('page.astro', source, missingName), [], source);
+  assert.equal(templateFindings('page.html', '<button></button>', missingName).length, 1);
+});
+
 test('native anchor and button nesting reports the inner tag and relates the outer tag', () => {
   for (const [source, column] of [
     ['<a href="/details"><button>Buy</button></a>', 20],

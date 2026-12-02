@@ -21,14 +21,19 @@ function isUncertainInteractiveMarkup(element: MarkupElement): boolean {
   );
 }
 
+function isOutsideButtonNamingTree(element: MarkupElement): boolean {
+  return isPossiblyHidden(element) || staticAttributeText(element, 'inert') !== undefined;
+}
+
 const buttonMissingName: ElementRule = (element, context) => {
   const { document, ancestors, includesOtherTemplates } = context;
   if (element.tagName !== 'button' || !element.hasOnlyElementChildren || includesOtherTemplates) return [];
-  if (isUncertainInteractiveMarkup(element) || isPossiblyHidden(element) || isPresentationalRole(element)) return [];
+  if (isUncertainInteractiveMarkup(element) || isOutsideButtonNamingTree(element) || isPresentationalRole(element))
+    return [];
   if (
     ancestors.some(
       (ancestor) =>
-        isUncertainInteractiveMarkup(ancestor) || isPossiblyHidden(ancestor) || ancestor.tagName === 'label',
+        isUncertainInteractiveMarkup(ancestor) || isOutsideButtonNamingTree(ancestor) || ancestor.tagName === 'label',
     )
   )
     return [];
