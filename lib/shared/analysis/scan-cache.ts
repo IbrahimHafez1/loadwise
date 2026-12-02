@@ -12,7 +12,14 @@ import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
 
 const formatVersion = 2;
-const maxEntries = 20;
+const defaultMaxEntries = 20;
+const maximumMaxEntries = 1000;
+const cacheEnvironment = new Set([
+  'LOADWISE_NO_CACHE',
+  'LOADWISE_SCAN_CACHE_DEBUG',
+  'LOADWISE_SCAN_CACHE_ROOT',
+  'LOADWISE_SCAN_CACHE_MAX_ENTRIES',
+]);
 const gitListBuffer = 1 << 28;
 const cacheableCommands = new Set(['check', 'perf', 'rel', 'maint', 'sec', 'a11y']);
 // Subcommands that read live state (databases, advisories) or write files.
@@ -358,7 +365,7 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
   const inputs = launchFingerprints ? launchFingerprints.get(directory) : inputFingerprint(directory);
   if (!inputs?.coversWorkspaces(directory)) return undefined;
   const environment = Object.keys(process.env)
-    .filter((name) => name.startsWith('LOADWISE_') && name !== 'LOADWISE_NO_CACHE')
+    .filter((name) => name.startsWith('LOADWISE_') && !cacheEnvironment.has(name))
     .sort()
     .map((name) => `${name}=${process.env[name]}`);
   // A config file named in the args may live outside the repository.
@@ -373,7 +380,22 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
 }
 
 function cacheDirectory() {
-  return path.join(defaultCacheDirectory(), 'scan-results');
+  const configured = process.env.LOADWISE_SCAN_CACHE_ROOT;
+  return path.join(configured && path.isAbsolute(configured) ? configured : defaultCacheDirectory(), 'scan-results');
+}
+
+function maxCacheEntries(): number {
+  const configured = process.env.LOADWISE_SCAN_CACHE_MAX_ENTRIES;
+  if (!configured || !/^\d+$/.test(configured)) return defaultMaxEntries;
+  const limit = Number(configured);
+  return limit > 0 ? Math.min(limit, maximumMaxEntries) : defaultMaxEntries;
+}
+
+function cacheDiagnostic(action: 'hit' | 'miss' | 'bypass', command: string): void {
+  if (process.env.LOADWISE_SCAN_CACHE_DEBUG !== '1') return;
+  const checker = cacheableCommands.has(command) ? command : 'checker';
+  const hint = action === 'bypass' && process.env.LOADWISE_NO_CACHE === '1' ? ' (LOADWISE_NO_CACHE=1)' : '';
+  console.error(`Loadwise scan cache ${action} for ${checker} at ${JSON.stringify(cacheDirectory())}${hint}.`);
 }
 
 function isStoredRun(value: unknown): value is ChildRun {
@@ -416,14 +438,14 @@ function writeEntry(filename: string, run: ChildRun): void {
 
 function prune(directory: string): void {
   const entries = fs
-    .readdirSync(directory)
-    .filter((name) => name.endsWith('.json'))
-    .map((name) => {
-      const filename = path.join(directory, name);
+    .readdirSync(directory, { withFileTypes: true })
+    .filter((entry) => entry.isFile() && /^[0-9a-f]{64}\.json$/.test(entry.name))
+    .map((entry) => {
+      const filename = path.join(directory, entry.name);
       return { filename, modified: fs.statSync(filename, { throwIfNoEntry: false })?.mtimeMs ?? 0 };
     })
     .sort((first, second) => second.modified - first.modified);
-  for (const { filename } of entries.slice(maxEntries)) fs.rmSync(filename, { force: true });
+  for (const { filename } of entries.slice(maxCacheEntries())) fs.rmSync(filename, { force: true });
 }
 
 // Replays a stored { code, stdout, stderr } for identical inputs, otherwise runs and stores reports
@@ -432,14 +454,17 @@ async function cachedRun(args: readonly string[], cwd: string, run: () => Promis
   const key = isCacheable(args) ? cacheKey(args, cwd) : undefined;
   if (!key) {
     stats.bypasses++;
+    cacheDiagnostic('bypass', args[0]);
     return run();
   }
   const filename = path.join(cacheDirectory(), `${key}.json`);
   const stored = readEntry(filename);
   if (stored) {
     stats.hits++;
+    cacheDiagnostic('hit', args[0]);
     return stored;
   }
+  cacheDiagnostic('miss', args[0]);
   stats.misses++;
   const result = await run();
   if (cacheableExitCodes.has(result.code)) writeEntry(filename, result);
