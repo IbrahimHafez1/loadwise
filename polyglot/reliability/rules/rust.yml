@@ -32,3 +32,48 @@ rule:
               - regex: '^#\[(cfg\(test\)|cfg\(all\(test\b.*\)\)|test|[\w:]+::test(\(.*\))?|test_case\(.*\)|rstest(\(.*\))?|wasm_bindgen_test(\(.*\))?|bench|quickcheck)\]$'
             stopBy:
               not: { kind: attribute_item }
+
+---
+id: rust-blocking-std-in-async
+language: Rust
+severity: warning
+message: This synchronous standard-library call can block the executor thread. Use an async operation or move the blocking work off that thread.
+rule:
+  all:
+    - kind: call_expression
+    - has:
+        field: function
+        kind: scoped_identifier
+        regex: '^(::)?std::(thread::sleep|fs::read)$'
+    - inside:
+        kind: function_item
+        stopBy:
+          any: [{ kind: closure_expression }, { kind: function_item }]
+        has:
+          kind: function_modifiers
+          regex: '\basync\b'
+
+---
+id: rust-mutex-guard-across-await
+language: Rust
+severity: warning
+message: This standard-library MutexGuard remains live across an await. Release the lock before awaiting unless the caller requires it to stay held.
+rule:
+  all:
+    - kind: let_declaration
+    - has: { field: pattern, kind: identifier, pattern: $GUARD }
+    - has: { field: type, regex: '^(::)?std::sync::MutexGuard\s*<' }
+    - has: { field: value, regex: '\S' }
+    - inside:
+        kind: function_item
+        stopBy:
+          any: [{ kind: closure_expression }, { kind: function_item }]
+        has:
+          kind: function_modifiers
+          regex: '\basync\b'
+    - precedes:
+        kind: expression_statement
+        has:
+          kind: await_expression
+          not:
+            has: { kind: identifier, pattern: $GUARD, stopBy: end }
