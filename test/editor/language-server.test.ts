@@ -106,15 +106,17 @@ async function startServer(
     clientCapabilities = capabilities,
     legacyRoot = false,
     nodeArgs,
+    configuration = () => [null],
   }: {
     initializationOptions?: unknown;
     clientCapabilities?: object;
     legacyRoot?: boolean;
     nodeArgs?: readonly string[];
+    configuration?: () => unknown;
   } = {},
 ): Promise<LspClient> {
   const client = startLspClient(workspace.root, undefined, nodeArgs);
-  client.onRequest('workspace/configuration', () => [null]);
+  client.onRequest('workspace/configuration', configuration);
   client.onRequest('workspace/applyEdit', () => ({ applied: true }));
   context.after(async () => {
     // The server must exit before its folder is removed, because Windows refuses to delete a folder in use.
@@ -932,6 +934,51 @@ test('a refused multi-file edit without a failure index warns that earlier chang
     'the warning',
   );
   assert.match(String(record(warning?.params).message), /may have kept changes/);
+});
+
+test('manual scans wait for initial folder settings', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  const settings = Promise.withResolvers<unknown>();
+  const client = await startServer(context, workspace, { configuration: () => settings.promise });
+  try {
+    await until(
+      () => client.serverRequests.some(({ method }) => method === 'workspace/configuration'),
+      'folder settings',
+    );
+    const scan = client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
+    const finished = await within(
+      scan.then(() => true),
+      500,
+    );
+    settings.resolve([{ enabled: false }]);
+    await scan;
+    assert.equal(finished, undefined);
+    assert.equal(fs.existsSync(path.join(workspace.reports, 'runs.log')), false);
+  } finally {
+    settings.resolve([null]);
+  }
+});
+
+test('a dismissal menu cannot restore entries in a removed folder', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  seedOrders(workspace);
+  const stored = path.join(workspace.root, '.loadwise', 'dismissed.json');
+  const dismissal = JSON.stringify([{ file: 'orders.ts', ruleId: 'pg-dynamic-query-text' }]);
+  fs.mkdirSync(path.dirname(stored), { recursive: true });
+  fs.writeFileSync(stored, dismissal);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 3, 'initial dismissal');
+  client.onRequest('window/showMessageRequest', async (params) => {
+    const actions = list(record(params).actions);
+    client.notify('workspace/didChangeWorkspaceFolders', {
+      event: { added: [], removed: [{ uri: workspace.uri, name: 'shop' }] },
+    });
+    await until(() => client.diagnostics.get(uri)?.length === 0, 'diagnostics cleared on removal');
+    return actions[0];
+  });
+  await client.request('workspace/executeCommand', { command: 'loadwise.showDismissed', arguments: [] });
+  assert.equal(fs.readFileSync(stored, 'utf8'), dismissal);
 });
 
 test('a late answer to an older settings request does not overwrite newer settings', async (context) => {

@@ -56,6 +56,8 @@ export interface FolderState {
 export interface ServerContext {
   connection: Connection;
   folders(): Iterable<FolderState>;
+  hasFolder(folder: FolderState): boolean;
+  scanFolder(folder: FolderState): Promise<void>;
   folderFor(filename: string): FolderState | undefined;
   entriesFor(uri: string): PublishedFinding[];
   fixWorkspace(): FixWorkspace;
@@ -140,7 +142,7 @@ function startServer(connection: Connection): void {
   const pendingDiskChecks = new Map<string, number>();
   const folders = new Map<string, FolderState>();
   // The latest workspace/configuration request per folder; an older answer arriving later is dropped.
-  const settingsRequests = new Map<FolderState, number>();
+  const settingsRequests = new Map<FolderState, Promise<void>>();
   const published = new Map<string, string>();
   let capabilities: ClientCapabilities = {};
   let initialSettings: Partial<LoadwiseSettings> = {};
@@ -300,14 +302,28 @@ function startServer(connection: Connection): void {
 
   async function pullSettings(folder: FolderState): Promise<void> {
     if (!capabilities.workspace?.configuration) return;
-    const request = (settingsRequests.get(folder) ?? 0) + 1;
-    settingsRequests.set(folder, request);
-    try {
-      const settings = await connection.workspace.getConfiguration({ scopeUri: folder.uri, section: 'loadwise' });
-      if (settingsRequests.get(folder) === request) folder.folderSettings = settingsFrom(settings);
-    } catch (error) {
-      connection.console.error('Could not read the loadwise settings: ' + String(error));
-    }
+    const pending = Promise.resolve()
+      .then(() => connection.workspace.getConfiguration({ scopeUri: folder.uri, section: 'loadwise' }))
+      .then((settings) => {
+        if (settingsRequests.get(folder) === pending) folder.folderSettings = settingsFrom(settings);
+      })
+      .catch((error: unknown) => {
+        connection.console.error('Could not read the loadwise settings: ' + String(error));
+      })
+      .finally(() => {
+        if (settingsRequests.get(folder) === pending) settingsRequests.delete(folder);
+      });
+    settingsRequests.set(folder, pending);
+    await pending;
+  }
+
+  function hasFolder(folder: FolderState): boolean {
+    return folders.get(fileKey(folder.root)) === folder;
+  }
+
+  async function scanFolder(folder: FolderState): Promise<void> {
+    for (let pending = settingsRequests.get(folder); pending; pending = settingsRequests.get(folder)) await pending;
+    if (hasFolder(folder)) await folder.session.scanNow();
   }
   async function addFolder({ uri, name }: WorkspaceFolder): Promise<void> {
     const root = filenameOf(uri);
@@ -335,6 +351,7 @@ function startServer(connection: Connection): void {
     };
     folders.set(fileKey(root), folder);
     await pullSettings(folder);
+    if (!hasFolder(folder)) return;
     // A nested folder takes over the dismissals and the enabled setting of its files from the
     // folders around it.
     republishAll();
@@ -356,6 +373,7 @@ function startServer(connection: Connection): void {
     disposed = true;
     for (const folder of folders.values()) folder.session.dispose();
     folders.clear();
+    settingsRequests.clear();
   }
 
   // Groups the changes of one notification, so each folder rescans once. A file inside nested
@@ -422,6 +440,8 @@ function startServer(connection: Connection): void {
   const context: ServerContext = {
     connection,
     folders: () => folders.values(),
+    hasFolder,
+    scanFolder,
     folderFor,
     entriesFor,
     fixWorkspace,
