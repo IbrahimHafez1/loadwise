@@ -550,6 +550,65 @@ test('shared Angular configuration and route modules belong to the selected boot
   assert.deepEqual(zonelessWarningLines(imported, 'zone-view.ts'), [2]);
 });
 
+test('Angular configuration follows a lazy import chained through a callback', () => {
+  const files = {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { App } from './app.js';
+      bootstrapApplication(App, {
+        providers: [provideZonelessChangeDetection(), provideRouter([
+          { path: 'view', loadComponent: () => import('./main.js').then(module => module.makeView()) },
+        ])],
+      });
+    `,
+    'app.ts': angularComponentFile,
+  };
+  const view = angularComponentFile + '\nexport function makeView() { return App; }';
+  assert.deepEqual(
+    lint(view, { ...zonelessAngularPackages, ...files }).filter(({ ruleId }) => ruleId === zonelessRuleId),
+    [],
+  );
+  assert.deepEqual(zonelessWarningLines(files, 'app.ts'), []);
+});
+
+test('Angular configuration follows only returned routes of an invoked factory', () => {
+  const files = {
+    'node_modules/@angular/router/index.d.ts': 'export declare function provideRouter(routes: unknown): unknown;',
+    'entry.ts': `
+      import { bootstrapApplication } from '@angular/platform-browser';
+      import { App } from './app.js';
+      import { config } from './config.js';
+      bootstrapApplication(App, config);
+    `,
+    'config.ts': `
+      import { provideZonelessChangeDetection } from '@angular/core';
+      import { provideRouter } from '@angular/router';
+      import { makeRoutes } from './routes.js';
+      export const config = { providers: [provideZonelessChangeDetection(), provideRouter(makeRoutes())] };
+    `,
+    'routes.ts': `
+      import { App as View } from './main.js';
+      import { App as Unused } from './unused.js';
+      export function makeRoutes() {
+        function otherRoutes() { return [{ path: 'unused', component: Unused }]; }
+        return [{ path: 'view', component: View }];
+      }
+    `,
+    'app.ts': angularComponentFile,
+    'unused.ts': angularComponentFile,
+  };
+  assert.deepEqual(
+    lint(angularComponentFile, { ...zonelessAngularPackages, ...files }).filter(
+      ({ ruleId }) => ruleId === zonelessRuleId,
+    ),
+    [],
+  );
+  assert.deepEqual(zonelessWarningLines({ ...files, 'main.ts': angularComponentFile }, 'unused.ts'), [2]);
+});
+
 test('Angular runtime edges reach a component on the selected compiler engine', () => {
   for (const zoneless of [false, true]) {
     const result = lint(angularComponentFile, {

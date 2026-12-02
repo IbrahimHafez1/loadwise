@@ -1,6 +1,6 @@
 import * as bundled from 'typescript';
 import { ts } from '../engine/compiler.js';
-import { initializerOf, propertyName } from '../schema/ts-helpers.js';
+import { initializerOf, propertyName, resolvedSymbol } from '../schema/ts-helpers.js';
 import { ANGULAR_MODULES, importedName, walkAll, walkSkippingFunctions } from './frontend-helpers.js';
 import { collectEdges, exportedConstEnums } from '../../maintainability/architecture/architecture.js';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
@@ -117,8 +117,8 @@ function runtimeDependencies({ program, checker }: PerformanceRuleContext) {
 function directBody(call: CallExpression, checker: CheckerAdapter): Node | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
   if (ts.isArrowFunction(callee) || ts.isFunctionExpression(callee)) return ts.skipOuterExpressions(callee.body);
-  if (!ts.isIdentifier(callee)) return;
-  const declaration = checker.getSymbolAtLocation(callee)?.valueDeclaration;
+  if (!ts.isIdentifier(callee) && !ts.isPropertyAccessExpression(callee)) return;
+  const declaration = resolvedSymbol(callee, checker)?.valueDeclaration;
   if (declaration && ts.isFunctionDeclaration(declaration)) return declaration.body;
   const value = literalValue(callee, checker);
   if (value && (ts.isArrowFunction(value) || ts.isFunctionExpression(value)))
@@ -141,6 +141,31 @@ function walkInvokedCalls(source: SourceFile, checker: CheckerAdapter, visit: (c
   }
 }
 
+function addFactoryReturns(call: CallExpression, checker: CheckerAdapter, pending: Node[]): boolean {
+  const body = directBody(call, checker);
+  if (!body || body.getSourceFile().isDeclarationFile) return false;
+  pending.push(...call.arguments);
+  if (!ts.isBlock(body)) {
+    pending.push(body);
+    return true;
+  }
+  walkSkippingFunctions(body, (node) => {
+    if (ts.isReturnStatement(node) && node.expression) pending.push(node.expression);
+  });
+  return true;
+}
+
+function addConfigReference(node: Node, checker: CheckerAdapter, sources: Set<SourceFile>, pending: Node[]): void {
+  const value = initializerOf(node, checker);
+  if (!value || value.getSourceFile().isDeclarationFile) {
+    // A promise method can be declared in a library, but its receiver can be a lazy import.
+    if (ts.isPropertyAccessExpression(node)) pending.push(node.expression);
+    return;
+  }
+  if (ts.isClassDeclaration(value)) sources.add(value.getSourceFile());
+  else pending.push(value);
+}
+
 // Shared config and routes modules can describe several apps. Follow only the value used by
 // this bootstrap, even when resolving an imported alias.
 function configSources(config: Node, checker: CheckerAdapter): SourceFile[] {
@@ -152,10 +177,7 @@ function configSources(config: Node, checker: CheckerAdapter): SourceFile[] {
     if (!node || visited.has(node) || ts.isTypeNode(node)) continue;
     visited.add(node);
     if (ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) {
-      const value = initializerOf(node, checker);
-      if (!value || value.getSourceFile().isDeclarationFile) continue;
-      if (ts.isClassDeclaration(value)) sources.add(value.getSourceFile());
-      else pending.push(value);
+      addConfigReference(node, checker, sources, pending);
       continue;
     }
     if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
@@ -163,6 +185,7 @@ function configSources(config: Node, checker: CheckerAdapter): SourceFile[] {
       const source = target && ts.isStringLiteralLike(target) && moduleSource(target, checker);
       if (source) sources.add(source);
     }
+    if (ts.isCallExpression(node) && addFactoryReturns(node, checker, pending)) continue;
     ts.forEachChild(node, (child) => {
       pending.push(child);
     });
