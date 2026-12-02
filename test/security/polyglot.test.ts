@@ -400,3 +400,33 @@ fn commands() {
     ]);
   },
 );
+
+test(
+  'Rust raw pointer rule follows local and parameter binding types across shadowing',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'dereferences.rs': [
+        'fn shared(value: &i32) -> i32 { unsafe { *value } }',
+        'fn raw(value: *const i32) -> i32 { unsafe { *value } }',
+        'fn local_reference() -> i32 { let value: &i32 = &0; unsafe { *value } }',
+        'fn local_pointer(raw: *const i32) -> i32 { let value: *const i32 = raw; unsafe { *value } }',
+        'fn shadowed_parameter(value: *const i32) -> i32 { let value = &0; unsafe { *value } }',
+        'fn pointer_shadow(value: &i32) -> i32 { let value = value as *const i32; unsafe { *value } }',
+        'fn shadowed_pointer(raw: *const i32) -> i32 { let item: *const i32 = raw; { let item = &0; unsafe { *item } } }',
+        'fn unresolved() -> i32 { let value = caller_supplied(); unsafe { *value } }',
+        'fn shadowed_condition(value: *const i32) -> i32 { if let Some(value) = Some(&0) { unsafe { *value } } else { 0 } }',
+        'fn loop_capture(value: *const i32) { for index in 0..1 { let _ = (index, unsafe { *value }); } }',
+        'fn loop_shadow(value: *const i32) { for value in [&0] { let _ = unsafe { *value }; } }',
+        'fn closure_capture(value: *const i32) { let _ = |index: i32| (index, unsafe { *value }); }',
+        'fn closure_shadow(value: *const i32) { let _ = |value: &i32| unsafe { *value }; }',
+        'fn condition_capture(value: *const i32) { if let Some(index) = Some(0) { let _ = (index, unsafe { *value }); } }',
+      ].join('\n'),
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.filter(({ ruleId }) => ruleId === 'rust-unsafe-raw-pointer-deref').map(({ line }) => line),
+      [2, 4, 6, 10, 12, 14],
+    );
+  },
+);

@@ -45,13 +45,127 @@ id: rust-unsafe-raw-pointer-deref
 language: Rust
 severity: warning
 message: Dereferencing a raw pointer inside an unsafe block bypasses Rust memory safety guarantees. Verify pointer validity and alignment or use safe abstractions.
+utils:
+  binding-pattern:
+    any:
+      - pattern: $POINTER
+      - has:
+          kind: identifier
+          pattern: $POINTER
+          stopBy: end
+  local-binding:
+    kind: let_declaration
+    has:
+      field: pattern
+      matches: binding-pattern
+  follows-local-binding:
+    follows:
+      matches: local-binding
+      stopBy: end
+  scope-boundary:
+    any:
+      - kind: function_item
+      - kind: closure_expression
+      - kind: match_arm
+      - kind: for_expression
+      - any:
+          - kind: if_expression
+          - kind: while_expression
+        has:
+          field: condition
+          kind: let_condition
+  shadowing-binding:
+    any:
+      - kind: closure_expression
+        has:
+          field: parameters
+          has:
+            any:
+              - kind: parameter
+                has: { field: pattern, matches: binding-pattern }
+              - matches: binding-pattern
+      - kind: match_arm
+        has: { field: pattern, matches: binding-pattern }
+      - kind: for_expression
+        has: { field: pattern, matches: binding-pattern }
+      - any:
+          - kind: if_expression
+          - kind: while_expression
+        has:
+          field: condition
+          kind: let_condition
+          has: { field: pattern, matches: binding-pattern }
+  raw-pointer-cast:
+    kind: type_cast_expression
+    has:
+      field: type
+      kind: pointer_type
+  raw-pointer-local:
+    all:
+      - matches: local-binding
+      - has:
+          field: pattern
+          kind: identifier
+      - any:
+          - has:
+              field: type
+              kind: pointer_type
+          - has:
+              field: value
+              matches: raw-pointer-cast
+  local-pointer-reference:
+    inside:
+      follows:
+        matches: raw-pointer-local
+        stopBy:
+          matches: local-binding
+      stopBy:
+        any:
+          - matches: follows-local-binding
+          - matches: scope-boundary
+  pointer-parameter-reference:
+    all:
+      # Resolve the shadow against the captured reference name, separately from the traversal stop.
+      - not:
+          inside:
+            any:
+              - matches: follows-local-binding
+              - matches: shadowing-binding
+            stopBy:
+              kind: function_item
+      - inside:
+          kind: function_item
+          has:
+            field: parameters
+            has:
+              kind: parameter
+              all:
+                - has:
+                    field: pattern
+                    pattern: $POINTER
+                - has:
+                    field: type
+                    kind: pointer_type
+          stopBy:
+            kind: function_item
 rule:
   all:
-    - pattern: '*$PTR'
+    - pattern: '*$OPERAND'
     - kind: unary_expression
     - inside:
         kind: unsafe_block
         stopBy: end
+    - has:
+        any:
+          - kind: parenthesized_expression
+            has:
+              matches: raw-pointer-cast
+          - kind: identifier
+            all:
+              - pattern: $POINTER
+              - any:
+                  - matches: local-pointer-reference
+                  - matches: pointer-parameter-reference
 
 ---
 id: rust-reqwest-danger-accept-invalid-certs
