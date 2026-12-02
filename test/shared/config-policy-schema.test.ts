@@ -89,11 +89,22 @@ test('packed boundaries schema exposes and enforces the runtime folder fields', 
   });
   const acceptedBySchema = (value: string) =>
     pathPatterns.some(({ accepted, excluded }) => accepted.test(value) && !excluded?.test(value));
-  for (const value of ['src/domain', './src/http/', 'src\\http', '.', './.']) {
+  for (const value of ['src/domain', './src/http/', 'src\\http', '.', './.', 'src\n', 'src\n/child']) {
     assert.equal(acceptedBySchema(value), true, value);
     assert.doesNotThrow(() => loadPolicy(undefined, { boundaries: [{ from: value, disallow: [value] }] }));
   }
-  for (const value of ['', '/outside', 'C:\\outside', '../outside', 'src/../other', 'src//other', './', 'a\0b']) {
+  for (const value of [
+    '',
+    '/outside',
+    'C:\\outside',
+    '../outside',
+    'src/../other',
+    'src//other',
+    './',
+    'a\0b',
+    'src\n/',
+    'src\u2028\\',
+  ]) {
     assert.equal(acceptedBySchema(value), false, value);
     assert.throws(() => loadPolicy(undefined, { boundaries: [{ from: value, disallow: [value] }] }), /relative path/);
   }
