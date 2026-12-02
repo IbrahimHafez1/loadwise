@@ -24,6 +24,10 @@ interface RulesOptions {
   includeDuplicates?: boolean;
 }
 
+const pythonMainName = String.raw`(?:\(\s*)*__name__(?:\s*\))*`;
+const pythonMainLiteral = String.raw`(?:\(\s*)*(?:'__main__'|"__main__")(?:\s*\))*`;
+const pythonMainGuard = String.raw`^(?:\(\s*)*(?:${pythonMainName}\s*==\s*${pythonMainLiteral}|${pythonMainLiteral}\s*==\s*${pythonMainName})(?:\s*\))*$`;
+
 const pythonDebugEvidence = [
   {
     id: 'python-debugger-call',
@@ -39,7 +43,7 @@ const pythonDebugEvidence = [
       inside: {
         field: 'consequence',
         kind: 'if_statement',
-        has: { field: 'condition', regex: '^__name__\\s*==\\s*[\'"]__main__[\'"]$' },
+        has: { field: 'condition', regex: pythonMainGuard },
       },
     },
   },

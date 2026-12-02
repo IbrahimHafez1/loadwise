@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
@@ -32,6 +33,7 @@ interface FileMatches {
   root: string;
   file: string;
   matches: AstGrepMatch[];
+  debuggerEvidenceComplete?: boolean;
 }
 
 interface PolyglotRequest {
@@ -49,9 +51,28 @@ const config = packagePath('polyglot/maintainability/sgconfig.yml');
 // prefix.
 const maxCommandUnits = 28000;
 const maxFilesPerBatch = 400;
+const maxDebuggerMatchesPerFile = 128;
 const pythonDebuggerRule = 'python-interactive-debugger';
 
-function addPythonDebuggerFindings(file: string, matches: readonly AstGrepMatch[], findings: LocatedFinding[]): void {
+function hasLocalPdb(root: string, file: string): boolean {
+  const project = path.resolve(root);
+  let directory = path.dirname(path.resolve(project, file));
+  // Different launch styles put either the script directory or a package ancestor on sys.path.
+  while (true) {
+    const relative = path.relative(project, directory);
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return true;
+    if (
+      ['pdb.py', 'pdb.pyc', 'pdb/__init__.py', 'pdb/__init__.pyc'].some((name) =>
+        fs.existsSync(path.join(directory, name)),
+      )
+    )
+      return true;
+    if (!relative) return false;
+    directory = path.dirname(directory);
+  }
+}
+
+function addPythonDebuggerFindings({ root, file, matches }: FileMatches, findings: LocatedFinding[]): void {
   if (
     !file.endsWith('.py') ||
     /(?:^|\/)(?:tests?|testing|scripts?|tools?|debug|dev|examples|fixtures)\/|(?:^|\/)(?:test_.*|.*_test|__main__|conftest|debug)\.py$/i.test(
@@ -63,6 +84,7 @@ function addPythonDebuggerFindings(file: string, matches: readonly AstGrepMatch[
   if (!calls.length) return;
   const callStarts = new Set(calls.map(({ range }) => range.byteOffset.start));
   const imports = matches.filter(({ ruleId }) => ruleId === 'python-debugger-import');
+  const hasStdlibImport = imports.length > 0 && !hasLocalPdb(root, file);
   const guards = matches.filter(({ ruleId }) => ruleId === 'python-debugger-script-guard');
   const wildcardImportEnd = matches.reduce(
     (end, match) =>
@@ -88,7 +110,10 @@ function addPythonDebuggerFindings(file: string, matches: readonly AstGrepMatch[
     const offset = call.range.byteOffset.start;
     if (possibleShadows.has(name)) continue;
     if (moduleCall) {
-      if (!imports.some(({ range }) => range.byteOffset.end < offset && range.byteOffset.start > wildcardImportEnd))
+      if (
+        !hasStdlibImport ||
+        !imports.some(({ range }) => range.byteOffset.end < offset && range.byteOffset.start > wildcardImportEnd)
+      )
         continue;
     } else if (wildcardImportEnd !== -1) {
       continue;
@@ -111,7 +136,7 @@ function addPythonDebuggerFindings(file: string, matches: readonly AstGrepMatch[
 async function recordFileMatches(
   binary: string,
   { language, rules }: LanguageScan,
-  { root, file, matches }: FileMatches,
+  { root, file, matches, debuggerEvidenceComplete = true }: FileMatches,
   { findings, duplicates, unparsable }: ScanSinks,
 ): Promise<void> {
   let completeMatches: AstGrepMatch[] | undefined = matches;
@@ -142,7 +167,14 @@ async function recordFileMatches(
       findings.push({ file, line: row + 1, column: column + 1, ruleId: match.ruleId, message: match.message });
     }
   }
-  if (language === 'Python') addPythonDebuggerFindings(file, completeMatches, findings);
+  if (language === 'Python' && debuggerEvidenceComplete)
+    addPythonDebuggerFindings({ root, file, matches: completeMatches }, findings);
+}
+
+function compactDebuggerMatch({ file, ruleId, range, message, text }: AstGrepMatch): AstGrepMatch {
+  // Scope evidence needs only byte ranges. Calls need the receiver prefix, and bindings their identifier.
+  const evidence = ruleId === 'python-debugger-binding' ? text : text.slice(0, 'pdb'.length);
+  return { file, ruleId, range, message, text: evidence };
 }
 
 async function scanBatch(
@@ -157,15 +189,22 @@ async function scanBatch(
   const expected = new Set(files);
   const scanned = new Set<string>();
   const matchesByFile = new Map<string, AstGrepMatch[]>();
+  const debuggerMatches = new Map<string, number>();
   const unverified = new Map<string, string>();
   let failure: string | undefined;
   let summary = false;
   const child = spawn(binary, [...args, ...files], { cwd: root, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
   async function matches() {
     for await (const line of createInterface({ input: child.stdout, crlfDelay: Infinity })) {
-      const match: AstGrepMatch = JSON.parse(line);
+      let match: AstGrepMatch = JSON.parse(line);
       const file = relative(match.file);
       if (!expected.has(file)) throw new Error('Unexpected parser result for ' + file);
+      if (match.ruleId.startsWith('python-debugger-')) {
+        const count = (debuggerMatches.get(file) ?? 0) + 1;
+        debuggerMatches.set(file, count);
+        if (count > maxDebuggerMatchesPerFile) continue;
+        match = compactDebuggerMatch(match);
+      }
       const fileMatches = matchesByFile.get(file) ?? [];
       fileMatches.push(match);
       matchesByFile.set(file, fileMatches);
@@ -200,10 +239,22 @@ async function scanBatch(
   // A file the parser cannot verify is skipped and listed, like one that does not parse, never
   // half-scanned.
   for (const [file, parseError] of unverified) unparsable.push({ file, parseError: `${file}: ${parseError}` });
+  let incompleteDebuggerFiles = 0;
   for (const [file, matches] of matchesByFile) {
     if (unverified.has(file)) continue;
-    await recordFileMatches(binary, { language, rules }, { root, file, matches }, { findings, duplicates, unparsable });
+    const debuggerEvidenceComplete = (debuggerMatches.get(file) ?? 0) <= maxDebuggerMatchesPerFile;
+    if (!debuggerEvidenceComplete) incompleteDebuggerFiles++;
+    await recordFileMatches(
+      binary,
+      { language, rules },
+      { root, file, matches, debuggerEvidenceComplete },
+      { findings, duplicates, unparsable },
+    );
   }
+  if (incompleteDebuggerFiles)
+    process.stderr.write(
+      `Note: Python debugger evidence exceeded the per-file limit for ${incompleteDebuggerFiles} file(s).\n`,
+    );
 }
 
 async function analyzePolyglot({ root, files, includeDuplicates = true }: PolyglotRequest): Promise<PolyglotAnalysis> {

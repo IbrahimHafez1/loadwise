@@ -48,13 +48,35 @@ function sha256(source: Buffer): string {
 }
 
 function readSource(file: string): Buffer {
-  const stat = fs.lstatSync(file, { throwIfNoEntry: false });
-  if (!stat?.isFile() || stat.nlink !== 1 || realTarget(file) !== file || stat.size > sourceLimit)
+  const stat = fs.lstatSync(file, { bigint: true, throwIfNoEntry: false });
+  if (!stat?.isFile() || stat.nlink !== 1n || realTarget(file) !== file || stat.size > BigInt(sourceLimit))
     throw new Error('Python preview needs a small regular file without links.');
-  const source = fs.readFileSync(file);
-  if (source.length > sourceLimit || !isUtf8(source) || source.includes(0))
-    throw new Error('Python preview needs exact UTF-8 source bytes.');
-  return source;
+  const { O_RDONLY, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+  const fileDescriptor = fs.openSync(file, O_RDONLY | (O_NOFOLLOW ?? 0) | (O_NONBLOCK ?? 0));
+  try {
+    const opened = fs.fstatSync(fileDescriptor, { bigint: true });
+    if (
+      !opened.isFile() ||
+      opened.nlink !== 1n ||
+      opened.dev !== stat.dev ||
+      opened.ino !== stat.ino ||
+      opened.size > BigInt(sourceLimit)
+    )
+      throw new Error('The Python preview file changed while opening it.');
+    const buffer = Buffer.alloc(sourceLimit + 1);
+    let length = 0;
+    while (length < buffer.length) {
+      const bytes = fs.readSync(fileDescriptor, buffer, length, buffer.length - length, null);
+      if (!bytes) break;
+      length += bytes;
+    }
+    const source = buffer.subarray(0, length);
+    if (length > sourceLimit || !isUtf8(source) || source.includes(0))
+      throw new Error('Python preview needs exact UTF-8 source bytes.');
+    return source;
+  } finally {
+    fs.closeSync(fileDescriptor);
+  }
 }
 
 function parseSnapshot(binary: string, source: Buffer): AstGrepMatch[] {

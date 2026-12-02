@@ -61,7 +61,7 @@ test('Python debugger calls in the alternatives to a script guard still run on i
   write(
     'service.py',
     [
-      'if __name__ == "__main__":',
+      'if (("__main__") == (__name__)):',
       '    breakpoint()',
       'elif enabled:',
       '    breakpoint()',
@@ -75,6 +75,47 @@ test('Python debugger calls in the alternatives to a script guard still run on i
     findings.filter(({ ruleId }) => ruleId === 'python-interactive-debugger').map(({ line }) => line),
     [4, 6],
   );
+});
+
+test(
+  'Python distinguishes project-local pdb modules and packages from the standard library',
+  nativeOnly,
+  async (context) => {
+    const { root, files, write } = fixture(context);
+    for (const directory of ['unshadowed', 'local-module', 'local-package/pdb']) {
+      fs.mkdirSync(path.join(root, directory), { recursive: true });
+    }
+    const source = 'import pdb\npdb.set_trace()\nbreakpoint()\n';
+    write('unshadowed/service.py', source);
+    write('local-module/service.py', source);
+    write('local-package/service.py', source);
+    // Local import resolution is relevant even when a shadowing file is outside the selected scan.
+    fs.writeFileSync(path.join(root, 'local-module/pdb.py'), 'def set_trace(): return None\n');
+    fs.writeFileSync(path.join(root, 'local-package/pdb/__init__.py'), 'def set_trace(): return None\n');
+    const { findings, unparsable } = await analyzePolyglot({ root, files });
+    assert.deepEqual(unparsable, []);
+    assert.deepEqual(
+      findings
+        .filter(({ ruleId }) => ruleId === 'python-interactive-debugger')
+        .map(({ file, line }) => `${file}:${line}`)
+        .sort(),
+      ['local-module/service.py:3', 'local-package/service.py:3', 'unshadowed/service.py:2', 'unshadowed/service.py:3'],
+    );
+  },
+);
+
+test('oversized Python debugger evidence leaves other scan findings available', nativeOnly, async (context) => {
+  const { root, files, write } = fixture(context);
+  write('crowded.py', 'breakpoint()\n'.repeat(130));
+  write('normal.py', 'breakpoint()\n');
+  const warning = context.mock.method(process.stderr, 'write', () => true);
+  const { findings, unparsable } = await analyzePolyglot({ root, files });
+  assert.deepEqual(unparsable, []);
+  assert.deepEqual(
+    findings.filter(({ ruleId }) => ruleId === 'python-interactive-debugger').map(({ file }) => file),
+    ['normal.py'],
+  );
+  assert.ok(warning.mock.calls.some(({ arguments: args }) => String(args[0]).includes('per-file limit for 1 file')));
 });
 
 test('polyglot compares original C# bodies after retrying conditional assignments', nativeOnly, async (context) => {

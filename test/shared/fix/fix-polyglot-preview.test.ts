@@ -82,6 +82,29 @@ test('a saved Python debugger finding can preview one exact UTF-8/CRLF edit with
   assert.equal(outsideChangedLines.stdout, '');
 });
 
+test('the Python preview refuses a file swapped between checking its path and opening it', async (context) => {
+  const source = 'def service():\n    breakpoint()\n';
+  const root = tempProject(context, { 'service.py': source, 'replacement.py': source });
+  const file = path.join(root, 'service.py');
+  const open = fs.openSync;
+  const read = context.mock.method(fs, 'readSync', fs.readSync);
+  context.mock.method(fs, 'openSync', (target: fs.PathLike, flags: fs.OpenMode, mode?: fs.Mode | null) => {
+    if (target === file) {
+      fs.renameSync(file, path.join(root, 'original.py'));
+      fs.renameSync(path.join(root, 'replacement.py'), file);
+    }
+    return open(target, flags, mode);
+  });
+  await assert.rejects(
+    previewPythonDebugger(
+      { file: 'service.py', line: 2, column: 5, ruleId: rule, message: 'Saved debugger finding' },
+      { directory: root, sourceHash: createHash('sha256').update(source).digest('hex'), json: true },
+    ),
+    /file changed while opening/,
+  );
+  assert.equal(read.mock.calls.length, 0);
+});
+
 test('parser recovery, ambiguous bindings and multiple statement sites do not produce a preview', async (context) => {
   if (!(await resolveAstGrepBinary())) return context.skip('the optional ast-grep binary is unavailable');
   const wildcardFile = 'dynamic.py';
