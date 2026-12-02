@@ -18,6 +18,8 @@ export interface LockfilePackage {
   direct: boolean;
   /** Development-only in every occurrence. */
   dev: boolean;
+  /** Every occurrence in the lockfile is wrapped by a Yarn `patch:` protocol locator. */
+  patched?: boolean;
   line: number;
   /** Each manifest key paired with the directory that declared it. */
   declarations: ManifestDeclaration[];

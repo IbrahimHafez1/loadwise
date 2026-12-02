@@ -76,6 +76,16 @@ function refusalReason(file: string, syntaxError: string): string {
   return `${file}: the fix would introduce a syntax error (${syntaxError}), so the file was not changed`;
 }
 
+function explainPassLimit<Refused extends { reason: string }>(
+  deferred: readonly Refused[],
+  passLimit: number,
+): Refused[] {
+  return deferred.map((refused) => ({
+    ...refused,
+    reason: `${refused.reason} (stopped after reaching the ${passLimit}-pass fix convergence limit; rerun fix to continue)`,
+  }));
+}
+
 // Runs `applyFix` but holds its writes back until every file has passed the syntax check, so a
 // refused fix writes nothing. `readFile`/`writeFile` are the accessors the checker's applyFix
 // takes.
@@ -110,4 +120,4 @@ function applyFixSafely<Fix, Options extends unknown[], Result extends { error?:
   return result;
 }
 
-export { applyFixSafely, introducedSyntaxError, refusalReason, validateSource };
+export { applyFixSafely, explainPassLimit, introducedSyntaxError, refusalReason, validateSource };

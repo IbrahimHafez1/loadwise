@@ -15,17 +15,36 @@ rule:
 id: python-unsafe-yaml-load
 language: Python
 severity: warning
-message: yaml.load without SafeLoader can construct arbitrary Python objects. Use yaml.safe_load or pass Loader=yaml.SafeLoader.
+message: yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects. Use yaml.safe_load / yaml.safe_load_all or pass Loader=yaml.SafeLoader.
 rule:
   any:
     - pattern: yaml.unsafe_load($$$ARGS)
+    - pattern: yaml.unsafe_load_all($$$ARGS)
     - all:
-        - pattern: yaml.load($$$ARGS)
+        - any:
+            - pattern: yaml.load($$$ARGS)
+            - pattern: yaml.load_all($$$ARGS)
         - not:
-            has:
-              stopBy: end
-              kind: keyword_argument
-              regex: 'SafeLoader'
+            any:
+              - has:
+                  stopBy: end
+                  kind: keyword_argument
+                  regex: 'SafeLoader'
+              - has:
+                  kind: argument_list
+                  has:
+                    any:
+                      - kind: attribute
+                        regex: '^yaml\.C?SafeLoader$'
+                      - kind: identifier
+                        regex: '^C?SafeLoader$'
+                      - kind: parenthesized_expression
+                        has:
+                          any:
+                            - kind: attribute
+                              regex: '^yaml\.C?SafeLoader$'
+                            - kind: identifier
+                              regex: '^C?SafeLoader$'
 
 ---
 id: python-subprocess-shell-true
@@ -46,3 +65,52 @@ rule:
             stopBy: end
             kind: keyword_argument
             regex: '^shell\s*=\s*True$'
+
+---
+id: python-requests-tls-verify-disabled
+language: Python
+severity: warning
+message: Disabling TLS certificate verification with verify=False exposes requests to man-in-the-middle attacks. Keep verify=True or pass an explicit CA bundle path.
+ignores:
+  - '**/test_*.py'
+  - '**/*_test.py'
+  - '**/tests/**'
+  - '**/test/**'
+rule:
+  all:
+    - any:
+        - pattern: requests.get($$$ARGS)
+        - pattern: requests.post($$$ARGS)
+        - pattern: requests.put($$$ARGS)
+        - pattern: requests.patch($$$ARGS)
+        - pattern: requests.delete($$$ARGS)
+        - pattern: requests.head($$$ARGS)
+        - pattern: requests.options($$$ARGS)
+        - pattern: requests.request($$$ARGS)
+    - has:
+        stopBy: neighbor
+        kind: argument_list
+        has:
+          stopBy: neighbor
+          kind: keyword_argument
+          regex: '^verify\s*=\s*False$'
+    - inside:
+        kind: module
+        stopBy: end
+        has:
+          stopBy: end
+          any:
+            - kind: import_statement
+              regex: '\brequests\b'
+            - kind: aliased_import
+              regex: '\bas\s+requests$'
+    - not:
+        inside:
+          any:
+            - kind: block
+            - kind: module
+          stopBy: end
+          has:
+            stopBy: neighbor
+            kind: expression_statement
+            regex: '^requests\s*='

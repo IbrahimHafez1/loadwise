@@ -9,8 +9,11 @@ rule:
   all:
     - any:
         - pattern: new System.Text.RegularExpressions.Regex($PAT)
+        - pattern: new System.Text.RegularExpressions.Regex($PAT, $FLAGS)
         - all:
-            - pattern: new Regex($PAT)
+            - any:
+                - pattern: new Regex($PAT)
+                - pattern: new Regex($PAT, $FLAGS)
             - inside:
                 kind: compilation_unit
                 stopBy: end
@@ -44,6 +47,27 @@ constraints:
       any:
         - kind: string_literal
         - kind: verbatim_string_literal
+  FLAGS:
+    kind: argument
+    not:
+      any:
+        - has: { kind: invocation_expression, stopBy: end }
+        - has: { kind: conditional_expression, stopBy: end }
+        - has:
+            stopBy: end
+            kind: identifier
+            not:
+              any:
+                - regex: '^(System|Text|RegularExpressions)$'
+                - all:
+                    - regex: '^RegexOptions$'
+                    - inside:
+                        kind: member_access_expression
+                        field: expression
+                - inside:
+                    kind: member_access_expression
+                    field: name
+                    has: { field: expression, regex: '(^|\.)RegexOptions$' }
 
 ---
 id: csharp-string-concat-in-loop
@@ -86,10 +110,15 @@ rule:
                 context: 'class C { void M() { $ACC = $ACC + $LIT; } }'
                 selector: assignment_expression
             - has:
-                stopBy: end
-                any:
-                  - kind: string_literal
-                  - kind: interpolated_string_expression
+                field: right
+                has:
+                  stopBy:
+                    any:
+                      - kind: bracketed_argument_list
+                      - kind: argument_list
+                  any:
+                    - kind: string_literal
+                    - kind: interpolated_string_expression
         - inside:
             kind: method_declaration
             stopBy: end

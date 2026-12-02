@@ -38,6 +38,8 @@ const descriptionByRule = {
     'A token, JWT, password or API key is stored in localStorage or sessionStorage, readable by any script on the page.',
   'go-exec-command-shell': 'exec.Command invokes a shell, which risks command injection.',
   'go-sql-sprintf-injection': 'SQL text formatted with fmt.Sprintf risks SQL injection.',
+  'go-tls-insecure-skip-verify':
+    'Setting InsecureSkipVerify: true on tls.Config disables TLS certificate verification.',
   'graphql-batching-unbounded':
     'GraphQL query batching is enabled without a batch size, query depth, or cost/complexity limit.',
   'graphql-introspection-enabled': 'A GraphQL server explicitly enables schema introspection.',
@@ -57,6 +59,8 @@ const descriptionByRule = {
   'jwt-weak-secret-literal':
     'JWT signing or verification uses a short (< 32 chars) or weak literal secret susceptible to brute-force forgery.',
   'knex-raw-dynamic-text': 'A dynamic SQL fragment reaches Knex without parameter binding.',
+  'ldap-filter-injection':
+    'Request data reaches an LDAP search filter without RFC 4515 filter escaping or a filter builder.',
   'mass-assignment': 'An unfiltered request body reaches a persistence operation.',
   'mysql-dynamic-query-text': 'Dynamic SQL text reaches a MySQL client without parameter binding.',
   'nest-validation-without-whitelist': 'A NestJS ValidationPipe permits properties outside the validated DTO.',
@@ -74,15 +78,19 @@ const descriptionByRule = {
   'prisma-scope-unverified': 'A Prisma operation lacks the row scope required by the declared policy.',
   'prototype-pollution': 'Request data can supply keys to a write or merge that can modify an object prototype.',
   'python-insecure-deserialization': 'pickle or marshal deserialization of untrusted data can execute arbitrary code.',
+  'python-requests-tls-verify-disabled':
+    'Calling Python requests with verify=False disables TLS certificate verification.',
   'python-subprocess-shell-true':
     'subprocess with shell=True or os.system passes input through a shell, risking command injection.',
-  'python-unsafe-yaml-load': 'yaml.load without SafeLoader can construct arbitrary Python objects.',
+  'python-unsafe-yaml-load': 'yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.',
   'react-dangerously-set-inner-html': 'dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.',
   'reflected-xss-response': 'An HTML response reflects request data without recognized escaping.',
   'regex-catastrophic-backtracking':
     'A regular expression that can backtrack exponentially or in polynomial time runs on request input.',
   'regex-from-input': 'Request input supplies a regular expression pattern without recognized escaping.',
   'rust-command-shell': 'Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.',
+  'rust-reqwest-danger-accept-invalid-certs':
+    'Calling danger_accept_invalid_certs(true) on a reqwest client disables TLS certificate verification.',
   'rust-unsafe-raw-pointer-deref':
     'A raw pointer dereference in an unsafe block bypasses Rust memory safety guarantees.',
   'secret-compared-non-constant-time':

@@ -15,28 +15,106 @@ language: Go
 severity: warning
 message: Formatting SQL with fmt.Sprintf risks SQL injection. Use parameterized queries with placeholders instead.
 rule:
-  all:
-    - any:
-        - pattern:
-            context: 'func check() { _ = $DB.Query($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.QueryRow($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.Exec($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.QueryContext($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.QueryRowContext($$$QARGS) }'
-            selector: call_expression
-        - pattern:
-            context: 'func check() { _ = $DB.ExecContext($$$QARGS) }'
-            selector: call_expression
-    - has:
-        pattern:
-          context: 'func check() { _ = fmt.Sprintf($$$ARGS) }'
+  any:
+    - pattern:
+        context: 'func check() { _ = $DB.Query($SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.Query($SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryRow($SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryRow($SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.Exec($SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.Exec($SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryContext($CTX, $SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryContext($CTX, $SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryRowContext($CTX, $SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.QueryRowContext($CTX, $SQL, $$$QARGS) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.ExecContext($CTX, $SQL) }'
+        selector: call_expression
+    - pattern:
+        context: 'func check() { _ = $DB.ExecContext($CTX, $SQL, $$$QARGS) }'
+        selector: call_expression
+constraints:
+  SQL:
+    any:
+      - pattern:
+          context: 'func check() { _ = fmt.Sprintf($$$FMTARGS) }'
           selector: call_expression
+      - has:
+          pattern:
+            context: 'func check() { _ = fmt.Sprintf($$$FMTARGS) }'
+            selector: call_expression
+          stopBy: end
+
+---
+id: go-tls-insecure-skip-verify
+language: Go
+severity: warning
+message: Setting InsecureSkipVerify to true on tls.Config disables TLS certificate verification. Enable verification or configure an explicit RootCAs trust store.
+ignores:
+  - '**/*_test.go'
+  - '**/tests/**'
+  - '**/test/**'
+rule:
+  all:
+    - pattern: tls.Config{$$$FIELDS}
+    - has:
+        kind: literal_value
+        has:
+          kind: keyed_element
+          regex: '^InsecureSkipVerify\s*:\s*true$'
+    - not:
+        has:
+          kind: literal_value
+          has:
+            kind: keyed_element
+            regex: '^(VerifyPeerCertificate|VerifyConnection)\s*:'
+    - inside:
+        kind: source_file
         stopBy: end
+        all:
+          - has:
+              stopBy: end
+              kind: import_spec
+              regex: '"crypto/tls"$'
+          - not:
+              has:
+                stopBy: end
+                all:
+                  - kind: import_spec
+                    regex: '^tls\s+"'
+                  - not:
+                      regex: '^tls\s+"crypto/tls"$'
+    - not:
+        inside:
+          stopBy: end
+          all:
+            - any:
+                - pattern: $CFG := &tls.Config{$$$FIELDS}
+                - pattern: $CFG := tls.Config{$$$FIELDS}
+                - pattern: $CFG = &tls.Config{$$$FIELDS}
+                - pattern: $CFG = tls.Config{$$$FIELDS}
+            - precedes:
+                stopBy: end
+                any:
+                  - pattern: $CFG.VerifyPeerCertificate = $VAL
+                  - pattern: $CFG.VerifyConnection = $VAL
+                  - pattern: $CFG.InsecureSkipVerify = false

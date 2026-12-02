@@ -1,4 +1,5 @@
 import { ts } from '../engine/compiler.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import type { CallExpression, Expression, Node, ObjectLiteralExpression } from 'typescript';
 import type { PerformanceRuleContext } from '../../shared/types.js';
 
@@ -56,7 +57,7 @@ function resolveObjectLiteral(
 // use memory.
 function lacksStore(options: ObjectLiteralExpression): boolean {
   return options.properties.every(
-    (property) => !ts.isSpreadAssignment(property) && property.name?.getText() !== 'store',
+    (property) => !ts.isSpreadAssignment(property) && staticPropertyName(property.name) !== 'store',
   );
 }
 

@@ -69,8 +69,51 @@ test('an enforced exact host allowlist and SSRF-filtering agents keep the reques
     findings(expressRoute(validated, 'declare function assertPublicUrl(u: string): Promise<void>;')).length,
     1,
   );
-  const filtered = 'await axios.get(req.body.url, { httpAgent: ssrfFilter(req.body.url) });';
-  assert.equal(findings(expressRoute(filtered, "import ssrfFilter from 'ssrf-req-filter';")).length, 0);
+  const filteredHttpOnly = 'await axios.get(`http://${req.body.host}/data`, { httpAgent: ssrfFilter(req.body.host) });';
+  assert.equal(findings(expressRoute(filteredHttpOnly, "import ssrfFilter from 'ssrf-req-filter';")).length, 0);
+  const filteredBoth =
+    'await axios.get(req.body.url, { httpAgent: ssrfFilter(req.body.url), httpsAgent: ssrfFilter(req.body.url) });';
+  assert.equal(findings(expressRoute(filteredBoth, "import ssrfFilter from 'ssrf-req-filter';")).length, 0);
+  const missingHttpsAgent = 'await axios.get(req.body.url, { httpAgent: ssrfFilter(req.body.url) });';
+  const missingList = findings(expressRoute(missingHttpsAgent, "import ssrfFilter from 'ssrf-req-filter';"));
+  assert.equal(missingList.length, 1);
+  const [missing] = missingList;
+  assert.deepEqual([missing.ruleId, missing.line, missing.column], [ruleId, 5, 47]);
+  const unsupportedOption = 'await axios.get(req.body.url, { agent: ssrfFilter(req.body.url) });';
+  const unsupportedList = findings(expressRoute(unsupportedOption, "import ssrfFilter from 'ssrf-req-filter';"));
+  assert.equal(unsupportedList.length, 1);
+  const [unsupported] = unsupportedList;
+  assert.deepEqual([unsupported.ruleId, unsupported.line, unsupported.column], [ruleId, 5, 47]);
+  const unsupportedFetch =
+    'await fetch(req.body.url, { httpAgent: ssrfFilter(req.body.url), httpsAgent: ssrfFilter(req.body.url) });';
+  const fetchFindingList = findings(expressRoute(unsupportedFetch, "import ssrfFilter from 'ssrf-req-filter';"));
+  assert.equal(fetchFindingList.length, 1);
+  const [fetchFinding] = fetchFindingList;
+  assert.deepEqual([fetchFinding.ruleId, fetchFinding.line, fetchFinding.column], [ruleId, 5, 47]);
+  const absoluteWithBase =
+    'await axios.get(new URL(`https://${req.body.host}/`, "https://base.example"), { httpsAgent: ssrfFilter(req.body.host) });';
+  assert.equal(findings(expressRoute(absoluteWithBase, "import ssrfFilter from 'ssrf-req-filter';")).length, 0);
+  const pairedAgents =
+    'await axios.get(req.body.url, { httpAgent: new RequestFilteringHttpAgent(), httpsAgent: new RequestFilteringHttpsAgent() });';
+  const agentImport =
+    "import { RequestFilteringHttpAgent, RequestFilteringHttpsAgent } from 'request-filtering-agent';";
+  assert.equal(findings(expressRoute(pairedAgents, agentImport)).length, 0);
+  const absoluteOverridesBase =
+    "await axios.get(`https://${req.body.host}/`, { baseURL: 'http://base.example', httpsAgent: new RequestFilteringHttpsAgent() });";
+  assert.equal(findings(expressRoute(absoluteOverridesBase, agentImport)).length, 0);
+  const namespaceSingleton = 'await https.get({ hostname: req.body.host, agent: filtering.globalHttpsAgent });';
+  assert.equal(
+    findings(
+      expressRoute(
+        namespaceSingleton,
+        "import https from 'node:https'; import * as filtering from 'request-filtering-agent';",
+      ),
+    ).length,
+    0,
+  );
+  const literalApproved =
+    "await axios.get('https://api.example.com/items', { httpAgent: ssrfFilter('https://api.example.com/items') });";
+  assert.equal(findings(expressRoute(literalApproved, "import ssrfFilter from 'ssrf-req-filter';")).length, 0);
 });
 
 test('a host check must govern the same parsed URL used by the client', () => {

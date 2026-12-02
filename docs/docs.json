@@ -223,6 +223,7 @@
                   "rules/reliability/crlf-unsafe-line-split",
                   "rules/reliability/csharp-async-void",
                   "rules/reliability/csharp-disposable-without-using",
+                  "rules/reliability/db-pool-client-not-released",
                   "rules/reliability/discarded-error-result",
                   "rules/reliability/drizzle-unfiltered-write",
                   "rules/reliability/drizzle-write-preflight",
@@ -244,6 +245,8 @@
                   "rules/reliability/next-server-env-in-client",
                   "rules/reliability/parse-failure-resets-file",
                   "rules/reliability/payment-missing-idempotency-key",
+                  "rules/reliability/pg-advisory-lock-session",
+                  "rules/reliability/pg-listen-session",
                   "rules/reliability/pg-transaction-on-pool",
                   "rules/reliability/pool-without-connection-timeout",
                   "rules/reliability/prisma-dependent-writes",
@@ -380,6 +383,7 @@
                   "rules/security/jwt-verify-without-algorithms",
                   "rules/security/jwt-weak-secret-literal",
                   "rules/security/knex-raw-dynamic-text",
+                  "rules/security/ldap-filter-injection",
                   "rules/security/mass-assignment",
                   "rules/security/mysql-dynamic-query-text",
                   "rules/security/nest-validation-without-whitelist",
@@ -425,12 +429,15 @@
                   "rules/security/csharp-process-start",
                   "rules/security/go-exec-command-shell",
                   "rules/security/go-sql-sprintf-injection",
+                  "rules/security/go-tls-insecure-skip-verify",
                   "rules/security/java-runtime-exec",
                   "rules/security/java-sql-string-concat",
                   "rules/security/python-insecure-deserialization",
+                  "rules/security/python-requests-tls-verify-disabled",
                   "rules/security/python-subprocess-shell-true",
                   "rules/security/python-unsafe-yaml-load",
                   "rules/security/rust-command-shell",
+                  "rules/security/rust-reqwest-danger-accept-invalid-certs",
                   "rules/security/rust-unsafe-raw-pointer-deref"
                 ]
               },
@@ -693,6 +700,10 @@
       "destination": "/rules/performance/db-missing-index"
     },
     {
+      "source": "/rules/db-pool-client-not-released",
+      "destination": "/rules/reliability/db-pool-client-not-released"
+    },
+    {
       "source": "/rules/db-seq-scan-heavy-table",
       "destination": "/rules/performance/db-seq-scan-heavy-table"
     },
@@ -893,6 +904,10 @@
       "destination": "/rules/performance/go-string-concat-in-loop"
     },
     {
+      "source": "/rules/go-tls-insecure-skip-verify",
+      "destination": "/rules/security/go-tls-insecure-skip-verify"
+    },
+    {
       "source": "/rules/graphql-batching-unbounded",
       "destination": "/rules/security/graphql-batching-unbounded"
     },
@@ -1043,6 +1058,10 @@
     {
       "source": "/rules/large-module",
       "destination": "/rules/maintainability/large-module"
+    },
+    {
+      "source": "/rules/ldap-filter-injection",
+      "destination": "/rules/security/ldap-filter-injection"
     },
     {
       "source": "/rules/list-count-per-request",
@@ -1257,6 +1276,10 @@
       "destination": "/rules/reliability/payment-missing-idempotency-key"
     },
     {
+      "source": "/rules/pg-advisory-lock-session",
+      "destination": "/rules/reliability/pg-advisory-lock-session"
+    },
+    {
       "source": "/rules/pg-count-materialization",
       "destination": "/rules/performance/pg-count-materialization"
     },
@@ -1279,6 +1302,10 @@
     {
       "source": "/rules/pg-first-materialization",
       "destination": "/rules/performance/pg-first-materialization"
+    },
+    {
+      "source": "/rules/pg-listen-session",
+      "destination": "/rules/reliability/pg-listen-session"
     },
     {
       "source": "/rules/pg-query-in-loop",
@@ -1403,6 +1430,10 @@
     {
       "source": "/rules/python-n-plus-one-orm-loop",
       "destination": "/rules/performance/python-n-plus-one-orm-loop"
+    },
+    {
+      "source": "/rules/python-requests-tls-verify-disabled",
+      "destination": "/rules/security/python-requests-tls-verify-disabled"
     },
     {
       "source": "/rules/python-subprocess-shell-true",
@@ -1559,6 +1590,10 @@
     {
       "source": "/rules/rust-format-in-loop",
       "destination": "/rules/performance/rust-format-in-loop"
+    },
+    {
+      "source": "/rules/rust-reqwest-danger-accept-invalid-certs",
+      "destination": "/rules/security/rust-reqwest-danger-accept-invalid-certs"
     },
     {
       "source": "/rules/rust-unsafe-raw-pointer-deref",

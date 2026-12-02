@@ -285,7 +285,7 @@ function assignmentsTo(declaration: Declaration, scope: Node, checker: CheckerAd
 
 /** A write to one field of an object binding; `name` is undefined for a computed key. */
 interface FieldWrite {
-  name: string | undefined;
+  path: (string | undefined)[];
   assignment: BinaryExpression;
 }
 
@@ -315,10 +315,15 @@ function fieldWritesTo(declaration: Declaration, scope: Node, checker: CheckerAd
         valueAssignmentOperators.has(node.operatorToken.kind) &&
         (ts.isPropertyAccessExpression(node.left) || ts.isElementAccessExpression(node.left))
       ) {
-        const object = ts.skipOuterExpressions(node.left.expression);
+        const path = [writtenFieldName(node.left)];
+        let object = ts.skipOuterExpressions(node.left.expression);
+        while (ts.isPropertyAccessExpression(object) || ts.isElementAccessExpression(object)) {
+          path.unshift(writtenFieldName(object));
+          object = ts.skipOuterExpressions(object.expression);
+        }
         const written = ts.isIdentifier(object) ? checker.getSymbolAtLocation(object)?.valueDeclaration : undefined;
         if (written && !writes.has(written)) writes.set(written, []);
-        if (written) writes.get(written)?.push({ name: writtenFieldName(node.left), assignment: node });
+        if (written) writes.get(written)?.push({ path, assignment: node });
       }
       ts.forEachChild(node, visit);
     })(scope);

@@ -84,6 +84,14 @@ test('Sublime setup links a separate package and preserves existing registration
   assert.deepEqual(settings.command, ['${loadwise_node}', '${loadwise_cli}', 'lsp', '--stdio']);
   assert.equal(run('sublime').status, 0);
   fs.unlinkSync(installed);
+  fs.symlinkSync(path.join(data, 'missing-package'), installed, process.platform === 'win32' ? 'junction' : 'dir');
+  const dangling = run('sublime');
+  assert.equal(dangling.status, 2);
+  assert.ok(dangling.stderr.includes(installed));
+  assert.match(dangling.stderr, /missing target.*Remove the stale link and rerun setup/);
+  assert.ok(dangling.stderr.includes(path.join(data, 'sublime', 'LSP-loadwise')));
+  assert.equal(fs.lstatSync(installed).isSymbolicLink(), true);
+  fs.unlinkSync(installed);
   fs.mkdirSync(installed);
   fs.writeFileSync(path.join(installed, 'plugin.py'), '# user package');
   assert.equal(run('sublime').status, 2);

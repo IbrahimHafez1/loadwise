@@ -17,13 +17,7 @@ import {
   scriptKindFor,
   unwrapExpression,
 } from './extract-code-discovery.js';
-import {
-  EMPTY_BINDINGS,
-  calleeParts,
-  isInsideTransactionCallback,
-  positionOf,
-  receiverName,
-} from './extract-code-sql.js';
+import { EMPTY_BINDINGS, calleeParts, transactionCallbackScope, positionOf, receiverName } from './extract-code-sql.js';
 import type {
   Bindings,
   CodeContext,
@@ -96,6 +90,10 @@ function functionOperations(fn: FunctionLike, context: UnitContext, scope: Scope
       return;
     }
     const parts = calleeParts(node);
+    const transaction = transactionCallbackScope(node, fn, context.framework) ?? {
+      transactionScope: scope.transactionScope,
+      transactionConnectionScope: scope.transactionConnectionScope,
+    };
     if (parts) {
       const receiverText = receiverName(parts.receiver, context.sourceFile);
       const found = isRawSqlCall(parts.method, receiverText, context)
@@ -105,16 +103,22 @@ function functionOperations(fn: FunctionLike, context: UnitContext, scope: Scope
         // The receiver of a chained builder call (`schema.createTable(...).alterTable(...)`) runs
         // first. Arguments, including Knex alterTable callbacks, were already read with their call.
         visit(parts.receiver);
-        const explicitTransaction = scope.explicitTransaction || isInsideTransactionCallback(node, fn);
         for (const fields of found) {
-          operations.push(createOperation({ file: context.file, ...fields, explicitTransaction }));
+          operations.push(
+            createOperation({
+              file: context.file,
+              ...fields,
+              explicitTransaction: transaction.transactionScope !== undefined,
+              ...transaction,
+            }),
+          );
         }
         return;
       }
     }
     const helperOperations = helperCallOperations(node, context, {
       ...scope,
-      explicitTransaction: scope.explicitTransaction || isInsideTransactionCallback(node, fn),
+      ...transaction,
     });
     if (helperOperations.length > 0) {
       ts.forEachChild(node, visit);
@@ -131,7 +135,7 @@ function upFunctionOperations(upFunction: UpTarget, owner: Node, context: CodeCo
   if (!isFunctionLike(upFunction)) return [];
   const firstParameter = upFunction.parameters[0]?.name.getText(context.sourceFile);
   const unitContext: UnitContext = { ...context, firstParameter, bindings: EMPTY_BINDINGS };
-  return functionOperations(upFunction, unitContext, { owner, helpers: [upFunction], explicitTransaction: false });
+  return functionOperations(upFunction, unitContext, { owner, helpers: [upFunction] });
 }
 
 function extractCodeFile(text: string, { file, dialect }: { file: string; dialect: MigrationDialect }) {

@@ -243,7 +243,9 @@ function workspacePackagesAround(directory: string): Map<string, string> {
   for (let current = path.resolve(directory); ; current = path.dirname(current)) {
     if (isTempRoot(current)) return new Map<string, string>();
     const patterns =
-      isFile(path.join(current, 'package.json')) || isFile(path.join(current, 'pnpm-workspace.yaml'))
+      isFile(path.join(current, 'package.json')) ||
+      isFile(path.join(current, 'pnpm-workspace.yaml')) ||
+      isFile(path.join(current, 'lerna.json'))
         ? workspacePatterns(current)
         : [];
     if (patterns.length) {
@@ -286,6 +288,14 @@ function workspaceSourceEntry(directory: string, subpath: string): string | unde
   return undefined;
 }
 
+function realDirectory(directory: string): string {
+  try {
+    return fs.realpathSync.native(directory);
+  } catch {
+    return path.resolve(directory);
+  }
+}
+
 // A selector is a package name or a path to its folder, relative to the working directory or to the
 // root.
 function selectWorkspaces<Workspace extends WorkspaceDirectory>(
@@ -297,8 +307,13 @@ function selectWorkspaces<Workspace extends WorkspaceDirectory>(
   if (!selectors.length) return packages;
   const chosen = new Set<Workspace>();
   for (const selector of selectors) {
-    const candidates = new Set([path.resolve(caller, selector), path.resolve(root, selector)]);
-    const matched = packages.filter(({ name, directory }) => name === selector || candidates.has(directory));
+    const resolvedCandidates = [path.resolve(caller, selector), path.resolve(root, selector)];
+    const candidates = new Set(resolvedCandidates);
+    const realCandidates = new Set(resolvedCandidates.map(realDirectory));
+    const matched = packages.filter(
+      ({ name, directory }) =>
+        name === selector || candidates.has(directory) || realCandidates.has(realDirectory(directory)),
+    );
     if (!matched.length) {
       throw new Error(`--workspace ${selector} matches no workspace package.`);
     }

@@ -41,6 +41,144 @@ test('json-roundtrip-clone with a replacer or indentation is reported without a 
   assert.deepEqual(findings, []);
 });
 
+test('json-roundtrip-clone withholds when structuredClone is shadowed and handles bracket/two-step forms', (context) => {
+  const shadowed = fixesFor(
+    context,
+    `function structuredClone(v: unknown) { return v; }
+export function run(items: object[]) {
+  const copies: object[] = [];
+  for (const item of items) copies.push(JSON.parse(JSON.stringify(item)));
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(shadowed.length, 1);
+  assert.equal(onlyChange(shadowed[0]), undefined);
+
+  const bracket = fixesFor(
+    context,
+    `export function run(items: object[]) {
+  const copies: object[] = [];
+  for (const item of items) copies.push(JSON['parse'](JSON['stringify'](item)));
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(fixedAfter(bracket), 'for (const item of items) copies.push(structuredClone(item));');
+
+  const destructuredShadow = fixesFor(
+    context,
+    `export function run(items: object[], { structuredClone }: { structuredClone: (value: unknown) => unknown }) {
+  const copies: object[] = [];
+  for (const item of items) copies.push(JSON.parse(JSON.stringify(item)));
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(destructuredShadow[0]?.fix, undefined);
+
+  const sideEffectBefore = fixesFor(
+    context,
+    `export function run(items: { n: number }[]) {
+  const copies: object[] = [];
+  for (const item of items) {
+    const serialized = JSON.stringify(item);
+    copies.push((item.n = 2, JSON.parse(serialized)));
+  }
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(sideEffectBefore[0]?.fix, undefined);
+
+  const loopInitializerShadow = fixesFor(
+    context,
+    `export function run(items: object[]) {
+  const copies: object[] = [];
+  for (const structuredClone of [(_value: unknown) => null]) {
+    for (const item of items) {
+      copies.push(JSON.parse(JSON.stringify(item)));
+    }
+  }
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(loopInitializerShadow[0]?.fix, undefined);
+
+  const conditionalParse = fixesFor(
+    context,
+    `export function run(items: object[], enabled: boolean, nextItem: (item: object) => object) {
+  const copies: unknown[] = [];
+  for (const item of items) {
+    const serialized = JSON.stringify(nextItem(item));
+    copies.push(enabled && JSON.parse(serialized));
+  }
+  return copies;
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(conditionalParse[0]?.fix, undefined);
+
+  const optionalCallArgument = fixesFor(
+    context,
+    `export function run(items: object[], copies: unknown[] | undefined, nextItem: (item: object) => object) {
+  for (const item of items) {
+    const serialized = JSON.stringify(nextItem(item));
+    copies?.push(JSON.parse(serialized));
+  }
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(optionalCallArgument[0]?.fix, undefined);
+
+  const loopHeaderParse = fixesFor(
+    context,
+    `export function run(item: object, nextItem: (item: object) => object) {
+  let remaining = 2;
+  const serialized = JSON.stringify(nextItem(item));
+  while (JSON.parse(serialized).ok && remaining-- > 0) {}
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(loopHeaderParse[0]?.fix, undefined);
+
+  const forOfHeaderShadow = fixesFor(
+    context,
+    `export function run(items: number[][]) {
+  for (const item of items) {
+    const serialized = JSON.stringify(item);
+    for (const item of JSON.parse(serialized)) void item;
+  }
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(forOfHeaderShadow[0]?.fix, undefined);
+
+  const classShadow = fixesFor(
+    context,
+    `export function run(items: object[]) {
+  class structuredClone {}
+  return items.map((item) => JSON.parse(JSON.stringify(item)));
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(classShadow[0]?.fix, undefined);
+
+  const catchShadow = fixesFor(
+    context,
+    `export function run(item: object) {
+  try {
+    return null;
+  } catch (structuredClone) {
+    return JSON.parse(JSON.stringify(item));
+  }
+}`,
+    'json-roundtrip-clone',
+  );
+  assert.equal(catchShadow[0]?.fix, undefined);
+});
+
 test('return-newline joins the next line into the return', (context) => {
   const findings = fixesFor(
     context,
