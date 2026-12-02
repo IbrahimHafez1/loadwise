@@ -10,4 +10,6 @@ export interface Propagation {
   name: string | undefined;
   /** Receiver methods only: whether the receiver may be a string. */
   stringResult?: boolean;
+  /** Built-in receiver methods only: argument positions copied into the output. */
+  argumentSources?: 'all' | number;
 }

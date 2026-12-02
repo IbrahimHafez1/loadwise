@@ -93,6 +93,28 @@ test('values pass through local wrappers and string methods but not through unkn
   );
 });
 
+test('string concat, replace and replaceAll follow built-in output arguments without tainting search patterns', () => {
+  assert.equal(traced(expressRoute("sink('prefix-'.concat(req.query.q));"))?.label, 'req.query.q');
+  assert.equal(traced(expressRoute("sink('prefix-'.concat('safe', req.query.q));"))?.label, 'req.query.q');
+  assert.equal(traced(expressRoute("sink(['safe'].concat(req.body.items));"))?.label, 'req.body.items');
+  assert.equal(traced(expressRoute("sink('template'.replace('a', req.query.q));"))?.label, 'req.query.q');
+  assert.equal(traced(expressRoute("sink('template'.replaceAll('a', req.query.q));"))?.label, 'req.query.q');
+  assert.equal(traced(expressRoute("sink('template'.replace(req.query.pat, 'safe'));")), undefined);
+  assert.equal(traced(expressRoute("sink('template'.replaceAll(req.query.pat, 'safe'));")), undefined);
+  assert.equal(traced(expressRoute("sink('template'.replace('a', 'b'));")), undefined);
+  assert.equal(traced(expressRoute("sink('prefix-'.concat('safe'));")), undefined);
+  assert.equal(traced(expressRoute("sink('prefix-'.concat(req.body.name));"), stubs.express, 'nosql'), undefined);
+  assert.equal(
+    traced(expressRoute("sink('template'.replace('a', req.body.name));"), stubs.express, 'nosql'),
+    undefined,
+  );
+  const custom =
+    "const custom = { concat: (_v: string) => 'safe', replace: (_p: string, _r: string) => 'safe', replaceAll: (_p: string, _r: string) => 'safe' };";
+  assert.equal(traced(expressRoute('sink(custom.concat(req.query.q));', custom)), undefined);
+  assert.equal(traced(expressRoute("sink(custom.replace('a', req.query.q));", custom)), undefined);
+  assert.equal(traced(expressRoute("sink(custom.replaceAll('a', req.query.q));", custom)), undefined);
+});
+
 test('numeric conversions, allowlist guards and String() for NoSQL sanitize', () => {
   assert.equal(traced(expressRoute('sink(Number(req.query.n));')), undefined);
   const guarded = 'const s = req.query.s; if (!ALLOWED.includes(s)) return; sink(s);';
@@ -450,6 +472,16 @@ test('a lookup that throws does not leave the expression cached as clean', () =>
     const taint = createTaint(failingOnce);
     const argument = sinkArgument(sourceFile);
     assert.throws(() => taint.trace(argument, 'sql'), /type lookup failed/);
+    assert.ok(taint.trace(argument, 'sql'));
+  });
+});
+
+test('boxed String receivers on concat produce string results under nosql', () => {
+  const source = expressRoute("sink(new String('prefix-').concat(req.body.name));");
+  withProgram(source, stubs.express, (program: ProgramAdapter, sourceFile: SourceFile) => {
+    const taint = createTaint(program);
+    const argument = sinkArgument(sourceFile);
+    assert.equal(taint.trace(argument, 'nosql'), undefined);
     assert.ok(taint.trace(argument, 'sql'));
   });
 });
