@@ -253,6 +253,7 @@ export interface PerformanceRuleContext extends RuleContext {
   fireAndForgetNames: ReadonlySet<string>;
   ruleOptions?(ruleId: string): Readonly<Record<string, number | boolean | string>> | undefined;
   isRepeated(node: ts.Node): boolean;
+  ruleOption?: (ruleId: string, option: string) => number | string | boolean | undefined;
 }
 
 /** What the security analyzer hands each rule. */
@@ -356,6 +357,7 @@ export interface ParameterSource {
 export interface SchemaShape {
   kind: string;
   fields?: ReadonlyMap<string, ts.Node>;
+  keepsUnknownFields?: boolean;
 }
 
 /** The function whose parameter a return summary treats as the only tainted value. */
@@ -368,6 +370,7 @@ export interface TaintState {
   sinkKind: SinkKind;
   hops: number;
   summary?: SummaryState;
+  defaultCall?: { fn: ts.Node; call: ts.CallExpression };
 }
 
 /** The internal result of resolving an expression, before it becomes a public Trace. */

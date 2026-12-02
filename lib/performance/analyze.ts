@@ -158,7 +158,7 @@ function scanFile(
   const pendingBlockingCalls: CallExpression[] | undefined = checker.getSymbolsAtLocations ? [] : undefined;
   const checkTransactionLoop = createTransactionLoopCheck(sourceFile, checker);
   const snapshot = currentSnapshot();
-  const compilerOptions = policy ? program.getCompilerOptions() : undefined;
+  const compilerOptions = program.getCompilerOptions();
   const repeatedCache = new WeakMap<Node, boolean>();
   let hasReviewComments: boolean | undefined;
   const relativeFile = policy?.projectDirectory
@@ -167,8 +167,8 @@ function scanFile(
   const context: PerformanceRuleContext = {
     checker,
     program,
-    strictNullChecks: compilerOptions ? Boolean(compilerOptions.strictNullChecks ?? compilerOptions.strict) : false,
-    verbatimModuleSyntax: compilerOptions ? Boolean(compilerOptions.verbatimModuleSyntax) : false,
+    strictNullChecks: Boolean(compilerOptions?.strictNullChecks ?? compilerOptions?.strict),
+    verbatimModuleSyntax: Boolean(compilerOptions?.verbatimModuleSyntax),
     fireAndForgetNames: new Set(policy?.fireAndForget),
     ruleOptions: (ruleId: string) => policy?.ruleOptions?.(ruleId, relativeFile),
     isRepeated(node: Node) {
@@ -180,6 +180,13 @@ function scanFile(
       return repeated;
     },
     isPackageType: createPackageTypeChecker(checker),
+    ruleOption(ruleId: string, option: string) {
+      if (!policy?.ruleOptions) return undefined;
+      const rel = policy.projectDirectory
+        ? path.relative(policy.projectDirectory, sourceFile.fileName).split(path.sep).join('/')
+        : sourceFile.fileName;
+      return policy.ruleOptions(ruleId, rel)?.[option];
+    },
     // details carries optional suggestion and related links, which index rules attach.
     report(node: Node, ruleId: string, message: string, contextualReason?: string, details?: ReportDetails) {
       const { line, character } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));

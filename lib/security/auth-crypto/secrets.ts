@@ -233,6 +233,55 @@ function targetNames(literal: Node): string[] {
   return names.filter((name): name is string => Boolean(name));
 }
 
+const runtimeConfigFile = /(?:^|[\\/])config(?:[\\/]|$)/i;
+
+function isProcessEnvAccess(node: Node): boolean {
+  return (
+    (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) &&
+    ts.isPropertyAccessExpression(node.expression) &&
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === 'process' &&
+    node.expression.name.text === 'env'
+  );
+}
+
+// The left operand must itself yield the env value; `'Bearer ' + process.env.X` is always truthy.
+function suppliesEnvValue(node: Node): boolean {
+  if (ts.isParenthesizedExpression(node) || ts.isNonNullExpression(node)) return suppliesEnvValue(node.expression);
+  // `x || 'configured'` is always truthy, so a fallback after it never runs.
+  if (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.BarBarToken &&
+    ts.isStringLiteralLike(node.right) &&
+    node.right.text !== ''
+  )
+    return false;
+  if (
+    ts.isBinaryExpression(node) &&
+    (node.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+      node.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+  )
+    return suppliesEnvValue(node.left) || suppliesEnvValue(node.right);
+  if (ts.isCallExpression(node)) return suppliesEnvValue(node.expression);
+  if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node))
+    return isProcessEnvAccess(node) || suppliesEnvValue(node.expression);
+  return false;
+}
+
+function isEnvFallback(node: Node): boolean {
+  for (let current: Node | undefined = node.parent; current; current = current.parent) {
+    if (
+      ts.isBinaryExpression(current) &&
+      (current.operatorToken.kind === ts.SyntaxKind.BarBarToken ||
+        current.operatorToken.kind === ts.SyntaxKind.QuestionQuestionToken)
+    ) {
+      return node.pos >= current.right.pos && node.end <= current.right.end && suppliesEnvValue(current.left);
+    }
+    if (ts.isStatement(current) || ts.isFunctionLike(current)) break;
+  }
+  return false;
+}
+
 function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleContext) {
   const value = literal.text;
   if (value.length < shortestNamedSecret || /\s/.test(value)) return;
@@ -240,7 +289,9 @@ function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleConte
   if (!name) return;
   if (isEnvironmentVariableName(value) || isUrlOrPath(value) || isIdentifierLike(value)) return;
   if (publicKeyShape.test(value)) return;
-  if (isPlaceholder(value, name)) return;
+  if (hasStrongPlaceholder(value)) return;
+  const deployableFallback = runtimeConfigFile.test(context.sourceFile.fileName) || isEnvFallback(literal);
+  if (!deployableFallback && isPlaceholder(value, name)) return;
   if (characterClasses(value) < 2) return;
   if (isRepeatedCharacters(value)) return;
   const strong = characterClasses(value) >= highEntropyClasses && shannonEntropy(value) >= highEntropyBits;

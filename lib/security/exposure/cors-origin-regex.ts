@@ -19,7 +19,6 @@ const portSuffixPattern = /^(?:[():?]|\\d|\[0-9\]|[+*]|\{\d+(?:,\d*)?\}|\\\/|\\:
 // What may precede the host: a scheme separator, a subdomain dot or a group such as `(www\.)?` or
 // `(^|\.)`.
 const boundaryBeforeHost = /(?:\^|\\\/\\\/|\/\/|\\\.|\[\.\]|\)[?*+]?)$/;
-const subdomainBoundary = '(?:\\/\\/|\\.)';
 const originNamePattern = /^(?:req(?:uest)?)?origin$/i;
 const originHeaderPattern = /headers(?:\.origin|\[\s*['"]origin['"]\s*\])|\.(?:get|header)\(\s*['"]origin['"]\s*\)/i;
 // A `new RegExp(...)` argument named like a pattern is meant to be a regex, so its author owns the
@@ -103,11 +102,11 @@ function fixedRegexLiteral(literalText: string): string | undefined {
   const branches = topLevelBranches(source);
   const [flaws] = branches.map(branchFlaws);
   if (branches.length !== 1 || !flaws) return;
-  if ((flaws.start && !flaws.startFixable) || (flaws.end && !flaws.endFixable)) return;
+  if (flaws.start || (flaws.end && !flaws.endFixable)) return;
   const escaped = source.replaceAll(hostPattern, (host: string, offset: number) =>
     source[offset - 1] === '\\' ? host : host.replaceAll(/(^|[^\\])\.(?![*+?{])/g, '$1\\.'),
   );
-  const anchored = `${flaws.start ? subdomainBoundary : ''}${escaped}${flaws.end ? '$' : ''}`;
+  const anchored = `${escaped}${flaws.end ? '$' : ''}`;
   return anchored === source ? undefined : `/${anchored}/${flags}`;
 }
 

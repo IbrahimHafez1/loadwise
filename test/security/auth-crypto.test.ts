@@ -508,3 +508,23 @@ test('tls-verification-disabled keeps a spread false whose replacement may leave
   ].join('\n');
   assert.deepEqual(lines(lint(source), 'tls-verification-disabled'), [3, 4, 5, 6, 7]);
 });
+
+test('tls-verification-disabled suppresses servers without requestCert and tailors mTLS server guidance', () => {
+  const source = [
+    "import tls from 'node:tls';",
+    "import https from 'node:https';",
+    'const noCertOpts = { requestCert: false, rejectUnauthorized: false };',
+    'export const tlsNoCert = tls.createServer({ requestCert: false, rejectUnauthorized: false });',
+    'export const tlsOmittedCert = tls.createServer({ rejectUnauthorized: false });',
+    'export const tlsConstNoCert = tls.createServer(noCertOpts);',
+    'export const httpsMtls = https.createServer({ requestCert: true, rejectUnauthorized: false });',
+    'export const tlsClient = tls.connect({ rejectUnauthorized: false });',
+  ].join('\n');
+  const findings = lint(source).filter((finding) => finding.ruleId === 'tls-verification-disabled');
+  assert.deepEqual(
+    findings.map((finding) => finding.line),
+    [7, 8],
+  );
+  assert.match(findings[0]?.message ?? '', /client certificates/i);
+  assert.match(findings[1]?.message ?? '', /server certificate/i);
+});

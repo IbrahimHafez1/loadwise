@@ -11,7 +11,6 @@ import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
 import type { Finding, ScanResult } from '../../shared/types.js';
 import type { BaselineFlagOptions } from '../../shared/types/baseline.js';
-import type { PerformancePolicy } from '../types/performance-policy.js';
 import type { SourceAnalyzer } from '../types/source-analyzer.js';
 import type { scanDependencies } from '../../security/deps/scan.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
@@ -225,17 +224,26 @@ export async function checkCode(
     projectDirectory: directory,
     sourcePillar: pillar.jsonKey,
   };
-  const policySource = sourcePolicy(values.policy, values.settings);
-  // Per-file rule options match against the config's folder, like the override levels do.
-  const withRuleOptions = (
-    rawPolicy: PerformancePolicy | undefined,
-    settings: ScanValues['settings'] = values.settings,
-  ): PerformancePolicy => ({
-    ...rawPolicy,
-    ruleOptions: settings.ruleOptions,
-    projectDirectory: settings.directory ?? values.projectDirectory,
-  });
-  const policy = withRuleOptions(policySource.read());
+  const basePolicySource = sourcePolicy(values.policy, values.settings);
+  // Override globs are relative to the config file's folder, which can differ from the scan folder.
+  const withRuleOptions = (base: ReturnType<PolicySource['read']>, settings: typeof values.settings) =>
+    settings.ruleOptions
+      ? {
+          ...base,
+          ruleOptions: settings.ruleOptions,
+          projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
+        }
+      : base;
+  const policySource: PolicySource = {
+    filename: basePolicySource.filename,
+    // Watch refreshes reread the config so edited rule options apply without a restart.
+    read: () =>
+      withRuleOptions(
+        basePolicySource.read(),
+        values.watch ? loadSettings({ directory, explicit: values['loadwise-config'] }) : values.settings,
+      ),
+  };
+  const policy = policySource.read();
   if (withCommands.length)
     return checkWithPillars({
       values,
@@ -249,13 +257,7 @@ export async function checkCode(
       commands: [pillar.command, ...withCommands],
       markupFiles,
     });
-  if (values.watch)
-    // Each watch read reloads the config so edited rule options apply without a restart.
-    return watchSource(values, {
-      filename: policySource.filename,
-      read: () =>
-        withRuleOptions(policySource.read(), loadSettings({ directory, explicit: parsedValues['loadwise-config'] })),
-    });
+  if (values.watch) return watchSource(values, policySource);
   const scanned = await scanSource({
     values,
     positionals,
