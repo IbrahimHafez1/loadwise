@@ -1,5 +1,4 @@
-import { elementVisibility } from './document-reference-rules.js';
-import type { DocumentReferenceContext } from './document-reference-rules.js';
+import { elementVisibility, svgAncestorMayHide } from './document-reference-rules.js';
 import { labelMayTargetId } from './form-context.js';
 import { attributeNamed, staticAttributeText } from './markup.js';
 import type { MarkupElement } from './markup.js';
@@ -23,9 +22,8 @@ function isUncertainInteractiveMarkup(element: MarkupElement): boolean {
   );
 }
 
-function isOutsideButtonNamingTree(element: MarkupElement, cache: DocumentReferenceContext['svgVisibility']): boolean {
+function isOutsideButtonNamingTree(element: MarkupElement): boolean {
   return (
-    elementVisibility(element, cache).mayHide ||
     staticAttributeText(element, 'inert') !== undefined ||
     staticAttributeText(element, 'popover') !== undefined ||
     (element.tagName === 'dialog' && !hasAttribute(element, 'open'))
@@ -35,9 +33,7 @@ function isOutsideButtonNamingTree(element: MarkupElement, cache: DocumentRefere
 function hidesDetailsBranch(ancestor: MarkupElement, branch: MarkupElement): boolean {
   if (ancestor.tagName !== 'details' || hasAttribute(ancestor, 'open')) return false;
   if (branch.tagName !== 'summary') return true;
-  const firstSummary = ancestor.children.find(
-    (child) => child.isIntrinsic && child.tagName === 'summary' && !child.isConditional,
-  );
+  const firstSummary = ancestor.children.find((child) => child.isIntrinsic && child.tagName === 'summary');
   return firstSummary !== branch;
 }
 
@@ -46,15 +42,17 @@ const buttonMissingName: ElementRule = (element, context) => {
   if (element.tagName !== 'button' || !element.hasOnlyElementChildren || includesOtherTemplates) return [];
   if (
     isUncertainInteractiveMarkup(element) ||
-    isOutsideButtonNamingTree(element, svgVisibility) ||
+    elementVisibility(element, svgVisibility).mayHide ||
+    isOutsideButtonNamingTree(element) ||
     isPresentationalRole(element)
   )
     return [];
   if (
+    svgAncestorMayHide(ancestors, svgVisibility) ||
     ancestors.some(
       (ancestor, index) =>
         isUncertainInteractiveMarkup(ancestor) ||
-        isOutsideButtonNamingTree(ancestor, svgVisibility) ||
+        isOutsideButtonNamingTree(ancestor) ||
         hidesDetailsBranch(ancestor, ancestors[index + 1] ?? element) ||
         ancestor.tagName === 'label',
     )

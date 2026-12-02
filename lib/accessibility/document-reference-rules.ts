@@ -30,13 +30,19 @@ function isUncertainMarkup(element: MarkupElement): boolean {
 // The tokenizer keeps attribute source text, including numeric and named HTML references.
 const possibleCharacterReference = /&(?:#(?:x[\da-f]|\d)|[a-z])/i;
 const inlineDisplayNone = /(?:^|;)\s*display\s*:\s*none\s*(?:!\s*important\s*)?(?:;|$)/i;
+const inlineVisibility = /(?:^|;)\s*visibility\s*:\s*([^;]+)(?=;|$)/gi;
+const visibleValue = /^\s*visible\s*(?:!\s*important\s*)?$/i;
 
 function styleMayHide(element: MarkupElement): boolean {
   const style = attributeNamed(element, 'style')?.value;
   if (!style || style.kind === 'dynamic') return style?.kind === 'dynamic';
   const text = style.text;
   // Comments can separate CSS tokens. Defer styles whose visibility needs a CSS parser.
-  return text.includes('/*') || inlineDisplayNone.test(text);
+  if (text.includes('/*') || inlineDisplayNone.test(text)) return true;
+  for (const [, value] of text.matchAll(inlineVisibility)) {
+    if (value?.trim() && !visibleValue.test(value)) return true;
+  }
+  return false;
 }
 
 function elementVisibility(element: MarkupElement, cache: WeakMap<MarkupElement, SvgVisibility>): SvgVisibility {
@@ -158,5 +164,5 @@ function indexCompleteDocumentIds(document: MarkupDocument, includesOtherTemplat
   return ids;
 }
 
-export { elementVisibility, indexCompleteDocumentIds, invalidIdReference, svgImageMissingName };
+export { elementVisibility, indexCompleteDocumentIds, invalidIdReference, svgAncestorMayHide, svgImageMissingName };
 export type { DocumentIds, DocumentReferenceContext };

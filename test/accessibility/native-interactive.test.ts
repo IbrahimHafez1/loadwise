@@ -117,6 +117,33 @@ test('buttons hidden by an inline display declaration do not need a name', () =>
   );
 });
 
+test('non-visible inline visibility defers the button-name check', () => {
+  const vue = '<template><button style="visibility:hidden"></button></template>';
+  assert.deepEqual(templateFindings('Page.vue', vue, missingName), []);
+  assert.equal(templateFindings('Page.vue', vue.replace('hidden', 'visible'), missingName).length, 1);
+
+  const jsx = `const view = <main>
+    <button style="visibility: hidden" />
+    <section style="color: red; visibility: collapse !important"><button /></section>
+    <section style="visibility: visible !important"><button /></section>
+  </main>;`;
+  assert.deepEqual(
+    jsxFindings(jsx, missingName).map(({ line }) => line),
+    [4],
+  );
+});
+
+test('SVG presentation display hides descendants without changing HTML display attributes', () => {
+  const hidden = '<svg display="none"><foreignObject><button></button></foreignObject></svg>';
+  assert.deepEqual(templateFindings('page.html', hidden, missingName), []);
+  for (const source of [
+    hidden.replace('none', 'inline'),
+    '<div display="none"><button></button></div>',
+    '<svg><foreignObject><div display="none"><button></button></div></foreignObject></svg>',
+  ])
+    assert.equal(templateFindings('page.html', source, missingName).length, 1, source);
+});
+
 test('the name check skips buttons in initially hidden popovers', () => {
   assert.deepEqual(templateFindings('page.html', '<div popover="manual"><button></button></div>', missingName), []);
   assert.deepEqual(templateFindings('page.html', '<button popover></button>', missingName), []);
@@ -149,6 +176,16 @@ test('collapsed details keep the first summary visible and hide the remaining co
     jsxFindings(jsx, missingName).map(({ line }) => line),
     [4],
   );
+});
+
+test('a conditional first summary does not make a later Vue summary eligible', () => {
+  const source = `<template>
+  <details>
+    <summary v-show="show">More</summary>
+    <summary><button></button></summary>
+  </details>
+</template>`;
+  assert.deepEqual(templateFindings('Page.vue', source, missingName), []);
 });
 
 test('native anchor and button nesting reports the inner tag and relates the outer tag', () => {
