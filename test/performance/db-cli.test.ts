@@ -101,6 +101,7 @@ test('SQLite explains local SELECTs read-only and flags only the proven large un
       'DELETE FROM orders;',
       'SELECT * FROM small AS orders WHERE value = NULL;',
       "SELECT * FROM ORDERS WHERE value = 'none';",
+      'SELECT * FROM orders WHERE id = 2 UNION ALL SELECT rowid, value FROM small AS orders;',
     ].join('\n'),
   );
   const bytes = fs.readFileSync(filename);
@@ -117,12 +118,16 @@ test('SQLite explains local SELECTs read-only and flags only the proven large un
   const report = JSON.parse(output.join(''));
   assert.equal(report.engine, 'sqlite');
   assert.deepEqual(
-    report.findings.map((finding: { line: number }) => finding.line),
-    [2, 6],
+    report.findings.map(({ ruleId, line, column }: DbFinding) => [ruleId, line, column]),
+    [
+      ['db-sqlite-large-scan', 2, 1],
+      ['db-sqlite-large-scan', 6, 1],
+    ],
   );
   assert.match(report.findings[1].message, /scan of orders with/);
   assert.match(report.plans[0].details[0], /SEARCH.*PRIMARY KEY/);
   assert.match(report.plans[1].details[0], /SCAN.*orders/);
+  assert.ok(report.plans[5].details.some((detail: string) => /SCAN.*orders/.test(detail)));
   assert.match(report.notes.join('\n'), /:4.*not a SELECT/);
   assert.deepEqual(fs.readFileSync(filename), bytes);
 });

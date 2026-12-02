@@ -11,6 +11,11 @@ const createIndex = new RegExp(
   'i',
 );
 const names = new RegExp(identifier, 'gi');
+const layout = String.raw`(?:\s|--[^\r\n]*|/\*[\s\S]*?\*/)+`;
+const moduleDefinition = new RegExp(
+  `^(?:CREATE(?:${layout}OR${layout}ALTER)?|ALTER)${layout}(?:PROC(?:EDURE)?|FUNCTION|TRIGGER|VIEW)\\b`,
+  'i',
+);
 
 function tableIdentity(text: string): string {
   return JSON.stringify(
@@ -30,7 +35,10 @@ export function extractSqlServer(
   position: (offset: number) => Omit<OperationPosition, 'file'>,
 ) {
   const statements = localStatements(text, true);
-  const operations = statements.flatMap(({ text: sql, offset }) => {
+  let moduleBatch: number | undefined;
+  const operations = statements.flatMap(({ text: sql, offset, batch }) => {
+    if (moduleDefinition.test(sql)) moduleBatch = batch;
+    if (batch === moduleBatch) return [];
     if (containsPlaceholder(sql)) return [];
     const location = { file, ...position(offset), sql };
     const table = createTable.exec(sql)?.[1];
@@ -51,18 +59,29 @@ export function extractSqlServer(
 }
 
 export function checkSqlServerUnit(unit: MigrationUnit) {
+  const createdUnqualified = new Set<string>();
+  const createdQualified = new Set<string>();
   return unit.operations.flatMap((operation) => {
+    const parts: string[] = operation.table ? JSON.parse(operation.table) : [];
+    const name = parts.at(-1);
+    const alternateCreations = parts.length === 1 ? createdQualified : createdUnqualified;
+    if (operation.kind === 'create-table' && name) {
+      if (parts.length === 1) createdUnqualified.add(name);
+      if (parts.length === 2) createdQualified.add(name);
+    }
     if (operation.kind !== 'create-index' || operation.builder || operation.createdInSameUnit || operation.online)
       return [];
-    return [
-      createFinding(operation, 'migration-sqlserver-offline-index', {
-        message: `SQL Server index ${operation.index} may be built offline and block writes to an existing table.`,
-        suggestion: 'Check the target edition, database defaults and supported ONLINE options before deploying.',
-        example: {
-          before: compactSql(operation.sql),
-          after: '-- Review online index eligibility and plan for blocking work when it is unavailable.',
-        },
-      }),
-    ];
+    const finding = createFinding(operation, 'migration-sqlserver-offline-index', {
+      message: `SQL Server index ${operation.index} may be built offline and block writes to an existing table.`,
+      suggestion: 'Check the target edition, database defaults and supported ONLINE options before deploying.',
+      example: {
+        before: compactSql(operation.sql),
+        after: '-- Review online index eligibility and plan for blocking work when it is unavailable.',
+      },
+    });
+    if (name && parts.length <= 2 && alternateCreations.has(name))
+      finding.contextualReason =
+        'The session default schema determines whether this is the table created in this migration.';
+    return [finding];
   });
 }

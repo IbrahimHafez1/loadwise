@@ -44,30 +44,28 @@ export async function inspectSqlite(directory: string, databaseFile: string, que
           .all()
           .map(({ detail }) => String(detail));
         plans.push({ line, column, details });
+        // Plan entries name aliases, so multiple operations cannot prove which relation was scanned.
+        if (details.length !== 1) continue;
         const filteredTable = unaliasedFilteredTable.exec(statement.text)?.[1]?.toLowerCase();
-        if (!filteredTable) continue;
+        const scannedTable = /^SCAN (?:TABLE )?([a-z_]\w*)$/i.exec(details[0])?.[1]?.toLowerCase();
+        if (!filteredTable || scannedTable !== filteredTable) continue;
         const table = tables.get(filteredTable);
         if (!table) continue;
-        for (const detail of details) {
-          // Old SQLite builds say SCAN TABLE. Aliases can look exactly like unrelated table names.
-          const scannedTable = /^SCAN (?:TABLE )?([a-z_]\w*)$/i.exec(detail)?.[1]?.toLowerCase();
-          if (scannedTable !== filteredTable) continue;
-          if (!knownLarge.has(table)) {
-            const identifier = '"' + table.replaceAll('"', '""') + '"';
-            const sampled = database
-              .prepare(`SELECT count(*) AS size FROM (SELECT 1 FROM main.${identifier} LIMIT ${largeTableRows + 1})`)
-              .get();
-            knownLarge.set(table, Number(sampled?.size) > largeTableRows);
-          }
-          if (knownLarge.get(table))
-            findings.push({
-              ruleId: sqliteScanRule,
-              file: queryFile,
-              line,
-              column,
-              message: `SQLite plans an unindexed scan of ${table} with over ${largeTableRows} rows. Review the filter and whether a suitable index can narrow the lookup.`,
-            });
+        if (!knownLarge.has(table)) {
+          const identifier = '"' + table.replaceAll('"', '""') + '"';
+          const sampled = database
+            .prepare(`SELECT count(*) AS size FROM (SELECT 1 FROM main.${identifier} LIMIT ${largeTableRows + 1})`)
+            .get();
+          knownLarge.set(table, Number(sampled?.size) > largeTableRows);
         }
+        if (knownLarge.get(table))
+          findings.push({
+            ruleId: sqliteScanRule,
+            file: queryFile,
+            line,
+            column,
+            message: `SQLite plans an unindexed scan of ${table} with over ${largeTableRows} rows. Review the filter and whether a suitable index can narrow the lookup.`,
+          });
       } catch {
         notes.push(`${queryFile}:${line} could not be explained by SQLite and was skipped.`);
       }

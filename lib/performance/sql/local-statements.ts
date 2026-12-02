@@ -16,12 +16,16 @@ function commentEnd(text: string, start: number, nested: boolean): number {
   return text.length;
 }
 
-export function localStatements(text: string, batchSeparators = false): { text: string; offset: number }[] {
-  const results: { text: string; offset: number }[] = [];
+export function localStatements(
+  text: string,
+  batchSeparators = false,
+): { text: string; offset: number; batch: number }[] {
+  const results: { text: string; offset: number; batch: number }[] = [];
   let start = -1;
   let cursor = 0;
+  let batch = 0;
   const finish = (end: number) => {
-    if (start !== -1) results.push({ text: text.slice(start, end).trimEnd(), offset: start });
+    if (start !== -1) results.push({ text: text.slice(start, end).trimEnd(), offset: start, batch });
     start = -1;
   };
   while (cursor < text.length) {
@@ -40,10 +44,11 @@ export function localStatements(text: string, batchSeparators = false): { text: 
         batchSeparators &&
         /^go$/i.test(token) &&
         /^[\t ]*$/.test(text.slice(text.lastIndexOf('\n', cursor - 1) + 1, cursor)) &&
-        /^[\t ]*(?:--[^\r\n]*)?(?:\r?\n|$)/.test(text.slice(next));
+        /^[\t ]*(?:[1-9]\d*[\t ]*)?(?:--[^\r\n]*)?(?:\r?\n|$)/.exec(text.slice(next));
       if (token === ';' || separator) finish(cursor);
       else if (start === -1) start = cursor;
-      cursor = next;
+      if (separator) batch++;
+      cursor = next + (separator ? separator[0].length : 0);
     }
   }
   finish(text.length);

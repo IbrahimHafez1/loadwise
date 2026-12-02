@@ -566,6 +566,54 @@ describe('loadwise rel migrations', () => {
     assert.match(findings[0].message, /orders_idx/);
   });
 
+  test('SQL Server keeps default schema aliases contextual and module batches opaque', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-batches-');
+    write(
+      root,
+      'mixed.sql',
+      [
+        'CREATE TABLE fresh (id INT);',
+        'CREATE INDEX qualified ON dbo.fresh(id);',
+        'CREATE TABLE dbo.other (id INT);',
+        'CREATE INDEX unqualified ON other(id);',
+        'CREATE INDEX matching ON dbo.other(id);',
+        'CREATE INDEX separate ON audit.other(id);',
+        'GO',
+        'CREATE OR ALTER /* comment */ PROCEDURE dbo.prepare_indexes AS',
+        'BEGIN',
+        '  CREATE INDEX first_idx ON dbo.orders(id);',
+        '  CREATE INDEX second_idx ON dbo.orders(id);',
+        'END;',
+        'GO 2 -- finish procedure batch',
+        'CREATE INDEX standalone ON dbo.orders(id);',
+      ].join('\n'),
+    );
+    const scan = (...options: string[]) =>
+      migrations(root, '--dialect', 'sqlserver', '--json', ...options, 'mixed.sql');
+    const summarize = ({ stdout }: ReturnType<typeof migrations>) => {
+      const findings: Finding[] = JSON.parse(stdout).findings;
+      return findings.map(({ ruleId, line, column, contextualReason }) => [
+        ruleId,
+        line,
+        column,
+        Boolean(contextualReason),
+      ]);
+    };
+    const { code, stderr } = scan();
+    assert.equal(code, 1, stderr);
+    const ruleId = 'migration-sqlserver-offline-index';
+    assert.deepEqual(summarize(scan()), [
+      [ruleId, 6, 1, false],
+      [ruleId, 14, 1, false],
+    ]);
+    assert.deepEqual(summarize(scan('--include-contextual')), [
+      [ruleId, 2, 1, true],
+      [ruleId, 4, 1, true],
+      [ruleId, 6, 1, false],
+      [ruleId, 14, 1, false],
+    ]);
+  });
+
   test('migration text reports sanitize file names and JSON preserves them', (context) => {
     const root = temporaryProject(context);
     const file = 'prisma/migrations/20240102_\u007f/migration.sql';

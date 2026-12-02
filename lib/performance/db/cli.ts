@@ -460,35 +460,37 @@ async function inspect(
   return { ...inspected, notes: context.notes };
 }
 
+async function executeSqlite(options: DbOptions, dependencies: DbDependencies): Promise<number> {
+  if (!options['sqlite-file'] || !options.queries)
+    throw new CliUsageError('--engine sqlite needs --sqlite-file and --queries.');
+  if (options.analyze || options.measure || options['schema-snapshot'] || options['url-env'] || options['env-file'])
+    throw new CliUsageError('SQLite only supports read-only query plans from a local database file.');
+  const inspected = await inspectSqlite(dependencies.cwd, options['sqlite-file'], options.queries);
+  const result = {
+    ...inspected,
+    engine: 'sqlite' as const,
+    contextualCount: 0,
+    findings: assignFindingIds(dedupe(inspected.findings), dependencies.cwd).filter(
+      (finding) => !options.ignore.has(finding.ruleId),
+    ),
+  };
+  if (options.json) dependencies.stdout(JSON.stringify(result, null, 2));
+  else {
+    const write = terminalPrinter(dependencies.stdout);
+    for (const plan of result.plans)
+      for (const detail of plan.details) write(`${options.queries}:${plan.line} ${detail}`);
+    printText(write, result, options);
+  }
+  return result.findings.length ? 1 : 0;
+}
+
 async function execute(argv: string[], dependencies: DbDependencies): Promise<number> {
   const options = parseOptions(argv);
   if (options.help) {
     dependencies.stdout(usage);
     return 0;
   }
-  if (options.engine === 'sqlite') {
-    if (!options['sqlite-file'] || !options.queries)
-      throw new CliUsageError('--engine sqlite needs --sqlite-file and --queries.');
-    if (options.analyze || options.measure || options['schema-snapshot'] || options['url-env'] || options['env-file'])
-      throw new CliUsageError('SQLite only supports read-only query plans from a local database file.');
-    const inspected = await inspectSqlite(dependencies.cwd, options['sqlite-file'], options.queries);
-    const result = {
-      ...inspected,
-      engine: 'sqlite' as const,
-      contextualCount: 0,
-      findings: assignFindingIds(dedupe(inspected.findings), dependencies.cwd).filter(
-        (finding) => !options.ignore.has(finding.ruleId),
-      ),
-    };
-    if (options.json) dependencies.stdout(JSON.stringify(result, null, 2));
-    else {
-      const write = terminalPrinter(dependencies.stdout);
-      for (const plan of result.plans)
-        for (const detail of plan.details) write(`${options.queries}:${plan.line} ${detail}`);
-      printText(write, result, options);
-    }
-    return result.findings.length ? 1 : 0;
-  }
+  if (options.engine === 'sqlite') return executeSqlite(options, dependencies);
   const connection = drivers.resolveConnection({
     env: dependencies.env,
     urlEnv: options['url-env'],
