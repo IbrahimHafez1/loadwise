@@ -204,6 +204,32 @@ test('runs only in test files, test directories and end-to-end sources', () => {
   assert.deepEqual(findings(source, 'test/__fixtures__/suite.test.ts'), []);
 });
 
+test('skips Promise.allSettled on safe iterables and native two-arg then with literal handlers', () => {
+  const safe = [
+    "test('allSettled array', async () => { const child = spawn('node'); const p = ready(); await Promise.allSettled([p]); child.kill(); });",
+    "test('allSettled typed array', async () => { const child = spawn('node'); const ps = [ready()]; await Promise.allSettled(ps); child.kill(); });",
+    "test('two-arg then literal', async () => { const child = spawn('node'); await Promise.resolve().then(() => 1, () => 0); child.kill(); });",
+    "test('two-arg then identifier params', async () => { const child = spawn('node'); await Promise.resolve(1).then(value => 1, reason => 0); child.kill(); });",
+  ];
+  for (const source of safe) assert.deepEqual(findings(spawnImport + source), [], source);
+
+  const unsafe = [
+    "test('allSettled call arg', async () => { const child = spawn('node'); await Promise.allSettled([ready()]); child.kill(); });",
+    "test('shadowed Promise', async () => { const Promise = { allSettled: async (x: unknown[]) => x }; const child = spawn('node'); const p = ready(); await Promise.allSettled([p]); child.kill(); });",
+    "test('custom thenable', async () => { const custom = { then(a: () => number, b: () => number) { return a() + b(); } }; const child = spawn('node'); await custom.then(() => 1, () => 0); child.kill(); });",
+    "test('throwing then handler', async () => { const child = spawn('node'); await Promise.resolve().then(() => { throw new Error('boom'); }, () => 0); child.kill(); });",
+    "test('throwing parameter initializer', async () => { const child = spawn('node'); await Promise.resolve().then((value = fail()) => 1, () => 0); child.kill(); });",
+  ];
+  for (const source of unsafe) {
+    const full = spawnImport + source;
+    assert.deepEqual(
+      findings(full).map(({ line, column }) => [line, column]),
+      [[2, full.split('\n')[1].lastIndexOf('child.kill()') + 1]],
+      source,
+    );
+  }
+});
+
 test('computes Jest runner presence once per file while preserving runner, shadowed, and local registrar behavior', () => {
   const repeated = Array.from({ length: 200 }, (_, index) => [
     `test('case ${index}', async () => {`,

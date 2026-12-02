@@ -4,6 +4,7 @@ import { ts } from '../performance/engine/compiler.js';
 import { typeFromPackage } from '../performance/analysis/package-types.js';
 import { reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import { libraryCall } from './bindings.js';
+import { checkExpressCookieAuthCsrf } from './cookie-csrf.js';
 import { checkSsrfRedirectCall } from './redirect-settings.js';
 import { createFileContext } from './file-context.js';
 import { createTaint } from './taint/index.js';
@@ -56,19 +57,6 @@ const VM2_CLASSES = new Set(['NodeVM', 'VM']);
 const JWT_WEAK_TOKENS = ['secret', 'password', 'changeme', '123456', 'default', 'testkey', 'qwerty'];
 const GRAPHQL_FACTORIES = new Set(['createYoga', 'graphqlHTTP']);
 const GRAPHQL_LIMIT_PATTERN = /(?:depthLimit|complexity|costAnalysis|queryComplexity|maxBatchSize|batchLimit)/i;
-const COOKIE_AUTH_MODULES = new Set([
-  'cookie-parser',
-  'express-session',
-  'cookie-session',
-  '@fastify/session',
-  '@fastify/cookie',
-]);
-const COOKIE_AUTH_CALLEES = new Set(['cookieParser', 'cookieSession', 'session']);
-const STATE_CHANGING_METHODS = new Set(['post', 'put', 'patch', 'delete']);
-const COOKIE_OR_SESSION_PATTERN = /(?:cookie|session)/i;
-const CSRF_PATTERN =
-  /(?:csurf|csrf-csrf|doubleCsrf|lusca|@fastify\/csrf-protection|fastify-csrf|csrfProtection|csrfSynchronisedProtection|verifyCsrf|validateCsrf|x-csrf-token)/i;
-
 function unwrapExpr(expr: Expression | undefined): Expression | undefined {
   let current = expr;
   while (current && (ts.isParenthesizedExpression(current) || ts.isAsExpression(current))) {
@@ -402,53 +390,6 @@ function checkGraphqlBatching(node: CallExpression | NewExpression, context: Sec
     node,
     'graphql-batching-unbounded',
     'GraphQL batching is enabled without a batch size, query depth, or cost/complexity limit, allowing batching DoS and brute-force attacks.',
-  );
-}
-
-function checkExpressCookieAuthCsrf(sourceFile: SourceFile, context: SecurityRuleContext): void {
-  const text = sourceFile.text;
-  if (!COOKIE_OR_SESSION_PATTERN.test(text) || CSRF_PATTERN.test(text)) return;
-
-  let cookieAuthNode: Node | undefined;
-  let hasStateChangingRoute = false;
-  let hasStrictSameSite = false;
-
-  (function visit(node: Node): void {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      if (COOKIE_AUTH_MODULES.has(node.moduleSpecifier.text) && !cookieAuthNode) {
-        cookieAuthNode = node;
-      }
-    }
-    if (ts.isPropertyAssignment(node)) {
-      const key = ts.isIdentifier(node.name)
-        ? node.name.text
-        : ts.isStringLiteral(node.name)
-          ? node.name.text
-          : undefined;
-      if (key === 'sameSite') {
-        const val = getStringLiteral(node.initializer);
-        if (val && val.toLowerCase() === 'strict') hasStrictSameSite = true;
-      }
-    }
-    if (ts.isCallExpression(node)) {
-      const callee = getCalleeName(node);
-      const obj = getCalleeObjectName(node);
-      if (callee && COOKIE_AUTH_CALLEES.has(callee)) cookieAuthNode = node;
-      if ((obj === 'res' || obj === 'reply') && (callee === 'cookie' || callee === 'setCookie')) {
-        cookieAuthNode = cookieAuthNode ?? node;
-      }
-      if (callee && STATE_CHANGING_METHODS.has(callee) && obj) {
-        hasStateChangingRoute = true;
-      }
-    }
-    ts.forEachChild(node, visit);
-  })(sourceFile);
-
-  if (!cookieAuthNode || !hasStateChangingRoute || hasStrictSameSite) return;
-  context.report(
-    cookieAuthNode,
-    'express-cookie-auth-missing-csrf',
-    'Cookie-based auth/session is used with state-changing routes without CSRF protection (`csurf`, `csrf-csrf`, `lusca`, `@fastify/csrf-protection`) or `sameSite: "strict"`.',
   );
 }
 

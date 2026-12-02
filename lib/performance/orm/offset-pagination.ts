@@ -106,8 +106,8 @@ function inputMessage(label: string): string {
   return `${label} comes from request input with no upper bound, so ${SKIPPED_ROWS}`;
 }
 
-function literalMessage(label: string, offset: number): string {
-  return `${label} is ${offset}, above ${MAX_LITERAL_OFFSET}, so ${SKIPPED_ROWS}`;
+function literalMessage(label: string, offset: number, maxOffset: number): string {
+  return `${label} is ${offset}, above ${maxOffset}, so ${SKIPPED_ROWS}`;
 }
 
 function offsetLabel(access: PropertyAccessExpression): string {
@@ -186,7 +186,10 @@ function check(call: CallExpression, context: PerformanceRuleContext): void {
   if (!value || !ts.isPropertyAccessExpression(access)) return handler && checkOneHop(call, handler, context);
   const offset = literalOffset(value);
   if (offset !== undefined) {
-    if (offset > MAX_LITERAL_OFFSET) context.report(access.name, RULE_ID, literalMessage(offsetLabel(access), offset));
+    const configuredMax = context.ruleOptions?.(RULE_ID)?.maxOffset;
+    const maxOffset = typeof configuredMax === 'number' ? configuredMax : MAX_LITERAL_OFFSET;
+    if (offset > maxOffset)
+      context.report(access.name, RULE_ID, literalMessage(offsetLabel(access), offset, maxOffset));
     return;
   }
   if (handler) checkHandlerOffset(access, value, handler, context);

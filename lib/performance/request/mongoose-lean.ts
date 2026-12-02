@@ -10,6 +10,7 @@ import {
 import { bindingUses, mayWriteLimit } from './http-options-writes.js';
 import type {
   CallExpression,
+  ElementAccessExpression,
   Expression,
   Node,
   PropertyAccessExpression,
@@ -338,6 +339,44 @@ function callbackUsesSafeElementReads(callback: Expression, checker: CheckerAdap
   return true;
 }
 
+function isUnsafeArrayCallResult(call: CallExpression): boolean {
+  const callResult = outsideWrappers(call);
+  const callParent = callResult.parent;
+  const isMemberChain =
+    (ts.isPropertyAccessExpression(callParent) || ts.isElementAccessExpression(callParent)) &&
+    callParent.expression === callResult;
+  if (!isMemberChain) {
+    return (
+      ts.isVariableDeclaration(callParent) ||
+      ts.isAssignmentTarget(callResult) ||
+      (ts.isCallExpression(callParent) && !isJsonSerializationCall(callParent, callResult))
+    );
+  }
+  const nextMember = outsideWrappers(callParent);
+  const nextConsumer = nextMember.parent;
+  return (
+    ts.isAssignmentTarget(nextMember) ||
+    ts.isDeleteExpression(nextConsumer) ||
+    (ts.isCallExpression(nextConsumer) && nextConsumer.expression === nextMember)
+  );
+}
+
+function isSafeMemberUse(
+  memberAccess: PropertyAccessExpression | ElementAccessExpression,
+  isArrayRead: boolean,
+  checker: CheckerAdapter,
+): boolean {
+  const member = outsideWrappers(memberAccess);
+  const consumer = member.parent;
+  const method = staticMemberName(memberAccess);
+  if (ts.isAssignmentTarget(member) || ts.isDeleteExpression(consumer)) return false;
+  if (!ts.isCallExpression(consumer) || consumer.expression !== member) return true;
+  if (!isArrayRead || method === undefined || !SAFE_ARRAY_METHODS.has(method)) return false;
+  const [callback] = consumer.arguments;
+  if (callback && !callbackUsesSafeElementReads(callback, checker)) return false;
+  return !isUnsafeArrayCallResult(consumer);
+}
+
 function isVariableReturnedOrSerialized(
   declaration: VariableDeclaration,
   checker: CheckerAdapter,
@@ -352,37 +391,7 @@ function isVariableReturnedOrSerialized(
       (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
       parent.expression === result
     ) {
-      const member = outsideWrappers(parent);
-      const consumer = member.parent;
-      const method = staticMemberName(parent);
-      if (ts.isAssignmentTarget(member) || ts.isDeleteExpression(consumer)) return false;
-      if (ts.isCallExpression(consumer) && consumer.expression === member) {
-        if (!isArrayRead || method === undefined || !SAFE_ARRAY_METHODS.has(method)) return false;
-        const [callback] = consumer.arguments;
-        if (callback && !callbackUsesSafeElementReads(callback, checker)) return false;
-        const callResult = outsideWrappers(consumer);
-        const callParent = callResult.parent;
-        if (
-          (ts.isPropertyAccessExpression(callParent) || ts.isElementAccessExpression(callParent)) &&
-          callParent.expression === callResult
-        ) {
-          const nextMember = outsideWrappers(callParent);
-          const nextConsumer = nextMember.parent;
-          if (
-            ts.isAssignmentTarget(nextMember) ||
-            ts.isDeleteExpression(nextConsumer) ||
-            (ts.isCallExpression(nextConsumer) && nextConsumer.expression === nextMember)
-          ) {
-            return false;
-          }
-        } else if (
-          ts.isVariableDeclaration(callParent) ||
-          ts.isAssignmentTarget(callResult) ||
-          (ts.isCallExpression(callParent) && !isJsonSerializationCall(callParent, callResult))
-        ) {
-          return false;
-        }
-      }
+      if (!isSafeMemberUse(parent, isArrayRead, checker)) return false;
       continue;
     }
     if ((ts.isReturnStatement(parent) && parent.expression === result) || isJsonSerializationCall(parent, result)) {
