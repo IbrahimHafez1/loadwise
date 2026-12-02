@@ -155,6 +155,8 @@
               {
                 "group": "Polyglot source checks",
                 "pages": [
+                  "rules/performance/csharp-ef-count-materialized",
+                  "rules/performance/csharp-ef-query-in-loop",
                   "rules/performance/csharp-fixed-regex-in-loop",
                   "rules/performance/csharp-string-concat-in-loop",
                   "rules/performance/go-fixed-regexp-in-loop",
@@ -234,10 +236,13 @@
                   "rules/reliability/floating-promise",
                   "rules/reliability/go-defer-before-error-check",
                   "rules/reliability/go-error-discarded",
+                  "rules/reliability/go-sql-rows-leaked",
+                  "rules/reliability/go-sql-rows-unchecked-err",
                   "rules/reliability/http-call-without-timeout",
                   "rules/reliability/interval-not-cleared",
                   "rules/reliability/invalid-typeof-comparison",
                   "rules/reliability/java-resource-without-try",
+                  "rules/reliability/java-shared-date-format",
                   "rules/reliability/json-parse-unguarded",
                   "rules/reliability/loop-index-past-length",
                   "rules/reliability/mongoose-aggregate-uncast-id",
@@ -329,6 +334,7 @@
               "rules/maintainability/large-class",
               "rules/maintainability/large-module",
               "rules/maintainability/long-parameter-list",
+              "rules/maintainability/python-interactive-debugger",
               "rules/maintainability/query-mutates-state",
               "rules/maintainability/stray-console",
               "rules/maintainability/ts-suppression-without-reason",
@@ -398,6 +404,7 @@
                   "rules/security/prisma-raw-unsafe-dynamic",
                   "rules/security/prisma-scope-unverified",
                   "rules/security/prototype-pollution",
+                  "rules/security/raw-content-disposition-filename",
                   "rules/security/react-dangerously-set-inner-html",
                   "rules/security/reflected-xss-response",
                   "rules/security/regex-catastrophic-backtracking",
@@ -418,6 +425,7 @@
                   "rules/security/vm-sandbox-escape",
                   "rules/security/vue-v-html-unsanitized",
                   "rules/security/weak-password-hash",
+                  "rules/security/webhook-body-without-verification",
                   "rules/security/xml-external-entities",
                   "rules/security/zip-slip-extraction"
                 ]
@@ -425,11 +433,13 @@
               {
                 "group": "Polyglot source checks",
                 "pages": [
+                  "rules/security/csharp-binaryformatter-request-deserialization",
                   "rules/security/csharp-ef-from-sql-raw",
                   "rules/security/csharp-process-start",
                   "rules/security/go-exec-command-shell",
                   "rules/security/go-sql-sprintf-injection",
                   "rules/security/go-tls-insecure-skip-verify",
+                  "rules/security/java-objectinputstream-request-deserialization",
                   "rules/security/java-runtime-exec",
                   "rules/security/java-sql-string-concat",
                   "rules/security/python-insecure-deserialization",
@@ -665,12 +675,24 @@
       "destination": "/rules/reliability/csharp-async-void"
     },
     {
+      "source": "/rules/csharp-binaryformatter-request-deserialization",
+      "destination": "/rules/security/csharp-binaryformatter-request-deserialization"
+    },
+    {
       "source": "/rules/csharp-disposable-without-using",
       "destination": "/rules/reliability/csharp-disposable-without-using"
     },
     {
+      "source": "/rules/csharp-ef-count-materialized",
+      "destination": "/rules/performance/csharp-ef-count-materialized"
+    },
+    {
       "source": "/rules/csharp-ef-from-sql-raw",
       "destination": "/rules/security/csharp-ef-from-sql-raw"
+    },
+    {
+      "source": "/rules/csharp-ef-query-in-loop",
+      "destination": "/rules/performance/csharp-ef-query-in-loop"
     },
     {
       "source": "/rules/csharp-fixed-regex-in-loop",
@@ -897,6 +919,14 @@
       "destination": "/rules/performance/go-sql-query-in-loop"
     },
     {
+      "source": "/rules/go-sql-rows-leaked",
+      "destination": "/rules/reliability/go-sql-rows-leaked"
+    },
+    {
+      "source": "/rules/go-sql-rows-unchecked-err",
+      "destination": "/rules/reliability/go-sql-rows-unchecked-err"
+    },
+    {
       "source": "/rules/go-sql-sprintf-injection",
       "destination": "/rules/security/go-sql-sprintf-injection"
     },
@@ -993,12 +1023,20 @@
       "destination": "/rules/performance/java-jdbc-query-in-loop"
     },
     {
+      "source": "/rules/java-objectinputstream-request-deserialization",
+      "destination": "/rules/security/java-objectinputstream-request-deserialization"
+    },
+    {
       "source": "/rules/java-resource-without-try",
       "destination": "/rules/reliability/java-resource-without-try"
     },
     {
       "source": "/rules/java-runtime-exec",
       "destination": "/rules/security/java-runtime-exec"
+    },
+    {
+      "source": "/rules/java-shared-date-format",
+      "destination": "/rules/reliability/java-shared-date-format"
     },
     {
       "source": "/rules/java-sql-string-concat",
@@ -1429,6 +1467,10 @@
       "destination": "/rules/security/python-insecure-deserialization"
     },
     {
+      "source": "/rules/python-interactive-debugger",
+      "destination": "/rules/maintainability/python-interactive-debugger"
+    },
+    {
       "source": "/rules/python-n-plus-one-orm-loop",
       "destination": "/rules/performance/python-n-plus-one-orm-loop"
     },
@@ -1471,6 +1513,10 @@
     {
       "source": "/rules/queue-add-in-loop",
       "destination": "/rules/performance/queue-add-in-loop"
+    },
+    {
+      "source": "/rules/raw-content-disposition-filename",
+      "destination": "/rules/security/raw-content-disposition-filename"
     },
     {
       "source": "/rules/react-async-effect-callback",
@@ -1807,6 +1853,10 @@
     {
       "source": "/rules/weak-password-hash",
       "destination": "/rules/security/weak-password-hash"
+    },
+    {
+      "source": "/rules/webhook-body-without-verification",
+      "destination": "/rules/security/webhook-body-without-verification"
     },
     {
       "source": "/rules/webhook-missing-idempotency-check",

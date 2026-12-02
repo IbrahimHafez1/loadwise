@@ -159,28 +159,31 @@ function mergeContractReport(
     ? invalidInputCode
     : Math.max(source.code, contracts.code);
   const stderr = source.stderr + contracts.stderr;
-  if (contracts.code === invalidInputCode) return { ...source, code, stderr };
+  if (contracts.code === invalidInputCode && !contracts.stdout.trim()) return { ...source, code, stderr };
   if (!contractFlags?.includes('--json')) return { ...source, code, stdout: source.stdout + contracts.stdout, stderr };
-  let sourceReport: FindingsReport;
+  let sourceReport: FindingsReport | undefined;
   let contractReport: FindingsReport;
   try {
     const parsedSource: unknown = source.stdout.trim() ? JSON.parse(source.stdout) : { findings: [] };
-    const parsedContract: unknown = JSON.parse(contracts.stdout);
-    if (!isFindingsReport(parsedSource) || !isFindingsReport(parsedContract)) {
-      throw new Error('Malformed JSON report.');
-    }
+    if (!isFindingsReport(parsedSource)) throw new Error('Malformed JSON report.');
     sourceReport = parsedSource;
+    const parsedContract: unknown = JSON.parse(contracts.stdout);
+    if (!isFindingsReport(parsedContract)) throw new Error('Malformed JSON report.');
     contractReport = parsedContract;
   } catch {
     return {
       code: invalidInputCode,
-      stdout: '',
+      stdout: contracts.code === invalidInputCode && sourceReport ? source.stdout : '',
       stderr: stderr || 'Checker produced invalid JSON output.\n',
     };
   }
   return {
     code,
-    stdout: JSON.stringify({ ...sourceReport, findings: [...sourceReport.findings, ...contractReport.findings] }),
+    stdout: JSON.stringify({
+      ...sourceReport,
+      findings: [...sourceReport.findings, ...contractReport.findings],
+      ...(contractReport.incomplete === true && { incomplete: true }),
+    }),
     stderr,
   };
 }

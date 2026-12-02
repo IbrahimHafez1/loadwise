@@ -50,6 +50,8 @@ export interface MarkupElement {
    * Rules that compare elements in order cannot compare two that may exclude each other.
    */
   isConditional?: boolean;
+  /** The subtree can render a label whose target is not statically known. */
+  mayContainLabels?: boolean;
   /** The direct and nested children, in source order. */
   children: readonly MarkupElement[];
   /** 1-based position of the opening `<`. */

@@ -7,7 +7,7 @@ import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNa
 import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
-import { formAndLabelTargets, formMayDisableAutocomplete } from './form-context.js';
+import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
 
 interface RuleContext extends FormContext {
@@ -198,7 +198,8 @@ function maySupplyName(element: MarkupElement, name: string): boolean {
   return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
-const imgMissingAlt: ElementRule = (element, { document, ancestors, labelledIds, hasDynamicLabelFor }) => {
+const imgMissingAlt: ElementRule = (element, context) => {
+  const { document, ancestors } = context;
   if (!element.isIntrinsic || element.hasSpreadAttributes || !isImageWithoutAlt(element)) return [];
   if (isHiddenFromAssistiveTechnology(element)) return [];
   if (element.tagName === 'input') {
@@ -207,7 +208,7 @@ const imgMissingAlt: ElementRule = (element, { document, ancestors, labelledIds,
     if (
       ['aria-label', 'aria-labelledby', 'title'].some((name) => maySupplyName(element, name)) ||
       ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.tagName === 'label') ||
-      (id && (hasDynamicLabelFor || id.value.kind === 'dynamic' || labelledIds.has(id.value.text)))
+      (id && labelMayTargetId(id, context))
     )
       return [];
     return [
@@ -342,7 +343,8 @@ function needsFormLabel(element: MarkupElement): boolean {
 
 // A control with an id in a document that labels nothing by id is usually labelled by a parent component or another
 // file; only when the document does label controls by id is a control it skips reported.
-function hasLabelFromContext(element: MarkupElement, { ancestors, labelledIds }: RuleContext): boolean {
+function hasLabelFromContext(element: MarkupElement, context: RuleContext): boolean {
+  const { ancestors, labelledIds } = context;
   // A control in a `<slot>`'s fallback content is labelled by whichever parent fills or wraps the slot.
   if (
     ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.tagName === 'label' || ancestor.tagName === 'slot')
@@ -350,7 +352,7 @@ function hasLabelFromContext(element: MarkupElement, { ancestors, labelledIds }:
     return true;
   const id = attributeNamed(element, 'id');
   if (!id) return false;
-  return id.value.kind === 'dynamic' || labelledIds.size === 0 || labelledIds.has(id.value.text);
+  return labelledIds.size === 0 || labelMayTargetId(id, context);
 }
 
 const missingFormLabel: ElementRule = (element, context) => {

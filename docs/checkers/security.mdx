@@ -72,6 +72,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`prisma-raw-unsafe-dynamic`](/rules/security/prisma-raw-unsafe-dynamic) (critical): Dynamic SQL text reaches an unsafe Prisma raw-query method.
 - [`prisma-scope-unverified`](/rules/security/prisma-scope-unverified) (high): A Prisma operation lacks the row scope required by the declared policy.
 - [`prototype-pollution`](/rules/security/prototype-pollution) (high): Request data can supply keys to a write or merge that can modify an object prototype.
+- [`raw-content-disposition-filename`](/rules/security/raw-content-disposition-filename) (medium): Request data is interpolated into a raw Content-Disposition filename parameter.
 - [`react-dangerously-set-inner-html`](/rules/security/react-dangerously-set-inner-html) (high): dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.
 - [`reflected-xss-response`](/rules/security/reflected-xss-response) (low): An HTML response reflects request data without recognized escaping.
 - [`regex-catastrophic-backtracking`](/rules/security/regex-catastrophic-backtracking) (high): A regular expression that can backtrack exponentially or in polynomial time runs on request input.
@@ -92,6 +93,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`vm-sandbox-escape`](/rules/security/vm-sandbox-escape) (critical): Node `vm` or `vm2` executes dynamic code or an untrusted context, risking sandbox escape and host RCE.
 - [`vue-v-html-unsanitized`](/rules/security/vue-v-html-unsanitized) (high): A Vue render function binds unsanitized dynamic HTML to innerHTML.
 - [`weak-password-hash`](/rules/security/weak-password-hash) (high): A password is hashed with an algorithm unsuitable for password storage.
+- [`webhook-body-without-verification`](/rules/security/webhook-body-without-verification) (high): A Stripe webhook writes request-body data before visible signature verification.
 - [`xml-external-entities`](/rules/security/xml-external-entities) (medium): An XML parser allows processing of external entities.
 - [`zip-slip-extraction`](/rules/security/zip-slip-extraction) (high): An archive entry controls an extraction path without a recognized containment check.
 
@@ -105,11 +107,13 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 {/* loadwise:rules:start checker=security group=polyglot-source-checks */}
 
+- [`csharp-binaryformatter-request-deserialization`](/rules/security/csharp-binaryformatter-request-deserialization) (high): Legacy BinaryFormatter.Deserialize consumes an ASP.NET Core request stream.
 - [`csharp-ef-from-sql-raw`](/rules/security/csharp-ef-from-sql-raw) (high): FromSqlRaw or ExecuteSqlRaw receives a concatenated or interpolated string, risking SQL injection.
 - [`csharp-process-start`](/rules/security/csharp-process-start) (medium): Process.Start launches an external process and risks command injection with untrusted arguments.
 - [`go-exec-command-shell`](/rules/security/go-exec-command-shell) (high): exec.Command invokes a shell, which risks command injection.
 - [`go-sql-sprintf-injection`](/rules/security/go-sql-sprintf-injection) (high): SQL text formatted with fmt.Sprintf risks SQL injection.
 - [`go-tls-insecure-skip-verify`](/rules/security/go-tls-insecure-skip-verify) (high): Setting InsecureSkipVerify: true on tls.Config disables TLS certificate verification.
+- [`java-objectinputstream-request-deserialization`](/rules/security/java-objectinputstream-request-deserialization) (high): Java ObjectInputStream.readObject consumes a servlet request body.
 - [`java-runtime-exec`](/rules/security/java-runtime-exec) (medium): Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.
 - [`java-sql-string-concat`](/rules/security/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.
 - [`python-insecure-deserialization`](/rules/security/python-insecure-deserialization) (high): pickle or marshal deserialization of untrusted data can execute arbitrary code.

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { DuplicateReads, text as stringAttribute } from './cache-reads.js';
 import { SpanTiming } from './span-timing.js';
+import { legacyTraceBatches } from './trace-formats.js';
 import type { Finding } from '../../shared/types.js';
 import type { OtlpAttributes, OtlpValue } from '../types/otlp-attributes.js';
 import type { OtlpRecord, OtlpSpan, RepeatedSpanGroup, TraceState } from '../types/otlp-trace.js';
@@ -390,7 +391,8 @@ function inspectTraces(
 ): TraceInspection {
   if (!Number.isSafeInteger(threshold) || threshold < 2)
     throw new RangeError('Trace threshold must be an integer of at least 2.');
-  if (!isRecord(document)) throw new TypeError('Expected an OTLP export object containing resourceSpans.');
+  const batches = legacyTraceBatches(document);
+  if (!batches && !isRecord(document)) throw new TypeError('Expected an OTLP, Jaeger, or Zipkin trace export.');
   const groups = new Map<string, RepeatedSpanGroup>();
   const seen = new Set<string>();
   const signatures = new Map<string, string>();
@@ -398,7 +400,7 @@ function inspectTraces(
   const duplicateReads = new DuplicateReads();
   const state: TraceState = { seen, groups, signatures, batchParents, duplicateReads };
   let scannedSpans = 0;
-  for (const batch of records(document.resourceSpans, 'resourceSpans')) {
+  for (const batch of batches ?? records(isRecord(document) ? document.resourceSpans : undefined, 'resourceSpans')) {
     const resource = resourceIdentity(batch.resource);
     for (const scope of records(batch.scopeSpans, 'scopeSpans')) {
       const spans = records(scope.spans, 'spans');

@@ -4,10 +4,15 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
+import { createRequire } from 'node:module';
+import { valid as validVersion } from 'semver';
+import { noteOnce, noteUnreadable } from '../../shared/reporting/coverage-notes.js';
+import { isRecord } from '../../shared/system/is-record.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
 import type { Lockfile, LockfilePackage, ManifestDeclaration } from '../types/lockfile.js';
+import type * as TypeScript from 'typescript';
 import { yarnPackages } from './yarn-lock.js';
+import { parseCargoLock } from './cargo-lock.js';
 
 /** The dependency groups a manifest or a lockfile entry lists by name. */
 interface DependencyFields {
@@ -55,6 +60,7 @@ interface PnpmImporter {
 interface ParseContext {
   root: string;
   filename: string;
+  onSkipped?: (count: number) => void;
 }
 
 type LockfileParser = (text: string, context: ParseContext) => LockfilePackage[];
@@ -66,11 +72,17 @@ interface LockfileLocation extends Lockfile {
   parse: LockfileParser;
 }
 
-const lockfileKinds: { file: string; manager: string; parse: LockfileParser }[] = [
+const legacyLockfileKinds: { file: string; manager: string; parse: LockfileParser }[] = [
   { file: 'npm-shrinkwrap.json', manager: 'npm', parse: parsePackageLock },
   { file: 'package-lock.json', manager: 'npm', parse: parsePackageLock },
   { file: 'pnpm-lock.yaml', manager: 'pnpm', parse: parsePnpmLock },
   { file: 'yarn.lock', manager: 'yarn', parse: parseYarnLock },
+];
+const newerLockfileKinds = [
+  { file: 'Cargo.lock', manager: 'cargo', parse: parseCargoLock },
+  { file: 'deno.lock', manager: 'deno', parse: parseDenoLock },
+  { file: 'bun.lock', manager: 'bun', parse: parseBunLock },
+  { file: 'bun.lockb', manager: 'bun', parse: unsupportedBunBinaryLock },
 ];
 const manifestDependencyFields: readonly DependencyField[] = [
   'dependencies',
@@ -81,9 +93,13 @@ const manifestDependencyFields: readonly DependencyField[] = [
 // Versions that are not registry releases cannot be looked up in the advisory database.
 const nonRegistryVersion = /^(?:link|file|workspace|portal|patch|git|github|https?):/;
 
-// The nearest folder at or above `directory` that holds a lockfile, so a package inside a monorepo
-// finds the root one. The search stops below the home folder, where a stray lockfile would belong
-// to no project.
+function lockfileAt(root: string, kinds: typeof legacyLockfileKinds): LockfileLocation | undefined {
+  const kind = kinds.find(({ file }) => safeExists(path.join(root, file)));
+  if (kind) return { ...kind, filename: path.join(root, kind.file), root };
+}
+
+// Keep the original workspace lookup for npm, pnpm and Yarn. Use the nearest newer inventory
+// only when none of those exists inside the same ancestor search boundary.
 function findLockfile(directory: string): LockfileLocation | undefined {
   // Real paths, because Windows may name the same folder with a short 8.3 name.
   let home: string;
@@ -92,10 +108,12 @@ function findLockfile(directory: string): LockfileLocation | undefined {
   } catch {
     home = path.resolve(os.homedir());
   }
+  let newer: LockfileLocation | undefined;
   for (let current = path.resolve(directory); ; current = path.dirname(current)) {
-    if (isTempRoot(current)) return undefined;
-    const kind = lockfileKinds.find(({ file }) => safeExists(path.join(current, file)));
-    if (kind) return { ...kind, filename: path.join(current, kind.file), root: current };
+    if (isTempRoot(current)) return newer;
+    const legacy = lockfileAt(current, legacyLockfileKinds);
+    if (legacy) return legacy;
+    newer ??= lockfileAt(current, newerLockfileKinds);
     const parent = path.dirname(current);
     let realParent: string | undefined;
     try {
@@ -103,7 +121,7 @@ function findLockfile(directory: string): LockfileLocation | undefined {
     } catch {
       realParent = undefined;
     }
-    if (parent === current || realParent === home || isTempRoot(parent)) return undefined;
+    if (parent === current || realParent === home || isTempRoot(parent)) return newer;
   }
 }
 
@@ -394,9 +412,131 @@ function parseYarnLock(text: string, { root }: ParseContext): LockfilePackage[] 
   return [...packages.values()];
 }
 
-function readLockfilePackages(lockfile: LockfileLocation): LockfilePackage[] {
+const registryPin = /^((?:@[a-z0-9._-]+\/)?[a-z0-9._-]+)@(\d[^_]*)(?:_(.+))?$/i;
+const publicNpmRegistry = /^https:\/\/registry\.npmjs\.org(?:\/|$)/;
+
+function pinnedNpmPackage(key: string, line: number, allowPeerSuffix = false): LockfilePackage | undefined {
+  const identity = registryPin.exec(key);
+  if (!identity) return;
+  const [, name, version, peerSuffix] = identity;
+  if (!validVersion(version) || (!allowPeerSuffix && peerSuffix)) return;
+  return { name, version, line, direct: false, dev: false, declarations: [], productionReachability: 'unknown' };
+}
+
+function denoUsesDefaultRegistry(root: string): boolean {
+  // A lock without an explicit tarball does not establish the registry when either npmrc can override it.
+  return (
+    !process.env.NPM_CONFIG_REGISTRY &&
+    !process.env.npm_config_registry &&
+    !npmrcOverridesRegistry(path.join(root, '.npmrc')) &&
+    !npmrcOverridesRegistry(path.join(os.homedir(), '.npmrc'))
+  );
+}
+
+function parseDenoLock(text: string, { root, filename, onSkipped }: ParseContext): LockfilePackage[] {
+  const lock: unknown = JSON.parse(text);
+  if (!isRecord(lock) || lock.version !== '5') {
+    const version = isRecord(lock) && typeof lock.version === 'string' ? lock.version : 'unknown';
+    throw new Error(`deno.lock version ${version} is not supported; use Deno lockfile version 5.`);
+  }
+  if (lock.npm !== undefined && !isRecord(lock.npm)) throw new Error('deno.lock has an invalid npm package map.');
+  const npm = lock.npm ?? {};
+  const jsrCount = isRecord(lock.jsr) ? Object.keys(lock.jsr).length : 0;
+  const urlCount = new Set([lock.remote, lock.redirects].filter(isRecord).flatMap((map) => Object.keys(map))).size;
+  const lines = lineIndex(text, /^\s*"([^"]+)":\s*\{/);
+  const defaultRegistry = denoUsesDefaultRegistry(root);
+  const packages = new Map<string, LockfilePackage>();
+  let unsupportedNpmCount = 0;
+  for (const [key, entry] of Object.entries(npm)) {
+    const pin =
+      isRecord(entry) &&
+      (entry.tarball === undefined
+        ? defaultRegistry
+        : typeof entry.tarball === 'string' && publicNpmRegistry.test(entry.tarball)) &&
+      pinnedNpmPackage(key, lines.get(key) ?? 1, true);
+    if (pin) addPackage(packages, pin);
+    else unsupportedNpmCount++;
+  }
+  const skipped = jsrCount + urlCount + unsupportedNpmCount;
+  if (skipped) {
+    onSkipped?.(skipped);
+    noteOnce(
+      `${filename}:deno-advisory-inputs`,
+      `Note: dependency advice skipped ${jsrCount} JSR, ${urlCount} URL and ${unsupportedNpmCount} non-public-registry or unresolved npm identities in ${filename}.`,
+    );
+  }
+  return [...packages.values()];
+}
+
+function npmrcOverridesRegistry(filename: string): boolean {
+  try {
+    return /^\s*(?:@[^:\s]+:)?registry\s*=/im.test(fs.readFileSync(filename, 'utf8'));
+  } catch (error) {
+    return !isRecord(error) || (error.code !== 'ENOENT' && error.code !== 'ENOTDIR');
+  }
+}
+
+function bunUsesDefaultRegistry(root: string): boolean {
+  const home = os.homedir();
+  const { BUN_CONFIG_REGISTRY, NPM_CONFIG_REGISTRY, NPM_CONFIG_USERCONFIG, XDG_CONFIG_HOME } = process.env;
+  const configHome = XDG_CONFIG_HOME && path.isAbsolute(XDG_CONFIG_HOME) ? XDG_CONFIG_HOME : home;
+  const userNpmrc = NPM_CONFIG_USERCONFIG ? path.resolve(root, NPM_CONFIG_USERCONFIG) : path.join(configHome, '.npmrc');
+  // An empty lockfile entry carries no provenance when Bun's default or scoped registry can be overridden.
+  return (
+    !BUN_CONFIG_REGISTRY &&
+    !NPM_CONFIG_REGISTRY &&
+    !safeExists(path.join(root, 'bunfig.toml')) &&
+    !safeExists(path.join(configHome, '.bunfig.toml')) &&
+    !npmrcOverridesRegistry(path.join(root, '.npmrc')) &&
+    !npmrcOverridesRegistry(userNpmrc) &&
+    (configHome === home || Boolean(NPM_CONFIG_USERCONFIG) || !npmrcOverridesRegistry(path.join(home, '.npmrc')))
+  );
+}
+
+function parseBunLock(text: string, { root, filename, onSkipped }: ParseContext): LockfilePackage[] {
+  // This parser understands JSON with comments while keeping TypeScript off the ordinary lookup path.
+  const loadPackage = createRequire(import.meta.url);
+  const compiler: Pick<typeof TypeScript, 'parseConfigFileTextToJson'> = loadPackage('typescript');
+  const { config, error } = compiler.parseConfigFileTextToJson(filename, text);
+  const lock: unknown = config;
+  if (error) throw new Error('bun.lock could not be parsed as text JSON with comments.');
+  if (!isRecord(lock) || typeof lock.lockfileVersion !== 'number' || ![1, 2, 3].includes(lock.lockfileVersion)) {
+    throw new Error('bun.lock uses an unsupported lockfile version; use Bun text lockfile version 1, 2 or 3.');
+  }
+  if (!isRecord(lock.packages)) throw new Error('bun.lock has an invalid packages map.');
+  const lines = lineIndex(text, /^\s*"([^"]+)":\s*\[/);
+  const defaultRegistry = bunUsesDefaultRegistry(root);
+  const packages = new Map<string, LockfilePackage>();
+  let skipped = 0;
+  for (const [key, entry] of Object.entries(lock.packages)) {
+    const [identity, registry] = Array.isArray(entry) ? entry : [];
+    const pin =
+      typeof identity === 'string' &&
+      typeof registry === 'string' &&
+      ((registry === '' && defaultRegistry) || publicNpmRegistry.test(registry)) &&
+      pinnedNpmPackage(identity, lines.get(key) ?? 1);
+    if (pin) addPackage(packages, pin);
+    else skipped++;
+  }
+  if (skipped) {
+    onSkipped?.(skipped);
+    noteOnce(
+      `${filename}:bun-advisory-inputs`,
+      `Note: dependency advice skipped ${skipped} non-public-registry or unresolved identities in ${filename}.`,
+    );
+  }
+  return [...packages.values()];
+}
+
+function unsupportedBunBinaryLock(): never {
+  throw new Error(
+    'Legacy bun.lockb is not supported; run bun install --save-text-lockfile --frozen-lockfile --lockfile-only to produce bun.lock.',
+  );
+}
+
+function readLockfilePackages(lockfile: LockfileLocation, onSkipped?: (count: number) => void): LockfilePackage[] {
   const text = fs.readFileSync(lockfile.filename, 'utf8');
-  return lockfile.parse(text, { root: lockfile.root, filename: lockfile.filename });
+  return lockfile.parse(text, { root: lockfile.root, filename: lockfile.filename, onSkipped });
 }
 
 // The 1-based line of `"name":` in the package.json files that declare the dependency, or
