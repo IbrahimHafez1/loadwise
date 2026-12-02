@@ -421,12 +421,19 @@ test(
         'fn closure_capture(value: *const i32) { let _ = |index: i32| (index, unsafe { *value }); }',
         'fn closure_shadow(value: *const i32) { let _ = |value: &i32| unsafe { *value }; }',
         'fn condition_capture(value: *const i32) { if let Some(index) = Some(0) { let _ = (index, unsafe { *value }); } }',
+        'fn struct_shadow(value: *const i32, wrapper: Wrapper) { let Wrapper { value } = wrapper; let _ = unsafe { *value }; }',
+        'fn chain_shadow(value: *const i32) { if let Some(value) = Some(&0) && *value == 0 { let _ = unsafe { *value }; } }',
+        'fn chain_capture(value: *const i32) { while let Some(index) = Some(0) && index == 0 { let _ = unsafe { *value }; break; } }',
+        'fn chain_else(value: *const i32) { if let Some(value) = Some(&0) && *value == 0 {} else { let _ = unsafe { *value }; } }',
+        'fn chain_local_capture(raw: *const i32) { let value: *const i32 = raw; if let Some(index) = Some(0) && index == 0 { let _ = unsafe { *value }; } }',
+        'fn chain_local_shadow(raw: *const i32) { let value: *const i32 = raw; while let Some(value) = Some(&0) && *value == 0 { let _ = unsafe { *value }; break; } }',
+        'fn chain_rebind(raw: *const i32) { if let Some(value) = Some(&0) && *value == 0 { let value: *const i32 = raw; let _ = unsafe { *value }; } }',
       ].join('\n'),
     });
     const result = await checkSecurityPolyglot([directory]);
     assert.deepEqual(
       result.findings.filter(({ ruleId }) => ruleId === 'rust-unsafe-raw-pointer-deref').map(({ line }) => line),
-      [2, 4, 6, 10, 12, 14],
+      [2, 4, 6, 10, 12, 14, 17, 18, 19, 21],
     );
   },
 );

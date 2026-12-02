@@ -50,9 +50,28 @@ utils:
     any:
       - pattern: $POINTER
       - has:
-          kind: identifier
+          any:
+            - kind: identifier
+            - kind: shorthand_field_identifier
           pattern: $POINTER
           stopBy: end
+  let-condition-binding:
+    kind: let_condition
+    has: { field: pattern, matches: binding-pattern }
+  let-chain-binding:
+    kind: let_chain
+    has: { matches: let-condition-binding }
+  # A chain binding belongs to the guarded body and cannot shadow names in an else branch.
+  shadowing-chain-body:
+    any:
+      - inside:
+          kind: if_expression
+          field: consequence
+          has: { field: condition, matches: let-chain-binding }
+      - inside:
+          kind: while_expression
+          field: body
+          has: { field: condition, matches: let-chain-binding }
   local-binding:
     kind: let_declaration
     has:
@@ -93,8 +112,8 @@ utils:
           - kind: while_expression
         has:
           field: condition
-          kind: let_condition
-          has: { field: pattern, matches: binding-pattern }
+          matches: let-condition-binding
+      - matches: shadowing-chain-body
   raw-pointer-cast:
     kind: type_cast_expression
     has:
@@ -114,15 +133,21 @@ utils:
               field: value
               matches: raw-pointer-cast
   local-pointer-reference:
-    inside:
-      follows:
-        matches: raw-pointer-local
-        stopBy:
-          matches: local-binding
-      stopBy:
-        any:
-          - matches: follows-local-binding
-          - matches: scope-boundary
+    all:
+      - not:
+          inside:
+            matches: shadowing-chain-body
+            stopBy:
+              matches: follows-local-binding
+      - inside:
+          follows:
+            matches: raw-pointer-local
+            stopBy:
+              matches: local-binding
+          stopBy:
+            any:
+              - matches: follows-local-binding
+              - matches: scope-boundary
   pointer-parameter-reference:
     all:
       # Resolve the shadow against the captured reference name, separately from the traversal stop.
