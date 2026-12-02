@@ -75,9 +75,24 @@ export function activate(context) {
   const retryStart = () => {
     start()?.catch(() => {});
   };
+  const runServerCommand = (command) => async () => {
+    try {
+      await start();
+      if (!client) {
+        void vscode.window.showInformationMessage('Open a trusted local workspace to use Loadwise commands.');
+        return;
+      }
+      await client.sendRequest('workspace/executeCommand', { command });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      void vscode.window.showErrorMessage('Loadwise: ' + message);
+    }
+  };
   context.subscriptions.push(
     vscode.workspace.onDidChangeWorkspaceFolders(retryStart),
     vscode.workspace.onDidGrantWorkspaceTrust(retryStart),
+    vscode.commands.registerCommand('loadwise.rescanWorkspace', runServerCommand('loadwise.scan')),
+    vscode.commands.registerCommand('loadwise.manageDismissed', runServerCommand('loadwise.showDismissed')),
   );
   // Swallow the initial rejection so the host records a successful activation and still calls deactivate().
   return start()?.catch((error) => {

@@ -13,6 +13,7 @@ export default {
   'prisma-raw-unsafe-dynamic': { needs: 'syntax' },
   'regex-catastrophic-backtracking': { needs: 'syntax' },
   'regex-from-input': { needs: 'syntax' },
+  'request-selected-executable': { needs: 'import' },
   'sequelize-dynamic-query-text': { needs: 'import' },
   'template-injection': { needs: 'import' },
   'typeorm-dynamic-query-text': { needs: 'import' },

@@ -77,6 +77,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`reflected-xss-response`](/rules/security/reflected-xss-response) (low): An HTML response reflects request data without recognized escaping.
 - [`regex-catastrophic-backtracking`](/rules/security/regex-catastrophic-backtracking) (high): A regular expression that can backtrack exponentially or in polynomial time runs on request input.
 - [`regex-from-input`](/rules/security/regex-from-input) (medium): Request input supplies a regular expression pattern without recognized escaping.
+- [`request-selected-executable`](/rules/security/request-selected-executable) (high): Request input selects the program at a resolved process-launch API.
 - [`secret-compared-non-constant-time`](/rules/security/secret-compared-non-constant-time) (medium): A secret is compared with an operation that can vary in timing with its contents.
 - [`secret-in-log`](/rules/security/secret-in-log) (high): A log statement can expose a credential, token, or other secret.
 - [`secret-in-url-query`](/rules/security/secret-in-url-query) (medium): A password, token or API key is passed in a URL query string.
@@ -87,6 +88,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`storage-object-public-acl`](/rules/security/storage-object-public-acl) (high): A storage upload makes the object publicly readable.
 - [`template-autoescape-disabled`](/rules/security/template-autoescape-disabled) (medium): A template engine is configured to render values without HTML escaping.
 - [`template-injection`](/rules/security/template-injection) (critical): Request data is interpreted as template source rather than a template value.
+- [`template-raw-html-binding`](/rules/security/template-raw-html-binding) (medium): A Vue or Svelte template inserts a dynamic value as raw HTML.
 - [`tls-verification-disabled`](/rules/security/tls-verification-disabled) (high): A TLS client skips certificate or server hostname verification.
 - [`typeorm-dynamic-query-text`](/rules/security/typeorm-dynamic-query-text) (critical): A dynamic SQL fragment reaches TypeORM without parameter binding.
 - [`upload-client-filename`](/rules/security/upload-client-filename) (medium): A file upload is stored under the original name supplied by the client.
