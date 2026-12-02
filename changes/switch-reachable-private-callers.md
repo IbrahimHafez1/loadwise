@@ -2,4 +2,4 @@
 section: Fixed
 ---
 
-Narrow incomplete-switch diagnostics to proven direct arguments of an unexported file-local function.
+Narrow incomplete-switch diagnostics using proven direct arguments to unexported top-level function declarations in modules.

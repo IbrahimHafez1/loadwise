@@ -12,7 +12,7 @@ fixable: manual
 
 A `switch` over a union of string or number literals, or an enum, names only some members and has no `default`, and the function then returns nothing for the rest or a variable declared without a value is read afterwards.
 
-For private file-local functions, direct calls can narrow the members that reach the switch. Exported functions and functions with indirect callers use the type seen at the switch.
+For an unexported top-level `function` declaration in a module, direct calls can narrow the members that reach the switch. The switch must test a parameter or a statically named property supplied by an object-literal argument. Arrow functions, methods, nested or exported functions, and functions with indirect callers use the type at the switch.
 
 ## How to review or fix
 
