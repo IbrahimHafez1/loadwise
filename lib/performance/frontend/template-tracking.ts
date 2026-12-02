@@ -57,8 +57,8 @@ function* vueLoops(
   preview?: { binding: string; end: number };
 }> {
   for (const element of elements) {
+    if (element.vuePre) continue;
     const attributes = openingAttributes(document, element, starts);
-    if (attributes.some(({ name }) => name === 'v-pre')) continue;
     const loops = attributes.filter(({ name }) => name === 'v-for');
     const hasKey = attributes.some(({ name }) => name === 'key' || /^(?::|v-bind:)key(?:\.|$)/.test(name));
     const mayBindKey = attributes.some(({ name }) => /^v-bind(?:\.|$)|^(?::|v-bind:)\[/.test(name));
@@ -116,7 +116,7 @@ function angularLocalNames(template: string): Set<string> {
 
 function angularTrackingCandidate(template: string, expression: string) {
   // Encoded identifiers, prefixes or whitespace can hide template declarations from this scan.
-  if (/&#(?:\d|x[\da-f])|&(?:Tab|NewLine|num|dollar);/i.test(template)) return;
+  if (/&#(?:\d|x[\da-f])|&(?:Tab|NewLine|num|dollar|lowbar|UnderBar);/i.test(template)) return;
   const locals = angularLocalNames(template);
   const document = templateDocument('', template, 'angular');
   const starts = lineStarts(template);

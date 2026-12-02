@@ -121,6 +121,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'reflected-xss-response': 'low',
   'regex-catastrophic-backtracking': 'high',
   'regex-from-input': 'medium',
+  'request-selected-executable': 'high',
   'rust-command-shell': 'high',
   'rust-reqwest-danger-accept-invalid-certs': 'high',
   'rust-unsafe-raw-pointer-deref': 'medium',
