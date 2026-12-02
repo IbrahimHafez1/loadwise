@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../system/is-record.js';
 import { isWithin } from '../workspaces.js';
-import type { FormatFile } from '../types/fix-presentation.js';
+import type { FileFormatResult, FormatFile, LineHunk } from '../types/fix-presentation.js';
 import { lineHunks, splitRows } from './fix-presentation-rows.js';
 import { introducedSyntaxError } from './fix-safety.js';
 
@@ -47,8 +47,24 @@ function acceptsFile(output: string, status: number | null): boolean {
   );
 }
 
-function formatBiome({ binary, cwd }: BiomeProject, { file, text, ranges }: FormatFile): string {
-  if (!existsSync(file)) return text;
+function ownedRowDeltas(ranges: FormatFile['ranges'], changes: readonly LineHunk[]): number[] | undefined {
+  const deltas = ranges.map(() => 0);
+  let index = 0;
+  for (const { start, end, rows } of changes) {
+    const insertion = start === end;
+    while (index < ranges.length && (ranges[index].end < start || (!insertion && ranges[index].end === start))) index++;
+    const range = ranges[index];
+    if (!range || range.start > start || range.end < end) return;
+    // An insertion on a shared edge has no unique owner.
+    if (insertion && ranges[index + 1]?.start === start) return;
+    deltas[index] += rows.length - (end - start);
+  }
+  return deltas;
+}
+
+function formatBiome({ binary, cwd }: BiomeProject, { file, text, ranges }: FormatFile): FileFormatResult {
+  const unchanged = { file, steps: [text] };
+  if (!existsSync(file)) return unchanged;
   const relative = path.relative(cwd, file);
   const run = (args: string[], input?: string) =>
     spawnSync(process.execPath, [binary, 'format', ...args], {
@@ -62,15 +78,16 @@ function formatBiome({ binary, cwd }: BiomeProject, { file, text, ranges }: Form
   try {
     // Biome ignores files.includes and VCS ignores on stdin. Ask it about the real path first.
     const probe = run(['--reporter=json', '--no-errors-on-unmatched', '--', relative]);
-    if (!acceptsFile(probe.stdout, probe.status)) return text;
+    if (!acceptsFile(probe.stdout, probe.status)) return unchanged;
     const candidate = run([`--stdin-file-path=${relative}`], text);
-    if (candidate.status !== 0 || !candidate.stdout || candidate.stdout === text) return text;
+    if (candidate.status !== 0 || !candidate.stdout || candidate.stdout === text) return unchanged;
     const changes = lineHunks(splitRows(text), splitRows(candidate.stdout));
-    if (!changes?.every(({ start, end }) => ranges.some(([first, last]) => first <= start && end <= last))) return text;
-    return introducedSyntaxError(file, text, candidate.stdout) ? text : candidate.stdout;
+    const rowDeltas = changes && ownedRowDeltas(ranges, changes);
+    if (!rowDeltas || introducedSyntaxError(file, text, candidate.stdout)) return unchanged;
+    return { file, steps: [candidate.stdout], rowDeltas };
   } catch {
     // Unknown reporter formats or binaries that could not run leave the fix as written.
-    return text;
+    return unchanged;
   }
 }
 

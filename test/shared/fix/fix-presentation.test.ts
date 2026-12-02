@@ -405,14 +405,9 @@ test('formatter preference follows the closest installation independently of con
   assert.equal(projectBiome(source, root), undefined);
 });
 
-test('Biome formatting respects package config, ignored files, unrelated rows and syntax', (context) => {
-  const root = temporaryDirectory(context, 'loadwise-formatters-');
-  const biomeFolder = path.join(root, 'biome package');
-  const prettierFolder = path.join(root, 'prettier');
+function installBiomeFixture(biomeFolder: string) {
   const shim = path.join(biomeFolder, 'node_modules', '@biomejs', 'biome', 'bin');
   fs.mkdirSync(shim, { recursive: true });
-  fs.mkdirSync(prettierFolder);
-  installPrettier(prettierFolder);
   fs.writeFileSync(path.join(biomeFolder, 'biome.json'), '{"formatter":{"enabled":true}}');
   fs.writeFileSync(
     path.join(shim, 'biome'),
@@ -425,10 +420,19 @@ test('Biome formatting respects package config, ignored files, unrelated rows an
       '} else {',
       '  const input = fs.readFileSync(0, "utf8");',
       '  if (args.some(arg => arg.includes("invalid.ts"))) { process.stdout.write("export const changed = ;\\n"); return; }',
-      '  process.stdout.write(input.replace("untouched=1", "untouched = 1").replace("changed=2", "changed = 2"));',
+      '  process.stdout.write(input.replace("untouched=1", "untouched = 1").replace("changed=2", "changed = 2").replace("upper=2;", "upper =\\n  2;"));',
       '}',
     ].join('\n'),
   );
+}
+
+test('Biome formatting respects package config, ignored files, unrelated rows and syntax', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-formatters-');
+  const biomeFolder = path.join(root, 'biome package');
+  const prettierFolder = path.join(root, 'prettier');
+  installBiomeFixture(biomeFolder);
+  fs.mkdirSync(prettierFolder);
+  installPrettier(prettierFolder);
   const changed = 'export const changed = 1;\n';
   const updates = ['eligible.ts', 'ignored.ts', 'unsafe.ts', 'invalid.ts'].map((name) => {
     const file = path.join(biomeFolder, name);
@@ -462,6 +466,44 @@ test('Biome formatting respects package config, ignored files, unrelated rows an
   tracker.recordWrites([{ ...recorded, owner: recorded }]);
   tracker.format(root);
   assert.equal(fs.readFileSync(invalid.file, 'utf8'), invalid.after);
+});
+
+test('whole-file Biome formatting preserves each fix owner when only the upper change gains a row', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-biome-owners-');
+  installBiomeFixture(root);
+  const file = path.join(root, 'owners.ts');
+  const upper = { file, line: 1, before: 'const upper = 1;', after: 'const upper=2;' };
+  const lower = { file, line: 3, before: 'const lower = 1;', after: 'const lower = 2;' };
+  const between = 'const middle = 3;';
+  const before = [upper.before, between, lower.before, ''].join('\n');
+  const after = [upper.after, between, lower.after, ''].join('\n');
+  const formattedUpper = 'const upper =\n  2;';
+  fs.writeFileSync(file, before);
+  const hunks = [upper, lower].map((change) => ({ key: change.before, row: change.line - 1, added: 1, removed: 1 }));
+  const result = formatUpdates(root, [{ file, before, after, hunks }]);
+  assert.equal(result.hunks.get(upper.before)?.after, formattedUpper);
+  assert.equal(result.hunks.get(lower.before)?.after, lower.after);
+  assert.equal(result.hunks.get(lower.before)?.line, lower.line);
+  fs.writeFileSync(file, after);
+  const tracker = createWriteTracker();
+  tracker.recordWrites([upper, lower].map((owner) => ({ ...owner, owner })));
+  tracker.format(root);
+  assert.equal(fs.readFileSync(file, 'utf8'), [formattedUpper, between, lower.after, ''].join('\n'));
+  assert.equal(upper.after, formattedUpper);
+  assert.equal(lower.after, 'const lower = 2;');
+});
+
+test('Biome keeps fix-only text when a formatter hunk crosses adjacent owners', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-biome-adjacent-');
+  installBiomeFixture(root);
+  const file = path.join(root, 'adjacent.ts');
+  const before = 'const upper = 1;\nconst changed = 1;\n';
+  const after = 'const upper=2;\nconst changed=2;\n';
+  fs.writeFileSync(file, before);
+  const hunks = ['upper', 'lower'].map((key, row) => ({ key, row, added: 1, removed: 1 }));
+  const result = formatUpdates(root, [{ file, before, after, hunks }]);
+  assert.equal(result.texts.has(file), false);
+  assert.equal(result.hunks.size, 0);
 });
 
 test('a later fix from the same scan moves past the rows an earlier write added', () => {
