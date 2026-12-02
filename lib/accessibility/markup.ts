@@ -50,6 +50,8 @@ export interface MarkupElement {
    * Rules that compare elements in order cannot compare two that may exclude each other.
    */
   isConditional?: boolean;
+  /** A local JSX wrapper proven to render its children once, unchanged, in a native container. */
+  passesChildrenThrough?: true;
   /** The subtree can render a label whose target is not statically known. */
   mayContainLabels?: boolean;
   /** The direct and nested children, in source order. */
@@ -97,6 +99,10 @@ function staticAttributeText(element: MarkupElement, name: string): string | und
   return attribute?.value.kind === 'static' ? attribute.value.text : undefined;
 }
 
+function isOpaqueWrapper(element: MarkupElement): boolean {
+  return !element.isIntrinsic && !element.passesChildrenThrough;
+}
+
 /** Every element of the document, parents before their children. */
 function* walkElements(roots: readonly MarkupElement[]): Generator<MarkupElement> {
   for (const element of roots) {
@@ -109,6 +115,7 @@ export {
   attributeNamed,
   conditionalDirectiveNames,
   intrinsicTagPattern,
+  isOpaqueWrapper,
   serverTemplateMarker,
   staticAttributeText,
   walkElements,
