@@ -14,7 +14,7 @@ In a complete static HTML document, an ARIA name or description references a mis
 
 ## How to review or fix
 
-Correct the reference or give its intended target a unique ID. Duplicate matches are included with the finding.
+Correct the reference or give its intended target a unique ID. An ambiguous reference includes the locations of the first two matching elements in document order.
 
 ## Configuration
 

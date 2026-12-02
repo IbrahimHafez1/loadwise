@@ -47,6 +47,28 @@ test('static HTML can prove an ordinary missing or duplicate reference and an un
   assert.match(findings[1].message, /no matching ID/);
 });
 
+test('ambiguous references retain two precise target locations when many elements share the ID', () => {
+  const count = 160;
+  const targets = [
+    '  <span id="shipping">Shipping</span>',
+    '    <span id="shipping">Dispatch</span>',
+    ...Array.from({ length: count - 2 }, () => '<span id="shipping">Delivery</span>'),
+  ];
+  const references = Array.from({ length: count }, () => '    <p aria-describedby="shipping"></p>');
+  const findings = referenceFindings(['', ...targets, ...references].join('\n'));
+
+  assert.equal(findings.length, count);
+  for (const [index, entry] of findings.entries()) {
+    assert.equal(entry.ruleId, idReferenceRule);
+    assert.equal(entry.line, count + index + 2);
+    assert.equal(entry.column, 8);
+    assert.deepEqual(entry.related, [
+      { file: 'orders.html', line: 2, column: 3 },
+      { file: 'orders.html', line: 3, column: 5 },
+    ]);
+  }
+});
+
 test('complete documents with HTML character references do not imply broken references or missing SVG names', () => {
   for (const body of [
     '<span id="shipping&amp;delivery">Dispatch</span><svg role="img" aria-labelledby="shipping&#38;delivery"></svg>',

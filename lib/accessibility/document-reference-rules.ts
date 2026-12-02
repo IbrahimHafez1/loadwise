@@ -4,6 +4,7 @@ import type { MarkupDocument, MarkupElement } from './markup.js';
 import { finding, isPossiblyHidden, isStaticValue, maySupplyName } from './rule-utilities.js';
 
 type DocumentIds = ReadonlyMap<string, readonly MarkupElement[]>;
+const maxTargetsPerId = 2;
 
 interface DocumentReferenceContext {
   document: MarkupDocument;
@@ -119,8 +120,9 @@ function indexCompleteDocumentIds(document: MarkupDocument, includesOtherTemplat
     if (!id) continue;
     if (possibleCharacterReference.test(id)) return;
     const targets = ids.get(id);
-    if (targets) targets.push(element);
-    else ids.set(id, [element]);
+    // Two targets prove ambiguity, and bound the evidence attached to every reference.
+    if (!targets) ids.set(id, [element]);
+    else if (targets.length < maxTargetsPerId) targets.push(element);
   }
   return ids;
 }
