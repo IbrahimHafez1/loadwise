@@ -155,6 +155,8 @@
               {
                 "group": "Polyglot source checks",
                 "pages": [
+                  "rules/performance/csharp-ef-count-materialized",
+                  "rules/performance/csharp-ef-query-in-loop",
                   "rules/performance/csharp-fixed-regex-in-loop",
                   "rules/performance/csharp-string-concat-in-loop",
                   "rules/performance/go-fixed-regexp-in-loop",
@@ -668,8 +670,16 @@
       "destination": "/rules/reliability/csharp-disposable-without-using"
     },
     {
+      "source": "/rules/csharp-ef-count-materialized",
+      "destination": "/rules/performance/csharp-ef-count-materialized"
+    },
+    {
       "source": "/rules/csharp-ef-from-sql-raw",
       "destination": "/rules/security/csharp-ef-from-sql-raw"
+    },
+    {
+      "source": "/rules/csharp-ef-query-in-loop",
+      "destination": "/rules/performance/csharp-ef-query-in-loop"
     },
     {
       "source": "/rules/csharp-fixed-regex-in-loop",

@@ -570,6 +570,8 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 | Rule                                                                                                                                    | Impact | What it flags                                                                          |
 | --------------------------------------------------------------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------- |
+| <a id="csharp-ef-count-materialized"></a>[`csharp-ef-count-materialized`](docs/rules/performance/csharp-ef-count-materialized.md)       | medium | An EF Core DbSet is materialized solely to count its rows.                             |
+| <a id="csharp-ef-query-in-loop"></a>[`csharp-ef-query-in-loop`](docs/rules/performance/csharp-ef-query-in-loop.md)                      | medium | An EF Core DbSet query executes for each loop key.                                     |
 | <a id="csharp-fixed-regex-in-loop"></a>[`csharp-fixed-regex-in-loop`](docs/rules/performance/csharp-fixed-regex-in-loop.md)             | medium | A C# Regex with a fixed pattern is constructed inside a loop.                          |
 | <a id="csharp-string-concat-in-loop"></a>[`csharp-string-concat-in-loop`](docs/rules/performance/csharp-string-concat-in-loop.md)       | medium | String concatenation in a C# loop allocates repeatedly; use StringBuilder.             |
 | <a id="go-fixed-regexp-in-loop"></a>[`go-fixed-regexp-in-loop`](docs/rules/performance/go-fixed-regexp-in-loop.md)                      | medium | A Go regexp with a fixed pattern is compiled inside a loop.                            |
