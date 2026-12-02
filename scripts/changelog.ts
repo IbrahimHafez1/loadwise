@@ -29,7 +29,7 @@ function parseFragment(name: string, text: string): Fragment {
   if (!isSection(section)) {
     throw new Error(`${name}: unknown section "${section}", use one of ${SECTIONS.join(', ')}`);
   }
-  const body = match[2].trim();
+  const body = match[2].replaceAll('\r\n', '\n').trim();
   if (!body) throw new Error(`${name}: the entry text is empty`);
   // A body that is not already a bullet list is one entry; a list keeps its bullets as written.
   return { section, entries: body.startsWith('- ') ? body : `- ${body}` };
@@ -61,7 +61,7 @@ function addToUnreleased(lines: string[], { section, entries }: Fragment): void 
     const next = headings.find((heading) => heading.index > existing.index);
     let last = (next?.index ?? end) - 1;
     while (lines[last].trim() === '') last--;
-    lines.splice(last + 1, 0, ...entries.split('\n'));
+    lines.splice(last + 1, 0, ...entries.split(/\r?\n/));
     return;
   }
 
@@ -69,7 +69,7 @@ function addToUnreleased(lines: string[], { section, entries }: Fragment): void 
     (heading) => SECTIONS.findIndex((name) => name === heading.section) > SECTIONS.indexOf(section),
   );
   const insertAt = later?.index ?? end;
-  const block = [`### ${section}`, '', ...entries.split('\n'), ''];
+  const block = [`### ${section}`, '', ...entries.split(/\r?\n/), ''];
   if (!later) {
     // Appended at the end of the section: keep one blank line before it and before the next release heading.
     let last = insertAt - 1;

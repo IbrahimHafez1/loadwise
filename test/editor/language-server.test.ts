@@ -179,6 +179,17 @@ async function codeActions(client: LspClient, uri: string, line: number, only?: 
   return list(actions);
 }
 
+// A checker that reports later republishes every finding, which moves or withholds them in an edited buffer.
+async function scanFinished(client: LspClient): Promise<void> {
+  await until(
+    () =>
+      client.notifications.some(
+        ({ method, params }) => method === '$/progress' && /"end"/.test(JSON.stringify(params)),
+      ),
+    'the end of the scan progress',
+  );
+}
+
 const fixed = (line: number, before: string, after: string) => ({
   file: 'orders.ts',
   line,
@@ -547,8 +558,77 @@ test(
     );
     assert.equal(found.source, 'loadwise perf');
     assert.equal(startLine(found), 5);
+    const config = path.join(workspace.root, 'tsconfig.json');
+    fs.writeFileSync(config, JSON.stringify({ files: ['missing.ts'] }));
+    await until(
+      () => client.logs().some((message) => message.includes('missing.ts')),
+      'the invalid config warning',
+      60_000,
+    );
+    await until(
+      () => !codes(client.diagnostics.get(uri)).includes('array-repeated-membership'),
+      'stale watch diagnostics to clear',
+    );
+    fs.writeFileSync(config, JSON.stringify({ files: ['slow.ts'] }));
+    await until(
+      () => codes(client.diagnostics.get(uri)).includes('array-repeated-membership'),
+      'the recovered watch finding',
+      60_000,
+    );
   },
 );
+
+test('ordinary watch stderr keeps valid diagnostics while a failed refresh clears only the watcher', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  seedOrders(workspace);
+  const signal = path.join(workspace.reports, 'watch-signal.txt');
+  fs.writeFileSync(signal, '');
+  fs.appendFileSync(
+    workspace.cli,
+    `
+    if (rest.includes('--watch')) fs.watchFile(${JSON.stringify(signal)}, {interval:50}, () => {
+      const text = fs.readFileSync(${JSON.stringify(signal)}, 'utf8');
+      if (text === 'note') process.stderr.write('Ordinary coverage note.\\n');
+      if (text === 'bad') console.log('{');
+    });
+  `,
+  );
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 4, 'findings from the watcher and security checker');
+  fs.writeFileSync(signal, 'note');
+  await until(() => client.logs().some((log) => log.includes('Ordinary coverage note.')), 'a coverage note');
+  assert.equal(client.diagnostics.get(uri)?.length, 4);
+  fs.writeFileSync(signal, 'bad');
+  await until(
+    () => codes(client.diagnostics.get(uri)).join() === 'pg-dynamic-query-text',
+    'only the independent checker to remain',
+  );
+});
+
+test('alternate configuration casing restarts the watcher on case-insensitive filesystems', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'src/app.ts': 'run();' });
+  const insensitive = fs.existsSync(path.join(workspace.root, 'TSCONFIG.JSON'));
+  if (!insensitive) fs.writeFileSync(path.join(workspace.root, 'TSCONFIG.JSON'), '{}');
+  const client = await startServer(context, workspace);
+  const watcherStarts = () =>
+    runLog(workspace)
+      .split('\n')
+      .filter((line) => line.includes('--watch')).length;
+  await until(() => watcherStarts() === 1, 'initial watcher');
+  client.notify('workspace/didChangeWatchedFiles', {
+    changes: [{ uri: fileUri(workspace, 'TSCONFIG.JSON'), type: 2 }],
+  });
+  if (insensitive) {
+    await until(() => watcherStarts() === 2, 'watcher restarted by the equivalent config spelling');
+  } else {
+    const uri = fileUri(workspace, 'src/app.ts');
+    writeReport(workspace, 'maint.json', [finding('src/app.ts', 'deep-nesting')]);
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri, type: 2 }] });
+    await until(() => codes(client.diagnostics.get(uri)).includes('deep-nesting'), 'source rescan completed');
+    assert.equal(watcherStarts(), 1);
+  }
+});
 
 function runLog(workspace: Workspace): string {
   try {
@@ -877,6 +957,7 @@ test('a tracked fix never edits an identical line left at its former position', 
   const client = await startServer(context, workspace);
   const uri = fileUri(workspace, 'orders.ts');
   await until(() => client.diagnostics.get(uri)?.length === 2, 'the initial finding');
+  await scanFinished(client);
   const original = record(client.diagnostics.get(uri)?.[0]);
   client.notify('textDocument/didOpen', {
     textDocument: { uri, languageId: 'typescript', version: 1, text: repeatedText },
@@ -907,6 +988,49 @@ test('a tracked fix never edits an identical line left at its former position', 
   });
   assert.deepEqual(ambiguous, []);
 });
+
+test('closing either spelling of a Windows editor buffer keeps the other URI authoritative', async (context) => {
+  if (process.platform !== 'win32') return context.skip('Windows path identity');
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  if (!fs.existsSync(path.join(workspace.root, 'Orders.ts'))) return context.skip('case-sensitive workspace');
+  seedOrders(workspace);
+  const client = await startServer(context, workspace);
+  const original = fileUri(workspace, 'orders.ts');
+  const alias = fileUri(workspace, 'Orders.ts');
+  const open = (uri: string, text: string, version: number) =>
+    client.notify('textDocument/didOpen', {
+      textDocument: { uri, languageId: 'typescript', version, text },
+    });
+  const close = (uri: string) => client.notify('textDocument/didClose', { textDocument: { uri } });
+  const editTarget = async (uri: string) => {
+    const [action] = await codeActions(client, uri, 0);
+    const [change] = list(record(record(action).edit).documentChanges);
+    return record(change).textDocument;
+  };
+  for (const [closed, kept] of [
+    [original, alias],
+    [alias, original],
+  ]) {
+    open(original, ordersText, 1);
+    open(alias, ordersText + 'extra();\n', 4);
+    await until(() => client.diagnostics.get(alias)?.length === 4, 'diagnostics on the newest URI');
+    close(closed);
+    await until(() => client.diagnostics.get(kept)?.length === 4, 'diagnostics on the remaining URI');
+    assert.deepEqual(await editTarget(kept), { uri: kept, version: kept === alias ? 4 : 1 });
+    client.notify('textDocument/didChange', {
+      textDocument: { uri: kept, version: 5 },
+      contentChanges: [{ text: ordersText + 'updated();\n' }],
+    });
+    assert.deepEqual(await editTarget(kept), { uri: kept, version: 5 });
+    close(kept);
+    await until(
+      () => client.diagnostics.get(original)?.length === 4,
+      'diagnostics at the canonical URI after final close',
+    );
+    assert.deepEqual(await editTarget(original), { uri: original, version: null });
+  }
+});
+
 test('a dismissal from a buffer opened with unsaved edits records the saved line', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
   seedOrders(workspace);
