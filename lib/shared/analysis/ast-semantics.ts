@@ -99,7 +99,7 @@ function isUnshadowedGlobal(node: Node, name: string, checker: CheckerAdapter): 
 }
 
 function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
-  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  const declaration = symbolOf(identifier, checker)?.declarations?.[0];
   if (
     declaration &&
     ts.isVariableDeclaration(declaration) &&
@@ -530,6 +530,7 @@ export {
   resolveRequiredModule,
   staticFalsy,
   staticMemberName,
+  staticNullish,
   staticPropertyName,
   symbolOf,
   unwrapExpression,

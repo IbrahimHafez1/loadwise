@@ -463,6 +463,33 @@ test('does not report response data read through a client typed by an unresolved
   assert.deepEqual(analyze(context, body, true).findings, []);
 });
 
+test('propagates alias candidates linearly regardless of declaration order', (context) => {
+  const fns = Array.from(
+    { length: 400 },
+    (_, index) =>
+      `export function project${index}(alias${index}: { value: number }) { const alias${index + 1} = alias${index}; return alias${index + 1}.value; }`,
+  );
+  const entry = 'export function entry(req: Req) { const alias0 = req.body; return alias0.nested.field; }';
+  const forward = [entry, ...fns].join('\n');
+  const reverse = [...fns.toReversed(), entry].join('\n');
+  assert.equal(analyze(context, forward, true).findings.length, 1);
+  assert.equal(analyze(context, reverse, true).findings.length, 1);
+
+  const badSource =
+    'export function bad(req: Req) { const a = req.body; const b = a; const c = b; return c.nested.field; }';
+  const badFindings = analyze(context, badSource, true).findings;
+  assert.deepEqual(
+    badFindings.map(({ ruleId, line, column }) => ({ ruleId, line, column })),
+    [{ ruleId: 'unguarded-boundary-access', line: prelude.split('\n').length, column: 95 }],
+  );
+  const optionalSafeSource =
+    'export function optionalSafe(req: Req) { const a = req.body; const b = a; return b?.nested.field; }';
+  assert.deepEqual(analyze(context, optionalSafeSource, true).findings, []);
+
+  const lookupCase = 'export function lookup(key: string) { const row = registry.get(key); return row.label; }';
+  assert.equal(analyze(context, lookupCase, false).findings.length, 1);
+});
+
 test('optional chains and nested fallback initializers prove presence on the matching paths', (context) => {
   const source = [
     'export function a(req: Req) { if (req.body.user?.email) return req.body.user.email; }',
