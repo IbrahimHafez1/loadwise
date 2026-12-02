@@ -100,7 +100,10 @@ test('a project below the git root is entered by the hook, including leading-das
     encoding: 'utf8',
   });
   assert.equal(result.status, 0, result.stderr);
-  assert.match(fs.readFileSync(path.join(root, '.git', 'hooks', 'pre-commit'), 'utf8'), /cd "apps\/api" &&/);
+  const hookText = fs.readFileSync(path.join(root, '.git', 'hooks', 'pre-commit'), 'utf8');
+  assert.match(hookText, /cd "apps\/api" &&/);
+  assert.match(hookText, /elif \[ -x \.\.\/\.\.\/node_modules\/\.bin\/loadwise \]; then/);
+  assert.match(hookText, /\.\.\/\.\.\/node_modules\/\.bin\/loadwise check --staged \|\| exit 1/);
 
   const dashRepo = repository(context);
   const dashProject = path.join(dashRepo.root, '-app');
@@ -194,3 +197,45 @@ test('the hook skips quietly when the checker is not installed', { skip: !hasSh 
   assert.equal(result.status, 0);
   assert.match(result.stdout, /loadwise: not installed here, skipped/);
 });
+
+test(
+  'a nested workspace project uses a hoisted repository-root binary without leaving the package',
+  { skip: !hasSh },
+  (context) => {
+    const { root, hookFile } = repository(context);
+    const projectDirectory = path.join(root, 'apps', 'api');
+    fs.mkdirSync(projectDirectory, { recursive: true });
+    fs.writeFileSync(path.join(projectDirectory, 'package.json'), '{}');
+    const install = spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'block'], {
+      cwd: projectDirectory,
+      encoding: 'utf8',
+    });
+    assert.equal(install.status, 0, install.stderr);
+
+    const rootBin = path.join(root, 'node_modules', '.bin');
+    fs.mkdirSync(rootBin, { recursive: true });
+    fs.writeFileSync(path.join(rootBin, 'loadwise'), '#!/bin/sh\necho "hoisted pwd=$(pwd) args=$*"\nexit 1\n', {
+      mode: 0o755,
+    });
+
+    const blocked = spawnSync('sh', [hookFile], { cwd: root, encoding: 'utf8' });
+    assert.equal(blocked.status, 1);
+    assert.match(blocked.stdout, /hoisted pwd=.*apps[/\\]api args=check --staged/);
+
+    const warnInstall = spawnSync(process.execPath, [bin, 'agent', 'init', '--hook', 'warn'], {
+      cwd: projectDirectory,
+      encoding: 'utf8',
+    });
+    assert.equal(warnInstall.status, 0, warnInstall.stderr);
+    const warned = spawnSync('sh', [hookFile], { cwd: root, encoding: 'utf8' });
+    assert.equal(warned.status, 0);
+    assert.match(warned.stdout, /hoisted pwd=.*apps[/\\]api args=check --staged/);
+
+    const localBin = path.join(projectDirectory, 'node_modules', '.bin');
+    fs.mkdirSync(localBin, { recursive: true });
+    fs.writeFileSync(path.join(localBin, 'loadwise'), '#!/bin/sh\necho "local-bin"\nexit 0\n', { mode: 0o755 });
+    const preferred = spawnSync('sh', [hookFile], { cwd: root, encoding: 'utf8' });
+    assert.equal(preferred.status, 0);
+    assert.match(preferred.stdout, /local-bin/);
+  },
+);

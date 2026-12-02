@@ -2,7 +2,7 @@
 // request data. The interface is frozen (security design section 2.1); rule groups depend on
 // exactly these three functions.
 import { stripExpression as strip } from '../bindings.js';
-import path from 'node:path';
+import { oneLine, eitherField, step, propertyName, declarationOf, promiseOfThenCallback } from './trace-nodes.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { parameterSource, h3SourceCall } from './sources.js';
 import { archiveParameter, archiveLoopEntry } from './archive-sources.js';
@@ -38,7 +38,6 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type {
-  CheckerAdapter,
   ParameterSource,
   ProgramAdapter,
   SchemaShape,
@@ -48,7 +47,6 @@ import type {
   TaintState,
   TaintSummaries,
   Trace,
-  TraceStep,
 } from '../../shared/types.js';
 import type { Propagation } from '../types/propagation.js';
 import type { SchemaCall } from '../types/schema-call.js';
@@ -79,7 +77,6 @@ const sanitizedKinds = new Map<string, string[]>([
 // Caller-direction hops tracked; a fourth is not followed.
 const maxHops = 3;
 const maxLabelLength = 60;
-const maxStepTextLength = 80;
 
 const summariesByProgram = new WeakMap<ProgramAdapter, TaintSummaries>();
 
@@ -98,51 +95,6 @@ function summariesOf(program: ProgramAdapter): TaintSummaries {
 
 function isTraced(result: TaintResult | undefined): result is TracedResult {
   return !!result?.taint && result.label !== undefined && result.sourceNode !== undefined;
-}
-
-function oneLine(text: string, limit: number) {
-  const line = text.replaceAll(/\s+/g, ' ').trim();
-  return line.length > limit ? line.slice(0, limit - 3) + '...' : line;
-}
-
-// The taint of a field that holds either its earlier value or the written one.
-function eitherField(earlier: TaintResult | undefined, written: TaintResult): TaintResult {
-  if (!earlier?.objectFields) return earlier ?? written;
-  if (!written.objectFields) return written;
-  const fields = new Map(earlier.objectFields);
-  for (const [name, field] of written.objectFields) fields.set(name, eitherField(fields.get(name), field));
-  return { ...written, objectFields: fields };
-}
-
-function step(node: Node): TraceStep {
-  const sourceFile = node.getSourceFile();
-  const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-  const file = path.relative(process.cwd(), sourceFile.fileName).split(path.sep).join('/');
-  return { file, line: line + 1, text: oneLine(node.getText(sourceFile), maxStepTextLength) };
-}
-
-function propertyName(access: PropertyAccessExpression | ElementAccessExpression): string | undefined {
-  if (ts.isPropertyAccessExpression(access)) return access.name.text;
-  const argument = strip(access.argumentExpression);
-  return argument && (ts.isStringLiteralLike(argument) || ts.isNumericLiteral(argument)) ? argument.text : undefined;
-}
-
-function declarationOf(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
-  const symbol = ts.isShorthandPropertyAssignment(identifier.parent)
-    ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
-    : checker.getSymbolAtLocation(identifier);
-  if (!symbol || symbol.flags & ts.SymbolFlags.Alias) return;
-  return symbol.valueDeclaration ?? symbol.declarations?.[0];
-}
-
-// `promise.then((value) => ...)`: the promise whose settled value the callback's first parameter
-// receives.
-function promiseOfThenCallback(fn: Node): Expression | undefined {
-  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return;
-  const call = fn.parent;
-  if (!ts.isCallExpression(call) || call.arguments[0] !== fn) return;
-  const callee = strip(call.expression);
-  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'then' ? callee.expression : undefined;
 }
 
 // Internal results: { taint } for a tainted value, { container } for a request object whose listed

@@ -396,6 +396,49 @@ class Owned {
   assert.deepEqual(await reliabilityIds(directory), ['Owned.java:19:java-resource-without-try']);
 });
 
+test(
+  'regression: Java finally block requires disposal or ownership transfer rather than any mention',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'FinallyEvidence.java': `import java.sql.*;
+
+class FinallyEvidence {
+  void printOnly(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      System.out.println(conn);
+    }
+  }
+  void closeOther(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    Connection other = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      other.close();
+    }
+  }
+  void closeSelf(String url) throws Exception {
+    Connection conn = DriverManager.getConnection(url);
+    try {
+      conn.createStatement();
+    } finally {
+      conn.close();
+    }
+  }
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'FinallyEvidence.java:5:java-resource-without-try',
+      'FinallyEvidence.java:13:java-resource-without-try',
+    ]);
+  },
+);
+
 test('regression: Python re-raising bare except and only broad swallowed catches', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'service.py': `def run():
