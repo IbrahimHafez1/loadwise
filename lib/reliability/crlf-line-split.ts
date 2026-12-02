@@ -314,8 +314,9 @@ function returningFunction(outer: Node): LocalFunction | undefined {
   return fn && (ts.isFunctionDeclaration(fn) || isFunctionValue(fn)) ? fn : undefined;
 }
 
-// The calls of a function declared in this file under a name.
-function callsOf(fn: LocalFunction, scan: Scan): CallExpression[] {
+// A returned value can only be tied to a single direct call. Passing the function as a value
+// permits another invocation, such as a file-read callback whose return value is discarded.
+function soleDirectCall(fn: LocalFunction, scan: Scan): CallExpression | undefined {
   let name: Identifier | undefined;
   let declaration: Node = fn;
   if (ts.isFunctionDeclaration(fn)) name = fn.name;
@@ -326,13 +327,14 @@ function callsOf(fn: LocalFunction, scan: Scan): CallExpression[] {
       declaration = holder;
     }
   }
-  if (!name) return [];
-  const calls: CallExpression[] = [];
+  if (!name) return;
+  let call: CallExpression | undefined;
   for (const reference of references(name, declaration, scan.sourceFile, scan)) {
     const outer = outermost(reference);
-    if (ts.isCallExpression(outer.parent) && outer.parent.expression === outer) calls.push(outer.parent);
+    if (call || !ts.isCallExpression(outer.parent) || outer.parent.expression !== outer) return;
+    call = outer.parent;
   }
-  return calls;
+  return call;
 }
 
 // Where the same value shows up next: the references of a `const` it initializes, the parameter of a function in
@@ -358,9 +360,8 @@ function nextValues(value: Expression, scan: Scan, seen: Set<Node>): Expression[
   const fn = returningFunction(outer);
   if (!fn || seen.has(fn)) return [];
   seen.add(fn);
-  // With multiple call sites, a returned value may come from a different argument.
-  const calls = callsOf(fn, scan);
-  return calls.length === 1 ? calls : [];
+  const call = soleDirectCall(fn, scan);
+  return call ? [call] : [];
 }
 
 function sameValues(root: Expression, scan: Scan): Expression[] {

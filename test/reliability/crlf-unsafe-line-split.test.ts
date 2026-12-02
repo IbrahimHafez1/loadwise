@@ -170,17 +170,70 @@ test('crlf-unsafe-line-split follows the text and lines through functions in the
 });
 
 test('CRLF comparisons follow deferred file promises and typed fs callbacks', () => {
-  assertReported([
-    "import { readFile } from 'node:fs/promises'; export async function check(file: string) { const pending = readFile(file, 'utf8'); const text = await pending; return text.split('\\n').includes('ready'); }",
-    "import { readFile } from 'node:fs'; export function check(file: string, report: (value: boolean) => void) { readFile(file, { encoding: 'utf8' }, (error: Error | null, text: string) => { if (error) return; report(text.split('\\n').includes('ready')); }); }",
-    "import * as fs from 'node:fs'; function onRead(error: Error | null, text: string) { if (!error) console.log(text.split('\\n').includes('ready')); } fs.readFile('fixture.txt', 'utf8', onRead);",
-  ]);
+  const fixtures = [
+    {
+      lines: [
+        "import { readFile } from 'node:fs/promises';",
+        'export async function check(file: string) {',
+        "  const pending = readFile(file, 'utf8');",
+        '  const text = await pending;',
+        "  return text.split('\\n').includes('ready');",
+        '}',
+      ],
+      position: [5, 10],
+    },
+    {
+      lines: [
+        "import { readFile } from 'node:fs';",
+        'export function check(file: string, report: (value: boolean) => void) {',
+        "  readFile(file, { encoding: 'utf8' }, (error: Error | null, text: string) => {",
+        '    if (error) return;',
+        "    report(text.split('\\n').includes('ready'));",
+        '  });',
+        '}',
+      ],
+      position: [5, 12],
+    },
+    {
+      lines: [
+        "import * as fs from 'node:fs';",
+        'function onRead(error: Error | null, text: string) {',
+        '  if (error) return;',
+        "  console.log(text.split('\\n').includes('ready'));",
+        '}',
+        "fs.readFile('fixture.txt', 'utf8', onRead);",
+      ],
+      position: [4, 15],
+    },
+  ];
+  for (const { lines, position } of fixtures) {
+    const source = lines.join('\n');
+    const { line, column } = reportedFinding(source);
+    assert.deepEqual([line, column], position, source);
+  }
   assertQuiet([
     "import { readFile } from 'node:fs/promises'; export async function check(file: string) { const pending = readFile(file, 'utf8'); const text = await pending; return text.split(/\\r?\\n/).includes('ready'); }",
     "import { readFile } from 'node:fs'; export function check(file: string) { readFile(file, (error: Error | null, buffer: Buffer) => { if (!error) console.log(buffer.includes('ready')); }); }",
     "import { readFile } from 'node:fs'; export function check(readFile: Function, file: string) { readFile(file, 'utf8', (error: Error | null, text: string) => { if (!error) console.log(text.split('\\n').includes('ready')); }); }",
     "import { readFile } from 'node:fs'; readFile('fixture.txt', 'utf8', (error, text) => { if (error) return; text = 'ready'; console.log(text.split('\\n').includes('ready')); });",
     "import { execFile } from 'node:child_process'; execFile('helper', { encoding: 'utf8' }, (error, text) => { if (!error) console.log(text.split('\\n').includes('ready')); });",
+  ]);
+});
+
+test('CRLF file callback data stays within the originating invocation', () => {
+  const read = "import { readFile } from 'node:fs';\n";
+  const registration = "\nreadFile('fixture.txt', 'utf8', onRead);";
+  const callback = 'function onRead(error: Error | null, text: string) {';
+  assertQuiet([
+    read + callback + ' return text; }' + registration + "\nonRead(null, 'ready').split('\\n').includes('ready');",
+    read + callback + " return text.split('\\n'); }" + registration + "\nonRead(null, 'ready').includes('ready');",
+  ]);
+  assertReported([
+    read +
+      'function passthrough(text: string) { return text; }\n' +
+      callback +
+      " if (!error) console.log(passthrough(text).split('\\n').includes('ready')); }" +
+      registration,
   ]);
 });
 
