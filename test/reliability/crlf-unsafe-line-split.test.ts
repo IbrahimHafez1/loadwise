@@ -113,8 +113,17 @@ test('crlf-unsafe-line-split preserves overwrite order into try bodies', () => {
   assertReported([
     `${read}try { const [first] = lines; lines.fill('END'); const matched = first === 'END'; } catch {}`,
     `${read}try { lines.fill('END'); } catch { const [first] = lines; const matched = first === 'END'; }`,
-    `${read}try { lines.fill('END'); } finally { const [first] = lines; const matched = first === 'END'; }`,
   ]);
+});
+
+test('crlf-unsafe-line-split keeps finally captures when a try overwrite may fail', () => {
+  const read = "import { readFileSync } from 'node:fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\n";
+  const overwrite = "try { lines.fill('END'); } finally { const [first] = lines; const matched = first === 'END'; }";
+  const freeze = 'Object.freeze(lines);\n';
+  for (const setup of ['', freeze]) {
+    const { line, column } = reportedFinding(read + setup + overwrite);
+    assert.deepEqual([line, column], [2, 15]);
+  }
 });
 
 test('crlf-unsafe-line-split reads quoting, parentheses, trims before the split and nested callbacks', () => {
