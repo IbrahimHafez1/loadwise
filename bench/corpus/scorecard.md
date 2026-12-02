@@ -207,13 +207,14 @@ Manifest repositories: 17
 
 ## maint
 
-22 rules: 16 measured, 1 thin, 5 unmeasured
+23 rules: 16 measured, 1 thin, 6 unmeasured
 
 | Rule                          | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ----------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | data-access-boundary          | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | file-placement                | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | folder-boundary               | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| python-interactive-debugger   | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | query-mutates-state           | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | unused-local-function         | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | stray-console                 | low    |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
@@ -236,7 +237,7 @@ Manifest repositories: 17
 
 ## sec
 
-77 rules: 17 measured, 26 thin, 34 unmeasured
+78 rules: 17 measured, 26 thin, 35 unmeasured
 
 | Rule                              | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | --------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -268,6 +269,7 @@ Manifest repositories: 17
 | react-dangerously-set-inner-html  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | reflected-xss-response            | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | regex-from-input                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| request-selected-executable       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | template-injection                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | upload-client-filename            | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | vm-sandbox-escape                 | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |

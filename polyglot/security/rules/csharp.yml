@@ -2,10 +2,82 @@ id: csharp-process-start
 language: CSharp
 severity: warning
 message: Process.Start launches external processes and risks command injection if arguments or UseShellExecute are untrusted. Validate inputs and use ProcessStartInfo with ArgumentList.
+utils:
+  ordinary-executable:
+    kind: argument
+    all:
+      - regex: '^"[A-Za-z0-9_./:-]+"$'
+      - not:
+          regex: '(?i)(?:^"|/)(?:sh|bash|zsh|ksh|dash|fish|ash|csh|tcsh|cmd|powershell|pwsh|busybox|wsl)(?:\.exe)?"$'
+  literal-argument-list:
+    kind: assignment_expression
+    all:
+      - has:
+          field: left
+          regex: '^ArgumentList$'
+      - has:
+          field: right
+          kind: initializer_expression
+          regex: '^\{\s*(?:"(?:[^"\\\r\n]|\\.)*"(?:\s*,\s*"(?:[^"\\\r\n]|\\.)*")*\s*,?)?\s*\}$'
+  direct-start-info:
+    kind: object_creation_expression
+    all:
+      - has:
+          field: type
+          regex: '^(?:System\.Diagnostics\.)?ProcessStartInfo$'
+      - has:
+          field: arguments
+          all:
+            - has:
+                matches: ordinary-executable
+            - not:
+                has:
+                  kind: argument
+                  nthChild: 2
+      - has:
+          field: initializer
+          all:
+            - has:
+                kind: assignment_expression
+                regex: '^UseShellExecute\s*=\s*false$'
+            - has:
+                matches: literal-argument-list
+            - not:
+                has:
+                  nthChild: 3
+  local-process:
+    kind: class_declaration
+    has: { field: name, regex: '^Process$' }
+    not:
+      has: { kind: type_parameter_list }
 rule:
-  any:
-    - pattern: Process.Start($$$ARGS)
-    - pattern: System.Diagnostics.Process.Start($$$ARGS)
+  all:
+    - any:
+        - pattern: System.Diagnostics.Process.Start($$$ARGS)
+        - all:
+            - pattern: Process.Start($$$ARGS)
+            # A project-wide global using can resolve Process from another file.
+            - not:
+                inside:
+                  # A nearer namespace can import a different Process type.
+                  stopBy:
+                    kind: namespace_declaration
+                  any:
+                    - kind: compilation_unit
+                      has: { matches: local-process }
+                    - any:
+                        - kind: namespace_declaration
+                        - kind: class_declaration
+                      has:
+                        field: body
+                        has: { matches: local-process }
+    - not:
+        has:
+          field: arguments
+          has:
+            kind: argument
+            has:
+              matches: direct-start-info
 
 ---
 id: csharp-ef-from-sql-raw

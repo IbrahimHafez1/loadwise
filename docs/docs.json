@@ -165,12 +165,14 @@
                   "rules/performance/java-fixed-regex-in-loop",
                   "rules/performance/java-jdbc-query-in-loop",
                   "rules/performance/java-string-concat-in-loop",
+                  "rules/performance/php-eloquent-query-in-loop",
                   "rules/performance/python-blocking-sleep-in-async",
                   "rules/performance/python-copy-growing-list",
                   "rules/performance/python-fixed-regex-in-loop",
                   "rules/performance/python-n-plus-one-orm-loop",
                   "rules/performance/python-sync-requests-in-async",
                   "rules/performance/python-unbounded-comprehension",
+                  "rules/performance/ruby-active-record-query-in-loop",
                   "rules/performance/rust-clone-in-loop",
                   "rules/performance/rust-fixed-regex-in-loop",
                   "rules/performance/rust-format-in-loop"
@@ -334,6 +336,7 @@
               "rules/maintainability/large-class",
               "rules/maintainability/large-module",
               "rules/maintainability/long-parameter-list",
+              "rules/maintainability/python-interactive-debugger",
               "rules/maintainability/query-mutates-state",
               "rules/maintainability/stray-console",
               "rules/maintainability/ts-suppression-without-reason",
@@ -408,6 +411,7 @@
                   "rules/security/reflected-xss-response",
                   "rules/security/regex-catastrophic-backtracking",
                   "rules/security/regex-from-input",
+                  "rules/security/request-selected-executable",
                   "rules/security/secret-compared-non-constant-time",
                   "rules/security/secret-in-log",
                   "rules/security/secret-in-url-query",
@@ -1365,6 +1369,10 @@
       "destination": "/rules/performance/pg-unreleased-checkout"
     },
     {
+      "source": "/rules/php-eloquent-query-in-loop",
+      "destination": "/rules/performance/php-eloquent-query-in-loop"
+    },
+    {
       "source": "/rules/plaintext-password-storage",
       "destination": "/rules/security/plaintext-password-storage"
     },
@@ -1463,6 +1471,10 @@
     {
       "source": "/rules/python-insecure-deserialization",
       "destination": "/rules/security/python-insecure-deserialization"
+    },
+    {
+      "source": "/rules/python-interactive-debugger",
+      "destination": "/rules/maintainability/python-interactive-debugger"
     },
     {
       "source": "/rules/python-n-plus-one-orm-loop",
@@ -1605,6 +1617,10 @@
       "destination": "/rules/reliability/request-number-unvalidated"
     },
     {
+      "source": "/rules/request-selected-executable",
+      "destination": "/rules/security/request-selected-executable"
+    },
+    {
       "source": "/rules/retry-without-backoff",
       "destination": "/rules/reliability/retry-without-backoff"
     },
@@ -1615,6 +1631,10 @@
     {
       "source": "/rules/return-newline",
       "destination": "/rules/reliability/return-newline"
+    },
+    {
+      "source": "/rules/ruby-active-record-query-in-loop",
+      "destination": "/rules/performance/ruby-active-record-query-in-loop"
     },
     {
       "source": "/rules/rust-clone-in-loop",
