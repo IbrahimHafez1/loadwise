@@ -25,6 +25,19 @@ export interface LoadwiseConfig {
   performance?: RulePolicy;
   maintainability?: RulePolicy;
   rulePacks?: string[];
+  security?: SecurityPolicy;
+}
+
+export type TrustedBindingUse = 'auth-route-middleware' | 'redirect-target-predicate';
+
+export interface TrustedSecurityBinding {
+  module: string;
+  export: string;
+  use: TrustedBindingUse;
+}
+
+export interface SecurityPolicy {
+  trustedBindings?: readonly TrustedSecurityBinding[];
 }
 
 export interface LoadedConfig {
@@ -48,6 +61,7 @@ export interface LoadwiseSettings {
   isIgnored: ((fileBase: string, file: string) => boolean) | undefined;
   performance: RulePolicy | undefined;
   maintainability: RulePolicy | undefined;
+  security: SecurityPolicy | undefined;
   checkers: string[] | undefined;
   declarativeRules?: readonly DeclarativeImportRule[];
   /** Returns the effective per-rule options for a rule and optional relative file path, if any. */

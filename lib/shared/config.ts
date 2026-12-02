@@ -32,6 +32,7 @@ const topLevelKeys = [
   'performance',
   'maintainability',
   'rulePacks',
+  'security',
 ];
 const overrideKeys = ['files', 'rules'];
 const levels = ['off', 'warn', 'error'];
@@ -217,6 +218,45 @@ function checkOverrides(overrides: unknown, knownRules: ReadonlySet<string>, pro
   });
 }
 
+const trustedBindingKeys = ['module', 'export', 'use'];
+const moduleSpecifier = /^[\w@./:#-]+$/;
+const exportName = /^[A-Za-z_$][\w$]*$/;
+const trustedBindingUses = ['auth-route-middleware', 'redirect-target-predicate'];
+
+function validateSecurityPolicy(security: unknown, problems: string[]): void {
+  if (!isRecord(security)) {
+    problems.push('security must be an object.');
+    return;
+  }
+  for (const key of Object.keys(security)) {
+    if (key !== 'trustedBindings') problems.push(`unknown key "${key}" in security.`);
+  }
+  if (!Object.hasOwn(security, 'trustedBindings')) return;
+  const bindings = security.trustedBindings;
+  if (!Array.isArray(bindings)) {
+    problems.push('security.trustedBindings must be an array.');
+    return;
+  }
+  const seen = new Set<string>();
+  for (const [index, binding] of bindings.entries()) {
+    const label = `security.trustedBindings[${index}]`;
+    if (!isRecord(binding) || Object.keys(binding).some((key) => !trustedBindingKeys.includes(key))) {
+      problems.push(`${label} must be an object with module, export and use.`);
+      continue;
+    }
+    const { module, export: exported, use } = binding;
+    if (typeof module !== 'string' || !moduleSpecifier.test(module))
+      problems.push(`${label}.module must be an exact module specifier.`);
+    if (typeof exported !== 'string' || !exportName.test(exported))
+      problems.push(`${label}.export must be an exact export name.`);
+    if (!trustedBindingUses.some((known) => known === use))
+      problems.push(`${label}.use must be one of ${trustedBindingUses.join(', ')}.`);
+    const identity = JSON.stringify([module, exported, use]);
+    if (seen.has(identity)) problems.push(`${label} is a duplicate binding.`);
+    seen.add(identity);
+  }
+}
+
 function validateConfig(
   config: Record<string, unknown>,
   filename: string,
@@ -235,6 +275,7 @@ function validateConfig(
   for (const section of ['performance', 'maintainability']) {
     if (Object.hasOwn(config, section) && !isRecord(config[section])) problems.push(`${section} must be an object.`);
   }
+  if (Object.hasOwn(config, 'security')) validateSecurityPolicy(config.security, problems);
   if (problems.length)
     throw new Error(`Invalid ${filename}:\n${problems.map((problem) => '  - ' + problem).join('\n')}`);
 }
@@ -317,6 +358,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     isIgnored: config.ignore?.length ? isIgnoredIn : undefined,
     performance: config.performance,
     maintainability: config.maintainability,
+    security: config.security,
     checkers: config.checkers,
     ...(loaded?.declarativeRules && { declarativeRules: loaded.declarativeRules }),
     ruleOptions,
