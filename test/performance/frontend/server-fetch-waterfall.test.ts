@@ -28,6 +28,11 @@ test('reports independent GETs in known Next Server Component pages', (context) 
     'app/products/component.tsx': waterfall,
     'app/shadowed/page.tsx': 'const fetch = async (_url: string, options?: RequestInit) => options;\n' + waterfall,
     'app/side-effect/page.tsx': waterfall.replace('const reviews', 'console.log(products); const reviews'),
+    'app/computed-binding/page.tsx':
+      'declare function audit(): "status";\n' + waterfall.replace('const products', 'const { [audit()]: products }'),
+    'app/binding-default/page.tsx':
+      'declare function audit(): number;\n' +
+      waterfall.replace('const products', 'const { status: products = audit() }'),
   };
   const root = tempProject(context, files);
   const output = analyze({ project: path.join(root, 'tsconfig.json'), files: [] });

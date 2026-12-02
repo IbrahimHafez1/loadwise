@@ -16,6 +16,7 @@ interface FetchRead {
 function awaitedGet(statement: Statement, checker: CheckerAdapter): FetchRead | undefined {
   if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return;
   const [binding] = statement.declarationList.declarations;
+  if (!ts.isIdentifier(binding.name)) return;
   const awaited = unwrapExpression(binding.initializer);
   if (!awaited || !ts.isAwaitExpression(awaited)) return;
   const call = unwrapExpression(awaited.expression);
