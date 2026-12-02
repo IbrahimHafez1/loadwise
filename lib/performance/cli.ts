@@ -70,11 +70,12 @@ async function runPolyglot(
     json: { type: 'boolean' },
     'min-impact': { type: 'string' },
     'loadwise-config': { type: 'string' },
+    'include-contextual': { type: 'boolean', default: false },
   });
   if (values.help) {
     const checker = pillar === 'reliability' ? 'rel' : 'perf';
     return showHelp(
-      `Usage: loadwise ${checker} polyglot <paths...> [--json] [--min-impact <level>] [--loadwise-config <file>]\n` +
+      `Usage: loadwise ${checker} polyglot <paths...> [--json] [--include-contextual] [--min-impact <level>] [--loadwise-config <file>]\n` +
         'Check non-JavaScript files or directories. Requires the optional ast-grep binary.',
     );
   }

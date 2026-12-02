@@ -238,6 +238,7 @@
                   "rules/reliability/floating-promise",
                   "rules/reliability/go-defer-before-error-check",
                   "rules/reliability/go-error-discarded",
+                  "rules/reliability/go-http-call-without-deadline",
                   "rules/reliability/go-sql-rows-leaked",
                   "rules/reliability/go-sql-rows-unchecked-err",
                   "rules/reliability/http-call-without-timeout",
@@ -262,6 +263,7 @@
                   "rules/reliability/promise-return-escapes-catch",
                   "rules/reliability/python-bare-except",
                   "rules/reliability/python-mutated-mutable-default",
+                  "rules/reliability/python-requests-without-timeout",
                   "rules/reliability/python-swallowed-exception",
                   "rules/reliability/query-runner-not-released",
                   "rules/reliability/react-async-effect-callback",
@@ -921,6 +923,10 @@
       "destination": "/rules/performance/go-fixed-regexp-in-loop"
     },
     {
+      "source": "/rules/go-http-call-without-deadline",
+      "destination": "/rules/reliability/go-http-call-without-deadline"
+    },
+    {
       "source": "/rules/go-sql-query-in-loop",
       "destination": "/rules/performance/go-sql-query-in-loop"
     },
@@ -1495,6 +1501,10 @@
     {
       "source": "/rules/python-requests-tls-verify-disabled",
       "destination": "/rules/security/python-requests-tls-verify-disabled"
+    },
+    {
+      "source": "/rules/python-requests-without-timeout",
+      "destination": "/rules/reliability/python-requests-without-timeout"
     },
     {
       "source": "/rules/python-sqlite-unbound-value",

@@ -144,9 +144,22 @@ async function retryRules(configPath: string, language: string) {
   return rule + '\n---\n' + JSON.stringify(error);
 }
 
+const requestBudgetReviewReasons = new Map([
+  ['go-http-call-without-deadline', 'The caller or transport may provide its own timeout policy.'],
+  ['python-requests-without-timeout', 'The caller may provide a timeout or streaming policy.'],
+]);
+
 function finding(file: string, match: AstGrepMatch): PolyglotFinding {
   const { line: row, column } = match.range.start;
-  return { file, line: row + 1, column: column + 1, ruleId: match.ruleId, message: match.message };
+  const contextualReason = requestBudgetReviewReasons.get(match.ruleId);
+  return {
+    file,
+    line: row + 1,
+    column: column + 1,
+    ruleId: match.ruleId,
+    message: match.message,
+    ...(contextualReason && { contextualReason }),
+  };
 }
 
 export async function resolveAstGrepBinary(): Promise<string | undefined> {

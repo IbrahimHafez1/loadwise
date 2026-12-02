@@ -103,3 +103,49 @@ constraints:
     {
       regex: '^(append|extend|insert|remove|pop|clear|reverse|sort|update|setdefault|popitem|add|discard|difference_update|intersection_update|symmetric_difference_update)$',
     }
+
+---
+id: python-requests-without-timeout
+language: Python
+severity: warning
+message: The direct requests call has no visible timeout. Review the caller’s timeout, retry, and streaming requirements before setting one.
+rule:
+  all:
+    - pattern: $CLIENT.$METHOD($$$ARGS)
+    - inside:
+        kind: module
+        stopBy: end
+        has:
+          kind: import_statement
+          any:
+            - all:
+                - has: { kind: dotted_name, pattern: $CLIENT }
+                - regex: '^import\s+requests$'
+            - has:
+                kind: aliased_import
+                all:
+                  - has: { field: name, regex: '^requests$' }
+                  - has: { field: alias, pattern: $CLIENT }
+    - not:
+        has:
+          field: arguments
+          has:
+            any:
+              - kind: dictionary_splat
+              - kind: keyword_argument
+                has: { field: name, regex: '^(timeout|stream)$' }
+    - not:
+        inside:
+          kind: function_definition
+          stopBy: end
+          any:
+            - has: { field: parameters, has: { kind: identifier, pattern: $CLIENT, stopBy: end } }
+            - has:
+                field: body
+                has:
+                  kind: assignment
+                  stopBy: end
+                  has: { field: left, pattern: $CLIENT }
+constraints:
+  CLIENT: { kind: identifier }
+  METHOD: { regex: '^(request|get|post|put|patch|delete|head|options)$' }

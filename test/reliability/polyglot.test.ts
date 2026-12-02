@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -258,6 +259,90 @@ func helper(file *os.File) {
     'main.go:46:go-error-discarded',
   ]);
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
+});
+
+test(
+  'direct Python requests and Go HTTP handlers report missing request timeout policy',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'outbound.py': `import requests as req
+import requests
+
+def raw(url):
+    first = req.get(url)
+    second = requests.post(url, timeout=2)
+    streaming = req.get(url, stream=True)
+    return first, second, streaming
+
+def wrapped(url, **options):
+    return req.get(url, **options)
+
+def shadowed(req, url):
+    return req.get(url)
+`,
+      'outbound.go': `package example
+import outbound "net/http"
+func handler(w outbound.ResponseWriter, r *outbound.Request) {
+    response, err := outbound.Get("https://example.test/")
+    if err == nil { response.Body.Close() }
+    request, _ := outbound.NewRequestWithContext(r.Context(), "GET", "https://example.test/", nil)
+    outbound.DefaultClient.Do(request)
+}
+func unrelated(url string) {
+    outbound.Get(url)
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'outbound.go:4:go-http-call-without-deadline',
+      'outbound.py:5:python-requests-without-timeout',
+    ]);
+
+    const args = [packagePath('dist/bin/loadwise.js'), 'rel', 'polyglot', directory, '--json'];
+    const defaultReport = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    assert.equal(defaultReport.status, 0, defaultReport.stderr);
+    assert.deepEqual(JSON.parse(defaultReport.stdout).findings, []);
+    assert.equal(JSON.parse(defaultReport.stdout).contextualFindingCount, 2);
+
+    const contextualReport = spawnSync(process.execPath, [...args, '--include-contextual'], { encoding: 'utf8' });
+    assert.equal(contextualReport.status, 1, contextualReport.stderr);
+    const { findings } = JSON.parse(contextualReport.stdout);
+    assert.deepEqual(
+      findings.map((finding: { ruleId: string }) => finding.ruleId),
+      ['go-http-call-without-deadline', 'python-requests-without-timeout'],
+    );
+    assert.ok(findings.every((finding: { contextualReason?: string }) => Boolean(finding.contextualReason)));
+  },
+);
+
+test('request timeout advisories ignore locally shadowed import bindings', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'shadowed.py': `import requests as req
+
+def annotated(req: object, url: str):
+    return req.get(url)
+
+def defaulted(url: str, req=default_client):
+    return req.get(url)
+`,
+    'shadowed.go': `package example
+import outbound "net/http"
+func handler(w outbound.ResponseWriter, r *outbound.Request) {
+    var outbound interface { Get(string) }
+    outbound.Get("https://example.test/")
+}
+func parameterHandler(r *outbound.Request, outbound interface { Get(string) }) {
+    outbound.Get("https://example.test/")
+}
+func rangeHandler(r *outbound.Request, clients []interface { Get(string) }) {
+    for _, outbound := range clients {
+        outbound.Get("https://example.test/")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), []);
 });
 
 test('Java rule flags resources outside try-with-resources only', nativeOnly, async (context) => {
