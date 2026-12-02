@@ -506,3 +506,65 @@ test('parenthesized or type-asserted new URL / import.meta.dirname / __dirname d
   });
   assert.deepEqual(summary(findings), []);
 });
+
+test('HTML scripts following self-closing <svg/> or <math/> stay reachable while nested ones stay inert', async () => {
+  const { htmlScriptEntries } = await import('../../../lib/maintainability/entry-points/html-entry-points.js');
+  assert.deepEqual(
+    htmlScriptEntries(
+      '<svg/><script src="after-svg.js"></script><math/><script type="module" src="after-math.js"></script>',
+    ),
+    ['after-svg.js', 'after-math.js'],
+  );
+  assert.deepEqual(
+    htmlScriptEntries('<svg><script src="inside-svg.js"></script></svg><script src="outside.js"></script>'),
+    ['outside.js'],
+  );
+  assert.deepEqual(htmlScriptEntries('<svg data-icon=icons /><script src="a.js"></script>'), ['a.js']);
+  assert.deepEqual(
+    htmlScriptEntries('<svg data-icon=icons/><base href="/ignored"></base></svg><script src="app.js"></script>'),
+    ['app.js'],
+  );
+
+  const findings = await scanProject({
+    'package.json': '{"main":"src/index.ts"}',
+    'src/index.ts': 'export const ok = 1;\n',
+    'public/index.html':
+      '<!doctype html><html><body><svg/><script type="module" src="../src/app.ts"></script></body></html>',
+    'src/app.ts': 'export const boot = true;\n',
+  });
+  assert.deepEqual(summary(findings), []);
+});
+
+test('uninstalled workspace package subpaths resolve directory index.jsx and index.mts fallbacks', async () => {
+  const findings = await scanProject({
+    'package.json': '{"workspaces":["packages/*","apps/*"]}',
+    'packages/ui/package.json': '{"name":"@acme/ui"}',
+    'packages/ui/src/widget/index.jsx': 'export const Widget = () => null;',
+    'packages/ui/src/utils/index.mts': 'export const helper = () => 1;',
+    'packages/ui/src/missing/index.jsx': 'export const Unused = () => null;',
+    'apps/web/package.json': '{"main":"src/index.ts"}',
+    'apps/web/src/index.ts': [
+      "import { Widget } from '@acme/ui/widget';",
+      "import { helper } from '@acme/ui/utils';",
+      "import { nope } from '@acme/ui/unknown';",
+      'export const app = [Widget, helper, nope];',
+    ].join('\n'),
+  });
+  assert.deepEqual(summary(findings), ['unreferenced-file packages/ui/src/missing/index.jsx']);
+  assert.match(findings[0].contextualReason ?? '', /could not be resolved/);
+});
+
+test('uninstalled workspace package directory indexes prefer index.js over index.mts', async () => {
+  const findings = await scanProject({
+    'package.json': '{"workspaces":["packages/*","apps/*"]}',
+    'packages/ui/package.json': '{"name":"@acme/ui"}',
+    'packages/ui/src/widget/index.js': 'export const Widget = () => null;',
+    'packages/ui/src/widget/index.mts': 'export const Other = () => null;',
+    'apps/web/package.json': '{"main":"src/index.ts"}',
+    'apps/web/src/index.ts': ["import { Widget } from '@acme/ui/widget';", 'export const app = [Widget];'].join('\n'),
+  });
+  assert.deepEqual(
+    summary(findings).filter((finding) => finding.includes('index.js')),
+    [],
+  );
+});

@@ -229,3 +229,17 @@ test('declaration files record each top-level import and re-export once', () => 
     ['Size'],
   );
 });
+
+test('collectModuleUsage attributes each exported variable declarator to its own type annotation', () => {
+  const text = [
+    'export interface A { x: number }',
+    'export interface B { y: string }',
+    'export const a: A = { x: 1 }, b: B = { y: "hi" };',
+    '',
+  ].join('\n');
+  const sourceFile = ts.createSourceFile('/repo/multi.ts', text, ts.ScriptTarget.Latest, true);
+  const usage = collectModuleUsage(sourceFile, 'multi.ts', () => undefined);
+  const byName = new Map(usage.exports.map((item) => [item.name, item.exposedBy ?? []]));
+  assert.deepEqual(byName.get('A'), ['a']);
+  assert.deepEqual(byName.get('B'), ['b']);
+});

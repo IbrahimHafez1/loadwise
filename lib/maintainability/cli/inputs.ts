@@ -259,7 +259,14 @@ function createResolver(
     }
     const resolved = ts.resolveModuleName(specifier, filename, options, host, cache, undefined, mode).resolvedModule;
     if (resolved) {
-      const local = indexed.get(canonical(path.resolve(resolved.resolvedFileName)));
+      let local = indexed.get(canonical(path.resolve(resolved.resolvedFileName)));
+      if (!local) {
+        try {
+          local = indexed.get(canonical(fs.realpathSync.native(resolved.resolvedFileName)));
+        } catch {
+          // Missing symlink target stays unindexed.
+        }
+      }
       if (!local && /(?:^|[\\/])node_modules[\\/]/.test(resolved.resolvedFileName)) outsideProject?.();
       return local;
     }

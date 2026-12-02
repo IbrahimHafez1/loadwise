@@ -4,8 +4,16 @@ import type { Expression, SourceFile } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
 const LIMIT_NAME = 'MAX_UPLOAD_FILE_SIZE_BYTES';
-const LIMIT_DECLARATION = `const ${LIMIT_NAME} = 10 * 1024 * 1024;`;
+const DEFAULT_LIMIT_EXPRESSION = '10 * 1024 * 1024';
 const SIZE_LIMIT = `fileSize: ${LIMIT_NAME}`;
+
+function limitDeclarationFor(uploadMaxBytes: unknown): string {
+  const value =
+    typeof uploadMaxBytes === 'number' && Number.isInteger(uploadMaxBytes) && uploadMaxBytes >= 1
+      ? String(uploadMaxBytes)
+      : DEFAULT_LIMIT_EXPRESSION;
+  return `const ${LIMIT_NAME} = ${value};`;
+}
 
 // A finding proves the value is unset. Avoid erasing an operand that void still evaluates.
 function canReplaceUnset(initializer: Expression): boolean {
@@ -44,7 +52,7 @@ function uploadLimitEdit({ finding, node, text }: SiteFixInput): TextEdit | unde
 }
 
 // Keep the shebang and directive prologue, then place the constant before executable code.
-function limitDeclarationEdit(sourceFile: SourceFile, text: string): TextEdit | undefined {
+function limitDeclarationEdit(sourceFile: SourceFile, text: string, limitDeclaration: string): TextEdit | undefined {
   const newline = text.includes('\r\n') ? '\r\n' : '\n';
   const header = sourceFile.statements.findIndex(
     (statement) => !ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression),
@@ -56,21 +64,21 @@ function limitDeclarationEdit(sourceFile: SourceFile, text: string): TextEdit | 
   const lastHeader = sourceFile.statements[index - 1];
   if (lastHeader) {
     const position = lastHeader.end;
-    return { start: position, end: position, text: newline + newline + LIMIT_DECLARATION };
+    return { start: position, end: position, text: newline + newline + limitDeclaration };
   }
   const position = /^(?:\uFEFF)?(?:#![^\r\n]*(?:\r\n|\n|\r))?/.exec(text)?.[0].length ?? 0;
   // Leading comments can carry compiler directives or attach to the first declaration.
   const firstStatement = sourceFile.statements[0];
   if (!firstStatement || text.slice(position, firstStatement.getStart(sourceFile)).trim()) return;
-  return { start: position, end: position, text: LIMIT_DECLARATION + newline + newline };
+  return { start: position, end: position, text: limitDeclaration + newline + newline };
 }
 
 function uploadLimitFix(site: SiteFixInput): FixResult | undefined {
-  const { sourceFile, text } = site;
+  const { finding, sourceFile, text } = site;
   if (!sourceFile || text === undefined) return;
   if (nameTaken(sourceFile, LIMIT_NAME)) return;
   const edit = uploadLimitEdit(site);
-  const declaration = limitDeclarationEdit(sourceFile, text);
+  const declaration = limitDeclarationEdit(sourceFile, text, limitDeclarationFor(finding.uploadMaxBytes));
   if (!edit || !declaration) return;
   return {
     edits: [edit, declaration],
@@ -78,7 +86,7 @@ function uploadLimitFix(site: SiteFixInput): FixResult | undefined {
     // Every upload site in a file adds the same declaration, so it has to stay a separate,
     // shareable hunk.
     separateEdits: true,
-    note: `${LIMIT_NAME} is a placeholder of 10 MiB, not a recommendation. Choose the limit against a real upload (a workbook with embedded images can be larger) and check the gateway request limit. Preserve any inherited Multer limits when setting route options.`,
+    note: `${LIMIT_NAME} is a starting value, not a recommendation. Choose the limit against a real upload (a workbook with embedded images can be larger) and check the gateway request limit. Preserve any inherited Multer limits when setting route options.`,
   };
 }
 

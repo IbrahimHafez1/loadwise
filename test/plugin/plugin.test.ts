@@ -276,3 +276,29 @@ test('the edit hook resolves equivalent workspace and file paths without followi
   fs.symlinkSync(dependency, path.join(links, 'dependency'), 'junction');
   assert.equal(runHook(root, path.join(links, 'dependency/src/a.ts')).stdout, '');
 });
+
+test('the edit hook formats fix suggestions with spaces and apostrophes safely on Windows and POSIX', (context) => {
+  const fakeForApostrophe = [
+    "if (process.argv[2] !== 'perf') { console.log(JSON.stringify({ findings: [] })); process.exit(0); }",
+    'console.log(JSON.stringify({ findings: [{ id: "abc123", ruleId: "test-rule", file: "src/my dir/O\'Brien.ts", line: 1, message: "msg", fixable: true }] }));',
+  ].join('\n');
+  const root = makeProject(context, fakeForApostrophe);
+  const spacedDir = path.join(root, 'src', 'my dir');
+  fs.mkdirSync(spacedDir, { recursive: true });
+  const target = path.join(spacedDir, "O'Brien.ts");
+  fs.writeFileSync(target, 'const x = 1;\n');
+  const out = JSON.parse(runHook(root, target).stdout).reason;
+  assert.match(out, /#abc123/);
+  const match = /npx loadwise perf (.+?) --fix --only abc123/.exec(out);
+  assert.ok(match, `expected fix command in output: ${out}`);
+  const arg = match[1];
+  if (process.platform === 'win32') {
+    const ps = spawnSync('powershell', ['-NoProfile', '-Command', `Write-Output ${arg}`], { encoding: 'utf8' });
+    assert.equal(ps.status, 0, ps.stderr);
+    assert.equal(ps.stdout.trim(), "./src/my dir/O'Brien.ts");
+  } else {
+    const sh = spawnSync('sh', ['-c', `printf '%s' ${arg}`], { encoding: 'utf8' });
+    assert.equal(sh.status, 0, sh.stderr);
+    assert.equal(sh.stdout, "./src/my dir/O'Brien.ts");
+  }
+});
