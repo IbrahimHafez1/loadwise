@@ -423,6 +423,24 @@ function loggerReplacement(sourceFile: SourceFile, callNode: Node): LoggerReplac
   return loggerName ? { replacement: `${loggerName}.${plainMethod}` } : undefined;
 }
 
+// Read actual leading comment trivia so a directive embedded in a string cannot hide a console call.
+function oxlintConsoleExceptions(sourceFile: SourceFile): Set<number> {
+  const lines = new Set<number>();
+  if (!sourceFile.text.includes('oxlint-disable-next-line')) return lines;
+  walkNodes(sourceFile, (node) => {
+    if (!ts.isStatement(node) && !ts.isCallExpression(node)) return;
+    for (const comment of ts.getLeadingCommentRanges(sourceFile.text, node.pos) ?? []) {
+      if (comment.kind !== ts.SyntaxKind.SingleLineCommentTrivia) continue;
+      const body = sourceFile.text.slice(comment.pos + 2, comment.end).split(/\s+--(?:\s|$)/, 1)[0];
+      const rules = /^\s*oxlint-disable-next-line\s+(.+)$/.exec(body)?.[1];
+      if (rules?.split(',').some((name) => name.trim() === 'no-console')) {
+        lines.add(sourceFile.getLineAndCharacterOfPosition(comment.pos).line + 2);
+      }
+    }
+  });
+  return lines;
+}
+
 function isReportable(node: Node, sourceFile: SourceFile): boolean {
   return (
     !isInDevGuard(node, sourceFile) &&
@@ -448,13 +466,14 @@ function checkStrayConsole(sourceFile: SourceFile, file: string, options: Compil
   if (!isServerCode(sourceFile, options) || definesLogger(sourceFile, file)) return [];
   if (hasNonServerBehaviour(sourceFile)) return [];
   const isDisabled = eslintDisabledLines(sourceFile, NO_CONSOLE_RULES);
+  const oxlintExceptions = oxlintConsoleExceptions(sourceFile);
   const isTooling = toolingConsoleContext(sourceFile);
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
     const method = consoleMethodOf(node);
     if (!method || !isReportable(node, sourceFile)) return;
     const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-    if (isDisabled(position.line + 1) || isTooling(node)) return;
+    if (isDisabled(position.line + 1) || oxlintExceptions.has(position.line + 1) || isTooling(node)) return;
     findings.push({
       file,
       line: position.line + 1,

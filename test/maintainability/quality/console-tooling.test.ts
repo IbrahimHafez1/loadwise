@@ -34,6 +34,25 @@ test('operator entries keep production handlers and helper escapes reportable', 
   assert.deepEqual(reported(context, body, { build: 'node ../outside/report.ts' }), [2, 4]);
 });
 
+test('an explicit Oxlint no-console waiver covers exactly the next physical line', (context) => {
+  const body = [
+    'export function handler() {',
+    '  // oxlint-disable-next-line no-alert, no-console -- tests report the original error',
+    "  console.error('test'); console.warn('same waived line');",
+    "  console.error('production');",
+    '  // oxlint-disable-next-line no-alert -- no-console',
+    "  console.log('unrelated directive');",
+    '  // oxlint-disable-next-line no-console',
+    '',
+    "  console.log('separated');",
+    '  const example = `',
+    '// oxlint-disable-next-line no-console',
+    "`; console.warn('inside a string');",
+    '}',
+  ];
+  assert.deepEqual(reported(context, body), [5, 7, 10, 13]);
+});
+
 test('build-only Vite hooks and their private helpers exclude packaging calls only', (context) => {
   const body = [
     "import type { Plugin as BundlerPlugin } from 'vite';",

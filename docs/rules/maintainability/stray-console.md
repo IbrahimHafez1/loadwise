@@ -14,6 +14,8 @@ A `console.*` call in server or Node code, as the execution context classifies i
 
 An unexported Node entry invoked directly by a package build, copy or backup script can print operator progress. A build-only Vite plugin can print from its build hooks. A private helper qualifies when every reference calls it directly from one of those contexts.
 
+A line comment such as `// oxlint-disable-next-line no-console` exempts console calls on the immediately following line.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
