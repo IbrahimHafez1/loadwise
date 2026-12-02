@@ -119,6 +119,26 @@ test('check --online applies security rule settings and the impact threshold to 
   }
 });
 
+test('check --online keeps shared results and reports an excluded dependency inventory as incomplete', async (context) => {
+  const { root, check } = await project(context);
+  const child = path.join(root, 'packages', 'child');
+  fs.mkdirSync(child, { recursive: true });
+  fs.writeFileSync(path.join(child, 'tsconfig.json'), JSON.stringify({ include: ['*.ts'] }));
+  fs.writeFileSync(path.join(child, 'index.ts'), 'export const value = 1;\n');
+  fs.writeFileSync(
+    path.join(child, 'deno.lock'),
+    JSON.stringify({ version: '5', npm: { [`${packageName}@2.0.0`]: { integrity: 'example' } } }),
+  );
+  const result = await check(child, '--only', 'perf,sec', '--json');
+  assert.equal(result.code, 2, result.stderr);
+  const { performance, security, _coverage } = JSON.parse(result.stdout);
+  assert.equal(performance.scannedFiles, 1);
+  assert.equal(security.findings[0].ruleId, ruleId);
+  assert.equal(path.basename(security.dependencyCoverage.lockfile), 'deno.lock');
+  assert.equal(path.basename(security.dependencyCoverage.shadowedLockfile), 'package-lock.json');
+  assert.deepEqual(_coverage.security, { status: 'incomplete', exitCode: 2 });
+});
+
 test('check --online can report lockfile findings without a TypeScript configuration', async (context) => {
   const { check } = await project(context, { typed: false });
   const result = await check('--only', 'perf,sec', '--json');

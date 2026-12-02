@@ -29,7 +29,7 @@ import {
 } from '../shared/workspaces.js';
 import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
-import { scanDependencies, exitCodeWithDependencyCoverage } from './deps/scan.js';
+import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
 import { scanProjectFiles } from './files/index.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
@@ -140,10 +140,7 @@ interface SourceScan {
   project: string | undefined;
   directory: string;
   filesOnly: boolean;
-  result: SourceReportResult & {
-    scannedPackages?: number;
-    dependencyCoverage?: Awaited<ReturnType<typeof scanDependencies>>['dependencyCoverage'];
-  };
+  result: SourceReportResult;
 }
 
 const pillar: SourceReportPillar = { command: 'sec', contractRules };
@@ -417,21 +414,17 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
   const fileReport = scanFiles(values, positionals, workspace, scope?.isChangedFile);
   if (filesOnly) result.scannedFiles += fileReport.scannedFiles;
   result.findings.push(...fileReport.findings);
-  const code = values.fix
-    ? await runFixMode({ result, project, directory }, values, positionals, format)
-    : await report.printResult(
-        result,
-        {
-          ...values,
-          project,
-          projectDirectory: directory,
-          baselineOptions,
-          fixCommand: report.fixAllCommand('sec', project, positionals, values),
-          changedLines: scope?.changedLines,
-        },
-        pillar,
-      );
-  return exitCodeWithDependencyCoverage(result.dependencyCoverage, exitCodeWithSkips(result, code));
+  if (values.fix) {
+    const code = await runFixMode({ result, project, directory }, values, positionals, format);
+    return incompleteDependencyCoverage(result) ? 2 : exitCodeWithSkips(result, code);
+  }
+  const fixCommand = report.fixAllCommand('sec', project, positionals, values);
+  const code = await report.printResult(
+    result,
+    { ...values, project, projectDirectory: directory, baselineOptions, fixCommand, changedLines: scope?.changedLines },
+    pillar,
+  );
+  return exitCodeWithSkips(result, code);
 }
 
 export { main, analyzer, scanFiles, pillar, usage };

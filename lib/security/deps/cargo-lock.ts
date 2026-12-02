@@ -16,6 +16,17 @@ interface CargoPin {
   replaced?: boolean;
 }
 
+function recordCargoIdentity(pin: CargoPin, line: string): void {
+  if (/^(?:replace|"replace"|'replace')\s*=/.test(line)) {
+    pin.replaced = true;
+    return;
+  }
+  const identity = /^(name|version|source)\s*=\s*"([^"]+)"\s*(?:#.*)?$/.exec(line);
+  if (!identity) return;
+  const [, field, value] = identity;
+  if (field === 'name' || field === 'version' || field === 'source') pin[field] = value;
+}
+
 // Cargo emits canonical package tables with quoted identities and an integer format version.
 function parseCargoLock(
   text: string,
@@ -32,11 +43,7 @@ function parseCargoLock(
       continue;
     }
     if (pin) {
-      if (/^(?:replace|"replace"|'replace')\s*=/.test(line)) pin.replaced = true;
-      const identity = /^(name|version|source)\s*=\s*"([^"]+)"\s*(?:#.*)?$/.exec(line);
-      if (!identity) continue;
-      const [, field, value] = identity;
-      if (field === 'name' || field === 'version' || field === 'source') pin[field] = value;
+      recordCargoIdentity(pin, line);
     } else if (format === undefined && pins.length === 0) {
       const version = /^version\s*=\s*(\d+)\s*(?:#.*)?$/.exec(line)?.[1];
       if (version !== undefined) format = Number(version);

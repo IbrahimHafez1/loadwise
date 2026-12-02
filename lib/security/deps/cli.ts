@@ -3,7 +3,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs, type ParseArgsOptionsConfig } from 'node:util';
-import { scanDependencies, hasLockfile, exitCodeWithDependencyCoverage } from './scan.js';
+import { scanDependencies, hasLockfile } from './scan.js';
 import { extractBaselineFlags } from '../../shared/reporting/baseline.js';
 import { loadSettings } from '../../shared/config.js';
 import { parseMinImpact } from '../../shared/reporting/impact-levels.js';
@@ -16,7 +16,7 @@ const usage = `Usage:
 Reads npm-shrinkwrap.json, package-lock.json, pnpm-lock.yaml, yarn.lock, deno.lock, bun.lock or Cargo.lock from the directory (default: the current folder) or the nearest parent that has one.
 --online is required: it sends package names, ecosystems and versions to the OSV vulnerability database (api.osv.dev, which includes the GitHub Advisory Database). Answers are cached for 24 hours in the loadwise folder of the OS cache directory.
 Development-only dependencies are contextual and reported with --include-contextual.
-If a nearer lockfile excludes an ancestor npm, pnpm or Yarn inventory, findings are still reported and the scan exits 2.
+If a nearer lockfile excludes an ancestor npm, pnpm or Yarn inventory, or all identities are skipped, the scan exits 2 and keeps its report. An incomplete dependency scan cannot write a baseline.
 Exit codes: 0 passed, 1 findings, 2 invalid input, network failure or incomplete inventory coverage.`;
 
 const options = {
@@ -67,7 +67,7 @@ async function main(args: readonly string[], scanOptions?: VulnerabilityLookupOp
   const settings = loadSettings({ directory, explicit: values['loadwise-config'], ignore: values.ignore });
   const result = await scanDependencies(directory, scanOptions);
   const pillar = { command: 'sec deps', contractRules: new Set<string>() };
-  const code = await printResult(
+  return printResult(
     result,
     {
       ...values,
@@ -78,7 +78,6 @@ async function main(args: readonly string[], scanOptions?: VulnerabilityLookupOp
     },
     pillar,
   );
-  return exitCodeWithDependencyCoverage(result.dependencyCoverage, code);
 }
 
 export { main, noteOffline };

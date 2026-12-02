@@ -7,7 +7,7 @@ import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { findVulnerabilities, packageKey } from './osv.js';
 import { severityLevel, highestSeverity, fixedVersion, advisoryGroups } from './advisory.js';
 import type { Finding } from '../../shared/types.js';
-import type { Lockfile, LockfilePackage } from '../types/lockfile.js';
+import type { DependencyCoverage, Lockfile, LockfilePackage } from '../types/lockfile.js';
 import type { OsvVulnerability, VulnerabilityLookupOptions } from '../types/osv-vulnerability.js';
 
 const ruleId = 'dependency-known-vulnerability';
@@ -145,17 +145,23 @@ async function scanDependencies(directory: string, options?: VulnerabilityLookup
       manager: lockfile.manager,
       skippedIdentities,
       ...(shadowed && { shadowedLockfile: shadowed.filename }),
-    },
+    } satisfies DependencyCoverage,
     findings,
   };
 }
 
-function exitCodeWithDependencyCoverage(
-  coverage: Awaited<ReturnType<typeof scanDependencies>>['dependencyCoverage'] | undefined,
-  code: number,
-): number {
-  return coverage?.shadowedLockfile ? 2 : code;
+function incompleteDependencyCoverage({
+  dependencyCoverage,
+  scannedPackages,
+}: {
+  dependencyCoverage?: DependencyCoverage;
+  scannedPackages?: number;
+}): string | undefined {
+  if (!dependencyCoverage) return;
+  if (dependencyCoverage.shadowedLockfile) return `the dependency scan excluded ${dependencyCoverage.shadowedLockfile}`;
+  if (scannedPackages === 0 && dependencyCoverage.skippedIdentities > 0)
+    return `none of the package identities in ${dependencyCoverage.lockfile} could be checked`;
 }
 
 export const hasLockfile = (directory: string) => Boolean(findLockfile(directory));
-export { scanDependencies, exitCodeWithDependencyCoverage };
+export { scanDependencies, incompleteDependencyCoverage };

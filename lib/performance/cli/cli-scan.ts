@@ -533,6 +533,7 @@ async function checkWithPillars({
     if (isSecurity && dependencies) {
       reportResult.scannedFiles += dependencies.scannedFiles;
       reportResult.scannedPackages = dependencies.scannedPackages;
+      reportResult.dependencyCoverage = dependencies.dependencyCoverage;
     }
     const pillarValues: ScanValues = {
       ...values,

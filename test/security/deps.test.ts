@@ -490,7 +490,7 @@ test('Bun skips empty registry entries when the project configures a scoped regi
     }),
   });
   const directory = path.join(root, 'packages', 'fixture');
-  const { fetchImpl, calls } = fakeOsv({});
+  const { fetchImpl, calls } = fakeOsv({ 'alpha@1.0.0': [vulnerability('LOCAL-PARENT')] });
   const options = { fetchImpl, cacheDirectory: cacheDirectory(context) };
   const result = await captured(() => depsMain(['--online', '--json', directory], options));
   assert.equal(result.code, 2);
@@ -506,6 +506,41 @@ test('Bun skips empty registry entries when the project configures a scoped regi
   assert.equal(combined.code, 2);
   assert.deepEqual(JSON.parse(combined.lines[0]).dependencyCoverage, report.dependencyCoverage);
   assert.deepEqual(calls[0].body?.queries, [{ package: { name: 'is-number', ecosystem: 'npm' }, version: '7.0.0' }]);
+
+  const baseline = path.join(root, 'accepted.json');
+  const write = ['--online', '--json', '--write-baseline', baseline];
+  assert.equal((await captured(() => depsMain([...write, root], options))).code, 0);
+  const recorded = fs.readFileSync(baseline, 'utf8');
+  assert.match(recorded, /dependency-known-vulnerability/);
+  const warnings = context.mock.method(console, 'error', () => {});
+  for (const run of [
+    () => depsMain([...write, directory], options),
+    () => securityMain([...write, '-p', directory], options),
+  ]) {
+    const incomplete = await captured(run);
+    assert.equal(incomplete.code, 2);
+    assert.equal(fs.readFileSync(baseline, 'utf8'), recorded);
+  }
+  assert.equal(
+    warnings.mock.calls.filter(({ arguments: args }) => String(args[0]).includes('Cannot write the security baseline'))
+      .length,
+    2,
+  );
+});
+
+test('a wholly unchecked advisory inventory exits 2 without querying OSV', async (context) => {
+  const root = project(context, {
+    'deno.lock': JSON.stringify({ version: '5', jsr: { '@example/library@1.0.0': { integrity: 'example' } } }),
+  });
+  const { fetchImpl, calls } = fakeOsv({});
+  const result = await captured(() =>
+    depsMain(['--online', '--json', root], { fetchImpl, cacheDirectory: cacheDirectory(context) }),
+  );
+  const report = JSON.parse(result.lines[0]);
+  assert.equal(result.code, 2);
+  assert.equal(report.scannedPackages, 0);
+  assert.equal(report.dependencyCoverage.skippedIdentities, 1);
+  assert.deepEqual(calls, []);
 });
 
 test('unknown Bun text lock format is rejected before advisory lookup', async (context) => {
