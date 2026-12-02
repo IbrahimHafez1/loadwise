@@ -3,7 +3,7 @@
 
 import { containsPlaceholder, createFinding } from './operations.js';
 import { operationsWithoutLockTimeout } from './postgres-lock-timeout.js';
-import { tableHistoryInCurrentTransaction } from './postgres-table-history.js';
+import { attachedChildWasCreatedInTransaction, tableHistoryInCurrentTransaction } from './postgres-table-history.js';
 import {
   createPostgresRegistry,
   hasValidatedNotNullCheck,
@@ -505,7 +505,7 @@ function accessExclusiveLock(operation: MigrationOperation, unit: MigrationUnit)
   if (operation.kind !== 'lock-table-access-exclusive' || !isExistingTable(operation, false)) return null;
   let mayReachExistingDescendants = false;
   for (const { earlier, reachesDescendant } of tableHistoryInCurrentTransaction(operation, unit)) {
-    if (reachesDescendant) {
+    if (reachesDescendant && !attachedChildWasCreatedInTransaction(earlier, unit)) {
       mayReachExistingDescendants = true;
       break;
     }

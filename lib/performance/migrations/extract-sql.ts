@@ -181,6 +181,12 @@ function alterCommandFields(command: AlterTableCmd): OperationFields {
         subtype: command.subtype,
         postgresInheritanceParent: relationFields(definition.RangeVar),
       };
+    case 'AT_AttachPartition':
+      return {
+        kind: 'alter-table-other',
+        subtype: command.subtype,
+        postgresPartitionChild: relationFields(definition.PartitionCmd?.name),
+      };
     default:
       return { kind: 'alter-table-other', subtype: command.subtype, columnName: command.name ?? null };
   }

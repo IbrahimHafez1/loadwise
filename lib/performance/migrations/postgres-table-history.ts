@@ -24,17 +24,33 @@ function attachmentParent(operation: MigrationOperation): PostgresTableIdentity 
   return operation.subtype === 'AT_AttachPartition' ? operation : operation.postgresInheritanceParent;
 }
 
-function attachesDescendant(earlier: MigrationOperation, lock: MigrationOperation, tableIdentity: string): boolean {
-  if (lock.kind !== 'lock-table-access-exclusive' || lock.onlyParent) return false;
+function attachesDescendant(earlier: MigrationOperation, tableIdentity: string): boolean {
   const parent = attachmentParent(earlier);
   return !!parent && (postgresTableIdentity(parent) === tableIdentity || isPossibleTableAlias(parent, tableIdentity));
+}
+
+function changesEvidence(
+  earlier: MigrationOperation,
+  operation: MigrationOperation,
+  reachesDescendant: boolean,
+): boolean {
+  const { kind } = earlier;
+  return (
+    reachesDescendant ||
+    kind === 'drop-table' ||
+    kind === 'rename-table' ||
+    kind === 'create-table' ||
+    Boolean(operation.constraintName && earlier.constraintName === operation.constraintName)
+  );
 }
 
 export function* tableHistoryInCurrentTransaction(
   operation: MigrationOperation,
   unit: MigrationUnit,
+  table: PostgresTableIdentity = operation,
+  trackDescendants = operation.kind === 'lock-table-access-exclusive' && !operation.onlyParent,
 ): Iterable<{ earlier: MigrationOperation; reachesDescendant: boolean }> {
-  let tableIdentity = postgresTableIdentity(operation);
+  let tableIdentity = postgresTableIdentity(table);
   if (!operation.inTransaction || !tableIdentity) return;
 
   const connection = transactionConnection(operation);
@@ -50,14 +66,14 @@ export function* tableHistoryInCurrentTransaction(
   const hasSavepointRollback = currentTransaction.some((earlier) => earlier.savepointAction === 'rollback');
   for (let index = currentTransaction.length - 1; index >= 0; index--) {
     const earlier = currentTransaction[index];
-    const changesTableLookup = earlier.changesSearchPath && !operation.tableSchema;
+    const changesTableLookup = earlier.changesSearchPath && !table.tableSchema;
     const earlierTable = postgresTableIdentity(earlier);
     const renameTarget =
       earlier.kind === 'rename-table'
         ? postgresTableIdentity({ table: earlier.newName ?? null, tableSchema: earlier.tableSchema })
         : null;
     const changesAlias = changesPossibleTableAlias(earlier, tableIdentity);
-    const reachesDescendant = attachesDescendant(earlier, operation, tableIdentity);
+    const reachesDescendant = trackDescendants && attachesDescendant(earlier, tableIdentity);
     if (
       !changesTableLookup &&
       !changesAlias &&
@@ -68,8 +84,11 @@ export function* tableHistoryInCurrentTransaction(
       continue;
     if (hasSavepointRollback && mayBeRolledBackToSavepoint(currentTransaction, index)) continue;
     if (changesTableLookup || changesAlias) return;
-    // Other callback scopes on this connection may have rolled back their own work.
-    if (earlier.transactionScope !== operation.transactionScope && earlier.transactionScope !== connection) return;
+    // Other callback scopes may have rolled back. Ignore changes that do not affect this proof.
+    if (earlier.transactionScope !== operation.transactionScope && earlier.transactionScope !== connection) {
+      if (changesEvidence(earlier, operation, reachesDescendant)) return;
+      continue;
+    }
     if (renameTarget === tableIdentity) {
       if (!earlierTable || containsPlaceholder(earlier.table)) return;
       tableIdentity = earlierTable;
@@ -79,4 +98,15 @@ export function* tableHistoryInCurrentTransaction(
     yield { earlier, reachesDescendant };
     if (earlier.kind === 'create-table' && !earlier.createIfAbsent) return;
   }
+}
+
+export function attachedChildWasCreatedInTransaction(attachment: MigrationOperation, unit: MigrationUnit): boolean {
+  const child = attachment.postgresPartitionChild ?? (attachment.postgresInheritanceParent && attachment);
+  if (!child || containsPlaceholder(child.table)) return false;
+  for (const { earlier, reachesDescendant } of tableHistoryInCurrentTransaction(attachment, unit, child, true)) {
+    // A new child can already have inherited descendants. Keep the warning if their identity is unknown.
+    if (reachesDescendant) return false;
+    if (earlier.kind === 'create-table' && !earlier.createIfAbsent) return true;
+  }
+  return false;
 }
