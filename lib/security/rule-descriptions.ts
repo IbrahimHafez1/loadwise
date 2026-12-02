@@ -111,6 +111,7 @@ const descriptionByRule = {
   'storage-object-public-acl': 'A storage upload makes the object publicly readable.',
   'template-autoescape-disabled': 'A template engine is configured to render values without HTML escaping.',
   'template-injection': 'Request data is interpreted as template source rather than a template value.',
+  'template-raw-html-binding': 'A Vue or Svelte template inserts a dynamic value as raw HTML.',
   'tls-verification-disabled': 'A TLS client skips certificate or server hostname verification.',
   'typeorm-dynamic-query-text': 'A dynamic SQL fragment reaches TypeORM without parameter binding.',
   'upload-client-filename': 'A file upload is stored under the original name supplied by the client.',

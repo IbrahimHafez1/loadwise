@@ -500,9 +500,9 @@ async function checkWithPillars({
     ? markupScan({ values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 })
     : { scannedFiles: 0, findings: [] };
   const withSecurity = commands.includes('sec');
-  const fileFindings = withSecurity
-    ? security.scanFiles(values, positionals, workspace, scope?.isChangedFile).findings
-    : [];
+  const securityFiles = withSecurity
+    ? security.scanFiles(values, positionals, workspace, scope?.isChangedFile)
+    : undefined;
   let dependencies: Awaited<ReturnType<typeof scanDependencies>> | undefined;
   let dependencyError: unknown;
   if (withSecurity && values.online) {
@@ -522,9 +522,12 @@ async function checkWithPillars({
       return { code: 2, stdout: '' };
     }
     const findings = takePillar(result.findings, jsonKey);
-    if (isSecurity) findings.push(...fileFindings, ...(dependencies?.findings ?? []));
+    if (isSecurity) findings.push(...(securityFiles?.findings ?? []), ...(dependencies?.findings ?? []));
     if (command === 'a11y') findings.push(...markup.findings);
     const reportResult: PerformanceScanResult = { ...result, findings };
+    if (isSecurity && securityFiles?.skippedFiles?.length) {
+      reportResult.skippedFiles = [...(reportResult.skippedFiles ?? []), ...securityFiles.skippedFiles];
+    }
     if (command === 'a11y') {
       reportResult.scannedFiles += markup.scannedFiles;
       if (markup.skippedFiles)
