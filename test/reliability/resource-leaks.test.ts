@@ -110,13 +110,21 @@ test('file-handle-not-closed flags readableWebStream without autoClose: true and
     "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); let size = 0; for await (const chunk of file.readableWebStream()) size += chunk.byteLength; return size; }",
     "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); for await (const chunk of file.readableWebStream({ autoClose: false })) void chunk; }",
     "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); file.createReadStream({ autoClose: false }); }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); file.createReadStream({ autoClose: false, autoClose: false }); }",
   ];
-  for (const source of leaking) assert.deepEqual(ruleIds(source), ['file-handle-not-closed'], source);
+  for (const source of leaking) {
+    const [finding, ...rest] = scan(source);
+    assert.equal(rest.length, 0, source);
+    assert.deepEqual([finding?.ruleId, finding?.line, finding?.column], ['file-handle-not-closed', 2, 48], source);
+  }
 
   const quiet = [
     "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); for await (const chunk of file.readableWebStream({ autoClose: true })) void chunk; }",
-    "import { open } from 'node:fs/promises';\nexport async function stream(p: string) { const file = await open(p); return file.readableWebStream(); }",
-    "import { open } from 'node:fs/promises';\nexport async function stream(p: string) { const file = await open(p); return file.createWriteStream(); }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); for await (const chunk of file.createReadStream({ autoClose: false, ...{ autoClose: true } })) void chunk; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); const options = { autoClose: true }; for await (const chunk of file.readableWebStream(options)) void chunk; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); const stream = file.readableWebStream(); return stream; }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); return file.readableWebStream(); }",
+    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); return file.createWriteStream(); }",
   ];
   for (const source of quiet) assert.deepEqual(ruleIds(source), [], source);
 });
@@ -157,22 +165,6 @@ test('browser-not-closed covers Playwright and Puppeteer launches', () => {
     "import { chromium } from 'playwright';\nasync function f() { const browser = await chromium.launch(); return { browser }; }",
     "import { test } from '@playwright/test';\nimport { chromium } from 'playwright';\ntest('x', async () => { const browser = await chromium.launch(); await browser.newPage(); });",
     'const puppeteer = { launch: async () => ({ close: async () => {} }) };\nasync function f() { const browser = await puppeteer.launch(); await browser.close(); }',
-  ];
-  for (const source of quiet) assert.deepEqual(ruleIds(source), [], source);
-});
-
-test('file-handle-not-closed flags readableWebStream without autoClose: true and keeps explicit autoClose or return quiet', () => {
-  const leaking = [
-    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); let size = 0; for await (const chunk of file.readableWebStream()) size += chunk.byteLength; return size; }",
-    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); for await (const chunk of file.readableWebStream({ autoClose: false })) void chunk; }",
-    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); file.createReadStream({ autoClose: false }); }",
-  ];
-  for (const source of leaking) assert.deepEqual(ruleIds(source), ['file-handle-not-closed'], source);
-
-  const quiet = [
-    "import { open } from 'node:fs/promises';\nexport async function bytes(p: string) { const file = await open(p); for await (const chunk of file.readableWebStream({ autoClose: true })) void chunk; }",
-    "import { open } from 'node:fs/promises';\nexport async function stream(p: string) { const file = await open(p); return file.readableWebStream(); }",
-    "import { open } from 'node:fs/promises';\nexport async function stream(p: string) { const file = await open(p); return file.createWriteStream(); }",
   ];
   for (const source of quiet) assert.deepEqual(ruleIds(source), [], source);
 });

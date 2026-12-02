@@ -345,6 +345,37 @@ const releaseKindByPlacement = {
   plain: 'release-elsewhere',
 } as const;
 
+// A stream kept in a local binding may be returned or passed on later, so its ownership stays manual.
+function isBoundToVariable(call: CallExpression): boolean {
+  let node: Node = call;
+  while (ts.isParenthesizedExpression(node.parent) || ts.isNonNullExpression(node.parent)) node = node.parent;
+  return ts.isVariableDeclaration(node.parent) && node.parent.initializer === node;
+}
+
+// The effective `autoClose` option, read in evaluation order so a later spread or computed value is 'unknown'.
+function autoCloseSetting(call: CallExpression): 'omitted' | 'true' | 'false' | 'unknown' {
+  if (!call.arguments[0]) return 'omitted';
+  const options = ts.skipOuterExpressions(call.arguments[0]);
+  if (!ts.isObjectLiteralExpression(options)) return 'unknown';
+  let setting: 'omitted' | 'true' | 'false' | 'unknown' = 'omitted';
+  for (const prop of options.properties) {
+    if (ts.isSpreadAssignment(prop)) setting = 'unknown';
+    else if (ts.isShorthandPropertyAssignment(prop) || ts.isPropertyAssignment(prop)) {
+      if (ts.isComputedPropertyName(prop.name)) setting = 'unknown';
+      else if (!ts.isIdentifier(prop.name) && !ts.isStringLiteralLike(prop.name)) continue;
+      else if (prop.name.text !== 'autoClose') continue;
+      else if (!ts.isPropertyAssignment(prop)) setting = 'unknown';
+      else {
+        const { kind } = ts.skipOuterExpressions(prop.initializer);
+        if (kind === ts.SyntaxKind.TrueKeyword) setting = 'true';
+        else if (kind === ts.SyntaxKind.FalseKeyword) setting = 'false';
+        else setting = 'unknown';
+      }
+    }
+  }
+  return setting;
+}
+
 function referenceKind(
   reference: Identifier,
   container: Node,
@@ -362,25 +393,10 @@ function referenceKind(
     if (method === 'readableWebStream' || method === 'createReadStream' || method === 'createWriteStream') {
       const call = access.parent;
       if (ts.isCallExpression(call) && call.expression === access) {
-        if (ts.findAncestor(call, ts.isReturnStatement)) return 'handoff';
-        const options = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
-        const autoCloseProp =
-          options && ts.isObjectLiteralExpression(options)
-            ? options.properties.find(
-                (prop) =>
-                  ts.isPropertyAssignment(prop) &&
-                  (ts.isIdentifier(prop.name) || ts.isStringLiteralLike(prop.name)) &&
-                  prop.name.text === 'autoClose',
-              )
-            : undefined;
-        const autoCloseKind =
-          autoCloseProp && ts.isPropertyAssignment(autoCloseProp)
-            ? ts.skipOuterExpressions(autoCloseProp.initializer).kind
-            : undefined;
-        if (method === 'readableWebStream') {
-          return autoCloseKind === ts.SyntaxKind.TrueKeyword ? 'handoff' : 'use';
-        }
-        return autoCloseKind === ts.SyntaxKind.FalseKeyword ? 'use' : 'handoff';
+        if (ts.findAncestor(call, ts.isReturnStatement) || isBoundToVariable(call)) return 'handoff';
+        const autoClose = autoCloseSetting(call);
+        if (method === 'readableWebStream') return autoClose === 'omitted' || autoClose === 'false' ? 'use' : 'handoff';
+        return autoClose === 'false' ? 'use' : 'handoff';
       }
     }
     return 'handoff';
