@@ -239,9 +239,29 @@ test('release finalization accepts editor assets only when their digests match t
       echo 'Unexpected gh arguments' >&2; return 9
     fi
   }`;
-  const base = { RUNNER_TEMP: runner, MUTATIONS: mutations, REFRESHED_ASSETS: assets.join('\n') };
-  runStep('Create GitHub Release', stubs, { ...base, REMOTE_ASSETS: assets.join('\n') });
+  const attestationBundle = path.join(runner, 'attestation.jsonl');
+  fs.writeFileSync(attestationBundle, '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}');
+  const bundleRow = `loadwise-${version}.sigstore.json\tsha256:${'d'.repeat(64)}`;
+  const signed = [...assets, bundleRow].join('\n');
+  const base = {
+    RUNNER_TEMP: runner,
+    MUTATIONS: mutations,
+    ATTESTATION_BUNDLE: attestationBundle,
+    REFRESHED_ASSETS: signed,
+  };
+  runStep('Create GitHub Release', stubs, { ...base, REMOTE_ASSETS: signed });
   assert.equal(fs.readFileSync(mutations, 'utf8').trim(), 'edit');
+  fs.rmSync(mutations);
+  runStep('Create GitHub Release', stubs, { ...base, REMOTE_ASSETS: assets.join('\n') });
+  assert.equal(fs.readFileSync(mutations, 'utf8').trim(), 'upload\nedit');
+  fs.rmSync(mutations);
+  const unsigned = runStep(
+    'Create GitHub Release',
+    stubs,
+    { ...base, REMOTE_ASSETS: assets.join('\n'), REFRESHED_ASSETS: assets.join('\n') },
+    1,
+  );
+  assert.match(unsigned.stderr, /could not verify the uploaded attestation bundle/i);
   fs.rmSync(mutations);
   const conflicting = [mismatch, ...remaining].join('\n');
   const conflict = runStep('Create GitHub Release', stubs, { ...base, REMOTE_ASSETS: conflicting }, 1);
@@ -250,7 +270,7 @@ test('release finalization accepts editor assets only when their digests match t
   const incorrectUpload = runStep(
     'Create GitHub Release',
     stubs,
-    { ...base, REMOTE_ASSETS: remaining.join('\n'), REFRESHED_ASSETS: conflicting },
+    { ...base, REMOTE_ASSETS: [...remaining, bundleRow].join('\n'), REFRESHED_ASSETS: conflicting },
     1,
   );
   assert.match(incorrectUpload.stderr, /could not verify the uploaded asset/i);
