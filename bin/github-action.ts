@@ -173,7 +173,9 @@ async function run(): Promise<number> {
     if (upload && entries.some(({ report }) => report)) reportsForUpload = entries;
     if (GITHUB_STEP_SUMMARY) {
       reportsForSummary = entries.map((entry) =>
-        comparison.incomplete && entry.pillar === 'reliability' ? { ...entry, coverage: 'incomplete' } : entry,
+        comparison.incomplete && entry.pillar === 'reliability'
+          ? { ...entry, coverage: { status: 'incomplete', exitCode: incompleteScanCode } }
+          : entry,
       );
     }
     if (annotate) return renderReports('github', entries);

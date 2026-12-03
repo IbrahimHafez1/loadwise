@@ -4,7 +4,7 @@ import type { ReportEntry } from '../types/report-formats.js';
 
 function actionSummary(entries: readonly ReportEntry[]): string {
   const rows = entries.map(({ pillar, report, coverage }) => {
-    const state = coverage ?? (report ? 'complete' : 'unavailable');
+    const state = coverage?.status ?? (report ? 'complete' : 'unavailable');
     const findings = report?.findings.length ?? '—';
     const skipped = report ? (report.skippedFiles?.length ?? 0) : '—';
     return `| ${pillar} | ${findings} | ${skipped} | ${state} |`;

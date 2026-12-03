@@ -21,6 +21,10 @@
             "pages": ["github-action", "ai-agents", "editor"]
           },
           {
+            "group": "Case studies",
+            "pages": ["case-studies/playwright-launch-server"]
+          },
+          {
             "group": "Checkers",
             "pages": [
               "checkers/performance",
@@ -134,6 +138,7 @@
                   "rules/performance/count-then-page-serial",
                   "rules/performance/drizzle-last-insert-id",
                   "rules/performance/known-reads-awaited-serially",
+                  "rules/performance/next-server-fetch-waterfall",
                   "rules/performance/numeric-sort-for-extreme",
                   "rules/performance/prisma-count-for-existence",
                   "rules/performance/promise-combinator-serial-await",
@@ -205,6 +210,7 @@
                   "rules/performance/db-missing-index",
                   "rules/performance/db-seq-scan-heavy-table",
                   "rules/performance/db-slow-query-plan",
+                  "rules/performance/db-sqlite-large-scan",
                   "rules/performance/db-unindexed-foreign-key",
                   "rules/performance/db-unused-index",
                   "rules/performance/mongo-collection-scan-observed"
@@ -241,6 +247,7 @@
                   "rules/reliability/floating-promise",
                   "rules/reliability/go-defer-before-error-check",
                   "rules/reliability/go-error-discarded",
+                  "rules/reliability/go-http-call-without-deadline",
                   "rules/reliability/go-sql-rows-leaked",
                   "rules/reliability/go-sql-rows-unchecked-err",
                   "rules/reliability/http-call-without-timeout",
@@ -265,6 +272,8 @@
                   "rules/reliability/prisma-transaction-client-escape",
                   "rules/reliability/promise-return-escapes-catch",
                   "rules/reliability/python-bare-except",
+                  "rules/reliability/python-mutated-mutable-default",
+                  "rules/reliability/python-requests-without-timeout",
                   "rules/reliability/python-swallowed-exception",
                   "rules/reliability/query-runner-not-released",
                   "rules/reliability/react-async-effect-callback",
@@ -276,6 +285,8 @@
                   "rules/reliability/retry-without-backoff",
                   "rules/reliability/return-in-finally",
                   "rules/reliability/return-newline",
+                  "rules/reliability/rust-blocking-std-in-async",
+                  "rules/reliability/rust-mutex-guard-across-await",
                   "rules/reliability/rust-unwrap-in-production",
                   "rules/reliability/sql-insert-truncated-at-semicolon",
                   "rules/reliability/stream-pipe-unhandled-error",
@@ -307,6 +318,7 @@
                   "rules/reliability/migration-mysql-table-copy",
                   "rules/reliability/migration-not-null-without-default",
                   "rules/reliability/migration-set-not-null-scan",
+                  "rules/reliability/migration-sqlserver-offline-index",
                   "rules/reliability/migration-table-access-exclusive-lock",
                   "rules/reliability/migration-table-rewrite-command",
                   "rules/reliability/migration-unparsed",
@@ -474,6 +486,7 @@
               "rules/accessibility/a11y-aria-hidden-focus",
               "rules/accessibility/a11y-button-missing-type",
               "rules/accessibility/a11y-clickable-non-interactive",
+              "rules/accessibility/a11y-competing-autofocus",
               "rules/accessibility/a11y-data-table-missing-headers",
               "rules/accessibility/a11y-heading-level-skipped",
               "rules/accessibility/a11y-html-missing-lang",
@@ -481,10 +494,12 @@
               "rules/accessibility/a11y-img-missing-alt",
               "rules/accessibility/a11y-input-missing-autocomplete",
               "rules/accessibility/a11y-invalid-aria",
+              "rules/accessibility/a11y-invalid-id-reference",
               "rules/accessibility/a11y-link-text-not-descriptive",
               "rules/accessibility/a11y-media-autoplay",
               "rules/accessibility/a11y-missing-form-label",
               "rules/accessibility/a11y-positive-tabindex",
+              "rules/accessibility/a11y-svg-image-missing-name",
               "rules/accessibility/a11y-viewport-zoom-disabled"
             ]
           }
@@ -518,6 +533,10 @@
       "destination": "/rules/accessibility/a11y-clickable-non-interactive"
     },
     {
+      "source": "/rules/a11y-competing-autofocus",
+      "destination": "/rules/accessibility/a11y-competing-autofocus"
+    },
+    {
       "source": "/rules/a11y-data-table-missing-headers",
       "destination": "/rules/accessibility/a11y-data-table-missing-headers"
     },
@@ -546,6 +565,10 @@
       "destination": "/rules/accessibility/a11y-invalid-aria"
     },
     {
+      "source": "/rules/a11y-invalid-id-reference",
+      "destination": "/rules/accessibility/a11y-invalid-id-reference"
+    },
+    {
       "source": "/rules/a11y-link-text-not-descriptive",
       "destination": "/rules/accessibility/a11y-link-text-not-descriptive"
     },
@@ -560,6 +583,10 @@
     {
       "source": "/rules/a11y-positive-tabindex",
       "destination": "/rules/accessibility/a11y-positive-tabindex"
+    },
+    {
+      "source": "/rules/a11y-svg-image-missing-name",
+      "destination": "/rules/accessibility/a11y-svg-image-missing-name"
     },
     {
       "source": "/rules/a11y-viewport-zoom-disabled",
@@ -762,6 +789,10 @@
       "destination": "/rules/performance/db-slow-query-plan"
     },
     {
+      "source": "/rules/db-sqlite-large-scan",
+      "destination": "/rules/performance/db-sqlite-large-scan"
+    },
+    {
       "source": "/rules/db-unindexed-foreign-key",
       "destination": "/rules/performance/db-unindexed-foreign-key"
     },
@@ -944,6 +975,10 @@
     {
       "source": "/rules/go-fixed-regexp-in-loop",
       "destination": "/rules/performance/go-fixed-regexp-in-loop"
+    },
+    {
+      "source": "/rules/go-http-call-without-deadline",
+      "destination": "/rules/reliability/go-http-call-without-deadline"
     },
     {
       "source": "/rules/go-sql-query-in-loop",
@@ -1214,6 +1249,10 @@
       "destination": "/rules/reliability/migration-set-not-null-scan"
     },
     {
+      "source": "/rules/migration-sqlserver-offline-index",
+      "destination": "/rules/reliability/migration-sqlserver-offline-index"
+    },
+    {
       "source": "/rules/migration-table-access-exclusive-lock",
       "destination": "/rules/reliability/migration-table-access-exclusive-lock"
     },
@@ -1276,6 +1315,10 @@
     {
       "source": "/rules/next-server-env-in-client",
       "destination": "/rules/reliability/next-server-env-in-client"
+    },
+    {
+      "source": "/rules/next-server-fetch-waterfall",
+      "destination": "/rules/performance/next-server-fetch-waterfall"
     },
     {
       "source": "/rules/node-event-listener-leak",
@@ -1514,12 +1557,20 @@
       "destination": "/rules/maintainability/python-interactive-debugger"
     },
     {
+      "source": "/rules/python-mutated-mutable-default",
+      "destination": "/rules/reliability/python-mutated-mutable-default"
+    },
+    {
       "source": "/rules/python-n-plus-one-orm-loop",
       "destination": "/rules/performance/python-n-plus-one-orm-loop"
     },
     {
       "source": "/rules/python-requests-tls-verify-disabled",
       "destination": "/rules/security/python-requests-tls-verify-disabled"
+    },
+    {
+      "source": "/rules/python-requests-without-timeout",
+      "destination": "/rules/reliability/python-requests-without-timeout"
     },
     {
       "source": "/rules/python-sqlite-unbound-value",
@@ -1678,6 +1729,10 @@
       "destination": "/rules/performance/ruby-active-record-query-in-loop"
     },
     {
+      "source": "/rules/rust-blocking-std-in-async",
+      "destination": "/rules/reliability/rust-blocking-std-in-async"
+    },
+    {
       "source": "/rules/rust-clone-in-loop",
       "destination": "/rules/performance/rust-clone-in-loop"
     },
@@ -1692,6 +1747,10 @@
     {
       "source": "/rules/rust-format-in-loop",
       "destination": "/rules/performance/rust-format-in-loop"
+    },
+    {
+      "source": "/rules/rust-mutex-guard-across-await",
+      "destination": "/rules/reliability/rust-mutex-guard-across-await"
     },
     {
       "source": "/rules/rust-reqwest-danger-accept-invalid-certs",
