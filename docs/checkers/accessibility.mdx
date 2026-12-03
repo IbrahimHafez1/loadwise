@@ -18,6 +18,7 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 {/* loadwise:rules:start checker=accessibility group=rules */}
 
 - [`a11y-aria-hidden-focus`](/rules/accessibility/a11y-aria-hidden-focus) (high): A control in the Tab order is hidden from assistive technology by aria-hidden.
+- [`a11y-aria-role-missing-checked`](/rules/accessibility/a11y-aria-role-missing-checked) (high): A custom checkbox or switch does not expose its checked state.
 - [`a11y-button-missing-type`](/rules/accessibility/a11y-button-missing-type) (medium): A button associated with a form has a click handler but no explicit type, so clicking it can also submit the form.
 - [`a11y-clickable-non-interactive`](/rules/accessibility/a11y-clickable-non-interactive) (high): A click handler sits on a non-interactive element without a role and keyboard support, so keyboard users cannot activate it.
 - [`a11y-competing-autofocus`](/rules/accessibility/a11y-competing-autofocus) (low): More than one visible control requests autofocus in the same static document scope.
@@ -32,6 +33,7 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 - [`a11y-link-text-not-descriptive`](/rules/accessibility/a11y-link-text-not-descriptive) (medium): A link says only "click here" or "read more", so it means nothing out of context.
 - [`a11y-media-autoplay`](/rules/accessibility/a11y-media-autoplay) (medium): A video or audio element plays on its own with sound, so it talks over screen readers.
 - [`a11y-missing-form-label`](/rules/accessibility/a11y-missing-form-label) (high): A form control has no label, so screen readers announce it without its purpose.
+- [`a11y-placeholder-link-action`](/rules/accessibility/a11y-placeholder-link-action) (medium): An anchor with an activation handler has no usable navigation destination.
 - [`a11y-positive-tabindex`](/rules/accessibility/a11y-positive-tabindex) (medium): A positive tabindex reorders keyboard focus away from the visual order.
 - [`a11y-svg-image-missing-name`](/rules/accessibility/a11y-svg-image-missing-name) (high): A visible SVG exposed as an image has no accessible name.
 - [`a11y-viewport-zoom-disabled`](/rules/accessibility/a11y-viewport-zoom-disabled) (high): The viewport meta tag disables zoom, so people with low vision cannot enlarge the page.
