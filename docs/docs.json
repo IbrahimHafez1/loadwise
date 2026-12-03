@@ -210,6 +210,7 @@
                   "rules/performance/db-missing-index",
                   "rules/performance/db-seq-scan-heavy-table",
                   "rules/performance/db-slow-query-plan",
+                  "rules/performance/db-sqlite-large-scan",
                   "rules/performance/db-unindexed-foreign-key",
                   "rules/performance/db-unused-index",
                   "rules/performance/mongo-collection-scan-observed"
@@ -246,6 +247,7 @@
                   "rules/reliability/floating-promise",
                   "rules/reliability/go-defer-before-error-check",
                   "rules/reliability/go-error-discarded",
+                  "rules/reliability/go-http-call-without-deadline",
                   "rules/reliability/go-sql-rows-leaked",
                   "rules/reliability/go-sql-rows-unchecked-err",
                   "rules/reliability/http-call-without-timeout",
@@ -271,6 +273,7 @@
                   "rules/reliability/promise-return-escapes-catch",
                   "rules/reliability/python-bare-except",
                   "rules/reliability/python-mutated-mutable-default",
+                  "rules/reliability/python-requests-without-timeout",
                   "rules/reliability/python-swallowed-exception",
                   "rules/reliability/query-runner-not-released",
                   "rules/reliability/react-async-effect-callback",
@@ -315,6 +318,7 @@
                   "rules/reliability/migration-mysql-table-copy",
                   "rules/reliability/migration-not-null-without-default",
                   "rules/reliability/migration-set-not-null-scan",
+                  "rules/reliability/migration-sqlserver-offline-index",
                   "rules/reliability/migration-table-access-exclusive-lock",
                   "rules/reliability/migration-table-rewrite-command",
                   "rules/reliability/migration-unparsed",
@@ -483,6 +487,7 @@
               "rules/accessibility/a11y-aria-role-missing-checked",
               "rules/accessibility/a11y-button-missing-type",
               "rules/accessibility/a11y-clickable-non-interactive",
+              "rules/accessibility/a11y-competing-autofocus",
               "rules/accessibility/a11y-data-table-missing-headers",
               "rules/accessibility/a11y-heading-level-skipped",
               "rules/accessibility/a11y-html-missing-lang",
@@ -532,6 +537,10 @@
     {
       "source": "/rules/a11y-clickable-non-interactive",
       "destination": "/rules/accessibility/a11y-clickable-non-interactive"
+    },
+    {
+      "source": "/rules/a11y-competing-autofocus",
+      "destination": "/rules/accessibility/a11y-competing-autofocus"
     },
     {
       "source": "/rules/a11y-data-table-missing-headers",
@@ -790,6 +799,10 @@
       "destination": "/rules/performance/db-slow-query-plan"
     },
     {
+      "source": "/rules/db-sqlite-large-scan",
+      "destination": "/rules/performance/db-sqlite-large-scan"
+    },
+    {
       "source": "/rules/db-unindexed-foreign-key",
       "destination": "/rules/performance/db-unindexed-foreign-key"
     },
@@ -972,6 +985,10 @@
     {
       "source": "/rules/go-fixed-regexp-in-loop",
       "destination": "/rules/performance/go-fixed-regexp-in-loop"
+    },
+    {
+      "source": "/rules/go-http-call-without-deadline",
+      "destination": "/rules/reliability/go-http-call-without-deadline"
     },
     {
       "source": "/rules/go-sql-query-in-loop",
@@ -1240,6 +1257,10 @@
     {
       "source": "/rules/migration-set-not-null-scan",
       "destination": "/rules/reliability/migration-set-not-null-scan"
+    },
+    {
+      "source": "/rules/migration-sqlserver-offline-index",
+      "destination": "/rules/reliability/migration-sqlserver-offline-index"
     },
     {
       "source": "/rules/migration-table-access-exclusive-lock",
@@ -1556,6 +1577,10 @@
     {
       "source": "/rules/python-requests-tls-verify-disabled",
       "destination": "/rules/security/python-requests-tls-verify-disabled"
+    },
+    {
+      "source": "/rules/python-requests-without-timeout",
+      "destination": "/rules/reliability/python-requests-without-timeout"
     },
     {
       "source": "/rules/python-sqlite-unbound-value",

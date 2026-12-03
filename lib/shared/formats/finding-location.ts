@@ -27,9 +27,12 @@ function findRepositoryRoot(start: string, fallback: string = start): string {
 // path into a chain of "../".
 function repositoryPathFor(findingRoot: string, repositoryDirectory = findingRoot): RepositoryPath {
   const repository = realTarget(findRepositoryRoot(repositoryDirectory));
-  return (file: string | undefined) =>
+  return (file, mode) =>
     path
-      .relative(repository, realTarget(path.resolve(findingRoot, file ?? '')))
+      .relative(
+        repository,
+        mode === 'canonical' && file !== undefined ? file : realTarget(path.resolve(findingRoot, file ?? '')),
+      )
       .split(path.sep)
       .join('/');
 }
