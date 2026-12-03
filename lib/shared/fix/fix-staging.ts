@@ -6,7 +6,7 @@ import type { FixChange } from '../types.js';
 import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js';
 import { coalesceImportChanges } from './fix-imports.js';
 import { formatUpdates } from './fix-presentation.js';
-import { introducedSyntaxError, refusalReason, validateSource } from './fix-safety.js';
+import { bindingError, introducedSyntaxError, refusalReason } from './fix-safety.js';
 import { currentText } from './project-file-access.js';
 
 const byteOrderMark = '\uFEFF';
@@ -88,7 +88,14 @@ export function stageFixes(
               refusals.set(file, refusalReason(file, syntaxError));
               return;
             }
-            validateSource(file, after);
+            const conflict = bindingError(file, after);
+            if (conflict) {
+              refusals.set(
+                file,
+                `${file}: the combined fixes have a binding conflict (${conflict}), so the file was not changed`,
+              );
+              return;
+            }
             updates.push({ file, before, after });
           },
         },
