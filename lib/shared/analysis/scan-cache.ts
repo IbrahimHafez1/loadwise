@@ -204,9 +204,7 @@ function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputS
 
 // Checkers may read ancestor configs and repository-level files, so the whole repository is the
 // input set. Undefined outside git, where no cache is used.
-function inputFingerprint(cwd: string): InputSnapshot | undefined {
-  const topLevel = git(cwd, ['rev-parse', '--show-toplevel'])?.trim();
-  if (!topLevel) return undefined;
+function gitFileListing(topLevel: string): { names: Set<string>; tracked: Set<string> } | undefined {
   const listing = git(topLevel, ['ls-files', '-t', '-z', '--cached', '--others', '--exclude-standard']);
   if (listing === undefined) return undefined;
   // Security uses tracked files even when identical working-tree bytes also exist untracked.
@@ -219,7 +217,32 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
     paths.push(name);
     if (entry[0] !== '?') tracked.add(name);
   }
-  const names = new Set(paths.sort());
+  return { names: new Set(paths.sort()), tracked };
+}
+
+function hashUnindexedDirectoryInputs(hash: crypto.Hash, directories: Iterable<string>): void {
+  const unindexedConfigs = new Set<string>();
+  for (const directory of directories) {
+    for (const configName of loadwiseConfigNames) {
+      const candidate = path.join(directory, configName);
+      if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) unindexedConfigs.add(candidate);
+    }
+    for (const marker of installMarkers) {
+      const stat = fs.statSync(path.join(directory, marker), { throwIfNoEntry: false });
+      if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
+    }
+  }
+  for (const filename of [...unindexedConfigs].sort()) {
+    hash.update(`\0config\0${filename}\0${fileHash(filename)}`);
+  }
+}
+
+function inputFingerprint(cwd: string): InputSnapshot | undefined {
+  const topLevel = git(cwd, ['rev-parse', '--show-toplevel'])?.trim();
+  if (!topLevel) return undefined;
+  const listing = gitFileListing(topLevel);
+  if (!listing) return undefined;
+  const { names, tracked } = listing;
   const hash = crypto.createHash('sha256').update(topLevel);
   // Match Git's canonical paths when cwd is a symlink or uses a Windows short name.
   let relativeCwd: string;
@@ -236,20 +259,7 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
     hash.update(`\0${name}\0${tracked.has(name) ? 'tracked' : 'untracked'}\0${digest}`);
   }
   hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names, readProjectConfig);
-  const unindexedConfigs = new Set<string>();
-  for (const directory of new Set([topLevel, path.resolve(cwd)])) {
-    for (const configName of loadwiseConfigNames) {
-      const candidate = path.join(directory, configName);
-      if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) unindexedConfigs.add(candidate);
-    }
-    for (const marker of installMarkers) {
-      const stat = fs.statSync(path.join(directory, marker), { throwIfNoEntry: false });
-      if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
-    }
-  }
-  for (const filename of [...unindexedConfigs].sort()) {
-    hash.update(`\0config\0${filename}\0${fileHash(filename)}`);
-  }
+  hashUnindexedDirectoryInputs(hash, new Set([topLevel, path.resolve(cwd)]));
   return { fingerprint: hash.digest('hex'), coversWorkspaces: workspaceCoverage(topLevel, names), readProjectConfig };
 }
 
