@@ -19,7 +19,7 @@ examples/slow.ts:7:48 [array-repeated-find #9ab891a8b8f7] medium: Each item can 
 | --------------------------------------- | ------------------------------------------------------------------ | --------------------------------- |
 | JavaScript or TypeScript                | `-p tsconfig.json`, `--watch -p tsconfig.json` or `src/handler.ts` | No                                |
 | Schema-aware index checks               | `--schema snapshot.json`                                           | No (snapshot)                     |
-| Python, Go, Java, C#, Rust              | `polyglot src`                                                     | No                                |
+| Python, Go, Java, C#, Rust, Ruby, PHP   | `polyglot src`                                                     | No                                |
 | OTLP/JSON from any application language | `traces request.otlp.json --threshold 5`                           | No                                |
 | Executed PostgreSQL or MongoDB plan     | `plan explain.json`                                                | No                                |
 | Live database inspection                | `db`                                                               | Yes, read-only unless `--measure` |
@@ -160,7 +160,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 ## Polyglot source checks
 
-`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs`, `.rs`, `.rb` and `.php` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs its reliability patterns for Python, Go, Java, C# and Rust. Language-specific aliases and wrappers can fall outside a pattern.
+`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs`, `.rs`, `.rb` and `.php` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs its reliability patterns for Python, Go, Java, C#, Rust and Kotlin (`.kt`, `.kts`). Language-specific aliases and wrappers can fall outside a pattern.
 
 {/* loadwise:rules:start checker=performance group=polyglot-source-checks */}
 
