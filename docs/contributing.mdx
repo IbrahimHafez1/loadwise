@@ -32,6 +32,8 @@ npm run build
 node --import ./dist/test/manual-session.js --test dist/test/shared/fix-resilience.test.js
 ```
 
+The property-based fuzz tests use [fast-check](https://fast-check.dev) and live in `test/shared/fuzz-properties.test.ts`. Run them with `node --import ./dist/test/manual-session.js --test dist/test/shared/fuzz-properties.test.js`. A failure prints the seed and a shrunk counterexample; turn the counterexample into a plain regression test.
+
 For the language server and editor module tests:
 
 ```sh

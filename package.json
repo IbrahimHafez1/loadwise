@@ -163,6 +163,7 @@
   "devDependencies": {
     "@types/node": "26.6.11",
     "@types/semver": "7.8.0",
+    "fast-check": "4.11.0",
     "oxlint": "1.95.0",
     "prettier": "3.10.1"
   }
