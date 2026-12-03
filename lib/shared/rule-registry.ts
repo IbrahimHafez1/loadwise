@@ -42,6 +42,7 @@ const rulesByPillar: Readonly<Record<PillarName, PillarRules>> = {
     knownRules: new Set([
       ...security.securityRules,
       'csharp-binaryformatter-request-deserialization',
+      'java-des-cipher',
       'java-objectinputstream-request-deserialization',
     ]),
     impactByRule: security.impactByRule,
