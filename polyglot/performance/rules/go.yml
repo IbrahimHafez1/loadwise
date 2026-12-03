@@ -83,6 +83,11 @@ id: go-string-concat-in-loop
 language: Go
 severity: warning
 message: Concatenating strings inside a loop allocates a new string on every iteration. Use strings.Builder instead.
+utils:
+  string-operand:
+    any:
+      - kind: interpreted_string_literal
+      - kind: raw_string_literal
 rule:
   all:
     - any:
@@ -98,18 +103,17 @@ rule:
             - pattern: $ACC += $LIT
             - has:
                 field: right
-                any:
-                  - kind: interpreted_string_literal
-                  - kind: raw_string_literal
+                has:
+                  matches: string-operand
         - all:
             - pattern: $ACC = $ACC + $LIT
             - has:
                 field: right
                 has:
-                  any:
-                    - kind: interpreted_string_literal
-                    - kind: raw_string_literal
-                  stopBy: end
+                  kind: binary_expression
+                  has:
+                    field: right
+                    matches: string-operand
         - inside:
             any:
               - kind: function_declaration

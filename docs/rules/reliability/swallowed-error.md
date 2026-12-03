@@ -20,6 +20,29 @@ An empty catch at the end of a function is accepted when the `try` ends with a v
 
 The rule is meant for authored source, so it skips copied bundles: static assets, vendored and compiled directories, and JavaScript files with a bundle banner. A bundle banner is a leading `/*! For license information please see <name>.LICENSE.txt */` comment, or a `/*!` or `@license` comment that starts with a name and version number. A plain license comment, or one that only mentions license information, is not enough to skip a file.
 
+## Example from the editor
+
+### Flagged example
+
+```typescript
+try {
+  await saveOrder(order);
+} catch {}
+notifyCustomer(order);
+```
+
+### Possible rewrite
+
+```typescript
+try {
+  await saveOrder(order);
+} catch (error) {
+  throw new OrderNotSavedError(order.id, { cause: error });
+}
+```
+
+Handle, rethrow or report the error so the code after the try does not run as if it succeeded.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
