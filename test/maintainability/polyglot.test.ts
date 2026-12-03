@@ -190,6 +190,10 @@ test('polyglot parameter counts use the caller-visible signature threshold', nat
     '/*\n * Copyright Example\n * @generated\n */\nclass Lead { void skip(int a,int b,int c,int d,int e,int f) {} }\n',
   );
   write('long_header.py', '# license\n'.repeat(250) + '# @generated\ndef skip(a,b,c,d,e,f): return True\n');
+  const boundaryHeader = '// ' + 'x'.repeat(2043) + '\n';
+  const sixParameterClass = 'class Boundary { void skip(int a,int b,int c,int d,int e,int f) {} }\n';
+  write('BoundaryGenerated.java', boundaryHeader + '// @generated\n' + sixParameterClass);
+  write('BoundaryPlain.java', boundaryHeader + '// plain\n' + sixParameterClass);
   write('nested_fn.rs', 'fn outer(x: [u8; {\n fn helper(a:u8,b:u8,c:u8,d:u8,e:u8,f:u8) {}\n 1\n}]) {}\n');
   write('Interface.java', 'interface Boundary { void skip(int a,int b,int c,int d,int e,int f); }\n');
   write('Interface.cs', 'interface Boundary { void Skip(int a,int b,int c,int d,int e,int f); }\n');
@@ -203,6 +207,7 @@ test('polyglot parameter counts use the caller-visible signature threshold', nat
       .map(({ file, line }) => [file, line])
       .sort(),
     [
+      ['BoundaryPlain.java', 3],
       ['Service.cs', 4],
       ['Service.java', 4],
       ['doc_plain.java', 2],

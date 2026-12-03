@@ -193,14 +193,14 @@ function nextHeaderComment(
 
 type HeaderScan = 'generated' | 'code' | 'exhausted';
 
-/** Reports whether the leading comments carry a generated marker, or whether the text ended before the first code token. */
+/** Reports whether the leading comments carry a generated marker, or whether the text ended before the first code token. A lone trailing slash is a comment prefix cut off by the read, so it is not code yet. */
 function scanGeneratedHeader(source: string, nestedBlockComments = false): HeaderScan {
   let index = 0;
   while (index < source.length) {
     while (index < source.length && /\s/.test(source[index])) index++;
     if (index >= source.length) break;
     const entry = nextHeaderComment(source, index, nestedBlockComments);
-    if (!entry) return 'code';
+    if (!entry) return source.slice(index) === '/' ? 'exhausted' : 'code';
     if (entry.comment.split('\n').some((line) => generatedMarker.test(line))) return 'generated';
     index = entry.nextIndex;
   }
