@@ -52,14 +52,19 @@ function globExpression(pattern: string) {
   return new RegExp(`^${globSource(pattern)}$`);
 }
 
+function normalizeGlob(pattern: string) {
+  return pattern.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '');
+}
+
+function globOrDescendant(pattern: string) {
+  return new RegExp(`^(?:${globSource(pattern)})(?:/|$)`);
+}
+
 // A pattern also matches everything below a folder it names, so "generated" and "generated/**"
 // agree.
 function createGlobMatcher(patterns: readonly string[]) {
   if (!patterns.length) return () => false;
-  const expressions = patterns.map((pattern: string) => {
-    const normalized = pattern.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '');
-    return new RegExp(`^(?:${globSource(normalized)})(?:/|$)`);
-  });
+  const expressions = patterns.map((pattern) => globOrDescendant(normalizeGlob(pattern)));
   return function matches(relativeFile: string) {
     for (const expression of expressions) {
       if (expression.test(relativeFile)) return true;
@@ -68,4 +73,48 @@ function createGlobMatcher(patterns: readonly string[]) {
   };
 }
 
-export { createGlobMatcher, globExpression };
+type IgnorePattern = string | { include: string };
+
+function anchoredSegments(pattern: string): RegExp[] {
+  const segments: RegExp[] = [];
+  for (const segment of pattern.split('/')) {
+    // Double stars and brace alternatives spanning a slash can consume multiple segments.
+    if (segment.includes('**') || pairBraces(segment).size < [...segment.matchAll(/\{/g)].length) break;
+    segments.push(globExpression(segment));
+  }
+  return segments;
+}
+
+// Config ignores apply the last matching rule. Prune an excluded directory only when none of the
+// later exceptions can reach it. Anchored segments rule out unrelated subtrees.
+function createIgnoreMatcher(patterns: readonly IgnorePattern[]): (relativeFile: string, subtree?: boolean) => boolean {
+  if (patterns.every((pattern): pattern is string => typeof pattern === 'string')) return createGlobMatcher(patterns);
+  const rules = patterns
+    .map((pattern) => {
+      const include = typeof pattern !== 'string';
+      const normalized = normalizeGlob(include ? pattern.include : pattern);
+      return {
+        pattern: globOrDescendant(normalized),
+        includeSegments: include ? anchoredSegments(normalized) : undefined,
+      };
+    })
+    .reverse();
+  return (relativeFile, subtree = false) => {
+    const segments = subtree && relativeFile ? relativeFile.split('/') : [];
+    let reachableException = false;
+    for (const { pattern, includeSegments } of rules) {
+      if (pattern.test(relativeFile)) return includeSegments === undefined && !reachableException;
+      if (
+        subtree &&
+        includeSegments &&
+        segments.every((segment, index) => includeSegments[index]?.test(segment) !== false)
+      ) {
+        reachableException = true;
+      }
+    }
+    return false;
+  };
+}
+
+export { createGlobMatcher, createIgnoreMatcher, globExpression };
+export type { IgnorePattern };

@@ -23,6 +23,7 @@ const knownRules: ReadonlySet<string> = new Set([
   'a11y-placeholder-link-action',
   'a11y-positive-tabindex',
   'a11y-svg-image-missing-name',
+  'a11y-video-captions-review',
   'a11y-viewport-zoom-disabled',
 ]);
 
@@ -47,6 +48,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'a11y-placeholder-link-action': 'medium',
   'a11y-positive-tabindex': 'medium',
   'a11y-svg-image-missing-name': 'high',
+  'a11y-video-captions-review': 'low',
   'a11y-viewport-zoom-disabled': 'high',
 };
 
@@ -74,6 +76,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'a11y-placeholder-link-action': 'An anchor with an activation handler has no usable navigation destination.',
   'a11y-positive-tabindex': 'A positive tabindex reorders keyboard focus away from the visual order.',
   'a11y-svg-image-missing-name': 'A visible SVG exposed as an image has no accessible name.',
+  'a11y-video-captions-review': 'A native video with controls has no visible evidence of captions.',
   'a11y-viewport-zoom-disabled':
     'The viewport meta tag disables zoom, so people with low vision cannot enlarge the page.',
 };
