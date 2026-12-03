@@ -2,7 +2,7 @@
 // folder, publishes their findings as diagnostics, and offers hovers, fixes, dismissals and code
 // lenses over the Language Server Protocol on stdin and stdout.
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { packageManifest, packagePath } from '../shared/package-root.js';
 import type { Finding } from '../shared/types.js';
 import {
@@ -36,7 +36,7 @@ import { createScanSession, explicitProject } from './scan-session.js';
 import { createProjectWatches } from './project-watches.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
-import { isInside, isRealPathInside, readEditorSnapshotText } from './workspace-paths.js';
+import { fileKey, filenameOf, isInside, isRealPathInside, readEditorSnapshotText } from './workspace-paths.js';
 import type { PublishedFinding } from './diagnostics.js';
 import type { EditorDocument } from './editor-document.js';
 import type { FixWorkspace } from './fix-edits.js';
@@ -93,21 +93,6 @@ function settingsFrom(value: unknown): Partial<LoadwiseSettings> {
   if (typeof section.codeLens === 'boolean') settings.codeLens = section.codeLens;
   if (typeof section.useProjectCheckers === 'boolean') settings.useProjectCheckers = section.useProjectCheckers;
   return settings;
-}
-
-// Windows paths compare case-insensitively, and editors spell drive letters differently.
-function fileKey(filename: string): string {
-  const resolved = path.resolve(filename);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-function filenameOf(uri: string): string | undefined {
-  if (!uri.startsWith('file:')) return;
-  try {
-    return fileURLToPath(uri);
-  } catch {
-    return undefined;
-  }
 }
 
 function scanSettingsKey(settings: LoadwiseSettings): string {
@@ -475,8 +460,15 @@ function startServer(connection: Connection): void {
 
   // Groups the changes of one notification, so each folder rescans once. A file inside nested
   // folders changes the scans of each of them.
-  function filesChanged(changes: readonly { filename: string; type: FileChangeType }[], saved = false): void {
-    const touched = new Map<FolderState, { restart: boolean; filesAddedOrRemoved: boolean; savedSource?: string }>();
+  function filesChanged(
+    changes: readonly { filename: string; type: FileChangeType }[],
+    saved?: { knownExisting: boolean },
+  ): void {
+    const knownExisting = saved?.knownExisting ?? true;
+    const touched = new Map<
+      FolderState,
+      { restart: boolean; filesAddedOrRemoved: boolean; savedSource?: string; sourceEditsOnly: boolean }
+    >();
     let dismissalsChanged = false;
     for (const { filename, type } of changes) {
       for (const folder of foldersFor(filename)) {
@@ -492,11 +484,16 @@ function startServer(connection: Connection): void {
           dismissalsChanged = true;
           continue;
         }
-        const flags = touched.get(folder) ?? { restart: false, filesAddedOrRemoved: false };
+        const flags = touched.get(folder) ?? { restart: false, filesAddedOrRemoved: false, sourceEditsOnly: true };
         touched.set(folder, flags);
         flags.restart ||= kind === 'config';
         flags.filesAddedOrRemoved ||= type !== FileChangeType.Changed;
         if (saved && kind === 'source') flags.savedSource = filename;
+        flags.sourceEditsOnly &&=
+          knownExisting &&
+          type === FileChangeType.Changed &&
+          kind === 'source' &&
+          /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(filename);
       }
     }
     // A nested folder's dismissals also hide its files' findings from the parent folder.
@@ -593,9 +590,10 @@ function startServer(connection: Connection): void {
       pendingDiskChecks.delete(alias);
       savedVersions.delete(alias);
     }
+    const knownExisting = savedVersions.has(document.uri);
     pendingDiskChecks.delete(document.uri);
     savedVersions.set(document.uri, document.version);
-    filesChanged([{ filename, type: FileChangeType.Changed }], true);
+    filesChanged([{ filename, type: FileChangeType.Changed }], { knownExisting });
   });
   connection.onDidChangeWatchedFiles(({ changes }) => filesChanged(watchedFileEvents(changes)));
   connection.onDidChangeConfiguration(async ({ settings }) => {

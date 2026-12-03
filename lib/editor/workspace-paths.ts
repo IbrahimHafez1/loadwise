@@ -3,6 +3,7 @@
 // folder cannot send the write elsewhere.
 import path from 'node:path';
 import fs from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { readBoundedFixText } from '../shared/fix/read-fix-text.js';
 import { realTarget } from '../shared/system/real-target.js';
 
@@ -81,4 +82,19 @@ function readEditorSnapshotText(
   return readBoundedFixText(filename, maximumBytes);
 }
 
-export { insideRoot, isInside, isRealPathInside, readEditorSnapshotText, samePathSpelling };
+// Windows paths compare case-insensitively, and editors spell drive letters differently.
+function fileKey(filename: string): string {
+  const resolved = path.resolve(filename);
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+}
+
+function filenameOf(uri: string): string | undefined {
+  if (!uri.startsWith('file:')) return;
+  try {
+    return fileURLToPath(uri);
+  } catch {
+    return undefined;
+  }
+}
+
+export { fileKey, filenameOf, insideRoot, isInside, isRealPathInside, readEditorSnapshotText, samePathSpelling };
