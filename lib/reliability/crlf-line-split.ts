@@ -14,13 +14,21 @@ import {
 } from '../shared/analysis/ast-semantics.js';
 import { moduleName } from '../security/bindings.js';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
+import {
+  constInitializer,
+  identifierBinding,
+  isConstDeclaration,
+  isFunctionValue,
+  isWritten,
+  localFunction,
+  outermost,
+  references,
+} from './crlf-references.js';
+import type { LocalFunction, Scan } from './crlf-references.js';
 import type {
-  ArrowFunction,
   CallExpression,
   ElementAccessExpression,
   Expression,
-  FunctionDeclaration,
-  FunctionExpression,
   Identifier,
   Node,
   SourceFile,
@@ -29,14 +37,6 @@ import type {
 } from 'typescript';
 
 type FsModule = 'fs' | 'fs/promises';
-type LocalFunction = ArrowFunction | FunctionDeclaration | FunctionExpression;
-
-interface Scan {
-  readonly sourceFile: SourceFile;
-  readonly checker: CheckerAdapter;
-  readonly referencesByName: Map<string, Map<Node, Identifier[]>>;
-  identifiersByName?: Map<string, Identifier[]>;
-}
 
 const maxFollowDepth = 4;
 const maxDerivedArrays = 8;
@@ -57,42 +57,6 @@ const lineSearchMethods = new Set(['includes', 'indexOf', 'lastIndexOf']);
 const whitespaceTrims = new Set(['trim', 'trimEnd', 'trimStart']);
 const literalEndPattern = /^\^?[^\\^$.*+?()[\]{}|\r\n]+\$$/;
 const textEncodings = new Set(['utf8', 'utf-8', 'utf16le', 'utf-16le', 'ucs2', 'ucs-2', 'latin1', 'binary', 'ascii']);
-
-// The node whose parent shows how a value is used, past parentheses, `as`, `!` and `satisfies`.
-function outermost(node: Node): Node {
-  let current = node;
-  while (
-    ts.isParenthesizedExpression(current.parent) ||
-    ts.isAsExpression(current.parent) ||
-    ts.isNonNullExpression(current.parent) ||
-    ts.isSatisfiesExpression(current.parent) ||
-    ts.isTypeAssertionExpression(current.parent)
-  )
-    current = current.parent;
-  return current;
-}
-
-// `await using` carries the const flag too.
-function isConstDeclaration(declaration: VariableDeclaration): boolean {
-  return (
-    ts.isVariableDeclarationList(declaration.parent) &&
-    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-  );
-}
-
-function identifierBinding(identifier: Identifier, checker: CheckerAdapter) {
-  const parent = identifier.parent;
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-    ? checker.getShorthandAssignmentValueSymbol(parent)
-    : checker.getSymbolAtLocation(identifier);
-}
-
-function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
-  const declaration = identifierBinding(identifier, checker)?.declarations?.[0];
-  return declaration && ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)
-    ? declaration.initializer
-    : undefined;
-}
 
 // A string literal, or a `const` bound to one.
 function staticString(expression: Expression | undefined, checker: CheckerAdapter, depth = 0): string | undefined {
@@ -240,62 +204,6 @@ function readText(call: CallExpression, scan: Scan): Expression[] {
     const text = decodedRead(value, checker);
     return text ? [text] : [];
   });
-}
-
-function identifiersByName(sourceFile: SourceFile): Map<string, Identifier[]> {
-  const identifiers = new Map<string, Identifier[]>();
-  walkNodes(sourceFile, (node) => {
-    if (!ts.isIdentifier(node)) return;
-    const sameName = identifiers.get(node.text);
-    if (sameName) sameName.push(node);
-    else identifiers.set(node.text, [node]);
-  });
-  return identifiers;
-}
-
-function references(name: Identifier, declaration: Node, scope: Node, scan: Scan): Identifier[] {
-  let referencesByDeclaration = scan.referencesByName.get(name.text);
-  if (!referencesByDeclaration) {
-    referencesByDeclaration = new Map();
-    scan.referencesByName.set(name.text, referencesByDeclaration);
-    const identifiers = (scan.identifiersByName ??= identifiersByName(scan.sourceFile));
-    // Resolve each spelling only on demand. Separate declarations keep shadowed names apart.
-    for (const node of identifiers.get(name.text) ?? []) {
-      for (const binding of identifierBinding(node, scan.checker)?.declarations ?? []) {
-        const matches = referencesByDeclaration.get(binding);
-        if (matches) matches.push(node);
-        else referencesByDeclaration.set(binding, [node]);
-      }
-    }
-  }
-  return (referencesByDeclaration.get(declaration) ?? []).filter(
-    (node) => node !== name && node.pos >= scope.pos && node.end <= scope.end,
-  );
-}
-
-function isWritten(reference: Node): boolean {
-  return ts.isAssignmentTarget(outermost(reference));
-}
-
-function isFunctionValue(node: Node | undefined): node is ArrowFunction | FunctionExpression {
-  return node !== undefined && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
-}
-
-// An inline callback, or a function declared in this file that a name refers to.
-function localFunction(expression: Expression | undefined, scan: Scan): LocalFunction | undefined {
-  const value = unwrapExpression(expression);
-  if (!value) return;
-  if (isFunctionValue(value)) return value;
-  if (!ts.isIdentifier(value)) return;
-  const declarations = scan.checker.getSymbolAtLocation(value)?.declarations ?? [];
-  for (const declaration of declarations) {
-    if (declaration.getSourceFile().fileName !== scan.sourceFile.fileName) return;
-    if (ts.isFunctionDeclaration(declaration) && declaration.body) return declaration;
-    if (ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)) {
-      const initializer = unwrapExpression(declaration.initializer);
-      return isFunctionValue(initializer) ? initializer : undefined;
-    }
-  }
 }
 
 // The references of a simple, never reassigned parameter.
