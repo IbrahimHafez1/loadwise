@@ -5,6 +5,7 @@ import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { referencesOf } from '../auth-crypto/shared.js';
 import { declarationsOf, declaredInDefaultLibrary, unwrap } from '../exposure/frontend-security.js';
 import { isReassigned } from '../taint/guards.js';
+import { onlyKeepsBackslashes, returnsKeptElement } from './escape-preserving.js';
 import type {
   ArrowFunction,
   Block,
@@ -330,7 +331,9 @@ function escapedByCall(
   if (method?.name === 'map' && isStandardArrayCall(call, walk.context.checker)) {
     if (returnsBackslashFreeLiteral(call.arguments[0], walk.context)) return true;
     if (mapperEscapes(call.arguments[0], walk, next)) return true;
-    if (!returnsUnchangedElement(call.arguments[0], walk.context)) return false;
+    const keepsElement =
+      returnsUnchangedElement(call.arguments[0], walk.context) || returnsKeptElement(call.arguments[0], walk.context);
+    if (!keepsElement) return false;
   }
   if (ts.isIdentifier(callee) && BACKSLASH_FREE_RESULTS.has(callee.text)) return true;
   const input = ts.isIdentifier(callee) ? call.arguments[0] : method?.receiver;
@@ -444,6 +447,7 @@ function previousAssignment(
         .some((binding) => isReassigned(binding, symbol, context.checker));
       return laterWrite ? false : (bindings[bindingIndex].initializer ?? false);
     }
+    if (onlyKeepsBackslashes(statement, symbol, context)) continue;
     if (isReassigned(statement, symbol, context.checker)) return false;
   }
 }

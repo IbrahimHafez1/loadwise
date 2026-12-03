@@ -5,6 +5,7 @@ import path from 'node:path';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { isRecord } from '../shared/system/is-record.js';
 import { discoverWorkspaces } from '../shared/workspaces.js';
+import { jinjaHtmlFile } from './jinja-template.js';
 
 const frontendFilePattern = /\.(?:[jt]sx|html?|vue|svelte|astro)$/i;
 const frontendPackages: ReadonlySet<string> = new Set([
@@ -93,6 +94,7 @@ function hasFrontendSources(directory: string): boolean {
   const found = listFrontendCandidateFiles(resolved).some(
     (file) =>
       frontendFilePattern.test(file) ||
+      jinjaHtmlFile.test(file) ||
       (path.posix.basename(file) === 'package.json' && mayDependOnFrontendPackage(path.join(resolved, file))),
   );
   frontendByDirectory.set(resolved, found);

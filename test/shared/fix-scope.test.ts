@@ -70,6 +70,24 @@ test('workspace fix scope excludes a linked package pruned by the scan boundary'
   );
 });
 
+test('final write validation rejects a target that left the selected workspace', (context) => {
+  const root = tempProject(context, {
+    'package.json': '{"workspaces":["packages/*"]}',
+    'packages/app/package.json': '{"name":"app"}',
+    'packages/app/orders.ts': 'export const orders = [];\n',
+    'packages/other/package.json': '{"name":"other"}',
+    'packages/other/orders.ts': 'export const orders = [];\n',
+  });
+  const guard = fixScopeGuard({ directory: root, workspace: ['app'] });
+  assert.ok(guard);
+  const update = { before: 'export const orders = [];\n', after: 'export const orders = [1];\n' };
+  guard.validateUpdates([{ ...update, file: path.join(root, 'packages/app/orders.ts') }]);
+  assert.throws(
+    () => guard.validateUpdates([{ ...update, file: path.join(root, 'packages/other/orders.ts') }]),
+    /outside the selected workspace/,
+  );
+});
+
 test('fix applies the named directory, config and workspace together', (context) => {
   const root = tempProject(context, {
     'project/package.json': '{"workspaces":["packages/*"]}',
