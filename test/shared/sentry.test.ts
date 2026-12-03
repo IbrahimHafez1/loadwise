@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import fs from 'node:fs';
 import { SourceMap } from 'node:module';
@@ -275,4 +275,47 @@ test('source option validation throws CliUsageError that isExpectedCliError clas
       (error) => error instanceof CliUsageError && isExpectedCliError(error),
     );
   }
+});
+
+test('invalid maintainability worker limits do not send crash reports', { timeout: 15000 }, async (context) => {
+  let attempts = 0;
+  const sink = createServer((request, response) => {
+    attempts += 1;
+    request.resume();
+    response.end();
+  });
+  await new Promise<void>((resolve) => sink.listen(0, '127.0.0.1', resolve));
+  context.after(() => new Promise<void>((resolve) => sink.close(() => resolve())));
+  const endpoint = sink.address();
+  assert.ok(endpoint && typeof endpoint !== 'string');
+  const root = tempDirectory(context, 'loadwise-invalid-maint-workers-');
+  fs.writeFileSync(path.join(root, 'index.ts'), 'export const count = 1;');
+  const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    LOADWISE_AGENT: '0',
+    LOADWISE_MAINT_WORKERS: 'bogus',
+    LOADWISE_SENTRY_DSN: 'http://fixture@127.0.0.1:' + endpoint.port + '/1',
+  };
+  // Crash delivery is normally disabled for Node test subprocesses.
+  delete env.NODE_TEST_CONTEXT;
+  for (const args of [
+    ['maint', '--json'],
+    ['check', '--only', 'maint', '--json'],
+  ]) {
+    const result = await new Promise<{ status: string | number | undefined; stdout: string; stderr: string }>(
+      (resolve) => {
+        execFile(
+          process.execPath,
+          [cli, ...args],
+          { cwd: root, env, timeout: 10_000, windowsHide: true },
+          (error, stdout, stderr) => resolve({ status: error?.code ?? 0, stdout, stderr }),
+        );
+      },
+    );
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /LOADWISE_MAINT_WORKERS must be a positive integer/);
+    if (args[0] === 'check') assert.equal(JSON.parse(result.stdout).maintainability, null);
+  }
+  assert.equal(attempts, 0);
 });

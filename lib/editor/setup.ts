@@ -11,9 +11,10 @@ import { setupConfiguredEditor } from './configured-setup.js';
 import { printStdioSetup } from './stdio-setup.js';
 import { ensureEditorServer } from './setup-server.js';
 import { currentTarget, downloadVsix } from './release-vsix.js';
-import { detectEditor, editorLauncher, isProduct, type EditorLauncher } from './editor-launcher.js';
+import { detectEditor, editorEnvironment, editorLauncher, isProduct, type EditorLauncher } from './editor-launcher.js';
 
 const usage = `Usage: loadwise editor setup [--editor <name>] [--vsix <file>]
+       loadwise editor doctor [directory] [--workspace <name|path>] [--editor <name>] [--json]
 
 Choose the integration for your editor:
   code, codium, cursor, windsurf    Install the Loadwise VSIX
@@ -28,15 +29,6 @@ Setup recognizes supported editor terminals and installed editor launchers.
 If several editors are available, choose one in the terminal or pass --editor.
 It verifies the matching release download against GitHub's SHA-256 digest.
 Use --vsix with a trusted local package to install without downloading.`;
-
-function editorEnvironment(): NodeJS.ProcessEnv {
-  const env = { ...process.env };
-  if (process.platform === 'win32') {
-    env.ELECTRON_RUN_AS_NODE = '1';
-    delete env.VSCODE_DEV;
-  }
-  return env;
-}
 
 export function editorReleaseTarget(launcher: EditorLauncher): string {
   const version = spawnSync(launcher.executable, [...launcher.args, '--version'], {
@@ -69,6 +61,7 @@ export async function runEditor(args: readonly string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
+  if (args[0] === 'doctor') return (await import('./doctor.js')).runDoctor(args.slice(1));
   if (args[0] !== 'setup') throw new Error(usage);
   const { values } = parseArgs({
     args: args.slice(1),
