@@ -6,7 +6,7 @@
 
 [Quick Start](#install--quick-start) · [Commands](#commands) · [GitHub Action](#github-action) · [AI Agents & Editor](#use-with-ai-coding-agents) · [Rule Reference](#full-rule--checker-reference) · [Sponsors](#sponsors)
 
-![Loadwise finds repeated array lookups, previews a Set-based edit with loadwise fix, applies it with --apply, and checks the project again](docs/assets/cli-workflow.gif)
+![Loadwise finds repeated array lookups, previews a Set-based edit with loadwise fix, applies it with --apply, and checks the project again](https://raw.githubusercontent.com/IbrahimHafez1/loadwise/a18e6e8fd6adbe89ace3f2f0a638471e85d189a7/docs/assets/cli-workflow.gif)
 
 You already run `tsc`, ESLint, and CI. None of them stop a pull request that starts a PostgreSQL transaction on a connection pool and accidentally sends `BEGIN`, `UPDATE`, and `COMMIT` to different connections:
 

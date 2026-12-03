@@ -201,6 +201,13 @@ test('rule pages have no bare < or { outside code', () => {
   assert.deepEqual(bareMarkup, []);
 });
 
+test('the README demo points to a commit-pinned public GIF', () => {
+  assert.match(
+    readme,
+    /!\[[^\]\n]+\]\(https:\/\/raw\.githubusercontent\.com\/IbrahimHafez1\/loadwise\/[a-f0-9]{40}\/docs\/assets\/cli-workflow\.gif\)/,
+  );
+});
+
 test('npm pack ships examples/*.ts and no implementation .ts or .cts source files', () => {
   const pack = spawnSync('npm', ['pack', '--dry-run', '--json'], {
     cwd: root,
@@ -211,7 +218,8 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   const parsed: { files?: { path: string }[] }[] = JSON.parse(pack.stdout);
   const packedPaths = (parsed[0]?.files ?? []).map((entry) => entry.path);
   assert.ok(packedPaths.length > 0, 'npm pack reported no files');
-  assert.ok(packedPaths.includes('docs/assets/cli-workflow.gif'), 'npm pack should include the README demo');
+  assert.ok(packedPaths.includes('README.md'), 'npm pack should include the README');
+  assert.ok(!packedPaths.includes('docs/assets/cli-workflow.gif'), 'npm pack should omit the remotely hosted demo');
   assert.ok(packedPaths.includes('examples/slow.ts'), 'npm pack should include examples/slow.ts');
   assert.ok(packedPaths.includes('examples/indexed.ts'), 'npm pack should include examples/indexed.ts');
   for (const guidePath of [
