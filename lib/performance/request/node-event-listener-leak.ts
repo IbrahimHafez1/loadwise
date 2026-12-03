@@ -2,6 +2,7 @@ import { ts } from '../engine/compiler.js';
 import { isBulkListenerRegistration } from './bulk-listener-registration.js';
 import { isFixedEmitterLoop } from './fixed-emitter-loop.js';
 import { isFreshLoopSocket } from './fresh-loop-socket.js';
+import { isFreshMappedElement } from './fresh-mapped-elements.js';
 import { enclosingRequestHandler } from './request-handlers.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { resolveImportedBinding, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
@@ -324,6 +325,7 @@ function isFreshReceiver(
 ): boolean {
   const receiver = callee.expression;
   if (!ts.isIdentifier(receiver)) return false;
+  if (callee.name.text === 'addEventListener' && !hook && isFreshMappedElement(receiver, call, checker)) return true;
   const declaration = valueSymbol(receiver, checker)?.valueDeclaration;
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isVariableStatement(declaration.parent.parent))
     return false;

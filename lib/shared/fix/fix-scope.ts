@@ -80,6 +80,11 @@ export function fixScopeGuard(scope: FixScope): FixScopeGuard | undefined {
       );
     },
     validateUpdates(updates) {
+      // A link can be retargeted after classification, so recheck the final write set.
+      for (const { file } of updates) {
+        if (!inWorkspace(realTarget(file)))
+          throw new Error(`${file} is outside the selected workspace. No fixes applied.`);
+      }
       if (!updates.length || !ranges) return;
       const latest = currentRanges();
       for (const { file, before, after } of updates) {

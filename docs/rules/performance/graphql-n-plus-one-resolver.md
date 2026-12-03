@@ -12,6 +12,8 @@ fixable: manual
 
 A GraphQL field resolver executes a database or HTTP query per parent item without `DataLoader` `.load()` batching.
 
+For a decorated resolver whose parent type appears in a declared GraphQL list, the checker follows the parent key through up to three project service calls. The key must reach a recognized database or HTTP client call. Review batching across those parents and keep the lookup's filters and authorization checks.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:

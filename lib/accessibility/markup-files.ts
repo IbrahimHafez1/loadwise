@@ -8,12 +8,13 @@ import { readComponentSource } from '../shared/system/component-source.js';
 import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
 import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
+import { jinjaHtmlFile } from './jinja-template.js';
 import { analyzeTemplateFile } from './template-file.js';
 
 const markupFilePattern = /\.(?:html?|vue|svelte|astro)$/i;
 
 function isMarkupFile(filename: string): boolean {
-  return markupFilePattern.test(filename);
+  return markupFilePattern.test(filename) || jinjaHtmlFile.test(filename);
 }
 
 interface MarkupScanInput {
@@ -60,7 +61,14 @@ function findingsOfFile(
     // The absolute path lets Angular .html templates find their component's sibling .ts file; findings report the path
     // relative to the working directory, as program findings do.
     const extension = path.extname(absolute).toLowerCase();
-    const framework = extension === '.astro' ? 'Astro' : extension === '.vue' ? 'Vue' : undefined;
+    const framework =
+      extension === '.astro'
+        ? 'Astro'
+        : extension === '.vue'
+          ? 'Vue'
+          : jinjaHtmlFile.test(absolute)
+            ? 'Jinja'
+            : undefined;
     const source = framework ? readComponentSource(absolute, framework) : fs.readFileSync(absolute, 'utf8');
     const result = analyze(absolute, source);
     if (result.skipReason) {
