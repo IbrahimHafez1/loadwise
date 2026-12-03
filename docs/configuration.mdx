@@ -39,6 +39,14 @@ Select a `.jsonc` file explicitly to use `//` line comments or `/* … */` block
 
 An unknown key or rule id, a wrong level or a malformed section exits with code 2 and lists each problem. Rule ids come from the registered checkers and the configured rule packs. The config applies to source checks and the `polyglot` commands. `rel contracts` reads `loadwise.config.json` in the current directory, or the file named by `--loadwise-config <file>`, and applies `ignore` and the rule levels in `rules` and `overrides`. An ignored file can still supply inherited properties when an included NestJS DTO extends a class from that file. In that case, any finding points to the included DTO. `rel migrations`, `perf db`, `perf traces` and `perf plan` do not read the config.
 
+## Shared configuration
+
+Set `"extends": "../../config/shared.json"` to load a local parent. Paths are relative to the config that declares them. Each parent's `ignore` and `overrides` patterns match from that parent's directory. Ignore lists are cumulative, and negations apply within their own list.
+
+For rule levels, the child takes precedence over the parent, including matching parent overrides. Matching overrides in a given file take precedence over its base rules. Rule options merge by key. The nearest config that sets `checkers`, `performance`, `maintainability`, or `security` supplies that section. Rule packs load from their declaring files in parent-to-child order. Children can configure inherited rule IDs, and duplicate IDs are rejected.
+
+Missing parents, cycles, absolute paths, and URLs report configuration errors. Editor scans read parents within the opened workspace or its enclosing Git repository. Saving a watched parent refreshes diagnostics. The editor still uses its default checkers unless you enable project checker selection. Cache keys account for the inherited policies.
+
 ## Local declarative rule packs
 
 Set `"rulePacks": ["config/team.loadwise-rules.json"]` in `loadwise.config.json` to include a local rule pack in maintainability and unified scans. Each path is relative to the config file and must resolve inside its directory. Pack files contain versioned JSON data.
