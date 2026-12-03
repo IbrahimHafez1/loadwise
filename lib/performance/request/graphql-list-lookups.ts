@@ -8,9 +8,12 @@ import type {
   CallExpression,
   ClassLikeDeclaration,
   Expression,
+  ElementAccessExpression,
   Identifier,
   MethodDeclaration,
   Node,
+  ObjectLiteralExpression,
+  PropertyAccessExpression,
   SourceFile,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter, SymbolAdapter } from '../../shared/types.js';
@@ -121,6 +124,41 @@ function isContainerArgument(argument: Expression, checker: CheckerAdapter): boo
   return source !== undefined && (ts.isObjectLiteralExpression(source) || ts.isArrayLiteralExpression(source));
 }
 
+// The expression a literal supplies for one key, or undefined when the key cannot be settled.
+function literalMemberSource(literal: ObjectLiteralExpression, keyName: string): Expression | undefined {
+  for (let index = literal.properties.length - 1; index >= 0; index -= 1) {
+    const property = literal.properties[index];
+    if (ts.isSpreadAssignment(property)) return;
+    if (ts.isShorthandPropertyAssignment(property)) {
+      if (property.name.text === keyName) return property.name;
+      continue;
+    }
+    if (ts.isComputedPropertyName(property.name)) return;
+    if (propertyText(property.name) !== keyName) continue;
+    return ts.isPropertyAssignment(property) ? unwrapExpression(property.initializer) : undefined;
+  }
+}
+
+// Reading one member of a constant object depends only on that member's initializer.
+function memberReadDependsOnSymbols(
+  access: PropertyAccessExpression | ElementAccessExpression,
+  symbols: ReadonlySet<SymbolAdapter>,
+  checker: CheckerAdapter,
+  depth: number,
+): boolean | undefined {
+  const base = unwrapExpression(access.expression);
+  if (!ts.isIdentifier(base)) return;
+  const symbol = valueSymbol(base, checker);
+  if (!symbol || symbols.has(symbol)) return;
+  const source = depth < MAX_SOURCE_DEPTH ? constBindingSource(base, checker) : undefined;
+  if (source === undefined || !ts.isObjectLiteralExpression(source)) return;
+  if (hasMemberWrite(base, checker)) return false;
+  const key = ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression;
+  const keyName = propertyText(key);
+  const member = keyName === undefined ? undefined : literalMemberSource(source, keyName);
+  return member !== undefined && dependsOnSymbols(member, symbols, checker, depth + 1);
+}
+
 function dependsOnSymbols(
   root: Node,
   symbols: ReadonlySet<SymbolAdapter>,
@@ -134,6 +172,10 @@ function dependsOnSymbols(
     const source = depth < MAX_SOURCE_DEPTH ? constBindingSource(root, checker) : undefined;
     if (source !== undefined && ts.isObjectLiteralExpression(source) && hasMemberWrite(root, checker)) return false;
     return source !== undefined && dependsOnSymbols(source, symbols, checker, depth + 1);
+  }
+  if (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) {
+    const member = memberReadDependsOnSymbols(root, symbols, checker, depth);
+    if (member !== undefined) return member;
   }
   return ts.forEachChild(root, (child) => dependsOnSymbols(child, symbols, checker, depth) || undefined) === true;
 }

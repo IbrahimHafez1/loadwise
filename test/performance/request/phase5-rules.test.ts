@@ -553,6 +553,14 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
       async forwardedContainer(id: string) {
         return this.repository.readOptions({ parentId: id, key: 'global' });
       }
+      async selectedParentMember(id: string) {
+        const options = { key: id, other: 'global' };
+        return this.repository.read(options.key);
+      }
+      async selectedConstantMember(id: string) {
+        const options = { parentId: id, key: 'global' };
+        return this.repository.read(options.key);
+      }
       async ignoredKey(id: string) {
         return this.repository.read('global');
       }
@@ -589,6 +597,14 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
       @ResolveField()
       async forwardedContainerRole(@Parent() team: Team) {
         return this.service.forwardedContainer(team.id);
+      }
+      @ResolveField()
+      async selectedParentMemberRole(@Parent() team: Team) {
+        return this.service.selectedParentMember(team.id); // report
+      }
+      @ResolveField()
+      async selectedConstantMemberRole(@Parent() team: Team) {
+        return this.service.selectedConstantMember(team.id);
       }
       @ResolveField()
       async globalRole(@Parent() team: Team) { return this.service.ignoredKey(team.id); }
