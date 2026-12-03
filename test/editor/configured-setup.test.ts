@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { packageManifest } from '../../lib/shared/package-root.js';
+import { packageManifest, packagePath } from '../../lib/shared/package-root.js';
 import { tempDirectory } from '../shared/temp-project.js';
 
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
@@ -49,21 +49,32 @@ function setupFixture(context: { after(cleanup: () => void): void }) {
       encoding: 'utf8',
     });
   }
-  return { binary, data, packages, run };
+  return { binary, data, home, packages, run };
 }
 
-test('Zed setup provides a development extension with absolute runtime paths', (context) => {
-  const { run, binary, data } = setupFixture(context);
+test('Zed setup records the user-level server and installs or prepares the extension', (context) => {
+  const { run, binary, data, home } = setupFixture(context);
   const result = run('zed');
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /zed: install dev extension/);
-  const directory = path.join(data, 'zed');
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(directory, 'server.json'), 'utf8')), [
-    process.execPath,
-    binary,
-  ]);
-  assert.ok(result.stdout.includes(directory));
-  const manifest = fs.readFileSync(path.join(directory, 'extension.toml'), 'utf8');
+  const zed =
+    process.platform === 'win32'
+      ? path.join(home, 'local', 'Zed')
+      : process.platform === 'darwin'
+        ? path.join(home, 'Library', 'Application Support', 'Zed')
+        : path.join(home, 'local', 'zed');
+  assert.deepEqual(
+    JSON.parse(fs.readFileSync(path.join(zed, 'extensions', 'work', 'loadwise', 'server.json'), 'utf8')),
+    {
+      command: process.execPath,
+      args: [binary, 'lsp', '--stdio'],
+    },
+  );
+  // Source checkouts only have the prebuilt module after `npm run build:zed`.
+  const extension = fs.existsSync(packagePath('integrations', 'zed', 'extension.wasm'))
+    ? path.join(zed, 'extensions', 'installed', 'loadwise')
+    : path.join(data, 'zed');
+  assert.ok(result.stdout.includes(extension));
+  const manifest = fs.readFileSync(path.join(extension, 'extension.toml'), 'utf8');
   assert.match(manifest, /\[language_servers\.loadwise\]/);
   const languages = JSON.parse(/^languages = (\[.*\])$/m.exec(manifest)?.[1] ?? '[]');
   for (const language of ['TypeScript', 'Ruby', 'PHP', 'Kotlin', 'C', 'C++']) assert.ok(languages.includes(language));
