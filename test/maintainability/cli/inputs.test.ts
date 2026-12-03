@@ -1,19 +1,17 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
 import { listFiles, createResolver } from '../../../lib/maintainability/cli/inputs.js';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../../types/project-files.js';
-import { tempProject } from '../../shared/temp-project.js';
+import { tempProject, temporaryRoot } from '../../shared/temp-project.js';
 
 function fixture(context: TestContext, files: FileMap) {
-  const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
   const root = tempProject(context, files, { isolate: false, prefix: 'maintainability-inputs-' });
-  context.after(() => assert.equal(path.dirname(root), path.resolve(base)));
+  context.after(() => assert.equal(path.dirname(root), temporaryRoot()));
   return root;
 }
 
