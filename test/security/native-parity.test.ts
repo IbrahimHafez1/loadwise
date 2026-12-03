@@ -463,3 +463,32 @@ test('native recognizes global evaluator bindings with finite arithmetic inputs'
   ]);
   assert.deepEqual(evaluatorFindings(native.result), evaluatorFindings(js.result));
 });
+
+// The native tree drops JSDoc, so the adapter recovers `@param {T}` and `@type {T}` from comments; a
+// bare untyped base stays reported in JavaScript, as in the JS engine.
+test(
+  'knex member on a JSDoc-typed JavaScript base stays quiet under native (bare untyped base reports)',
+  {
+    skip: nativeSkip,
+  },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, target: 'ES2022' }, files: ['store.js'] }),
+      'store.js': [
+        '/** @param {any} db */',
+        'function typedParam(db, value) { db.knex.raw("select " + value); }',
+        'function untyped(db, value) { db.knex.raw("select " + value); }',
+        'function asserted(db, value) { (/** @type {any} */ (db)).knex.raw("select " + value); }',
+        'function typedVariable(value) {',
+        '  /** @type {any} */',
+        '  const db = globalThis.db;',
+        '  db.knex.raw("select " + value);',
+        '}',
+      ].join('\n'),
+    });
+    const lines = (report: ParityReport) =>
+      report.findings.filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text').map(({ line }) => line);
+    assert.deepEqual(lines(runCli(directory, 'js', ['--include-contextual']).result), [3]);
+    assert.deepEqual(lines(runCli(directory, 'native', ['--include-contextual']).result), [3]);
+  },
+);

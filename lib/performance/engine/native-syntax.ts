@@ -144,10 +144,62 @@ function forEachChildOf<Result>(node: Node, visit: (child: Node) => Result | und
   return node.forEachChild(visit);
 }
 
-function skipParentheses(node: Expression): Expression {
+const leadingTriviaPattern = /^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/;
+const typeTagPattern = /@type\s*\{/;
+
+function sourceTextOf(node: Node): string {
+  let root = node;
+  while (root.parent) root = root.parent;
+  return 'text' in root && typeof root.text === 'string' ? root.text : '';
+}
+
+// The native tree drops JSDoc, so a JavaScript type annotation is recovered from the comments before the node.
+function leadingCommentText(node: Node): string {
+  return leadingTriviaPattern.exec(sourceTextOf(node).slice(node.pos))?.[0] ?? '';
+}
+
+// A JSDoc cast `(/** @type {T} */ (value))` types the parenthesised expression, so it is not peeled.
+function skipParentheses(node: Expression, excludeJSDocTypeAssertions?: boolean): Expression {
   let current = node;
-  while (guards.isParenthesizedExpression(current)) current = current.expression;
+  while (guards.isParenthesizedExpression(current)) {
+    if (excludeJSDocTypeAssertions && typeTagPattern.test(leadingCommentText(current.expression))) break;
+    current = current.expression;
+  }
   return current;
+}
+
+// A variable's `@type` tag sits before its statement, not before the declaration.
+function jsDocTypeOwner(node: Node): Node {
+  const list = node.parent;
+  const isListed =
+    node.kind === ast.SyntaxKind.VariableDeclaration && list?.kind === ast.SyntaxKind.VariableDeclarationList;
+  return isListed && list.parent ? list.parent : node;
+}
+
+// Only truthiness is read from the result: whether the node carries an `@type {T}` annotation.
+function getJSDocType(node: Node): TypeScript.TypeNode | undefined {
+  const annotated = typeTagPattern.test(leadingCommentText(jsDocTypeOwner(node)));
+  // oxlint-disable-next-line typescript/consistent-type-assertions -- a presence marker stands in for the dropped type node
+  return annotated ? (node as TypeScript.TypeNode) : undefined;
+}
+
+// Likewise, a `@param {T} name` tag in the comment before the function.
+function getJSDocParameterTags(parameter: Node): readonly TypeScript.JSDocParameterTag[] {
+  const owner = parameter.parent;
+  if (!owner || parameter.kind !== ast.SyntaxKind.Parameter) return [];
+  const name = sourceTextOf(parameter)
+    .slice(parameter.pos, parameter.end)
+    .match(/[\w$]+/)?.[0];
+  if (!name) return [];
+  const tagPattern = new RegExp(String.raw`@param\s*\{[^}]*\}\s*\[?${name.replaceAll('$', String.raw`\$`)}(?![\w$])`);
+  if (!tagPattern.test(leadingCommentText(owner))) return [];
+  const presenceTag: unknown = { typeExpression: parameter };
+  return isParameterTag(presenceTag) ? [presenceTag] : [];
+}
+
+// The rules read only whether a tag carries a type expression, so a marker with that field stands in for the tag.
+function isParameterTag(value: unknown): value is TypeScript.JSDocParameterTag {
+  return typeof value === 'object' && value !== null && 'typeExpression' in value;
 }
 
 const nativeSyntax: Partial<typeof TypeScript> = {
@@ -178,10 +230,9 @@ const nativeSyntax: Partial<typeof TypeScript> = {
   isIterationStatement,
   isParameterPropertyDeclaration,
   getModeForUsageLocation: (file: SourceFile) => file.impliedNodeFormat,
-  // The native tree drops JSDoc, so no assertion or tag exists to preserve or read.
   skipParentheses,
-  getJSDocType: () => undefined,
-  getJSDocParameterTags: () => [],
+  getJSDocType,
+  getJSDocParameterTags,
   getDecorators,
   canHaveDecorators,
   getModifiers,
