@@ -544,7 +544,7 @@ test('the action stages and compiles an unbuilt git checkout without devDependen
     'LICENSE',
     'bin',
     'lib',
-    'plugin',
+    'agent',
     'polyglot',
     'schema',
     'examples',
@@ -585,7 +585,7 @@ for (const build of ['prebuilt', 'source']) {
       `${prefix}lib/shared/check.${extension}.map`,
       'examples/slow.ts',
       'docs/assets/cli-workflow.gif',
-      'plugin/hooks/hooks.json',
+      'agent/hooks/check-edited-file.mjs',
       'PERFORMANCE.md',
     ];
     for (const file of [...expected, ...omitted]) {

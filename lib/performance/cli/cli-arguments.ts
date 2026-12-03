@@ -33,7 +33,7 @@ Every finding has a stable id (shown as #id); a failed --only id exits 2.
 --write-baseline records the current findings in loadwise-baseline.json (or the given file); --baseline hides them so only new findings are reported and reports how many were hidden.
 The baseline file has one section per checker, shared with loadwise maint and loadwise check; entries are matched by rule, file and flagged code, not line number.
 --staged and --changed-since report only findings on lines changed in the git index or since a ref, with a fix and a dismiss command per finding.
-agent init writes one block of instructions for AI coding agents, covering every checker, into AGENTS.md and imports it from CLAUDE.md.
+agent init writes one block of instructions for AI coding agents, covering every checker, into AGENTS.md and imports it from CLAUDE.md. With loadwise installed in the project, it also registers the after-edit hook and the MCP server for each detected AI coding tool; --tools adds tools without a project folder, --global adds global-only configurations, --no-edit-hooks and --no-mcp skip them, --edit-hooks off and --mcp off remove them.
 agent init --hook installs one git pre-commit hook that runs \`loadwise check --staged\`: block fails the commit on findings, warn only prints them, off removes the hook. --hook alone means warn.
 Source checks summarize contextual findings. --include-contextual includes their locations and review reasons.
 Source checks use the TypeScript 7 native compiler when it is installed and accepts the project, otherwise TypeScript 6.

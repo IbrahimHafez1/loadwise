@@ -360,16 +360,9 @@ Pass one of `uncommitted: true`, `staged: true`, or `changedSince: "origin/main"
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
 Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
 
-### Claude Code plugin
+### After-edit hooks
 
-`agent init` gives Claude Code instructions; the plugin makes the check automatic. Install it from inside Claude Code:
-
-```
-/plugin marketplace add IbrahimHafez1/loadwise
-/plugin install loadwise@loadwise
-```
-
-After every `Edit`, `Write` or `MultiEdit` on a `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` or `.cts` file, or a `.html`, `.htm`, `.vue` or `.svelte` file, a hook runs the project's locally installed `loadwise` on that file (`perf`, `rel` and `sec` on the file, `maint` on the uncommitted changes, keeping that file's findings, and `a11y` on `.tsx`, `.jsx`, `.html`, `.htm`, `.vue` and `.svelte` files) with a 20 second limit. Findings go back to Claude with their ids and `--fix --only <id>` commands; a clean file prints nothing. The hook never downloads anything: without a local install, outside a project, on other file types, on a timeout or on any error it exits silently. The plugin also adds a `/loadwise [args]` command for read-only checks and a `/loadwise fix [checker names]` workflow for agent-reviewed remediation. Use `/loadwise fix --dry-run` for a preview or `/loadwise fix --apply` for automatic edits. Add `--uncommitted` to focus either operation on local changes. To turn the hook off, run `/plugin disable loadwise` (or `/plugin uninstall loadwise`).
+With Loadwise installed in the project (`npm install --save-dev loadwise`), `npx loadwise agent init` also registers an after-edit hook for Claude Code, Gemini CLI and Codex, and the `loadwise` MCP server for each detected tool. After every edit, the hook runs the project's locally installed `loadwise` on the edited file with a 20 second limit and returns findings to the agent with their ids and `--fix --only <id>` commands; a clean file prints nothing. Claude Code also gets a `/loadwise` command. See [AI coding agents](https://loadwise.mintlify.app/ai-agents) for every supported tool and the opt-out flags. The earlier Claude Code plugin is removed: run `/plugin uninstall loadwise` if you installed it.
 
 ### Git pre-commit hook
 

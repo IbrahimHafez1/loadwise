@@ -9,36 +9,7 @@ import { tempProject } from '../shared/temp-project.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const repositoryRoot = packageRoot;
-const hookScript = path.join(repositoryRoot, 'plugin', 'hooks', 'check-edited-file.mjs');
-
-interface PluginManifest {
-  name: string;
-  version?: string;
-  description?: string;
-}
-
-interface Marketplace {
-  name: string;
-  owner: { name?: string };
-  plugins: { name: string; source: string }[];
-}
-
-interface PackageManifest {
-  version: string;
-}
-
-interface HookEntry {
-  matcher: string;
-  hooks: { command: string; args: string[] }[];
-}
-
-interface HooksConfig {
-  hooks: { PostToolUse: HookEntry[] };
-}
-
-function readJson<Shape>(...segments: string[]): Shape {
-  return JSON.parse(fs.readFileSync(path.join(repositoryRoot, ...segments), 'utf8'));
-}
+const hookScript = path.join(repositoryRoot, 'agent', 'hooks', 'check-edited-file.mjs');
 
 function makeProject(context: TestContext, fakeBinarySource?: string) {
   const files: Record<string, string> = { 'src/a.ts': 'export const a = 1;\n', 'src/notes.md': '# notes\n' };
@@ -70,40 +41,16 @@ console.log(JSON.stringify({ findings }));
 process.exit(1);
 `;
 
-test('plugin manifests are valid JSON with the required fields', () => {
-  const plugin = readJson<PluginManifest>('plugin', '.claude-plugin', 'plugin.json');
-  const marketplace = readJson<Marketplace>('.claude-plugin', 'marketplace.json');
-  assert.equal(plugin.name, 'loadwise');
-  assert.ok(plugin.version && plugin.description);
-  assert.equal(marketplace.name, 'loadwise');
-  assert.ok(marketplace.owner.name);
-  assert.equal(marketplace.plugins[0].name, plugin.name);
-  assert.ok(fs.existsSync(path.join(repositoryRoot, marketplace.plugins[0].source, '.claude-plugin', 'plugin.json')));
-});
-
-test('the plugin version is the package version, so both are released together', () => {
-  assert.equal(
-    readJson<PluginManifest>('plugin', '.claude-plugin', 'plugin.json').version,
-    readJson<PackageManifest>('package.json').version,
-  );
-});
-
-test('hooks.json runs the hook script after Edit, Write and MultiEdit', () => {
-  const { hooks } = readJson<HooksConfig>('plugin', 'hooks', 'hooks.json');
-  const [entry] = hooks.PostToolUse;
-  assert.equal(entry.matcher, 'Edit|Write|MultiEdit');
-  assert.equal(entry.hooks[0].command, 'node');
-  // A marketplace install is a git checkout without build output.
-  assert.deepEqual(entry.hooks[0].args, ['${CLAUDE_PLUGIN_ROOT}/hooks/check-edited-file.mjs']);
-  const pluginRoot = path.join(repositoryRoot, 'plugin');
-  const sourceArgs = entry.hooks[0].args.map((arg) => arg.replace('${CLAUDE_PLUGIN_ROOT}', pluginRoot));
-  const run = spawnSync(process.execPath, sourceArgs, { input: '{}', encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stderr, '');
+test('the hook script exits quietly on an empty payload and on an unknown tool', () => {
+  for (const args of [[hookScript], [hookScript, 'unknown-tool']]) {
+    const run = spawnSync(process.execPath, args, { input: '{}', encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout + run.stderr, '');
+  }
 });
 
 test('the slash command reviews candidates before targeted fixes and checks already applied changes', () => {
-  const command = fs.readFileSync(path.join(repositoryRoot, 'plugin', 'commands', 'loadwise.md'), 'utf8');
+  const command = fs.readFileSync(path.join(repositoryRoot, 'agent', 'commands', 'loadwise.md'), 'utf8');
   assert.match(command, /Keep checks and handoff-only requests read-only/);
   assert.match(command, /On every run, review all in-scope findings/);
   assert.match(command, /loadwise agent verify --outcomes/);
@@ -624,4 +571,120 @@ test('the edit hook formats fix suggestions with spaces and apostrophes safely o
     assert.equal(sh.status, 0, sh.stderr);
     assert.equal(sh.stdout, "./src/my dir/O'Brien.ts");
   }
+});
+
+type HookOutput = Record<string, unknown>;
+
+function hookSpecificOutput(output: HookOutput): HookOutput {
+  const specific = output.hookSpecificOutput;
+  assert.ok(typeof specific === 'object' && specific !== null && !Array.isArray(specific));
+  return Object.fromEntries(Object.entries(specific));
+}
+
+// One documented payload per supported tool for the same edit of src/a.ts, and how each tool reads the feedback.
+const toolPayloads = [
+  {
+    tool: 'claude',
+    payload: (root: string) => ({
+      session_id: 'parity',
+      cwd: root,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Edit',
+      tool_input: { file_path: path.join(root, 'src/a.ts'), old_string: '1', new_string: '2' },
+      tool_response: { success: true },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output).sort(), ['decision', 'reason']);
+      assert.equal(output.decision, 'block');
+      return output.reason;
+    },
+  },
+  {
+    tool: 'gemini',
+    payload: (root: string) => ({
+      session_id: 'parity',
+      transcript_path: path.join(root, 'transcript.json'),
+      cwd: root,
+      hook_event_name: 'AfterTool',
+      timestamp: '2026-12-03T00:00:00.000Z',
+      tool_name: 'replace',
+      tool_input: { file_path: path.join(root, 'src/a.ts'), old_string: '1', new_string: '2' },
+      tool_response: { llmContent: 'Successfully modified file', returnDisplay: '' },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['hookSpecificOutput']);
+      const specific = hookSpecificOutput(output);
+      assert.deepEqual(Object.keys(specific), ['additionalContext']);
+      return specific.additionalContext;
+    },
+  },
+  {
+    tool: 'codex',
+    payload: (root: string) => ({
+      session_id: 'parity',
+      transcript_path: null,
+      cwd: root,
+      hook_event_name: 'PostToolUse',
+      model: 'gpt-test',
+      turn_id: 'turn-1',
+      tool_name: 'apply_patch',
+      tool_use_id: 'call-1',
+      tool_input: {
+        command:
+          '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-export const a = 1;\n+export const a = 2;\n*** End Patch\n',
+      },
+      tool_response: 'Success. Updated the following files:\nM src/a.ts\n',
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['hookSpecificOutput']);
+      const specific = hookSpecificOutput(output);
+      assert.equal(specific.hookEventName, 'PostToolUse');
+      return specific.additionalContext;
+    },
+  },
+];
+
+test('every supported tool gets the same feedback for the same edit, in its own documented envelope', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const feedback = toolPayloads.map(({ tool, payload, feedback: read }) => {
+    const input = JSON.stringify(payload(root));
+    const run = spawnSync(process.execPath, [hookScript, tool], { input, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    const text = read(JSON.parse(run.stdout));
+    assert.equal(typeof text, 'string', tool);
+    return String(text);
+  });
+  assert.match(feedback[0], /#abc123 array-repeated-find at src[\\/]a\.ts:3/);
+  for (const text of feedback.slice(1)) assert.equal(text, feedback[0]);
+});
+
+test('the Codex adapter checks every added, updated and moved file in a patch', (context) => {
+  const root = makeProject(
+    context,
+    `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf' && file
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'id' + file.length, message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src/new.ts'), 'export const b = 1;\n');
+  fs.writeFileSync(path.join(root, 'src/moved.ts'), 'export const c = 1;\n');
+  const patch = [
+    '*** Begin Patch',
+    '*** Add File: src/new.ts',
+    '+export const b = 1;',
+    '*** Update File: src/a.ts',
+    '*** Move to: src/moved.ts',
+    '*** Delete File: src/notes.md',
+    '*** End Patch',
+  ].join('\n');
+  const input = JSON.stringify({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const text = String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext);
+  assert.match(text, /issue\(s\) in src[\\/]new\.ts/);
+  assert.match(text, /issue\(s\) in src[\\/]moved\.ts/);
+  assert.doesNotMatch(text, /issue\(s\) in src[\\/]a\.ts/);
 });

@@ -1,4 +1,4 @@
-// Installs the packed tarball into a fresh project and runs the installed CLI, polyglot rules and plugin hook, which the
+// Installs the packed tarball into a fresh project and runs the installed CLI, polyglot rules and edit hook, which the
 // tests, run from the checkout, cannot see.
 // Usage: npm run build && node dist/scripts/pack-smoke.js
 
@@ -284,30 +284,18 @@ function checkPolyglot(cli: string, project: string): void {
   }
 }
 
-// The command hooks.json declares, with the plugin root a host substitutes for ${CLAUDE_PLUGIN_ROOT}.
-function pluginHookCommand(project: string): string[] {
-  const pluginRoot = path.join(project, 'node_modules', 'loadwise', 'plugin');
-  const manifest = parseJson(fs.readFileSync(path.join(pluginRoot, 'hooks', 'hooks.json'), 'utf8'), 'hooks.json');
-  const entries = isRecord(manifest) && isRecord(manifest.hooks) ? manifest.hooks.PostToolUse : undefined;
-  const group = Array.isArray(entries) && isRecord(entries[0]) ? entries[0] : undefined;
-  const hook = group && Array.isArray(group.hooks) && isRecord(group.hooks[0]) ? group.hooks[0] : undefined;
-  if (!hook || hook.command !== 'node' || !Array.isArray(hook.args)) {
-    throw new Error('hooks.json has no PostToolUse node command');
-  }
-  const args = hook.args.map((argument: unknown) => {
-    if (typeof argument !== 'string') throw new Error('hooks.json has a non-string argument');
-    return argument.replaceAll('${CLAUDE_PLUGIN_ROOT}', pluginRoot);
-  });
-  const script = args[0];
-  if (!script || !fs.existsSync(script)) throw new Error(`hooks.json points to a missing script: ${script}`);
-  return args;
+// The installed script that `agent init` registers as the Claude Code PostToolUse hook.
+function editHookCommand(project: string): string[] {
+  const script = path.join(project, 'node_modules', 'loadwise', 'agent', 'hooks', 'check-edited-file.mjs');
+  if (!fs.existsSync(script)) throw new Error(`the package has no edit hook script: ${script}`);
+  return [script, 'claude'];
 }
 
 // Sends the hook the PostToolUse payload of a Write to each fixture file.
-function checkPluginHook(project: string): void {
-  const args = pluginHookCommand(project);
+function checkEditHook(project: string): void {
+  const args = editHookCommand(project);
   for (const [file, ruleIds] of Object.entries(EXPECTED_HOOK_RULES)) {
-    const label = `the plugin hook on ${file}`;
+    const label = `the edit hook on ${file}`;
     const filePath = path.join(project, file);
     const payload = {
       session_id: 'pack-smoke',
@@ -352,7 +340,7 @@ function main(packagedFile?: string): number {
     step('installed package exposes the read-only Node scan', () => checkNodeScan(project));
     step('polyglot rule files are installed', () => checkPolyglotFiles(project));
     step('polyglot rules run on Python', () => checkPolyglot(cli, project));
-    step('plugin hook reports the edited files', () => checkPluginHook(project));
+    step('edit hook reports the edited files', () => checkEditHook(project));
     console.log(`Package smoke test passed in ${((performance.now() - started) / 1000).toFixed(1)} s.`);
     return 0;
   } catch (error) {

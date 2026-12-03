@@ -1,4 +1,5 @@
-// PostToolUse hook: runs the project's local loadwise on the file Claude just edited.
+// After-edit hook for AI coding agents: runs the project's local loadwise on the files the agent just edited.
+// `node check-edited-file.mjs [claude|gemini|codex]` selects the tool's payload and response format.
 // The hook exits 0 on checker failures and emits diagnostics only when enabled.
 import fs from 'node:fs';
 import path from 'node:path';
@@ -275,17 +276,75 @@ function isSqlMigration(filename, workspaceRoot) {
   return segments.includes('migrations') || fs.existsSync(path.join(directory, 'meta', '_journal.json'));
 }
 
+// Codex edits files through apply_patch; its hook input carries the patch text. The file headers follow the
+// apply-patch grammar: "*** Add File: ", "*** Update File: " and an optional "*** Move to: " destination.
+function patchedFiles(patch) {
+  if (typeof patch !== 'string') return [];
+  const files = [];
+  for (const line of patch.split(/\r?\n/)) {
+    const header = /^\s*\*\*\* (Add File|Update File|Move to): (.+)$/.exec(line);
+    if (!header) continue;
+    if (header[1] === 'Move to') files.pop();
+    files.push(header[2].trim());
+  }
+  return files;
+}
+
+// Each agent tool sends its own hook payload and reads its own response shape. The checks and the feedback text
+// are the same for every tool; an adapter only finds the edited files and wraps the text.
+const adapters = {
+  // https://code.claude.com/docs/en/hooks (PostToolUse)
+  claude: {
+    editedFiles: (input) => [input?.tool_input?.file_path],
+    envelope: (feedback) => ({ decision: 'block', reason: feedback }),
+  },
+  // https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md (AfterTool)
+  gemini: {
+    editedFiles: (input) => [input?.tool_input?.file_path],
+    envelope: (feedback) => ({ hookSpecificOutput: { additionalContext: feedback } }),
+  },
+  // https://developers.openai.com/codex/hooks (PostToolUse)
+  codex: {
+    editedFiles: (input) => patchedFiles(input?.tool_input?.command),
+    envelope: (feedback) => ({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: feedback } }),
+  },
+};
+
+function hookDeadline() {
+  const parsedTimeout = Number(process.env.LOADWISE_HOOK_TIMEOUT_MS);
+  const timeoutMs =
+    Number.isInteger(parsedTimeout) && parsedTimeout > 0 && parsedTimeout <= MAX_TIMEOUT_MS
+      ? parsedTimeout
+      : DEFAULT_TIMEOUT_MS;
+  return Date.now() + timeoutMs;
+}
+
 async function main() {
+  const adapter = adapters[process.argv[2] ?? 'claude'];
+  if (!adapter) return;
   const input = JSON.parse(readStdin());
-  const filePath = input?.tool_input?.file_path;
-  if (typeof filePath !== 'string') return;
+  const files = [...new Set(adapter.editedFiles(input).filter((file) => typeof file === 'string'))];
+  const deadline = hookDeadline();
+  const feedback = [];
+  for (const filePath of files) {
+    if (interrupted) return;
+    const result = await checkEditedFile(filePath, input?.cwd, deadline);
+    if (result) feedback.push(formatFeedback(result.projectRoot, result.relativeFile, result.findings));
+  }
+  if (feedback.length === 0) return;
+  const response = JSON.stringify(adapter.envelope(feedback.join('\n\n')));
+  // Finish delivering findings before optional diagnostics can write to stderr.
+  await new Promise((resolve) => process.stdout.write(response, resolve));
+}
+
+async function checkEditedFile(filePath, cwd, deadline) {
   const extension = path.extname(filePath).toLowerCase();
   const isSourceFile = SOURCE_EXTENSIONS.has(extension);
   const isPolyglot = POLYGLOT_EXTENSIONS.has(extension);
   const isSql = extension === '.sql';
   const isDockerfile = DOCKERFILE_NAME.test(path.basename(filePath));
   if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension) && !isPolyglot && !isSql && !isDockerfile) return;
-  const suppliedRoot = path.resolve(input?.cwd ?? process.cwd());
+  const suppliedRoot = path.resolve(cwd ?? process.cwd());
   const suppliedFile = path.resolve(suppliedRoot, filePath);
   if (path.relative(suppliedRoot, suppliedFile).split(path.sep).includes('node_modules')) return;
   // The client can send the folder and the edited file through different spellings of one path.
@@ -307,12 +366,6 @@ async function main() {
   )
     return;
   const safeRelativeFile = relativeFile.startsWith('-') ? `./${relativeFile}` : relativeFile;
-  const parsedTimeout = Number(process.env.LOADWISE_HOOK_TIMEOUT_MS);
-  const timeoutMs =
-    Number.isInteger(parsedTimeout) && parsedTimeout > 0 && parsedTimeout <= MAX_TIMEOUT_MS
-      ? parsedTimeout
-      : DEFAULT_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
   // Match the accessibility analyzer's inline Angular template prefilter for script extensions.
   const checkAccessibility =
     ACCESSIBILITY_EXTENSIONS.has(extension) || (isSourceFile && hasInlineTemplate(absoluteFile));
@@ -332,13 +385,7 @@ async function main() {
   if (isMigration) checks.push({ args: ['rel', 'migrations', safeRelativeFile] });
   if (isDockerfile) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
   const findings = await checkFindings(local, relativeFile, deadline, checks);
-  if (findings.length === 0) return;
-  const feedback = JSON.stringify({
-    decision: 'block',
-    reason: formatFeedback(local.projectRoot, relativeFile, findings),
-  });
-  // Finish delivering findings before optional diagnostics can write to stderr.
-  await new Promise((resolve) => process.stdout.write(feedback, resolve));
+  return findings.length ? { projectRoot: local.projectRoot, relativeFile, findings } : null;
 }
 
 for (const signal of interruptionSignals) process.on(signal, interruptCheckers);

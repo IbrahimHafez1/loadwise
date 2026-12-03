@@ -88,7 +88,7 @@ jobs:
           # The npm package ships compiled runtime code as well as source assets.
           if git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json npm-shrinkwrap.json .npmrc \
             ':(top,glob)tsconfig*.json' scripts/pack-smoke.ts .github/workflows/check.yml \
-            bin/ lib/ plugin/ polyglot/ integrations/sublime/ integrations/zed/ schema/ examples/ \
+            agent/ bin/ lib/ polyglot/ integrations/sublime/ integrations/zed/ schema/ examples/ \
             docs/assets/cli-workflow.gif README.md LICENSE PERFORMANCE.md \
             ':(glob)**/.npmignore' ':(glob)**/.gitignore'; then
             echo "package-smoke=false" >> "$GITHUB_OUTPUT"
@@ -109,7 +109,7 @@ jobs:
 
           if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- \
             .github/ editor/ hooks/ bin/ package.json package-lock.json ':(top,glob)tsconfig*.json' \
-            scripts/ plugin/ polyglot/ lib/editor/ lib/performance/vendor/ lib/shared/system/ \
+            scripts/ agent/ polyglot/ lib/editor/ lib/performance/vendor/ lib/shared/system/ \
             lib/shared/analysis/scan-cache.ts lib/maintainability/cli/changed-lines.ts; then
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
           else

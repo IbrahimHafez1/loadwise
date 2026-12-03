@@ -1,13 +1,56 @@
 ---
 title: "AI coding agents"
-description: "Use Loadwise with coding agents, MCP, the Claude Code plugin and a Git pre-commit hook."
+description: "Use Loadwise with coding agents, after-edit hooks, MCP and a Git pre-commit hook."
 ---
 
 Ask your coding agent to run Loadwise. On its first check or fix, the CLI gives a recognized agent the review workflow on stderr: a check lets the agent inspect every scoped finding, earlier edit, caller and test, and a fix request also lets it apply or adapt justified changes. The agent can read the full workflow with `loadwise agent instructions`. The first run works in a fresh checkout and leaves project instruction files and Git hooks alone.
 
 Loadwise recognizes agent shell markers from Codex, Claude Code, Cursor, Gemini CLI and GitHub Copilot, as well as tools that identify themselves with `AI_AGENT`. An integration that supplies no marker can set `LOADWISE_AGENT=1` in its tool subprocess. Set `LOADWISE_AGENT=0` on a command to disable detection. Commands typed in plain Git Bash or an ordinary IDE terminal run normally. A shell opened inside an agent can inherit its markers.
 
-For persistent project instructions, or to have a future agent review fixes you run manually in a terminal, run `npx loadwise agent init`. It updates the managed section of `AGENTS.md`, imports it from `CLAUDE.md` and enables history for manual CLI fixes too.
+## Set up a project
+
+Install Loadwise in the project and run one command:
+
+```sh
+npm install --save-dev loadwise
+npx loadwise agent init
+```
+
+`agent init` updates the managed section of `AGENTS.md`, imports it from `CLAUDE.md` and enables history for manual CLI fixes too. From the installed package, so the version always matches, it also registers two integrations for each AI coding tool it supports:
+
+- **After-edit hook**: every tool with a hook runs the same script, `node_modules/loadwise/agent/hooks/check-edited-file.mjs`, with the same checks, deadline and feedback text. Only the tool's payload and response envelope differ. See [the edit hook](#after-edit-hook).
+- **MCP server**: the same local stdio server named `loadwise`, with the command and arguments printed by `npx loadwise agent mcp --print-config`: the absolute paths of Node.js, the installed Loadwise and the project. Rerun `agent init` after moving the project or on another machine.
+
+Claude Code is always configured, since `CLAUDE.md` imports the instructions. Another tool is configured when its project folder exists, or when you name it with `--tools`. Tools whose MCP configuration exists only in your home folder need `--global`. The command prints each file it writes and a summary of the tools it covered and the ones it did not detect.
+
+| Tool                                                    | Instructions                          | After-edit hook                       | MCP server                                                    |
+| ------------------------------------------------------- | ------------------------------------- | ------------------------------------- | ------------------------------------------------------------- |
+| Claude Code                                             | `CLAUDE.md` imports `AGENTS.md`       | `.claude/settings.json` `PostToolUse` | `.mcp.json` (project)                                         |
+| GitHub Copilot (CLI, VS Code)                           | `AGENTS.md`                           | No verified support                   | `.mcp.json` (project)                                         |
+| Gemini CLI (`.gemini/` or `--tools gemini`)             | Not written: Gemini reads `GEMINI.md` | `.gemini/settings.json` `AfterTool`   | `.gemini/settings.json` (project)                             |
+| Codex (`.codex/` or `--tools codex`)                    | `AGENTS.md`                           | `.codex/hooks.json` `PostToolUse`     | `.codex/config.toml` (project)                                |
+| Cursor (`.cursor/` or `--tools cursor`)                 | `AGENTS.md`                           | No verified support                   | `.cursor/mcp.json` (project)                                  |
+| Devin, formerly Windsurf (`.devin/` or `--tools devin`) | `AGENTS.md`                           | No verified support                   | `.devin/mcp_config.json` (project)                            |
+| Cline CLI                                               | Not verified                          | No verified support                   | `~/.cline/data/settings/cline_mcp_settings.json` (`--global`) |
+
+"No verified support" means the tool's documentation does not specify the edited-file payload or a response field that returns findings to the agent, so `agent init` writes no hook for it. Cursor, GitHub Copilot CLI and Devin also read hooks from `.claude/settings.json`; there the Claude Code hook may run, but its output format is verified for Claude Code only.
+
+Codex and Gemini CLI run the hook from the session directory, so start them from the project root. Codex and Gemini CLI ask you to trust new project hooks before they run them.
+
+The command merges its entries into existing files and keeps every other setting. Rerunning it changes nothing when the entries are current. It leaves a JSON file that is not a valid object untouched with a warning, and a TOML file that already names `loadwise` outside its own `[mcp_servers.loadwise]` table. Without a local install it sets up only the instructions and explains how to add the rest.
+
+```sh
+npx loadwise agent init --tools codex,gemini   # also configure tools without a project folder
+npx loadwise agent init --global               # also write global-only MCP configuration
+npx loadwise agent init --no-edit-hooks        # leave hook files alone
+npx loadwise agent init --no-mcp               # leave MCP files alone
+npx loadwise agent init --edit-hooks off       # remove only the Loadwise hooks and /loadwise command
+npx loadwise agent init --mcp off              # remove only the loadwise MCP server entries
+```
+
+Removal checks every project file `agent init` can write, and the global files when `--global` is also given. `--edit-hooks off` keeps a `.claude/commands/loadwise.md` that differs from the one the installed version writes.
+
+Sources for each format: [Claude Code hooks](https://code.claude.com/docs/en/hooks) and [MCP](https://code.claude.com/docs/en/mcp); [GitHub Copilot hooks](https://docs.github.com/en/copilot/reference/hooks-reference), [Copilot CLI MCP](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-mcp-servers) and [VS Code MCP](https://code.visualstudio.com/docs/agents/reference/mcp-configuration); [Gemini CLI hooks](https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md), [tools](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/file-system.md) and [MCP](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md); [Codex hooks](https://developers.openai.com/codex/hooks), [MCP](https://developers.openai.com/codex/mcp) and the [apply_patch grammar](https://github.com/openai/codex/blob/main/codex-rs/apply-patch/src/parser.rs); [Cursor hooks](https://cursor.com/docs/agent/hooks), [third-party hooks](https://docs.grok.com/build/agents-window/reference/third-party-hooks) and [MCP](https://cursor.com/docs/context/mcp); [Devin hooks](https://docs.devin.ai/cli/extensibility/hooks/overview), [lifecycle hooks](https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks) and [MCP](https://docs.devin.ai/cli/extensibility/mcp/configuration); [Cline plugins](https://docs.cline.bot/sdk/plugins) and [MCP](https://docs.cline.bot/mcp/mcp-overview).
 
 To start a shared rule policy, run `npx loadwise agent init --print-config` to preview a minimal configuration. Run `npx loadwise agent init --write-config` to save it when the project has no existing configuration. Both options leave instruction files and Git hooks alone. Loadwise also scans projects without a configuration file.
 
@@ -32,7 +75,7 @@ Use the handoff command printed by the fix run to preserve its scope. For a proj
 
 Ask the agent you are already working with to check the project with Loadwise. A shell-capable agent can run `npx loadwise check --json` and review the findings directly in the conversation. Ask it to verify findings against your code, suggest improvements, or implement the changes you choose. A check is read-only. A request to apply fixes can use `npx loadwise fix --yes --json` and review the actual edits and remaining findings in the same chat.
 
-For an agent that uses Model Context Protocol (MCP), install Loadwise in the project, run `npx loadwise agent mcp --print-config`, and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
+For an agent that uses Model Context Protocol (MCP), `npx loadwise agent init` registers the server for the tools in the [setup table](#set-up-a-project). For another MCP client, run `npx loadwise agent mcp --print-config` and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
 
 Pass one of `uncommitted: true`, `staged: true`, or `changedSince: "origin/main"` to limit `loadwise_check` to changed lines. Set `workspace` to an array of package names or paths within the configured project to select workspace packages.
 
@@ -49,16 +92,9 @@ npx loadwise agent prompt --pr --report-fp
 
 The prompt's `--report-fp` flag adds an instruction to ask for permission before preparing an anonymized false-positive report. To generate a GitHub issue link yourself, run `npx loadwise report-fp --rule <rule-id>`. Add `--open` to open the prefilled form in your browser. You submit the issue yourself.
 
-## Claude Code plugin
+## After-edit hook
 
-`agent init` gives Claude Code instructions; the plugin makes the check automatic. Install it from inside Claude Code:
-
-```
-/plugin marketplace add IbrahimHafez1/loadwise
-/plugin install loadwise@loadwise
-```
-
-After every `Edit`, `Write` or `MultiEdit`, a hook runs the project's locally installed `loadwise` on the edited file. The checks depend on the file:
+After an agent edits a file, the hook runs the project's locally installed `loadwise` on that file: after `Edit`, `Write` or `MultiEdit` in Claude Code, `write_file` or `replace` in Gemini CLI, and every file a Codex `apply_patch` adds, updates or moves. The checks depend on the file:
 
 - `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts` files: `perf`, `rel` and `sec` on the file, and `maint` on the uncommitted changes. `a11y` also runs on `.tsx` and `.jsx` files and on other script files that contain `@Component`.
 - `.html`, `.htm`, `.vue` and `.svelte` files: `a11y` on the file.
@@ -66,11 +102,13 @@ After every `Edit`, `Write` or `MultiEdit`, a hook runs the project's locally in
 - Dockerfiles, recognized by file name (`Dockerfile`, `<name>.Dockerfile` or `Dockerfile.<suffix>`, in any letter case): `sec dockerfile` on the file.
 - `.sql` files in a `migrations` directory, or beside a Drizzle `meta/_journal.json`: `rel migrations` on the file. SQL files under `node_modules`, `dist`, `build`, `coverage`, `fixtures`, `__fixtures__`, `test`, `tests`, `__tests__` or a dot-directory are skipped.
 
-The hook keeps only the findings for the edited file. Findings go back to Claude with their ids. Fixable findings from the JavaScript and TypeScript checks include `--fix --only <id>` commands; non-fixable findings and polyglot, migration and Dockerfile findings are listed as manual findings. A clean file prints nothing.
+The hook keeps only the findings for the edited file. Findings go back to the agent with their ids: as a blocking `reason` in Claude Code, and as `additionalContext` in Gemini CLI and Codex. Fixable findings from the JavaScript and TypeScript checks include `--fix --only <id>` commands; non-fixable findings and polyglot, migration and Dockerfile findings are listed as manual findings. A clean file prints nothing.
 
-All checks share one deadline of 20 seconds, and up to two checkers run at once. Set `LOADWISE_HOOK_TIMEOUT_MS` to a positive whole number of milliseconds to change the deadline; other values use the default. A checker that runs past its share of the deadline, or prints more than 16 MiB, is stopped along with the processes it started, and the other checkers can still report. The hook never downloads anything: without a local install, outside a project, on other file types, or when a run fails or times out before any checker reports, it exits silently; if a single checker errors or times out, the other checkers can still return partial feedback. The plugin also adds a `/loadwise [args]` command for read-only checks and a `/loadwise fix [checker names]` workflow for agent-reviewed remediation. Use `/loadwise fix --dry-run` for a preview or `/loadwise fix --apply` for automatic edits. Add `--uncommitted` to focus either operation on local changes. To turn the hook off, run `/plugin disable loadwise` (or `/plugin uninstall loadwise`).
+All checks for one hook run share one deadline of 20 seconds, and up to two checkers run at once. Set `LOADWISE_HOOK_TIMEOUT_MS` to a positive whole number of milliseconds to change the deadline; other values use the default. A checker that runs past its share of the deadline, or prints more than 16 MiB, is stopped along with the processes it started, and the other checkers can still report. The hook never downloads anything: without a local install, outside a project, on other file types, or when a run fails or times out before any checker reports, it exits silently; if a single checker errors or times out, the other checkers can still return partial feedback. In Claude Code, the `/loadwise [args]` command handles read-only checks and a `/loadwise fix [checker names]` workflow for agent-reviewed remediation. Use `/loadwise fix --dry-run` for a preview or `/loadwise fix --apply` for automatic edits. Add `--uncommitted` to focus either operation on local changes. To turn the hooks off, run `npx loadwise agent init --edit-hooks off`.
 
-To troubleshoot a quiet edit hook, set `LOADWISE_HOOK_DEBUG=1` in the environment that launches Claude Code. The hook writes short status messages to stderr for a missing local launcher, checker timeouts, invalid output and completed single-file scans with no findings. It keeps findings on stdout as before. Unset the variable to restore the quiet default.
+The Claude Code plugin that earlier releases offered through `/plugin install loadwise@loadwise` is removed. If you installed it, run `/plugin uninstall loadwise` in Claude Code and then `npx loadwise agent init`; until then `agent init` skips the Claude Code hook so edits are not checked twice.
+
+To troubleshoot a quiet edit hook, set `LOADWISE_HOOK_DEBUG=1` in the environment that launches the agent. The hook writes short status messages to stderr for a missing local launcher, checker timeouts, invalid output and completed single-file scans with no findings. It keeps findings on stdout as before. Unset the variable to restore the quiet default.
 
 ## Git pre-commit hook
 

@@ -311,8 +311,8 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   ]) {
     assert.ok(packedPaths.includes(`examples/${guidePath}`), `npm pack should include examples/${guidePath}`);
   }
-  assert.ok(packedPaths.includes('plugin/hooks/check-edited-file.mjs'), 'npm pack should include the plugin hook');
-  assert.ok(packedPaths.includes('plugin/hooks/hooks.json'), 'npm pack should include the plugin hook manifest');
+  assert.ok(packedPaths.includes('agent/hooks/check-edited-file.mjs'), 'npm pack should include the edit hook');
+  assert.ok(packedPaths.includes('agent/commands/loadwise.md'), 'npm pack should include the /loadwise command');
   for (const template of ['sublime/plugin.py', 'zed/extension.toml', 'zed/Cargo.toml', 'zed/src/lib.rs']) {
     assert.ok(packedPaths.includes(`integrations/${template}`), `npm pack should include ${template}`);
   }

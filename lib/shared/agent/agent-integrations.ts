@@ -1,0 +1,410 @@
+// `agent init` integrations: registers the after-edit hook and the MCP server for each AI coding tool in the files
+// that tool documents, from the project's installed loadwise package. Every tool runs the same hook script and the
+// same MCP command; only the file location and its JSON or TOML shape differ.
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { packagePath } from '../package-root.js';
+import { realTarget } from '../system/real-target.js';
+import { unlinkWithRetry, writeFileAtomic } from '../system/atomic-write.js';
+
+type JsonObject = Record<string, unknown>;
+type IntegrationAction = 'on' | 'off';
+
+const serverName = 'loadwise';
+const legacyPluginId = 'loadwise@loadwise';
+const hookScript = 'node_modules/loadwise/agent/hooks/check-edited-file.mjs';
+const claudeCommandFile = '.claude/commands/loadwise.md';
+const shippedCommandFile = 'agent/commands/loadwise.md';
+const installHint =
+  'Install loadwise in this project (npm install --save-dev loadwise) and rerun npx loadwise agent init to set up the agent hooks and MCP servers.';
+
+interface HookTarget {
+  file: string;
+  event: string;
+  matcher: string;
+  handler: JsonObject;
+}
+
+interface McpTarget {
+  file: string;
+  format: 'json' | 'toml';
+  // Only the documented fields: some tools have no `type` field for stdio servers.
+  withType: boolean;
+  global?: boolean;
+}
+
+interface AgentTool {
+  name: string;
+  id: string;
+  // A tool other than Claude Code is configured when this folder exists or `--tools` names it.
+  folder?: string;
+  hook?: HookTarget;
+  mcp?: McpTarget;
+}
+
+// The sources for each location and format are listed in docs/ai-agents.mdx.
+const agentTools: AgentTool[] = [
+  {
+    name: 'Claude Code',
+    id: 'claude',
+    hook: {
+      file: '.claude/settings.json',
+      event: 'PostToolUse',
+      matcher: 'Edit|Write|MultiEdit',
+      handler: { type: 'command', command: `node "$CLAUDE_PROJECT_DIR/${hookScript}" claude`, timeout: 30 },
+    },
+    // GitHub Copilot (CLI and VS Code) reads the same workspace-root file.
+    mcp: { file: '.mcp.json', format: 'json', withType: true },
+  },
+  {
+    name: 'Gemini CLI',
+    id: 'gemini',
+    folder: '.gemini',
+    // Gemini runs hooks in the project directory; its timeout is in milliseconds.
+    hook: {
+      file: '.gemini/settings.json',
+      event: 'AfterTool',
+      matcher: 'write_file|replace',
+      handler: { name: serverName, type: 'command', command: `node ${hookScript} gemini`, timeout: 30_000 },
+    },
+    mcp: { file: '.gemini/settings.json', format: 'json', withType: false },
+  },
+  {
+    name: 'Codex',
+    id: 'codex',
+    folder: '.codex',
+    // Codex runs hooks in the session directory and matches apply_patch edits as Edit or Write.
+    hook: {
+      file: '.codex/hooks.json',
+      event: 'PostToolUse',
+      matcher: 'Edit|Write',
+      handler: { type: 'command', command: `node ${hookScript} codex`, timeout: 30 },
+    },
+    mcp: { file: '.codex/config.toml', format: 'toml', withType: false },
+  },
+  {
+    name: 'Cursor',
+    id: 'cursor',
+    folder: '.cursor',
+    mcp: { file: '.cursor/mcp.json', format: 'json', withType: true },
+  },
+  {
+    name: 'Devin (Windsurf)',
+    id: 'devin',
+    folder: '.devin',
+    mcp: { file: '.devin/mcp_config.json', format: 'json', withType: false },
+  },
+  {
+    name: 'Cline CLI',
+    id: 'cline',
+    mcp: { file: '.cline/data/settings/cline_mcp_settings.json', format: 'json', withType: false, global: true },
+  },
+];
+
+const toolIds = agentTools.map((tool) => tool.id);
+
+function mcpServerConfig(directory: string): JsonObject {
+  return {
+    type: 'stdio',
+    command: process.execPath,
+    args: [packagePath('dist/bin/loadwise.js'), 'agent', 'mcp', directory],
+  };
+}
+
+function serverEntry(directory: string, target: McpTarget): JsonObject {
+  const { type, ...launch } = mcpServerConfig(directory);
+  return target.withType ? { type, ...launch } : launch;
+}
+
+function isObject(value: unknown): value is JsonObject {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function targetFile(root: string, target: { file: string; global?: boolean }): string {
+  // Cline documents CLINE_MCP_SETTINGS_PATH as an override for its settings file.
+  if (target.global) return process.env.CLINE_MCP_SETTINGS_PATH ?? path.join(os.homedir(), target.file);
+  const filename = path.join(root, target.file);
+  const rel = path.relative(realTarget(root), realTarget(filename));
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel))
+    throw new Error(`Refusing to write ${target.file} outside project root: ${filename}`);
+  return filename;
+}
+
+function readJsonObject(filename: string): JsonObject | undefined {
+  try {
+    const value: unknown = JSON.parse(fs.readFileSync(filename, 'utf8'));
+    return isObject(value) ? value : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function readText(filename: string): string | undefined {
+  return fs.existsSync(filename) ? fs.readFileSync(filename, 'utf8') : undefined;
+}
+
+function writeOrRemove(filename: string, text: string): void {
+  if (text.trim() === '' || text.trim() === '{}') {
+    unlinkWithRetry(filename);
+    return;
+  }
+  fs.mkdirSync(path.dirname(filename), { recursive: true });
+  writeFileAtomic(filename, text);
+}
+
+function detectIndent(text: string): string {
+  return /^([ \t]+)"/m.exec(text)?.[1] ?? '  ';
+}
+
+// Applies `edit` to the parsed file and writes it back only when the content changed. A file that is not a JSON
+// object is reported and left alone. Returns the file name when it was written or removed.
+function updateJsonFile(
+  filename: string,
+  action: IntegrationAction,
+  edit: (value: JsonObject) => void,
+): string | undefined {
+  const text = readText(filename);
+  if (text === undefined && action === 'off') return undefined;
+  const value = text === undefined ? {} : readJsonObject(filename);
+  if (!value) {
+    console.warn(`Skipped ${filename}: it is not a valid JSON object. Fix it and rerun npx loadwise agent init.`);
+    return undefined;
+  }
+  const before = JSON.stringify(value);
+  edit(value);
+  if (JSON.stringify(value) === before) return undefined;
+  writeOrRemove(filename, JSON.stringify(value, null, text === undefined ? 2 : detectIndent(text)) + '\n');
+  return filename;
+}
+
+function childObject(parent: JsonObject, key: string): JsonObject {
+  const existing = parent[key];
+  if (isObject(existing)) return existing;
+  const created: JsonObject = {};
+  parent[key] = created;
+  return created;
+}
+
+function dropIfEmpty(parent: JsonObject, key: string): void {
+  const value = parent[key];
+  if ((isObject(value) && Object.keys(value).length === 0) || (Array.isArray(value) && value.length === 0))
+    delete parent[key];
+}
+
+function isOurHook(hook: unknown): boolean {
+  return isObject(hook) && typeof hook.command === 'string' && hook.command.includes(hookScript);
+}
+
+function withoutOurHook(settings: JsonObject, event: string): void {
+  const hooks = settings.hooks;
+  if (!isObject(hooks) || !Array.isArray(hooks[event])) return;
+  hooks[event] = hooks[event].flatMap((group: unknown) => {
+    if (!isObject(group) || !Array.isArray(group.hooks) || !group.hooks.some(isOurHook)) return [group];
+    // Ours is written in a group of its own; keep anything a user added beside it.
+    const remaining = group.hooks.filter((hook: unknown) => !isOurHook(hook));
+    return remaining.length ? [{ ...group, hooks: remaining }] : [];
+  });
+  dropIfEmpty(hooks, event);
+  dropIfEmpty(settings, 'hooks');
+}
+
+// Every supported format nests handlers as `hooks.<event>[{ matcher, hooks: [handler] }]`.
+function withOurHook(settings: JsonObject, target: HookTarget): void {
+  const ourGroup = { matcher: target.matcher, hooks: [target.handler] };
+  const existingGroups = isObject(settings.hooks) ? settings.hooks[target.event] : undefined;
+  const ourGroups = Array.isArray(existingGroups)
+    ? existingGroups.filter(
+        (group: unknown) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurHook),
+      )
+    : [];
+  if (ourGroups.length === 1 && JSON.stringify(ourGroups[0]) === JSON.stringify(ourGroup)) return;
+  withoutOurHook(settings, target.event);
+  const hooks = childObject(settings, 'hooks');
+  const groups = hooks[target.event];
+  hooks[target.event] = [...(Array.isArray(groups) ? groups : []), ourGroup];
+}
+
+// JSON string escapes are valid in TOML basic strings.
+function tomlValue(value: unknown): string {
+  return Array.isArray(value) ? `[${value.map((item) => JSON.stringify(item)).join(', ')}]` : JSON.stringify(value);
+}
+
+function tomlBlock(entry: JsonObject): string {
+  const lines = Object.entries(entry).map(([key, value]) => `${key} = ${tomlValue(value)}`);
+  return [`[mcp_servers.${serverName}]`, ...lines].join('\n') + '\n';
+}
+
+interface TextRange {
+  start: number;
+  end: number;
+}
+
+// The `[mcp_servers.loadwise]` table runs from its header to the next table header.
+function ownTomlTable(text: string): TextRange | undefined {
+  const start = text.search(new RegExp(`^\\[mcp_servers\\.${serverName}\\][ \\t]*\\r?$`, 'm'));
+  if (start < 0) return undefined;
+  const afterHeader = text.indexOf('\n', start) + 1 || text.length;
+  const nextTable = text.slice(afterHeader).search(/^[ \t]*\[/m);
+  return { start, end: nextTable < 0 ? text.length : afterHeader + nextTable };
+}
+
+function withTomlTable(text: string, table: TextRange | undefined, block: string): string {
+  if (!table) return text.replace(/\n*$/, text.trim() ? '\n\n' : '') + block;
+  const rest = text.slice(table.end);
+  // Removal also drops the blank line that separated the table from the one before it.
+  const before = block ? text.slice(0, table.start) : text.slice(0, table.start).replace(/\n\n+$/, '\n');
+  return before + block + (block && rest ? '\n' : '') + rest;
+}
+
+// Codex keeps MCP servers in TOML. Loadwise owns one `[mcp_servers.loadwise]` table and edits only that table's text.
+function updateTomlFile(filename: string, action: IntegrationAction, entry: JsonObject): string | undefined {
+  const text = readText(filename) ?? '';
+  const table = ownTomlTable(text);
+  const outside = table ? text.slice(0, table.start) + text.slice(table.end) : text;
+  if (new RegExp(`\\b${serverName}\\b`).test(outside)) {
+    console.warn(`Skipped ${filename}: it defines ${serverName} in a form agent init does not edit.`);
+    return undefined;
+  }
+  const block = action === 'on' ? tomlBlock(entry) : '';
+  const current = table ? text.slice(table.start, table.end) : '';
+  if (current.trimEnd() === block.trimEnd()) return undefined;
+  writeOrRemove(filename, withTomlTable(text, table, block));
+  return filename;
+}
+
+// The removed Claude Code plugin ran the same hook; adding the project hook too would check every edit twice.
+function legacyPluginEnabled(root: string): boolean {
+  const settingsFiles = [
+    path.join(root, '.claude/settings.json'),
+    path.join(root, '.claude/settings.local.json'),
+    path.join(os.homedir(), '.claude/settings.json'),
+  ];
+  return settingsFiles.some((filename) => {
+    const enabled = readJsonObject(filename)?.enabledPlugins;
+    return isObject(enabled) && enabled[legacyPluginId] === true;
+  });
+}
+
+function setUpClaudeCommand(root: string, action: IntegrationAction, written: string[]): void {
+  const filename = targetFile(root, { file: claudeCommandFile });
+  const shipped = fs.readFileSync(packagePath(shippedCommandFile), 'utf8');
+  const existing = readText(filename);
+  if (action === 'off') {
+    if (existing === undefined) return;
+    if (existing !== shipped) {
+      console.warn(`Left ${filename} in place: it differs from the command this version of loadwise installs.`);
+      return;
+    }
+    unlinkWithRetry(filename);
+    written.push(`Removed ${filename}`);
+    return;
+  }
+  if (existing === shipped) return;
+  fs.mkdirSync(path.dirname(filename), { recursive: true });
+  writeFileAtomic(filename, shipped);
+  written.push(`Wrote ${filename}: the /loadwise command for Claude Code`);
+}
+
+function setUpHook(root: string, tool: AgentTool, action: IntegrationAction, written: string[]): void {
+  const target = tool.hook;
+  if (!target) return;
+  if (tool.id === 'claude' && action === 'on' && legacyPluginEnabled(root)) {
+    console.warn(
+      `The ${legacyPluginId} Claude Code plugin is still enabled and runs the same hook. Run /plugin uninstall loadwise in Claude Code, then rerun npx loadwise agent init.`,
+    );
+    return;
+  }
+  const filename = updateJsonFile(targetFile(root, target), action, (settings) =>
+    action === 'on' ? withOurHook(settings, target) : withoutOurHook(settings, target.event),
+  );
+  if (filename)
+    written.push(
+      action === 'on'
+        ? `Wrote ${filename}: ${tool.name} ${target.event} hook (matcher ${target.matcher}) running ${String(target.handler.command)}`
+        : `Removed the loadwise hook from ${filename}`,
+    );
+  if (tool.id === 'claude') setUpClaudeCommand(root, action, written);
+}
+
+function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, written: string[]): void {
+  const target = tool.mcp;
+  if (!target) return;
+  const filename = targetFile(root, target);
+  const entry = serverEntry(root, target);
+  const changed =
+    target.format === 'toml'
+      ? updateTomlFile(filename, action, entry)
+      : updateJsonFile(filename, action, (value) => {
+          if (action === 'on') {
+            childObject(value, 'mcpServers')[serverName] = entry;
+            return;
+          }
+          const servers = value.mcpServers;
+          if (!isObject(servers)) return;
+          delete servers[serverName];
+          dropIfEmpty(value, 'mcpServers');
+        });
+  if (!changed) return;
+  written.push(
+    action === 'on'
+      ? `Wrote ${changed}: ${tool.name} MCP server ${serverName} = ${JSON.stringify(entry)}`
+      : `Removed MCP server ${serverName} from ${changed}`,
+  );
+}
+
+interface IntegrationOptions {
+  hooks?: IntegrationAction;
+  mcp?: IntegrationAction;
+  // Tools to configure even without their project folder.
+  tools?: string[];
+  // Also write configuration that only exists outside the project.
+  global?: boolean;
+}
+
+function isSelected(root: string, tool: AgentTool, options: IntegrationOptions, action: IntegrationAction): boolean {
+  if (tool.mcp?.global) return options.global === true;
+  if (!tool.folder || options.tools?.includes(tool.id)) return true;
+  // Removal cleans every project file Loadwise may have written, whether or not the folder is still in use.
+  if (action === 'off') return true;
+  return fs.statSync(path.join(root, tool.folder), { throwIfNoEntry: false })?.isDirectory() === true;
+}
+
+function coverageSummary(root: string, options: IntegrationOptions): string[] {
+  const covered: string[] = [];
+  const skipped: string[] = [];
+  for (const tool of agentTools) {
+    if (!isSelected(root, tool, options, 'on')) {
+      skipped.push(`${tool.name} (${tool.mcp?.global ? '--global' : `--tools ${tool.id}`})`);
+      continue;
+    }
+    const parts = [tool.hook && options.hooks === 'on' && 'hook', tool.mcp && options.mcp === 'on' && 'MCP'];
+    const enabled = parts.filter((part): part is string => typeof part === 'string');
+    if (enabled.length) covered.push(`${tool.name} (${enabled.join(', ')})`);
+  }
+  const lines: string[] = [];
+  if (covered.length) lines.push('Configured: ' + covered.join(', ') + '.');
+  if (skipped.length) lines.push('Not detected, add with: ' + skipped.join(', ') + '.');
+  return lines;
+}
+
+// Returns one line per file it wrote or removed, then which tools were covered. A missing action skips that part.
+function setUpIntegrations(root: string, options: IntegrationOptions): string[] {
+  const unknown = options.tools?.filter((id) => !toolIds.includes(id) || id === 'claude' || id === 'cline');
+  if (unknown?.length) throw new Error('--tools accepts gemini, codex, cursor and devin.');
+  const installed = fs.existsSync(path.join(root, hookScript));
+  if ((options.hooks === 'on' || options.mcp === 'on') && !installed) {
+    console.warn(installHint);
+    return [];
+  }
+  const written: string[] = [];
+  for (const tool of agentTools) {
+    if (options.hooks && isSelected(root, tool, options, options.hooks)) setUpHook(root, tool, options.hooks, written);
+    if (options.mcp && isSelected(root, tool, options, options.mcp)) setUpMcp(root, tool, options.mcp, written);
+  }
+  if (options.hooks === 'on' || options.mcp === 'on') written.push(...coverageSummary(root, options));
+  return written;
+}
+
+export { mcpServerConfig, setUpIntegrations };
+export type { IntegrationAction };
