@@ -14,10 +14,28 @@ type IntegrationAction = 'on' | 'off';
 const serverName = 'loadwise';
 const legacyPluginId = 'loadwise@loadwise';
 const hookScript = 'node_modules/loadwise/agent/hooks/check-edited-file.mjs';
+const installedCliScript = 'dist/bin/loadwise.js';
+// A line in the shipped command file that tells it apart from a command the user wrote.
+const commandMarker = '<!-- loadwise:agent-command -->';
 const claudeCommandFile = '.claude/commands/loadwise.md';
 const shippedCommandFile = 'agent/commands/loadwise.md';
 const installHint =
   'Install loadwise in this project (npm install --save-dev loadwise) and rerun npx loadwise agent init to set up the agent hooks and MCP servers.';
+
+// Runs the project's installed hook script, found by walking up from the project directory (or the session directory),
+// so a subfolder session or a hoisted install still resolves it. It exits 0 silently when nothing is installed yet.
+// No `$`, backticks or single quotes outside the script's own strings, so Git Bash, cmd and PowerShell pass it through.
+function hookCommand(toolId: string): string {
+  const script = [
+    "const p=require('path'),f=require('fs');",
+    'let d=process.env.CLAUDE_PROJECT_DIR||process.cwd();',
+    'for(;;){',
+    `const s=p.join(d,'${hookScript}');`,
+    `if(f.existsSync(s)){process.argv=[process.argv[0],s,'${toolId}'];import(require('url').pathToFileURL(s).href);break}`,
+    'const u=p.dirname(d);if(u===d)break;d=u}',
+  ].join('');
+  return `node -e "${script}"`;
+}
 
 interface HookTarget {
   file: string;
@@ -32,6 +50,8 @@ interface McpTarget {
   // Only the documented fields: some tools have no `type` field for stdio servers.
   withType: boolean;
   global?: boolean;
+  // Cursor expands this variable in `command` and `args`, so the entry does not depend on where the tool starts.
+  projectVariable?: string;
 }
 
 interface AgentTool {
@@ -52,9 +72,9 @@ const agentTools: AgentTool[] = [
       file: '.claude/settings.json',
       event: 'PostToolUse',
       matcher: 'Edit|Write|MultiEdit',
-      handler: { type: 'command', command: `node "$CLAUDE_PROJECT_DIR/${hookScript}" claude`, timeout: 30 },
+      handler: { type: 'command', command: hookCommand('claude'), timeout: 30 },
     },
-    // GitHub Copilot (CLI and VS Code) reads the same workspace-root file.
+    // GitHub Copilot CLI reads the same workspace-root file.
     mcp: { file: '.mcp.json', format: 'json', withType: true },
   },
   {
@@ -66,7 +86,7 @@ const agentTools: AgentTool[] = [
       file: '.gemini/settings.json',
       event: 'AfterTool',
       matcher: 'write_file|replace',
-      handler: { name: serverName, type: 'command', command: `node ${hookScript} gemini`, timeout: 30_000 },
+      handler: { name: serverName, type: 'command', command: hookCommand('gemini'), timeout: 30_000 },
     },
     mcp: { file: '.gemini/settings.json', format: 'json', withType: false },
   },
@@ -79,7 +99,7 @@ const agentTools: AgentTool[] = [
       file: '.codex/hooks.json',
       event: 'PostToolUse',
       matcher: 'Edit|Write',
-      handler: { type: 'command', command: `node ${hookScript} codex`, timeout: 30 },
+      handler: { type: 'command', command: hookCommand('codex'), timeout: 30 },
     },
     mcp: { file: '.codex/config.toml', format: 'toml', withType: false },
   },
@@ -87,7 +107,7 @@ const agentTools: AgentTool[] = [
     name: 'Cursor',
     id: 'cursor',
     folder: '.cursor',
-    mcp: { file: '.cursor/mcp.json', format: 'json', withType: true },
+    mcp: { file: '.cursor/mcp.json', format: 'json', withType: true, projectVariable: '${workspaceFolder}' },
   },
   {
     name: 'Devin (Windsurf)',
@@ -104,17 +124,40 @@ const agentTools: AgentTool[] = [
 
 const toolIds = agentTools.map((tool) => tool.id);
 
+// Machine-specific: for `--print-config` and for files outside the project.
 function mcpServerConfig(directory: string): JsonObject {
   return {
     type: 'stdio',
     command: process.execPath,
-    args: [packagePath('dist/bin/loadwise.js'), 'agent', 'mcp', directory],
+    args: [packagePath(installedCliScript), 'agent', 'mcp', directory],
   };
 }
 
-function serverEntry(directory: string, target: McpTarget): JsonObject {
-  const { type, ...launch } = mcpServerConfig(directory);
+// Project files are committed and shared, so they name node and a path relative to the project folder. The server
+// starts in the project folder, and `agent mcp` without a directory uses it.
+function portableServerConfig(root: string, target: McpTarget): JsonObject {
+  const installed = findInstalledPackage(root) ?? path.join(root, 'node_modules/loadwise');
+  const relative = path.relative(root, path.join(installed, installedCliScript)).split(path.sep).join('/');
+  const script = target.projectVariable ? `${target.projectVariable}/${relative}` : relative;
+  const args = [script, 'agent', 'mcp'];
+  return { type: 'stdio', command: 'node', args: target.projectVariable ? [...args, target.projectVariable] : args };
+}
+
+function serverEntry(root: string, target: McpTarget): JsonObject {
+  const { type, ...launch } = target.global ? mcpServerConfig(root) : portableServerConfig(root, target);
   return target.withType ? { type, ...launch } : launch;
+}
+
+// The nearest node_modules/loadwise at or above the project, as for a hoisted workspace install.
+function findInstalledPackage(root: string): string | undefined {
+  let directory = path.resolve(root);
+  for (;;) {
+    const installed = path.join(directory, 'node_modules/loadwise');
+    if (fs.existsSync(path.join(installed, 'agent/hooks/check-edited-file.mjs'))) return installed;
+    const parent = path.dirname(directory);
+    if (parent === directory) return undefined;
+    directory = parent;
+  }
 }
 
 function isObject(value: unknown): value is JsonObject {
@@ -292,8 +335,8 @@ function setUpClaudeCommand(root: string, action: IntegrationAction, written: st
   const existing = readText(filename);
   if (action === 'off') {
     if (existing === undefined) return;
-    if (existing !== shipped) {
-      console.warn(`Left ${filename} in place: it differs from the command this version of loadwise installs.`);
+    if (existing !== shipped && !existing.includes(commandMarker)) {
+      console.warn(`Left ${filename} in place: it is not a command that loadwise installed.`);
       return;
     }
     unlinkWithRetry(filename);
@@ -392,7 +435,7 @@ function coverageSummary(root: string, options: IntegrationOptions): string[] {
 function setUpIntegrations(root: string, options: IntegrationOptions): string[] {
   const unknown = options.tools?.filter((id) => !toolIds.includes(id) || id === 'claude' || id === 'cline');
   if (unknown?.length) throw new Error('--tools accepts gemini, codex, cursor and devin.');
-  const installed = fs.existsSync(path.join(root, hookScript));
+  const installed = findInstalledPackage(root) !== undefined;
   if ((options.hooks === 'on' || options.mcp === 'on') && !installed) {
     console.warn(installHint);
     return [];

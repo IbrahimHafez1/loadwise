@@ -10,7 +10,13 @@ import { tempDirectory } from '../temp-project.js';
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
 const packageRoot = path.resolve(import.meta.dirname, '../../..', '..');
 const hookScript = 'node_modules/loadwise/agent/hooks/check-edited-file.mjs';
-const claudeHookCommand = `node "$CLAUDE_PROJECT_DIR/${hookScript}" claude`;
+const portableCli = 'node_modules/loadwise/dist/bin/loadwise.js';
+const portableServer = { command: 'node', args: [portableCli, 'agent', 'mcp'] };
+const cursorServer = {
+  command: 'node',
+  args: [`\${workspaceFolder}/${portableCli}`, 'agent', 'mcp', '${workspaceFolder}'],
+};
+const marker = '<!-- loadwise:agent-command -->';
 isolateHistory();
 
 interface Project {
@@ -30,7 +36,7 @@ function installedProject(context: TestContext, { installed = true, folders = []
   for (const folder of folders) fs.mkdirSync(path.join(root, folder));
   if (installed) {
     fs.mkdirSync(path.dirname(path.join(root, hookScript)), { recursive: true });
-    fs.writeFileSync(path.join(root, hookScript), '');
+    fs.writeFileSync(path.join(root, hookScript), 'console.log(JSON.stringify(process.argv.slice(2)));\n');
   }
   return { root, home };
 }
@@ -91,13 +97,22 @@ test('agent init registers the Claude Code hook, command and MCP server, idempot
   assert.deepEqual(readJson(root, '.claude/settings.json'), {
     hooks: {
       PostToolUse: [
-        { matcher: 'Edit|Write|MultiEdit', hooks: [{ type: 'command', command: claudeHookCommand, timeout: 30 }] },
+        {
+          matcher: 'Edit|Write|MultiEdit',
+          hooks: [
+            {
+              type: 'command',
+              command: readJson(root, '.claude/settings.json').hooks.PostToolUse[0].hooks[0].command,
+              timeout: 30,
+            },
+          ],
+        },
       ],
     },
   });
   assert.equal(read(root, '.claude/commands/loadwise.md'), read(packageRoot, 'agent/commands/loadwise.md'));
   assert.deepEqual(readJson(root, '.mcp.json'), {
-    mcpServers: { loadwise: { type: 'stdio', ...printedServer(project) } },
+    mcpServers: { loadwise: { type: 'stdio', ...portableServer } },
   });
   for (const folder of allTools) assert.equal(fs.existsSync(path.join(root, folder)), false, folder);
 
@@ -119,26 +134,38 @@ test('detected tools get the same hook script and an identical MCP command in th
   assert.deepEqual(gemini.hooks.AfterTool, [
     {
       matcher: 'write_file|replace',
-      hooks: [{ name: 'loadwise', type: 'command', command: `node ${hookScript} gemini`, timeout: 30_000 }],
+      hooks: [
+        { name: 'loadwise', type: 'command', command: gemini.hooks.AfterTool[0].hooks[0].command, timeout: 30_000 },
+      ],
     },
   ]);
   assert.deepEqual(readJson(root, '.codex/hooks.json'), {
     hooks: {
       PostToolUse: [
-        { matcher: 'Edit|Write', hooks: [{ type: 'command', command: `node ${hookScript} codex`, timeout: 30 }] },
+        {
+          matcher: 'Edit|Write',
+          hooks: [
+            {
+              type: 'command',
+              command: readJson(root, '.codex/hooks.json').hooks.PostToolUse[0].hooks[0].command,
+              timeout: 30,
+            },
+          ],
+        },
       ],
     },
   });
 
-  const expected = printedServer(project);
   const launches = [
     readJson(root, '.mcp.json').mcpServers.loadwise,
-    readJson(root, '.cursor/mcp.json').mcpServers.loadwise,
     gemini.mcpServers.loadwise,
     readJson(root, '.devin/mcp_config.json').mcpServers.loadwise,
     tomlServer(read(root, '.codex/config.toml')),
   ];
-  for (const launch of launches) assert.deepEqual({ command: launch.command, args: launch.args }, expected);
+  for (const launch of launches) assert.deepEqual({ command: launch.command, args: launch.args }, portableServer);
+  const cursor = readJson(root, '.cursor/mcp.json').mcpServers.loadwise;
+  assert.deepEqual({ command: cursor.command, args: cursor.args }, cursorServer);
+  assert.doesNotMatch(read(root, '.mcp.json') + read(root, '.codex/config.toml'), /[A-Za-z]:[/\\]/);
 
   const files = ['.gemini/settings.json', '.codex/hooks.json', '.codex/config.toml', '.cursor/mcp.json'];
   const before = snapshot(root, files);
@@ -175,7 +202,7 @@ test('agent init merges into existing files and removal keeps their other entrie
   assert.match(settingsText, /^ {4}"permissions"/m);
   const settings = JSON.parse(settingsText);
   assert.deepEqual(settings.hooks.PostToolUse[0], otherHook);
-  assert.equal(settings.hooks.PostToolUse[1].hooks[0].command, claudeHookCommand);
+  assert.equal(settings.hooks.PostToolUse[1].hooks[0].command.includes(hookScript), true);
   assert.deepEqual(readJson(root, '.cursor/mcp.json').mcpServers.other, { command: 'x' });
   assert.ok(read(root, '.codex/config.toml').startsWith(codexConfig + '\n[mcp_servers.loadwise]\n'));
 
@@ -245,4 +272,68 @@ test('agent init without a local install explains how to enable the integrations
   assert.match(result.stderr, /npm install --save-dev loadwise/);
   assert.equal(fs.existsSync(path.join(project.root, '.claude')), false);
   assert.equal(fs.existsSync(path.join(project.root, '.mcp.json')), false);
+});
+
+test('the hook command finds the install from a subfolder, passes the tool name and stays silent before install', (context) => {
+  const project = installedProject(context, { folders: ['.gemini'] });
+  const { root } = project;
+  assert.equal(init(project).status, 0);
+  const commandFor = (file: string): string => {
+    const hooks: Record<string, { hooks: { command: string }[] }[]> = readJson(root, file).hooks;
+    return Object.values(hooks)[0][0].hooks[0].command;
+  };
+  const subfolder = path.join(root, 'packages', 'app');
+  fs.mkdirSync(subfolder, { recursive: true });
+  const env = { ...process.env, CLAUDE_PROJECT_DIR: '' };
+  for (const [file, tool] of [
+    ['.claude/settings.json', 'claude'],
+    ['.gemini/settings.json', 'gemini'],
+  ]) {
+    const run = spawnSync(commandFor(file), { cwd: subfolder, shell: true, encoding: 'utf8', env });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), JSON.stringify([tool]));
+  }
+  fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
+  const missing = spawnSync(commandFor('.claude/settings.json'), {
+    cwd: subfolder,
+    shell: true,
+    encoding: 'utf8',
+    env,
+  });
+  assert.equal(missing.status, 0);
+  assert.equal(missing.stdout + missing.stderr, '');
+});
+
+test('a hoisted install above the project root counts as installed and the MCP path points at it', (context) => {
+  const project = installedProject(context);
+  const workspace = path.join(project.root, 'packages', 'app');
+  fs.mkdirSync(workspace, { recursive: true });
+  fs.writeFileSync(path.join(workspace, 'package.json'), '{}');
+  const result = init({ ...project, root: workspace });
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /Install loadwise/);
+  assert.deepEqual(readJson(workspace, '.mcp.json').mcpServers.loadwise.args, [`../../${portableCli}`, 'agent', 'mcp']);
+});
+
+test('--edit-hooks off removes an older shipped /loadwise command by its marker and keeps a user-written one', (context) => {
+  const project = installedProject(context);
+  const { root } = project;
+  const commandFile = path.join(root, '.claude/commands/loadwise.md');
+  assert.equal(init(project).status, 0);
+  assert.ok(read(root, '.claude/commands/loadwise.md').includes(marker));
+  fs.writeFileSync(
+    commandFile,
+    `older version
+${marker}
+`,
+  );
+  assert.equal(init(project, '--edit-hooks', 'off').status, 0);
+  assert.equal(fs.existsSync(commandFile), false);
+
+  fs.mkdirSync(path.dirname(commandFile), { recursive: true });
+  fs.writeFileSync(commandFile, 'my own command\n');
+  const kept = init(project, '--edit-hooks', 'off');
+  assert.equal(kept.status, 0);
+  assert.equal(read(root, '.claude/commands/loadwise.md'), 'my own command\n');
+  assert.match(kept.stderr, /Left .*loadwise\.md/);
 });

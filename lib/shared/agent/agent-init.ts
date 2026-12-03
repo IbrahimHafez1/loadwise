@@ -305,7 +305,7 @@ function runMcp(args: string[]): number | Promise<number> {
     return 0;
   }
   if (positionals.length > 1) throw new Error(usage);
-  const directory = path.resolve(positionals[0] ?? '.');
+  const directory = positionals[0] ? path.resolve(positionals[0]) : findProjectRoot(process.cwd());
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory())
     throw new Error('Expected a project directory.');
   if (values['print-config']) {

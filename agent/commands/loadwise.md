@@ -4,6 +4,8 @@ argument-hint: "[directory] [--only perf,rel,maint,sec,a11y] [--staged|--uncommi
 allowed-tools: Bash(npx loadwise:*), Bash(node_modules/.bin/loadwise:*)
 ---
 
+<!-- loadwise:agent-command -->
+
 Use the project's Loadwise launcher for every command. Prefer `node_modules/.bin/loadwise` when present, otherwise use `npx loadwise`. Interpret the user's arguments (`$ARGUMENTS`) as follows.
 
 For the default check, pass the supplied directory and scan flags to `loadwise check --json`. Summarize the findings by checker, id, rule and file:line. Keep checks and handoff-only requests read-only.
