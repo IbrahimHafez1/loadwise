@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -108,7 +109,7 @@ test('SARIF registers every security rule and formats security findings at warni
   for (const { id, shortDescription, helpUri } of run.tool.driver.rules) {
     assert.match(shortDescription.text, /^[^\n]{10,140}\.$/);
     assert.equal(shortDescription.text, descriptionBySecurityRule[id]);
-    assert.equal(helpUri, `https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/security/${id}.md`);
+    assert.equal(helpUri, `https://loadwise.mintlify.app/rules/security/${id}`);
   }
   assert.deepEqual(
     run.tool.driver.rules.map(({ id }: SarifRule) => id),
@@ -153,6 +154,23 @@ test('github annotations escape paths and messages', () => {
   );
 });
 
+test('SARIF leaves unknown rules and syntax errors without a rule help link', () => {
+  const findings = ['unknown-rule', 'syntax-error'].map((ruleId) => ({
+    ruleId,
+    file: 'fixture.ts',
+    line: 1,
+    column: 1,
+    message: 'Fixture message.',
+  }));
+  const sarif: SarifLog = JSON.parse(formatSarif([{ pillar: 'performance', root, report: { findings } }]));
+  const rules = sarif.runs[0].tool.driver.rules;
+  assert.deepEqual(
+    rules.map(({ id }) => id),
+    ['unknown-rule', 'syntax-error'],
+  );
+  assert.ok(rules.every((rule) => !Object.hasOwn(rule, 'helpUri')));
+});
+
 test('sarif has one run per reported pillar with rules, levels, locations and fingerprints', () => {
   const sarif: SarifLog = JSON.parse(formatSarif(entries));
   assert.equal(sarif.version, '2.1.0');
@@ -166,7 +184,7 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   );
   assert.equal(
     performance.tool.driver.rules[0].helpUri,
-    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/performance/pg-query-in-loop.md',
+    'https://loadwise.mintlify.app/rules/performance/pg-query-in-loop',
   );
   assert.equal(performance.tool.driver.rules[0].shortDescription.text, descriptionByRule['pg-query-in-loop']);
   assert.deepEqual(
@@ -184,7 +202,7 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   );
   assert.equal(
     reliability.tool.driver.rules[0].helpUri,
-    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/reliability/pg-transaction-on-pool.md',
+    'https://loadwise.mintlify.app/rules/reliability/pg-transaction-on-pool',
   );
   assert.equal(reliability.results[0].level, 'error');
   assert.deepEqual(performance.results[0].partialFingerprints, { 'loadwise/findingId/v1': 'aaa111' });
@@ -196,6 +214,53 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   assert.equal(maintainability.results[0].level, 'error');
 });
 
+test('SARIF attaches external CWE tags to mapped security rule descriptors only', () => {
+  const expected = {
+    'command-injection': '078',
+    'dom-xss-sink': '079',
+    'drizzle-sql-raw-dynamic': '089',
+    'knex-raw-dynamic-text': '089',
+    'ldap-filter-injection': '090',
+    'mysql-dynamic-query-text': '089',
+    'open-redirect': '601',
+    'path-traversal': '022',
+    'pg-dynamic-query-text': '089',
+    'reflected-xss-response': '079',
+    'sequelize-dynamic-query-text': '089',
+    'ssrf-request-url': '918',
+    'typeorm-dynamic-query-text': '089',
+    'xml-external-entities': '611',
+  };
+  const findings = [...Object.keys(expected), 'bcrypt-low-cost', 'ssrf-redirect-bypass'].map((ruleId) => ({
+    file: 'app.ts',
+    ruleId,
+    message: 'Finding.',
+    line: 2,
+  }));
+  const log: SarifLog = JSON.parse(
+    formatSarif([
+      { pillar: 'security', root, report: { findings } },
+      { pillar: 'performance', root, report: { findings: [findings[0]] } },
+    ]),
+  );
+  assert.equal(log.version, '2.1.0');
+  const [security, performance] = log.runs;
+  type TaggedRule = SarifRule & { properties?: { tags?: string[] } };
+  const tagged = security.tool.driver.rules.flatMap(({ id, properties }: TaggedRule) =>
+    properties?.tags ? [[id, properties.tags]] : [],
+  );
+  assert.deepEqual(
+    Object.fromEntries(tagged),
+    Object.fromEntries(Object.entries(expected).map(([id, cwe]) => [id, ['security', `external/cwe/cwe-${cwe}`]])),
+  );
+  assert.deepEqual(
+    security.results.map(({ ruleId }) => ruleId),
+    findings.map(({ ruleId }) => ruleId),
+  );
+  const [performanceRule]: TaggedRule[] = performance.tool.driver.rules;
+  assert.equal(performanceRule.properties?.tags, undefined);
+});
+
 test('sarif locations are relative to the repository root, not the scanned folder', (context) => {
   const repository = project(context, {});
   fs.mkdirSync(path.join(repository, '.git'));
@@ -204,6 +269,278 @@ test('sarif locations are relative to the repository root, not the scanned folde
     formatSarif([{ pillar: 'performance', root: path.join(repository, 'services', 'api'), report: performanceReport }]),
   );
   assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, 'services/api/a.ts');
+});
+
+test('SARIF preserves ordered evidence, sourced rule metadata and exact multi-file replacements', (context) => {
+  const source = "const label = '😀old';";
+  const helper = 'export const old = 1;';
+  const repository = project(context, {
+    'packages/app/source.ts': source + '\r\n',
+    'packages/app/help #.ts': helper + '\n',
+  });
+  fs.mkdirSync(path.join(repository, '.git'));
+  const report: FormatReport = {
+    findings: [
+      {
+        file: 'packages/app/source.ts',
+        line: 1,
+        column: 4,
+        endLine: 1,
+        endColumn: 8,
+        ruleId: 'dom-xss-sink',
+        message: 'Test finding.',
+        trace: [
+          { file: 'packages/app/help #.ts', line: 1, text: 'Value starts here.' },
+          { file: 'packages/app/source.ts', line: 1, text: 'Value reaches the reported site.' },
+        ],
+        related: [
+          { file: 'packages/app/help #.ts', line: 1, message: 'Definition.' },
+          { file: 'packages/app/source.ts', column: 10 },
+        ],
+        fix: {
+          note: 'Update both files.',
+          changes: [
+            { file: 'packages/app/source.ts', line: 1, before: source, after: source.replace('old', 'new') },
+            { file: 'packages/app/help #.ts', line: 1, before: helper, after: helper.replace('old', 'new') },
+          ],
+        },
+      },
+    ],
+  };
+  const sarif = formatSarif([
+    { pillar: 'security', root: repository, repositoryDirectory: path.join(repository, 'packages/app'), report },
+  ]);
+  const [run] = JSON.parse(sarif).runs;
+  assert.equal(run.columnKind, 'utf16CodeUnits');
+  assert.equal(run.tool.driver.rules[0].defaultConfiguration.level, 'warning');
+  assert.equal(run.tool.driver.rules[0].properties.impact, 'high');
+  assert.deepEqual(run.tool.driver.rules[0].properties.tags, ['security', 'external/cwe/cwe-079']);
+  assert.equal(run.tool.driver.rules[0].properties.precision, undefined);
+  assert.equal(run.tool.driver.rules[0].properties['security-severity'], undefined);
+  const [result] = run.results;
+  assert.deepEqual(result.locations[0].physicalLocation.region, {
+    startLine: 1,
+    startColumn: 4,
+    endLine: 1,
+    endColumn: 8,
+  });
+  const locations = result.codeFlows[0].threadFlows[0].locations;
+  assert.deepEqual(
+    locations.map(({ executionOrder }: { executionOrder: number }) => executionOrder),
+    [0, 1],
+  );
+  assert.ok(!sarif.includes('Value starts here.'));
+  assert.ok(!sarif.includes('Value reaches the reported site.'));
+  assert.deepEqual(locations[0].location.physicalLocation.region, { startLine: 1 });
+  assert.equal(result.relatedLocations[0].id, 1);
+  assert.equal(result.relatedLocations[0].message.text, 'Definition.');
+  assert.equal(result.relatedLocations[0].physicalLocation.artifactLocation.uri, 'packages/app/help%20%23.ts');
+  assert.equal(result.relatedLocations[1].physicalLocation.region, undefined);
+  assert.equal(result.fixes[0].description.text, 'Update both files.');
+  const [first, second] = result.fixes[0].artifactChanges;
+  assert.equal(first.artifactLocation.uri, 'packages/app/source.ts');
+  assert.equal(second.artifactLocation.uri, 'packages/app/help%20%23.ts');
+  assert.equal(run.artifacts[0].encoding, 'UTF-8');
+  assert.equal(
+    run.artifacts[0].hashes['sha-256'],
+    createHash('sha256')
+      .update(source + '\r\n')
+      .digest('hex'),
+  );
+  assert.deepEqual(first.replacements, [
+    {
+      deletedRegion: {
+        startLine: 1,
+        startColumn: source.indexOf('old') + 1,
+        endColumn: source.indexOf('old') + 'old'.length + 1,
+      },
+      insertedContent: { text: 'new' },
+    },
+  ]);
+  assert.equal(fs.readFileSync(path.join(repository, 'packages/app/source.ts'), 'utf8'), source + '\r\n');
+});
+
+test('SARIF keeps findings and readable evidence when an optional path cannot be resolved', (context) => {
+  const directory = project(context, {
+    'source.ts': 'export const source = 1;\n',
+    'evidence.ts': 'export const evidence = 2;\n',
+    'unreadable.ts': 'export const unreadable = 3;\n',
+  });
+  const unreadable = path.join(directory, 'unreadable.ts');
+  const native = fs.realpathSync.native;
+  context.mock.method(fs.realpathSync, 'native', (filename: fs.PathLike) => {
+    if (filename === unreadable)
+      throw Object.assign(new Error('Mock evidence path permission failure'), { code: 'EACCES' });
+    return native(filename);
+  });
+  const reports: ReportEntry[] = [
+    {
+      pillar: 'performance',
+      root: directory,
+      report: {
+        findings: [
+          {
+            file: 'source.ts',
+            ruleId: 'array-repeated-membership',
+            message: 'First finding.',
+            trace: [
+              { file: 'unreadable.ts', line: 1, text: 'Unavailable location.' },
+              { file: 'evidence.ts', line: 1, text: 'Available location.' },
+            ],
+            related: [
+              { file: 'unreadable.ts', line: 1 },
+              { file: 'evidence.ts', line: 1 },
+            ],
+          },
+        ],
+      },
+    },
+    {
+      pillar: 'security',
+      root: directory,
+      report: { findings: [{ file: 'source.ts', ruleId: 'dom-xss-sink', message: 'Second finding.' }] },
+    },
+  ];
+  const sarif = formatSarif(reports);
+  const [first, second] = JSON.parse(sarif).runs;
+  const [finding] = first.results;
+  assert.equal(finding.locations[0].physicalLocation.artifactLocation.uri, 'source.ts');
+  const locations = finding.codeFlows[0].threadFlows[0].locations;
+  assert.equal(locations.length, 1);
+  assert.equal(locations[0].executionOrder, 0);
+  assert.equal(locations[0].location.physicalLocation.artifactLocation.uri, 'evidence.ts');
+  assert.equal(finding.relatedLocations.length, 1);
+  assert.equal(finding.relatedLocations[0].id, 1);
+  assert.equal(finding.relatedLocations[0].physicalLocation.artifactLocation.uri, 'evidence.ts');
+  assert.equal(second.results[0].message.text, 'Second finding.');
+  assert.ok(!sarif.includes('unreadable.ts'));
+});
+
+test('SARIF omits unsafe, stale and conflicting replacement proposals without losing findings', (context) => {
+  const directory = project(context, {
+    'first.ts': 'a + a;\n',
+    'second.ts': 'header;\nb;\ntail;\n',
+    'third.ts': 'c;\n',
+    'fourth.ts': 'd;\n',
+  });
+  const outside = project(context, { 'other.ts': 'd;\n' });
+  fs.symlinkSync(outside, path.join(directory, 'linked'), 'junction');
+  const first = { file: 'first.ts', line: 1, before: 'a + a;', after: 'b + a;' };
+  const second = { file: 'second.ts', line: 2, before: 'b;', after: 'x;' };
+  const third = { file: 'third.ts', line: 1, before: 'c;', after: 'y;' };
+  const fourth = { file: 'fourth.ts', line: 1, before: 'd;', after: 'z;' };
+  const fixes: NonNullable<Finding['fix']>[] = [
+    { changes: [{ ...first, before: 'a', after: 'b' }] },
+    { changes: [first], requiresReview: true },
+    { changes: [{ ...first, after: 'b;\nb;' }] },
+    { changes: [{ file: 'new.ts', line: 1, before: '', after: 'x;', create: true }] },
+    { changes: [{ file: 'linked/other.ts', line: 1, before: 'd;', after: 'x;' }] },
+    { changes: [{ file: path.join(outside, 'other.ts'), line: 1, before: 'd;', after: 'x;' }] },
+    { changes: [{ ...first, before: 'stale;', after: 'x;' }, third] },
+    { changes: [{ ...second, line: 1, before: 'header;\nb;', after: 'header;\ny;' }], requiresReview: true },
+    { changes: [second] },
+    { changes: [first] },
+    { changes: [{ ...first, after: 'c + a;' }] },
+    { changes: [third] },
+    { changes: [{ ...second, line: 3, before: 'tail;', after: 'done;' }] },
+    { changes: [fourth] },
+  ];
+  const findings: Finding[] = fixes.map((fix, index) => ({
+    file: 'first.ts',
+    line: 1,
+    column: 1,
+    message: 'Test finding.',
+    ruleId: 'test-rule',
+    id: String(index),
+    fix,
+  }));
+  const opened = context.mock.method(fs, 'openSync');
+  const [run] = JSON.parse(formatSarif([{ pillar: 'performance', root: directory, report: { findings } }])).runs;
+  assert.ok(opened.mock.calls.every(({ arguments: [file] }) => file !== path.join(outside, 'other.ts')));
+  assert.equal(run.results.length, fixes.length);
+  for (const result of run.results.slice(0, -2)) assert.equal(result.fixes, undefined);
+  for (const result of run.results.slice(-2)) assert.equal(result.fixes.length, 1);
+});
+
+test('SARIF shares the fix verification read budget across runs and preserves findings', (context) => {
+  const before = 'const limit = 1;';
+  const after = 'const limit = 2;';
+  const size = (1 << 20) - 1;
+  const source = before + '\n' + ' '.repeat(size - before.length - 1);
+  const files = Array.from({ length: 9 }, (_, index) => `source-${index}.ts`);
+  const directory = project(context, Object.fromEntries(files.map((file) => [file, source])));
+  const findings = files.map((file, index) => ({
+    file,
+    line: 1,
+    ruleId: 'test-rule',
+    message: 'Test finding.',
+    id: String(index),
+    fix: { changes: [{ file, line: 1, before, after }] },
+  }));
+  const firstRun = { pillar: 'performance' as const, root: directory, report: { findings: findings.slice(0, 4) } };
+  const secondRun = { pillar: 'maintainability' as const, root: directory, report: { findings: findings.slice(4) } };
+  const [withinBudget] = JSON.parse(formatSarif([firstRun])).runs;
+  assert.equal(withinBudget.results[0].fixes.length, 1);
+  const { runs }: { runs: { results: { fixes?: unknown }[] }[] } = JSON.parse(formatSarif([firstRun, secondRun]));
+  assert.deepEqual(
+    runs.map(({ results }) => results.length),
+    [4, 5],
+  );
+  for (const run of runs) for (const result of run.results) assert.equal(result.fixes, undefined);
+});
+
+test('SARIF verifies proposals from different runs using a shared source snapshot', (context) => {
+  const directory = project(context, { 'source.ts': 'first;\nsecond;\n' });
+  const source = fs.realpathSync.native(path.join(directory, 'source.ts'));
+  const opened = context.mock.method(fs, 'openSync');
+  const first: Finding = {
+    file: 'source.ts',
+    ruleId: 'test-rule',
+    message: 'First proposal.',
+    fix: { changes: [{ file: 'source.ts', line: 1, before: 'first;', after: 'updateFirst;' }] },
+  };
+  const second: Finding = {
+    file: source,
+    ruleId: 'test-rule',
+    message: 'Second proposal.',
+    fix: { changes: [{ file: source, line: 2, before: 'second;', after: 'updateSecond;' }] },
+  };
+  const { runs } = JSON.parse(
+    formatSarif([
+      { pillar: 'performance', root: directory, report: { findings: [first] } },
+      { pillar: 'maintainability', root: directory, report: { findings: [second] } },
+    ]),
+  );
+  assert.equal(opened.mock.calls.filter(({ arguments: [file] }) => file === source).length, 1);
+  assert.equal(runs[0].results[0].fixes.length, 1);
+  assert.equal(runs[1].results[0].fixes.length, 1);
+});
+
+test('SARIF caps verification path lookups even when proposals name missing files', (context) => {
+  const directory = project(context, { 'source.ts': 'first;\n' });
+  const resolved = context.mock.method(fs.realpathSync, 'native');
+  const finding: Finding = {
+    file: 'source.ts',
+    ruleId: 'test-rule',
+    message: 'Test finding.',
+    fix: { changes: [{ file: 'source.ts', line: 1, before: 'first;', after: 'updateFirst;' }] },
+  };
+  const missingFiles = Array.from({ length: 260 }, (_, index) => ({
+    ...finding,
+    fix: {
+      changes: [{ file: `missing-${index}.ts`, line: 1, before: 'first;', after: 'missing;' }],
+      requiresReview: true,
+    },
+  }));
+  const [run] = JSON.parse(
+    formatSarif([{ pillar: 'performance', root: directory, report: { findings: [finding, ...missingFiles] } }]),
+  ).runs;
+  assert.ok(
+    resolved.mock.calls.filter(({ arguments: [file] }) => typeof file === 'string' && /missing-\d+\.ts$/.test(file))
+      .length < missingFiles.length,
+  );
+  assert.equal(run.results.length, 261);
+  assert.equal(run.results[0].fixes, undefined);
 });
 
 test('scanning another checkout locates source findings in the checked repository', (context) => {
@@ -317,4 +654,116 @@ test('sarif and github formats clamp zero, negative, or missing positions to pos
   assert.match(githubLines[1], /line=1,col=1,/);
   assert.match(githubLines[2], /line=1,col=1,/);
   assert.match(githubLines[3], /line=4,col=7,/);
+});
+
+test('combined CI consumer formats preserve scoped paths, fingerprint identity, and escaping', () => {
+  const fixture: ReportEntry[] = [
+    {
+      pillar: 'security',
+      root,
+      report: {
+        findings: [
+          {
+            file: 'src/a&b.ts',
+            line: 3,
+            column: 6,
+            id: 'abcdef',
+            ruleId: 'sample-rule',
+            message: 'Review <node> & "string".\nSecond line.',
+            impactLevel: 'high',
+          },
+        ],
+        skippedFiles: [{ file: 'src/skipped.ts', reason: 'Unknown <syntax>' }],
+      },
+    },
+    {
+      pillar: 'maintainability',
+      root,
+      report: { findings: [{ file: 'src/m.ts', ruleId: 'second-rule', message: 'Other' }] },
+    },
+  ];
+  const gitlab = JSON.parse(renderReports('gitlab', fixture));
+  assert.deepEqual(gitlab[0], {
+    description: 'Review <node> & "string".\nSecond line.',
+    check_name: 'sample-rule',
+    fingerprint: 'abcdef',
+    severity: 'critical',
+    location: { path: 'src/a&b.ts', lines: { begin: 3 } },
+  });
+  assert.match(gitlab[1].fingerprint, /^[a-f0-9]{64}$/);
+  assert.deepEqual(JSON.parse(renderReports('gitlab', [])), []);
+
+  const junit = renderReports('junit', fixture);
+  assert.match(junit, /testsuites tests="3" failures="2"/);
+  assert.match(junit, /name="security" tests="2" failures="1"/);
+  assert.match(junit, /file="src\/a&amp;b.ts"/);
+  assert.match(junit, /<skipped message="Unknown &lt;syntax&gt;"\/>/);
+  assert.match(junit, /Review &lt;node&gt; &amp; &quot;string&quot;./);
+  assert.match(renderReports('junit', []), /tests="0" failures="0"/);
+
+  const checkstyle = renderReports('checkstyle', fixture);
+  assert.match(checkstyle, /<file name="src\/a&amp;b.ts">/);
+  assert.match(checkstyle, /line="3" column="6" severity="warning"/);
+  assert.match(checkstyle, /source="loadwise.security.sample-rule"/);
+  assert.match(checkstyle, /source="loadwise.coverage"/);
+  assert.match(renderReports('checkstyle', []), /<checkstyle version="\d/);
+});
+
+test('combined shareable formats contain coverage and safely render markup, pipes and newlines', () => {
+  const fixture: ReportEntry[] = [
+    {
+      pillar: 'performance',
+      root,
+      report: {
+        findings: [
+          {
+            file: 'a|demo.ts',
+            line: 2,
+            ruleId: 'format-test',
+            message: 'First | line\nSecond <img src="https://example.test">',
+          },
+        ],
+      },
+    },
+    { pillar: 'security', root, report: null },
+  ];
+  const markdown = renderReports('markdown', fixture);
+  assert.match(markdown, /1 finding/);
+  assert.match(markdown, /security.*unavailable/i);
+  assert.match(markdown, /a&#124;demo\.ts/);
+  assert.match(markdown, /First &#124; line Second &lt;img/);
+
+  const html = renderReports('html', fixture);
+  assert.match(html, /^<!doctype html>/);
+  assert.match(html, /1 finding/);
+  assert.match(html, /security.*unavailable/i);
+  assert.match(html, /Second &lt;img/);
+  assert.doesNotMatch(html, /<img|<script|<link/);
+  assert.match(renderReports('html', []), /0 findings/);
+  assert.match(renderReports('markdown', []), /0 findings/);
+});
+
+test('check exposes the new formats while keeping its scan exit policy', (context) => {
+  const directory = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
+  for (const format of ['gitlab', 'junit', 'checkstyle', 'markdown', 'html']) {
+    const run = loadwise(directory, 'check', '--only', 'perf,a11y', '--format', format);
+    assert.equal(run.code, 1, run.stderr);
+    assert.match(run.stdout, /array-repeated-membership/);
+  }
+  assert.equal(loadwise(directory, 'perf', '--format', 'junit').code, 2);
+});
+
+test('CI and readable exporters keep an incomplete check visible', (context) => {
+  const directory = project(context, { 'tsconfig.json': '{"compilerOptions":' });
+  for (const format of ['gitlab', 'junit', 'checkstyle', 'markdown', 'html']) {
+    const run = loadwise(directory, 'check', '--only', 'maint,a11y', '--format', format);
+    assert.equal(run.code, 2, run.stderr);
+    assert.match(run.stderr, /Maintainability checker produced no result \(exit code 2\)/);
+    if (format === 'gitlab') assert.deepEqual(JSON.parse(run.stdout), []);
+    if (format === 'checkstyle') assert.match(run.stdout, /<checkstyle/);
+    if (format === 'junit' || format === 'markdown' || format === 'html') {
+      assert.match(run.stdout, /Incomplete checker run \(exit 2\)/);
+      assert.match(run.stdout, /Not applicable/);
+    }
+  }
 });
