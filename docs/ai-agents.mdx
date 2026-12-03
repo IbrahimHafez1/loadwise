@@ -9,7 +9,11 @@ Loadwise recognizes agent shell markers from Codex, Claude Code, Cursor, Gemini 
 
 For persistent project instructions, or to have a future agent review fixes you run manually in a terminal, run `npx loadwise agent init`. It updates the managed section of `AGENTS.md`, imports it from `CLAUDE.md` and enables history for manual CLI fixes too.
 
+To start a shared rule policy, run `npx loadwise agent init --print-config` to preview a minimal configuration. Run `npx loadwise agent init --write-config` to save it when the project has no existing configuration. Both options leave instruction files and Git hooks alone. Loadwise also scans projects without a configuration file.
+
 Agent-run CLI fixes save their actual edited hunks locally from the first fix. For earlier fixes and saved review decisions, run `loadwise agent history` from the checked project, optionally with a checker name such as `maintainability`. History stays under the user's local state directory and can include excerpts of project source. For unrecorded edits, including edits made on another machine, use an earlier report or a known diff.
+
+If the storage base is a symbolic link or Windows junction, set the appropriate environment variable for the Loadwise command to a direct absolute directory outside the project. Use `LOCALAPPDATA` on Windows for the inbox, history and temporary handoffs. On macOS and Linux, use `XDG_STATE_HOME` for the inbox and history, and `TMPDIR` for a temporary handoff. Choose a directory that follows the same user ownership and permissions requirements as the default.
 
 Agents check that every finding has a disposition with the original scan, the relevant history and the rescan. The outcomes file is an object with an `outcomes` array whose entries supply `checker`, `id`, `status` (`fixed`, `verified`, `intentional`, `false-positive` or `deferred`) and specific `evidence`. For a narrower request, provide only the authorized findings in those reports; put report files in a local scratch directory.
 
@@ -17,6 +21,8 @@ Agents check that every finding has a disposition with the original scan, the re
 npx loadwise agent verify --outcomes outcomes.json before.json history.json after.json
 npx loadwise agent verify --save --outcomes outcomes.json before.json history.json after.json
 ```
+
+Use the [outcomes JSON Schema](https://raw.githubusercontent.com/IbrahimHafez1/loadwise/main/schema/loadwise.outcomes.schema.json) to check the file structure in your editor or application. For a project with Loadwise installed, the schema is also available at `node_modules/loadwise/schema/loadwise.outcomes.schema.json`. The verifier checks evidence and accounting against the selected reports.
 
 The first command checks coverage. `--save` also retains successful review decisions for the next session in a recognized agent session or an explicitly initialized checkout. A missing decision or skipped checker is reported as incomplete; a reasoned deferral counts as reviewed and stays visible as deferred. Code review and relevant tests establish whether a change works. For a standalone JSON scan, pass its checker, for example `--checker maint`: `perf` for performance and database reports, `rel` for reliability, migration and contract reports, `maint`, `sec` or `a11y`, one checker per invocation. Combined scans and history keep their original checker selection.
 
@@ -28,8 +34,20 @@ Ask the agent you are already working with to check the project with Loadwise. A
 
 For an agent that uses Model Context Protocol (MCP), install Loadwise in the project, run `npx loadwise agent mcp --print-config`, and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
 
+Pass one of `uncommitted: true`, `staged: true`, or `changedSince: "origin/main"` to limit `loadwise_check` to changed lines. Set `workspace` to an array of package names or paths within the configured project to select workspace packages.
+
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
 Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
+
+## Generate a review prompt
+
+Copy the output of this command into your coding agent. The prompt asks the agent to review changes since `origin/main` with the performance and reliability checkers by default.
+
+```sh
+npx loadwise agent prompt --pr --report-fp
+```
+
+The prompt's `--report-fp` flag adds an instruction to ask for permission before preparing an anonymized false-positive report. To generate a GitHub issue link yourself, run `npx loadwise report-fp --rule <rule-id>`. Add `--open` to open the prefilled form in your browser. You submit the issue yourself.
 
 ## Claude Code plugin
 
@@ -79,3 +97,25 @@ Cleanup that removes ignored files can delete `.loadwise-hooks` while Git still 
 To restore the linked checkout's previous hook routing, first confirm worktree-specific configuration is still enabled. If there was no prior local override, run `git config --worktree --unset core.hooksPath`. Otherwise restore the recorded value with `git config --worktree core.hooksPath <previous-path>`. Verify the resolved directory and rerun its checks before relying on the restored routing.
 
 Restoring hook routing leaves the repository-wide `extensions.worktreeConfig` setting in place, including after an interruption. If you enabled it and need to undo that separately, have the repository owner check for `worktree` entries in `git config --show-scope --name-only --list` in every checkout while the extension is enabled. Coordinate with every affected worktree and use Git's worktree configuration instructions to restore any moved settings. Restore the original shared setting only when no checkout still depends on the extension. If it was absent, remove it with `git config --local --unset extensions.worktreeConfig`. If it was explicitly off, restore that value.
+
+### pre-commit framework
+
+For repositories using the Python [pre-commit framework](https://pre-commit.com/), add this entry to `.pre-commit-config.yaml`. The example pins a commit that contains the hook manifest.
+
+```yaml
+repos:
+  - repo: https://github.com/IbrahimHafez1/loadwise
+    rev: b4f57b8c1ac938a9f757bf0ccb12d6e3f16303b8
+    hooks:
+      - id: loadwise
+```
+
+Use pre-commit 3.2 or later and Node.js 22.13 or later on `PATH`. Install the published `loadwise` package as a dev dependency in the repository root's `node_modules`. The hook invokes that installation directly. The framework temporarily shelves unstaged edits, and Loadwise checks staged lines using the Git index.
+
+If your repository has one checkout, uses Git's default hooks directory, and has no framework hook there, run `pre-commit install --hook-type pre-commit`. Linked worktrees share the default hooks directory. Coordinate any shared installation or removal with the other hook owners, or use the existing-hook approach below for a rollout by checkout.
+
+If `git config --get core.hooksPath` returns a path, keep that setting. Have the hook owner add `pre-commit run --hook-stage pre-commit` to the existing hook or hook manager and propagate a failing exit status. If the existing command already runs the framework, verify that it selects Loadwise at the `pre-commit` stage. A command that selects only another hook needs a separate `pre-commit run loadwise --hook-stage pre-commit` step.
+
+Keep an existing direct Loadwise check until the configured framework step runs Loadwise in that checkout. Then use the framework step alone to avoid scanning twice. For a shared hook, designate the participating checkouts and use `pre-commit run loadwise --hook-stage pre-commit` as their Loadwise step. Propagate its failure if the config is missing or no longer includes Loadwise at that stage. Keep the direct check in other checkouts that already use it.
+
+To roll back a manually added framework step, restore the direct check in the hook you manage before removing the step or changing its configuration. To roll back a wrapper installed with `pre-commit install`, run `pre-commit uninstall --hook-type pre-commit` first. Then verify the restored hook still has the direct check, or restore it to the active hook before resuming commits.

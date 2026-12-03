@@ -502,6 +502,7 @@ class Flags {
       new Regex("abc", RegexOptions.IgnoreCase);
       new Regex("abc", RegexOptions.IgnoreCase | RegexOptions.Multiline);
       new Regex("abc", dynamicOptions);
+      new Regex($"^{value}$", RegexOptions.IgnoreCase);
     }
   }
 }
@@ -593,6 +594,44 @@ test('polyglot excludes configured ignore globs before parsing across perf, rel,
   assert.equal(unignored.status, 2);
 });
 
+test('standalone polyglot accepts reported rule IDs in project policy and file overrides', nativeOnly, (context) => {
+  const source = `import re
+
+def collect(items):
+    values = []
+    for item in items:
+        values = values + [item]
+        re.compile("item").search(item)
+    return values
+`;
+  const copyRule = 'python-copy-growing-list';
+  const regexRule = 'python-fixed-regex-in-loop';
+  const configFile = 'loadwise.config.json';
+  const config = {
+    rules: { [copyRule]: 'off' },
+    overrides: [{ files: ['strict.py'], rules: { [copyRule]: 'warn' } }],
+  };
+  const root = fixture(context, { 'ordinary.py': source, 'strict.py': source, [configFile]: JSON.stringify(config) });
+  const run = () =>
+    spawnSync(process.execPath, [packagePath('dist/bin/loadwise.js'), 'perf', 'polyglot', '.', '--json'], {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+    });
+  const report = run();
+  assert.equal(report.status, 1, report.stderr);
+  const findings: { file: string; ruleId: string; level?: string }[] = JSON.parse(report.stdout).findings;
+  assert.deepEqual(findings.map(({ file, ruleId, level }) => [file, ruleId, level]).sort(), [
+    ['ordinary.py', regexRule, undefined],
+    ['strict.py', copyRule, 'warn'],
+    ['strict.py', regexRule, undefined],
+  ]);
+  fs.writeFileSync(path.join(root, configFile), JSON.stringify({ rules: { 'python-unknown-rule': 'off' } }));
+  const invalid = run();
+  assert.equal(invalid.status, 2, invalid.stderr);
+  assert.match(invalid.stderr, /unknown rule id "python-unknown-rule"/);
+});
+
 test('polyglot applies ignore globs when the project is reached through a symlinked root', nativeOnly, (context) => {
   const root = fixture(context, {});
   const realProject = path.join(root, 'real-project');
@@ -617,3 +656,36 @@ test('polyglot applies ignore globs when the project is reached through a symlin
   assert.equal(run.status, 0, run.stderr);
   assert.equal(JSON.parse(run.stdout).scannedFiles, 1);
 });
+
+test(
+  'Go loop concatenation distinguishes direct string operands from numeric computations',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'loop.go': `package p
+func scan(counts map[string]int, prefix string) {
+  var total int
+  var result string
+  for {
+    total = total + len("k")
+    counts["k"] = counts["k"] + 1
+    result = result + "next"
+    result += "next"
+    prefix = prefix + \`next\`
+    prefix += "next"
+  }
+}`,
+    });
+    const result = await checkPolyglot([directory]);
+    const actual = result.findings
+      .filter(({ ruleId }) => ruleId === 'go-string-concat-in-loop')
+      .map(({ ruleId, line }) => `${ruleId}:${line}`)
+      .sort();
+    assert.deepEqual(actual, [
+      'go-string-concat-in-loop:10',
+      'go-string-concat-in-loop:11',
+      'go-string-concat-in-loop:8',
+      'go-string-concat-in-loop:9',
+    ]);
+  },
+);

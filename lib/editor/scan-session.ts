@@ -6,10 +6,11 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import { once } from 'node:events';
 import type { ExecFileOptionsWithStringEncoding } from 'node:child_process';
 import { promisify } from 'node:util';
 import { startPerfWatch } from './perf-watch.js';
-import { hasFileWithSuffix, markupSuffixes, polyglotSuffixes, sourceSuffixes } from './workspace-files.js';
+import { markupSuffixes, probeWorkspaceFiles, sourceSuffixes, type FolderInputs } from './workspace-files.js';
 import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
@@ -71,6 +72,14 @@ interface ScanTask {
   markupOnly?: boolean;
 }
 
+type ProbeResult = { files: FolderInputs } | { error: unknown };
+
+interface WorkspaceProbe {
+  includeKotlin: boolean;
+  controller: AbortController;
+  result?: ProbeResult;
+}
+
 /** The `-p` input of the source checkers, and whether the incremental watcher can follow it. */
 interface SourceTarget {
   project: string;
@@ -82,13 +91,6 @@ interface ActivePerfWatch {
   key: string;
   pending: boolean;
   handle?: PerfWatchHandle;
-}
-
-/** Which inputs the folder has; walking the tree is slow, so it is redone only when files come or go. */
-interface FolderInputs {
-  hasSource: boolean;
-  hasPolyglot: boolean;
-  hasMarkup: boolean;
 }
 
 /** What `loadwise check` scans in a folder without a config of its own. */
@@ -109,6 +111,7 @@ interface ExecFailure {
 
 const run = promisify(execFile);
 const debounceMs = 650;
+const maxOutstandingWorkspaceProbes = 2;
 const maxReportBytes = 64 * 1024 * 1024;
 const perf = 'loadwise perf';
 const maint = 'loadwise maint';
@@ -251,8 +254,13 @@ function scanTasks(
     { id: maint, source: maint, args: hasMaintainabilityInput ? ['maint', '.'] : null },
     { id: sec, source: sec, args: securityArgs },
     { id: perf + '-polyglot', source: perf, args: inputs.hasPolyglot ? ['perf', 'polyglot', '.'] : null },
-    { id: perf + '-polyglot-reliability', source: perf, args: inputs.hasPolyglot ? ['rel', 'polyglot', '.'] : null },
+    // Refresh polyglot security before reliability starts its additional Kotlin work.
     { id: sec + '-polyglot', source: sec, args: inputs.hasPolyglot ? ['sec', 'polyglot', '.'] : null },
+    {
+      id: perf + '-polyglot-reliability',
+      source: perf,
+      args: inputs.hasReliabilityPolyglot ? ['rel', 'polyglot', '.'] : null,
+    },
   ];
 }
 
@@ -271,7 +279,9 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   let perfWatch: ActivePerfWatch | undefined;
   // Set when the watcher dies; full rescans take over until a config change restarts it.
   let watchUnavailable = false;
-  let inputs: Promise<FolderInputs> | undefined;
+  let inputs: WorkspaceProbe | undefined;
+  const probeEvents = new EventTarget();
+  let outstandingProbes = 0;
   const savedKinds = new Set<string>();
   let configless: ConfiglessInputs | undefined;
   // Scans finished in a terminal ask the editor to refresh through the shared signal folder.
@@ -331,14 +341,6 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     log(perf, 'watching ' + project + ' incrementally (process ' + current.handle.pid + ')');
     options.onStatus();
   }
-  async function probeInputs(): Promise<FolderInputs> {
-    const [hasSource, hasPolyglot, hasMarkup] = await Promise.all([
-      hasFileWithSuffix(root, sourceSuffixes),
-      hasFileWithSuffix(root, polyglotSuffixes),
-      hasFileWithSuffix(root, markupSuffixes),
-    ]);
-    return { hasSource, hasPolyglot, hasMarkup };
-  }
   async function sourceTarget(setting: string): Promise<SourceTarget | undefined> {
     const target = await configTarget(root, setting);
     if (target) return target;
@@ -362,6 +364,39 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     stopWatch();
     for (const id of reports.keys()) clear(id);
   }
+  function invalidateInputs(): void {
+    inputs?.controller.abort();
+    inputs = undefined;
+  }
+
+  async function workspaceInputs(includeKotlin: boolean, scanSignal: AbortSignal): Promise<FolderInputs> {
+    if (!inputs || (includeKotlin && !inputs.includeKotlin)) {
+      invalidateInputs();
+      // A replacement can finish around one stale OS read. Further replacements wait for capacity.
+      while (outstandingProbes >= maxOutstandingWorkspaceProbes) {
+        await once(probeEvents, 'settled', { signal: scanSignal });
+      }
+      scanSignal.throwIfAborted();
+      const probe: WorkspaceProbe = { includeKotlin, controller: new AbortController() };
+      inputs = probe;
+      outstandingProbes++;
+      function settle(result: ProbeResult) {
+        probe.result = result;
+        outstandingProbes--;
+        probeEvents.dispatchEvent(new Event('settled'));
+      }
+      void probeWorkspaceFiles(root, includeKotlin, probe.controller.signal).then(
+        (files) => settle({ files }),
+        (error: unknown) => settle({ error }),
+      );
+    }
+    const probe = inputs;
+    // An aborted scan drops its subscription without adding a reaction to a pending probe.
+    while (!probe.result) await once(probeEvents, 'settled', { signal: scanSignal });
+    if ('error' in probe.result) throw probe.result.error;
+    return probe.result.files;
+  }
+
   async function selectedCheckers(settings: LoadwiseSettings, scanSignal: AbortSignal): Promise<string[] | undefined> {
     if (!settings.useProjectCheckers) return undefined;
     try {
@@ -389,8 +424,10 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       !watchUnavailable &&
       (!selected || watchCheckers.every((checker) => selected.includes(checker)));
     if (!watching) stopWatch();
-    inputs ??= probeInputs();
-    const tasks = scanTasks(target, watching, await inputs, configless);
+    const includeKotlin = !selected || selected.includes('rel');
+    const files = await workspaceInputs(includeKotlin, scanSignal);
+    if (scanSignal.aborted || disposed.signal.aborted) return;
+    const tasks = scanTasks(target, watching, files, configless);
     const script = settings.cli || options.defaultCli;
     for (const task of tasks) {
       if (disposed.signal.aborted || version !== revision) return;
@@ -453,7 +490,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     restartRequested ||= restart;
     if (restart || filesAddedOrRemoved) savedKinds.clear();
     if (restart || filesAddedOrRemoved || firstSaveOfKind(savedSource)) {
-      inputs = undefined;
+      invalidateInputs();
       configless = undefined;
     }
     revision++;
@@ -477,6 +514,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       clearTimeout(timer);
       disposed.abort();
       activeScan?.abort();
+      invalidateInputs();
       stopWatch();
       refreshListener.close();
     },
