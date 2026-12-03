@@ -62,6 +62,17 @@ test('credentials are quiet only inside a proven development branch', () => {
   }
 });
 
+test('options declared inside a development branch stay quiet when used through a callback', () => {
+  const declaration = [
+    '  const options = { origin: true, credentials: true };',
+    '  app.use((req: any, res: any, next: any) => cors(options)(req, res, next));',
+  ];
+  const guarded = ["if (process.env.NODE_ENV === 'development') {", ...declaration, '}'].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, corsImport + guarded).length, 0);
+  const unguarded = ['{', ...declaration, '}'].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, corsImport + unguarded).length, 1);
+});
+
 test('a manual response policy is quiet only after an explicit development guard', () => {
   const source = [
     'export function setup(req: any, res: any) {',

@@ -116,7 +116,7 @@ function checkOptions(optionsExpression: Expression, context: SecurityRuleContex
   const origin = findProperty(options, 'origin');
   const credentials = findProperty(options, 'credentials');
   if (!origin || !isTrue(credentials?.value) || !allowsAnyOrigin(origin.value)) return;
-  if (underDevelopmentGuard(optionsExpression, context)) return;
+  if (underDevelopmentGuard(optionsExpression, context) || underDevelopmentGuard(origin.property, context)) return;
   context.report(origin.property, ruleId, message);
 }
 
