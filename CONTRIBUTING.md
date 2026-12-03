@@ -157,7 +157,7 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 
 GitHub Releases is the existing distribution channel. Before a maintainer publishes to the Visual Studio Marketplace or Open VSX, confirm access to the `IbrahimHafez1` publisher or namespace and the `IbrahimHafez1.loadwise` listing on each registry. Keep the same extension ID, license, description and repository link as the packaged extension. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX publishing](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions) · [Open VSX namespace access](https://github.com/eclipse-openvsx/openvsx/wiki/Namespace-Access)
 
-Use Python 3.11 or later to check the six assets from one verified GitHub release before any registry upload. Replace `v0.8.0` with the release under review.
+Use GitHub CLI 2.75.0 or later (which includes asset digests in `gh release view --json assets`) and Python 3.11 or later to check the six assets from one verified GitHub release before any registry upload. Replace `v0.8.0` with the release under review.
 
 ```sh
 gh release view v0.8.0 --json tagName,isPrerelease,assets > editor-release.json
