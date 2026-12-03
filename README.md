@@ -121,6 +121,23 @@ Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `load
 
 The [packaged examples guide](examples/README.md) includes an offline exercise and clean control for each checker, plus a Python scan.
 
+### Read-only Node.js scan
+
+```js
+import { scan } from 'loadwise';
+
+const result = await scan({ directory: './app', checkers: ['performance'] });
+if (result.status === 'invalid-input') throw new Error(result.notes);
+for (const finding of result.report?.performance?.findings ?? []) {
+  console.log(finding.ruleId, finding.file, finding.line);
+}
+if (result.status === 'incomplete') console.error(result.notes);
+```
+
+`scan()` runs the installed `loadwise check --json` in the selected directory, which defaults to the caller's working directory. Its options include `checkers`, `config` (relative to that directory), `workspace`, and one Git scope (`staged`, `uncommitted`, or `changedSince`). Findings and `_coverage` use the CLI report format.
+
+Use `status` to check coverage. A complete scan can return findings. An incomplete scan preserves the CLI exit code, any available report, and diagnostic notes. For example, a selected source checker that lacks a project configuration can return no report with exit code 0. A checker explicitly marked `not-applicable` counts as complete. Invalid scan arguments or configuration return `invalid-input` with notes. This first API covers read-only checks.
+
 ## Commands
 
 Generate shell completion with `loadwise completion bash` or `loadwise completion powershell`. Save and source the script for the current session to complete commands, options, checker names and project paths. See the [shell completion examples](https://loadwise.mintlify.app/commands#shell-completion).
@@ -143,14 +160,18 @@ Run `loadwise check --help` for scan options and `loadwise fix --help` for edit 
 
 `check` accepts these flags and passes them to every selected checker:
 
-- `--json` prints one object with a key per selected checker, `{ "performance": report, "reliability": report, "maintainability": report, "security": report, "accessibility": report }`. A checker that was skipped or could not run has `null`. The optional `_coverage` object records why accessibility did not apply (`not-applicable` with reason `no-frontend-sources`) or identifies a partial report (`incomplete` with its exit code). A bare `null` still counts as unavailable in `agent verify`.
-- `--format text|json|sarif|github` picks the output; `--json` is `--format json`. `sarif` prints SARIF 2.1.0 with one run per checker for GitHub code scanning, and `github` prints `::warning`/`::error`/`::notice` workflow annotations. The checker commands accept it too. Exit codes do not depend on the format.
+- `--json` prints one object with a key per selected checker, `{ "performance": report, "reliability": report, "maintainability": report, "security": report, "accessibility": report }`. A checker with no usable report has `null`. The optional `_coverage` object marks checks that failed or produced partial results as `incomplete` with their exit code. It marks accessibility as `not-applicable` with reason `no-frontend-sources` when there are no frontend sources. A bare `null` still counts as unavailable in `agent verify`.
+- `--format text|json|sarif|github|gitlab|junit|checkstyle|markdown|html` picks the combined report format. The checker commands accept `text`, `json`, `sarif`, and `github`. `--json` is an alias for `--format json`. Exit codes do not depend on the format.
 - `--include-contextual` also shows lower-priority findings (one-off blocking calls in CLI startup, test and seed sources and similar), each with its reason. JSON counts the hidden ones in `contextualFindingCount`; in the expanded view they appear in `findings` with a `contextualReason`.
 - `--uncommitted` checks all local changes since `HEAD`, including staged and unstaged lines and untracked files. It requires an initial commit. Choose one change filter per run. `--staged` or `--changed-since <git-ref>` reports only findings on changed lines (see [Changed lines](#changed-lines)).
 - `--fail-on contract|all` sets the exit threshold. By default, performance, reliability, security and accessibility fail on displayed findings, and a full maintainability scan fails on contract violations. Changed-line maintainability scans fail on any displayed finding. Configured rule levels can change these defaults.
 - `--min-impact <low|medium|high|critical>` reports only findings at that level or above (see [Impact levels](#impact-levels)).
 - `--config <file>`, `--ignore <rule-id>` and `--workspace <name|path>` are described under [Configuration](#configuration); `--online` adds the [dependency checks](#dependency-checks).
 - `--write-baseline [file]` records the current findings and `--baseline [file]` reports only findings not recorded. The default file is `loadwise-baseline.json` in the checked directory, with one section per checker; the checker commands take the same flags and read or write only their own section. Entries match on rule, file and flagged code, with a count per entry so N recorded copies allow N findings. Refreshed JavaScript and TypeScript baselines also match after spacing changes and removal of optional statement-ending semicolons. Text output ends with `N baseline findings hidden.` and `--json` adds `baselineHidden`. A full comparison reports unmatched entries in `baselineStale`; a partial one, such as a changed-line or single-file scan, reports `null`. Refresh the baseline using its original scope and settings. Not combinable with `--fix`, and `--write-baseline` not with `--staged` or `--changed-since`. `loadwise rel migrations` keeps its own baseline.
+
+SARIF includes ordered trace locations, related locations and known source ranges. Optional locations that cannot be resolved are omitted. Trace steps omit the source snippets shown in local reports. Review exports before sharing them because related-location messages and replacement suggestions can contain source details. Rule descriptors carry default alert levels and registered Loadwise impact. Rules with reviewed weakness mappings carry CWE tags. Rule impact is a Loadwise label, while precision and numerical security scores require separate evidence. [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) · [CWE-79](https://cwe.mitre.org/data/definitions/79.html) · [CWE-89](https://cwe.mitre.org/data/definitions/89.html) · [CWE-918](https://cwe.mitre.org/data/definitions/918.html)
+
+SARIF replacement suggestions require an automatic, nonconflicting single-line change in a regular, in-project UTF-8 file of at most 1 MiB. All runs in the report verify original lines against a shared snapshot per target and record its SHA-256 hash. A consumer should check that the current file matches this hash before applying a replacement. Fix verification allows up to 256 distinct project and target path resolutions and 8 MiB of source reads per report. Missing paths count toward that limit. If verification exceeds either budget or cannot resolve a path for another reason, the report keeps every finding and leaves out replacement suggestions. GitHub Code Scanning documents support for code flows and can link related locations referenced in an alert message. Use a fix-capable SARIF viewer to inspect replacements. [GitHub's SARIF support](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
 
 **Exit codes:** **0** passed, **1** a checker met its exit threshold, **2** invalid input or configuration in any checker, a checker that produced no result, or a scan that skipped a file. A JavaScript or TypeScript file that does not parse, or whose analysis fails, is skipped while every other file is still reported; it is named on stderr and in a `skippedFiles` array of `{ file, reason }` in `--json` output (also with `--fix` and `--write-baseline`). `check` keeps that checker's findings, marks its SARIF run as not successful and emits a GitHub warning for each skipped file. A file that exists but cannot be read (the schema snapshot, `package.json`, a review directive) prints a note on stderr; an absent file stays silent.
 
@@ -678,6 +699,8 @@ npx loadwise perf --schema snapshot.json
 
 `--include-contextual`, `--ignore RULE` and `--json` work as in the other commands.
 
+For a local SQLite file, use `loadwise perf db --engine sqlite --sqlite-file app.sqlite --queries queries.sql`. Loadwise opens the file read-only with Node's SQLite module and returns `EXPLAIN QUERY PLAN` details for SELECT statements. It skips other statements, leaves the SELECTs unevaluated, and uses no project driver.
+
 <!-- loadwise:rules:start checker=performance group=database-inspection-optional -->
 
 | Rule                                                                                                                                    | Impact | What it flags                                                                |
@@ -686,6 +709,7 @@ npx loadwise perf --schema snapshot.json
 | <a id="db-missing-index"></a>[`db-missing-index`](docs/rules/performance/db-missing-index.md)                                           | high   | A query plan scans a table that a suggested index would let it seek.         |
 | <a id="db-seq-scan-heavy-table"></a>[`db-seq-scan-heavy-table`](docs/rules/performance/db-seq-scan-heavy-table.md)                      | high   | A large table is read by many sequential scans on the live database.         |
 | <a id="db-slow-query-plan"></a>[`db-slow-query-plan`](docs/rules/performance/db-slow-query-plan.md)                                     | high   | A plan uses full scans or large MySQL filesorts or temporary tables.         |
+| <a id="db-sqlite-large-scan"></a>[`db-sqlite-large-scan`](docs/rules/performance/db-sqlite-large-scan.md)                               | medium | A filtered SQLite query plans an unindexed scan of a large table.            |
 | <a id="db-unindexed-foreign-key"></a>[`db-unindexed-foreign-key`](docs/rules/performance/db-unindexed-foreign-key.md)                   | high   | A foreign key on the live database has no index that leads with its columns. |
 | <a id="db-unused-index"></a>[`db-unused-index`](docs/rules/performance/db-unused-index.md)                                              | low    | A database index has not been scanned since statistics were last reset.      |
 | <a id="mongo-collection-scan-observed"></a>[`mongo-collection-scan-observed`](docs/rules/performance/mongo-collection-scan-observed.md) | high   | Profiled MongoDB operations scanned a whole collection.                      |
@@ -731,6 +755,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 | <a id="floating-promise"></a>[`floating-promise`](docs/rules/reliability/floating-promise.md)                                                             | high     | A promise-returning call is neither awaited, returned nor handled, so its failure goes unseen.                                              |
 | <a id="go-defer-before-error-check"></a>[`go-defer-before-error-check`](docs/rules/reliability/go-defer-before-error-check.md)                            | high     | A Go defer closes a resource before its error is checked, so a failed open dereferences nil.                                                |
 | <a id="go-error-discarded"></a>[`go-error-discarded`](docs/rules/reliability/go-error-discarded.md)                                                       | high     | A Go error result is assigned to the blank identifier and never checked.                                                                    |
+| <a id="go-http-call-without-deadline"></a>[`go-http-call-without-deadline`](docs/rules/reliability/go-http-call-without-deadline.md)                      | low      | A Go HTTP handler calls net/http without a local request timeout or deadline.                                                               |
 | <a id="go-sql-rows-leaked"></a>[`go-sql-rows-leaked`](docs/rules/reliability/go-sql-rows-leaked.md)                                                       | high     | A Go database/sql Rows iterator exits successfully before exhaustion without closing.                                                       |
 | <a id="go-sql-rows-unchecked-err"></a>[`go-sql-rows-unchecked-err`](docs/rules/reliability/go-sql-rows-unchecked-err.md)                                  | high     | A Go database/sql Rows loop returns success without checking an iteration error.                                                            |
 | <a id="http-call-without-timeout"></a>[`http-call-without-timeout`](docs/rules/reliability/http-call-without-timeout.md)                                  | high     | A fetch or axios call has no timeout or abort signal.                                                                                       |
@@ -756,6 +781,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 | <a id="promise-return-escapes-catch"></a>[`promise-return-escapes-catch`](docs/rules/reliability/promise-return-escapes-catch.md)                         | high     | Returning a promise directly from a protected try block can bypass its catch on rejection.                                                  |
 | <a id="python-bare-except"></a>[`python-bare-except`](docs/rules/reliability/python-bare-except.md)                                                       | medium   | A bare except also catches SystemExit and KeyboardInterrupt, hiding shutdowns and bugs.                                                     |
 | <a id="python-mutated-mutable-default"></a>[`python-mutated-mutable-default`](docs/rules/reliability/python-mutated-mutable-default.md)                   | medium   | A function directly mutates an object shared as a default argument between calls.                                                           |
+| <a id="python-requests-without-timeout"></a>[`python-requests-without-timeout`](docs/rules/reliability/python-requests-without-timeout.md)                | low      | A direct Python requests call has no visible timeout or streaming policy.                                                                   |
 | <a id="python-swallowed-exception"></a>[`python-swallowed-exception`](docs/rules/reliability/python-swallowed-exception.md)                               | medium   | A Python except block only passes, so the failure is dropped silently.                                                                      |
 | <a id="query-runner-not-released"></a>[`query-runner-not-released`](docs/rules/reliability/query-runner-not-released.md)                                  | critical | A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.                                          |
 | <a id="react-async-effect-callback"></a>[`react-async-effect-callback`](docs/rules/reliability/react-async-effect-callback.md)                            | medium   | An async function is passed to useEffect, so its promise is treated as the cleanup function and its errors go unhandled.                    |
@@ -788,13 +814,15 @@ Some rules moved here from the performance and maintainability checkers and kept
 
 ## Migration safety
 
-`npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags potentially unsafe schema changes. It reads files only. `--dialect postgres|mysql|sqlite` selects the rule set, `--json` gives structured output, and `--ignore RULE` skips a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
+`npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags potentially unsafe schema changes. It reads files only. `--dialect postgres|mysql|sqlite|sqlserver` selects the rule set, `--json` gives structured output, and `--ignore RULE` skips a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
 
 SQLite checks detect drops and renames on existing tables. A rebuild avoids the drop finding when it disables foreign keys before an explicit transaction, uses an unfiltered `INSERT … SELECT *` with an implicit destination column order, swaps the replacement into place, and runs a schema-wide `foreign_key_check` immediately before committing and re-enabling enforcement. Confirm the check results, column mapping, constraints and indexes separately. SQLite-specific syntax outside the supported subset is identified as `migration-unparsed`. Hosted Turso and libSQL are not inferred as SQLite.
 
 SQLite migration contents must resolve inside the project root by default. Pass an external file or directory explicitly to check it. Dialect discovery can still inspect configured directories and provider metadata before applying this content boundary.
 
 Prisma and Drizzle migrations with a known provider use their own dialect. For generic migrations in a project with multiple plausible dialects, pass `--dialect` explicitly.
+
+For SQL Server, use `--dialect sqlserver`. Loadwise checks literal T-SQL and TypeORM query strings for a supported subset of offline rowstore index builds on existing tables. SQL Server migration files resolve inside the selected roots. Pass an external migration file or directory explicitly to check it. Unsupported statements are skipped without a rewrite.
 
 <!-- loadwise:rules:start checker=reliability group=migration-safety -->
 
@@ -812,6 +840,7 @@ Prisma and Drizzle migrations with a known provider use their own dialect. For g
 | <a id="migration-mysql-table-copy"></a>[`migration-mysql-table-copy`](docs/rules/reliability/migration-mysql-table-copy.md)                                  | critical | A MySQL ALTER copies the whole table.                                                  |
 | <a id="migration-not-null-without-default"></a>[`migration-not-null-without-default`](docs/rules/reliability/migration-not-null-without-default.md)          | high     | A NOT NULL column is added without a default, which fails once rows exist.             |
 | <a id="migration-set-not-null-scan"></a>[`migration-set-not-null-scan`](docs/rules/reliability/migration-set-not-null-scan.md)                               | high     | SET NOT NULL scans the whole table while holding a lock.                               |
+| <a id="migration-sqlserver-offline-index"></a>[`migration-sqlserver-offline-index`](docs/rules/reliability/migration-sqlserver-offline-index.md)             | high     | A SQL Server rowstore index may be built offline on an existing table.                 |
 | <a id="migration-table-access-exclusive-lock"></a>[`migration-table-access-exclusive-lock`](docs/rules/reliability/migration-table-access-exclusive-lock.md) | high     | LOCK TABLE takes an ACCESS EXCLUSIVE lock on an existing PostgreSQL table.             |
 | <a id="migration-table-rewrite-command"></a>[`migration-table-rewrite-command`](docs/rules/reliability/migration-table-rewrite-command.md)                   | critical | A migration runs VACUUM FULL, CLUSTER or REINDEX, which rewrites or locks the table.   |
 | <a id="migration-unparsed"></a>[`migration-unparsed`](docs/rules/reliability/migration-unparsed.md)                                                          | low      | A migration statement could not be parsed and needs a manual review.                   |
@@ -935,7 +964,7 @@ npx loadwise sec dockerfile Dockerfile # only inspect the named Dockerfile
 
 Run `loadwise sec deps --help`, `loadwise sec polyglot --help`, or `loadwise sec dockerfile --help` for the options specific to those checks.
 
-It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6, because the native engine finds less; `--engine native` (alias `--native`) prints a note that cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
+It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6. `--engine native` (alias `--native`) runs TypeScript 7. The two engines can differ in coverage, so rerun with `--engine js` when comparing findings or investigating an unexpected result. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
 
 ## Rules
 
@@ -1098,6 +1127,7 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 | <a id="a11y-aria-hidden-focus"></a>[`a11y-aria-hidden-focus`](docs/rules/accessibility/a11y-aria-hidden-focus.md)                            | high   | A control in the Tab order is hidden from assistive technology by aria-hidden.                                               |
 | <a id="a11y-button-missing-type"></a>[`a11y-button-missing-type`](docs/rules/accessibility/a11y-button-missing-type.md)                      | medium | A button associated with a form has a click handler but no explicit type, so clicking it can also submit the form.           |
 | <a id="a11y-clickable-non-interactive"></a>[`a11y-clickable-non-interactive`](docs/rules/accessibility/a11y-clickable-non-interactive.md)    | high   | A click handler sits on a non-interactive element without a role and keyboard support, so keyboard users cannot activate it. |
+| <a id="a11y-competing-autofocus"></a>[`a11y-competing-autofocus`](docs/rules/accessibility/a11y-competing-autofocus.md)                      | low    | More than one visible control requests autofocus in the same static document scope.                                          |
 | <a id="a11y-data-table-missing-headers"></a>[`a11y-data-table-missing-headers`](docs/rules/accessibility/a11y-data-table-missing-headers.md) | medium | A named rectangular data table has no header cells.                                                                          |
 | <a id="a11y-heading-level-skipped"></a>[`a11y-heading-level-skipped`](docs/rules/accessibility/a11y-heading-level-skipped.md)                | low    | A heading jumps more than one level down, which leaves a gap in the page outline.                                            |
 | <a id="a11y-html-missing-lang"></a>[`a11y-html-missing-lang`](docs/rules/accessibility/a11y-html-missing-lang.md)                            | medium | The html element has no lang attribute, so screen readers guess the pronunciation.                                           |

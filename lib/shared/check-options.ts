@@ -1,0 +1,68 @@
+import { parseArgs } from 'node:util';
+import type { ParseArgsOptionsConfig } from 'node:util';
+import { extractBaselineFlags } from './reporting/baseline-flags.js';
+
+export const checkOptions = {
+  help: { type: 'boolean', short: 'h' },
+  json: { type: 'boolean' },
+  review: { type: 'boolean' },
+  format: { type: 'string' },
+  online: { type: 'boolean' },
+  'include-contextual': { type: 'boolean' },
+  staged: { type: 'boolean' },
+  uncommitted: { type: 'boolean' },
+  'changed-since': { type: 'string' },
+  'fail-on': { type: 'string' },
+  'min-impact': { type: 'string' },
+  only: { type: 'string' },
+  skip: { type: 'string' },
+  config: { type: 'string' },
+  ignore: { type: 'string', multiple: true, default: [] },
+  workspace: { type: 'string', multiple: true, default: [] },
+  'report-crashes': { type: 'boolean' },
+} satisfies ParseArgsOptionsConfig;
+
+export const crashReportOption = '--report-crashes';
+
+export const recognizedCommands = new Set([
+  'check',
+  'perf',
+  'rel',
+  'maint',
+  'sec',
+  'a11y',
+  'fix',
+  'explain',
+  'report-fp',
+  'lsp',
+  'editor',
+  'agent',
+  'completion',
+  '--version',
+  '-v',
+  '--help',
+  '-h',
+]);
+
+export function commandTag(rawCommand: string | undefined): string {
+  return rawCommand && recognizedCommands.has(rawCommand) ? rawCommand : 'check';
+}
+
+function checkArguments(args: readonly string[]): readonly string[] | undefined {
+  if (commandTag(args[0]) !== 'check') return;
+  return args[0] === 'check' ? args.slice(1) : args;
+}
+
+export function checkCrashFlag(args: readonly string[]): boolean {
+  const checkArgs = checkArguments(args);
+  if (!checkArgs?.includes(crashReportOption)) return false;
+  try {
+    const { args: parsedArgs } = extractBaselineFlags(checkArgs);
+    return (
+      parseArgs({ args: parsedArgs, allowPositionals: true, options: checkOptions }).values['report-crashes'] === true
+    );
+  } catch {
+    // Let the check command report invalid or ambiguous arguments without opting in.
+    return false;
+  }
+}

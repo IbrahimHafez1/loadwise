@@ -31,6 +31,7 @@ Manifest repositories: 17
 | db-missing-index                     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | db-seq-scan-heavy-table              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | db-slow-query-plan                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| db-sqlite-large-scan                 | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | db-unindexed-foreign-key             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | db-unused-index                      | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | dom-listener-without-cleanup         | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -145,6 +146,7 @@ Manifest repositories: 17
 | drizzle-unfiltered-write              | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | drizzle-write-preflight               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | file-handle-not-closed                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| go-http-call-without-deadline         | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | interval-not-cleared                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | invalid-typeof-comparison             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | loop-index-past-length                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -160,6 +162,7 @@ Manifest repositories: 17
 | migration-mysql-table-copy            | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-not-null-without-default    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-set-not-null-scan           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-sqlserver-offline-index     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | migration-table-access-exclusive-lock | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | migration-table-rewrite-command       | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-unparsed                    | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -176,6 +179,7 @@ Manifest repositories: 17
 | prisma-dependent-writes               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | prisma-read-modify-write              | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | prisma-transaction-client-escape      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| python-requests-without-timeout       | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | query-runner-not-released             | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | react-async-effect-callback           | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | react-effect-sets-state-every-render  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -334,6 +338,7 @@ Manifest repositories: 17
 | ------------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | a11y-aria-hidden-focus          | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-button-missing-type        | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| a11y-competing-autofocus        | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-data-table-missing-headers | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-heading-level-skipped      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-input-missing-autocomplete | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |

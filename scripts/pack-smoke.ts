@@ -233,6 +233,24 @@ function checkBinShim(project: string): void {
   }
 }
 
+function checkNodeScan(project: string): void {
+  const script = [
+    "import { scan } from 'loadwise';",
+    "const result = await scan({ checkers: ['performance'] });",
+    'console.log(JSON.stringify(result));',
+  ].join('\n');
+  const output = runNode(['--input-type=module', '-e', script], project);
+  if (output.status !== 0) throw new Error(`Node scan import failed: ${describe(output)}`);
+  const result = parseJson(output.stdout, 'loadwise');
+  if (!isRecord(result) || result.status !== 'complete' || result.exitCode !== 1 || !isRecord(result.report))
+    throw new Error(`Node scan returned an unexpected result: ${output.stdout}`);
+  expectRule(
+    findingRules(result.report.performance, 'Node scan performance'),
+    EXPECTED_CHECK_RULES.performance,
+    'Node scan',
+  );
+}
+
 function checkAllPillars(cli: string, project: string): void {
   const check = runNode([cli, 'check', '--json'], project);
   if (check.status !== 1) throw new Error(`loadwise check --json should exit 1 with findings: ${describe(check)}`);
@@ -331,6 +349,7 @@ function main(packagedFile?: string): number {
     const cli = path.join(project, 'node_modules', 'loadwise', 'dist', 'bin', 'loadwise.js');
     step('npm exec loadwise --version', () => checkBinShim(project));
     step('loadwise check --json reports all five pillars', () => checkAllPillars(cli, project));
+    step('installed package exposes the read-only Node scan', () => checkNodeScan(project));
     step('polyglot rule files are installed', () => checkPolyglotFiles(project));
     step('polyglot rules run on Python', () => checkPolyglot(cli, project));
     step('plugin hook reports the edited files', () => checkPluginHook(project));

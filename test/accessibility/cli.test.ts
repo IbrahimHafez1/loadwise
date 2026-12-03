@@ -88,7 +88,10 @@ test('check --only a11y skips a backend-only project with a note and a null repo
   ]);
   const unknownWorkspace = run(directory, ['check', '--only', 'a11y', '--json', '--workspace', 'missing']);
   assert.equal(unknownWorkspace.status, 2, unknownWorkspace.stderr);
-  assert.equal(JSON.parse(unknownWorkspace.stdout)._coverage, undefined);
+  assert.deepEqual(JSON.parse(unknownWorkspace.stdout), {
+    accessibility: null,
+    _coverage: { accessibility: { status: 'incomplete', exitCode: 2 } },
+  });
 });
 
 test('a11y on a backend-only project reports no findings', (context) => {
