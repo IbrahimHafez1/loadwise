@@ -221,6 +221,38 @@ test('an infrastructure directory needs no TypeScript config for its security ch
   }
 });
 
+test('changed-only finds an untracked Dockerfile without reading ignored files', (context) => {
+  const root = repository(context, { '.gitignore': '.env\n' });
+  const commit = spawnSync(
+    'git',
+    ['-C', root, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', 'commit', '-qm', 'base'],
+    { encoding: 'utf8' },
+  );
+  assert.equal(commit.status, 0, commit.stderr);
+  fs.writeFileSync(path.join(root, 'Dockerfile'), rootDockerfile);
+  fs.writeFileSync(path.join(root, '.env'), 'DEMO_VALUE=enabled\n');
+  const changed = sec(root, '--changed-since', 'HEAD', '--json');
+  assert.equal(changed.status, 1, changed.stderr);
+  const report = parseSecReport(changed.stdout);
+  assert.equal(report.scannedFiles, 1);
+  assert.deepEqual(
+    report.findings.map(({ file, ruleId }) => [file, ruleId]),
+    [['Dockerfile', 'dockerfile-runs-as-root']],
+  );
+});
+
+test('an explicitly named Dockerfile is scanned without other project files', (context) => {
+  const root = repository(context, { Dockerfile: rootDockerfile, 'other.Dockerfile': rootDockerfile });
+  const result = sec(root, 'dockerfile', 'Dockerfile', '--json');
+  assert.equal(result.status, 1, result.stderr);
+  const report = parseSecReport(result.stdout);
+  assert.equal(report.scannedFiles, 1);
+  assert.deepEqual(
+    report.findings.map(({ file, ruleId }) => [file, ruleId]),
+    [['Dockerfile', 'dockerfile-runs-as-root']],
+  );
+});
+
 test('a tracked source folder named like build output is scanned; build output at the root is not', (context) => {
   const root = repository(context, {
     'src/build/settings.yaml': `token: ${syntheticToken}\n`,

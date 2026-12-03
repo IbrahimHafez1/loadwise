@@ -39,7 +39,7 @@ To scan Loadwise itself, run `node dist/bin/loadwise.js check --config scripts/s
 
 ## Source conventions
 
-The CLI and checkers are TypeScript (`.ts`) compiled by `npm run build` to ES modules (`.js`) under `dist/`. The security example tables under `lib/security/examples/` are `.cts` compiled to CommonJS (`.cjs`). `npm test` builds first and `npm run typecheck` checks without emitting. Import with the runtime extension (`.js` or `.cjs`). The compiler runs in `strict` mode.
+The CLI, checkers and security example tables are TypeScript (`.ts`) compiled by `npm run build` to ES modules (`.js`) under `dist/`. `npm test` builds first and `npm run typecheck` checks without emitting. Import with the runtime extension (`.js` or `.cjs`). The compiler runs in `strict` mode.
 
 - Write ES `import`/`export`, with imports at the top of the file. Oxlint rejects `require()`. Where load order or startup cost forbids a top-level import (the compiler must be chosen before the rules load, and `maint --staged` must not load TypeScript), load lazily in an async function with `await import()`.
 - No `any` and no `as` assertions (`as const` is fine) in new code. Narrow with type guards, give a function a precise type, or use overloads. A deliberate exception needs a lint-disable comment that says why.
@@ -105,6 +105,8 @@ When moving a published rule page, keep a one-link Markdown alias at its old Git
 ## Before Opening a Pull Request
 
 For a new rule or a large change, open an issue first so we can agree on the approach. Small fixes can go straight to a pull request. Report a vulnerability in Loadwise privately as [SECURITY.md](SECURITY.md) describes, not in an issue.
+
+Use the [rule request form](https://github.com/IbrahimHafez1/loadwise/issues/new?template=rule-request.yml) to propose a rule or edit. The [rule and fix walkthrough](docs/contributing.mdx#walkthrough-from-a-rule-to-a-verified-fix) traces an existing finding through its detector, report, editor guidance and fix tests.
 
 Run the full verification suite from the repository root:
 
