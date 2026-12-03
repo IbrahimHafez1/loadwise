@@ -144,150 +144,17 @@ function forEachChildOf<Result>(node: Node, visit: (child: Node) => Result | und
   return node.forEachChild(visit);
 }
 
-const leadingTriviaPattern = /^(?:\s+|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*/;
-const typeTagPattern = /@type\s*\{/;
-
-function sourceTextOf(node: Node): string {
-  let root = node;
-  while (root.parent) root = root.parent;
-  return 'text' in root && typeof root.text === 'string' ? root.text : '';
-}
-
-// The native tree drops JSDoc, so a JavaScript type annotation is recovered from the comments before the node.
-function leadingCommentText(node: Node): string {
-  return leadingTriviaPattern.exec(sourceTextOf(node).slice(node.pos))?.[0] ?? '';
-}
-
-// A JSDoc cast `/** @type {T} */ (value)` annotates the parenthesised node itself, so that node is not peeled.
-function skipParentheses(node: Expression, excludeJSDocTypeAssertions?: boolean): Expression {
+// The native parser folds JSDoc into the tree for JavaScript files: `@type` and `@param {T}` become the
+// declaration's `type`, and a JSDoc cast becomes `(value as T)`. Nothing is left to recover from comments.
+function skipParentheses(node: Expression): Expression {
   let current = node;
-  while (guards.isParenthesizedExpression(current)) {
-    if (excludeJSDocTypeAssertions && typeTagPattern.test(leadingCommentText(current))) break;
-    current = current.expression;
+  for (;;) {
+    if (guards.isParenthesizedExpression(current)) current = current.expression;
+    // `/** @satisfies {T} */ (value)` is not a type assertion in TypeScript; in JavaScript only JSDoc yields this node.
+    else if (guards.isSatisfiesExpression(current) && current.flags & ast.NodeFlags.JavaScriptFile)
+      current = current.expression;
+    else return current;
   }
-  return current;
-}
-
-// A variable's `@type` tag sits before its statement, not before the declaration.
-function jsDocTypeOwner(node: Node): Node {
-  const list = node.parent;
-  const isListed =
-    node.kind === ast.SyntaxKind.VariableDeclaration && list?.kind === ast.SyntaxKind.VariableDeclarationList;
-  return isListed && list.parent ? list.parent : node;
-}
-
-// Only truthiness is read from the result: whether the node carries an `@type {T}` annotation.
-function getJSDocType(node: Node): TypeScript.TypeNode | undefined {
-  const annotated = typeTagPattern.test(leadingCommentText(jsDocTypeOwner(node)));
-  // oxlint-disable-next-line typescript/consistent-type-assertions -- a presence marker stands in for the dropped type node
-  return annotated ? (node as TypeScript.TypeNode) : undefined;
-}
-
-// A function expression or arrow takes its JSDoc from the declaration, assignment, property or export around it.
-const transparentJSDocHosts = new Set<number>([
-  ast.SyntaxKind.ParenthesizedExpression,
-  ast.SyntaxKind.VariableDeclaration,
-  ast.SyntaxKind.PropertyAssignment,
-  ast.SyntaxKind.PropertyDeclaration,
-  ast.SyntaxKind.BinaryExpression,
-  ast.SyntaxKind.ExpressionStatement,
-  ast.SyntaxKind.ExportAssignment,
-  ast.SyntaxKind.ReturnStatement,
-]);
-
-function functionJSDocText(owner: Node): string {
-  const isExpression = owner.kind === ast.SyntaxKind.FunctionExpression || owner.kind === ast.SyntaxKind.ArrowFunction;
-  let text = leadingCommentText(owner);
-  if (!isExpression) return text;
-  for (let host = owner.parent; host && transparentJSDocHosts.has(host.kind); host = host.parent) {
-    text += leadingCommentText(jsDocTypeOwner(host));
-  }
-  return text;
-}
-
-interface ParamTag {
-  name: string | undefined;
-  typed: boolean;
-}
-
-// Index of the brace closing the one at the start of the text, or -1 when it never closes.
-function closingBraceIndex(text: string): number {
-  let depth = 0;
-  for (let index = 0; index < text.length; index++) {
-    if (text[index] === '{') depth++;
-    if (text[index] === '}' && --depth === 0) return index;
-  }
-  return -1;
-}
-
-// Every `@param` tag keeps its position; whether it carries a `{type}` expression is read separately.
-function parseParamTags(jsDocText: string): ParamTag[] {
-  const tags: ParamTag[] = [];
-  for (const segment of jsDocText.split(/@param\b/).slice(1)) {
-    let rest = segment.trimStart();
-    let typed = false;
-    if (rest.startsWith('{')) {
-      const close = closingBraceIndex(rest);
-      typed = close !== -1;
-      rest = close === -1 ? '' : rest.slice(close + 1);
-    }
-    const name = /^\s*\[?([\w$.]+)/.exec(rest)?.[1];
-    if (name?.includes('.')) continue;
-    tags.push({ name, typed });
-  }
-  return tags;
-}
-
-function parameterIdentifierName(parameter: Node): string | undefined {
-  const parameterName = 'name' in parameter ? parameter.name : undefined;
-  if (typeof parameterName !== 'object' || parameterName === null) return undefined;
-  const isIdentifier = 'kind' in parameterName && parameterName.kind === ast.SyntaxKind.Identifier;
-  return isIdentifier && 'text' in parameterName && typeof parameterName.text === 'string'
-    ? parameterName.text
-    : undefined;
-}
-
-function isBindingPatternParameter(parameter: Node): boolean {
-  const parameterName = 'name' in parameter ? parameter.name : undefined;
-  return (
-    typeof parameterName === 'object' &&
-    parameterName !== null &&
-    'kind' in parameterName &&
-    (parameterName.kind === ast.SyntaxKind.ObjectBindingPattern ||
-      parameterName.kind === ast.SyntaxKind.ArrayBindingPattern)
-  );
-}
-
-// Once a function's JSDoc types at least one parameter, anything that cannot be matched with confidence
-// (missing name, count mismatch) counts as annotated, so unusual JSDoc layouts err toward quiet.
-function isParameterAnnotated(parameter: Node, owner: Node, tags: readonly ParamTag[]): boolean {
-  if (!tags.some((tag) => tag.typed)) return false;
-  if (isBindingPatternParameter(parameter)) {
-    const parameters: readonly Node[] =
-      'parameters' in owner && Array.isArray(owner.parameters) ? owner.parameters : [];
-    const position = parameters.indexOf(parameter);
-    if (position === -1 || position >= tags.length) return true;
-    return tags[position].typed;
-  }
-  const name = parameterIdentifierName(parameter);
-  const tag = name === undefined ? undefined : tags.find((candidate) => candidate.name === name);
-  return tag === undefined ? true : tag.typed;
-}
-
-// Likewise, a `@param {T} name` tag in the comment before the function. As in TypeScript, an identifier
-// parameter matches by name and a binding pattern matches the `@param` tag at its position.
-function getJSDocParameterTags(parameter: Node): readonly TypeScript.JSDocParameterTag[] {
-  const owner = parameter.parent;
-  if (!owner || parameter.kind !== ast.SyntaxKind.Parameter) return [];
-  const tags = parseParamTags(functionJSDocText(owner));
-  if (!isParameterAnnotated(parameter, owner, tags)) return [];
-  const presenceTag: unknown = { typeExpression: parameter };
-  return isParameterTag(presenceTag) ? [presenceTag] : [];
-}
-
-// The rules read only whether a tag carries a type expression, so a marker with that field stands in for the tag.
-function isParameterTag(value: unknown): value is TypeScript.JSDocParameterTag {
-  return typeof value === 'object' && value !== null && 'typeExpression' in value;
 }
 
 const nativeSyntax: Partial<typeof TypeScript> = {
@@ -319,8 +186,8 @@ const nativeSyntax: Partial<typeof TypeScript> = {
   isParameterPropertyDeclaration,
   getModeForUsageLocation: (file: SourceFile) => file.impliedNodeFormat,
   skipParentheses,
-  getJSDocType,
-  getJSDocParameterTags,
+  getJSDocType: () => undefined,
+  getJSDocParameterTags: () => [],
   getDecorators,
   canHaveDecorators,
   getModifiers,

@@ -6,6 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import type { TestContext } from 'node:test';
+import type { Node } from 'typescript';
+import { ts } from '../../lib/performance/engine/compiler.js';
+import type { SourceAnalyzer } from '../../lib/performance/types/source-analyzer.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { analyzer } from '../../lib/security/cli.js';
 import { analyzeNative } from '../../lib/performance/engine/native.js';
@@ -464,8 +467,8 @@ test('native recognizes global evaluator bindings with finite arithmetic inputs'
   assert.deepEqual(evaluatorFindings(native.result), evaluatorFindings(js.result));
 });
 
-// The native tree drops JSDoc, so the adapter recovers `@param {T}` and `@type {T}` from comments; a
-// bare untyped base stays reported in JavaScript, as in the JS engine.
+// The native parser folds JSDoc into the tree for JavaScript files; a bare untyped base stays reported in
+// JavaScript, as in the JS engine.
 test(
   'knex member on a JSDoc-typed JavaScript base stays quiet under native (bare untyped base reports)',
   {
@@ -538,3 +541,130 @@ test(
     assert.deepEqual(lines(runCli(directory, 'native', ['--include-contextual']).result), [6, 12]);
   },
 );
+
+const knexLocations = (report: ParityReport) =>
+  report.findings
+    .filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text')
+    .map(({ file, line }) => `${path.basename(file ?? '')}:${line}`)
+    .sort();
+
+// Only the parameter or variable a JSDoc tag types counts as annotated; comments that are not JSDoc, tags in
+// prose and tags in another declaration's block do not.
+test('knex member JSDoc tag placement matches across engines', { skip: nativeSkip }, (context) => {
+  const directory = makeProject(context, {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { allowJs: true, target: 'ES2022' },
+      files: ['tags.js', 'typed.ts'],
+    }),
+    'tags.js': [
+      '/** @param {string} value */',
+      'function partial(db, value) { db.knex.raw("select " + value); }',
+      '/* @param {any} db */',
+      'function plainComment(db, value) { db.knex.raw("select " + value); }',
+      'function sameLine(db, value) { /** @type {any} */',
+      '  db.knex.raw("select " + value); }',
+      '/** @param {any} db */',
+      '/** @param {string} value */',
+      'function lastBlock(db, value) { db.knex.raw("select " + value); }',
+      '/**',
+      ' * @callback Handler',
+      ' * @param {any} db',
+      ' */',
+      'function callbackBlock(db, value) { db.knex.raw("select " + value); }',
+      'function satisfied(db, value) { /** @satisfies {any} */ (db).knex.raw("select " + value); }',
+      '/** Pass `@param {any} db` to run it. */',
+      'function prose(db, value) { db.knex.raw("select " + value); }',
+      '/**',
+      ' * @param {string} db',
+      ' * @param {any} db',
+      ' */',
+      'function duplicate(db, value) { db.knex.raw("select " + value); }',
+    ].join('\n'),
+    'typed.ts': [
+      '/** @param {any} db */',
+      'function jsdocOnly(db, value: string) { db.knex.raw("select " + value); }',
+    ].join('\n'),
+  });
+  const js = knexLocations(runCli(directory, 'js', ['--include-contextual']).result);
+  const native = knexLocations(runCli(directory, 'native', ['--include-contextual']).result);
+  assert.deepEqual(native, js);
+  // The duplicate `@param` block stays quiet in both engines; the other placements report.
+  assert.deepEqual(js, [
+    'tags.js:14',
+    'tags.js:15',
+    'tags.js:17',
+    'tags.js:2',
+    'tags.js:4',
+    'tags.js:6',
+    'tags.js:9',
+    'typed.ts:2',
+  ]);
+});
+
+// A native compiler difference: the JS engine reads the JSDoc before the statement as typing the arrow's
+// parameters, the native compiler does not attach it, so the JS engine stays quiet and native reports.
+test(
+  'knex member on a parameter of a function assigned to a property differs between engines',
+  {
+    skip: nativeSkip,
+  },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, target: 'ES2022' }, files: ['assigned.js'] }),
+      'assigned.js': [
+        'const holder = {};',
+        '/** @param {any} db */',
+        'const assigned = (holder.fn = (db, value) => db.knex.raw("select " + value));',
+      ].join('\n'),
+    });
+    assert.deepEqual(knexLocations(runCli(directory, 'js', ['--include-contextual']).result), []);
+    assert.deepEqual(knexLocations(runCli(directory, 'native', ['--include-contextual']).result), ['assigned.js:3']);
+  },
+);
+
+// A native compiler difference: it folds `@type` on a `this.x = value` assignment into the property's type,
+// so the member stays quiet; the JS engine does not and reports.
+test(
+  'knex member on a constructor property typed by a JSDoc tag differs between engines',
+  {
+    skip: nativeSkip,
+  },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, target: 'ES2022' }, files: ['legacy.js'] }),
+      'legacy.js': [
+        'function Legacy(db) { /** @type {any} */ this.db = db; }',
+        'Legacy.prototype.run = function (value) { this.db.knex.raw("select " + value); };',
+      ].join('\n'),
+    });
+    assert.deepEqual(knexLocations(runCli(directory, 'js', ['--include-contextual']).result), ['legacy.js:2']);
+    assert.deepEqual(knexLocations(runCli(directory, 'native', ['--include-contextual']).result), []);
+  },
+);
+
+// The adapter reads no comments, so the native tree itself must carry the JSDoc types the rules rely on.
+test('the native tree folds JSDoc types into JavaScript files', { skip: nativeSkip }, (context) => {
+  const directory = makeProject(context);
+  const file = path.join(directory, 'folded.js');
+  fs.writeFileSync(
+    file,
+    ['/** @param {any} db */', 'function typed(db) { return /** @type {any} */ (db); }'].join('\n'),
+  );
+  const kinds: string[] = [];
+  let parameterType: unknown;
+  const probe: SourceAnalyzer = {
+    pillar: 'security',
+    analyzeFile(_program, sourceFile) {
+      const visit = (node: Node): void => {
+        if (ts.isParameter(node)) parameterType = node.type;
+        kinds.push(ts.SyntaxKind[node.kind]);
+        ts.forEachChild(node, visit);
+      };
+      visit(sourceFile);
+      return [];
+    },
+  };
+  analyzeNative({ files: [file], fallback: true, analyzers: [probe] });
+  assert.ok(parameterType, 'the parameter carries its JSDoc type');
+  assert.ok(kinds.includes('AsExpression'), 'a JSDoc cast becomes an as expression');
+});

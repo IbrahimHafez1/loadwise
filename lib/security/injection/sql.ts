@@ -546,7 +546,7 @@ function isUntypedKnexMember(receiver: Expression | undefined, context: Security
   if (!ts.isIdentifier(base) && !ts.isPropertyAccessExpression(base)) return false; // no symbol: its annotation cannot be checked
   const baseName = ts.isPropertyAccessExpression(base) ? base.name : base;
   const declarations = context.checker.getSymbolAtLocation(baseName)?.declarations ?? [];
-  return declarations.every((declaration) => !isAnnotated(declaration));
+  return declarations.length > 0 && declarations.every((declaration) => !isAnnotated(declaration));
 }
 
 function knexText(

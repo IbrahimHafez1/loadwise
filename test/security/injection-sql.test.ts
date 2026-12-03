@@ -317,6 +317,25 @@ test('JSDoc annotated receivers in JavaScript stay quiet like TypeScript annotat
   );
 });
 
+test('explicit any roots keep the knex member quiet', () => {
+  const source = [
+    'function parameter(deps: any, value: string) { deps.db.knex.raw("select " + value); }',
+    'function thisTyped(this: any, value: string) { this.db.knex.raw("select " + value); }',
+    'function nested(deps: { db: any }, value: string) { deps.db.inner.knex.raw("select " + value); }',
+  ].join('\n');
+  assert.deepEqual(sqlFindings(source), []);
+  const jsSource = ['/** @this {any} */', 'function thisTagged(value) { this.db.knex.raw("select " + value); }'].join(
+    '\n',
+  );
+  const findings = withProgram('', { 'store.js': jsSource }, (program: ProgramAdapter) =>
+    analyzeFile(program, sourceFileNamed(program, 'store.js')),
+  );
+  assert.deepEqual(
+    findings.filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text'),
+    [],
+  );
+});
+
 test('an indexed property annotated any stays quiet like its dotted form', () => {
   const source = [
     'function dotted(deps: { db: any }, value: string) { deps.db.knex.raw("select " + value); }',
