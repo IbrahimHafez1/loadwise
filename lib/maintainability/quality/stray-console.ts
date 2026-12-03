@@ -1,5 +1,6 @@
 import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import ts from 'typescript';
+import { strayConsoleMethods } from '../../shared/reporting/stray-console-methods.js';
 import { walkNodes } from '../analysis/walk.js';
 import { hasModifier } from './modifiers.js';
 import { toolingConsoleContext } from './console-tooling.js';
@@ -14,7 +15,7 @@ import {
 import type { CallExpression, CompilerOptions, Expression, Node, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
 
-const CONSOLE_METHODS = new Set(['log', 'info', 'debug', 'warn', 'error', 'trace', 'dir', 'table']);
+const CONSOLE_METHODS = new Set<string>(strayConsoleMethods);
 // Output of these methods goes to stderr; the rest goes to stdout.
 const STDERR_METHODS = new Set(['warn', 'error', 'trace']);
 
@@ -450,7 +451,12 @@ function isReportable(node: Node, sourceFile: SourceFile): boolean {
   );
 }
 
-function checkStrayConsole(sourceFile: SourceFile, file: string, options: CompilerOptions): Finding[] {
+function checkStrayConsole(
+  sourceFile: SourceFile,
+  file: string,
+  options: CompilerOptions,
+  allowedMethods: readonly string[] = [],
+): Finding[] {
   const normalized = file.replaceAll('\\', '/');
   if (
     testPathKindInProject(sourceFile.fileName, () => file) ||
@@ -471,7 +477,7 @@ function checkStrayConsole(sourceFile: SourceFile, file: string, options: Compil
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
     const method = consoleMethodOf(node);
-    if (!method || !isReportable(node, sourceFile)) return;
+    if (!method || allowedMethods.includes(method) || !isReportable(node, sourceFile)) return;
     const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
     if (isDisabled(position.line + 1) || oxlintExceptions.has(position.line + 1) || isTooling(node)) return;
     findings.push({

@@ -18,10 +18,10 @@ A line comment such as `// oxlint-disable-next-line no-console` exempts console 
 
 ## Configuration
 
-Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
+`allowedMethods` lists the console methods your project uses intentionally. It defaults to an empty list. Supported names are `log`, `info`, `debug`, `warn`, `error`, `trace`, `dir` and `table`. A matching file override can replace the list. For example, this configuration permits `console.error` and keeps `console.log` reportable.
 
 ```json
 {
-  "rules": { "stray-console": "off" }
+  "rules": { "stray-console": { "level": "warn", "options": { "allowedMethods": ["error"] } } }
 }
 ```
