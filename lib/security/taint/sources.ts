@@ -8,6 +8,7 @@ import {
   isPagesApiHandler,
   isServerAction,
 } from '../../performance/request/request-handlers.js';
+import { constInitializer } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
 import type {
   CallExpression,
@@ -93,6 +94,20 @@ const honoContext: TaintContainer = {
 };
 // A server action's `FormData` argument: every entry is client text.
 const formData: TaintContainer = { calls: { get: scalar, getAll: whole } };
+const oakContext: TaintContainer = {
+  fields: {
+    request: {
+      fields: {
+        url: { fields: { searchParams, pathname: scalar, search: scalar } },
+        headers: { calls: { get: scalar } },
+        body: { calls: { json: whole, text: scalar } },
+      },
+    },
+    cookies: { calls: { get: scalar } },
+  },
+};
+const oakRouterContext: TaintContainer = { fields: { ...oakContext.fields, params: whole } };
+const oakModule = /^(?:@oakserver\/oak|(?:jsr:)?@oak\/oak(?:@[^/]+)?(?:\/(context|router))?)$/;
 // The second argument of an App Router handler carries the dynamic route segments.
 const nextRouteContext: TaintContainer = { fields: { params: whole } };
 const trpcOptions: TaintContainer = { fields: { input: whole } };
@@ -224,7 +239,14 @@ function typedSource(parameter: ParameterDeclaration, checker: CheckerAdapter): 
   const type = parameter.type;
   if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
   const binding = importedFrom(type.typeName, checker);
-  const container = binding?.exported === undefined ? undefined : typedRequests[binding.module]?.[binding.exported];
+  if (binding?.exported === undefined) return;
+  const oak = oakModule.exec(binding.module);
+  const container =
+    oak && binding.exported === 'Context' && oak[1] !== 'router'
+      ? oakContext
+      : oak && binding.exported === 'RouterContext' && oak[1] !== 'context'
+        ? oakRouterContext
+        : typedRequests[binding.module]?.[binding.exported];
   return container && { container, label: parameter.name.getText() };
 }
 
@@ -238,6 +260,21 @@ function isRouteCallback(fn: SignatureDeclaration, withPath: boolean) {
   if (!ts.isPropertyAccessExpression(callee) || !routeMethods.has(callee.name.text)) return false;
   const [route] = call.arguments;
   return !withPath || (ts.isStringLiteralLike(route) && route.text.startsWith('/'));
+}
+
+function isOakRouterHandler(fn: SignatureDeclaration, checker: CheckerAdapter): boolean {
+  const call = fn.parent;
+  if (!isRouteCallback(fn, true) || !ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression))
+    return false;
+  const receiver = ts.skipOuterExpressions(call.expression.expression);
+  const constructor = ts.isIdentifier(receiver) ? constInitializer(receiver, checker) : receiver;
+  if (!constructor || !ts.isNewExpression(constructor)) return false;
+  const target = ts.skipOuterExpressions(constructor.expression);
+  const namespace = ts.isPropertyAccessExpression(target) && target.name.text === 'Router';
+  const binding = importedFrom(namespace ? target.expression : target, checker);
+  if (!binding || binding.exported !== (namespace ? '*' : 'Router')) return false;
+  const oak = oakModule.exec(binding.module);
+  return !!oak && oak[1] !== 'context';
 }
 
 // `.query(({ input }) => ...)` or `.mutation(...)` on a chain that declared `.input(schema)`.
@@ -276,12 +313,12 @@ function isNextRouteFile(fn: Node) {
   return /(?:^|[/\\])route\.[cm]?[jt]sx?$/.test(fn.getSourceFile().fileName);
 }
 
-// The first parameter's model for handlers recognised by how they are registered (Hono, Fastify,
-// Pages API).
-function registeredHandlerRequest(fn: Node): TaintContainer | undefined {
+// The first parameter's model for handlers recognised by how they are registered.
+function registeredHandlerRequest(fn: SignatureDeclaration, checker: CheckerAdapter): TaintContainer | undefined {
   if (isHonoHandler(fn)) return honoContext;
   if (isFastifyHandler(fn)) return fastifyRequest;
   if (isPagesApiHandler(fn)) return expressRequest;
+  if (isOakRouterHandler(fn, checker)) return oakRouterContext;
 }
 
 const h3WholeCalls = new Set(['readBody', 'getQuery', 'getRouterParams', 'getHeaders', 'readFormData']);
@@ -329,7 +366,11 @@ function socketSource(
   return index === 0 ? { taint: 'whole', label } : undefined;
 }
 
-function shapeSource(parameter: ParameterDeclaration, fn: SignatureDeclaration): ParameterSource | undefined {
+function shapeSource(
+  parameter: ParameterDeclaration,
+  fn: SignatureDeclaration,
+  checker: CheckerAdapter,
+): ParameterSource | undefined {
   const index = fn.parameters.indexOf(parameter);
   const name = ts.isIdentifier(parameter.name) ? parameter.name.text : undefined;
   if (isServerAction(fn))
@@ -344,7 +385,7 @@ function shapeSource(parameter: ParameterDeclaration, fn: SignatureDeclaration):
   if (isGraphqlResolverArgs(parameter, fn, index)) return { taint: 'whole', label: parameter.name.getText() };
   if (index !== 0) return;
   const label = parameter.name.getText();
-  const registered = registeredHandlerRequest(fn);
+  const registered = registeredHandlerRequest(fn, checker);
   if (registered) return { container: registered, label };
   const second = fn.parameters[1]?.name;
   const secondName = second && ts.isIdentifier(second) ? second.text : undefined;
@@ -364,7 +405,7 @@ function parameterSource(parameter: ParameterDeclaration, checker: CheckerAdapte
   if (!ts.isFunctionLike(fn)) return;
   const nest = nestSource(parameter, checker);
   if (nest !== undefined) return nest;
-  return typedSource(parameter, checker) ?? shapeSource(parameter, fn);
+  return typedSource(parameter, checker) ?? shapeSource(parameter, fn, checker);
 }
 
 export { parameterSource, h3SourceCall };

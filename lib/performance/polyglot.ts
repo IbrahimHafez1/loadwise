@@ -51,7 +51,7 @@ const excludedDirectoryNames = new Set([
   '.worktrees',
 ]);
 
-type IgnoreCheck = (fileBase: string, file: string) => boolean;
+type IgnoreCheck = (fileBase: string, file: string, subtree?: boolean) => boolean;
 
 async function collectNonIgnoredDirectory(
   directory: string,
@@ -65,7 +65,7 @@ async function collectNonIgnoredDirectory(
     const fullPath = path.join(directory, entry.name);
     if (entry.isDirectory()) {
       if (excludedDirectoryNames.has(entry.name)) continue;
-      if (isIgnored(process.cwd(), fullPath)) {
+      if (isIgnored(process.cwd(), fullPath, true)) {
         allKept = false;
         continue;
       }

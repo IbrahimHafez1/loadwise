@@ -9,7 +9,7 @@ const javaDesModeEvidenceRule = 'java-des-cipher-mode-evidence';
 /** Run ast-grep polyglot security checks on the given files or directories. */
 async function checkSecurityPolyglot(
   paths: readonly string[],
-  isIgnored?: (fileBase: string, file: string) => boolean,
+  isIgnored?: (fileBase: string, file: string, subtree?: boolean) => boolean,
   isRuleOffEverywhere?: (ruleId: string) => boolean,
 ): Promise<PolyglotScan> {
   if (isRuleOffEverywhere?.(javaDesRule))

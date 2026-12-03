@@ -1,0 +1,53 @@
+name: composite action smoke
+
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/action-smoke.yml'
+      - 'action.yml'
+      - 'bin/github-action.ts'
+      - 'lib/shared/check.ts'
+      - 'lib/shared/reporting/action-summary.ts'
+      - 'scripts/stage-action.ts'
+      - 'tsconfig*.json'
+      - 'package*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  action-smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Prepare an offline scan fixture
+        shell: bash
+        run: |
+          mkdir -p '.loadwise action fixture'
+          cp examples/slow.ts '.loadwise action fixture/slow.ts'
+          printf '%s\n' '{"compilerOptions":{"types":[]},"include":["*.ts"]}' > '.loadwise action fixture/tsconfig.json'
+          printf '%s\n' '{' > '.loadwise action fixture/loadwise.config.json'
+          printf '%s\n' '{"checkers":["perf"]}' > '.loadwise action fixture/scan config.json'
+      - name: Run the public composite action
+        id: loadwise
+        uses: ./
+        continue-on-error: true
+        with:
+          path: '.loadwise action fixture'
+          config: 'scan config.json'
+          fail-on: all
+          upload-sarif: false
+          annotations: false
+      - name: Verify caller-visible outputs
+        shell: bash
+        env:
+          OUTCOME: ${{ steps.loadwise.outcome }}
+          EXIT_CODE: ${{ steps.loadwise.outputs.exit-code }}
+          SARIF_FILE: ${{ steps.loadwise.outputs.sarif-file }}
+        run: |
+          test "$OUTCOME" = failure
+          test "$EXIT_CODE" = 1
+          test -z "$SARIF_FILE"
