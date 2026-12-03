@@ -18,7 +18,7 @@
           },
           {
             "group": "Integrations",
-            "pages": ["github-action", "ai-agents", "editor"]
+            "pages": ["github-action", "ai-agents", "editor", "release-signatures"]
           },
           {
             "group": "Case studies",

@@ -161,6 +161,10 @@ npm run bench:recall
 - Add a changelog fragment instead of editing `CHANGELOG.md`: one file `changes/<short-kebab-slug>.md` with `section: Added|Changed|Deprecated|Removed|Fixed|Security` in its frontmatter and the entry text as the body, written like a `CHANGELOG.md` bullet without the leading `- `. [changes/README.md](https://github.com/IbrahimHafez1/loadwise/blob/main/changes/README.md) has an example. This keeps open pull requests from conflicting over the same lines.
 - Do not commit built `.js` / `.cjs` artifacts or `.tgz` archives (they are gitignored).
 
+## Continuous integration
+
+`CI passed` is the only check the `main` branch requires. It passes when every job in `.github/workflows/check.yml` succeeded or was skipped as the run's scope expects. Pushes to `main` run the full matrix. A pull request runs a scoped set: the Linux Node 24 shards always run, Windows and Node 22 run only when the change touches CI, packaging, editor, script or other platform-sensitive paths, and macOS runs only with the `full-ci` label. To force the full matrix, including macOS and the ARM64 VSIX, add the `full-ci` label and re-run all jobs. When hosted runners are busy (the run's first job waited more than two minutes for a runner), the tests run in the single `tests (serial)` job instead of the Linux shards.
+
 ## Pull request scope and conflicts
 
 Keep a pull request to one or two rules. A refactor that touches many rules or shared code goes in its own pull request, so it can be reviewed and reverted on its own.
