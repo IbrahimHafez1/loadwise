@@ -253,7 +253,9 @@ function unmodifiedBlobIds(topLevel: string): Map<string, string> {
   const blobIds = new Map<string, string>();
   const indexed = git(topLevel, ['ls-files', '-s', '-v', '-z', '--cached']);
   const modified = git(topLevel, ['diff-files', '--name-only', '-z']);
-  if (indexed === undefined || modified === undefined) return blobIds;
+  // Staging between the two reads would pair an old blob id with a clean check of newer contents.
+  const indexedAfter = git(topLevel, ['ls-files', '-s', '-v', '-z', '--cached']);
+  if (indexed === undefined || modified === undefined || indexedAfter !== indexed) return blobIds;
   const modifiedNames = new Set(modified.split('\0'));
   for (const entry of indexed.split('\0')) {
     const match = indexedBlobEntry.exec(entry);
