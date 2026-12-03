@@ -1,8 +1,16 @@
 import { isDefaultLibrary, ts } from '../../performance/engine/compiler.js';
 import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { bodyOf, declaredNameOf } from '../declarations.js';
+import { unwrapAwaited as unwrap } from './literals.js';
 import type { CheckerAdapter, SymbolAdapter } from '../../shared/types.js';
-import type { Expression, Node, ObjectBindingPattern, SignatureDeclaration } from 'typescript';
+import type {
+  Expression,
+  Identifier,
+  Node,
+  ObjectBindingPattern,
+  ParameterDeclaration,
+  SignatureDeclaration,
+} from 'typescript';
 
 const maximumAdvisoryPixels = 4096;
 const diagnosticMethods = new Set(['debug', 'info', 'log', 'warn', 'error']);
@@ -197,4 +205,76 @@ function messageEffectAdvisory(handler: SignatureDeclaration, checker: CheckerAd
   if (logs) return 'This listener only records diagnostic output.';
 }
 
-export { messageEffectAdvisory };
+function messageHandler(expression: Expression, checker: CheckerAdapter): SignatureDeclaration | undefined {
+  const node = unwrap(expression);
+  if (ts.isFunctionLike(node)) return node;
+  const symbolNode = ts.isPropertyAccessExpression(node) ? node.name : node;
+  const declaration = checker.getSymbolAtLocation(symbolNode)?.valueDeclaration;
+  if (!declaration) return;
+  const handler = ts.isVariableDeclaration(declaration) ? unwrap(declaration.initializer) : declaration;
+  return handler && ts.isFunctionLike(handler) ? handler : undefined;
+}
+
+function hasStableMessageHandler(expression: Expression, checker: CheckerAdapter): boolean {
+  const value = ts.skipOuterExpressions(expression);
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return true;
+  if (!ts.isIdentifier(value)) return false;
+  const declaration = checker.getSymbolAtLocation(value)?.valueDeclaration;
+  return (
+    declaration !== undefined &&
+    ts.isVariableDeclaration(declaration) &&
+    Boolean(declaration.parent.flags & ts.NodeFlags.Const)
+  );
+}
+
+function bindingMembers(pattern: ObjectBindingPattern) {
+  return pattern.elements.map((element) => (element.propertyName ?? element.name).getText());
+}
+
+// Members read from the event at one use, or undefined when the event itself escapes (passed on or
+// aliased).
+function membersUsed(use: Node): string[] | undefined {
+  const parent = use.parent;
+  // A computed key may name the sender check, so it falls through and counts as the event escaping.
+  const access = member(parent);
+  if (access?.receiver === use) return [access.name];
+  if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) return bindingMembers(parent.name);
+}
+
+function eventUses(handler: SignatureDeclaration, parameter: ParameterDeclaration, checker: CheckerAdapter) {
+  const parameterSymbol = checker.getSymbolAtLocation(parameter.name);
+  const uses: Identifier[] = [];
+  const body = bodyOf(handler);
+  if (!body) return uses;
+  (function visit(node: Node): void {
+    if (ts.isIdentifier(node) && checker.getSymbolAtLocation(node) === parameterSymbol) uses.push(node);
+    ts.forEachChild(node, visit);
+  })(body);
+  return uses.filter((use) => use !== parameter.name);
+}
+
+function eventMembers(handler: SignatureDeclaration, checker: CheckerAdapter): { members: string[]; escapes: boolean } {
+  const [parameter] = handler.parameters;
+  if (!parameter) return { members: [], escapes: false };
+  if (ts.isObjectBindingPattern(parameter.name)) return { members: bindingMembers(parameter.name), escapes: false };
+  const usedMembers = eventUses(handler, parameter, checker).map(membersUsed);
+  return { members: usedMembers.flatMap((members) => members ?? []), escapes: usedMembers.includes(undefined) };
+}
+
+// A handler passes when it checks who sent the message (`origin` or `source`) or hands the event to
+// another function.
+function readsMessageWithoutSenderCheck(handler: SignatureDeclaration, checker: CheckerAdapter) {
+  if (!bodyOf(handler)) return false;
+  const { members, escapes } = eventMembers(handler, checker);
+  return members.includes('data') && !escapes && !members.includes('origin') && !members.includes('source');
+}
+
+function assessMessageListener(expression: Expression, checker: CheckerAdapter): { advisory?: string } | undefined {
+  const handler = messageHandler(expression, checker);
+  if (!handler || !readsMessageWithoutSenderCheck(handler, checker)) return;
+  return {
+    advisory: hasStableMessageHandler(expression, checker) ? messageEffectAdvisory(handler, checker) : undefined,
+  };
+}
+
+export { assessMessageListener };
