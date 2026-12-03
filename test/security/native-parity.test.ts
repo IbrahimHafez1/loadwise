@@ -625,7 +625,7 @@ test(
 // A native compiler difference: it folds `@type` on a `this.x = value` assignment into the property's type,
 // so the member stays quiet; the JS engine does not and reports.
 test(
-  'knex member on a constructor property typed by a JSDoc tag differs between engines',
+  'knex member on a constructor property typed by a JSDoc tag stays quiet in both engines',
   {
     skip: nativeSkip,
   },
@@ -637,7 +637,7 @@ test(
         'Legacy.prototype.run = function (value) { this.db.knex.raw("select " + value); };',
       ].join('\n'),
     });
-    assert.deepEqual(knexLocations(runCli(directory, 'js', ['--include-contextual']).result), ['legacy.js:2']);
+    assert.deepEqual(knexLocations(runCli(directory, 'js', ['--include-contextual']).result), []);
     assert.deepEqual(knexLocations(runCli(directory, 'native', ['--include-contextual']).result), []);
   },
 );

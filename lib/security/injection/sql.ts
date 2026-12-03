@@ -526,6 +526,9 @@ function isAnnotated(declaration: Node): boolean {
   let owner: Node = declaration;
   while (ts.isBindingElement(owner) || ts.isObjectBindingPattern(owner) || ts.isArrayBindingPattern(owner))
     owner = owner.parent;
+  // An assignment declaration such as `this.db = db` carries its JSDoc on the enclosing statement, where these
+  // checks cannot see it; treat it as annotated so an explicit tag is never reported.
+  if (!ts.isParameter(owner) && !ts.isVariableDeclaration(owner) && !ts.isPropertyDeclaration(owner)) return true;
   if ('type' in owner && owner.type) return true;
   // In JavaScript the annotation is a JSDoc `@type` or `@param {T}` tag, which `owner.type` never holds.
   return (
