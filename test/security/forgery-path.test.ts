@@ -309,3 +309,33 @@ test('an uploaded file name is contextual and the multer path is clean', () => {
   );
   assert.match(result[0].contextualReason ?? '', /multer/);
 });
+
+function helperRoute(helperReturns: string, caller: string) {
+  const helper = `import { resolve, sep } from 'path';
+const root = '/srv/files';
+function resolveStoragePath(assetKey: string): string | null {
+  const segments = assetKey.split('/').filter(Boolean);
+  if (segments.includes('..')) return null;
+  const basePath = resolve(root);
+  const safePath = resolve(basePath, ...segments);
+  const basePrefix = basePath.endsWith(sep) ? basePath : \`\${basePath}\${sep}\`;
+  if (!safePath.startsWith(basePrefix)) return null;
+  ${helperReturns}
+}`;
+  return expressRoute(`const filePath = resolveStoragePath(String(req.query.assetKey));\n${caller}`, helper);
+}
+
+test('a helper that returns null outside the base directory guards a caller that checks the result', () => {
+  const guarded = helperRoute('return safePath;', 'if (!filePath) return;\nawait readFile(filePath);');
+  assert.equal(findings(guarded).length, 0);
+});
+
+test('a helper with an unguarded return or a caller without the null check is still reported', () => {
+  const unguardedReturn = helperRoute(
+    'if (segments.length > 3) return resolve(basePath, ...segments.slice(1));\n  return safePath;',
+    'if (!filePath) return;\nawait readFile(filePath);',
+  );
+  assert.equal(findings(unguardedReturn).length, 1);
+  const noCheck = helperRoute('return safePath;', 'await readFile(filePath as string);');
+  assert.equal(findings(noCheck).length, 1);
+});
