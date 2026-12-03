@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { extractImplementations, generatedSource } from '../quality/duplicates.js';
+import { checkDeclarativeImports } from '../quality/declarative-imports.js';
 import { analyzeFunctions } from '../quality/functions.js';
 import { collectEdges, exportedConstEnums } from '../architecture/architecture.js';
 import { checkDataAccess } from '../architecture/data-access.js';
@@ -92,6 +93,7 @@ function analyzeSource(
     findings: [
       ...analyzeFunctions(source, file, limits),
       ...accessFindings,
+      ...checkDeclarativeImports(source, file, options.declarativeRules),
       ...checkSizeLimits(source, file, limits, generated),
       ...checkUnusedBindings(source, file, compilerOptions ?? {}),
       ...checkStrayConsole(source, file, compilerOptions ?? {}, limits?.allowedConsoleMethods),
