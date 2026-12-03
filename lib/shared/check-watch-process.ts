@@ -1,0 +1,57 @@
+import { spawnSync } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { errorCode } from './system/error-code.js';
+
+const shutdownMilliseconds = 3000;
+const groupPollMilliseconds = 100;
+
+function signalProcessGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
+  try {
+    return process.kill(-pid, signal);
+  } catch (error) {
+    if (errorCode(error) !== 'ESRCH') throw error;
+    return false;
+  }
+}
+
+async function groupStopsWithin(pid: number): Promise<boolean> {
+  const deadline = performance.now() + shutdownMilliseconds;
+  while (signalProcessGroup(pid, 0)) {
+    if (performance.now() >= deadline) return false;
+    await delay(groupPollMilliseconds);
+  }
+  return true;
+}
+
+async function stopProcessGroup(pid: number, immediate = false): Promise<boolean> {
+  if (!immediate && (!signalProcessGroup(pid, 'SIGTERM') || (await groupStopsWithin(pid)))) return true;
+  // The process group can outlive its leader. Keep the original group ID for escalation.
+  return !signalProcessGroup(pid, 'SIGKILL') || groupStopsWithin(pid);
+}
+
+function killWindowsTree(pid: number): boolean {
+  const taskkill = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+  const stopped = spawnSync(taskkill, ['/pid', String(pid), '/t', '/f'], {
+    stdio: 'ignore',
+    windowsHide: true,
+    timeout: shutdownMilliseconds,
+  });
+  return stopped.status === 0;
+}
+
+async function stopWatchWorker(worker: ChildProcess, immediate = false): Promise<boolean> {
+  if (worker.pid === undefined) return true;
+  if (process.platform !== 'win32') return stopProcessGroup(worker.pid, immediate);
+  return worker.exitCode === null && worker.signalCode === null && killWindowsTree(worker.pid);
+}
+
+async function verifyClosedWatchWorker(pid: number | undefined, expectedExit: boolean): Promise<boolean> {
+  if (pid === undefined) return true;
+  // A closed Windows leader no longer identifies a tree that taskkill can verify.
+  if (process.platform === 'win32') return expectedExit;
+  return !signalProcessGroup(pid, 0) || stopProcessGroup(pid);
+}
+
+export { stopWatchWorker, verifyClosedWatchWorker };

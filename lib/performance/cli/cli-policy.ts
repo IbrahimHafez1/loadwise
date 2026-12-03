@@ -11,7 +11,6 @@ import {
   projectConfig,
   requireCompleteConfiglessSources,
   requireCompleteWorkspaceSources,
-  selectWorkspaces,
   type WorkspaceDirectory,
   type WorkspacePackage,
   workspaceFileInventory,
@@ -87,13 +86,9 @@ export function workspaceTarget(
     return undefined;
   }
   if (!values.workspace.length && projectConfig(directory)) return undefined;
-  const { packages, withoutConfig } = discoverWorkspaces(directory);
+  const { packages, withoutConfig } = discoverWorkspaces(directory, values.workspace);
   const inventory = workspaceFileInventory(directory, withoutConfig.length > 1);
-  const selectedPackages = selectWorkspaces<WorkspacePackage | WorkspaceDirectory>(
-    [...packages, ...withoutConfig],
-    directory,
-    values.workspace,
-  );
+  const selectedPackages: (WorkspacePackage | WorkspaceDirectory)[] = [...packages, ...withoutConfig];
   const selectedDirectories = selectedPackages.map(({ directory }) => directory);
   const selected = selectedPackages.map((workspace) =>
     'config' in workspace

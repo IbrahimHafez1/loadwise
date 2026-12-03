@@ -76,6 +76,80 @@ function names(root: string) {
   return discoverWorkspaces(root).packages.map(({ name }) => name);
 }
 
+test('workspace paths read only the selected package manifest and still reject a malformed selected manifest', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    ...packageFiles('packages/app', 'app'),
+    'packages/broken/package.json': '{malformed manifest',
+    ...packageFiles('packages/other', 'other'),
+  });
+  const readFile = context.mock.method(fs, 'readFileSync');
+  assert.deepEqual(
+    discoverWorkspaces(root, ['./packages/app'], root).packages.map(({ name }) => name),
+    ['app'],
+  );
+  assert.deepEqual(
+    readFile.mock.calls.map(({ arguments: [filename] }) => path.relative(root, String(filename)).replaceAll('\\', '/')),
+    ['package.json', 'packages/app/package.json'],
+  );
+  assert.throws(() => discoverWorkspaces(root, ['./packages/broken'], root), /Invalid JSON in .*broken/);
+});
+
+test('workspace names ignore unrelated external paths while explicit paths must stay inside the root', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*', 'web'] },
+    ...packageFiles('packages/app', 'web'),
+  });
+  const outside = monorepo(context, { 'package.json': '{malformed external workspace' });
+  fs.symlinkSync(outside, path.join(root, 'web'), process.platform === 'win32' ? 'junction' : 'dir');
+  assert.deepEqual(
+    discoverWorkspaces(root, ['web'], root).packages.map(({ directory }) => directory),
+    [path.join(root, 'packages', 'app')],
+  );
+  assert.throws(() => discoverWorkspaces(root, ['./web'], root), /must stay within the configured project/);
+  assert.throws(() => discoverWorkspaces(root, [outside], root), /must stay within the configured project/);
+});
+
+test('ambiguous workspace selectors keep both a package name match and a directory match', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*', 'web'] },
+    ...packageFiles('packages/app', 'web'),
+    ...packageFiles('web', 'legacy-web'),
+    'packages/broken/package.json': '{malformed sibling workspace',
+  });
+  assert.deepEqual(
+    discoverWorkspaces(root, ['web'], root).packages.map(({ name }) => name),
+    ['web', 'legacy-web'],
+  );
+  const readFile = context.mock.method(fs, 'readFileSync');
+  assert.deepEqual(
+    discoverWorkspaces(root, ['./web'], root).packages.map(({ name }) => name),
+    ['legacy-web'],
+  );
+  assert.deepEqual(
+    readFile.mock.calls.map(({ arguments: [filename] }) => path.relative(root, String(filename)).replaceAll('\\', '/')),
+    ['package.json', 'web/package.json'],
+  );
+});
+
+test('workspace globs keep manifestless source folders in configless package and root coverage', (context) => {
+  const root = monorepo(context, {
+    'package.json': { main: 'src/util/index.ts', workspaces: ['src/*', 'packages/*'] },
+    'src/util/index.ts': quietSource,
+    'packages/app/package.json': { main: 'src/util/index.ts', workspaces: ['src/*'] },
+    'packages/app/src/util/index.ts': quietSource,
+  });
+  const packageSource = path.join(root, 'packages', 'app', 'src', 'util', 'index.ts');
+  const selected = workspaceTarget({ project: root, workspace: ['packages/app'], fix: true }, []);
+  assert.ok(selected);
+  assert.deepEqual(selected.standaloneFiles, [packageSource]);
+  assert.deepEqual(selected.skippedSources, []);
+  const whole = workspaceTarget({ project: root, workspace: [], fix: true }, []);
+  assert.ok(whole);
+  assert.deepEqual(whole.standaloneFiles, [path.join(root, 'src', 'util', 'index.ts'), packageSource]);
+  assert.deepEqual(whole.skippedSources, []);
+});
+
 function loadwise(root: string, ...args: string[]) {
   const run = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
@@ -891,22 +965,20 @@ test('fixes guard nested workspace containers within the selected scope', (conte
   assert.doesNotMatch(scan.stderr, /workspace group/);
 });
 
-test('selectWorkspaces matches path selectors according to filesystem case sensitivity', async (context) => {
-  const { selectWorkspaces } = await import('../../lib/shared/workspaces.js');
+test('workspace discovery matches path selectors according to filesystem case sensitivity', (context) => {
   const root = monorepo(context, {
     'package.json': { workspaces: ['packages/*'] },
     'packages/Web/package.json': { name: 'web-pkg' },
     'packages/Web/tsconfig.json': {},
     'packages/Web/index.ts': quietSource,
   });
-  const { packages } = discoverWorkspaces(root);
-  assert.equal(selectWorkspaces(packages, root, ['web-pkg']).length, 1);
-  assert.equal(selectWorkspaces(packages, root, ['./packages/Web']).length, 1);
+  assert.equal(discoverWorkspaces(root, ['web-pkg'], root).packages.length, 1);
+  assert.equal(discoverWorkspaces(root, ['./packages/Web'], root).packages.length, 1);
 
   const lowerExists = fs.existsSync(path.join(root, 'packages', 'web'));
   if (lowerExists) {
-    assert.equal(selectWorkspaces(packages, root, ['./packages/web']).length, 1);
+    assert.equal(discoverWorkspaces(root, ['./packages/web'], root).packages.length, 1);
   } else {
-    assert.throws(() => selectWorkspaces(packages, root, ['./packages/web']), /matches no workspace package/);
+    assert.throws(() => discoverWorkspaces(root, ['./packages/web'], root), /matches no workspace package/);
   }
 });
