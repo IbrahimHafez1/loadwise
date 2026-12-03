@@ -5,6 +5,7 @@ import type { ImpactLevel } from '../shared/types.js';
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const knownRules: ReadonlySet<string> = new Set([
   'a11y-aria-hidden-focus',
+  'a11y-aria-role-missing-checked',
   'a11y-button-missing-type',
   'a11y-clickable-non-interactive',
   'a11y-competing-autofocus',
@@ -20,6 +21,7 @@ const knownRules: ReadonlySet<string> = new Set([
   'a11y-link-text-not-descriptive',
   'a11y-media-autoplay',
   'a11y-missing-form-label',
+  'a11y-placeholder-link-action',
   'a11y-positive-tabindex',
   'a11y-svg-image-missing-name',
   'a11y-viewport-zoom-disabled',
@@ -28,6 +30,7 @@ const knownRules: ReadonlySet<string> = new Set([
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'a11y-aria-hidden-focus': 'high',
+  'a11y-aria-role-missing-checked': 'high',
   'a11y-button-missing-type': 'medium',
   'a11y-clickable-non-interactive': 'high',
   'a11y-competing-autofocus': 'low',
@@ -43,6 +46,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'a11y-link-text-not-descriptive': 'medium',
   'a11y-media-autoplay': 'medium',
   'a11y-missing-form-label': 'high',
+  'a11y-placeholder-link-action': 'medium',
   'a11y-positive-tabindex': 'medium',
   'a11y-svg-image-missing-name': 'high',
   'a11y-viewport-zoom-disabled': 'high',
@@ -51,6 +55,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const descriptionByRule: Readonly<Record<string, string>> = {
   'a11y-aria-hidden-focus': 'A control in the Tab order is hidden from assistive technology by aria-hidden.',
+  'a11y-aria-role-missing-checked': 'A custom checkbox or switch does not expose its checked state.',
   'a11y-button-missing-type':
     'A button associated with a form has a click handler but no explicit type, so clicking it can also submit the form.',
   'a11y-clickable-non-interactive':
@@ -69,6 +74,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'a11y-link-text-not-descriptive': 'A link says only "click here" or "read more", so it means nothing out of context.',
   'a11y-media-autoplay': 'A video or audio element plays on its own with sound, so it talks over screen readers.',
   'a11y-missing-form-label': 'A form control has no label, so screen readers announce it without its purpose.',
+  'a11y-placeholder-link-action': 'An anchor with an activation handler has no usable navigation destination.',
   'a11y-positive-tabindex': 'A positive tabindex reorders keyboard focus away from the visual order.',
   'a11y-svg-image-missing-name': 'A visible SVG exposed as an image has no accessible name.',
   'a11y-viewport-zoom-disabled':
