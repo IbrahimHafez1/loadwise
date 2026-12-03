@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { jsxDocument } from '../jsx-elements.js';
@@ -25,9 +26,10 @@ function unclearJsx(node: Node): boolean {
 }
 
 // Only the part of the path below the project (or the temp directory) names the page; a user or checkout directory such
-// as the Windows CI account "runneradmin" says nothing about who owns the field.
+// as the Windows CI account "runneradmin" says nothing about who owns the field. On Windows, os.tmpdir() can be the 8.3
+// short form (RUNNER~1) of the long path a project was created under, so the resolved long form is tried too.
 function pagePathSegments(entry: LoadedFile): string[] {
-  for (const base of [process.cwd(), os.tmpdir()]) {
+  for (const base of [process.cwd(), os.tmpdir(), fs.realpathSync.native(os.tmpdir())]) {
     const relative = path.relative(base, entry.absolute);
     if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) return relative.split(/[/\\]+/);
   }
