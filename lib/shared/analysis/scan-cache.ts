@@ -292,7 +292,8 @@ function convertedNames(topLevel: string, names: readonly string[]): Set<string>
   }
   // Line-ending conversion needs a text, eol or crlf attribute or core.autocrlf, all of which are metadata.
   // Only then is the per-file line-ending listing, which makes Git read every tracked file, worth running.
-  const autocrlf = git(topLevel, ['config', '--get', 'core.autocrlf']);
+  // An unset key makes a plain --get exit 1, so --default keeps an unconfigured clone on the fast path.
+  const autocrlf = git(topLevel, ['config', '--default', '', '--get', 'core.autocrlf']);
   if (autocrlf === undefined) return undefined;
   if (!lineEndingsMayConvert && autocrlf.trim() === '') return converted;
   const endings = git(topLevel, ['ls-files', '--eol', '-z', '--cached']);
