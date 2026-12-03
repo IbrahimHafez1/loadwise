@@ -65,7 +65,8 @@ export interface LoadwiseSettings {
   ruleOptions(ruleId: string, relativeFile?: string): RuleOptions | undefined;
   /** True when the global rule or any file override could enable this rule. */
   mayEnableRule(ruleId: string): boolean;
-  isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean;
+  /** Reports whether the effective rule setting allows analysis for a file. */
+  isRuleEnabled(ruleId: string, fileBase: string, filename: string): boolean;
   /** True when neither the global setting nor any path override can enable a rule. */
   isRuleOffEverywhere(ruleId: string): boolean;
   /** Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level. */

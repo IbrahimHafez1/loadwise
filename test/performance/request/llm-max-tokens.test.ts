@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { lint } from '../helpers.js';
+import path from 'node:path';
+import { attachSiteFixes, buildFix, loadBuilders } from '../../../lib/performance/site-fix.js';
+import { loadSettings } from '../../../lib/shared/config.js';
+import { tempProject } from '../../shared/temp-project.js';
 
 const rule = 'llm-call-without-max-tokens';
 const files = {
@@ -25,6 +30,121 @@ test('reports OpenAI chat and responses calls without an output cap', () => {
     findings.map(({ ruleId, line }) => [ruleId, line]),
     [3, 4].map((line) => [rule, line]),
   );
+});
+
+test('configured output-cap edits require review and use the installed SDK declaration', async (context) => {
+  const source =
+    header +
+    [
+      "client.chat.completions.create({ model: 'm' });",
+      "client.responses.create({ /* feature model */ model: 'm' });",
+      "client.responses.create({ ...{ model: 'm' } });",
+      "client.responses.create({ model: 'm', max_output_tokens: null });",
+      "client.responses.create({ model: 'm' /* keep this with model */ });",
+      "client.responses.create(({ model: 'm' } satisfies { model: string }));",
+    ].join('\n');
+  const root = tempProject(context, { 'main.ts': source });
+  await loadBuilders();
+  const codeFixes = (declarations: typeof files) => {
+    const { ruleOptions } = loadSettings({ directory: root });
+    const findings = lint(source, declarations, { ruleOptions }).map((finding) => ({
+      ...finding,
+      file: path.join(root, 'main.ts'),
+    }));
+    attachSiteFixes(findings);
+    return findings.filter(({ fix }) => fix);
+  };
+  assert.deepEqual(codeFixes(files), []);
+  fs.writeFileSync(
+    path.join(root, 'loadwise.config.json'),
+    JSON.stringify({ rules: { [rule]: { level: 'warn', options: { maxOutputTokens: 123 } } } }),
+  );
+  const fixes = codeFixes(files);
+  assert.deepEqual(
+    fixes.map(({ line }) => line),
+    [3, 4],
+  );
+  assert.ok(fixes.every(({ fix }) => fix?.requiresReview));
+  assert.match(fixes[0].fix?.note ?? '', /max_completion_tokens to 123 tokens/);
+  assert.match(fixes[0].fix?.changes[0].after ?? '', /max_completion_tokens: 123/);
+  assert.match(fixes[1].fix?.changes[0].after ?? '', /max_output_tokens: 123/);
+  assert.match(fixes[1].fix?.changes[0].after ?? '', /\/\* feature model \*\//);
+  const legacy = {
+    'node_modules/openai/index.d.ts': files['node_modules/openai/index.d.ts'].replace(
+      'max_completion_tokens?: number;',
+      '',
+    ),
+  };
+  assert.deepEqual(
+    codeFixes(legacy).map(({ line }) => line),
+    [4],
+  );
+  const adapter = {
+    'node_modules/openai/index.d.ts': files['node_modules/openai/index.d.ts'].replace(
+      'create(options: Options): Promise<{}>',
+      'create: import("application-adapter").Create',
+    ),
+    'node_modules/application-adapter/index.d.ts':
+      'export interface Create { (options: { model: string; max_completion_tokens?: number }): Promise<unknown> }',
+  };
+  assert.deepEqual(
+    codeFixes(adapter).map(({ line }) => line),
+    [4],
+  );
+});
+
+test('resource-budget builders avoid reading preview sources without an eligible budget', async () => {
+  await loadBuilders();
+  for (const ruleId of [rule, 'pool-without-connection-timeout']) {
+    const finding = { ruleId, message: 'Fixture report', file: 'fixture.ts', line: 1, column: 1 };
+    let reads = 0;
+    const load = () => {
+      reads++;
+      return null;
+    };
+    assert.equal(buildFix(finding, load), undefined);
+    assert.equal(reads, 0);
+    assert.equal(
+      buildFix(
+        { ...finding, configuredTimeout: 3200, configuredOutputBudget: 100, outputCapKey: 'max_output_tokens' },
+        load,
+      ),
+      undefined,
+    );
+    assert.equal(reads, 1);
+  }
+});
+
+test('the output-cap preview targets the OpenAI call through a receiver factory', async (context) => {
+  const source =
+    header +
+    [
+      'declare function makeClient(options: { name: string }): OpenAI;',
+      "makeClient({ name: 'test' }).responses.create({ model: 'm' });",
+      'declare const wrapper: { responses: { create(options: { name: string }): OpenAI } };',
+      "wrapper.responses.create({ name: 'test' }).responses.create({ model: 'm' });",
+    ].join('\n');
+  const root = tempProject(context, { 'main.ts': source });
+  await loadBuilders();
+  const findings = lint(source, files, { ruleOptions: () => ({ maxOutputTokens: 123 }) }).map((finding) => ({
+    ...finding,
+    file: path.join(root, 'main.ts'),
+  }));
+  attachSiteFixes(findings, { comments: false });
+
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [
+      [4, 1],
+      [6, 1],
+    ],
+  );
+  assert.equal(findings[0].fix?.requiresReview, true);
+  assert.match(
+    findings[0].fix?.changes[0]?.after ?? '',
+    /makeClient\(\{ name: 'test' \}\)\.responses\.create\(\{ model: 'm', max_output_tokens: 123 \}\)/,
+  );
+  assert.equal(findings[1].fix, undefined);
 });
 
 test('calls with a cap, unknown options or another receiver stay quiet', () => {
