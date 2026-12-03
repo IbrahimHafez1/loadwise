@@ -276,8 +276,11 @@ function relationTree(value: Expression | undefined): RelationTree {
 function plainWhereField(where: Expression | undefined, name: string): Expression | undefined {
   if (!where || !ts.isObjectLiteralExpression(where)) return;
   const properties = where.properties;
-  if (!properties.every((property) => ts.isPropertyAssignment(property) && propertyName(property) !== undefined))
-    return;
+  // A computed sibling key (`[column]: true`) names another filter, not this relation; spreads and shorthand stay unproven.
+  const isProvableProperty = (property: Node): boolean =>
+    ts.isPropertyAssignment(property) &&
+    (propertyName(property) !== undefined || ts.isComputedPropertyName(property.name));
+  if (!properties.every(isProvableProperty)) return;
   return properties.filter((property) => propertyName(property) === name).length === 1
     ? objectProperty(where, name)
     : undefined;
