@@ -48,6 +48,64 @@ function callbackFindings(source: string) {
   return lint(header + source).filter((finding: Finding) => finding.ruleId === CALLBACK_RULE);
 }
 
+test('async callbacks distinguish a local helper fallback from reachable rejection paths', () => {
+  const source = (helper: string, actual = '') =>
+    helper + '\nsetTimeout(async () => { await recover(' + actual + '); }, 0);';
+  assert.deepEqual(
+    callbackFindings(source('async function recover() { try { return await load(); } catch { return undefined; } }')),
+    [],
+  );
+  for (const escaping of [
+    source('async function recover() { try { return load(); } catch { return undefined; } }'),
+    source('async function recover() { try { return await load(); } catch { return load(); } }'),
+    source('async function recover() { try { return await load(); } catch (err) { throw err; } }'),
+    source(
+      'async function recover() { try { return await load(); } catch { return undefined; } finally { await load(); } }',
+    ),
+    source('async function recover(value: string) { try { await load(); } catch { return undefined; } }', 'getValue()'),
+    source(
+      'declare const fallback: string; async function recover() { try { return await load(); } catch { return fallback; } }',
+    ),
+    source('async function recover() { try { return await load(); } catch { return undefined; } } recover = load;'),
+    source(
+      'async function recover() { try { return await load(); } catch { return undefined; } } ({ recover } = { recover: load });',
+    ),
+  ]) {
+    assert.deepEqual(
+      callbackFindings(escaping).map(({ line, column }) => [line, column]),
+      [[4, 12]],
+      escaping,
+    );
+  }
+  const uninitialized = `async function recover(value: string) { try { await load(); } catch { return undefined; } }
+      function schedule() {
+        setTimeout(async () => { await recover(later); }, 0);
+        return;
+        const later = "uninitialized";
+      }
+      schedule();`;
+  assert.deepEqual(
+    callbackFindings(uninitialized).map(({ line, column }) => [line, column]),
+    [[5, 20]],
+  );
+});
+
+test('a local recovery helper with an untyped return remains contextual', () => {
+  const findings = callbackFindings(`
+    declare function fetchResult(): Promise<any>;
+    async function recover(): Promise<string | undefined> {
+      try { const untyped = await fetchResult(); return untyped; }
+      catch { return undefined; }
+    }
+    setTimeout(async () => { await recover(); }, 0);
+  `);
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [[9, 16]],
+  );
+  assert.match(reasonOf(findings[0]), /returned value is untyped/);
+});
+
 const unguardedRoute = `app.get('/users', async (req, res) => {
   const users = await load();
   res.json(users);
