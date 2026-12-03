@@ -6,6 +6,8 @@ import { checkInsertTerminators } from './sql-insert-terminator.js';
 import { checkSuspiciousLogic } from './suspicious-logic.js';
 import { checkBoundaryAccess } from './boundary-access.js';
 import { checkResourceLeaks } from './resource-leaks.js';
+import { checkSameFileStreams } from './same-file-io.js';
+import { checkDiscardedWriteCounts } from './short-write.js';
 import { checkTestCleanupAfterAwait } from './test-cleanup-after-await.js';
 import { checkChildProcesses } from './child-process.js';
 import { checkErrorValues } from './error-values.js';
@@ -58,6 +60,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: P
   // The rules recognise test and vendored folders by the path inside the project, not above it.
   const file = relativeToProject(sourceFile.fileName).split('\\').join('/');
   const checker = program.getTypeChecker();
+  const compilerOptions = program.getCompilerOptions();
   const policyFile = policy?.projectDirectory
     ? path.relative(policy.projectDirectory, sourceFile.fileName).split(path.sep).join('/')
     : file;
@@ -65,9 +68,16 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: P
   const findings = [
     ...checkSwallowedErrors(sourceFile, file),
     ...checkInsertTerminators(sourceFile, file),
-    ...checkSuspiciousLogic(sourceFile, file, program.getCompilerOptions(), checker),
+    ...checkSuspiciousLogic(sourceFile, file, compilerOptions, checker),
     ...checkBoundaryAccess(sourceFile, file, checker),
     ...checkResourceLeaks(sourceFile, file, checker),
+    ...checkSameFileStreams(sourceFile, file, checker),
+    ...checkDiscardedWriteCounts(
+      sourceFile,
+      file,
+      checker,
+      Boolean(compilerOptions.strictNullChecks ?? compilerOptions.strict),
+    ),
     ...checkTestCleanupAfterAwait(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
     ...checkErrorValues(
