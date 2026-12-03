@@ -40,6 +40,23 @@ function isCertainlyHidden(element: MarkupElement): boolean {
   return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
 }
 
+function mayPreventTabFocus(element: MarkupElement): boolean {
+  return (
+    !element.isIntrinsic ||
+    element.hasSpreadAttributes ||
+    hasAttribute(element, 'hidden') ||
+    hasAttribute(element, 'inert') ||
+    hasAttribute(element, 'style') ||
+    hasAttribute(element, 'popover') ||
+    hasAttribute(element, 'v-show') ||
+    element.tagName === 'template' ||
+    element.tagName === 'datalist' ||
+    element.tagName === 'iframe' ||
+    (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
+    (['dialog', 'details'].includes(element.tagName) && staticAttributeText(element, 'open') === undefined)
+  );
+}
+
 export {
   finding,
   hasAttribute,
@@ -47,5 +64,6 @@ export {
   isHiddenFromAssistiveTechnology,
   isPossiblyHidden,
   isStaticValue,
+  mayPreventTabFocus,
   maySupplyName,
 };

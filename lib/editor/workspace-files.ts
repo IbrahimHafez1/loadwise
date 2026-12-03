@@ -28,6 +28,7 @@ const configPatterns = [
   /^tsconfig.*\.json$/,
   /^jsconfig.*\.json$/,
   /^loadwise\.config\.json$/,
+  /^\.(?:gitignore|ignore)$/,
   /\.sql$/,
 ];
 
@@ -42,6 +43,7 @@ const watchedGlobs = [
   '**/tsconfig*.json',
   '**/jsconfig*.json',
   '**/loadwise.config.json',
+  '**/{.gitignore,.ignore}',
   // The files the security checker reads without a source config: env files, Dockerfiles and Compose files.
   '**/.env*',
   '**/*{Dockerfile,dockerfile}*',
