@@ -1151,6 +1151,7 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 | <a id="a11y-placeholder-link-action"></a>[`a11y-placeholder-link-action`](docs/rules/accessibility/a11y-placeholder-link-action.md)          | medium | An anchor with an activation handler has no usable navigation destination.                                                   |
 | <a id="a11y-positive-tabindex"></a>[`a11y-positive-tabindex`](docs/rules/accessibility/a11y-positive-tabindex.md)                            | medium | A positive tabindex reorders keyboard focus away from the visual order.                                                      |
 | <a id="a11y-svg-image-missing-name"></a>[`a11y-svg-image-missing-name`](docs/rules/accessibility/a11y-svg-image-missing-name.md)             | high   | A visible SVG exposed as an image has no accessible name.                                                                    |
+| <a id="a11y-video-captions-review"></a>[`a11y-video-captions-review`](docs/rules/accessibility/a11y-video-captions-review.md)                | low    | A native video with controls has no visible evidence of captions.                                                            |
 | <a id="a11y-viewport-zoom-disabled"></a>[`a11y-viewport-zoom-disabled`](docs/rules/accessibility/a11y-viewport-zoom-disabled.md)             | high   | The viewport meta tag disables zoom, so people with low vision cannot enlarge the page.                                      |
 
 <!-- loadwise:rules:end -->

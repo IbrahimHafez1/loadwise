@@ -506,6 +506,7 @@
               "rules/accessibility/a11y-placeholder-link-action",
               "rules/accessibility/a11y-positive-tabindex",
               "rules/accessibility/a11y-svg-image-missing-name",
+              "rules/accessibility/a11y-video-captions-review",
               "rules/accessibility/a11y-viewport-zoom-disabled"
             ]
           }
@@ -601,6 +602,10 @@
     {
       "source": "/rules/a11y-svg-image-missing-name",
       "destination": "/rules/accessibility/a11y-svg-image-missing-name"
+    },
+    {
+      "source": "/rules/a11y-video-captions-review",
+      "destination": "/rules/accessibility/a11y-video-captions-review"
     },
     {
       "source": "/rules/a11y-viewport-zoom-disabled",
