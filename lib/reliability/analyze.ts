@@ -1,5 +1,6 @@
 // The reliability rules that run as their own analyzer in the shared source pass. The reliability rules that grew up
 // inside the performance analyzer still run there; the pass labels every finding by its rule's registered pillar.
+import path from 'node:path';
 import { checkSwallowedErrors } from './swallowed-errors.js';
 import { checkInsertTerminators } from './sql-insert-terminator.js';
 import { checkSuspiciousLogic } from './suspicious-logic.js';
@@ -20,6 +21,7 @@ import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import type { SourceFile } from 'typescript';
 import type { Finding, ProgramAdapter } from '../shared/types.js';
+import type { PerformancePolicy } from '../performance/types/performance-policy.js';
 
 const errorOptionsCache = new WeakMap<ProgramAdapter, boolean>();
 
@@ -49,11 +51,15 @@ function supportsErrorOptions(program: ProgramAdapter, sourceFile: SourceFile): 
   return supported;
 }
 
-function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[] {
+function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: PerformancePolicy): Finding[] {
   if (sourceFile.isDeclarationFile || isVendoredMinified(sourceFile.fileName)) return [];
   // The rules recognise test and vendored folders by the path inside the project, not above it.
   const file = relativeToProject(sourceFile.fileName).split('\\').join('/');
   const checker = program.getTypeChecker();
+  const policyFile = policy?.projectDirectory
+    ? path.relative(policy.projectDirectory, sourceFile.fileName).split(path.sep).join('/')
+    : file;
+  const poolBudget = policy?.ruleOptions?.('pool-without-connection-timeout', policyFile)?.connectionTimeoutMillis;
   const findings = [
     ...checkSwallowedErrors(sourceFile, file),
     ...checkInsertTerminators(sourceFile, file),
@@ -65,7 +71,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
     ...checkErrorValues(sourceFile, file, checker, supportsErrorOptions(program, sourceFile)),
     ...checkReactBugs(sourceFile, file, checker, program.getCompilerOptions().jsxImportSource),
     ...checkSwitchExhaustive(sourceFile, file, checker),
-    ...checkPoolTimeout(sourceFile, file, checker),
+    ...checkPoolTimeout(sourceFile, file, checker, poolBudget),
     ...checkUncaughtException(sourceFile, file, checker),
     ...checkParseFailureReset(sourceFile, file, checker),
     ...checkCrlfLineSplit(sourceFile, file, checker),
