@@ -186,6 +186,7 @@ export type NativeGuards = Pick<
   | 'isPropertyAssignment'
   | 'isShorthandPropertyAssignment'
   | 'isParenthesizedExpression'
+  | 'isSatisfiesExpression'
   | 'isArrayLiteralExpression'
   | 'isNonNullExpression'
   | 'isSpreadElement'

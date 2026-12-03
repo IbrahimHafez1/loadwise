@@ -521,6 +521,51 @@ function isKnexFactory(created: CallExpression | NewExpression, context: Securit
   return ts.isCallExpression(created) && context.libraryCall(created)?.module === 'knex';
 }
 
+// The native compiler does not carry a statement's JSDoc into `(target = function)`, so a `@param` tag on such a
+// function cannot be ruled out there; both engines treat its parameters as annotated.
+function isParenthesizedAssignmentValue(fn: Node): boolean {
+  const assignment = fn.parent;
+  return (
+    ts.isBinaryExpression(assignment) &&
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    assignment.right === fn &&
+    ts.isParenthesizedExpression(assignment.parent)
+  );
+}
+
+// A destructured binding takes its type from the annotation on the enclosing parameter or variable.
+function isAnnotated(declaration: Node): boolean {
+  let owner: Node = declaration;
+  while (ts.isBindingElement(owner) || ts.isObjectBindingPattern(owner) || ts.isArrayBindingPattern(owner))
+    owner = owner.parent;
+  // An assignment declaration such as `this.db = db` carries its JSDoc on the enclosing statement, where these
+  // checks cannot see it; treat it as annotated so an explicit tag is never reported.
+  if (!ts.isParameter(owner) && !ts.isVariableDeclaration(owner) && !ts.isPropertyDeclaration(owner)) return true;
+  if (ts.isParameter(owner) && isParenthesizedAssignmentValue(owner.parent)) return true;
+  if ('type' in owner && owner.type) return true;
+  // In JavaScript the annotation is a JSDoc `@type` or `@param {T}` tag, which `owner.type` never holds.
+  return (
+    !!ts.getJSDocType(owner) ||
+    (ts.isParameter(owner) && ts.getJSDocParameterTags(owner).some((tag) => tag.typeExpression))
+  );
+}
+
+// `<base>.knex.raw(...)` where nothing types `<base>`: an untyped (implicit `any`) dependency such as
+// a destructured plain-JS constructor parameter. An explicit annotation, even `any`, keeps it quiet.
+function isUntypedKnexMember(receiver: Expression | undefined, context: SecurityRuleContext): boolean {
+  // Only parentheses are peeled: an assertion or `!` on the receiver types it explicitly.
+  const member = receiver && ts.skipParentheses(receiver, true);
+  if (!member || !ts.isPropertyAccessExpression(member) || ts.isOptionalChain(member) || member.name.text !== 'knex')
+    return false;
+  // Only parentheses are peeled: a type assertion on the base types it explicitly.
+  const base = ts.skipParentheses(member.expression, true);
+  if (!(context.checker.getTypeAtLocation(base).flags & ts.TypeFlags.Any)) return false;
+  if (!ts.isIdentifier(base) && !ts.isPropertyAccessExpression(base)) return false; // no symbol: its annotation cannot be checked
+  const baseName = ts.isPropertyAccessExpression(base) ? base.name : base;
+  const declarations = context.checker.getSymbolAtLocation(baseName)?.declarations ?? [];
+  return declarations.length > 0 && declarations.every((declaration) => !isAnnotated(declaration));
+}
+
 function knexText(
   call: CallExpression,
   method: string,
@@ -535,6 +580,7 @@ function knexText(
   if (library?.module) return;
   const declared = declaredPropertyTypeImport(receiver, context.checker);
   if (declared?.module === 'knex' && declared.exported === 'Knex') return call.arguments[0];
+  if (isUntypedKnexMember(receiver, context)) return call.arguments[0];
 }
 
 function isMysqlModule(module: string | undefined) {

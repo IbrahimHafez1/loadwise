@@ -3,6 +3,7 @@ import type * as TypeScript from 'typescript';
 import type {
   BindingElement,
   CaseOrDefaultClause,
+  Expression,
   HasDecorators,
   HasModifiers,
   IterationStatement,
@@ -143,6 +144,19 @@ function forEachChildOf<Result>(node: Node, visit: (child: Node) => Result | und
   return node.forEachChild(visit);
 }
 
+// The native parser folds JSDoc into the tree for JavaScript files: `@type` and `@param {T}` become the
+// declaration's `type`, and a JSDoc cast becomes `(value as T)`. Nothing is left to recover from comments.
+function skipParentheses(node: Expression): Expression {
+  let current = node;
+  for (;;) {
+    if (guards.isParenthesizedExpression(current)) current = current.expression;
+    // `/** @satisfies {T} */ (value)` is not a type assertion in TypeScript; in JavaScript only JSDoc yields this node.
+    else if (guards.isSatisfiesExpression(current) && current.flags & ast.NodeFlags.JavaScriptFile)
+      current = current.expression;
+    else return current;
+  }
+}
+
 const nativeSyntax: Partial<typeof TypeScript> = {
   ...ast,
   ...guards,
@@ -171,6 +185,9 @@ const nativeSyntax: Partial<typeof TypeScript> = {
   isIterationStatement,
   isParameterPropertyDeclaration,
   getModeForUsageLocation: (file: SourceFile) => file.impliedNodeFormat,
+  skipParentheses,
+  getJSDocType: () => undefined,
+  getJSDocParameterTags: () => [],
   getDecorators,
   canHaveDecorators,
   getModifiers,

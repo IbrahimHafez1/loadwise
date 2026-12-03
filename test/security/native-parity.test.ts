@@ -6,6 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import type { TestContext } from 'node:test';
+import type { Node } from 'typescript';
+import { ts } from '../../lib/performance/engine/compiler.js';
+import type { SourceAnalyzer } from '../../lib/performance/types/source-analyzer.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { analyzer } from '../../lib/security/cli.js';
 import { analyzeNative } from '../../lib/performance/engine/native.js';
@@ -462,4 +465,207 @@ test('native recognizes global evaluator bindings with finite arithmetic inputs'
     'code-injection:arithmetic.ts:9:contextual',
   ]);
   assert.deepEqual(evaluatorFindings(native.result), evaluatorFindings(js.result));
+});
+
+// The native parser folds JSDoc into the tree for JavaScript files; a bare untyped base stays reported in
+// JavaScript, as in the JS engine.
+test(
+  'knex member on a JSDoc-typed JavaScript base stays quiet under native (bare untyped base reports)',
+  {
+    skip: nativeSkip,
+  },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, target: 'ES2022' }, files: ['store.js'] }),
+      'store.js': [
+        '/** @param {any} db */',
+        'function typedParam(db, value) { db.knex.raw("select " + value); }',
+        'function untyped(db, value) { db.knex.raw("select " + value); }',
+        'function asserted(db, value) { (/** @type {any} */ (db)).knex.raw("select " + value); }',
+        'function typedVariable(value) {',
+        '  /** @type {any} */',
+        '  const db = globalThis.db;',
+        '  db.knex.raw("select " + value);',
+        '}',
+        'function plainCast(db, value) { /** @type {any} */ (db).knex.raw("select " + value); }',
+        '/** @param {any} dependencies */',
+        'function destructured({ db }, value) { db.knex.raw("select " + value); }',
+        '/** @param {any} db */',
+        'const arrow = (db, value) => db.knex.raw("select " + value);',
+        '/** @param {any} db */',
+        'export const exported = function (db, value) { db.knex.raw("select " + value); };',
+        'const holder = {',
+        '  /** @param {any} db */',
+        '  method: (db, value) => db.knex.raw("select " + value),',
+        '};',
+        'function plainParens(db, value) { (db).knex.raw("select " + value); }',
+        'function bareDestructured({ db }, value) { db.knex.raw("select " + value); }',
+        'const bareArrow = (db, value) => db.knex.raw("select " + value);',
+      ].join('\n'),
+    });
+    const lines = (report: ParityReport) =>
+      report.findings.filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text').map(({ line }) => line);
+    assert.deepEqual(lines(runCli(directory, 'js', ['--include-contextual']).result), [3, 21, 22, 23]);
+    assert.deepEqual(lines(runCli(directory, 'native', ['--include-contextual']).result), [3, 21, 22, 23]);
+  },
+);
+
+// Return-statement hosts, untyped `@param` tags that still hold a position, and comments inside a parameter
+// list must not change which parameters count as annotated; bare equivalents keep reporting.
+test(
+  'knex member JSDoc edge cases (return arrow, untyped tag position, parameter comment) match across engines',
+  {
+    skip: nativeSkip,
+  },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, target: 'ES2022' }, files: ['edge.js'] }),
+      'edge.js': [
+        'function returnArrow() {',
+        '  /** @param {any} db */',
+        '  return (db, value) => db.knex.raw("select " + value);',
+        '}',
+        'function returnBare() {',
+        '  return (db, value) => db.knex.raw("select " + value);',
+        '}',
+        '/** @param ignored @param {any} dependencies */',
+        'function skippedTag(ignored, { db }, value) { db.knex.raw("select " + value); }',
+        '/** @param {any} db */',
+        'function commented(/* dependency */ db, value) { db.knex.raw("select " + value); }',
+        'function commentedBare(/* dependency */ db, value) { db.knex.raw("select " + value); }',
+      ].join('\n'),
+    });
+    const lines = (report: ParityReport) =>
+      report.findings.filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text').map(({ line }) => line);
+    assert.deepEqual(lines(runCli(directory, 'js', ['--include-contextual']).result), [6, 12]);
+    assert.deepEqual(lines(runCli(directory, 'native', ['--include-contextual']).result), [6, 12]);
+  },
+);
+
+const knexLocations = (report: ParityReport) =>
+  report.findings
+    .filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text')
+    .map(({ file, line }) => `${path.basename(file ?? '')}:${line}`)
+    .sort();
+
+// Only the parameter or variable a JSDoc tag types counts as annotated; comments that are not JSDoc, tags in
+// prose and tags in another declaration's block do not.
+test('knex member JSDoc tag placement matches across engines', { skip: nativeSkip }, (context) => {
+  const directory = makeProject(context, {
+    'tsconfig.json': JSON.stringify({
+      compilerOptions: { allowJs: true, target: 'ES2022' },
+      files: ['tags.js', 'typed.ts'],
+    }),
+    'tags.js': [
+      '/** @param {string} value */',
+      'function partial(db, value) { db.knex.raw("select " + value); }',
+      '/* @param {any} db */',
+      'function plainComment(db, value) { db.knex.raw("select " + value); }',
+      'function sameLine(db, value) { /** @type {any} */',
+      '  db.knex.raw("select " + value); }',
+      '/** @param {any} db */',
+      '/** @param {string} value */',
+      'function lastBlock(db, value) { db.knex.raw("select " + value); }',
+      '/**',
+      ' * @callback Handler',
+      ' * @param {any} db',
+      ' */',
+      'function callbackBlock(db, value) { db.knex.raw("select " + value); }',
+      'function satisfied(db, value) { /** @satisfies {any} */ (db).knex.raw("select " + value); }',
+      '/** Pass `@param {any} db` to run it. */',
+      'function prose(db, value) { db.knex.raw("select " + value); }',
+      '/**',
+      ' * @param {string} db',
+      ' * @param {any} db',
+      ' */',
+      'function duplicate(db, value) { db.knex.raw("select " + value); }',
+    ].join('\n'),
+    'typed.ts': [
+      '/** @param {any} db */',
+      'function jsdocOnly(db, value: string) { db.knex.raw("select " + value); }',
+    ].join('\n'),
+  });
+  const js = knexLocations(runCli(directory, 'js', ['--include-contextual']).result);
+  const native = knexLocations(runCli(directory, 'native', ['--include-contextual']).result);
+  assert.deepEqual(native, js);
+  // The duplicate `@param` block stays quiet in both engines; the other placements report.
+  assert.deepEqual(js, [
+    'tags.js:14',
+    'tags.js:15',
+    'tags.js:17',
+    'tags.js:2',
+    'tags.js:4',
+    'tags.js:6',
+    'tags.js:9',
+    'typed.ts:2',
+  ]);
+});
+
+// The native compiler does not carry the statement's JSDoc into `(target = function)`, so a parameter of a
+// function in a parenthesised assignment counts as annotated in both engines. A plain unannotated arrow reports.
+test(
+  'knex member on a parameter of a function in a parenthesised assignment stays quiet in both engines',
+  {
+    skip: nativeSkip,
+  },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, target: 'ES2022' }, files: ['assigned.js'] }),
+      'assigned.js': [
+        'const holder = {};',
+        '/** @param {any} db */',
+        'const assigned = (holder.fn = (db, value) => db.knex.raw("select " + value));',
+        'const bare = (db, value) => db.knex.raw("select " + value);',
+      ].join('\n'),
+    });
+    assert.deepEqual(knexLocations(runCli(directory, 'js', ['--include-contextual']).result), ['assigned.js:4']);
+    assert.deepEqual(knexLocations(runCli(directory, 'native', ['--include-contextual']).result), ['assigned.js:4']);
+  },
+);
+
+// The native compiler folds `@type` on a `this.x = value` assignment into the property's type; the JS engine
+// treats the assignment declaration as annotated. Both stay quiet.
+test(
+  'knex member on a constructor property typed by a JSDoc tag stays quiet in both engines',
+  {
+    skip: nativeSkip,
+  },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, target: 'ES2022' }, files: ['legacy.js'] }),
+      'legacy.js': [
+        'function Legacy(db) { /** @type {any} */ this.db = db; }',
+        'Legacy.prototype.run = function (value) { this.db.knex.raw("select " + value); };',
+      ].join('\n'),
+    });
+    assert.deepEqual(knexLocations(runCli(directory, 'js', ['--include-contextual']).result), []);
+    assert.deepEqual(knexLocations(runCli(directory, 'native', ['--include-contextual']).result), []);
+  },
+);
+
+// The adapter reads no comments, so the native tree itself must carry the JSDoc types the rules rely on.
+test('the native tree folds JSDoc types into JavaScript files', { skip: nativeSkip }, (context) => {
+  const directory = makeProject(context);
+  const file = path.join(directory, 'folded.js');
+  fs.writeFileSync(
+    file,
+    ['/** @param {any} db */', 'function typed(db) { return /** @type {any} */ (db); }'].join('\n'),
+  );
+  const kinds: string[] = [];
+  let parameterType: unknown;
+  const probe: SourceAnalyzer = {
+    pillar: 'security',
+    analyzeFile(_program, sourceFile) {
+      const visit = (node: Node): void => {
+        if (ts.isParameter(node)) parameterType = node.type;
+        kinds.push(ts.SyntaxKind[node.kind]);
+        ts.forEachChild(node, visit);
+      };
+      visit(sourceFile);
+      return [];
+    },
+  };
+  analyzeNative({ files: [file], fallback: true, analyzers: [probe] });
+  assert.ok(parameterType, 'the parameter carries its JSDoc type');
+  assert.ok(kinds.includes('AsExpression'), 'a JSDoc cast becomes an as expression');
 });
