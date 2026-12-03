@@ -7,6 +7,8 @@ interface RuleMatcher {
   any?: RuleMatcher[];
   has?: RuleMatcher;
   inside?: RuleMatcher;
+  field?: string;
+  regex?: string;
   matches?: string;
   not?: RuleMatcher;
   stopBy?: RuleMatcher;
@@ -177,6 +179,68 @@ function kinds(names: readonly string[]): RuleMatcher {
   return names.length === 1 ? { kind: names[0] } : { any: names.map((kind) => ({ kind })) };
 }
 
+const parameterListId = 'parameter-list-candidate';
+const parameterSlotId = 'parameter-slot-candidate';
+const parameterSyntax: Record<string, { lists: string; owners: readonly string[]; slots: readonly string[] }> = {
+  Python: {
+    lists: 'parameters',
+    owners: ['function_definition'],
+    slots: [
+      'identifier',
+      'default_parameter',
+      'typed_parameter',
+      'typed_default_parameter',
+      'list_splat_pattern',
+      'dictionary_splat_pattern',
+    ],
+  },
+  Go: {
+    lists: 'parameter_list',
+    owners: ['function_declaration', 'method_declaration'],
+    slots: ['parameter_declaration', 'variadic_parameter_declaration'],
+  },
+  Java: { lists: 'formal_parameters', owners: ['method_declaration'], slots: ['formal_parameter', 'spread_parameter'] },
+  'C#': { lists: 'parameter_list', owners: ['method_declaration'], slots: ['parameter'] },
+  Rust: { lists: 'parameters', owners: ['function_item'], slots: ['parameter'] },
+};
+
+function parameterRules(language: string, parser: string) {
+  const syntax = parameterSyntax[language];
+  if (!syntax) return [];
+  const body: RuleMatcher = { field: 'body', regex: /\S/.source };
+  const owner: RuleMatcher = { ...kinds(syntax.owners), field: 'parameters', has: body };
+  if (language === 'Python') {
+    // Only standalone functions and nested functions have an unambiguous argument count. A class
+    // method may get its first argument from a receiver or a decorator.
+    owner.not = { inside: { kind: 'class_definition', stopBy: { kind: 'function_definition' } } };
+  } else if (language === 'Rust') {
+    owner.not = {
+      inside: { kind: 'impl_item', stopBy: { kind: 'impl_item' }, has: { field: 'trait', regex: /\S/.source } },
+    };
+  } else if (language === 'Java') {
+    owner.not = { has: { kind: 'modifiers', regex: /@(?:java\.lang\.)?Override\b/.source } };
+  } else if (language === 'C#') {
+    owner.not = { has: { kind: 'explicit_interface_specifier' } };
+  }
+  const list: RuleMatcher = { kind: syntax.lists, inside: owner };
+  const slots = kinds(syntax.slots);
+  const slot =
+    language === 'Go'
+      ? {
+          any: [
+            { ...slots, not: { has: { field: 'name', kind: 'identifier' } }, inside: list },
+            { kind: 'identifier', inside: { ...slots, inside: list } },
+          ],
+        }
+      : language === 'Rust'
+        ? { ...slots, not: { has: { field: 'pattern', regex: /^(?:mut\s+)?self$/.source } }, inside: list }
+        : { ...slots, inside: list };
+  return [
+    { id: parameterListId, language: parser, severity: 'hint', rule: list, message: 'Parameter list.' },
+    { id: parameterSlotId, language: parser, severity: 'hint', rule: slot, message: 'Counted parameter.' },
+  ];
+}
+
 function rulesFor(language: string, { includeDuplicates = true }: RulesOptions = {}): string {
   const languageRules = byLanguage.get(language);
   if (!languageRules) throw new Error(`Unsupported language ${language}`);
@@ -224,6 +288,7 @@ function rulesFor(language: string, { includeDuplicates = true }: RulesOptions =
   return [
     diagnostic,
     parseError,
+    ...parameterRules(language, parser),
     includeDuplicates && duplicateRule(language),
     parser === 'CSharp' && csharpCandidate,
     ...(language === 'Python' ? pythonDebugEvidence : []),
@@ -233,4 +298,4 @@ function rulesFor(language: string, { includeDuplicates = true }: RulesOptions =
     .join('\n---\n');
 }
 
-export { byLanguage, nonJsLanguages, rulesFor };
+export { byLanguage, nonJsLanguages, parameterListId, parameterSlotId, rulesFor };

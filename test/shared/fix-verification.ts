@@ -28,6 +28,7 @@ import { checkRedundantSchemaIndexes } from '../../lib/performance/index-rules/r
 import { checkSchemaFile as checkPrismaSchemaFile } from '../../lib/performance/schema/prisma-schema.js';
 import { projectDialect } from '../../lib/performance/schema/project-indexes.js';
 import { checkProjectMigrations } from '../../lib/performance/migrations/cli.js';
+import { isMarkupFile, scanMarkupFiles } from '../../lib/accessibility/markup-files.js';
 import type { Finding, FixChange } from '../../lib/shared/types.js';
 import type { PerformancePolicy } from '../../lib/performance/types/performance-policy.js';
 import type { SourceAnalyzer } from '../../lib/performance/types/source-analyzer.js';
@@ -98,6 +99,19 @@ async function migrationFindings(root: string) {
   return findings.map((finding) => ({ ...finding, file: path.resolve(root, finding.file) }));
 }
 
+// Markup template findings name their file relative to cwd; resolve to absolute paths like source
+// findings so fixes load and apply inside the temp project root.
+function markupFindings(root: string, files: FileMap) {
+  const explicitFiles = Object.keys(files)
+    .filter(isMarkupFile)
+    .map((name) => path.join(root, name));
+  if (!explicitFiles.length) return [];
+  return scanMarkupFiles({ roots: [], explicitFiles }).findings.map((finding) => ({
+    ...finding,
+    file: finding.file ? path.resolve(process.cwd(), finding.file) : finding.file,
+  }));
+}
+
 interface SourceScanRequest {
   root: string;
   files: FileMap;
@@ -112,6 +126,7 @@ async function scanSourceFiles({ root, files, policy, migrations }: SourceScanRe
   const findings: Finding[] = sources.length
     ? analyzeSources({ files: sources, policy, analyzers: sourceAnalyzers }).findings
     : [];
+  findings.push(...markupFindings(root, files));
   findings.push(...schemaFileFindings(root));
   if (migrations) findings.push(...(await migrationFindings(root)));
   attachPerformanceFixes(findings, { comments: false });

@@ -166,6 +166,17 @@ function isFsModule(module: string): boolean {
   return module === 'fs/promises' || fsModules.has(module);
 }
 
+function changesWorkingDirectory(node: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = unwrapExpression(node.expression);
+  if (isAccess(callee)) {
+    if (staticMemberName(callee) !== 'chdir') return false;
+    if (isUnshadowedGlobal(unwrapExpression(callee.expression), 'process', checker)) return true;
+  }
+  const target = exportOf(callee, checker);
+  return target?.module === 'process' && target.name === 'chdir';
+}
+
 function readKind(call: CallExpression, checker: CheckerAdapter): 'text' | 'json' | undefined {
   const target = exportOf(call.expression, checker);
   if (!target || !isFsModule(target.module)) return;
@@ -473,6 +484,7 @@ function pathKeys(expression: Expression | undefined, scan: Scan, mapParameters:
 
 export {
   callSites,
+  changesWorkingDirectory,
   enclosingFunctions,
   executedOwner,
   exportOf,
