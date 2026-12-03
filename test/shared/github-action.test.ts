@@ -51,6 +51,7 @@ function fixture(context: TestContext) {
   fs.copyFileSync(path.join(repository, 'examples/slow.ts'), path.join(project, 'slow.ts'));
   fs.writeFileSync(path.join(project, 'tsconfig.json'), '{"include":["*.ts"]}');
   return {
+    directory,
     project,
     run(overrides: Record<string, string> = {}) {
       const result = runNode(runner, [], {
@@ -83,6 +84,203 @@ function fixture(context: TestContext) {
     },
   };
 }
+
+function fixtureGit(directory: string, ...args: string[]) {
+  const result = spawnSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com', ...args], {
+    cwd: directory,
+    encoding: 'utf8',
+  });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout.trim();
+}
+
+test('changed-only derives each event base and falls back on missing or unusable history', (context) => {
+  const fixtureRun = fixture(context);
+  const git = (...args: string[]) => fixtureGit(fixtureRun.project, ...args);
+  git('init', '-q');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  fs.writeFileSync(path.join(fixtureRun.project, 'later.ts'), 'export const version = 1;\n');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'head');
+  const filename = path.join(fixtureRun.directory, '.event.json');
+  function run(event: string, payload: unknown, override = '') {
+    fs.writeFileSync(filename, JSON.stringify(payload));
+    return fixtureRun.run({
+      GITHUB_EVENT_NAME: event,
+      GITHUB_EVENT_PATH: filename,
+      LOADWISE_CHANGED_ONLY: 'true',
+      LOADWISE_BASE_SHA: override,
+      LOADWISE_UPLOAD_SARIF: 'false',
+    });
+  }
+  for (const [event, payload] of [
+    ['pull_request', { pull_request: { base: { sha: base } } }],
+    ['push', { before: base }],
+    ['merge_group', { merge_group: { base_sha: base } }],
+  ] as const) {
+    const result = run(event, payload);
+    assert.equal(result.outputs['exit-code'], '0', event + ': ' + result.stderr);
+    assert.doesNotMatch(result.stderr, /running a full scan/);
+  }
+  assert.equal(run('workflow_dispatch', {}, base).outputs['exit-code'], '0');
+  for (const bad of ['', '0'.repeat(40), '1'.repeat(40), '--invalid']) {
+    const result = run('push', { before: bad });
+    assert.equal(result.outputs['exit-code'], '1', bad);
+    assert.match(result.stderr, /running a full scan/);
+    assert.doesNotMatch(result.stderr, /--invalid/);
+  }
+});
+
+test('rollback and divergent pushes fall back instead of comparing an earlier common ancestor', (context) => {
+  const actionRun = fixture(context);
+  const git = (...args: string[]) => fixtureGit(actionRun.project, ...args);
+  const apiFile = path.join(actionRun.project, 'openapi.json');
+  const api = (paths: object) => JSON.stringify({ openapi: '3.0.0', info: { title: 'Demo', version: '1.0.0' }, paths });
+  fs.writeFileSync(apiFile, api({}));
+  git('init', '-q');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'base with source');
+  const ancestor = git('rev-parse', 'HEAD');
+  git('rm', '--', 'slow.ts');
+  fs.writeFileSync(apiFile, api({ '/demo': { get: { responses: { '200': { description: 'OK' } } } } }));
+  git('add', '--', 'openapi.json');
+  git('commit', '-q', '-m', 'previous push removed source');
+  const previous = git('rev-parse', 'HEAD');
+
+  const event = path.join(actionRun.directory, 'push.json');
+  fs.writeFileSync(event, JSON.stringify({ before: previous }));
+  const options = {
+    GITHUB_EVENT_NAME: 'push',
+    GITHUB_EVENT_PATH: event,
+    LOADWISE_CHANGED_ONLY: 'true',
+    LOADWISE_UPLOAD_SARIF: 'false',
+    LOADWISE_ANNOTATIONS: 'false',
+  };
+  git('checkout', '--detach', '-q', ancestor);
+  const gatedRollback = actionRun.run({ ...options, LOADWISE_CHECKERS: 'rel', LOADWISE_FAIL_ON: 'contract' });
+  assert.equal(gatedRollback.outputs['exit-code'], '2', gatedRollback.stderr);
+  assert.match(gatedRollback.stderr, /The contract-gated scan is incomplete/);
+  const rollback = actionRun.run(options);
+  assert.equal(rollback.outputs['exit-code'], '1', rollback.stderr);
+  assert.match(rollback.stderr, /earlier commit is outside HEAD's history.*running a full scan/);
+  assert.match(rollback.stdout, /^Scope: .* \(all files\)/m);
+
+  fs.writeFileSync(path.join(actionRun.project, 'other.ts'), 'export const score = 1;\n');
+  git('add', '--', 'other.ts');
+  git('commit', '-q', '-m', 'divergent push');
+  const divergent = actionRun.run(options);
+  assert.equal(divergent.outputs['exit-code'], '1', divergent.stderr);
+  assert.match(divergent.stderr, /earlier commit is outside HEAD's history.*running a full scan/);
+  assert.match(divergent.stdout, /^Scope: .* \(all files\)/m);
+
+  const override = actionRun.run({ ...options, LOADWISE_BASE_SHA: previous });
+  assert.ok(['0', '1'].includes(override.outputs['exit-code']), override.stderr);
+  assert.doesNotMatch(override.stderr, /running a full scan/);
+  assert.match(override.stdout, new RegExp(`^Scope: .* \\(changed since ${previous}\\)`, 'm'));
+});
+
+test('changed-only contract gating reports an incomplete comparison when the base cannot be used', (context) => {
+  const actionRun = fixture(context);
+  const git = (...args: string[]) => fixtureGit(actionRun.project, ...args);
+  const apiFile = path.join(actionRun.project, 'openapi.json');
+  const api = (paths: object) => JSON.stringify({ openapi: '3.0.0', info: { title: 'Demo', version: '1.0.0' }, paths });
+  fs.writeFileSync(apiFile, api({ '/demo': { get: { responses: { '200': { description: 'OK' } } } } }));
+  git('init', '-q');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'base');
+  const base = git('rev-parse', 'HEAD');
+  fs.writeFileSync(apiFile, api({}));
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'removed operation');
+  const gates = { LOADWISE_CHECKERS: 'reliability', LOADWISE_CHANGED_ONLY: 'true', LOADWISE_FAIL_ON: 'contract' };
+  const unavailable = '1'.repeat(40);
+  const incomplete = actionRun.run({ ...gates, LOADWISE_BASE_SHA: unavailable });
+  assert.deepEqual(incomplete.outputs, { 'exit-code': '2' });
+  assert.match(incomplete.stderr, /cannot compare API contracts without a usable base commit/i);
+  assert.deepEqual(incomplete.invocations, ['rel']);
+
+  const text = { LOADWISE_UPLOAD_SARIF: 'false', LOADWISE_ANNOTATIONS: 'false' };
+  const available = actionRun.run({ ...gates, ...text, LOADWISE_BASE_SHA: base });
+  assert.equal(available.outputs['exit-code'], '1');
+  assert.match(available.stdout, /api-removed-operation/);
+  const sourceOnly = actionRun.run({ ...gates, ...text, LOADWISE_CHECKERS: 'perf', LOADWISE_BASE_SHA: unavailable });
+  assert.equal(sourceOnly.outputs['exit-code'], '0');
+  assert.match(sourceOnly.stderr, /running a full scan/);
+  assert.doesNotMatch(sourceOnly.stderr, /cannot compare API contracts/);
+});
+
+test('changed-only keeps unavailable pull request and explicit base contract comparisons incomplete', (context) => {
+  const actionRun = fixture(context);
+  const git = (...args: string[]) => fixtureGit(actionRun.project, ...args);
+  git('init', '-q');
+  git('add', '--', '.');
+  git('commit', '-q', '-m', 'head');
+  const event = path.join(actionRun.directory, 'pull-request.json');
+  const options = {
+    GITHUB_EVENT_NAME: 'pull_request',
+    GITHUB_EVENT_PATH: event,
+    LOADWISE_CHANGED_ONLY: 'true',
+    LOADWISE_CHECKERS: 'rel',
+  };
+  const unavailable = '1'.repeat(40);
+  fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: unavailable } } }));
+  for (const threshold of ['', 'all']) {
+    const result = actionRun.run({ ...options, LOADWISE_FAIL_ON: threshold });
+    assert.deepEqual(result.outputs, { 'exit-code': '2' });
+    assert.match(result.stderr, /no usable base commit; running a full scan/);
+    assert.match(result.stderr, /pull request base commit.*changed-only scan is incomplete/);
+  }
+
+  const valid = git('rev-parse', 'HEAD');
+  fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: valid } } }));
+  for (const [trigger, threshold] of [
+    ['pull_request', ''],
+    ['workflow_dispatch', 'all'],
+  ]) {
+    const result = actionRun.run({
+      ...options,
+      GITHUB_EVENT_NAME: trigger,
+      LOADWISE_BASE_SHA: unavailable,
+      LOADWISE_FAIL_ON: threshold,
+    });
+    assert.deepEqual(result.outputs, { 'exit-code': '2' });
+    assert.match(result.stderr, /base-sha override.*changed-only scan is incomplete/);
+  }
+
+  const zeroSha = '0'.repeat(40);
+  fs.writeFileSync(event, JSON.stringify({ pull_request: { base: { sha: zeroSha } } }));
+  const zeroBase = actionRun.run(options);
+  assert.deepEqual(zeroBase.outputs, { 'exit-code': '2' });
+  assert.match(zeroBase.stderr, /pull request base commit.*changed-only scan is incomplete/);
+
+  fs.writeFileSync(event, '{');
+  const badPayload = actionRun.run({ ...options, LOADWISE_FAIL_ON: 'all' });
+  assert.deepEqual(badPayload.outputs, { 'exit-code': '2' });
+  assert.match(badPayload.stderr, /pull request base commit.*changed-only scan is incomplete/);
+
+  const noPayload = actionRun.run({
+    ...options,
+    GITHUB_EVENT_NAME: 'pull_request_target',
+    GITHUB_EVENT_PATH: path.join(actionRun.directory, 'missing-event.json'),
+  });
+  assert.deepEqual(noPayload.outputs, { 'exit-code': '2' });
+  assert.match(noPayload.stderr, /pull request base commit.*changed-only scan is incomplete/);
+
+  const zeroOverride = actionRun.run({
+    ...options,
+    GITHUB_EVENT_NAME: 'workflow_dispatch',
+    LOADWISE_BASE_SHA: zeroSha,
+  });
+  assert.deepEqual(zeroOverride.outputs, { 'exit-code': '2' });
+  assert.match(zeroOverride.stderr, /base-sha override.*changed-only scan is incomplete/);
+
+  fs.writeFileSync(event, JSON.stringify({ before: zeroSha }));
+  const newBranch = actionRun.run({ ...options, GITHUB_EVENT_NAME: 'push' });
+  assert.equal(newBranch.outputs['exit-code'], '0');
+  assert.ok(newBranch.outputs['sarif-file']);
+});
 
 test('the action installs locked dependencies for its own source in a fresh runner directory', (context) => {
   const temp = tempDirectory(context);

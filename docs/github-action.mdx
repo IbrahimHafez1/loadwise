@@ -28,9 +28,16 @@ jobs:
 | -------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
 | `checkers`     | all             | Passed to `--only`, for example `perf,rel,a11y`.                                                      |
 | `path`         | `.`             | Directory to check.                                                                                   |
-| `changed-only` | `false`         | `true` passes `--changed-since` with the pull request base commit.                                    |
+| `changed-only` | `false`         | Compare changed lines against the event base or `base-sha`.                                           |
+| `base-sha`     | Event base      | Full commit SHA to use for a changed-only run.                                                        |
 | `fail-on`      | checker default | Passed to `--fail-on` (`contract` or `all`).                                                          |
 | `upload-sarif` | `true`          | Uploads the SARIF report with `github/codeql-action/upload-sarif@v4`; needs `security-events: write`. |
 | `annotations`  | `true`          | Prints findings as workflow annotations.                                                              |
+
+For `changed-only`, a pull request uses its base SHA, a push uses its `before` SHA, and a merge queue run uses the `merge_group` base SHA. Set `base-sha` to override the event, including for other triggers. Use `actions/checkout` with `fetch-depth: 0` and make sure it has the base commit. If the base is missing, all zeros, invalid, or cannot be compared with `HEAD`, the action warns and runs a full source scan.
+
+An event-derived push base must be an ancestor of `HEAD`. Rollbacks and divergent force pushes fall back to a full source scan since a common ancestor can omit files reintroduced by the push. If you pass the previous tip as `base-sha` for such a push, the comparison starts at its common ancestor with `HEAD`.
+
+When Reliability is selected, changed-only runs require a usable API comparison base for pull requests, explicit `base-sha` overrides, and any trigger using `fail-on: contract`. If the comparison is unavailable, the action runs the full source scan and reports exit code 2 without uploading incomplete SARIF. A new-branch push with an all-zero event base still uses the source-only fallback under the default or `all` threshold.
 
 The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.

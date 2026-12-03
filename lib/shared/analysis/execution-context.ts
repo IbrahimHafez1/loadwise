@@ -99,6 +99,7 @@ interface PackageProfile {
   toolingEntries: Set<string>;
   bins: Set<string>;
   hasBin: boolean;
+  hasNext: boolean;
   hasServerDeps: boolean;
   hasUiDeps: boolean;
 }
@@ -326,6 +327,7 @@ function packageProfileForRoot(root: string): PackageProfile {
   if (cached?.stamp === stamp) return cached.profile;
   const bins = new Set<string>();
   let toolingEntries = new Set<string>();
+  let hasNext = false;
   let hasServerDeps = false;
   let hasUiDeps = false;
   try {
@@ -334,6 +336,7 @@ function packageProfileForRoot(root: string): PackageProfile {
         bin?: string | Record<string, string>;
         scripts?: Record<string, string>;
         dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
         peerDependencies?: Record<string, string>;
       } = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       const raw = typeof parsed.bin === 'string' ? [parsed.bin] : parsed.bin ? Object.values(parsed.bin) : [];
@@ -342,15 +345,21 @@ function packageProfileForRoot(root: string): PackageProfile {
       }
       toolingEntries = packageToolingEntries(root, parsed.scripts);
       const depNames = [...Object.keys(parsed.dependencies ?? {}), ...Object.keys(parsed.peerDependencies ?? {})];
+      hasNext = depNames.includes('next') || Object.hasOwn(parsed.devDependencies ?? {}, 'next');
       hasServerDeps = depNames.some((dep) => SERVER_PACKAGE_DEPS.test(dep));
       hasUiDeps = depNames.some((dep) => UI_PACKAGE_DEPS.test(dep));
     }
   } catch {
     // Ignore unreadable or malformed package.json files.
   }
-  const profile: PackageProfile = { bins, toolingEntries, hasBin: bins.size > 0, hasServerDeps, hasUiDeps };
+  const profile: PackageProfile = { bins, toolingEntries, hasBin: bins.size > 0, hasNext, hasServerDeps, hasUiDeps };
   packageProfileCache.set(root, { stamp, profile });
   return profile;
+}
+
+function packageUsesNext(file: string): boolean {
+  const root = findPackageRoot(path.dirname(path.resolve(file)));
+  return root !== undefined && packageProfileForRoot(root).hasNext;
 }
 
 function isPackageBinEntry(fileName: string, profile: PackageProfile | undefined): boolean {
@@ -496,4 +505,4 @@ export function classifyExecutionContext(
   return result;
 }
 
-export { hasUseClientDirective, isPackageToolingEntry, isVendoredMinified, workspaceScopedPath };
+export { hasUseClientDirective, isPackageToolingEntry, isVendoredMinified, packageUsesNext, workspaceScopedPath };

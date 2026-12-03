@@ -9,6 +9,8 @@ Loadwise recognizes agent shell markers from Codex, Claude Code, Cursor, Gemini 
 
 For persistent project instructions, or to have a future agent review fixes you run manually in a terminal, run `npx loadwise agent init`. It updates the managed section of `AGENTS.md`, imports it from `CLAUDE.md` and enables history for manual CLI fixes too.
 
+To start a shared rule policy, run `npx loadwise agent init --print-config` to preview a minimal configuration. Run `npx loadwise agent init --write-config` to save it when the project has no existing configuration. Both options leave instruction files and Git hooks alone. Loadwise also scans projects without a configuration file.
+
 Agent-run CLI fixes save their actual edited hunks locally from the first fix. For earlier fixes and saved review decisions, run `loadwise agent history` from the checked project, optionally with a checker name such as `maintainability`. History stays under the user's local state directory and can include excerpts of project source. For unrecorded edits, including edits made on another machine, use an earlier report or a known diff.
 
 Agents check that every finding has a disposition with the original scan, the relevant history and the rescan. The outcomes file is an object with an `outcomes` array whose entries supply `checker`, `id`, `status` (`fixed`, `verified`, `intentional`, `false-positive` or `deferred`) and specific `evidence`. For a narrower request, provide only the authorized findings in those reports; put report files in a local scratch directory.
@@ -30,6 +32,16 @@ For an agent that uses Model Context Protocol (MCP), install Loadwise in the pro
 
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
 Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
+
+## Generate a review prompt
+
+Copy the output of this command into your coding agent. The prompt asks the agent to review changes since `origin/main` with the performance and reliability checkers by default.
+
+```sh
+npx loadwise agent prompt --pr --report-fp
+```
+
+The prompt's `--report-fp` flag adds an instruction to ask for permission before preparing an anonymized false-positive report. To generate a GitHub issue link yourself, run `npx loadwise report-fp --rule <rule-id>`. Add `--open` to open the prefilled form in your browser. You submit the issue yourself.
 
 ## Claude Code plugin
 
