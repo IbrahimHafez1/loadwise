@@ -6,6 +6,8 @@ import { errorMessage } from '../system/error-code.js';
 import { isRecord } from '../system/is-record.js';
 import { runChecker } from '../reporting/pillars.js';
 import { packageManifest } from '../package-root.js';
+import { realTarget } from '../system/real-target.js';
+import { optionArguments } from '../system/shell-argument.js';
 
 type ToolArguments = Record<string, unknown>;
 
@@ -74,6 +76,24 @@ const checkerFlags = new Map([
   ['security', 'sec'],
   ['accessibility', 'a11y'],
 ]);
+const checkInputProperties = {
+  checkers: {
+    type: 'array',
+    items: { type: 'string', enum: [...checkerFlags.keys()] },
+    minItems: 1,
+    uniqueItems: true,
+  },
+  uncommitted: { type: 'boolean', description: 'Limit findings to local changes, including untracked files.' },
+  staged: { type: 'boolean', description: 'Limit findings to staged lines.' },
+  changedSince: { type: 'string', minLength: 1, description: 'Limit findings to changes since this Git ref.' },
+  workspace: {
+    type: 'array',
+    items: { type: 'string', minLength: 1 },
+    minItems: 1,
+    uniqueItems: true,
+    description: 'Select workspace package names or paths in the configured project.',
+  },
+};
 const pageLength = 12000;
 const annotations = { readOnlyHint: true, openWorldHint: false };
 const reviewTools = [
@@ -83,14 +103,7 @@ const reviewTools = [
       'Scan the configured project and review the results in this conversation. Uses project defaults unless checkers are selected. For paged results call loadwise_read_report with the returned id and nextOffset before starting another scan.',
     inputSchema: {
       type: 'object',
-      properties: {
-        checkers: {
-          type: 'array',
-          items: { type: 'string', enum: [...checkerFlags.keys()] },
-          minItems: 1,
-          uniqueItems: true,
-        },
-      },
+      properties: checkInputProperties,
       additionalProperties: false,
     },
     annotations,
@@ -182,16 +195,62 @@ function isCheckerList(value: unknown): value is string[] {
   );
 }
 
-async function freshReport(directory: string, args: ToolArguments, session: McpSession): Promise<ToolResult> {
-  if (Object.keys(args).some((key) => key !== 'checkers')) return toolText('Only checkers may be supplied.', true);
+function checkerArguments(args: ToolArguments): string[] {
+  if (Object.keys(args).some((key) => !Object.hasOwn(checkInputProperties, key))) {
+    throw new Error('Only checkers, uncommitted, staged, changedSince and workspace may be supplied.');
+  }
   const { checkers } = args;
   if (checkers !== undefined && !isCheckerList(checkers))
-    return toolText(
+    throw new Error(
       'Select one or more distinct checker names: performance, reliability, maintainability, security, accessibility.',
-      true,
     );
-  const flags = checkers ? ['--only', checkers.map((name: string) => checkerFlags.get(name)).join(',')] : [];
+  return checkers ? ['--only', checkers.map((name) => checkerFlags.get(name)).join(',')] : [];
+}
+
+function gitScopeArguments({ uncommitted, staged, changedSince }: ToolArguments): string[] {
+  if ([uncommitted, staged].some((flag) => flag !== undefined && typeof flag !== 'boolean'))
+    throw new Error('uncommitted and staged must be booleans.');
+  if (
+    changedSince !== undefined &&
+    (typeof changedSince !== 'string' ||
+      !changedSince.trim() ||
+      changedSince.startsWith('-') ||
+      changedSince.includes('\0'))
+  )
+    throw new Error('changedSince must be a nonempty Git ref.');
+  if ([uncommitted, staged, changedSince !== undefined].filter(Boolean).length > 1)
+    throw new Error('Choose one of uncommitted, staged or changedSince.');
+  if (uncommitted) return ['--uncommitted'];
+  if (staged) return ['--staged'];
+  return changedSince === undefined ? [] : ['--changed-since', changedSince];
+}
+
+function isWorkspaceSelector(value: unknown): value is string {
+  return typeof value === 'string' && Boolean(value.trim()) && !value.includes('\0');
+}
+
+async function workspaceArguments(directory: string, value: unknown): Promise<string[]> {
+  if (value === undefined) return [];
+  if (
+    !Array.isArray(value) ||
+    !value.length ||
+    !value.every(isWorkspaceSelector) ||
+    new Set(value).size !== value.length
+  )
+    throw new Error('workspace must contain one or more distinct package names or paths.');
+  const { discoverWorkspaces } = await import('../workspaces.js');
+  const root = realTarget(directory);
+  const { packages, withoutConfig } = discoverWorkspaces(root, value, root);
+  return [...packages, ...withoutConfig].flatMap(({ directory }) => optionArguments('--workspace', directory));
+}
+
+async function freshReport(directory: string, args: ToolArguments, session: McpSession): Promise<ToolResult> {
   try {
+    const flags = [
+      ...checkerArguments(args),
+      ...gitScopeArguments(args),
+      ...(await workspaceArguments(directory, args.workspace)),
+    ];
     const event = await scanProject(directory, flags);
     session.scan = { id: randomUUID(), document: JSON.stringify(event) };
     const result = reportPage(session.scan.document, { id: session.scan.id }, 0);
