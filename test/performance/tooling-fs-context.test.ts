@@ -88,11 +88,60 @@ test('the native engine classifies the same full-project schema fixture', (conte
     'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
   };
   for (const engine of ['native', 'js']) {
-    const findings = scanFixture(context, { engine, extra, discover: true });
-    assert.equal(findings.length, 1);
-    assert.equal(findings[0].file, 'schema.ts');
-    assert.equal(findings[0].line, 4);
-    assert.match(reasonOf(findings[0]), /schema-generation branch/);
+    const found = scanFixture(context, { engine, extra, discover: true });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].file, 'schema.ts');
+    assert.equal(found[0].line, 4);
+    assert.match(reasonOf(found[0]), /schema-generation branch/);
+  }
+  const companionConsumer = {
+    'companion.js': "import { emitSchema } from './schema.js';\nexport async function handle() { await emitSchema(); }",
+    'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
+  };
+  for (const engine of ['native', 'js']) {
+    const found = scanFixture(context, { engine, extra: companionConsumer, discover: true });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].file, 'schema.ts');
+    assert.equal(found[0].line, 4);
+    assert.equal(found[0].contextualReason, undefined);
+  }
+  const versionConsumer = {
+    'companion.js': "import { version } from './schema.js';\nexport const current = version;",
+    'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
+  };
+  for (const engine of ['native', 'js']) {
+    const tool = `${generator}\nexport const version = 1;`;
+    const found = scanFixture(context, { engine, tool, extra: versionConsumer, discover: true });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].ruleId, fsRule);
+    assert.equal(found[0].file, 'schema.ts');
+    assert.equal(found[0].line, 4);
+    assert.match(reasonOf(found[0]), /schema-generation branch/);
+  }
+  const unrelatedRequire = {
+    'companion.js':
+      "import { version } from './schema.js';\nexport const current = version;\nexport const nodePath = require('node:path');",
+    'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
+  };
+  const generatorAccess = {
+    require: "export const generator = require('./schema.js');",
+    import: "export const generator = import('./schema.js');",
+  };
+  const tool = `${generator}\nexport const version = 1;`;
+  for (const engine of ['native', 'js']) {
+    const kept = scanFixture(context, { engine, tool, extra: unrelatedRequire, discover: true });
+    assert.equal(kept.length, 1);
+    assert.equal(kept[0].file, 'schema.ts');
+    assert.equal(kept[0].line, 4);
+    assert.match(reasonOf(kept[0]), /schema-generation branch/);
+    for (const access of Object.values(generatorAccess)) {
+      const extra = { 'companion.js': access, 'jsconfig.json': JSON.stringify({ include: ['*.js'] }) };
+      const cleared = scanFixture(context, { engine, extra, discover: true });
+      assert.equal(cleared.length, 1);
+      assert.equal(cleared[0].file, 'schema.ts');
+      assert.equal(cleared[0].line, 4);
+      assert.equal(cleared[0].contextualReason, undefined);
+    }
   }
 });
 
