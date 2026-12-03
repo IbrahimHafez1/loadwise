@@ -59,4 +59,4 @@ function hasMarkupCoverage(markup: ScanResult | undefined): boolean {
   return Boolean(markup?.scannedFiles || markup?.skippedFiles?.length);
 }
 
-export { appendMarkupFindings, hasMarkupCoverage, markupScan, partitionMarkupInputs };
+export { appendMarkupFindings, hasMarkupCoverage, isVueFile, markupScan, partitionMarkupInputs };

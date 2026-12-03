@@ -6,8 +6,15 @@ import { isPureImportChange } from './fix-imports.js';
 import { checkStagedTypes } from './fix-typecheck.js';
 import { changeKey, matchingChange, showFormattedChanges, stageFixes, withoutByteOrderMark } from './fix-staging.js';
 import type { StagedHistory } from './fix-typecheck.js';
-import { writeFixUpdates } from './project-file-access.js';
-import type { Finding, FixChange } from '../types.js';
+import { projectFileAccess, writeFixUpdates } from './project-file-access.js';
+import {
+  boundedSnapshotReader,
+  compatibleSnapshotKey,
+  sourceSnapshotMatches,
+  staleSourceSnapshot,
+} from './fix-source-snapshot.js';
+import { isProjectConfigurationFile, isProjectMembershipFile } from './fix-project-membership.js';
+import type { Finding, FixChange, FixSourceSnapshot } from '../types.js';
 import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js';
 
 const MAX_FIX_PASSES = 4;
@@ -442,6 +449,43 @@ function runSinglePass(input: SinglePassInput): {
   }
 }
 
+function affectsSnapshot(change: FixChange, snapshot: FixSourceSnapshot, directory: string): boolean {
+  const absolute = (file: string) => realTarget(path.resolve(directory, file));
+  const file = absolute(change.file);
+  if (snapshot.files.some((source) => absolute(source) === file)) return true;
+  if (!snapshot.membership) return false;
+  const relative = path.relative(absolute(snapshot.membership.root), file);
+  if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return false;
+  return isProjectConfigurationFile(file) || (change.create === true && isProjectMembershipFile(file));
+}
+
+function validateSourceSnapshots(findings: readonly FixableFinding[], directory: string): void {
+  const reviews = findings.filter(({ fix }) => fix.sourceSnapshot !== undefined);
+  if (!reviews.length) return;
+  const { readSnapshotText, resolveDirectory } = projectFileAccess([directory], directory);
+  const checked = new Set<string>();
+  for (const finding of reviews) {
+    const snapshot = finding.fix.sourceSnapshot;
+    if (!snapshot) continue;
+    const key = JSON.stringify(snapshot);
+    const proof = compatibleSnapshotKey(finding);
+    if (
+      !checked.has(key) &&
+      !sourceSnapshotMatches(snapshot, boundedSnapshotReader(readSnapshotText), resolveDirectory)
+    )
+      throw new Error(`#${finding.id}: ${staleSourceSnapshot}. No files changed.`);
+    checked.add(key);
+    const conflicts = findings.some(
+      (other) =>
+        other !== finding &&
+        (!proof || compatibleSnapshotKey(other) !== proof) &&
+        other.fix.changes.some((change) => affectsSnapshot(change, snapshot, directory)),
+    );
+    if (conflicts)
+      throw new Error(`#${finding.id}: another selected edit changes its project sources. No files changed.`);
+  }
+}
+
 export function writeFixes(
   findings: readonly FixableFinding[],
   directory: string,
@@ -451,14 +495,14 @@ export function writeFixes(
     dryRun = false,
     requireAll = false,
     validateUpdates,
-    commitUpdates = (_applied, updates) => writeFixUpdates(updates),
+    commitUpdates = (_applied, updates, beforeWrite) => writeFixUpdates(updates, undefined, beforeWrite),
   }: {
     format: boolean;
     verifyTypes?: boolean;
     dryRun?: boolean;
     requireAll?: boolean;
     validateUpdates?: (updates: FileUpdate[]) => void;
-    commitUpdates?: (applied: FixableFinding[], updates: FileUpdate[]) => void;
+    commitUpdates?: (applied: FixableFinding[], updates: FileUpdate[], beforeWrite: () => void) => void;
   },
 ): WrittenFixes {
   const virtualFiles = new Map<string, string>();
@@ -504,6 +548,7 @@ export function writeFixes(
     if (after !== undefined && after !== before) finalUpdates.push({ file, before, after });
   }
   validateUpdates?.(finalUpdates);
-  if (!dryRun && finalUpdates.length) commitUpdates(allApplied, finalUpdates);
+  if (!dryRun && finalUpdates.length)
+    commitUpdates(allApplied, finalUpdates, () => validateSourceSnapshots(allApplied, directory));
   return { applied: allApplied, refused: allRefused, changedFiles: finalUpdates.length, updates: finalUpdates };
 }

@@ -141,6 +141,82 @@ export class UsersController {
   assert.equal(reported(source).all.length, 0);
 });
 
+const nestLoginController = `import { Controller, Post } from '@nestjs/common';
+@Controller('auth')
+export class LoginController {
+  @Post('login')
+  login() {}
+}`;
+
+// The finding sits on the `@Post('login')` decorator, line 4 of `nestLoginController`.
+function assertNestLoginReported(files: Record<string, string>) {
+  const { defaults } = reported(nestLoginController, files);
+  assert.equal(defaults.length, 1);
+  assert.deepEqual([defaults[0].line, defaults[0].column], [4, 4]);
+}
+
+test('a project-local limiter applied to the Nest application in a bootstrap is accepted', () => {
+  const files = {
+    'app-bootstrap.ts': `export function configureApplication(app: INestApplication, env: unknown) {
+  app.use(createAuthRateLimitMiddlewareFromEnv(env));
+}
+declare function createAuthRateLimitMiddlewareFromEnv(env: unknown): any;
+interface INestApplication { use(handler: unknown): void }`,
+  };
+  assert.equal(reported(nestLoginController, files).all.length, 0);
+});
+
+test('a project-local limiter applied to a different app still leaves the Nest login reported', () => {
+  const files = {
+    'other.ts': `import express from 'express';
+const other = express();
+declare function createRateLimitMiddleware(): any;
+other.use(createRateLimitMiddleware());`,
+  };
+  assertNestLoginReported(files);
+});
+
+const pathScopedBootstrap = `import { NestFactory } from '@nestjs/core';
+declare const AppModule: unknown;
+declare function createRateLimitMiddleware(): any;
+export async function main() {
+  const app = await NestFactory.create(AppModule);
+  app.use('/health', createRateLimitMiddleware());
+}`;
+
+test('a limiter mounted on a path of the Nest application does not cover the login', () => {
+  assertNestLoginReported({ 'a.ts': pathScopedBootstrap });
+});
+
+const nestBootstrap = (name: string, limited: boolean) => `import { NestFactory } from '@nestjs/core';
+declare const AppModule: unknown;
+declare function createRateLimitMiddleware(): any;
+export async function ${name}() {
+  const app = await NestFactory.create(AppModule);
+  ${limited ? 'app.use(createRateLimitMiddleware());' : ''}
+}`;
+
+test('a limiter on one of two Nest applications still leaves the Nest login reported', () => {
+  const files = { 'a.ts': nestBootstrap('limitedMain', true), 'b.ts': nestBootstrap('plainMain', false) };
+  assertNestLoginReported(files);
+});
+
+test('a limiter on the only NestFactory application is accepted, and when every application is limited', () => {
+  assert.equal(reported(nestLoginController, { 'a.ts': nestBootstrap('main', true) }).all.length, 0);
+  const both = { 'a.ts': nestBootstrap('first', true), 'b.ts': nestBootstrap('second', true) };
+  assert.equal(reported(nestLoginController, both).all.length, 0);
+});
+
+test('an initializer that only mentions NestFactory is not a Nest application', () => {
+  const files = {
+    'other.ts': `declare function createOtherApplication(name: string): any;
+declare function createRateLimitMiddleware(): any;
+const other = createOtherApplication('NestFactory');
+other.use(createRateLimitMiddleware());`,
+  };
+  assertNestLoginReported(files);
+});
+
 const limiterImportLine = "import rateLimit from 'express-rate-limit';\n";
 const loginRoute = `${express}app.post('/login', loginHandler);`;
 

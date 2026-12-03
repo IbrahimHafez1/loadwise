@@ -63,6 +63,7 @@
             "enum": [
               "a11y-aria-hidden-focus",
               "a11y-aria-role-missing-checked",
+              "a11y-button-missing-name",
               "a11y-button-missing-type",
               "a11y-clickable-non-interactive",
               "a11y-competing-autofocus",
@@ -77,6 +78,7 @@
               "a11y-link-text-not-descriptive",
               "a11y-media-autoplay",
               "a11y-missing-form-label",
+              "a11y-nested-interactive",
               "a11y-placeholder-link-action",
               "a11y-positive-tabindex",
               "a11y-svg-image-missing-name",
@@ -814,6 +816,7 @@
                   "enum": [
                     "a11y-aria-hidden-focus",
                     "a11y-aria-role-missing-checked",
+                    "a11y-button-missing-name",
                     "a11y-button-missing-type",
                     "a11y-clickable-non-interactive",
                     "a11y-competing-autofocus",
@@ -828,6 +831,7 @@
                     "a11y-link-text-not-descriptive",
                     "a11y-media-autoplay",
                     "a11y-missing-form-label",
+                    "a11y-nested-interactive",
                     "a11y-placeholder-link-action",
                     "a11y-positive-tabindex",
                     "a11y-svg-image-missing-name",
