@@ -372,8 +372,13 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
         overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off')
       );
     },
-    isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean {
-      const relativeFile = relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file));
+    isRuleEnabled(ruleId: string, fileBaseOrFilename: string, file?: string): boolean {
+      const relativeFile =
+        file !== undefined
+          ? relativeToBase(loaded?.directory ?? fileBaseOrFilename, path.resolve(fileBaseOrFilename, file))
+          : loaded && overrides.some(({ rules }) => Object.hasOwn(rules, ruleId))
+            ? relativeToBase(loaded.directory, fileBaseOrFilename)
+            : '';
       return levelFor(ruleId, relativeFile) !== 'off';
     },
     // Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level.

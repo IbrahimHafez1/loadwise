@@ -4,6 +4,7 @@ import { awaitedResult, consumesLazyQuery, isDiscardedValue, outsideWrappers } f
 import { isBatchCollection, shouldReportLoopQuery } from '../query-loops/query-loops.js';
 import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import { modelFallback } from '../models/index.js';
+import { consumedKnexLoopOperation, knexDatabaseTypes } from './knex-loop-operations.js';
 import { declaredTypeormOwner, isTypeormPackage, methodOwner, symbolOwner, typeormImportOf } from './orm-owners.js';
 import { returnedRowMap, checkTypeormProjection, isWhereOnlyOptions } from './typeorm-projection.js';
 import { datastoreRead, skipsDatastoreRead } from '../datastores/repeated-reads.js';
@@ -93,6 +94,7 @@ const mikroOrmReads = new Set(['find', 'findOne', 'findOneOrFail', 'findAll', 'f
 const payloadReads = new Set(['find', 'findByID', 'findGlobal', 'findVersions', 'findVersionByID', 'count']);
 // How each owner reads many keys in one call, for the read message.
 const batchReadExamples: Record<string, string> = {
+  Knex: '`whereIn(column, ids)`',
   MikroORM: '`{ id: ids }`, which MikroORM reads as `$in`',
   Payload: '`where: { id: { in: ids } }`',
   DynamoDB: '`BatchGetItem` or `BatchGetCommand` in supported batch sizes, retrying unprocessed keys',
@@ -111,6 +113,7 @@ const UNKNOWN_WRITE_SHAPE_REASON =
 const MAX_FILTER_DEPTH = 3;
 const listOperators = new Set(['in', '$in']);
 const candidateNames = new Set([
+  'del',
   ...repoReads,
   ...typeormWrites,
   'query',
@@ -128,7 +131,6 @@ const candidateNames = new Set([
   ...supabaseReadSteps,
 ]);
 const knexPackages = ['knex'];
-const knexDatabases = ['Knex', 'Transaction'];
 const knexBuilders = ['QueryBuilder'];
 const simpleColumn = /^(?:[a-z_]\w*\.)?(?:[a-z_]\w*|\*)$/i;
 const logicalOperators = (): readonly SyntaxKind[] => [
@@ -309,13 +311,13 @@ function simpleBuilderSelect(call: Expression, owner: string | undefined, contex
   let current: Expression = call;
   while (ts.isCallExpression(current)) {
     const access = current.expression;
-    if (owner === 'Knex' && literalTable(current) && context.isPackageType(access, knexPackages, knexDatabases))
+    if (owner === 'Knex' && literalTable(current) && context.isPackageType(access, knexPackages, knexDatabaseTypes))
       return true;
     if (!ts.isPropertyAccessExpression(access) || methodOwner(access.name, context.checker) !== owner) return false;
     const method = access.name.text;
     if (owner === 'Kysely' && method === 'selectFrom') return selected && literalTable(current);
     if (owner === 'Knex' && (method === 'from' || method === 'table')) {
-      return literalTable(current) && context.isPackageType(access.expression, knexPackages, knexDatabases);
+      return literalTable(current) && context.isPackageType(access.expression, knexPackages, knexDatabaseTypes);
     }
     if (
       method === 'select' &&
@@ -471,19 +473,27 @@ function reportTypeormRead(call: CallExpression, facts: TypeormReadFacts, contex
   }
 }
 
+const defaultWriteAdvice =
+  'Write the rows in one statement where the per-row values allow it (for example `insert(rows)`, `save(entities)` in chunks, or `update({ id: In(ids) }, values)` when every row gets the same change); keep per-row hooks, ordering and transaction.';
+const writeAdvice: Record<string, string> = {
+  Knex: 'Review a set-based write only if it preserves per-row values, filters, update order and transaction.',
+};
+
 interface LoopQueryFacts {
   readonly owner: string;
   readonly name: string;
   readonly write: boolean;
+  readonly writeCall?: CallExpression;
   readonly recognisedFromSource: boolean;
+  readonly reportAt?: Node;
 }
 
 function reportLoopQuery(call: CallExpression, facts: LoopQueryFacts, context: PerformanceRuleContext): void {
-  const { owner, name, write, recognisedFromSource } = facts;
+  const { owner, name, write, writeCall, recognisedFromSource } = facts;
   const access = call.expression;
   const member = ts.isPropertyAccessExpression(access) ? access.name : undefined;
   if (
-    (write && name !== 'query' && writesList(call, context.checker)) ||
+    (write && name !== 'query' && writesList(writeCall ?? call, context.checker)) ||
     isSequentialByDesign(call, findRepeatOwner(call, context.checker)) ||
     (owner.startsWith('TypeORM') && passesInBatch(call, context.checker)) ||
     !shouldReportLoopQuery(call, context.checker, { family: owner, method: name })
@@ -502,10 +512,10 @@ function reportLoopQuery(call: CallExpression, facts: LoopQueryFacts, context: P
     ? `\`Promise.${combinator}\` starts them at once, so the waits overlap, but each item still costs its own round trip and pooled connection.`
     : undefined;
   context.report(
-    member || access,
+    facts.reportAt ?? member ?? access,
     'orm-query-in-loop',
     write
-      ? `${operation} runs one write per item, ${cost ?? 'adding a round trip each time.'} Write the rows in one statement where the per-row values allow it (for example \`insert(rows)\`, \`save(entities)\` in chunks, or \`update({ id: In(ids) }, values)\` when every row gets the same change); keep per-row hooks, ordering and transaction.`
+      ? `${operation} runs one write per item, ${cost ?? 'adding a round trip each time.'} ${writeAdvice[owner] ?? defaultWriteAdvice}`
       : `${operation} can run one database operation per item, ${cost ?? 'adding a round trip each time.'} For independent reads, fetch all keys at once (for example ${batchRead}) and index the rows in a Map; keep per-item filters, ordering and transaction.`,
     recognisedFromSource && write && !isObjectLiteralArgument(call) ? UNKNOWN_WRITE_SHAPE_REASON : undefined,
   );
@@ -576,7 +586,7 @@ function classifyExecution(call: CallExpression, shape: QueryShape, context: Per
   if (owner === 'Kysely' && kyselyExecutors.has(name)) return classifyKysely(shape, context);
   if (
     (owner === 'Knex' && knexReads.has(name)) ||
-    (callableTable && context.isPackageType(call.expression, knexPackages, knexDatabases))
+    (callableTable && context.isPackageType(call.expression, knexPackages, knexDatabaseTypes))
   )
     return classifyKnexRead(call, shape, context);
   if (
@@ -618,6 +628,12 @@ function checkOrmQuery(call: CallExpression, context: PerformanceRuleContext) {
   if (callableTable && !length && !consumesLazyQuery(call, context.checker)) return;
   const repeated = context.isRepeated(call);
   if (!length && !repeated && !exists && !rowMap) return;
+  const knexOperation = repeated && consumedKnexLoopOperation(call, context);
+  if (knexOperation) {
+    if (!knexOperation.batched)
+      reportLoopQuery(knexOperation.call, { ...knexOperation, owner: 'Knex', recognisedFromSource: false }, context);
+    return;
+  }
   if (repeated && propertyAccess) {
     const read = datastoreRead(call, propertyAccess, context);
     if (read) {

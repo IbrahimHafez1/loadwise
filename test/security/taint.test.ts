@@ -485,3 +485,70 @@ test('boxed String receivers on concat produce string results under nosql', () =
     assert.ok(taint.trace(argument, 'sql'));
   });
 });
+
+test('opt-in caller depth traces one additional layer and stays bounded with many reachable helpers', (context) => {
+  const setting = 'LOADWISE_TAINT_CALL_HOPS';
+  const original = process.env[setting];
+  context.after(() => {
+    if (original === undefined) delete process.env[setting];
+    else process.env[setting] = original;
+  });
+  const chain = (hops: number) => {
+    const functions = Array.from(
+      { length: hops - 1 },
+      (_, index) => `function hop${index}(input: unknown) { ${index === 0 ? 'leaf' : 'hop' + (index - 1)}(input); }`,
+    );
+    return expressRoute(
+      `hop${hops - 2}(req.query.filter);`,
+      ['function leaf(value: unknown) { sink(value); }', ...functions].join('\n'),
+    );
+  };
+  delete process.env[setting];
+  assert.equal(traced(chain(3))?.hops, 3);
+  assert.equal(traced(chain(4)), undefined);
+  withProgram(chain(4), stubs.express, (program: ProgramAdapter, sourceFile: SourceFile) => {
+    const argument = sinkArgument(sourceFile);
+    process.env[setting] = '3';
+    assert.equal(createTaint(program).trace(argument, 'sql'), undefined);
+    process.env[setting] = '4';
+    assert.equal(createTaint(program).trace(argument, 'sql')?.hops, 4);
+    process.env[setting] = '3';
+    assert.equal(createTaint(program).trace(argument, 'sql'), undefined);
+  });
+
+  process.env[setting] = '4';
+  assert.equal(traced(chain(3))?.hops, 3);
+  assert.equal(traced(chain(4))?.hops, 4);
+  assert.equal(traced(chain(5)), undefined);
+  assert.equal(traced(chain(240)), undefined);
+
+  const mongooseFiles = {
+    ...stubs.express,
+    'node_modules/mongoose/index.d.ts': 'export interface Model<T> { create(values: object): Promise<unknown>; }',
+  };
+  const fourHopRule = (arg: string) =>
+    [
+      "import express from 'express';",
+      "import type { Model } from 'mongoose';",
+      'declare const User: Model<unknown>;',
+      'async function leafCreate(data: object) { return User.create(data); }',
+      'async function hop0(data: object) { return leafCreate(data); }',
+      'async function hop1(data: object) { return hop0(data); }',
+      'async function hop2(data: object) { return hop1(data); }',
+      'const app = express();',
+      `app.post('/users', async (req, res) => { await hop2(${arg}); });`,
+    ].join('\n');
+  const unsafeFindings = lint(fourHopRule('req.body'), mongooseFiles).filter((f) => f.ruleId === 'mass-assignment');
+  assert.equal(unsafeFindings.length, 1);
+  assert.equal(unsafeFindings[0].ruleId, 'mass-assignment');
+  assert.equal(unsafeFindings[0].line, 4);
+  const safeFindings = lint(fourHopRule('{ name: req.body.name }'), mongooseFiles).filter(
+    (f) => f.ruleId === 'mass-assignment',
+  );
+  assert.equal(safeFindings.length, 0);
+
+  for (const invalid of ['2', '5', '3.5', 'unlimited']) {
+    process.env[setting] = invalid;
+    assert.throws(() => traced(chain(4)), /LOADWISE_TAINT_CALL_HOPS must be 3 or 4/);
+  }
+});

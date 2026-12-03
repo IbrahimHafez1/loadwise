@@ -47,6 +47,7 @@ Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.
 - [`frontend-barrel-heavy-import`](/rules/performance/frontend-barrel-heavy-import) (low): A client module imports the whole of lodash or moment instead of subpaths or a lighter library.
 - [`graphql-n-plus-one-resolver`](/rules/performance/graphql-n-plus-one-resolver) (high): A GraphQL field resolver executes a database or HTTP query per parent item without DataLoader batching.
 - [`heavy-media-in-request-handler`](/rules/performance/heavy-media-in-request-handler) (medium): Heavy image (sharp) or PDF rendering runs directly inside an HTTP request handler.
+- [`js-fixed-regexp-in-loop`](/rules/performance/js-fixed-regexp-in-loop) (low): A stateless RegExp is repeatedly constructed from fixed arguments.
 - [`json-roundtrip-clone`](/rules/performance/json-roundtrip-clone) (low): A value is deep-cloned with JSON.parse(JSON.stringify(...)) on a request path.
 - [`json-stringify-in-loop`](/rules/performance/json-stringify-in-loop) (medium): JSON.stringify runs inside a loop instead of serializing once or streaming.
 - [`list-count-per-request`](/rules/performance/list-count-per-request) (medium): A list endpoint runs a full count query on every request.
@@ -95,7 +96,7 @@ Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.
 - [`sql-select-star-in-query`](/rules/performance/sql-select-star-in-query) (low): A raw SQL query selects every column with SELECT \* instead of the columns it needs.
 - [`unbounded-list-query`](/rules/performance/unbounded-list-query) (high): A request handler returns query results without an apparent row limit.
 - [`unbounded-module-cache`](/rules/performance/unbounded-module-cache) (medium): A long-lived cache accepts dynamic keys without an apparent bound or eviction.
-- [`vue-v-for-missing-key`](/rules/performance/vue-v-for-missing-key) (low): A list rendered with h() has no key prop, forcing inefficient patching.
+- [`vue-v-for-missing-key`](/rules/performance/vue-v-for-missing-key) (low): A list rendered with h() or v-for has no key, so Vue cannot reliably reuse matching nodes.
 - [`vue-watch-missing-cleanup`](/rules/performance/vue-watch-missing-cleanup) (medium): onMounted registers a global listener, timer or observer with no unmount cleanup.
 - [`whole-payload-in-memory`](/rules/performance/whole-payload-in-memory) (medium): An operation loads an entire file, stream, or response into memory.
 

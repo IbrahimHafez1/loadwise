@@ -64,6 +64,7 @@
                   "rules/performance/frontend-barrel-heavy-import",
                   "rules/performance/graphql-n-plus-one-resolver",
                   "rules/performance/heavy-media-in-request-handler",
+                  "rules/performance/js-fixed-regexp-in-loop",
                   "rules/performance/json-roundtrip-clone",
                   "rules/performance/json-stringify-in-loop",
                   "rules/performance/list-count-per-request",
@@ -250,6 +251,7 @@
                   "rules/reliability/go-defer-before-error-check",
                   "rules/reliability/go-error-discarded",
                   "rules/reliability/go-http-call-without-deadline",
+                  "rules/reliability/go-http-response-body-not-closed",
                   "rules/reliability/go-sql-rows-leaked",
                   "rules/reliability/go-sql-rows-unchecked-err",
                   "rules/reliability/http-call-without-timeout",
@@ -274,6 +276,7 @@
                   "rules/reliability/prisma-transaction-client-escape",
                   "rules/reliability/promise-return-escapes-catch",
                   "rules/reliability/python-bare-except",
+                  "rules/reliability/python-file-not-closed",
                   "rules/reliability/python-mutated-mutable-default",
                   "rules/reliability/python-requests-without-timeout",
                   "rules/reliability/python-swallowed-exception",
@@ -404,6 +407,7 @@
                   "rules/security/hardcoded-secret",
                   "rules/security/insecure-cipher",
                   "rules/security/insecure-random-for-secret",
+                  "rules/security/js-yaml-unsafe-schema",
                   "rules/security/jsx-javascript-url",
                   "rules/security/jwt-decode-for-auth",
                   "rules/security/jwt-none-algorithm",
@@ -411,6 +415,7 @@
                   "rules/security/jwt-verify-without-algorithms",
                   "rules/security/jwt-weak-secret-literal",
                   "rules/security/knex-raw-dynamic-text",
+                  "rules/security/kubernetes-privileged-container",
                   "rules/security/kysely-scope-unverified",
                   "rules/security/ldap-filter-injection",
                   "rules/security/mass-assignment",
@@ -505,6 +510,7 @@
               "rules/accessibility/a11y-placeholder-link-action",
               "rules/accessibility/a11y-positive-tabindex",
               "rules/accessibility/a11y-svg-image-missing-name",
+              "rules/accessibility/a11y-video-captions-review",
               "rules/accessibility/a11y-viewport-zoom-disabled"
             ]
           }
@@ -600,6 +606,10 @@
     {
       "source": "/rules/a11y-svg-image-missing-name",
       "destination": "/rules/accessibility/a11y-svg-image-missing-name"
+    },
+    {
+      "source": "/rules/a11y-video-captions-review",
+      "destination": "/rules/accessibility/a11y-video-captions-review"
     },
     {
       "source": "/rules/a11y-viewport-zoom-disabled",
@@ -998,6 +1008,10 @@
       "destination": "/rules/reliability/go-http-call-without-deadline"
     },
     {
+      "source": "/rules/go-http-response-body-not-closed",
+      "destination": "/rules/reliability/go-http-response-body-not-closed"
+    },
+    {
       "source": "/rules/go-sql-query-in-loop",
       "destination": "/rules/performance/go-sql-query-in-loop"
     },
@@ -1130,6 +1144,14 @@
       "destination": "/rules/performance/java-string-concat-in-loop"
     },
     {
+      "source": "/rules/js-fixed-regexp-in-loop",
+      "destination": "/rules/performance/js-fixed-regexp-in-loop"
+    },
+    {
+      "source": "/rules/js-yaml-unsafe-schema",
+      "destination": "/rules/security/js-yaml-unsafe-schema"
+    },
+    {
       "source": "/rules/json-parse-unguarded",
       "destination": "/rules/reliability/json-parse-unguarded"
     },
@@ -1176,6 +1198,10 @@
     {
       "source": "/rules/kotlin-run-blocking-in-suspend",
       "destination": "/rules/reliability/kotlin-run-blocking-in-suspend"
+    },
+    {
+      "source": "/rules/kubernetes-privileged-container",
+      "destination": "/rules/security/kubernetes-privileged-container"
     },
     {
       "source": "/rules/kysely-scope-unverified",
@@ -1568,6 +1594,10 @@
     {
       "source": "/rules/python-copy-growing-list",
       "destination": "/rules/performance/python-copy-growing-list"
+    },
+    {
+      "source": "/rules/python-file-not-closed",
+      "destination": "/rules/reliability/python-file-not-closed"
     },
     {
       "source": "/rules/python-fixed-regex-in-loop",

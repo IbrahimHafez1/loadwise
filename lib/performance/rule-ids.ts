@@ -22,6 +22,7 @@ const sourceRules = [
   'graphql-n-plus-one-resolver',
   'guard-query-per-request',
   'heavy-media-in-request-handler',
+  'js-fixed-regexp-in-loop',
   'json-roundtrip-clone',
   'json-stringify-in-loop',
   'known-reads-awaited-serially',
@@ -191,6 +192,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'java-fixed-regex-in-loop': 'medium',
   'java-jdbc-query-in-loop': 'high',
   'java-string-concat-in-loop': 'medium',
+  'js-fixed-regexp-in-loop': 'low',
   'json-roundtrip-clone': 'low',
   'json-stringify-in-loop': 'medium',
   'known-reads-awaited-serially': 'medium',
@@ -341,6 +343,7 @@ const descriptionByRule = {
   'java-fixed-regex-in-loop': 'A Java Pattern with a fixed pattern is compiled inside a loop.',
   'java-jdbc-query-in-loop': 'A JDBC query executes inside a Java loop instead of batching.',
   'java-string-concat-in-loop': 'String concatenation in a Java loop allocates repeatedly; use StringBuilder.',
+  'js-fixed-regexp-in-loop': 'A stateless RegExp is repeatedly constructed from fixed arguments.',
   'json-roundtrip-clone': 'A value is deep-cloned with JSON.parse(JSON.stringify(...)) on a request path.',
   'json-stringify-in-loop': 'JSON.stringify runs inside a loop instead of serializing once or streaming.',
   'known-reads-awaited-serially':
@@ -442,7 +445,7 @@ const descriptionByRule = {
   'typeorm-wide-projection': 'A TypeORM DTO projection loads wide columns it never uses.',
   'unbounded-list-query': 'A request handler returns query results without an apparent row limit.',
   'unbounded-module-cache': 'A long-lived cache accepts dynamic keys without an apparent bound or eviction.',
-  'vue-v-for-missing-key': 'A list rendered with h() has no key prop, forcing inefficient patching.',
+  'vue-v-for-missing-key': 'A list rendered with h() or v-for has no key, so Vue cannot reliably reuse matching nodes.',
   'vue-watch-missing-cleanup': 'onMounted registers a global listener, timer or observer with no unmount cleanup.',
   'whole-payload-in-memory': 'An operation loads an entire file, stream, or response into memory.',
 };
