@@ -19,7 +19,7 @@ Manifest repositories: 17
 
 ## perf
 
-97 rules: 23 measured, 22 thin, 52 unmeasured
+98 rules: 23 measured, 22 thin, 53 unmeasured
 
 | Rule                                 | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------ | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -31,6 +31,7 @@ Manifest repositories: 17
 | db-missing-index                     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | db-seq-scan-heavy-table              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | db-slow-query-plan                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| db-sqlite-large-scan                 | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | db-unindexed-foreign-key             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | db-unused-index                      | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | dom-listener-without-cleanup         | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -45,6 +46,7 @@ Manifest repositories: 17
 | llm-call-without-max-tokens          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | mongo-collection-scan-observed       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | mongoose-hydrate-for-to-object       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| next-server-fetch-waterfall          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | notification-send-in-loop            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | password-hash-pure-js                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | pg-count-materialization             | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -144,6 +146,7 @@ Manifest repositories: 17
 | drizzle-unfiltered-write              | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | drizzle-write-preflight               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | file-handle-not-closed                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| go-http-call-without-deadline         | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | interval-not-cleared                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | invalid-typeof-comparison             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | loop-index-past-length                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -159,6 +162,7 @@ Manifest repositories: 17
 | migration-mysql-table-copy            | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-not-null-without-default    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-set-not-null-scan           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| migration-sqlserver-offline-index     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | migration-table-access-exclusive-lock | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | migration-table-rewrite-command       | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-unparsed                    | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -175,6 +179,7 @@ Manifest repositories: 17
 | prisma-dependent-writes               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | prisma-read-modify-write              | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | prisma-transaction-client-escape      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| python-requests-without-timeout       | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | query-runner-not-released             | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | react-async-effect-callback           | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | react-effect-sets-state-every-render  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -198,7 +203,7 @@ Manifest repositories: 17
 | error-logged-without-stack            | low      |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
 | floating-promise                      | high     |  10 |   1 |      1 |     15 |      91% (11) |                 64% |   91% (11) |              64% | yes | measured   |
 | child-process-without-error-listener  | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
-| error-rethrown-without-cause          | low      |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
+| error-rethrown-without-cause          | low      |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
 | find-then-create-race                 | high     |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | no  | thin       |
 | http-call-without-timeout             | high     |   9 |   0 |      0 |     18 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
 | json-parse-unguarded                  | medium   |   4 |   0 |      0 |     10 |      100% (4) |                 47% |   100% (4) |              47% | yes | measured   |
@@ -327,19 +332,22 @@ Manifest repositories: 17
 
 ## a11y
 
-15 rules: 5 measured, 1 thin, 9 unmeasured
+18 rules: 5 measured, 1 thin, 12 unmeasured
 
 | Rule                            | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | a11y-aria-hidden-focus          | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-button-missing-type        | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| a11y-competing-autofocus        | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-data-table-missing-headers | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-heading-level-skipped      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-input-missing-autocomplete | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-invalid-aria               | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| a11y-invalid-id-reference       | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-link-text-not-descriptive  | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-media-autoplay             | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-positive-tabindex          | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| a11y-svg-image-missing-name     | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-viewport-zoom-disabled     | high   |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | no  | measured   |
 | a11y-html-missing-lang          | medium |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | no  | measured   |
 | a11y-iframe-missing-title       | medium |   7 |   1 |      1 |      9 |       88% (8) |                 53% |    88% (8) |              53% | no  | thin       |

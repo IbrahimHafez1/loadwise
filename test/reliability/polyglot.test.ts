@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import childProcess, { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { checkPolyglot } from '../../lib/performance/polyglot.js';
+import { runPolyglot } from '../../lib/performance/cli.js';
 import { polyglotRules } from '../../lib/reliability/rule-ids.js';
 import type { FileMap } from '../types/project-files.js';
 import { tempProject } from '../shared/temp-project.js';
@@ -87,6 +90,155 @@ test('Python rules flag bare and swallowed exceptions and keep expected control 
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
 });
 
+test('Python mutable defaults are reported only when their parameter is mutated', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'service.py': `def append(items=[]):
+    items.append(1)
+    return items
+
+def update(mapping={}):
+    mapping['key'] = 1
+
+def discard(values={1, 2}):
+    values.discard(2)
+
+def reassign(items=[]):
+    items = []
+    items.append(1)
+
+def defer(items=[]):
+    def inner():
+        items.append(1)
+    return inner
+
+def fresh(items=None):
+    items = [] if items is None else items
+    items.append(1)
+
+def immutable(items=()):
+    return items + (1,)
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'service.py:2:python-mutated-mutable-default',
+    'service.py:6:python-mutated-mutable-default',
+    'service.py:9:python-mutated-mutable-default',
+  ]);
+});
+
+test(
+  'Python mutable default review follows unpacking and only guaranteed loop rebinds',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'assignment-chain.py': `def collect(items=[]):
+    another = items = []
+    items.append(1)
+`,
+      'assignment-conditional.py': `def collect(condition, items=[]):
+    if condition:
+        items = []
+    items.append(1)
+`,
+      'loop-empty.py': `def collect(items=[]):
+    for items in []:
+        pass
+    items.append(1)
+`,
+      'loop-unknown.py': `def collect(values, items=[]):
+    for items in values:
+        pass
+    items.append(1)
+`,
+      'loop-splat.py': `def collect(values, items=[]):
+    for items in [*values]:
+        pass
+    items.append(1)
+`,
+      'loop-assigned.py': `def collect(items=[]):
+    for items in [[]]:
+        pass
+    items.append(1)
+`,
+      'unpack.py': `def collect(items=[]):
+    (count, [items, other]) = (0, [[], 1])
+    items.append(1)
+`,
+      'unpack-subscript.py': `def collect(items=[0]):
+    items[0], count = 1, 0
+    items.append(1)
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'assignment-conditional.py:4:python-mutated-mutable-default',
+      'loop-empty.py:4:python-mutated-mutable-default',
+      'loop-splat.py:4:python-mutated-mutable-default',
+      'loop-unknown.py:4:python-mutated-mutable-default',
+      'unpack-subscript.py:2:python-mutated-mutable-default',
+      'unpack-subscript.py:3:python-mutated-mutable-default',
+    ]);
+  },
+);
+
+test('Python annotations and unpacking target order distinguish actual default writes', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'annotation.py': `def annotate(mapping={}):
+    mapping['key']: int
+    mapping['key']: int = 1
+
+def annotate_parameter(items=[0]):
+    items: list[int]
+    items[0] = 1
+
+def rebind_before_subscript(items=[0]):
+    items = [0]
+    items[0] = 1
+`,
+    'unpack-order.py': `def new_list_first(items=[0]):
+    items, items[0] = [0], 1
+
+def write_first(items=[0]):
+    items[0], items = 1, [0]
+
+def nested_write_to_new_list(items=[0]):
+    items, [count, items[0]] = [0], [0, 1]
+
+def nested_new_list_before_write(items=[0]):
+    [items, count], items[0] = [[0], 0], 1
+
+def nested_write_before_new_list(items=[0]):
+    [items[0], count], items = [1, 0], [0]
+`,
+    'assignment-value.py': `def new_list_in_value(items=[0]):
+    items[0] = (items := [1])[0] + 1
+
+def new_list_in_unpacking_value(items=[0]):
+    items[0], count = (items := [1])[0], 0
+
+def ordinary_write(items=[0]):
+    items[0] = 2
+
+def unrelated_name(items=[0]):
+    items[0] = (count := 2)
+
+def lambda_body_binds_locally(items=[0]):
+    items[0] = lambda: (items := [1])
+
+def lambda_default_rebinds_eagerly(items=[0]):
+    items[0] = lambda value=(items := [1]): value
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'annotation.py:3:python-mutated-mutable-default',
+    'annotation.py:7:python-mutated-mutable-default',
+    'assignment-value.py:8:python-mutated-mutable-default',
+    'assignment-value.py:11:python-mutated-mutable-default',
+    'assignment-value.py:14:python-mutated-mutable-default',
+    'unpack-order.py:5:python-mutated-mutable-default',
+    'unpack-order.py:14:python-mutated-mutable-default',
+  ]);
+});
+
 test('Go rules flag discarded errors and early defers, not tests or defers', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'main.go': `package demo
@@ -168,6 +320,339 @@ func helper(file *os.File) {
     'main.go:46:go-error-discarded',
   ]);
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
+});
+
+test(
+  'direct Python requests and Go HTTP handlers report missing request timeout policy',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'outbound.py': `import requests as req
+import requests
+
+def raw(url):
+    first = req.get(url)
+    second = requests.post(url, timeout=2)
+    streaming = req.get(url, stream=True)
+    return first, second, streaming
+
+def wrapped(url, **options):
+    return req.get(url, **options)
+
+def shadowed(req, url):
+    return req.get(url)
+`,
+      'outbound.go': `package example
+import outbound "net/http"
+func handler(w outbound.ResponseWriter, r *outbound.Request) {
+    response, err := outbound.Get("https://example.test/")
+    if err == nil { response.Body.Close() }
+    request, _ := outbound.NewRequestWithContext(r.Context(), "GET", "https://example.test/", nil)
+    outbound.DefaultClient.Do(request)
+}
+func unrelated(url string) {
+    outbound.Get(url)
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'outbound.go:4:go-http-call-without-deadline',
+      'outbound.py:5:python-requests-without-timeout',
+    ]);
+
+    const args = [packagePath('dist/bin/loadwise.js'), 'rel', 'polyglot', directory, '--json'];
+    const defaultReport = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    assert.equal(defaultReport.status, 0, defaultReport.stderr);
+    assert.deepEqual(JSON.parse(defaultReport.stdout).findings, []);
+    assert.equal(JSON.parse(defaultReport.stdout).contextualFindingCount, undefined);
+
+    const contextualReport = spawnSync(process.execPath, [...args, '--include-contextual'], { encoding: 'utf8' });
+    assert.equal(contextualReport.status, 1, contextualReport.stderr);
+    const { findings } = JSON.parse(contextualReport.stdout);
+    assert.deepEqual(
+      findings.map((finding: { ruleId: string }) => finding.ruleId),
+      ['go-http-call-without-deadline', 'python-requests-without-timeout'],
+    );
+    assert.ok(findings.every((finding: { contextualReason?: string }) => Boolean(finding.contextualReason)));
+  },
+);
+
+test('request timeout advisories ignore locally shadowed import bindings', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'module-shadowed.py': `import requests
+requests = {"cached": "value"}
+requests.get("cached")
+`,
+    'module-import.py': `import requests
+requests.get("https://example.test/")
+`,
+    'shadowed.py': `import requests as req
+
+def annotated(req: object, url: str):
+    return req.get(url)
+
+def defaulted(url: str, req=default_client):
+    return req.get(url)
+`,
+    'shadowed.go': `package example
+import outbound "net/http"
+func handler(w outbound.ResponseWriter, r *outbound.Request) {
+    var outbound interface { Get(string) }
+    outbound.Get("https://example.test/")
+}
+func parameterHandler(r *outbound.Request, outbound interface { Get(string) }) {
+    outbound.Get("https://example.test/")
+}
+func rangeHandler(r *outbound.Request, clients []interface { Get(string) }) {
+    for _, outbound := range clients {
+        outbound.Get("https://example.test/")
+    }
+}
+func ifHandler(r *outbound.Request, client interface { Get(string) }) {
+    if outbound := client; outbound != nil {
+        outbound.Get("cached")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), ['module-import.py:2:python-requests-without-timeout']);
+});
+
+test('Go request advisories follow result and for-clause bindings', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'handler.go': `package example
+import outbound "net/http"
+type cache struct{}
+func (cache) Get(string) bool { return true }
+func resultHandler(r *outbound.Request) (outbound cache) {
+    outbound.Get("cached")
+    return
+}
+func loopHandler(r *outbound.Request, client *cache) {
+    for outbound := client; outbound != nil && outbound.Get("cached"); {
+        outbound.Get("cached")
+        break
+    }
+    outbound.Get("https://example.test/")
+}
+func initializerHandler(r *outbound.Request) {
+    for outbound, err := outbound.Get("https://example.test/"); err == nil; _ = outbound {
+        break
+    }
+}
+func postHandler(r *outbound.Request, client *cache) {
+    for outbound := client; outbound != nil; outbound.Get("cached") {
+        break
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'handler.go:14:go-http-call-without-deadline',
+    'handler.go:17:go-http-call-without-deadline',
+  ]);
+});
+
+test('Python request advisories follow class and loop-local bindings', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'class.py': `import requests
+
+class Cache:
+    requests = {}
+    cached = requests.get("cached")
+
+    def refresh(self, url):
+        return requests.get(url)
+
+class Remote:
+    fetched = requests.get("https://example.test/")
+`,
+    'function-loop.py': `import requests as req
+def lookup(caches):
+    for _, req in caches:
+        req.get("cached")
+
+def remote(url):
+    def local_lookup(caches):
+        for req in caches:
+            req.get("cached")
+    return req.get(url)
+`,
+    'module-loop.py': `import requests as req
+caches = []
+for req in caches:
+    req.get("cached")
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'class.py:8:python-requests-without-timeout',
+    'class.py:11:python-requests-without-timeout',
+    'function-loop.py:10:python-requests-without-timeout',
+  ]);
+});
+
+test('Go request advisories preserve package resolution around switch initializers', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'switch.go': `package example
+import outbound "net/http"
+type cache struct{}
+func (cache) Get(string) bool { return true }
+func lookup(r *outbound.Request, cached cache) {
+    switch outbound := cached; outbound.Get("current") {
+    case outbound.Get("expired"):
+        outbound.Get("cached")
+    default:
+        outbound.Get("default")
+    }
+    outbound.Get("https://example.test/")
+}
+func initializer(r *outbound.Request) {
+    switch outbound, err := outbound.Get("https://example.test/"); err == nil {
+    default:
+        _ = outbound
+    }
+}
+func typed(r *outbound.Request, cached cache, item any) {
+    switch outbound := cached; item.(type) {
+    case bool:
+        outbound.Get("cached")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'switch.go:12:go-http-call-without-deadline',
+    'switch.go:15:go-http-call-without-deadline',
+  ]);
+});
+
+test('Go request advisories treat type-switch aliases as case-local', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'type-switch.go': `package example
+import outbound "net/http"
+type cache struct{}
+func (cache) Get(string) bool { return true }
+func itemFrom(*outbound.Response, error) interface { Get(string) bool } { return cache{} }
+func lookup(r *outbound.Request) {
+    switch outbound := itemFrom(outbound.Get("https://example.test/")).(type) {
+    case cache:
+        outbound.Get("cached")
+    default:
+        outbound.Get("default")
+    }
+    outbound.Get("https://example.test/")
+}
+func unshadowed(r *outbound.Request, item any) {
+    switch cached := item.(type) {
+    case cache:
+        _ = cached
+        outbound.Get("https://example.test/")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'type-switch.go:7:go-http-call-without-deadline',
+    'type-switch.go:13:go-http-call-without-deadline',
+    'type-switch.go:19:go-http-call-without-deadline',
+  ]);
+});
+
+test(
+  'Python request advisories distinguish unpacked bindings and lambda parameter names',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'bindings.py': `import requests
+
+def local_lookup():
+    requests, unused = ({}, None)
+    return requests.get("cached")
+
+def remote_lookup(url, handlers):
+    handlers[requests], unused = ({}, None)
+    return requests.get(url)
+
+local = lambda requests: requests.get("cached")
+local_default = lambda requests={}: requests.get("cached")
+local_keywords = lambda **requests: requests.get("cached")
+remote = lambda url: requests.get(url)
+remote_default = lambda url=requests: requests.get(url)
+default_value = lambda requests=requests.get("https://example.test/"): (
+    requests.get("cached")
+)
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'bindings.py:9:python-requests-without-timeout',
+      'bindings.py:14:python-requests-without-timeout',
+      'bindings.py:15:python-requests-without-timeout',
+      'bindings.py:16:python-requests-without-timeout',
+    ]);
+  },
+);
+
+test('request advisories are disabled in the native scanner until enabled', nativeOnly, async (context) => {
+  const requestsPerLine = 24;
+  const pythonRule = 'python-requests-without-timeout';
+  const goRule = 'go-http-call-without-deadline';
+  const directory = fixture(context, {
+    'outbound.py': `import requests\n${'requests.get(url); '.repeat(requestsPerLine)}\n`,
+    'suppressed.py': 'import requests\nrequests.get(url)\n',
+    'disabled.py': 'import requests\nrequests.get(url)\n',
+    'policy.json': JSON.stringify({
+      ignore: ['suppressed.py'],
+      overrides: [{ files: ['disabled.py'], rules: { [pythonRule]: 'off' } }],
+    }),
+  });
+  const file = path.join(directory, 'outbound.py');
+  const policy = path.join(directory, 'policy.json');
+  const output = context.mock.method(console, 'log', () => {});
+  const reads = context.mock.method(fs, 'readFileSync');
+  const spawn = context.mock.method(childProcess, 'spawn');
+  syncBuiltinESMExports();
+  context.after(() => {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const nativeOffFlags = (scan: number) =>
+    spawn.mock.calls[scan]?.arguments[1]?.filter((argument) => argument.startsWith('--off='));
+  const args = [directory, file, '--json', '--loadwise-config', policy];
+
+  assert.equal(await runPolyglot(args, 'reliability'), 0);
+  const summary = JSON.parse(String(output.mock.calls[0]?.arguments[0]));
+  assert.deepEqual(summary.findings, []);
+  assert.equal(summary.scannedFiles, 2);
+  assert.equal(summary.contextualFindingCount, undefined);
+  assert.deepEqual(nativeOffFlags(0), [`--off=${goRule}`, `--off=${pythonRule}`]);
+  assert.ok(!reads.mock.calls.some(({ arguments: [filename] }) => filename === file));
+
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 1);
+  const report = JSON.parse(String(output.mock.calls[1]?.arguments[0]));
+  assert.equal(report.contextualFindingCount, requestsPerLine);
+  assert.equal(report.findings.length, requestsPerLine);
+  assert.equal(new Set(report.findings.map(({ id }: { id: string }) => id)).size, requestsPerLine);
+  assert.deepEqual(nativeOffFlags(1), []);
+
+  fs.writeFileSync(policy, JSON.stringify({ rules: { [pythonRule]: 'off' } }));
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 0);
+  const disabled = JSON.parse(String(output.mock.calls[2]?.arguments[0]));
+  assert.equal(disabled.contextualFindingCount, undefined);
+  assert.deepEqual(disabled.findings, []);
+  assert.deepEqual(nativeOffFlags(2), [`--off=${pythonRule}`]);
+
+  fs.writeFileSync(
+    policy,
+    JSON.stringify({
+      rules: { [pythonRule]: 'off' },
+      overrides: [{ files: ['outbound.py'], rules: { [pythonRule]: 'warn' } }],
+    }),
+  );
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 0);
+  const enabledByOverride = JSON.parse(String(output.mock.calls[3]?.arguments[0]));
+  assert.equal(enabledByOverride.contextualFindingCount, requestsPerLine);
+  assert.ok(enabledByOverride.findings.every((finding: { level: string }) => finding.level === 'warn'));
+  assert.deepEqual(nativeOffFlags(3), []);
 });
 
 test('Java rule flags resources outside try-with-resources only', nativeOnly, async (context) => {
@@ -455,6 +940,93 @@ class StoreTests {
     'Store.cs:8:csharp-disposable-without-using',
   ]);
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
+});
+
+test('Rust direct blocking std calls are reported on the async execution path', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'worker.rs': `async fn load(path: &str, delay: std::time::Duration) {
+    std::thread::sleep(delay);
+    let _ = std::fs::read(path);
+    let work = move || std::fs::read(path);
+    let _ = tokio::task::spawn_blocking(move || std::thread::sleep(delay)).await;
+    let _ = tokio::fs::read(path).await;
+}
+fn run_sync(delay: std::time::Duration) {
+    std::thread::sleep(delay);
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'worker.rs:2:rust-blocking-std-in-async',
+    'worker.rs:3:rust-blocking-std-in-async',
+  ]);
+});
+
+test(
+  'Rust blocking calls distinguish deferred async blocks from inline polls and executor spawns',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'async-blocks.rs': `async fn do_work(path: &str) {
+    let _future = async { std::fs::read(path) };
+    let _future = async { async { std::fs::read(path) }.await };
+    let _ = async { std::fs::read(path) }.await;
+    let _ = (async move { std::fs::read(path) }).await;
+    let _ = tokio::spawn(async move { std::fs::read(path) }).await;
+    let _ = tokio::task::spawn(async move { std::fs::read(path) });
+    let _ = unknown_executor(async move { std::fs::read(path) });
+    let _ = async { let _future = async { std::fs::read(path) }; }.await;
+    let _ = tokio::task::spawn_blocking(move || async { std::fs::read(path) });
+    let _ = async { async { std::fs::read(path) }.await }.await;
+    let future = async { std::fs::read(path) };
+    let _ = future.await;
+    let scheduled = async { std::fs::read(path) };
+    let _ = tokio::spawn(scheduled);
+    let not_used = async { std::fs::read(path) };
+    let not_used = async { () };
+    not_used.await;
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'async-blocks.rs:4:rust-blocking-std-in-async',
+      'async-blocks.rs:5:rust-blocking-std-in-async',
+      'async-blocks.rs:6:rust-blocking-std-in-async',
+      'async-blocks.rs:7:rust-blocking-std-in-async',
+      'async-blocks.rs:11:rust-blocking-std-in-async',
+      'async-blocks.rs:12:rust-blocking-std-in-async',
+      'async-blocks.rs:14:rust-blocking-std-in-async',
+    ]);
+  },
+);
+
+test('Rust reports a proven standard MutexGuard spanning an adjacent await', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'lock.rs': `async fn held(lock: &std::sync::Mutex<i32>) {
+    let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+    refresh().await;
+    use_value(*guard);
+}
+async fn dropped(lock: &std::sync::Mutex<i32>) {
+    let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+    drop(guard);
+    refresh().await;
+}
+async fn scoped(lock: &std::sync::Mutex<i32>) {
+    {
+        let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+        use_value(*guard);
+    }
+    refresh().await;
+}
+async fn async_lock(lock: &tokio::sync::Mutex<i32>) {
+    let guard: tokio::sync::MutexGuard<'_, i32> = lock.lock().await;
+    refresh().await;
+    use_value(*guard);
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), ['lock.rs:2:rust-mutex-guard-across-await']);
 });
 
 test('Rust rule flags unwrap in production code only', nativeOnly, async (context) => {

@@ -8,6 +8,7 @@
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf, isValidatedIdentifier } from '../pg-identifier-guards.js';
+import { declaredPropertyTypeImport } from '../bindings.js';
 import { isPrunedType } from '../taint/sanitizers.js';
 import { assignmentsTo } from '../taint/guards.js';
 import { sourceSuffix, reportTraced, methodName, calledExport, createdBy } from './shared.js';
@@ -531,6 +532,9 @@ function knexText(
   const receiver = receiverOf(call);
   if (library?.module === 'knex' || createdBy(receiver, (created) => isKnexFactory(created, context), context.checker))
     return call.arguments[0];
+  if (library?.module) return;
+  const declared = declaredPropertyTypeImport(receiver, context.checker);
+  if (declared?.module === 'knex' && declared.exported === 'Knex') return call.arguments[0];
 }
 
 function isMysqlModule(module: string | undefined) {

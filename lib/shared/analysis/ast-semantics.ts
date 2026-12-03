@@ -32,6 +32,15 @@ function unwrapExpression(expression: Node | undefined): Node | undefined {
   return expression && ts.skipOuterExpressions(expression);
 }
 
+function outermostExpression(expression: Expression): Expression;
+function outermostExpression(expression: Node): Node;
+function outermostExpression(expression: Node): Node {
+  while (ts.isOuterExpression(expression.parent) && expression.parent.expression === expression) {
+    expression = expression.parent;
+  }
+  return expression;
+}
+
 // The property key a numeric literal stands for: `1_000`, `1e3` and `0x3e8` are all '1000'.
 function numericKey(text: string): string {
   return String(Number(text.replaceAll('_', '')));
@@ -526,6 +535,7 @@ export {
   isUnshadowedGlobal,
   literalKey,
   neverEvaluatesRight,
+  outermostExpression,
   resolveImportedBinding,
   resolveRequiredModule,
   staticFalsy,

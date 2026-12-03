@@ -1,0 +1,43 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Loadwise review outcomes",
+  "type": "object",
+  "required": ["outcomes"],
+  "properties": {
+    "outcomes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["checker", "id", "status", "evidence"],
+        "properties": {
+          "checker": {
+            "enum": [
+              "perf",
+              "rel",
+              "maint",
+              "sec",
+              "a11y",
+              "performance",
+              "reliability",
+              "maintainability",
+              "security",
+              "accessibility"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "pattern": "^\\S(?:[\\s\\S]*\\S)?(?![\\s\\S])"
+          },
+          "status": {
+            "enum": ["fixed", "verified", "intentional", "false-positive", "deferred"]
+          },
+          "evidence": {
+            "type": "string",
+            "pattern": "\\S",
+            "description": "Record specific evidence from the source, tests or verified behavior."
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import fs from 'node:fs';
 import { SourceMap } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { parseArgs } from 'node:util';
+import { checkCrashFlag } from '../../lib/shared/check-options.js';
 import { sourceCheckOptions, validateSourceOptions } from '../../lib/performance/analysis/source-options.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 import { tempDirectory } from './temp-project.js';
@@ -275,4 +276,77 @@ test('source option validation throws CliUsageError that isExpectedCliError clas
       (error) => error instanceof CliUsageError && isExpectedCliError(error),
     );
   }
+});
+
+test('check crash opt-in follows explicit and implicit dispatch and honors the option terminator', () => {
+  assert.equal(checkCrashFlag(['check', '.', '--report-crashes']), true);
+  assert.equal(checkCrashFlag(['.', '--report-crashes']), true);
+  assert.equal(checkCrashFlag(['check', '.', '--', '--report-crashes']), false);
+  assert.equal(checkCrashFlag(['.', '--', '--report-crashes']), false);
+  assert.equal(checkCrashFlag(['.', '--workspace', '--report-crashes']), false);
+  assert.equal(checkCrashFlag(['fix', '.', '--report-crashes']), false);
+  assert.equal(checkCrashFlag(['editor', '--report-crashes']), false);
+});
+
+test('check accepts crash-reporting flags and keeps option values unambiguous', () => {
+  const binEntry = path.join(packageRoot, 'dist', 'bin', 'loadwise.js');
+  const directory = path.join(packageRoot, 'a-project-that-does-not-exist');
+  const run = (...args: string[]) => spawnSync(process.execPath, [binEntry, ...args], { encoding: 'utf8' });
+
+  for (const command of [[], ['check']]) {
+    const scoped = run(...command, directory, '--report-crashes');
+    assert.equal(scoped.status, 2);
+    assert.match(scoped.stderr, /Expected a project directory/);
+  }
+
+  const help = run('check', '--report-crashes', '--help');
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Usage: loadwise check/);
+
+  const ambiguous = run('check', '--workspace', '--report-crashes', directory);
+  assert.equal(ambiguous.status, 2);
+  assert.match(ambiguous.stderr, /argument is ambiguous/);
+});
+
+test('invalid maintainability worker limits do not send crash reports', { timeout: 15000 }, async (context) => {
+  let attempts = 0;
+  const sink = createServer((request, response) => {
+    attempts += 1;
+    request.resume();
+    response.end();
+  });
+  await new Promise<void>((resolve) => sink.listen(0, '127.0.0.1', resolve));
+  context.after(() => new Promise<void>((resolve) => sink.close(() => resolve())));
+  const endpoint = sink.address();
+  assert.ok(endpoint && typeof endpoint !== 'string');
+  const root = tempDirectory(context, 'loadwise-invalid-maint-workers-');
+  fs.writeFileSync(path.join(root, 'index.ts'), 'export const count = 1;');
+  const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    LOADWISE_AGENT: '0',
+    LOADWISE_MAINT_WORKERS: 'bogus',
+    LOADWISE_SENTRY_DSN: 'http://fixture@127.0.0.1:' + endpoint.port + '/1',
+  };
+  // Crash delivery is normally disabled for Node test subprocesses.
+  delete env.NODE_TEST_CONTEXT;
+  for (const args of [
+    ['maint', '--json'],
+    ['check', '--only', 'maint', '--json'],
+  ]) {
+    const result = await new Promise<{ status: string | number | undefined; stdout: string; stderr: string }>(
+      (resolve) => {
+        execFile(
+          process.execPath,
+          [cli, ...args],
+          { cwd: root, env, timeout: 10_000, windowsHide: true },
+          (error, stdout, stderr) => resolve({ status: error?.code ?? 0, stdout, stderr }),
+        );
+      },
+    );
+    assert.equal(result.status, 2, result.stderr);
+    assert.match(result.stderr, /LOADWISE_MAINT_WORKERS must be a positive integer/);
+    if (args[0] === 'check') assert.equal(JSON.parse(result.stdout).maintainability, null);
+  }
+  assert.equal(attempts, 0);
 });
