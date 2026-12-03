@@ -73,3 +73,64 @@ test('listener leak recognizes request-local file streams with a matching teardo
     [9, 10, 21, 26, 31],
   );
 });
+
+test('listener leak recognizes per-render elements created by a mapped list', () => {
+  const source = `const sharedButton = document.createElement('button');
+    const retained: HTMLButtonElement[] = [];
+    declare const options: string[];
+    declare function react(): void;
+    export function render() {
+      const buttons = options.map(() => {
+        const button = document.createElement('button');
+        return button;
+      });
+      for (const [index, element] of buttons.entries()) {
+        element.addEventListener('click', () => {
+          for (const other of buttons ?? []) other.hidden = other !== element;
+        });
+      }
+    }
+    export function sharedElement() {
+      const buttons = options.map(() => sharedButton);
+      for (const element of buttons) {
+        element.addEventListener('click', () => react());
+      }
+    }
+    export function mutated() {
+      const buttons = options.map(() => {
+        const button = document.createElement('button');
+        return button;
+      });
+      buttons.push(sharedButton);
+      for (const element of buttons) {
+        element.addEventListener('click', () => react());
+      }
+    }
+    export function nested(groups: string[][]) {
+      const buttons = options.map(() => {
+        const button = document.createElement('button');
+        return button;
+      });
+      for (const group of groups) {
+        for (const element of buttons) {
+          element.addEventListener('click', () => react());
+        }
+      }
+    }
+    export function retainedElements() {
+      const buttons = options.map(() => {
+        const button = document.createElement('button');
+        retained.push(button);
+        return button;
+      });
+      for (const element of buttons) {
+        element.addEventListener('click', () => react());
+      }
+    }`;
+  assert.deepEqual(
+    lint(source)
+      .filter((finding) => finding.ruleId === 'node-event-listener-leak')
+      .map(({ line }) => line),
+    [19, 29, 39],
+  );
+});
