@@ -1,6 +1,5 @@
 ---
-type: fix
-checker: security
+section: Fixed
 ---
 
 Keep credentialed CORS warnings when a deployment mode is unset or the guard does not prove development.
