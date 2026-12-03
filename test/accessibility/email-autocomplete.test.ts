@@ -42,6 +42,7 @@ test('uncertain ownership, existing tokens and values, or dynamic markup retain 
     ['profile.tsx', 'const registration = <form>Guardian details' + field + ' /></form>;'],
     ['profile.html', '<form aria-label="Emergency contact">' + input + '</form>'],
     ['admin-search.html', input],
+    ['pages/invite/index.html', input],
     ['profile.html', '<form role="search">' + input + '</form>'],
     ['profile.html', '<form autocomplete="off">' + input + '</form>'],
     ['profile.html', input + input],
@@ -68,6 +69,7 @@ test('uncertain ownership, existing tokens and values, or dynamic markup retain 
   ];
   for (const [name, source] of cases) {
     const file = path.join(directory, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, source);
     const finding = { file, line: 1, column: source.indexOf('<input') + 1, ruleId, message: '' };
     assert.equal(buildFix(finding, createFileCache(), { comments: false }), undefined, source);
