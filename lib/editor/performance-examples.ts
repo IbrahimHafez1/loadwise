@@ -44,6 +44,10 @@ const examples: Record<string, ExampleEntry> = {
     'const resolvers = {\n  Order: {\n    items: (order, _args, ctx) => ctx.itemsLoader.load(order.id),\n  },\n};',
     'Batch per-parent field queries through a request-scoped DataLoader.',
   ],
+  'js-fixed-regexp-in-loop': [
+    "const pattern = new RegExp('^[a-z]+$', 'i');\nfor (const value of values) {\n  if (pattern.test(value)) collect(value);\n}",
+    'Measure allocation overhead before reusing a fixed expression. A global or sticky expression changes lastIndex.',
+  ],
   'json-stringify-in-loop': [
     'const serialized = JSON.stringify(items);\nlogger.info(serialized);',
     'Serialize once outside the loop or stream NDJSON instead of stringifying per iteration.',

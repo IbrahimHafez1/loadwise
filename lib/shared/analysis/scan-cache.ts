@@ -5,14 +5,22 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import * as ts from 'typescript';
-import { writeFileAtomic } from '../system/atomic-write.js';
+import { isGeneratedCacheFile, readCacheEntry, trustedCacheDirectory, writeCacheEntry } from './scan-cache-storage.js';
 import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
-import { declaredWorkspaceDirectories } from '../workspaces.js';
+import { declaredWorkspaceDirectories, isWithin } from '../workspaces.js';
 
-const formatVersion = 2;
-const maxEntries = 20;
+// Legacy bare reports must not share a filename with the owned record format.
+const formatVersion = 3;
+const defaultMaxEntries = 20;
+const maximumMaxEntries = 1000;
+const cacheEnvironment = new Set([
+  'LOADWISE_NO_CACHE',
+  'LOADWISE_SCAN_CACHE_DEBUG',
+  'LOADWISE_SCAN_CACHE_ROOT',
+  'LOADWISE_SCAN_CACHE_MAX_ENTRIES',
+]);
 const gitListBuffer = 1 << 28;
 const cacheableCommands = new Set(['check', 'perf', 'rel', 'maint', 'sec', 'a11y']);
 // Subcommands that read live state (databases, advisories) or write files.
@@ -204,6 +212,19 @@ function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputS
   };
 }
 
+function excludeGeneratedCacheFiles(topLevel: string, cacheDirectory: string, names: Set<string>): void {
+  if (!isWithin(topLevel, cacheDirectory)) return;
+  const relativeCache = path.relative(topLevel, cacheDirectory).split(path.sep).join('/') || '.';
+  const generated = [...names].filter(
+    (name) => path.posix.dirname(name) === relativeCache && isGeneratedCacheFile(path.join(topLevel, name)),
+  );
+  if (!generated.length) return;
+  const tracked = git(topLevel, ['--literal-pathspecs', 'ls-files', '-z', '--cached', '--', relativeCache]);
+  if (tracked === undefined) return;
+  const trackedNames = new Set(tracked.split('\0'));
+  for (const name of generated) if (!trackedNames.has(name)) names.delete(name);
+}
+
 // Checkers may read ancestor configs and repository-level files, so the whole repository is the
 // input set. Undefined outside git, where no cache is used.
 function gitFileListing(topLevel: string): { names: Set<string>; tracked: Set<string> } | undefined {
@@ -239,12 +260,13 @@ function hashUnindexedDirectoryInputs(hash: crypto.Hash, directories: Iterable<s
   }
 }
 
-function inputFingerprint(cwd: string): InputSnapshot | undefined {
+function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | undefined {
   const topLevel = git(cwd, ['rev-parse', '--show-toplevel'])?.trim();
   if (!topLevel) return undefined;
   const listing = gitFileListing(topLevel);
   if (!listing) return undefined;
   const { names, tracked } = listing;
+  excludeGeneratedCacheFiles(topLevel, cacheDirectory, names);
   const hash = crypto.createHash('sha256').update(topLevel);
   // Match Git's canonical paths when cwd is a symlink or uses a Windows short name.
   let relativeCwd: string;
@@ -407,15 +429,16 @@ function namedArgumentEntries(
   return fingerprint === undefined ? undefined : [...entries, fingerprint];
 }
 
-function cacheKey(args: readonly string[], cwd: string): string | undefined {
+function cacheKey(args: readonly string[], cwd: string, cacheDirectory: string): string | undefined {
   const directory = path.resolve(cwd);
-  if (launchFingerprints && !launchFingerprints.has(directory)) {
-    launchFingerprints.set(directory, inputFingerprint(directory));
+  const lookupKey = directory + '\0' + cacheDirectory;
+  if (launchFingerprints && !launchFingerprints.has(lookupKey)) {
+    launchFingerprints.set(lookupKey, inputFingerprint(directory, cacheDirectory));
   }
-  const inputs = launchFingerprints ? launchFingerprints.get(directory) : inputFingerprint(directory);
+  const inputs = launchFingerprints ? launchFingerprints.get(lookupKey) : inputFingerprint(directory, cacheDirectory);
   if (!inputs?.coversWorkspaces(directory)) return undefined;
   const environment = Object.keys(process.env)
-    .filter((name) => name.startsWith('LOADWISE_') && name !== 'LOADWISE_NO_CACHE')
+    .filter((name) => name.startsWith('LOADWISE_') && !cacheEnvironment.has(name))
     .sort()
     .map((name) => `${name}=${process.env[name]}`);
   // A config file named in the args may live outside the repository.
@@ -430,7 +453,26 @@ function cacheKey(args: readonly string[], cwd: string): string | undefined {
 }
 
 function cacheDirectory() {
-  return path.join(defaultCacheDirectory(), 'scan-results');
+  const configured = process.env.LOADWISE_SCAN_CACHE_ROOT;
+  return path.join(configured && path.isAbsolute(configured) ? configured : defaultCacheDirectory(), 'scan-results');
+}
+
+function maxCacheEntries(): number {
+  const configured = process.env.LOADWISE_SCAN_CACHE_MAX_ENTRIES;
+  if (!configured || !/^\d+$/.test(configured)) return defaultMaxEntries;
+  const limit = Number(configured);
+  return limit > 0 ? Math.min(limit, maximumMaxEntries) : defaultMaxEntries;
+}
+
+function cacheDiagnostic(action: 'hit' | 'miss' | 'bypass', command: string, unsafeDirectory = false): void {
+  if (process.env.LOADWISE_SCAN_CACHE_DEBUG !== '1') return;
+  const checker = cacheableCommands.has(command) ? command : 'checker';
+  const hint = unsafeDirectory
+    ? ' (untrusted or unavailable cache directory)'
+    : action === 'bypass' && process.env.LOADWISE_NO_CACHE === '1'
+      ? ' (LOADWISE_NO_CACHE=1)'
+      : '';
+  console.error(`Loadwise scan cache ${action} for ${checker} at ${JSON.stringify(cacheDirectory())}${hint}.`);
 }
 
 function isStoredRun(value: unknown): value is ChildRun {
@@ -447,59 +489,40 @@ function isStoredRun(value: unknown): value is ChildRun {
   );
 }
 
-function readEntry(filename: string): ChildRun | undefined {
-  try {
-    const entry: unknown = JSON.parse(fs.readFileSync(filename, 'utf8'));
-    if (!isStoredRun(entry)) return undefined;
-    const now = new Date();
-    // Touching a reused entry keeps it among the newest, so pruning drops the least recently used.
-    fs.utimesSync(filename, now, now);
-    return entry;
-  } catch {
-    return undefined;
+function trackedCacheEntries(directory: string): ReadonlySet<string> | undefined {
+  for (let ancestor = directory; ; ancestor = path.dirname(ancestor)) {
+    if (process.env.GIT_DIR || fs.lstatSync(path.join(ancestor, '.git'), { throwIfNoEntry: false })) {
+      const listing = git(directory, ['ls-files', '-z', '--cached', '--', '.']);
+      // An unreadable index is not permission to replace or remove repository files.
+      return listing === undefined ? undefined : new Set(listing.split('\0').filter(Boolean));
+    }
+    if (path.dirname(ancestor) === ancestor) return new Set();
   }
-}
-
-// A cache that cannot be written only costs speed, so failures here must not fail the check.
-function writeEntry(filename: string, run: ChildRun): void {
-  try {
-    fs.mkdirSync(path.dirname(filename), { recursive: true, mode: 0o700 });
-    writeFileAtomic(filename, JSON.stringify(run), 0o600);
-    prune(path.dirname(filename));
-  } catch {
-    // Ignored on purpose; see above.
-  }
-}
-
-function prune(directory: string): void {
-  const entries = fs
-    .readdirSync(directory)
-    .filter((name) => name.endsWith('.json'))
-    .map((name) => {
-      const filename = path.join(directory, name);
-      return { filename, modified: fs.statSync(filename, { throwIfNoEntry: false })?.mtimeMs ?? 0 };
-    })
-    .sort((first, second) => second.modified - first.modified);
-  for (const { filename } of entries.slice(maxEntries)) fs.rmSync(filename, { force: true });
 }
 
 // Replays a stored { code, stdout, stderr } for identical inputs, otherwise runs and stores reports
 // that completed.
 async function cachedRun(args: readonly string[], cwd: string, run: () => Promise<ChildRun>): Promise<ChildRun> {
-  const key = isCacheable(args) ? cacheKey(args, cwd) : undefined;
-  if (!key) {
+  const cacheable = isCacheable(args);
+  const directory = cacheable ? trustedCacheDirectory(cacheDirectory()) : undefined;
+  const key = directory && cacheKey(args, cwd, directory);
+  if (!directory || !key) {
     stats.bypasses++;
+    cacheDiagnostic('bypass', args[0], cacheable && !directory);
     return run();
   }
-  const filename = path.join(cacheDirectory(), `${key}.json`);
-  const stored = readEntry(filename);
+  const name = `${key}.json`;
+  const stored = readCacheEntry(path.join(directory, name), isStoredRun);
   if (stored) {
     stats.hits++;
+    cacheDiagnostic('hit', args[0]);
     return stored;
   }
+  cacheDiagnostic('miss', args[0]);
   stats.misses++;
   const result = await run();
-  if (cacheableExitCodes.has(result.code)) writeEntry(filename, result);
+  if (cacheableExitCodes.has(result.code))
+    writeCacheEntry(directory, name, result, maxCacheEntries(), trackedCacheEntries);
   return result;
 }
 

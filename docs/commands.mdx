@@ -48,6 +48,11 @@ If watch cannot confirm that a checker tree stopped, it reports an error and exi
 
 **Cache.** `loadwise check` reuses the previous result for an unchanged Git project from the `loadwise` folder of the OS cache directory. Any edit to a tracked or untracked (not ignored) file, a package install that rewrites `node_modules`, a different flag or a new Loadwise version runs a fresh scan; `LOADWISE_NO_CACHE=1` always scans afresh. Fixes, `--staged`, `--changed-since`, `--online` and `--write-baseline` runs are never cached.
 
+- `LOADWISE_SCAN_CACHE_DEBUG=1` reports a hit, miss or bypass per checker on stderr, with the active cache directory. Normal output and exit codes stay the same.
+- `LOADWISE_SCAN_CACHE_ROOT` accepts an absolute directory and stores scan reports in its `scan-results` subdirectory. Use separate roots to isolate project caches. Relative or unset values use the OS default.
+  Keep the root under your control. Loadwise bypasses linked directories and checks ownership and permissions on platforms that expose them. On Windows, Loadwise relies on directory ACLs for access control without checking their permissions. Grant access only to accounts you trust to read or modify scan results.
+- `LOADWISE_SCAN_CACHE_MAX_ENTRIES` sets the number of reports retained per root. The default is 20. Positive integers are capped at 1,000. A successful cache write prunes Loadwise cache records by least recent use. Git-tracked files and files without the current cache marker stay in place. Older bare reports are left for the owner to clean up. The current cache format uses different keys so those files do not block new records.
+
 ### CI and shareable check reports
 
 - `loadwise check --format gitlab` produces Code Quality JSON for GitLab's `artifacts:reports:codequality`. It includes findings with repository-relative locations. Read stderr for coverage diagnostics. [GitLab Code Quality](https://docs.gitlab.com/ci/testing/code_quality/)

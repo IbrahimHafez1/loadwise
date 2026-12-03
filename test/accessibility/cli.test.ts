@@ -318,3 +318,62 @@ test('Astro preserves uncertain label targets without hiding unlabelled static c
     ],
   );
 });
+
+test('static controlled autoplay is optional and can only be removed by a reviewed selection', (context) => {
+  const original = '<audio src="sample.ogg" AUTOPlay controls></audio>';
+  const directory = createProject(context, {
+    'plain.html': original,
+    'managed.html': '<audio src="sample.ogg" autoplay controls></audio><script src="player.js"></script>',
+    'muted.html': '<video src="sample.mp4" autoplay muted controls></video>',
+    'dynamic.html': '<audio src="{{ track }}" autoplay controls></audio>',
+  });
+  const file = path.join(directory, 'plain.html');
+  const scope = ['a11y', '-p', '.'];
+  const defaultCheck = run(directory, [...scope, '--json']);
+  assert.equal(defaultCheck.status, 0, defaultCheck.stderr);
+  assert.deepEqual(JSON.parse(defaultCheck.stdout).findings, []);
+
+  const review = run(directory, [...scope, '--include-contextual', '--json']);
+  assert.notEqual(review.status, 2, review.stderr);
+  const { findings }: SourceReport = JSON.parse(review.stdout);
+  assert.equal(findings.length, 1);
+  const [finding] = findings;
+  assert.equal(finding.file, 'plain.html');
+  assert.equal(finding.ruleId, 'a11y-media-autoplay');
+  assert.equal(finding.fix?.requiresReview, true);
+  assert.match(finding.fix?.changes[0].after ?? '', /<audio src="sample\.ogg" controls>/);
+
+  const bulk = run(directory, [...scope, '--include-contextual', '--fix', '--yes', '--no-format', '--no-comments']);
+  assert.equal(bulk.status, 0, bulk.stderr || bulk.stdout);
+  assert.equal(fs.readFileSync(file, 'utf8'), original);
+
+  assert.ok(finding.id);
+  const selected = run(directory, [...scope, '--fix', '--only', finding.id, '--json', '--no-format', '--no-comments']);
+  assert.equal(selected.status, 0, selected.stderr || selected.stdout);
+  assert.deepEqual(JSON.parse(selected.stdout).applied, [finding.id]);
+  assert.equal(fs.readFileSync(file, 'utf8'), '<audio src="sample.ogg" controls></audio>');
+  const next = run(directory, [...scope, '--include-contextual', '--json']);
+  assert.equal(next.status, 0, next.stderr);
+  assert.deepEqual(JSON.parse(next.stdout).findings, []);
+});
+
+test('captions review stays out of default CLI findings', (context) => {
+  const directory = createProject(context, {
+    'page.html': '<main>\n  <video controls src="announcement.mp4"></video>\n</main>',
+    'captioned.html': '<video controls src="talk.mp4"><track kind="captions" src="en.vtt"></video>',
+  });
+  const scope = ['a11y', '-p', '.', '--json'];
+  const defaultCheck = run(directory, scope);
+  assert.equal(defaultCheck.status, 0, defaultCheck.stderr);
+  assert.deepEqual(JSON.parse(defaultCheck.stdout).findings, []);
+
+  const review = run(directory, [...scope, '--include-contextual']);
+  assert.notEqual(review.status, 2, review.stderr);
+  const { findings }: SourceReport = JSON.parse(review.stdout);
+  assert.deepEqual(
+    findings.map(({ file, ruleId, line, column }) => [file, ruleId, line, column]),
+    [['page.html', 'a11y-video-captions-review', 2, 3]],
+  );
+  assert.match(findings[0].contextualReason ?? '', /silent|speech/);
+  assert.equal(findings[0].fix, undefined);
+});

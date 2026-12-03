@@ -34,4 +34,36 @@ function maySupplyName(element: MarkupElement, name: string): boolean {
   return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
-export { finding, hasAttribute, isHiddenFromAssistiveTechnology, isPossiblyHidden, isStaticValue, maySupplyName };
+// The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
+// so it does not count here; isPossiblyHidden is the cautious reading.
+function isCertainlyHidden(element: MarkupElement): boolean {
+  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
+}
+
+function mayPreventTabFocus(element: MarkupElement): boolean {
+  return (
+    !element.isIntrinsic ||
+    element.hasSpreadAttributes ||
+    hasAttribute(element, 'hidden') ||
+    hasAttribute(element, 'inert') ||
+    hasAttribute(element, 'style') ||
+    hasAttribute(element, 'popover') ||
+    hasAttribute(element, 'v-show') ||
+    element.tagName === 'template' ||
+    element.tagName === 'datalist' ||
+    element.tagName === 'iframe' ||
+    (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
+    (['dialog', 'details'].includes(element.tagName) && staticAttributeText(element, 'open') === undefined)
+  );
+}
+
+export {
+  finding,
+  hasAttribute,
+  isCertainlyHidden,
+  isHiddenFromAssistiveTechnology,
+  isPossiblyHidden,
+  isStaticValue,
+  mayPreventTabFocus,
+  maySupplyName,
+};

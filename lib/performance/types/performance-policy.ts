@@ -7,4 +7,5 @@ export interface PerformancePolicy extends RulePolicy {
   parallelReads?: ParallelReadGroups;
   ruleOptions?: (ruleId: string, relativeFile?: string) => Readonly<RuleOptions> | undefined;
   projectDirectory?: string;
+  performanceRuleEnabled?: (ruleId: string, filename: string) => boolean;
 }

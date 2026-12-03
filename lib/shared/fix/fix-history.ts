@@ -80,7 +80,12 @@ interface BulkFixResult {
 interface CheckerHistory {
   begin(): (change: FixChange) => number;
   accept(finding: Finding): void;
-  finish(alreadyApplied: readonly OutcomeItem[], failed: readonly OutcomeItem[], findings?: readonly Finding[]): void;
+  finish(
+    alreadyApplied: readonly OutcomeItem[],
+    failed: readonly OutcomeItem[],
+    findings?: readonly Finding[],
+    deferredReview?: ReadonlySet<Finding>,
+  ): void;
 }
 
 interface HistoryReport {
@@ -316,7 +321,7 @@ function checkerHistory(project: string | null, directory: string, checker: stri
     accept(finding: Finding) {
       applied.push(receiptFinding(finding, checker, pending));
     },
-    finish(alreadyApplied, failed, findings = []) {
+    finish(alreadyApplied, failed, findings = [], deferredReview) {
       if (!applied.length) return;
       const tagged = (items: readonly OutcomeItem[]): TaggedOutcome[] =>
         items.map((item: OutcomeItem) => ({ ...(typeof item === 'string' ? { id: item } : item), checker }));
@@ -330,7 +335,7 @@ function checkerHistory(project: string | null, directory: string, checker: stri
       const handled = new Set([...applied, ...groups.alreadyApplied, ...groups.failed].map(({ id }) => id));
       for (const finding of findings) {
         if (handled.has(finding.id)) continue;
-        const remaining = finding.fix ? groups.pendingReview : groups.manual;
+        const remaining = finding.fix || deferredReview?.has(finding) ? groups.pendingReview : groups.manual;
         remaining.push(receiptFinding(finding, checker));
       }
       writeReceipt(history, directory, groups);
