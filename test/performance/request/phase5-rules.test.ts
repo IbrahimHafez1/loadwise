@@ -507,6 +507,184 @@ test('graphql-n-plus-one-resolver ignores delegated lookups without a parent-dep
   assert.equal(findingsFor(resolver, 'graphql-n-plus-one-resolver').length, 0);
 });
 
+test('graphql-n-plus-one-resolver follows a list parent key through short service hops', () => {
+  const resolver = `
+    import type { PrismaClient } from '@prisma/client';
+    declare function Resolver(type: () => unknown): ClassDecorator;
+    declare function Query(type: () => unknown): MethodDecorator;
+    declare function ResolveField(): MethodDecorator;
+    declare function Parent(): ParameterDecorator;
+    class Team { id!: string; }
+    class SingleTeam { id!: string; }
+    class Repository {
+      constructor(private readonly prisma: PrismaClient, private readonly cache: { findUnique(key: string): unknown }) {}
+      async read(key: string) {
+        return this.prisma.member.findUnique({ where: { teamId: key } });
+      }
+      async readOptions(options: { parentId: string; key: string }) {
+        return this.prisma.member.findUnique({ where: { teamId: options.key } });
+      }
+      readCached(key: string) { return this.cache.findUnique(key); }
+      unexecuted(key: string) { this.prisma.member.findUnique({ where: { teamId: key } }); }
+    }
+    class MemberService {
+      constructor(private readonly repository: Repository, private readonly loader: {load(key: string): Promise<unknown>}) {}
+      async findTeamRole(id: string) {
+        const key = id;
+        return this.repository.read(key);
+      }
+      async destructuredParentKey(id: string) {
+        const { lookupKey: alias } = { parentId: 'global', lookupKey: id };
+        return this.repository.read(alias);
+      }
+      async destructuredConstantKey(id: string) {
+        const { lookupKey } = { parentId: id, lookupKey: 'global' };
+        return this.repository.read(lookupKey);
+      }
+      async reassignedKey(id: string) {
+        id = 'global';
+        return this.repository.read(id);
+      }
+      async mutatedContainer(id: string) {
+        const options = { key: id };
+        options.key = 'global';
+        return this.repository.read(options.key);
+      }
+      async forwardedContainer(id: string) {
+        return this.repository.readOptions({ parentId: id, key: 'global' });
+      }
+      async selectedParentMember(id: string) {
+        const options = { key: id, other: 'global' };
+        return this.repository.read(options.key);
+      }
+      async selectedConstantMember(id: string) {
+        const options = { parentId: id, key: 'global' };
+        return this.repository.read(options.key);
+      }
+      async ignoredKey(id: string) {
+        return this.repository.read('global');
+      }
+      async cached(id: string) { return this.repository.readCached(id); }
+      async unexecuted(id: string) { this.repository.unexecuted(id); }
+      async name(id: string) { return id.toUpperCase(); }
+      async loaded(id: string) { return this.loader.load(id); }
+    }
+    @Resolver(() => Team)
+    class TeamsResolver {
+      constructor(private readonly service: MemberService) {}
+      @Query(() => [Team])
+      teams(): Team[] { return []; }
+      @ResolveField()
+      async role(@Parent() team: Team) {
+        return this.service.findTeamRole(team.id); // report
+      }
+      @ResolveField()
+      async destructuredRole(@Parent() team: Team) {
+        return this.service.destructuredParentKey(team.id); // report
+      }
+      @ResolveField()
+      async destructuredConstantRole(@Parent() team: Team) {
+        return this.service.destructuredConstantKey(team.id);
+      }
+      @ResolveField()
+      async reassignedRole(@Parent() team: Team) {
+        return this.service.reassignedKey(team.id);
+      }
+      @ResolveField()
+      async mutatedContainerRole(@Parent() team: Team) {
+        return this.service.mutatedContainer(team.id);
+      }
+      @ResolveField()
+      async forwardedContainerRole(@Parent() team: Team) {
+        return this.service.forwardedContainer(team.id);
+      }
+      @ResolveField()
+      async selectedParentMemberRole(@Parent() team: Team) {
+        return this.service.selectedParentMember(team.id); // report
+      }
+      @ResolveField()
+      async selectedConstantMemberRole(@Parent() team: Team) {
+        return this.service.selectedConstantMember(team.id);
+      }
+      @ResolveField()
+      async globalRole(@Parent() team: Team) { return this.service.ignoredKey(team.id); }
+      @ResolveField()
+      async cached(@Parent() team: Team) { return this.service.cached(team.id); }
+      @ResolveField()
+      async unexecuted(@Parent() team: Team) { return this.service.unexecuted(team.id); }
+      @ResolveField()
+      async name(@Parent() team: Team) { return this.service.name(team.id); }
+      @ResolveField()
+      async loaded(@Parent() team: Team) { return this.service.loaded(team.id); }
+    }
+    @Resolver(() => SingleTeam)
+    class SingleTeamResolver {
+      constructor(private readonly service: MemberService) {}
+      @Query(() => SingleTeam)
+      team(): SingleTeam { return new SingleTeam(); }
+      @ResolveField()
+      async role(@Parent() team: SingleTeam) { return this.service.findTeamRole(team.id); }
+    }`;
+  const expected = resolver.split('\n').flatMap((line, index) => (line.includes('// report') ? [index + 1] : []));
+  assert.deepEqual(
+    findingsFor(resolver, 'graphql-n-plus-one-resolver', {
+      'node_modules/@prisma/client/index.d.ts':
+        'export interface MemberDelegate { findUnique(query: unknown): Promise<unknown> } export class PrismaClient { member: MemberDelegate }',
+    }).map(({ line }) => line),
+    expected,
+  );
+});
+
+test('graphql-n-plus-one-resolver resolves element-access keys as expressions', () => {
+  const resolver = `
+    declare function Resolver(type: () => unknown): ClassDecorator;
+    declare function Query(type: () => unknown): MethodDecorator;
+    declare function ResolveField(): MethodDecorator;
+    declare function Parent(): ParameterDecorator;
+    class Team { id!: string; }
+    class SingleTeam { id!: string; }
+    class LookupService {
+      constantKeySelectsSafeMember(id: string) {
+        const key = 'shared';
+        const request = { key: id, shared: 'https://example.test/shared' };
+        return fetch(request[key]);
+      }
+      constantKeySelectsParentMember(id: string) {
+        const key = 'target';
+        const request = { target: \`https://example.test/\${id}\`, shared: 'https://example.test/shared' };
+        return fetch(request[key]);
+      }
+      constantCallResult(id: string) {
+        return fetch(this.sharedUrl(id));
+      }
+      sharedUrl(_id: string) { return 'https://example.test/shared'; }
+      identityCallResult(id: string) {
+        return fetch(this.echo(id));
+      }
+      echo(value: string) { return value; }
+    }
+    @Resolver(() => Team)
+    export class TeamResolver {
+      constructor(private readonly lookups: LookupService) {}
+      @Query(() => [Team])
+      teams() { return []; }
+      @ResolveField()
+      safe(@Parent() team: Team) { return this.lookups.constantKeySelectsSafeMember(team.id); }
+      @ResolveField()
+      unsafe(@Parent() team: Team) { return this.lookups.constantKeySelectsParentMember(team.id); } // report
+      @ResolveField()
+      safeCall(@Parent() team: Team) { return this.lookups.constantCallResult(team.id); }
+      @ResolveField()
+      unsafeCall(@Parent() team: Team) { return this.lookups.identityCallResult(team.id); } // report
+    }`;
+  const expected = resolver.split('\n').flatMap((line, index) => (line.includes('// report') ? [index + 1] : []));
+  const found = findingsFor(resolver, 'graphql-n-plus-one-resolver');
+  assert.deepEqual(
+    found.map(({ line }) => line),
+    expected,
+  );
+});
+
 test('graphql-n-plus-one-resolver distinguishes collection deletes from delegated I/O', () => {
   const resolver = `const entries = new Map<string, string>();
 const seen = new Set<string>();

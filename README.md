@@ -70,15 +70,13 @@ _Loadwise skips accessibility on projects without frontend sources._
 
 Loadwise checks TypeScript and JavaScript projects—deepest on backend and database code, plus React, Next.js, Vue, and Angular frontends:
 
-- **Performance** (`loadwise perf`): N+1 queries, ORM/SQL query integrity, blocking sync calls, quadratic collection loops, React/Vue/Angular render & cleanup issues, schema-aware indexes, OpenTelemetry traces, and optional read-only DB inspection.
-- **Reliability** (`loadwise rel`): transaction-client escapes (`pg`, Prisma, TypeORM), unreleased checkouts, unhandled rejections and swallowed errors, missing HTTP/pool timeouts, idempotency keys, migration lock risks, and breaking OpenAPI changes.
-- **Maintainability** (`loadwise maint`): deep nesting, branch complexity, duplicate implementations, dependency cycles, and declared architecture boundaries.
-- **Security** (`loadwise sec`): request-to-sink injection, auth/crypto flaws, exposed secrets (including client bundles), unsafe HTML/URLs, Docker/Compose checks, row-scope verification, and optional `--online` advisories.
-- **Accessibility** (`loadwise a11y`): missing alt text, unlabelled controls, non-interactive click handlers, invalid ARIA, and missing page language in JSX, HTML, Vue, Svelte, and Angular templates.
+- **[Performance](https://loadwise.mintlify.app/checkers/performance)** (`loadwise perf`): N+1 queries, ORM/SQL query integrity, blocking sync calls, quadratic collection loops, React/Vue/Angular render & cleanup issues, schema-aware indexes, OpenTelemetry traces, and optional read-only DB inspection.
+- **[Reliability](https://loadwise.mintlify.app/checkers/reliability)** (`loadwise rel`): transaction-client escapes (`pg`, Prisma, TypeORM), unreleased checkouts, unhandled rejections and swallowed errors, missing HTTP/pool timeouts, idempotency keys, migration lock risks, and breaking OpenAPI changes.
+- **[Maintainability](https://loadwise.mintlify.app/checkers/maintainability)** (`loadwise maint`): deep nesting, branch complexity, duplicate implementations, dependency cycles, and declared architecture boundaries.
+- **[Security](https://loadwise.mintlify.app/checkers/security)** (`loadwise sec`): request-to-sink injection, auth/crypto flaws, exposed secrets (including client bundles), unsafe HTML/URLs, Docker/Compose checks, row-scope verification, and optional `--online` advisories.
+- **[Accessibility](https://loadwise.mintlify.app/checkers/accessibility)** (`loadwise a11y`): missing alt text, unlabelled controls, non-interactive click handlers, invalid ARIA, and missing page language in JSX, HTML, Vue, Svelte, and Angular templates.
 
 See the **[corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md)** for measured precision and recall across 17 pinned open-source repositories, and **[docs/rules](https://github.com/IbrahimHafez1/loadwise/tree/main/docs/rules)** for per-rule documentation.
-
-A [Playwright case study](docs/case-studies/playwright-launch-server.mdx) follows a Loadwise finding through reproducible CLI behavior and upstream verification.
 
 > **Pre-1.0.** Loadwise is under active development. Rule IDs, CLI flags, the JSON report, and config schema can change in a minor release (see [CHANGELOG.md](https://github.com/IbrahimHafez1/loadwise/blob/main/CHANGELOG.md)). False-positive reports are the most useful feedback: [open one](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml).
 
@@ -93,7 +91,7 @@ npx loadwise explain --list --checker perf    # browse rule IDs
 npx loadwise fix                              # preview automatic edits
 ```
 
-See the [companion lint setup](docs/quickstart.mdx#use-loadwise-alongside-a-linter) for a reproducible overlap check and a CI example.
+See the [companion lint setup](https://loadwise.mintlify.app/quickstart#use-loadwise-alongside-a-linter) for a reproducible overlap check and a CI example.
 
 Run `npx loadwise fix --apply` to apply the automatic edits. To work on local changes only, use `npx loadwise check --uncommitted` and `npx loadwise fix --uncommitted`. Use `npx loadwise --version` to see the installed version.
 
@@ -121,23 +119,6 @@ Replace `FINDING_ID` with the `#id` printed by the first scan, then remove `load
 
 The [packaged examples guide](examples/README.md) includes an offline exercise and clean control for each checker, plus a Python scan.
 
-### Read-only Node.js scan
-
-```js
-import { scan } from 'loadwise';
-
-const result = await scan({ directory: './app', checkers: ['performance'] });
-if (result.status === 'invalid-input') throw new Error(result.notes);
-for (const finding of result.report?.performance?.findings ?? []) {
-  console.log(finding.ruleId, finding.file, finding.line);
-}
-if (result.status === 'incomplete') console.error(result.notes);
-```
-
-`scan()` runs the installed `loadwise check --json` in the selected directory, which defaults to the caller's working directory. Its options include `checkers`, `config` (relative to that directory), `workspace`, and one Git scope (`staged`, `uncommitted`, or `changedSince`). Findings and `_coverage` use the CLI report format.
-
-Use `status` to check coverage. A complete scan can return findings. An incomplete scan preserves the CLI exit code, any available report, and diagnostic notes. For example, a selected source checker that lacks a project configuration can return no report with exit code 0. A checker explicitly marked `not-applicable` counts as complete. Invalid scan arguments or configuration return `invalid-input` with notes. This first API covers read-only checks.
-
 ## Commands
 
 Generate shell completion with `loadwise completion bash` or `loadwise completion powershell`. Save and source the script for the current session to complete commands, options, checker names and project paths. See the [shell completion examples](https://loadwise.mintlify.app/commands#shell-completion).
@@ -160,18 +141,14 @@ Run `loadwise check --help` for scan options and `loadwise fix --help` for edit 
 
 `check` accepts these flags and passes them to every selected checker:
 
-- `--json` prints one object with a key per selected checker, `{ "performance": report, "reliability": report, "maintainability": report, "security": report, "accessibility": report }`. A checker with no usable report has `null`. The optional `_coverage` object marks checks that failed or produced partial results as `incomplete` with their exit code. It marks accessibility as `not-applicable` with reason `no-frontend-sources` when there are no frontend sources. A bare `null` still counts as unavailable in `agent verify`.
-- `--format text|json|sarif|github|gitlab|junit|checkstyle|markdown|html` picks the combined report format. The checker commands accept `text`, `json`, `sarif`, and `github`. `--json` is an alias for `--format json`. Exit codes do not depend on the format.
+- `--json` prints one object with a key per selected checker, `{ "performance": report, "reliability": report, "maintainability": report, "security": report, "accessibility": report }`. A checker that was skipped or could not run has `null`. The optional `_coverage` object records why accessibility did not apply (`not-applicable` with reason `no-frontend-sources`) or identifies a partial report (`incomplete` with its exit code). A bare `null` still counts as unavailable in `agent verify`.
+- `--format text|json|sarif|github|gitlab|junit|checkstyle|markdown|html` picks the combined report format; `--json` is `--format json`. `sarif` prints SARIF 2.1.0 with one run per checker for GitHub code scanning, and `github` prints `::warning`/`::error`/`::notice` workflow annotations. The checker commands accept `text`, `json`, `sarif`, and `github`. Exit codes do not depend on the format.
 - `--include-contextual` also shows lower-priority findings (one-off blocking calls in CLI startup, test and seed sources and similar), each with its reason. JSON counts the hidden ones in `contextualFindingCount`; in the expanded view they appear in `findings` with a `contextualReason`.
 - `--uncommitted` checks all local changes since `HEAD`, including staged and unstaged lines and untracked files. It requires an initial commit. Choose one change filter per run. `--staged` or `--changed-since <git-ref>` reports only findings on changed lines (see [Changed lines](#changed-lines)).
 - `--fail-on contract|all` sets the exit threshold. By default, performance, reliability, security and accessibility fail on displayed findings, and a full maintainability scan fails on contract violations. Changed-line maintainability scans fail on any displayed finding. Configured rule levels can change these defaults.
 - `--min-impact <low|medium|high|critical>` reports only findings at that level or above (see [Impact levels](#impact-levels)).
 - `--config <file>`, `--ignore <rule-id>` and `--workspace <name|path>` are described under [Configuration](#configuration); `--online` adds the [dependency checks](#dependency-checks).
 - `--write-baseline [file]` records the current findings and `--baseline [file]` reports only findings not recorded. The default file is `loadwise-baseline.json` in the checked directory, with one section per checker; the checker commands take the same flags and read or write only their own section. Entries match on rule, file and flagged code, with a count per entry so N recorded copies allow N findings. Refreshed JavaScript and TypeScript baselines also match after spacing changes and removal of optional statement-ending semicolons. Text output ends with `N baseline findings hidden.` and `--json` adds `baselineHidden`. A full comparison reports unmatched entries in `baselineStale`; a partial one, such as a changed-line or single-file scan, reports `null`. Refresh the baseline using its original scope and settings. Not combinable with `--fix`, and `--write-baseline` not with `--staged` or `--changed-since`. `loadwise rel migrations` keeps its own baseline.
-
-SARIF includes ordered trace locations, related locations and known source ranges. Optional locations that cannot be resolved are omitted. Trace steps omit the source snippets shown in local reports. Review exports before sharing them because related-location messages and replacement suggestions can contain source details. Rule descriptors carry default alert levels and registered Loadwise impact. Rules with reviewed weakness mappings carry CWE tags. Rule impact is a Loadwise label, while precision and numerical security scores require separate evidence. [SARIF 2.1.0](https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html) · [CWE-79](https://cwe.mitre.org/data/definitions/79.html) · [CWE-89](https://cwe.mitre.org/data/definitions/89.html) · [CWE-918](https://cwe.mitre.org/data/definitions/918.html)
-
-SARIF replacement suggestions require an automatic, nonconflicting single-line change in a regular, in-project UTF-8 file of at most 1 MiB. All runs in the report verify original lines against a shared snapshot per target and record its SHA-256 hash. A consumer should check that the current file matches this hash before applying a replacement. Fix verification allows up to 256 distinct project and target path resolutions and 8 MiB of source reads per report. Missing paths count toward that limit. If verification exceeds either budget or cannot resolve a path for another reason, the report keeps every finding and leaves out replacement suggestions. GitHub Code Scanning documents support for code flows and can link related locations referenced in an alert message. Use a fix-capable SARIF viewer to inspect replacements. [GitHub's SARIF support](https://docs.github.com/en/code-security/reference/code-scanning/sarif-files/sarif-support)
 
 **Exit codes:** **0** passed, **1** a checker met its exit threshold, **2** invalid input or configuration in any checker, a checker that produced no result, or a scan that skipped a file. A JavaScript or TypeScript file that does not parse, or whose analysis fails, is skipped while every other file is still reported; it is named on stderr and in a `skippedFiles` array of `{ file, reason }` in `--json` output (also with `--fix` and `--write-baseline`). `check` keeps that checker's findings, marks its SARIF run as not successful and emits a GitHub warning for each skipped file. A file that exists but cannot be read (the schema snapshot, `package.json`, a review directive) prints a note on stderr; an absent file stays silent.
 
@@ -188,12 +165,15 @@ Set `LOADWISE_SCAN_CACHE_DEBUG=1` to see per-checker hits, misses, bypasses and 
 ```bash
 npx loadwise fix                                  # preview automatic edits
 npx loadwise fix --apply                          # apply automatic edits
+npx loadwise fix --interactive                    # approve fixes one finding at a time
 npx loadwise fix --all                            # generated edits eligible for bulk application
 npx loadwise fix --all performance security       # only the named checkers
 npx loadwise fix --all --dry-run                  # preview all edits eligible for bulk application
 ```
 
 A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
+
+Run `loadwise fix --interactive` in a terminal to preview all hunks for each finding. Enter `y` to approve, `n` to skip, or `a` to approve the remaining automatic edits. Review-marked edits each need their own `y`. Enter `q` or end input to stop prompting and apply the approved edits. Scope, source and type checks still apply before writing.
 
 Use the same directory, project configuration, workspace, and changed-line selection when going from a scan to a fix:
 
@@ -209,7 +189,7 @@ On combined commands, `--only` selects checkers. On `fix`, `--id` selects indivi
 
 Checker names (`performance`, `reliability`, `maintainability`, `security`, `accessibility`) are separated by spaces; with none, Loadwise uses the project's configured checkers. `fix` lists manual changes and findings that need individual review by location and ID; a fix that touches lines reserved for review also needs individual review. Loadwise checks the remaining edits together before writing, and performance and security share a type-check when both are selected. It exits 2 if a selected checker fails or is skipped, source lines have changed, or automatic fixes conflict, and 0 on success even when manual findings remain. Manual findings have no generated edit; with `--all`, inspect the diff and run your tests, especially for schema changes and edits that alter behavior. `fix --json` includes `dryRun`, `changedFiles`, proposed or applied edits in `applied`, outstanding manual and review findings, refused fixes in `notApplied`, and follow-up instructions. In a preview, `changedFiles` counts files the edits would change.
 
-Bare `loadwise fix` and `--dry-run` show the generated edits before project formatting. Each applied JavaScript or TypeScript fix adds a `// Loadwise <rule-id>: <why>` comment above the fixed statement. By default Loadwise uses project-local Prettier with its configuration and `.prettierignore`. To allow a trusted project's local Biome installation, set `LOADWISE_ALLOW_BIOME=1` in the environment of the fix command. This permits Biome to run with your account permissions while Loadwise prepares edits, including the probe that determines whether a file is excluded. A later refusal can still leave the edits unapplied. Loadwise looks for Biome and its config between the file and the formatting root, prefers Prettier when both tools are installed in the same package, and keeps the unformatted fix if Biome would change unrelated lines. Use `--no-format` to skip all project formatters, including probes. `--no-comments` and `--no-format` disable comments and formatting for both `fix` and per-checker `--fix`. `fix` also takes repeatable `--rule <rule-id>` filtering and `--no-verify-types` (skip the post-edit TypeScript check).
+Bare `loadwise fix` and `--dry-run` show the generated edits before project formatting. Applying the edits can change their whitespace or quoting. Each applied fix in a JavaScript or TypeScript file gets a `// Loadwise <rule-id>: <why>` comment above the fixed statement, and the changed lines are formatted with the project's own Prettier, honouring its config and `.prettierignore`; the rest of the file stays byte-identical. Without Prettier (or Biome when `LOADWISE_ALLOW_BIOME=1` is set), the edits are written as generated, with a note. `--no-comments` and `--no-format` turn these off, also on the per-checker `--fix`. `fix` also takes repeatable `--rule <rule-id>` filtering and `--no-verify-types` (skip the post-edit TypeScript check).
 
 Maintainability `--fix` limits edits to the checked project. Performance, reliability, security, and accessibility `--fix` use the containing Git repositories of the checked projects or explicitly named source files, so fixes can include shared files such as a schema at a monorepo root. Outside a Git repository, they use the project root. Per-checker fixes refuse hard-linked files and symbolic links that are dangling or resolve outside those limits. Existing files keep their permissions when replaced.
 
@@ -411,7 +391,7 @@ npx loadwise@latest editor setup
 
 Editor setup requires Loadwise 0.7.0 or later. If bare `npx loadwise editor setup` says `check accepts at most one directory`, npm selected an older project dependency. The `@latest` command uses the latest published CLI for setup and leaves the project pin intact. Use the bare command to select a compatible project-pinned version.
 
-Setup installs the extension for VS Code, VSCodium, Cursor, Windsurf or Antigravity IDE, or prepares the language client for your editor. Use `--editor <name>` to choose explicitly. JetBrains, Zed, Sublime Text and some terminal editors have a plugin or configuration step. For another stdio client, `--editor stdio` prints its exact launch command. [Editor setup and verification](docs/editor.mdx)
+Setup installs the extension for VS Code, VSCodium, Cursor, Windsurf or Antigravity IDE, or prepares the language client for your editor. Use `--editor <name>` to choose explicitly. JetBrains, Zed, Sublime Text and some terminal editors have a plugin or configuration step. For another stdio client, `--editor stdio` prints its exact launch command. [Editor setup and verification](https://loadwise.mintlify.app/editor)
 
 If Loadwise is already on the editor's PATH, a custom client can launch `loadwise lsp --stdio` directly.
 
@@ -684,10 +664,6 @@ npx loadwise rel migrations                    # new migrations fail; baselined 
 
 ## API contract safety
 
-For Protobuf, Loadwise compares removed RPCs and field numbers reused with a proven incompatible wire type. Imports are read from the directory of the importing file or the checked project root for each revision. Malformed affected sources and unavailable required imports mark the comparison incomplete. Repeated fields, RPC signatures, and broader source compatibility are outside this comparison.
-
-For tRPC, Loadwise compares named exported routers built with literal `router` calls, `mergeRouters`, and resolvable local bindings. It checks removed procedures, procedure kinds, and proven narrowing for supported Zod primitive, literal, object, and string-minimum inputs. Dynamic router members, wildcard re-exports, and unsupported validators are reported as unknown. Malformed affected sources and unreadable required local modules mark the comparison incomplete.
-
 `npx loadwise rel contracts [--changed-since REF] [--json]` compares the working tree with the merge base of `REF` (default `HEAD`) and flags changes that break API clients; `loadwise check --changed-since REF` includes the same findings in the reliability report. Both respect workspace selection, ignored paths and rules, configured rule levels and minimum impact, and need a full-history checkout so the ref resolves. It compares OpenAPI and Swagger JSON (`openapi.json`, `swagger.json`; YAML is skipped with a note), GraphQL SDL (`*.graphql`, `*.gql`; query documents are skipped) and NestJS classes used as `@Body()` types or controller return types (also `@ApiResponse({ type })`) in `*.controller.ts`, read through relative imports. Only property names, `?`, `@IsOptional()` and the written type text are compared, and properties inherited from a base class in a relative import count as the class's own. A removed request property is flagged only when the project builds a `ValidationPipe` with `forbidNonWhitelisted: true`. Removals point at the line in the old version; a new version next to the old one (`/v2/users` beside `/v1/users`) is not flagged.
 
 <!-- loadwise:rules:start checker=reliability group=api-contract-safety -->
@@ -762,12 +738,11 @@ npx loadwise sec src/orders.ts        # explicit files
 npx loadwise sec --staged             # only findings on staged lines
 npx loadwise sec deps --online        # known-vulnerable packages in the lockfile
 npx loadwise sec polyglot src/        # ast-grep rules for Python, Go, Java, C#, Rust
-npx loadwise sec dockerfile Dockerfile # only inspect the named Dockerfile
 ```
 
-Run `loadwise sec deps --help`, `loadwise sec polyglot --help`, or `loadwise sec dockerfile --help` for the options specific to those checks.
+Run `loadwise sec deps --help` or `loadwise sec polyglot --help` for the options specific to those checks.
 
-It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6. `--engine native` (alias `--native`) runs TypeScript 7. The two engines can differ in coverage, so rerun with `--engine js` when comparing findings or investigating an unexpected result. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
+It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6, because the native engine finds less; `--engine native` (alias `--native`) prints a note that cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
 
 ## Rules
 
