@@ -117,9 +117,8 @@ function isThrowingStatement(statement: Node, checker: CheckerAdapter): boolean 
   if (!ts.isExpressionStatement(statement)) return false;
   const call = ts.skipOuterExpressions(statement.expression);
   if (!ts.isCallExpression(call)) return false;
-  const signature = checker.getResolvedSignature(call);
-  const returnType = signature && checker.getReturnTypeOfSignature(signature);
-  return !!returnType && (returnType.flags & ts.TypeFlags.Never) !== 0;
+  // The type of a call to a `never` function is `never`; the adapter-safe form of reading its signature.
+  return (checker.getTypeAtLocation(call).flags & ts.TypeFlags.Never) !== 0;
 }
 
 function throwsDirectly(statement: Node, checker: CheckerAdapter): boolean {

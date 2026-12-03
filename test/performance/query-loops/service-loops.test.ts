@@ -602,6 +602,23 @@ test('a throw-on-miss helper that throws through a never-returning call after an
           }
         }
       }
+      async neverCallsBeforeNormalExit(ids: string[]) {
+        for (const id of ids) {
+          const year = await this.repo.findOne({ where: { id } });
+          if (!year) {
+            throwNotFound('missing');
+          }
+          await this.ensureCopy(year); // report
+        }
+      }
+      async plainLoopOverCatalogs(years: { id: string }[]) {
+        for (const year of years) {
+          await this.ensureCopy(year); // report
+        }
+      }
+      private async ensureCopy(year: { id: string }) {
+        await this.schools.findOne({ where: { id: year.id } });
+      }
       async validateQuietly(ids: string[]) {
         const years = await this.repo.find({ where: { id: ids } });
         const byId = new Map(years.map((year) => [year.id, year] as const));
