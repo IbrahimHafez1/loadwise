@@ -4,7 +4,15 @@ import { ts } from '../engine/compiler.js';
 import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { findProjectRoot } from '../schema/context.js';
-import type { Expression, FunctionDeclaration, Identifier, Node, SourceFile, Statement } from 'typescript';
+import type {
+  CallExpression,
+  Expression,
+  FunctionDeclaration,
+  Identifier,
+  Node,
+  SourceFile,
+  Statement,
+} from 'typescript';
 import type { CheckerAdapter, Finding, ProgramAdapter } from '../../shared/types.js';
 
 /** What the tooling check reads from package.json. */
@@ -120,17 +128,39 @@ function resolveDeclaration(identifier: Identifier, checker: CheckerAdapter): No
   return symbol?.valueDeclaration;
 }
 
+function isDynamicModuleCall(node: Node): node is CallExpression {
+  if (!ts.isCallExpression(node)) return false;
+  const callee = unwrap(node.expression);
+  return callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require');
+}
+
 function accessesModuleDynamically(source: SourceFile): boolean {
   if (!dynamicModuleAccess.test(source.text)) return false;
   function find(node: Node): true | undefined {
-    if (ts.isCallExpression(node)) {
-      const callee = unwrap(node.expression);
-      if (callee.kind === ts.SyntaxKind.ImportKeyword || (ts.isIdentifier(callee) && callee.text === 'require'))
-        return true;
-    }
+    if (isDynamicModuleCall(node)) return true;
     return ts.forEachChild(node, find);
   }
   return ts.forEachChild(source, find) === true;
+}
+
+// Files a dynamic require/import() reaches; `*` when the specifier cannot be resolved statically.
+// A bare package specifier (e.g. 'node:path') cannot reach a project file.
+function dynamicModuleTargets(source: SourceFile, checker: CheckerAdapter): Set<string> {
+  const targets = new Set<string>();
+  if (!dynamicModuleAccess.test(source.text)) return targets;
+  function find(node: Node): void {
+    if (isDynamicModuleCall(node)) {
+      const [specifier] = node.arguments;
+      if (specifier && ts.isStringLiteralLike(specifier)) {
+        const target = checker.getSymbolAtLocation(specifier)?.declarations?.find(ts.isSourceFile);
+        if (target) targets.add(target.fileName);
+        else if (/^[./]/.test(specifier.text)) targets.add(anyExport);
+      } else targets.add(anyExport);
+    }
+    ts.forEachChild(node, find);
+  }
+  find(source);
+  return targets;
 }
 
 function usesOnlyKnownCalls(
@@ -266,9 +296,14 @@ function namesUsedPerFile(
     names.add(name);
     used.set(file, names);
   };
-  const dynamic = files.some(accessesModuleDynamically);
+  const addDynamicUses = (source: SourceFile) => {
+    for (const target of dynamicModuleTargets(source, checker)) {
+      for (const file of target === anyExport ? files.map((other) => other.fileName) : [target])
+        addUse(resolveKey(file), anyExport);
+    }
+  };
+  files.forEach(addDynamicUses);
   for (const source of files) {
-    if (dynamic) addUse(resolveKey(source.fileName), anyExport);
     for (const statement of source.statements) {
       if (!(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) || !statement.moduleSpecifier)
         continue;
