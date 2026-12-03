@@ -178,6 +178,12 @@ const examples: Record<string, { before: string; code: string; note: string }> =
 const scriptLanguages = ['javascript', 'javascriptreact', 'typescript', 'typescriptreact'];
 
 function exampleFor(ruleId: string, languageId: string, message = ''): FixExample | undefined {
+  if (ruleId === 'python-bare-except' && languageId === 'python')
+    return {
+      language: 'python',
+      code: 'try:\n    number = int(value)\nexcept ValueError:\n    report_invalid_number(value)',
+      note: 'Catch the expected exception and handle it locally. Unexpected errors and shutdown signals can propagate.',
+    };
   if (!Object.hasOwn(examples, ruleId)) return performanceExample(ruleId, languageId, message);
   if (!scriptLanguages.includes(languageId)) return;
   const { before, code, note } = examples[ruleId];

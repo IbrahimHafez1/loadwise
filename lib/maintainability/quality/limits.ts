@@ -13,7 +13,9 @@ export function configuredLimits(settings: LoadwiseSettings, root: string, legac
       const value = settings.ruleOptions(ruleId, relative)?.[key];
       return typeof value === 'number' ? value : undefined;
     }
+    const allowedMethods = settings.ruleOptions('stray-console', relative)?.allowedMethods;
     return {
+      allowedConsoleMethods: Array.isArray(allowedMethods) ? allowedMethods : undefined,
       largeModuleLines: option('large-module', 'maxLines') ?? legacy.largeModuleLines,
       largeClassMembers: option('large-class', 'maxMethods') ?? legacy.largeClassMembers,
       longParameterCount: option('long-parameter-list', 'maxParams') ?? legacy.longParameterCount,
