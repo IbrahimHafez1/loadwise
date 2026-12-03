@@ -165,4 +165,4 @@ function indexCompleteDocumentIds(document: MarkupDocument, includesOtherTemplat
 }
 
 export { elementVisibility, indexCompleteDocumentIds, invalidIdReference, svgAncestorMayHide, svgImageMissingName };
-export type { DocumentIds, DocumentReferenceContext };
+export type { DocumentReferenceContext };
