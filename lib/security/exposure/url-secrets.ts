@@ -26,9 +26,7 @@ const credentialNames = new Set([
   'token',
 ]);
 const linkTokenHandlerPattern = /reset|verif|confirm|invit|unsubscribe|activat|magic|redeem/i;
-// Presigned URLs (S3/GCS style) carry their token in the query by design.
-const signedLinkHandlerPattern = /presign|signed|signature|download|upload/i;
-const expiryReadPattern = /['"](?:expires|expiry|exp)['"]|\.(?:expires|expiry|exp)\b/i;
+const expiryNames = new Set(['expires', 'expiry', 'exp']);
 const requestFunctions = new Set([
   'fetch',
   'axios',
@@ -59,20 +57,47 @@ function isCredentialName(name: string) {
 function handlerPurposeText(handler: Node) {
   const parts = [(ts.isFunctionLike(handler) ? handler.name?.getText() : undefined) ?? ''];
   if (ts.isMethodDeclaration(handler)) for (const modifier of handler.modifiers ?? []) parts.push(modifier.getText());
-  // A Nest controller's route lives on the class decorator.
-  if (ts.isMethodDeclaration(handler) && ts.isClassDeclaration(handler.parent))
-    for (const modifier of handler.parent.modifiers ?? []) parts.push(modifier.getText());
   const route = ts.isCallExpression(handler.parent) ? handler.parent.arguments[0] : undefined;
   if (route && ts.isStringLiteralLike(route)) parts.push(route.text);
   return parts.join(' ');
 }
 
+// True when the handler reads an expiry query value: `@Query('expires')`, `searchParams.get('exp')`,
+// `req.query.expires` or `req.query['expiry']`. Other mentions of the word do not count.
+function readsExpiryQuery(handler: Node) {
+  const isExpiryLiteral = (node: Node | undefined) =>
+    node !== undefined && ts.isStringLiteralLike(node) && expiryNames.has(node.text);
+  const isQueryObject = (node: Expression) => {
+    const target = unwrap(node);
+    return ts.isPropertyAccessExpression(target) && target.name.text === 'query';
+  };
+  const visit = (node: Node): boolean => {
+    if (ts.isCallExpression(node)) {
+      const callee = unwrap(node.expression);
+      const isQueryDecorator = ts.isIdentifier(callee) && callee.text === 'Query';
+      const isSearchParamsRead =
+        ts.isPropertyAccessExpression(callee) &&
+        searchParamsReaders.has(callee.name.text) &&
+        unwrap(callee.expression).getText().endsWith('searchParams');
+      if ((isQueryDecorator || isSearchParamsRead) && isExpiryLiteral(node.arguments[0])) return true;
+    }
+    if (ts.isPropertyAccessExpression(node) && expiryNames.has(node.name.text) && isQueryObject(node.expression))
+      return true;
+    if (
+      ts.isElementAccessExpression(node) &&
+      isExpiryLiteral(node.argumentExpression) &&
+      isQueryObject(node.expression)
+    )
+      return true;
+    return ts.forEachChild(node, visit) ?? false;
+  };
+  return visit(handler);
+}
+
+// A token read beside an expiry is a presigned-URL token, not a long-lived credential.
 function incomingReason(handler: Node, credentialName: string) {
   if (normalize(credentialName) !== 'token') return;
-  const purposeText = handlerPurposeText(handler);
-  if (linkTokenHandlerPattern.test(purposeText) || signedLinkHandlerPattern.test(purposeText)) return linkTokenReason;
-  // A token read beside an expiry is a signed link, not a long-lived credential.
-  return expiryReadPattern.test(handler.getText()) ? linkTokenReason : undefined;
+  if (linkTokenHandlerPattern.test(handlerPurposeText(handler)) || readsExpiryQuery(handler)) return linkTokenReason;
 }
 
 function reportIncoming(node: Node, credentialName: string, context: SecurityRuleContext) {

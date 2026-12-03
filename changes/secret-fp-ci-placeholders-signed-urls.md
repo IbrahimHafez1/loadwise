@@ -2,4 +2,4 @@
 section: Fixed
 ---
 
-Security rules `hardcoded-secret` and `secret-in-url-query` no longer report self-labelled test placeholders such as `ci-test-app-secrets-key-32-chars-min` (including env fallbacks), and report a `token` query parameter as a contextual link token when it is read beside an `expires`/`expiry`/`exp` query parameter or in a sign/download/upload handler or controller route.
+Security rule `hardcoded-secret` no longer reports self-labelled test placeholders such as `ci-test-file-signing-secret-32-chars-min` (including env fallbacks). Security rule `secret-in-url-query` reports a `token` query parameter with the contextual link-token reason when the handler also reads an `expires`, `expiry` or `exp` query parameter, as presigned URLs do.
