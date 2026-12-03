@@ -2,9 +2,56 @@ import { isDefaultLibrary, ts } from '../engine/compiler.js';
 import { fixedBatchSize, localInitializer, readProperty, sameBinding } from './query-loop-helpers.js';
 import { hasShortPageExit, isPageScan } from './query-loop-pagination.js';
 import { isStandardArrayCall, outerExpression } from '../collections/repeated.js';
-import type { CallExpression, Expression, Node } from 'typescript';
+import type { CallExpression, Expression, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+
+const elementMutators = new Set(['push', 'unshift', 'splice', 'fill', 'copyWithin']);
+
+// Whether `body` grows or rewrites the array bound to `name` (chunk.push(x), chunk[0] = x).
+function mutatesElement(body: Node, name: string): boolean {
+  function visit(node: Node): boolean | undefined {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const receiver = ts.skipOuterExpressions(node.expression.expression);
+      if (ts.isIdentifier(receiver) && receiver.text === name && elementMutators.has(node.expression.name.text)) {
+        return true;
+      }
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const target = ts.skipOuterExpressions(node.left);
+      if (ts.isElementAccessExpression(target)) {
+        const receiver = ts.skipOuterExpressions(target.expression);
+        if (ts.isIdentifier(receiver) && receiver.text === name) return true;
+      }
+    }
+    return ts.forEachChild(node, visit);
+  }
+  return !!visit(body);
+}
+
+// A collection of singleton arrays stops being one when a later step pushes into its elements.
+function elementsMayChange(declaration: VariableDeclaration, symbol: unknown, checker: CheckerAdapter): boolean {
+  function visit(node: Node): boolean | undefined {
+    if (ts.isIdentifier(node) && node !== declaration.name && checker.getSymbolAtLocation(node) === symbol) {
+      const parent = node.parent;
+      if (ts.isElementAccessExpression(parent) && parent.expression === node) return true;
+      if (ts.isForOfStatement(parent) && parent.expression === node) {
+        const variable = ts.isVariableDeclarationList(parent.initializer)
+          ? parent.initializer.declarations[0].name
+          : undefined;
+        if (variable && ts.isIdentifier(variable) && mutatesElement(parent.statement, variable.text)) return true;
+      }
+      if (ts.isPropertyAccessExpression(parent) && parent.expression === node && ts.isCallExpression(parent.parent)) {
+        const callback = parent.parent.arguments[0] && ts.skipOuterExpressions(parent.parent.arguments[0]);
+        const parameter = callback && ts.isFunctionLike(callback) ? callback.parameters[0]?.name : undefined;
+        if (callback && parameter && ts.isIdentifier(parameter) && mutatesElement(callback, parameter.text))
+          return true;
+      }
+    }
+    return ts.forEachChild(node, visit);
+  }
+  return !!visit(declaration.getSourceFile());
+}
 
 function projectsSingletons(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
   if (depth > 6) return false;
@@ -37,7 +84,8 @@ function projectsSingletons(expression: Expression, checker: CheckerAdapter, dep
     ts.isVariableDeclaration(declaration) &&
     !!(declaration.parent.flags & ts.NodeFlags.Const) &&
     !!declaration.initializer &&
-    projectsSingletons(declaration.initializer, checker, depth + 1)
+    projectsSingletons(declaration.initializer, checker, depth + 1) &&
+    !elementsMayChange(declaration, checker.getSymbolAtLocation(value), checker)
   );
 }
 

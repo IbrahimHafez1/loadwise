@@ -366,3 +366,30 @@ async function local(db: { connection(table: string): { first(id: number): Promi
   assert.match(findings[1].message, /Knex\.first\(\).*one database operation per item/);
   assert.match(findings[2].message, /Knex\.whereIn\(\).*one database operation per item/);
 });
+
+test('Knex del retries and singleton chunks that grow stay quiet while unchanged singletons are reported', () => {
+  const source = `import type { Knex as SqlClient } from 'knex';
+import type { Database as StrapiDatabase } from '@strapi/database';
+async function remove(db: SqlClient, table: string, id: number, loadVersion: (target: number) => Promise<number>) {
+  while (true) {
+    const current = await loadVersion(id);
+    const removed = await db(table).where({ id, version: current }).del();
+    if (removed) break;
+  }
+}
+async function grown(db: StrapiDatabase, table: string, ids: number[]) {
+  const chunks = ids.map(id => [id]);
+  chunks.forEach(chunk => chunk.push(1000));
+  await Promise.all(chunks.map(chunk => db.connection(table).select('id').whereIn('id', chunk)));
+}
+async function unchanged(db: StrapiDatabase, table: string, ids: number[]) {
+  const chunks = ids.map(id => [id]);
+  await Promise.all(chunks.map(chunk => db.connection(table).select('id').whereIn('id', chunk)));
+}`;
+  assert.deepEqual(
+    lint(source)
+      .filter((finding: Finding) => finding.ruleId === 'orm-query-in-loop')
+      .map((finding: Finding) => finding.line),
+    [17],
+  );
+});
