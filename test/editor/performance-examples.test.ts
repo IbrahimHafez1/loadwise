@@ -70,6 +70,19 @@ test('every known rule and every plan or trace rule has a compact example', asyn
   }
 });
 
+test('promise callback rules have distinct before and after examples for JavaScript and TypeScript', () => {
+  for (const id of ['async-array-predicate', 'async-promise-executor']) {
+    for (const language of ['javascript', 'typescript']) {
+      const example = reliabilityExampleFor(id, language);
+      assert.ok(example?.before && example.note, id);
+      assert.equal(example.language, language, id);
+      assert.notEqual(example.before, example.code, id);
+      assert.deepEqual(parseDiagnostics(example.before, language), [], id);
+      assert.deepEqual(parseDiagnostics(example.code, language), [], id);
+    }
+  }
+});
+
 test('plan, trace, index and migration examples show a before and an after that parse', async () => {
   const { indexRules, databaseRules } = await import('../../lib/performance/rule-ids.js');
   const { migrationRules, contractRules } = await import('../../lib/reliability/rule-ids.js');

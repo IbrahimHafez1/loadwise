@@ -1,7 +1,7 @@
 /** The parts of a SARIF log the format tests read. */
 export interface SarifRule {
   id: string;
-  helpUri: string;
+  helpUri?: string;
   shortDescription: { text: string };
 }
 

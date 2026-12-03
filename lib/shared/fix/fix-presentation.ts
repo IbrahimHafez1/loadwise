@@ -12,7 +12,6 @@ import { writeFileAtomic } from '../system/atomic-write.js';
 import { createWhyCommentTools, formatComment, withoutComment } from './fix-presentation-comments.js';
 import { formatInChild, formatRanges, missingPrettierNote, scriptFile } from './fix-presentation-prettier.js';
 import {
-  bottomFirst,
   followSteps,
   ownedHunks,
   rangesOf,
@@ -91,25 +90,24 @@ function formatUpdates(root: string, updates: readonly HunkedFileUpdate[]): Form
     const originalRows = update.before === undefined ? 0 : splitRows(update.before).length;
     const segments = segmentsOf(originalRows, update.hunks);
     segmentsByFile.set(update.file, segments);
-    const ranges = bottomFirst(rangesOf(segments));
     files.push({
       file: update.file,
       text: update.after,
-      ranges: ranges.map(({ start, end }): [number, number] => [start, end]),
+      ranges: rangesOf(segments).map(({ start, end }) => ({ start, end })),
     });
   }
-  const stepsByFile = formatRanges(presentationScript, root, files);
+  const resultsByFile = formatRanges(presentationScript, root, files);
   const texts = new Map<string, string>();
   const hunks = new Map<string, FormattedHunk>();
   for (const update of updates) {
     if (!segmentsByFile.has(update.file)) continue;
-    const steps = stepsByFile?.get(update.file);
+    const result = resultsByFile?.get(update.file);
     const originalRows = update.before === undefined ? [] : splitRows(update.before);
     let segments = segmentsByFile.get(update.file) ?? [];
     let formattedText: string;
-    if (steps?.length) {
-      formattedText = steps.at(-1) ?? update.after;
-      segments = followSteps(segments, update.after, steps);
+    if (result?.steps.length) {
+      formattedText = result.steps.at(-1) ?? update.after;
+      segments = followSteps(segments, update.after, result);
     } else {
       const regions = styleRegions(segments, (segment: RowSegment, originalRow: number) =>
         originalRows.slice(originalRow, originalRow + segment.originalLength),
@@ -178,25 +176,25 @@ function createWriteTracker(): WriteTracker {
         file,
         segments,
         text: readFixText(file),
-        ranges: bottomFirst(rangesOf(segments)).map(({ start, end }): [number, number] => [start, end]),
+        ranges: rangesOf(segments).map(({ start, end }) => ({ start, end })),
       }));
-      const stepsByFile = formatRanges(
+      const resultsByFile = formatRanges(
         presentationScript,
         root,
         files.map(({ file, text, ranges }) => ({ file, text, ranges })),
       );
       for (const { file, segments, text } of files) {
-        const steps = stepsByFile?.get(file);
+        const result = resultsByFile?.get(file);
         const beforeRowsOf = (segment: RowSegment): string[] =>
           [...(segment.owners ?? [])].flatMap((owner: Owner) => beforeRowsByOwner.get(owner) ?? []);
-        const formattedText = steps?.length
-          ? (steps.at(-1) ?? text)
+        const formattedText = result?.steps.length
+          ? (result.steps.at(-1) ?? text)
           : matchFileStyle(loadTs, file, text, styleRegions(segments, beforeRowsOf));
         if (formattedText === text) continue;
         if (readFixText(file) !== text) continue;
         writeFileAtomic(file, formattedText);
         const formatted = ownedHunks(
-          steps?.length ? followSteps(segments, text, steps) : segments,
+          result?.steps.length ? followSteps(segments, text, result) : segments,
           [],
           splitRows(formattedText),
         );
