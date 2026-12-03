@@ -15,6 +15,7 @@ import { isMarkupFile } from '../accessibility/markup-files.js';
 import { listenForEditorRefresh } from '../performance/cli/editor-signal.js';
 import { hasInfrastructureFiles } from '../security/files/index.js';
 import { createProjectCheckerReader } from './project-policy.js';
+import { createPolyglotSelectionReader } from './polyglot-selection.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
@@ -53,7 +54,12 @@ export interface ScanSessionOptions {
 }
 
 export interface ScanSession {
-  schedule(options?: { restart?: boolean; filesAddedOrRemoved?: boolean; savedSource?: string }): void;
+  schedule(options?: {
+    restart?: boolean;
+    filesAddedOrRemoved?: boolean;
+    savedSource?: string;
+    sourceEditsOnly?: boolean;
+  }): void;
   scanNow(ready?: () => boolean): Promise<boolean>;
   reports(): Iterable<CheckerReport>;
   isScanning(): boolean;
@@ -270,6 +276,9 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   const readProjectCheckers = createProjectCheckerReader(root);
   const disposed = new AbortController();
   const reports = new Map<string, CheckerReport>();
+  const completedPolyglot = new Map<string, string>();
+  const readPolyglotSelection = createPolyglotSelectionReader(root);
+  let polyglotSelection: string | undefined;
   let revision = 0;
   let scannedRevision = -1;
   let running: Promise<boolean> | undefined;
@@ -302,6 +311,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     options.onStatus();
   }
   function clear(id: string): void {
+    completedPolyglot.delete(id);
     if (reports.delete(id)) options.onReports();
   }
   function stopWatch(): void {
@@ -353,6 +363,8 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     if (!task.args) return clear(task.id);
     if (!path.isAbsolute(script)) throw new Error('The loadwise.cli setting must be an absolute path.');
     if (task.watchProject !== undefined) return ensureWatch(script, task.watchProject, restart);
+    const polyglot = task.args[1] === 'polyglot';
+    if (polyglot && completedPolyglot.get(task.id) === script) return;
     const { findings, coverageNote } = await readFindings(script, task.args, root, scanSignal);
     if (scanSignal.aborted || disposed.signal.aborted) return;
     if (coverageNote) logError(task.id, coverageNote);
@@ -361,6 +373,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       task.source,
       task.markupOnly ? findings.filter(({ file }) => file !== undefined && isMarkupFile(file)) : findings,
     );
+    return polyglot && !coverageNote;
   }
   function clearScan(): void {
     stopWatch();
@@ -409,6 +422,50 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       throw error;
     }
   }
+  async function runScanTasks(
+    tasks: readonly ScanTask[],
+    script: string,
+    selected: readonly string[] | undefined,
+    restart: boolean,
+    scanSignal: AbortSignal,
+  ): Promise<void> {
+    let checkedSelection = false;
+    let before: Awaited<ReturnType<typeof readPolyglotSelection>>;
+    const refreshed: string[] = [];
+    for (const task of tasks) {
+      if (scanSignal.aborted || disposed.signal.aborted) return;
+      if (task.args && selected && !selected.includes(task.args[0])) {
+        clear(task.id);
+        continue;
+      }
+      if (!checkedSelection && task.args?.[1] === 'polyglot') {
+        checkedSelection = true;
+        before = await readPolyglotSelection(scanSignal);
+        if (scanSignal.aborted || disposed.signal.aborted) return;
+        if (!before || before.content !== polyglotSelection) {
+          completedPolyglot.clear();
+          polyglotSelection = undefined;
+        }
+      }
+      try {
+        if (await runTask(task, script, restart, scanSignal)) refreshed.push(task.id);
+      } catch (error) {
+        if (scanSignal.aborted || disposed.signal.aborted) return;
+        clear(task.id);
+        logError(task.id, messageOf(error));
+      }
+    }
+    if (!before || !refreshed.length || scanSignal.aborted) return;
+    const after = await readPolyglotSelection(scanSignal);
+    if (scanSignal.aborted || disposed.signal.aborted) return;
+    if (!after || after.content !== before.content || after.generation !== before.generation) {
+      completedPolyglot.clear();
+      polyglotSelection = undefined;
+      return;
+    }
+    polyglotSelection = after.content;
+    for (const id of refreshed) completedPolyglot.set(id, script);
+  }
   async function scan(version: number, scanSignal: AbortSignal): Promise<void> {
     const restart = restartRequested;
     restartRequested = false;
@@ -437,23 +494,9 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     if (!watching) stopWatch();
     const includeKotlin = !selected || selected.includes('rel');
     const files = await workspaceInputs(includeKotlin, scanSignal);
-    if (scanSignal.aborted || disposed.signal.aborted) return;
+    if (scanSignal.aborted || disposed.signal.aborted || version !== revision) return;
     const tasks = scanTasks(target, watching, files, configless);
-    const script = settings.cli || options.defaultCli;
-    for (const task of tasks) {
-      if (disposed.signal.aborted || version !== revision) return;
-      if (task.args && selected && !selected.includes(task.args[0])) {
-        clear(task.id);
-        continue;
-      }
-      try {
-        await runTask(task, script, restart, scanSignal);
-      } catch (error) {
-        if (disposed.signal.aborted || version !== revision) return;
-        clear(task.id);
-        logError(task.id, messageOf(error));
-      }
-    }
+    await runScanTasks(tasks, settings.cli || options.defaultCli, selected, restart, scanSignal);
   }
   async function runScan(): Promise<void> {
     const version = revision;
@@ -496,8 +539,14 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     savedKinds.add(kind);
     return true;
   }
-  function schedule({ restart = false, filesAddedOrRemoved = false, savedSource = '' } = {}): void {
+  function schedule({
+    restart = false,
+    filesAddedOrRemoved = false,
+    savedSource = '',
+    sourceEditsOnly = false,
+  } = {}): void {
     if (disposed.signal.aborted) return;
+    if (restart || filesAddedOrRemoved || !sourceEditsOnly) completedPolyglot.clear();
     restartRequested ||= restart;
     if (restart || filesAddedOrRemoved) savedKinds.clear();
     if (restart || filesAddedOrRemoved || firstSaveOfKind(savedSource)) {
