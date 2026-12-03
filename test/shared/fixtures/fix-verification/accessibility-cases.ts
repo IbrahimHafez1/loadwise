@@ -12,10 +12,16 @@ const buttonInForm = [
   '',
 ].join('\n');
 
+const viewportHtml = '<head><meta name="viewport" content="width=device-width, user-scalable=no"></head>\n';
+
 const accessibilityCases: FixVerificationCase[] = [
   {
     ruleId: 'a11y-button-missing-type',
     files: { 'package.json': JSON.stringify({ private: true, type: 'module' }), 'SaveForm.tsx': buttonInForm },
+  },
+  {
+    ruleId: 'a11y-viewport-zoom-disabled',
+    files: { 'index.html': viewportHtml },
   },
 ];
 

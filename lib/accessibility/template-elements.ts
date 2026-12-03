@@ -616,5 +616,6 @@ export {
   TemplateNestingLimitError,
   templateDocument,
   mappedAngularDocument,
+  voidElements,
   vueBlockDocument,
 };
