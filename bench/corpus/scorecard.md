@@ -202,7 +202,7 @@ Manifest repositories: 17
 | upload-without-size-limit             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | webhook-missing-idempotency-check     | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | switch-not-exhaustive                 | medium   |   2 |   8 |      0 |     10 |      20% (10) |                  4% |   100% (2) |              22% | no  | measured   |
-| throw-non-error                       | medium   |   5 |   3 |      0 |      8 |       63% (8) |                 29% |   100% (5) |              55% | no  | thin       |
+| throw-non-error                       | medium   |   5 |   3 |      0 |      8 |       63% (8) |                 29% |   100% (5) |              55% | yes | thin       |
 | unbounded-promise-all                 | high     |   8 |   4 |      0 |     12 |      67% (12) |                 39% |   100% (8) |              69% | no  | measured   |
 | unguarded-boundary-access             | medium   |   8 |   4 |      0 |     12 |      67% (12) |                 39% |   100% (8) |              69% | yes | measured   |
 | async-callback-unhandled-rejection    | high     |   8 |   2 |      0 |     11 |      80% (10) |                 49% |   100% (8) |              69% | yes | measured   |
@@ -242,7 +242,7 @@ Manifest repositories: 17
 | deep-control-flow             | low    |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
 | dependency-cycle              | high   |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
 | deprecated-node-api           | medium |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
-| focused-test-committed        | medium |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
+| focused-test-committed        | medium |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
 | large-module                  | low    |   9 |   0 |      0 |     10 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
 | long-parameter-list           | low    |   9 |   0 |      0 |     10 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
 | unreferenced-file             | low    |   5 |   0 |      0 |     13 |      100% (5) |                 55% |   100% (5) |              55% | no  | measured   |
@@ -341,12 +341,13 @@ Manifest repositories: 17
 
 ## a11y
 
-21 rules: 5 measured, 1 thin, 15 unmeasured
+23 rules: 5 measured, 1 thin, 17 unmeasured
 
 | Rule                            | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | a11y-aria-hidden-focus          | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-aria-role-missing-checked  | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| a11y-button-missing-name        | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-button-missing-type        | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | a11y-competing-autofocus        | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-data-table-missing-headers | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -356,12 +357,13 @@ Manifest repositories: 17
 | a11y-invalid-id-reference       | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-link-text-not-descriptive  | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-media-autoplay             | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| a11y-nested-interactive         | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-placeholder-link-action    | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-positive-tabindex          | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | a11y-svg-image-missing-name     | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-video-captions-review      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-viewport-zoom-disabled     | high   |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
-| a11y-html-missing-lang          | medium |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | yes | measured   |
+| a11y-html-missing-lang          | medium |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | no  | measured   |
 | a11y-iframe-missing-title       | medium |   7 |   1 |      1 |      9 |       88% (8) |                 53% |    88% (8) |              53% | no  | thin       |
 | a11y-clickable-non-interactive  | high   |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
 | a11y-missing-form-label         | high   |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |

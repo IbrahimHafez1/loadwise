@@ -66,6 +66,32 @@ export class AuthController {
   assert.equal(reported(source).defaults.length, 1);
 });
 
+test('Nest compound token routes are reported only when the handler takes input', () => {
+  const controller = (route: string, parameters: string) => `import { Controller, Post, Body } from '@nestjs/common';
+@Controller('queue')
+export class QueueController {
+  @Post('${route}')
+  issue(${parameters}) {}
+}`;
+  assert.equal(reported(controller('queue-token', '')).all.length, 0);
+  assert.equal(reported(controller('csrf-token', '')).all.length, 0);
+  const compound = reported(controller('queue-token', '@Body() body: unknown')).defaults;
+  assert.equal(compound.length, 1);
+  assert.deepEqual([compound[0].line, compound[0].column], [4, 4]);
+  const standalone = reported(controller('token', '')).defaults;
+  assert.equal(standalone.length, 1);
+  assert.deepEqual([standalone[0].line, standalone[0].column], [4, 4]);
+  const oauth = `import { Controller, Post } from '@nestjs/common';
+@Controller('oauth')
+export class OAuthController {
+  @Post('token')
+  exchange() {}
+}`;
+  const oauthFindings = reported(oauth).defaults;
+  assert.equal(oauthFindings.length, 1);
+  assert.deepEqual([oauthFindings[0].line, oauthFindings[0].column], [4, 4]);
+});
+
 test('a limiter in the same registration is accepted', () => {
   const source = `${express}import rateLimit from 'express-rate-limit';
 const loginLimiter = rateLimit({ windowMs: 60000, max: 5 });
@@ -113,6 +139,82 @@ export class UsersController {
   register() {}
 }`;
   assert.equal(reported(source).all.length, 0);
+});
+
+const nestLoginController = `import { Controller, Post } from '@nestjs/common';
+@Controller('auth')
+export class LoginController {
+  @Post('login')
+  login() {}
+}`;
+
+// The finding sits on the `@Post('login')` decorator, line 4 of `nestLoginController`.
+function assertNestLoginReported(files: Record<string, string>) {
+  const { defaults } = reported(nestLoginController, files);
+  assert.equal(defaults.length, 1);
+  assert.deepEqual([defaults[0].line, defaults[0].column], [4, 4]);
+}
+
+test('a project-local limiter applied to the Nest application in a bootstrap is accepted', () => {
+  const files = {
+    'app-bootstrap.ts': `export function configureApplication(app: INestApplication, env: unknown) {
+  app.use(createAuthRateLimitMiddlewareFromEnv(env));
+}
+declare function createAuthRateLimitMiddlewareFromEnv(env: unknown): any;
+interface INestApplication { use(handler: unknown): void }`,
+  };
+  assert.equal(reported(nestLoginController, files).all.length, 0);
+});
+
+test('a project-local limiter applied to a different app still leaves the Nest login reported', () => {
+  const files = {
+    'other.ts': `import express from 'express';
+const other = express();
+declare function createRateLimitMiddleware(): any;
+other.use(createRateLimitMiddleware());`,
+  };
+  assertNestLoginReported(files);
+});
+
+const pathScopedBootstrap = `import { NestFactory } from '@nestjs/core';
+declare const AppModule: unknown;
+declare function createRateLimitMiddleware(): any;
+export async function main() {
+  const app = await NestFactory.create(AppModule);
+  app.use('/health', createRateLimitMiddleware());
+}`;
+
+test('a limiter mounted on a path of the Nest application does not cover the login', () => {
+  assertNestLoginReported({ 'a.ts': pathScopedBootstrap });
+});
+
+const nestBootstrap = (name: string, limited: boolean) => `import { NestFactory } from '@nestjs/core';
+declare const AppModule: unknown;
+declare function createRateLimitMiddleware(): any;
+export async function ${name}() {
+  const app = await NestFactory.create(AppModule);
+  ${limited ? 'app.use(createRateLimitMiddleware());' : ''}
+}`;
+
+test('a limiter on one of two Nest applications still leaves the Nest login reported', () => {
+  const files = { 'a.ts': nestBootstrap('limitedMain', true), 'b.ts': nestBootstrap('plainMain', false) };
+  assertNestLoginReported(files);
+});
+
+test('a limiter on the only NestFactory application is accepted, and when every application is limited', () => {
+  assert.equal(reported(nestLoginController, { 'a.ts': nestBootstrap('main', true) }).all.length, 0);
+  const both = { 'a.ts': nestBootstrap('first', true), 'b.ts': nestBootstrap('second', true) };
+  assert.equal(reported(nestLoginController, both).all.length, 0);
+});
+
+test('an initializer that only mentions NestFactory is not a Nest application', () => {
+  const files = {
+    'other.ts': `declare function createOtherApplication(name: string): any;
+declare function createRateLimitMiddleware(): any;
+const other = createOtherApplication('NestFactory');
+other.use(createRateLimitMiddleware());`,
+  };
+  assertNestLoginReported(files);
 });
 
 const limiterImportLine = "import rateLimit from 'express-rate-limit';\n";

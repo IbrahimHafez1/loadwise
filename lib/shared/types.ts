@@ -16,9 +16,17 @@ export interface FixChange {
   create?: boolean;
 }
 
+/** Compiler source files that must still match before applying a reviewed edit. */
+export interface FixSourceSnapshot {
+  files: readonly string[];
+  hash: string;
+  membership?: { root: string; hash: string };
+}
+
 /** `finding.fix` in JSON output. */
 export interface FindingFix {
   changes: FixChange[];
+  sourceSnapshot?: FixSourceSnapshot;
   note?: string;
   requiresReview?: boolean;
   /** The bulk fix command leaves this edit pending until the finding is selected by ID. */
@@ -83,6 +91,7 @@ export interface FileTarget {
  */
 export interface FixResult {
   edits?: TextEdit[];
+  sourceSnapshot?: FixSourceSnapshot;
   targets?: FileTarget[];
   note?: string;
   requiresReview?: boolean;

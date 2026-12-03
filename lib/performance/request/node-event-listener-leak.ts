@@ -1,5 +1,6 @@
 import { ts } from '../engine/compiler.js';
 import { isBulkListenerRegistration } from './bulk-listener-registration.js';
+import { isFixedEmitterLoop } from './fixed-emitter-loop.js';
 import { isFreshLoopSocket } from './fresh-loop-socket.js';
 import { isFreshMappedElement } from './fresh-mapped-elements.js';
 import { enclosingRequestHandler } from './request-handlers.js';
@@ -374,6 +375,7 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   if (!hook && !loop && !handler) return;
   if (loop && !hook && !handler) {
     if (isBulkListenerRegistration(call, loop, context.checker)) return;
+    if (isFixedEmitterLoop(loop, call, context.checker)) return;
     if (callee.name.text !== 'addEventListener' && isFreshLoopSocket(callee.expression, call, loop, context.checker))
       return;
   }

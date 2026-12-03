@@ -167,6 +167,16 @@ function staticChildText(children: readonly Node[]): string | undefined {
   return text;
 }
 
+function childMaySupplyText(child: Node): boolean {
+  if (ts.isJsxText(child)) return !!child.text.trim();
+  if (ts.isJsxExpression(child)) {
+    if (!child.expression) return false;
+    const literal = staticExpressionText(child.expression);
+    return literal === undefined || !!literal.trim();
+  }
+  return !isElementNode(child);
+}
+
 const transparentContainers = new Set(['article', 'aside', 'div', 'footer', 'header', 'main', 'nav', 'section']);
 
 function directChildExpression(container: JsxElement): Expression | undefined {
@@ -254,7 +264,8 @@ function translateElement(
   const tagName = opening.tagName.getText(sourceFile);
   const { attributes, hasSpreadAttributes } = translateAttributes(sourceFile, opening.attributes.properties, checker);
   const nested: MarkupElement[] = [];
-  for (const attribute of opening.attributes.properties) collectElements(sourceFile, attribute, nested, false, checker);
+  // A JSX element passed as a prop is rendered only if its recipient uses the prop.
+  for (const attribute of opening.attributes.properties) collectElements(sourceFile, attribute, nested, true, checker);
   for (const child of children) collectElements(sourceFile, child, nested, false, checker);
   const staticText = tagName === 'a' || tagName === 'title' ? staticChildText(children) : undefined;
   return {
@@ -264,6 +275,7 @@ function translateElement(
     attributes,
     hasSpreadAttributes,
     ...(staticText === undefined ? {} : { staticText }),
+    ...(tagName === 'button' && !children.some(childMaySupplyText) && { hasOnlyElementChildren: true }),
     ...(isConditional ? { isConditional } : {}),
     children: nested,
     ...position(sourceFile, opening),
