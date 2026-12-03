@@ -534,6 +534,17 @@ test('a not-found validation loop after a batched read that throws on the first 
           }
         }
       }
+      async concurrentMiss(ids: string[]) {
+        const items = await this.itemRepository.find({ where: { ids } });
+        const byId = new Map(items.map((item) => [item.id, item]));
+        await Promise.all(
+          ids.map(async (id) => {
+            if (!byId.has(id)) {
+              await this.findItemOrThrow(id); // report
+            }
+          }),
+        );
+      }
       async unguarded(ids: string[]) {
         for (const id of ids) {
           await this.findItemOrThrow(id); // report

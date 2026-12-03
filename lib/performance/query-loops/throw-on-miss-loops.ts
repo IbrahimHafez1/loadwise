@@ -135,6 +135,8 @@ function throwsWhenReadMisses(declaration: FunctionWithBody): boolean {
  * callee throws on that miss, so the first iteration that reaches it ends the loop.
  */
 function isThrowOnMissValidation(call: CallExpression, owner: RepeatOwner, callee: FunctionWithBody): boolean {
+  // Iteration callbacks (`Promise.all(ids.map(async ...))`) start every item before a rejection stops anything.
+  if (ts.isFunctionLike(owner)) return false;
   return isGuardedByMiss(call, owner) && throwsWhenReadMisses(callee);
 }
 
