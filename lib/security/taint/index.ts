@@ -10,6 +10,7 @@ import {
   declarationOf,
   promiseOfThenCallback,
   partOf,
+  callerHopLimit,
 } from './trace-nodes.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { parameterSource, h3SourceCall } from './sources.js';
@@ -100,15 +101,6 @@ const sanitizedKinds = new Map<string, string[]>([
   ['url', ['url']],
   ['path', ['path', 'id']],
 ]);
-const defaultCallerHops = 3;
-const extendedCallerHops = 4;
-
-function callerHopLimit(): number {
-  const setting = process.env.LOADWISE_TAINT_CALL_HOPS;
-  if (setting === undefined || setting === String(defaultCallerHops)) return defaultCallerHops;
-  if (setting === String(extendedCallerHops)) return extendedCallerHops;
-  throw new Error('LOADWISE_TAINT_CALL_HOPS must be 3 or 4.');
-}
 const maxLabelLength = 60;
 
 const summariesByProgram = new WeakMap<ProgramAdapter, TaintSummaries>();
