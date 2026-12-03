@@ -250,3 +250,22 @@ test('escapeCell escapes GitHub table delimiters while preserving inline Markdow
   assert.equal(escapeCell('`a \\| b`'), '`a \\\\| b`');
   assert.equal(escapeCell('`C:\\temp` and \\*literal\\*'), '`C:\\temp` and \\*literal\\*');
 });
+
+test('the command and agent guides cover review, reporting, and direct checker memory', () => {
+  const commands = fs.readFileSync(path.join(root, 'docs/commands.mdx'), 'utf8');
+  const agents = fs.readFileSync(path.join(root, 'docs/ai-agents.mdx'), 'utf8');
+  const entrySource = fs.readFileSync(path.join(root, 'bin/loadwise.ts'), 'utf8');
+  const directCheckers = /const inProcessCheckers = new Set\(\[([^\]]+)\]\)/.exec(entrySource)?.[1];
+  const memoryParagraph = commands.split(/\r?\n/).find((line) => line.startsWith('**Memory.**'));
+  assert.ok(directCheckers, 'could not read the CLI’s in-process checkers');
+  assert.ok(memoryParagraph, 'missing the command guide memory paragraph');
+  assert.deepEqual(
+    [...memoryParagraph.matchAll(/`loadwise ([a-z0-9]+)`/g)].map((match) => match[1]),
+    [...directCheckers.matchAll(/'([a-z0-9]+)'/g)].map((match) => match[1]),
+  );
+  assert.ok(commands.includes('`loadwise check --review`'));
+  assert.ok(commands.includes('`npx loadwise --report-crashes check`'));
+  assert.ok(commands.includes('SECURITY.md#scope'));
+  assert.ok(agents.includes('npx loadwise agent prompt --pr --report-fp'));
+  assert.ok(agents.includes('`npx loadwise report-fp --rule <rule-id>`'));
+});
