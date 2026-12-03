@@ -31,13 +31,17 @@ function isExplicitPath(selector: string): boolean {
   return /[\\/]/.test(selector) && !/^@[^\\/]+\/[^\\/]+$/.test(selector);
 }
 
+interface ScopedWorkspaceOptions {
+  caller: string;
+  candidates: readonly string[];
+  withinBoundary: (filename: string) => boolean;
+  readWorkspace: (directory: string) => WorkspaceDirectory;
+}
+
 function scopedWorkspaceDirectories(
   root: string,
   selectors: readonly string[],
-  caller: string,
-  candidates: readonly string[],
-  withinBoundary: (filename: string) => boolean,
-  readWorkspace: (directory: string) => WorkspaceDirectory,
+  { caller, candidates, withinBoundary, readWorkspace }: ScopedWorkspaceOptions,
 ): WorkspaceDirectory[] {
   const canonicalRoot = realTarget(root);
   const selected = new Map<string, WorkspaceDirectory>();

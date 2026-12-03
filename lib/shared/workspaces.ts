@@ -295,7 +295,12 @@ function discoverWorkspaces(
     const manifestName = readJson(requirePath(path.join(directory, 'package.json')))?.name;
     return { name: typeof manifestName === 'string' ? manifestName : path.relative(root, directory), directory };
   };
-  const workspaces = scopedWorkspaceDirectories(root, selectors, caller, directories, withinBoundary, readWorkspace);
+  const workspaces = scopedWorkspaceDirectories(root, selectors, {
+    caller,
+    candidates: directories,
+    withinBoundary,
+    readWorkspace,
+  });
   const packages: WorkspacePackage[] = [];
   const withoutConfig: WorkspaceDirectory[] = [];
   for (const workspace of workspaces) {
