@@ -10,7 +10,7 @@ import { checkComponentMarkup } from './component-markup.js';
 import { checkKubernetes, isKubernetesCandidate, kubernetesRule } from './kubernetes.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
-import examplesModule from '../examples/files.cjs';
+import * as examplesModule from '../examples/files.js';
 const examples: Record<string, readonly [string, string]> = examplesModule.default;
 import type { ScanResult, SkippedFile } from '../../shared/types.js';
 import type { FileFinding } from '../types/file-finding.js';
