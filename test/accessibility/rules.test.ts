@@ -101,7 +101,7 @@ test('img-missing-alt accepts alt, decorative markup, hidden images, spreads and
 test('button-missing-type flags a typeless button with a click handler inside a form only', () => {
   assertFlags('a11y-button-missing-type', [
     '<form><button onClick={addRow}>Add</button></form>',
-    '<form><div><button onClick={save} /></div></form>',
+    '<form><div><button onClick={save}>Save</button></div></form>',
     '<button form="checkout" onClick={track}>Save</button>',
   ]);
   assertSilent([
@@ -272,7 +272,7 @@ test('positive-tabindex flags static values above zero', () => {
   assertFlags('a11y-positive-tabindex', [
     '<div tabIndex={1} />',
     '<div tabIndex="3" />',
-    '<button type="button" tabIndex={10} />',
+    '<button type="button" tabIndex={10}>Save</button>',
   ]);
   assertSilent(['<div tabIndex={0} />', '<div tabIndex={-1} />', '<div tabIndex={order} />', '<Item tabIndex={2} />']);
 });
