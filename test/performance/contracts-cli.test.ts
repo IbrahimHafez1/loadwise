@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import childProcess, { execFileSync, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { syncBuiltinESMExports } from 'node:module';
 import { describe, test, type TestContext } from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
@@ -68,6 +68,43 @@ function contracts(root: string, ...args: string[]) {
     cwd: root,
     encoding: 'utf8',
   });
+  assert.ok(run.stdout, run.stderr);
+  const report: ContractsReport = JSON.parse(run.stdout);
+  return { code: run.status, stderr: run.stderr, report };
+}
+
+interface SpawnResult {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+// The describe blocks below run their subtests concurrently, so they need a spawn that does not block
+// the event loop.
+function spawnAsync(
+  file: string,
+  args: string[],
+  options: { cwd: string; env?: NodeJS.ProcessEnv; encoding?: BufferEncoding },
+) {
+  return new Promise<SpawnResult>((resolve, reject) => {
+    const child = spawn(file, args, { cwd: options.cwd, env: options.env });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
+  });
+}
+
+async function contractsAsync(root: string, ...args: string[]) {
+  const run = await spawnAsync(
+    process.execPath,
+    [BIN, 'rel', 'contracts', '--changed-since', 'HEAD', '--json', ...args],
+    {
+      cwd: root,
+    },
+  );
   assert.ok(run.stdout, run.stderr);
   const report: ContractsReport = JSON.parse(run.stdout);
   return { code: run.status, stderr: run.stderr, report };
@@ -744,7 +781,7 @@ function openApi(overrides = {}) {
   );
 }
 
-describe('loadwise rel contracts: OpenAPI', () => {
+describe('loadwise rel contracts: OpenAPI', { concurrency: true }, () => {
   const linkedContract = (reference: string, schemas: object = {}) =>
     openApi({
       paths: {
@@ -755,7 +792,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
       components: { schemas },
     });
 
-  test('compares an edited external schema through an unchanged nested reference', (context) => {
+  test('compares an edited external schema through an unchanged nested reference', async (context) => {
     const schemaFile = 'api/schemas/order fields.json';
     const order = { properties: { quantity: { type: 'number' } } };
     const root = repository(
@@ -767,14 +804,14 @@ describe('loadwise rel contracts: OpenAPI', () => {
       },
       { [schemaFile]: JSON.stringify({ ...order, required: ['quantity'] }, null, 2) },
     );
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 1, run.stderr);
     assert.deepEqual(ruleLines(run), [`api-required-input ${schemaFile}`]);
     assert.equal(run.report.findings[0].line, 3);
     assert.match(run.report.findings[0].message, /Request field "quantity" of POST \/orders is now required/);
   });
 
-  test('marks a deleted reference incomplete and preserves findings from other documents', (context) => {
+  test('marks a deleted reference incomplete and preserves findings from other documents', async (context) => {
     const schemaFile = 'schemas/order.json';
     const root = repository(
       context,
@@ -788,7 +825,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
       { 'other/openapi.json': openApi({ paths: {} }) },
     );
     fs.unlinkSync(path.join(root, schemaFile));
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 2);
     assert.equal(run.report.incomplete, true);
     assert.equal(run.report.findings.length, 3);
@@ -799,18 +836,22 @@ describe('loadwise rel contracts: OpenAPI', () => {
     );
     assert.match(run.stderr, /Skipped openapi\.json: incomplete OpenAPI comparison.*schemas\/order\.json/i);
 
-    const combined = spawnSync(process.execPath, [BIN, 'check', '--only', 'rel', '--changed-since', 'HEAD', '--json'], {
-      cwd: root,
-      encoding: 'utf8',
-      env: { ...process.env, LOADWISE_AGENT: '0' },
-    });
+    const combined = await spawnAsync(
+      process.execPath,
+      [BIN, 'check', '--only', 'rel', '--changed-since', 'HEAD', '--json'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+        env: { ...process.env, LOADWISE_AGENT: '0' },
+      },
+    );
     assert.equal(combined.status, 2, combined.stderr);
     const report = parseCheckReport(combined.stdout);
     assert.equal(report.reliability.incomplete, true);
     assert.deepEqual(report.reliability.findings, run.report.findings);
   });
 
-  test('resolves a referenced path item relative to the file that defines it', (context) => {
+  test('resolves a referenced path item relative to the file that defines it', async (context) => {
     const endpoint = 'api/paths/order.json';
     const schemaFile = 'api/schemas/order.json';
     const contract = openApi({ paths: { '/orders': { $ref: './paths/order.json' } } });
@@ -829,19 +870,19 @@ describe('loadwise rel contracts: OpenAPI', () => {
       },
       { [schemaFile]: orderSchema(['id']) },
     );
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 1, run.stderr);
     assert.deepEqual(ruleLines(run), [`api-removed-field ${schemaFile}`]);
     assert.match(run.report.findings[0].message, /Response field "name" of GET \/orders/);
   });
 
-  test('marks a malformed changed entry incomplete while retaining other findings', (context) => {
+  test('marks a malformed changed entry incomplete while retaining other findings', async (context) => {
     const root = repository(
       context,
       { 'openapi.json': openApi(), 'other/openapi.json': openApi() },
       { 'openapi.json': '{"openapi":', 'other/openapi.json': openApi({ paths: {} }) },
     );
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 2);
     assert.equal(run.report.incomplete, true);
     assert.deepEqual(ruleLines(run), Array(3).fill('api-removed-operation other/openapi.json'));
@@ -855,14 +896,14 @@ describe('loadwise rel contracts: OpenAPI', () => {
       ['missing pointer', {}, order],
       ['alias loop', { Order: { $ref: alias }, Alias: { $ref: order } }, alias],
     ] as const) {
-      await context.test(name, (nestedContext) => {
+      await context.test(name, async (nestedContext) => {
         const contract = (definitions: object) => linkedContract(order, definitions);
         const root = repository(
           nestedContext,
           { 'openapi.json': contract({ Order: { type: 'object' } }) },
           { 'openapi.json': contract(schemas) },
         );
-        const run = contracts(root);
+        const run = await contractsAsync(root);
         assert.equal(run.code, 2);
         assert.equal(run.report.incomplete, true);
         assert.deepEqual(run.report.findings, []);
@@ -891,7 +932,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
     assert.deepEqual(compareOpenApi(next, previous), []);
   });
 
-  test('bounds cross-file cycles and does not retrieve remote references', (context) => {
+  test('bounds cross-file cycles and does not retrieve remote references', async (context) => {
     const root = repository(
       context,
       {
@@ -901,7 +942,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
       },
       { 'openapi.json': linkedContract('https://127.0.0.1:1/order.json') },
     );
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 2);
     assert.deepEqual(run.report.findings, []);
     assert.match(run.stderr, /comparison base/);
@@ -911,7 +952,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
     );
   });
 
-  test('reports a missing external JSON Pointer after its target is removed', (context) => {
+  test('reports a missing external JSON Pointer after its target is removed', async (context) => {
     const schemaFile = 'order.json';
     const contract = linkedContract(`./${schemaFile}#/definitions/order~1input`);
     const root = repository(
@@ -919,7 +960,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
       { 'openapi.json': contract, [schemaFile]: '{"definitions":{"order/input":{"type":"object"}}}' },
       { [schemaFile]: '{"definitions":{}}' },
     );
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 2);
     assert.equal(run.report.incomplete, true);
     assert.deepEqual(run.report.findings, []);
@@ -1008,7 +1049,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
     assert.deepEqual(compareOpenApi(before, contract(true, ['array', 'object'])), []);
   });
 
-  test('flags removed operations, response fields, new required inputs, type changes and removed enum values', (context) => {
+  test('flags removed operations, response fields, new required inputs, type changes and removed enum values', async (context) => {
     const next = JSON.parse(openApi());
     delete next.paths['/users'].delete;
     delete next.components.schemas.User.properties.email;
@@ -1016,7 +1057,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
     next.components.schemas.NewUser.properties.role.enum = ['member'];
     next.paths['/users'].get.parameters[0].schema.type = 'string';
     const root = repository(context, { 'openapi.json': openApi() }, { 'openapi.json': JSON.stringify(next, null, 2) });
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 1);
     assert.deepEqual(ruleLines(run), [
       'api-enum-value-removed openapi.json',
@@ -1031,17 +1072,17 @@ describe('loadwise rel contracts: OpenAPI', () => {
     assert.match(removed.id, /^[0-9a-f]{12}$/);
   });
 
-  test('adding a /v2 next to a kept /v1 is not breaking', (context) => {
+  test('adding a /v2 next to a kept /v1 is not breaking', async (context) => {
     const next = JSON.parse(openApi());
     next.paths['/v2/users'] = structuredClone(next.paths['/users']);
     next.paths['/v2/users'].get.responses[200].content['application/json'].schema = { type: 'object', properties: {} };
     const root = repository(context, { 'openapi.json': openApi() }, { 'openapi.json': JSON.stringify(next) });
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 0);
     assert.deepEqual(run.report.findings, []);
   });
 
-  test('reports body requiredness including a referenced OpenAPI body and an inherited Swagger body', (context) => {
+  test('reports body requiredness including a referenced OpenAPI body and an inherited Swagger body', async (context) => {
     const open: OpenApiOrderDocument = {
       openapi: '3.0.0',
       paths: { '/orders': { post: { requestBody: { $ref: '#/components/requestBodies/Order' } } } },
@@ -1064,13 +1105,13 @@ describe('loadwise rel contracts: OpenAPI', () => {
         'swagger.json': JSON.stringify(nextSwagger),
       },
     );
-    const { report } = contracts(root);
+    const { report } = await contractsAsync(root);
     assert.equal(report.findings.length, 1);
     assert.equal(report.findings[0].ruleId, 'api-required-input');
     assert.match(report.findings[0].message, /request body of POST \/orders is now required/);
   });
 
-  test('additive changes pass, and YAML documents are skipped with a note', (context) => {
+  test('additive changes pass, and YAML documents are skipped with a note', async (context) => {
     const next = JSON.parse(openApi());
     next.components.schemas.User.properties.name = { type: 'string' };
     next.components.schemas.NewUser.properties.nickname = { type: 'string' };
@@ -1079,12 +1120,12 @@ describe('loadwise rel contracts: OpenAPI', () => {
       { 'openapi.json': openApi(), 'openapi.yaml': 'openapi: 3.0.0\n' },
       { 'openapi.json': JSON.stringify(next), 'openapi.yaml': 'openapi: 3.0.1\n' },
     );
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 0);
     assert.match(run.stderr, /Skipped openapi\.yaml: YAML OpenAPI documents are not compared/);
   });
 
-  test('direct and combined checks keep each skipped contract document on its own diagnostic line', (context) => {
+  test('direct and combined checks keep each skipped contract document on its own diagnostic line', async (context) => {
     const firstDocument = 'API drafts/openapi.yaml';
     const secondDocument = 'API samples/swagger.yml';
     const root = repository(
@@ -1105,7 +1146,7 @@ describe('loadwise rel contracts: OpenAPI', () => {
       ['rel', 'contracts'],
       ['check', '--only', 'rel'],
     ]) {
-      const run = spawnSync(process.execPath, [BIN, ...args, '--changed-since', 'HEAD'], {
+      const run = await spawnAsync(process.execPath, [BIN, ...args, '--changed-since', 'HEAD'], {
         cwd: root,
         encoding: 'utf8',
         env: { ...process.env, LOADWISE_AGENT: '0' },
@@ -1257,12 +1298,12 @@ describe('loadwise rel contracts: OpenAPI', () => {
   });
 });
 
-describe('loadwise rel contracts: GraphQL SDL', () => {
-  test('removing defaults makes non-null inputs required but keeps nullable inputs optional', (context) => {
+describe('loadwise rel contracts: GraphQL SDL', { concurrency: true }, () => {
+  test('removing defaults makes non-null inputs required but keeps nullable inputs optional', async (context) => {
     const old = 'type Query { f(limit: Int! = 1, optional: Int = 1): Int } input Options { active: Boolean! = true }';
     const next = 'type Query { f(limit: Int!, optional: Int): Int } input Options { active: Boolean! }';
     const root = repository(context, { 'schema.graphql': old }, { 'schema.graphql': next });
-    const { report } = contracts(root);
+    const { report } = await contractsAsync(root);
     assert.equal(report.findings.length, 2);
     assert.ok(report.findings.every(({ ruleId }) => ruleId === 'api-required-input'));
     assert.ok(report.findings.some(({ message }) => message.includes('Argument Query.f(limit) lost its default')));
@@ -1281,7 +1322,7 @@ describe('loadwise rel contracts: GraphQL SDL', () => {
     enum Role { ADMIN MEMBER }
   `;
 
-  test('flags removed operations, fields and enum values, required arguments and narrowed types', (context) => {
+  test('flags removed operations, fields and enum values, required arguments and narrowed types', async (context) => {
     const newSchema = `
       type Query {
         user(id: ID!, verbose: Boolean = false, tenant: ID!): User
@@ -1292,7 +1333,7 @@ describe('loadwise rel contracts: GraphQL SDL', () => {
       enum Role { MEMBER }
     `;
     const root = repository(context, { 'schema.graphql': oldSchema }, { 'schema.graphql': newSchema });
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     const byRule = (ruleId: string) =>
       run.report.findings.filter((finding: Finding) => finding.ruleId === ruleId).map((f) => f.message);
     assert.equal(run.code, 1);
@@ -1308,24 +1349,24 @@ describe('loadwise rel contracts: GraphQL SDL', () => {
     );
   });
 
-  test('safe changes pass: new optional arguments, new fields, stricter output types', (context) => {
+  test('safe changes pass: new optional arguments, new fields, stricter output types', async (context) => {
     const newSchema = oldSchema
       .replace('users: [User!]!', 'users(first: Int): [User!]!')
       .replace('legacy: String', 'legacy: String! extra: Int')
       .replace('enum Role { ADMIN MEMBER }', 'enum Role { ADMIN MEMBER GUEST }');
     const root = repository(context, { 'schema.graphql': oldSchema }, { 'schema.graphql': newSchema });
-    assert.deepEqual(contracts(root).report.findings, []);
+    assert.deepEqual((await contractsAsync(root)).report.findings, []);
   });
 
-  test('query documents are skipped quietly instead of misread', (context) => {
+  test('query documents are skipped quietly instead of misread', async (context) => {
     const root = repository(context, { 'ops.graphql': 'query A { me { id } }' }, { 'ops.graphql': 'query A { me }' });
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 0);
     assert.equal(run.stderr, '');
   });
 });
 
-describe('loadwise rel contracts: NestJS DTOs', () => {
+describe('loadwise rel contracts: NestJS DTOs', { concurrency: true }, () => {
   const controller = `
     import { Body, Controller, Get, Post } from '@nestjs/common';
     import { CreateUserDto, UserDto } from './dto';
@@ -1340,7 +1381,7 @@ describe('loadwise rel contracts: NestJS DTOs', () => {
     export class UserDto { id: string; email: string; age: number; }
   `;
 
-  test('flags removed output properties, new required inputs, type changes and removed literals', (context) => {
+  test('flags removed output properties, new required inputs, type changes and removed literals', async (context) => {
     const newDto = `
       export class CreateUserDto { email: string; nickname: string; phone: string; role: 'a'; }
       export class UserDto { id: string; age: string; }
@@ -1350,7 +1391,7 @@ describe('loadwise rel contracts: NestJS DTOs', () => {
       { 'src/users.controller.ts': controller, 'src/dto.ts': oldDto },
       { 'src/dto.ts': newDto },
     );
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 1);
     const messages = run.report.findings.map(({ ruleId, message }) => `${ruleId}: ${message}`).join('\n');
     assert.match(messages, /api-removed-field: Response property UserDto\.email was removed/);
@@ -1362,7 +1403,7 @@ describe('loadwise rel contracts: NestJS DTOs', () => {
     assert.ok(run.report.findings.every(({ file }) => file === 'src/dto.ts'));
   });
 
-  test('optional additions, optional decorators, unused classes and unchanged DTOs are quiet', (context) => {
+  test('optional additions, optional decorators, unused classes and unchanged DTOs are quiet', async (context) => {
     const newDto = `
       export class CreateUserDto { email: string; @IsOptional() nickname: string; role: 'a' | 'b'; extra?: number; }
       export class UserDto { id: string; email: string; age: number; added: string; }
@@ -1376,11 +1417,11 @@ describe('loadwise rel contracts: NestJS DTOs', () => {
       },
       { 'src/dto.ts': newDto },
     );
-    assert.deepEqual(contracts(root).report.findings, []);
+    assert.deepEqual((await contractsAsync(root)).report.findings, []);
   });
 });
 
-describe('loadwise rel contracts: DTO unknown input and inheritance', () => {
+describe('loadwise rel contracts: DTO unknown input and inheritance', { concurrency: true }, () => {
   const controller = `
     import { Body, Controller, Post } from '@nestjs/common';
     import { CreateDto } from './dto';
@@ -1393,29 +1434,29 @@ describe('loadwise rel contracts: DTO unknown input and inheritance', () => {
   const newDto = 'export class CreateDto { name: string; }';
   const strictMain = 'app.useGlobalPipes(new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true }));';
 
-  test('a removed request property is breaking when ValidationPipe forbids unknown properties', (context) => {
+  test('a removed request property is breaking when ValidationPipe forbids unknown properties', async (context) => {
     const root = repository(
       context,
       { 'src/x.controller.ts': controller, 'src/dto.ts': oldDto, 'src/main.ts': strictMain },
       { 'src/dto.ts': newDto },
     );
-    const run = contracts(root);
+    const run = await contractsAsync(root);
     assert.equal(run.code, 1);
     assert.deepEqual(ruleLines(run), ['api-removed-field src/dto.ts']);
     assert.match(run.report.findings[0].message, /CreateDto\.note was removed .*now get a 400 response/);
   });
 
-  test('without forbidNonWhitelisted a removed request property is not flagged', (context) => {
+  test('without forbidNonWhitelisted a removed request property is not flagged', async (context) => {
     const lenient = 'app.useGlobalPipes(new ValidationPipe({ whitelist: true }));';
     const root = repository(
       context,
       { 'src/x.controller.ts': controller, 'src/dto.ts': oldDto, 'src/main.ts': lenient },
       { 'src/dto.ts': newDto },
     );
-    assert.deepEqual(contracts(root).report.findings, []);
+    assert.deepEqual((await contractsAsync(root)).report.findings, []);
   });
 
-  test('properties inherited from a base class in a relative import are compared', (context) => {
+  test('properties inherited from a base class in a relative import are compared', async (context) => {
     const files = {
       'src/x.controller.ts': controller.replace('./dto', './child'),
       'src/base.ts': 'export class Base { id: string; age: number; }',
@@ -1424,17 +1465,17 @@ describe('loadwise rel contracts: DTO unknown input and inheritance', () => {
     };
     const root = repository(context, files, { 'src/base.ts': 'export class Base { age: string; extra: string; }' });
     fs.unlinkSync(path.join(root, 'src/obsolete.controller.ts'));
-    const messages = contracts(root).report.findings.map(({ message }) => message);
+    const messages = (await contractsAsync(root)).report.findings.map(({ message }) => message);
     assert.equal(messages.length, 2);
     assert.match(messages.join('\n'), /Property CreateDto\.age changed type from number to string/);
     assert.match(messages.join('\n'), /CreateDto\.extra is new and required/);
   });
 });
 
-describe('loadwise rel contracts: command line and check', () => {
-  test('an unresolvable ref exits 2 with a hint', (context) => {
+describe('loadwise rel contracts: command line and check', { concurrency: true }, () => {
+  test('an unresolvable ref exits 2 with a hint', async (context) => {
     const root = repository(context, { 'a.txt': 'x' }, {});
-    const run = spawnSync(process.execPath, [BIN, 'rel', 'contracts', '--changed-since', 'no-such-ref'], {
+    const run = await spawnAsync(process.execPath, [BIN, 'rel', 'contracts', '--changed-since', 'no-such-ref'], {
       cwd: root,
       encoding: 'utf8',
     });
@@ -1442,11 +1483,11 @@ describe('loadwise rel contracts: command line and check', () => {
     assert.match(run.stderr, /Cannot resolve git ref `no-such-ref`/);
   });
 
-  test('text output names the file, rule and line; a clean tree prints a zero count', (context) => {
+  test('text output names the file, rule and line; a clean tree prints a zero count', async (context) => {
     const next = JSON.parse(openApi());
     delete next.paths['/users'].delete;
     const root = repository(context, { 'openapi.json': openApi() }, { 'openapi.json': JSON.stringify(next, null, 2) });
-    const run = spawnSync(process.execPath, [BIN, 'rel', 'contracts', '--changed-since', 'HEAD'], {
+    const run = await spawnAsync(process.execPath, [BIN, 'rel', 'contracts', '--changed-since', 'HEAD'], {
       cwd: root,
       encoding: 'utf8',
     });
@@ -1458,7 +1499,7 @@ describe('loadwise rel contracts: command line and check', () => {
     assert.match(run.stdout, /1 file\(s\) compared, 1 breaking change\(s\)\./);
   });
 
-  test('check --changed-since adds contract findings to the reliability report', (context) => {
+  test('check --changed-since adds contract findings to the reliability report', async (context) => {
     const next = JSON.parse(openApi());
     delete next.paths['/users'].delete;
     const root = repository(
@@ -1466,7 +1507,7 @@ describe('loadwise rel contracts: command line and check', () => {
       { 'openapi.json': openApi(), 'tsconfig.json': '{"include":["*.ts"]}', 'a.ts': 'export const a = 1;\n' },
       { 'openapi.json': JSON.stringify(next, null, 2) },
     );
-    const run = spawnSync(process.execPath, [BIN, 'check', '--changed-since', 'HEAD', '--json'], {
+    const run = await spawnAsync(process.execPath, [BIN, 'check', '--changed-since', 'HEAD', '--json'], {
       cwd: root,
       encoding: 'utf8',
     });
@@ -1478,7 +1519,7 @@ describe('loadwise rel contracts: command line and check', () => {
     );
   });
 
-  test('combined checks apply workspace, impact, rule and path filters to API contracts', (context) => {
+  test('combined checks apply workspace, impact, rule and path filters to API contracts', async (context) => {
     const next = JSON.parse(openApi());
     delete next.paths['/users'].delete;
     delete next.components.schemas.User.properties.email;
@@ -1495,12 +1536,16 @@ describe('loadwise rel contracts: command line and check', () => {
       changed[`${folder}/openapi.json`] = JSON.stringify(next, null, 2);
     }
     const root = repository(context, original, changed);
-    const check = (...args: string[]) =>
-      spawnSync(process.execPath, [BIN, 'check', '--only', 'rel,sec', '--changed-since', 'HEAD', '--json', ...args], {
-        cwd: root,
-        encoding: 'utf8',
-      });
-    const scoped = check('--workspace', 'other', '--min-impact', 'critical');
+    const check = async (...args: string[]) =>
+      await spawnAsync(
+        process.execPath,
+        [BIN, 'check', '--only', 'rel,sec', '--changed-since', 'HEAD', '--json', ...args],
+        {
+          cwd: root,
+          encoding: 'utf8',
+        },
+      );
+    const scoped = await check('--workspace', 'other', '--min-impact', 'critical');
     assert.equal(scoped.status, 1, scoped.stderr);
     assert.deepEqual(
       parseCheckReport(scoped.stdout).reliability.findings.map(({ file, ruleId }) => [file, ruleId]),
@@ -1514,7 +1559,7 @@ describe('loadwise rel contracts: command line and check', () => {
         rules: { 'api-removed-field': 'warn' },
       }),
     );
-    const warnings = check('--ignore', 'api-removed-operation');
+    const warnings = await check('--ignore', 'api-removed-operation');
     assert.equal(warnings.status, 0, warnings.stderr);
     assert.deepEqual(
       parseCheckReport(warnings.stdout).reliability.findings.map(({ file, ruleId, level }) => [file, ruleId, level]),
@@ -1522,7 +1567,7 @@ describe('loadwise rel contracts: command line and check', () => {
     );
   });
 
-  test('check reports child project contracts relative to the invoking directory in every format', (context) => {
+  test('check reports child project contracts relative to the invoking directory in every format', async (context) => {
     const child = 'services/api';
     const contract = `${child}/openapi.json`;
     const next = JSON.parse(openApi());
@@ -1536,13 +1581,13 @@ describe('loadwise rel contracts: command line and check', () => {
       },
       { [contract]: JSON.stringify(next, null, 2) },
     );
-    const direct = contracts(path.join(root, child));
+    const direct = await contractsAsync(path.join(root, child));
     assert.equal(direct.code, 1, direct.stderr);
     const [finding] = direct.report.findings;
     assert.equal(finding.file, 'openapi.json');
 
-    function check(...args: string[]) {
-      const run = spawnSync(process.execPath, [BIN, 'check', child, '--changed-since', 'HEAD', ...args], {
+    async function check(...args: string[]) {
+      const run = await spawnAsync(process.execPath, [BIN, 'check', child, '--changed-since', 'HEAD', ...args], {
         cwd: root,
         encoding: 'utf8',
       });
@@ -1550,22 +1595,26 @@ describe('loadwise rel contracts: command line and check', () => {
       return run.stdout;
     }
 
-    const report = parseCheckReport(check('--json'));
+    const report = parseCheckReport(await check('--json'));
     assert.deepEqual(report.reliability.findings, [{ ...finding, file: contract }]);
-    const sarif = JSON.parse(check('--format', 'sarif'));
+    const sarif = JSON.parse(await check('--format', 'sarif'));
     const [result] = sarif.runs.flatMap((run: { results: unknown[] }) => run.results);
     assert.equal(result.locations[0].physicalLocation.artifactLocation.uri, contract);
-    assert.match(check(), /^services\/api\/openapi\.json:\d+:\d+ /m);
+    assert.match(await check(), /^services\/api\/openapi\.json:\d+:\d+ /m);
   });
 
-  test('combined source checkers still compare API contracts in a project without a TS config', (context) => {
+  test('combined source checkers still compare API contracts in a project without a TS config', async (context) => {
     const next = JSON.parse(openApi());
     delete next.paths['/users'].delete;
     const root = repository(context, { 'openapi.json': openApi() }, { 'openapi.json': JSON.stringify(next, null, 2) });
-    const run = spawnSync(process.execPath, [BIN, 'check', '--only', 'rel,sec', '--changed-since', 'HEAD', '--json'], {
-      cwd: root,
-      encoding: 'utf8',
-    });
+    const run = await spawnAsync(
+      process.execPath,
+      [BIN, 'check', '--only', 'rel,sec', '--changed-since', 'HEAD', '--json'],
+      {
+        cwd: root,
+        encoding: 'utf8',
+      },
+    );
     assert.equal(run.status, 1, run.stderr);
     const { reliability, security } = parseCheckReport(run.stdout);
     assert.equal(reliability.findings[0].ruleId, 'api-removed-operation');

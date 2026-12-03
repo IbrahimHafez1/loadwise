@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -8,22 +8,46 @@ import { tempDirectory } from './temp-project.js';
 
 const bin = packagePath('dist/bin/loadwise.js');
 
-function generate(shell: string, directory: string) {
-  return spawnSync(process.execPath, [bin, 'completion', shell], {
-    cwd: directory,
-    encoding: 'utf8',
-    env: { ...process.env, LOADWISE_AGENT: '1' },
-    windowsHide: true,
+interface Generated {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+}
+
+// Generating a script spawns the CLI once per subcommand help, so each shell is generated once per
+// file and shared by every test that needs it.
+function generate(shell: string, directory: string): Promise<Generated> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(process.execPath, [bin, 'completion', shell], {
+      cwd: directory,
+      env: { ...process.env, LOADWISE_AGENT: '1' },
+      windowsHide: true,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (status) => resolve({ status, stdout, stderr }));
   });
 }
 
-test('shell completion emits scripts for supported shells and rejects unknown shell names', (context) => {
+const generatedScripts = new Map<string, Promise<Generated>>();
+function generateOnce(shell: string, directory: string): Promise<Generated> {
+  const cached = generatedScripts.get(shell) ?? generate(shell, directory);
+  generatedScripts.set(shell, cached);
+  return cached;
+}
+
+test('shell completion emits scripts for supported shells and rejects unknown shell names', async (context) => {
   const directory = tempDirectory(context, 'loadwise-shell-output-');
-  for (const [shell, registration] of [
+  const registrations = [
     ['bash', /complete -.*loadwise/],
     ['powershell', /Register-ArgumentCompleter/],
-  ] as const) {
-    const output = generate(shell, directory);
+  ] as const;
+  const outputs = await Promise.all(registrations.map(([shell]) => generateOnce(shell, directory)));
+  for (const [index, [, registration]] of registrations.entries()) {
+    const output = outputs[index];
     assert.equal(output.status, 0, output.stderr);
     assert.equal(output.stderr, '');
     assert.match(output.stdout, registration);
@@ -31,18 +55,18 @@ test('shell completion emits scripts for supported shells and rejects unknown sh
     assert.match(output.stdout, /reliability/);
   }
   assert.deepEqual(fs.readdirSync(directory), []);
-  const invalid = generate('unknown', directory);
+  const invalid = await generate('unknown', directory);
   assert.equal(invalid.status, 2);
   assert.match(invalid.stderr, /completion.*bash.*powershell/i);
 });
 
-test('Bash completion offers commands, scope options, checker names, and project paths', (context) => {
+test('Bash completion offers commands, scope options, checker names, and project paths', async (context) => {
   const gitForWindows = 'C:/Program Files/Git/bin/bash.exe';
   const bash = process.platform === 'win32' && fs.existsSync(gitForWindows) ? gitForWindows : 'bash';
   if (spawnSync(bash, ['--version'], { windowsHide: true }).status !== 0) return context.skip('Bash is unavailable');
 
   const directory = tempDirectory(context, 'loadwise-shell-bash-');
-  const completion = generate('bash', directory);
+  const completion = await generateOnce('bash', directory);
   assert.equal(completion.status, 0, completion.stderr);
   const script = path.join(directory, 'completion.bash');
   fs.writeFileSync(script, completion.stdout);
@@ -82,11 +106,11 @@ test('Bash completion offers commands, scope options, checker names, and project
   assert.doesNotMatch(result.stdout, /^--baseline\r?$/m);
 });
 
-test('PowerShell native completion uses the same command and project scope', (context) => {
+test('PowerShell native completion uses the same command and project scope', async (context) => {
   if (spawnSync('pwsh', ['-NoProfile', '-Command', 'exit 0'], { windowsHide: true }).status !== 0)
     return context.skip('PowerShell is unavailable');
   const directory = tempDirectory(context, 'loadwise-shell-pwsh-');
-  const completion = generate('powershell', directory);
+  const completion = await generateOnce('powershell', directory);
   assert.equal(completion.status, 0, completion.stderr);
   fs.writeFileSync(path.join(directory, 'completion.ps1'), completion.stdout);
   fs.mkdirSync(path.join(directory, 'project setup'));
