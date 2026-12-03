@@ -14,6 +14,7 @@ import { checkPoolTimeout } from './pool-timeout.js';
 import { checkUncaughtException } from './uncaught-exception.js';
 import { checkParseFailureReset } from './parse-failure-reset.js';
 import { checkCrlfLineSplit } from './crlf-line-split.js';
+import { checkPromiseUsage } from './promise-usage.js';
 import { ts } from '../performance/engine/compiler.js';
 import { reviewFixesRequested } from '../shared/fix/review-fix-mode.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
@@ -75,6 +76,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
     ...checkUncaughtException(sourceFile, file, checker),
     ...checkParseFailureReset(sourceFile, file, checker),
     ...checkCrlfLineSplit(sourceFile, file, checker),
+    ...checkPromiseUsage(sourceFile, file, checker),
   ];
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));
   return findings.map((finding) => {

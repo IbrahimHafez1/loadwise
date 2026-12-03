@@ -160,7 +160,7 @@ function markupScan({ values, workspace, scope, markupFiles, hasNamedSources }: 
 function appendMarkupFindings(result: PerformanceScanResult, input: MarkupScanInput): void {
   const markup = markupScan(input);
   result.scannedFiles += markup.scannedFiles;
-  result.findings.push(...markup.findings);
+  for (const finding of markup.findings) result.findings.push(finding);
   if (markup.skippedFiles) result.skippedFiles = [...(result.skippedFiles ?? []), ...markup.skippedFiles];
 }
 
@@ -233,6 +233,7 @@ export async function checkCode(
           ...base,
           ruleOptions: settings.ruleOptions,
           projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
+          security: settings.security,
         }
       : base;
   const policySource: PolicySource = {
@@ -530,7 +531,9 @@ async function checkWithPillars({
     }
     const findings = takePillar(result.findings, jsonKey);
     if (isSecurity) findings.push(...(securityFiles?.findings ?? []), ...(dependencies?.findings ?? []));
-    if (command === 'a11y') findings.push(...markup.findings);
+    if (command === 'a11y') {
+      for (const finding of markup.findings) findings.push(finding);
+    }
     const reportResult: PerformanceScanResult = { ...result, findings };
     if (isSecurity && securityFiles?.skippedFiles?.length) {
       reportResult.skippedFiles = [...(reportResult.skippedFiles ?? []), ...securityFiles.skippedFiles];

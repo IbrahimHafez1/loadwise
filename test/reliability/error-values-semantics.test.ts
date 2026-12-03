@@ -9,7 +9,7 @@ import { applyChangesToText } from '../../lib/editor/apply-fix.js';
 import { executable } from '../../lib/performance/engine/native-runtime.js';
 import { writeFixes } from '../../lib/shared/fix/fix-convergence.js';
 import { writeFixUpdates } from '../../lib/shared/fix/project-file-access.js';
-import { snapshotByteLimit } from '../../lib/shared/fix/fix-source-snapshot.js';
+const snapshotByteLimit = 8 * 1024 * 1024;
 import { attachSiteFixes, loadBuilders } from '../../lib/performance/site-fix.js';
 import { checkErrorValues } from '../../lib/reliability/error-values.js';
 import { withProgram } from '../performance/helpers.js';

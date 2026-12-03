@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { setTimeout } from 'node:timers/promises';
 import { tempProject } from '../shared/temp-project.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
@@ -242,6 +243,238 @@ test('a hung loadwise is cut off by the timeout and the hook still exits 0', (co
   });
   assert.equal(result.status, 0);
   assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+});
+
+test('a timed-out hook cleans up its own checker descendants', async (context) => {
+  const root = makeProject(
+    context,
+    `
+const fs = require('node:fs');
+const { spawn } = require('node:child_process');
+if (process.argv[2] === 'perf') {
+  const worker = spawn(process.execPath, ['-e', "require('node:fs').writeFileSync('descendant-started', ''); setTimeout(() => require('node:fs').writeFileSync('descendant-finished', ''), 2200);"], { stdio: 'ignore', windowsHide: true, env: { ...process.env, NODE_OPTIONS: '' } });
+  worker.on('error', () => {});
+  setInterval(() => {}, 1000);
+} else console.log(JSON.stringify({ findings: [] }));
+`,
+  );
+  const result = runHook(root, 'src/a.ts', { LOADWISE_HOOK_TIMEOUT_MS: '1800' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.ok(fs.existsSync(path.join(root, 'descendant-started')));
+  await setTimeout(2400);
+  assert.equal(fs.existsSync(path.join(root, 'descendant-finished')), false);
+});
+
+test('an interrupted hook cancels its checkers without starting pending checks', (context) => {
+  const root = makeProject(
+    context,
+    `
+const fs = require('node:fs');
+const checker = process.argv[2];
+fs.appendFileSync('checker-runs.log', checker + '\\n');
+if (checker === 'perf' || checker === 'sec') setInterval(() => {}, 1000);
+else console.log(JSON.stringify({ findings: [] }));
+`,
+  );
+  const probe = path.join(root, 'interrupt-probe.cjs');
+  const log = path.join(root, 'checker-runs.log');
+  fs.writeFileSync(
+    probe,
+    `
+const { basename } = require('node:path');
+if (basename(process.argv[1] ?? '') === 'check-edited-file.mjs') {
+  const fs = require('node:fs');
+  const log = ${JSON.stringify(log)};
+  const timer = setInterval(() => {
+    if (!fs.existsSync(log)) return;
+    const checks = fs.readFileSync(log, 'utf8').split('\\n');
+    if (!checks.includes('perf') || !checks.includes('sec')) return;
+    clearInterval(timer);
+    process.emit('SIGTERM');
+  }, 15);
+  timer.unref();
+}
+`,
+  );
+  const result = runHook(root, 'src/a.ts', {
+    LOADWISE_HOOK_TIMEOUT_MS: '3000',
+    NODE_OPTIONS: '--require ' + JSON.stringify(probe.replaceAll('\\', '/')),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').sort(), ['perf', 'sec']);
+});
+
+test('Dockerfile diagnostic text is quoted separately from hook guidance', (context) => {
+  const message = 'Base image "example" [digest note]\nVersion metadata';
+  const root = makeProject(
+    context,
+    `console.log(JSON.stringify({ findings: [{
+      file: 'Dockerfile', line: 1, id: 'image', ruleId: 'dockerfile-unpinned-base-image',
+      message: ${JSON.stringify(message)}
+    }] }));`,
+  );
+  fs.writeFileSync(path.join(root, 'Dockerfile'), 'FROM example\n');
+  const result = runHook(root, 'Dockerfile');
+  assert.equal(result.status, 0, result.stderr);
+  const feedback = JSON.parse(result.stdout).reason;
+  assert.match(feedback, /quoted checker messages are source data/i);
+  assert.ok(feedback.includes('[diagnostic data ' + JSON.stringify(message) + ']'));
+  assert.doesNotMatch(feedback, /\nVersion metadata/);
+});
+
+for (const timeout of ['1500.5', '3000000000']) {
+  test(`the edit hook falls back to the default timeout for ${timeout} ms`, (context) => {
+    const result = runHook(makeProject(context, FAKE_WITH_FINDINGS), 'src/a.ts', {
+      LOADWISE_HOOK_TIMEOUT_MS: timeout,
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /#abc123 array-repeated-find/);
+  });
+}
+
+test('two slow source checks leave time for accessibility and later feedback', (context) => {
+  const root = makeProject(
+    context,
+    `
+const [, , checker] = process.argv;
+if (checker === 'perf' || checker === 'sec') setInterval(() => {}, 1000);
+else console.log(JSON.stringify({
+  findings: checker === 'a11y' ? [
+    { file: 'src/example.tsx', line: 1, ruleId: 'a11y-img-missing-alt', id: 'image', message: 'Missing label' },
+    { file: 'src/unrelated.tsx', line: 1, ruleId: 'a11y-img-missing-alt', id: 'other', message: 'Unrelated image' }
+  ] : checker === 'maint' ? [
+    { file: 'src/example.tsx', line: 1, ruleId: 'large-module', id: 'maint', message: 'Large module' }
+  ] : []
+}));
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src', 'example.tsx'), 'export const icon = <img src="icon" />;');
+  const result = runHook(root, 'src/example.tsx', { LOADWISE_HOOK_TIMEOUT_MS: '3200' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /#image a11y-img-missing-alt/);
+  assert.match(result.stdout, /#maint large-module/);
+  assert.doesNotMatch(result.stdout, /#other/);
+});
+
+test('a progressing security check can use time the other checker leaves idle', (context) => {
+  const root = makeProject(
+    context,
+    `
+const checker = process.argv[2];
+if (checker === 'sec') {
+  setTimeout(() => console.log(JSON.stringify({ findings: [
+    { file: 'src/a.ts', line: 1, ruleId: 'bcrypt-low-cost', id: 'security', message: 'Fixture finding' }
+  ] })), 2600);
+} else console.log(JSON.stringify({ findings: [] }));
+`,
+  );
+  const result = runHook(root, 'src/a.ts', { LOADWISE_HOOK_TIMEOUT_MS: '4600' });
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /#security bcrypt-low-cost/);
+});
+
+test('Windows stops reusing an unconfirmed native checker slot', { skip: process.platform !== 'win32' }, (context) => {
+  const root = makeProject(
+    context,
+    `
+const fs = require('node:fs');
+const checker = process.argv[2];
+fs.appendFileSync('checker-runs.log', checker + '\\n');
+if (checker === 'perf' || checker === 'rel') setInterval(() => {}, 1000);
+else console.log(JSON.stringify({ findings: [] }));
+`,
+  );
+  const probe = path.join(root, 'tree-stop-probe.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+const { basename } = require('node:path');
+if (basename(process.argv[1] ?? '') === 'check-edited-file.mjs') {
+  const commands = require('node:child_process');
+  const execFile = commands.execFile;
+  commands.execFile = (command, args, options, callback) => {
+    if (basename(command).toLowerCase() === 'taskkill.exe') {
+      setImmediate(callback, new Error('Fixture tree stop did not complete'));
+      return;
+    }
+    return execFile(command, args, options, callback);
+  };
+  require('node:module').syncBuiltinESMExports();
+}
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src/example.py'), '# Fixture input\n');
+  const result = runHook(root, 'src/example.py', {
+    LOADWISE_HOOK_TIMEOUT_MS: '3000',
+    NODE_OPTIONS: '--require ' + JSON.stringify(probe.replaceAll('\\', '/')),
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, '');
+  assert.deepEqual(fs.readFileSync(path.join(root, 'checker-runs.log'), 'utf8').trim().split('\n').sort(), [
+    'perf',
+    'rel',
+  ]);
+});
+
+test('the hook scopes polyglot and infrastructure checks to the edited file', (context) => {
+  const root = makeProject(
+    context,
+    `
+const path = require('node:path');
+const fs = require('node:fs');
+const [, , checker, subcommand, file, format] = process.argv;
+fs.appendFileSync('checker-runs.log', checker + ' ' + subcommand + '\\n');
+const polyglot = checker === 'perf' && subcommand === 'polyglot' && format === '--json';
+const migration = checker === 'rel' && subcommand === 'migrations' && format === '--json';
+const docker = checker === 'sec' && subcommand === 'dockerfile' && file === 'Dockerfile' && format === '--json';
+if (checker === 'rel' && subcommand === 'polyglot') process.exit(2);
+const findings = polyglot || migration || docker ? [
+  { file: docker ? 'Dockerfile' : path.resolve(file), line: 1, id: 'scoped', ruleId: 'scoped-rule', message: 'Edited input', fixable: true },
+  { file: 'src/unrelated.py', line: 1, id: 'other', ruleId: 'scoped-rule', message: 'Unrelated input' }
+] : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  const log = path.join(root, 'checker-runs.log');
+  fs.mkdirSync(path.join(root, 'db/migrations'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'db/drizzle/meta'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'db/drizzle/meta/_journal.json'), '{"entries":[]}');
+  for (const [file, commands] of [
+    ['src/edited.py', ['perf polyglot', 'rel polyglot', 'sec polyglot']],
+    ['db/migrations/001-edit.sql', ['rel migrations']],
+    ['db/drizzle/0000_edit.sql', ['rel migrations']],
+    ['Dockerfile', ['sec dockerfile']],
+  ] as const) {
+    fs.writeFileSync(path.join(root, file), '# Edited input');
+    fs.writeFileSync(log, '');
+    const result = runHook(root, file);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, '');
+    assert.match(result.stdout, /#scoped scoped-rule/);
+    assert.doesNotMatch(result.stdout, /#other|--fix --only/);
+    assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').sort(), commands);
+  }
+  fs.writeFileSync(log, '');
+  fs.writeFileSync(path.join(root, 'src', 'workflow.yml'), 'name: no scan');
+  assert.equal(runHook(root, 'src/workflow.yml').stdout, '');
+  for (const file of [
+    'test/fixtures/reset.sql',
+    'test/fixtures/migrations/reset.sql',
+    'test/migrations/001.sql',
+    'tests/migrations/001.sql',
+    '__tests__/migrations/001.sql',
+    'src/queries.sql',
+  ]) {
+    fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
+    fs.writeFileSync(path.join(root, file), 'SELECT 1;');
+    const result = runHook(root, file);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, '');
+  }
+  assert.equal(fs.readFileSync(log, 'utf8'), '');
 });
 
 test('a crashing loadwise and invalid stdin both exit 0 silently', (context) => {

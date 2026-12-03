@@ -4,7 +4,6 @@
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { packageManifest, packagePath } from '../shared/package-root.js';
-import { readBoundedFixText } from '../shared/fix/read-fix-text.js';
 import type { Finding } from '../shared/types.js';
 import {
   CodeActionKind,
@@ -37,7 +36,7 @@ import { createScanSession, explicitProject } from './scan-session.js';
 import { createProjectWatches } from './project-watches.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
-import { isInside, isRealPathInside } from './workspace-paths.js';
+import { isInside, isRealPathInside, readEditorSnapshotText } from './workspace-paths.js';
 import type { PublishedFinding } from './diagnostics.js';
 import type { EditorDocument } from './editor-document.js';
 import type { FixWorkspace } from './fix-edits.js';
@@ -234,9 +233,7 @@ function startServer(connection: Connection): void {
   function snapshotText(filename: string, maximumBytes: number): string | undefined {
     const uri = openUris.get(fileKey(filename))?.at(-1);
     const open = uri === undefined ? undefined : documents.get(uri);
-    const text = open?.getText();
-    if (text !== undefined) return text.length <= maximumBytes ? text : undefined;
-    return readBoundedFixText(filename, maximumBytes);
+    return readEditorSnapshotText(open?.getText(), filename, maximumBytes);
   }
 
   function fixWorkspace(): FixWorkspace {

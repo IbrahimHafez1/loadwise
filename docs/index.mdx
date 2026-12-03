@@ -15,6 +15,8 @@ Loadwise checks a TypeScript or JavaScript project before it ships. Its deepest 
 
 Each finding has a stable `#id` for review. Where a checker can generate an edit, it shows the diff and any assumptions to verify. Supported source rules accept a `loadwise-reviewed` comment with a reason for intentional code. Every rule has its own page under the Rules tab, linked from its checker page.
 
+See the [Playwright case study](/case-studies/playwright-launch-server) for a Loadwise finding that led to an independently reproduced CLI bug.
+
 > **Pre-1.0.** Loadwise is under active development. Until 1.0, rule ids, CLI flags, the JSON report and the config schema can change in a minor release. Every such change is listed in the [changelog](https://github.com/IbrahimHafez1/loadwise/blob/main/CHANGELOG.md), and a moved or renamed rule keeps accepting its old id where possible. False-positive reports are the most useful feedback: [open one](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml).
 
 ## Measurements and development

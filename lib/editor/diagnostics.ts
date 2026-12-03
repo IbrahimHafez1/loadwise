@@ -3,7 +3,6 @@
 // scanner's fix and the dismissal entry.
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
-import path from 'node:path';
 import * as ts from 'typescript';
 import { pathToFileURL } from 'node:url';
 import { DiagnosticSeverity } from 'vscode-languageserver';
@@ -13,11 +12,11 @@ import { exampleFor as maintainabilityExample } from './maintainability-examples
 import { exampleFor as securityExample } from './security-examples.js';
 import { exampleFor as accessibilityExample } from './accessibility-examples.js';
 import { getFindingComparison, inlineComparison } from './finding-comparison.js';
-import { rangeContains, samePosition, validateRange, wordRangeAt } from './editor-document.js';
-import { isRealPathInside } from './workspace-paths.js';
+import { isLocatedSite, rangeContains, samePosition, validateRange, wordRangeAt } from './editor-document.js';
+import { insideRoot, isRealPathInside } from './workspace-paths.js';
 import { editorSnapshotFileLimit, resolveSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
 import { ruleDocUrl } from '../shared/reporting/rule-docs.js';
-import type { EditorDocument } from './editor-document.js';
+import type { EditorDocument, LocatedSite } from './editor-document.js';
 import type { Finding, FindingFix, FixChange, FixSourceSnapshot } from '../shared/types.js';
 import type { Comparison, CodeComparison } from './types/comparison.js';
 import type { DismissalEntry } from './types/dismissal.js';
@@ -69,13 +68,6 @@ export interface PublishOptions {
   savedDocumentFor?(filename: string): EditorDocument | undefined;
   /** The URI the editor uses for a file, so an open buffer gets its own diagnostics. */
   uriFor?(filename: string): string;
-}
-
-/** Where a finding is, once it is known to point at a real line and column. */
-interface LocatedSite {
-  file: string;
-  line: number;
-  column: number;
 }
 
 interface FileLocation {
@@ -237,35 +229,6 @@ function recommendation(document: EditorDocument, range: Range, anchor: Diagnost
   const preview = comparison && inlineComparison(comparison);
   if (!comparison || !preview) return;
   return (comparison.kind === 'source' ? 'Code: ' : '') + preview;
-}
-
-function isLocatedSite(site: unknown): site is LocatedSite {
-  if (typeof site !== 'object' || site === null) return false;
-  if (!('file' in site) || !('line' in site) || !('column' in site)) return false;
-  return (
-    typeof site.file === 'string' &&
-    site.file !== '' &&
-    !site.file.includes('\0') &&
-    typeof site.line === 'number' &&
-    Number.isSafeInteger(site.line) &&
-    site.line >= 1 &&
-    typeof site.column === 'number' &&
-    Number.isSafeInteger(site.column) &&
-    site.column >= 1
-  );
-}
-
-function insideRoot(rootPath: string, file: string, allowRoot = false): string | undefined {
-  const filename = path.resolve(rootPath, file);
-  const relative = path.relative(rootPath, filename);
-  if (
-    (!allowRoot && !relative) ||
-    relative === '..' ||
-    relative.startsWith('..' + path.sep) ||
-    path.isAbsolute(relative)
-  )
-    return;
-  return filename;
 }
 
 function defaultUri(filename: string): string {

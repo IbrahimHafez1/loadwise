@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
 import { isTempRoot, safeExists } from '../project-root.js';
-import { discoverWorkspaces } from '../workspaces.js';
+import { declaredWorkspaceDirectories as workspaceDirectories } from '../workspaces.js';
 import type { SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../types.js';
 
@@ -98,6 +98,7 @@ const WORKSPACE_BOUNDARY_MARKERS = ['package.json', 'pnpm-workspace.yaml', 'lern
 interface PackageProfile {
   bins: Set<string>;
   hasBin: boolean;
+  hasNext: boolean;
   hasServerDeps: boolean;
   hasUiDeps: boolean;
 }
@@ -180,8 +181,7 @@ function isDeclaredWorkspace(boundary: string, directory: string): boolean {
   let directories = declaredWorkspaceDirectories.get(boundary);
   if (!directories) {
     try {
-      const { packages, withoutConfig } = discoverWorkspaces(boundary);
-      directories = new Set([...packages, ...withoutConfig].map((workspace) => workspace.directory));
+      directories = new Set(workspaceDirectories(boundary));
     } catch {
       // Contextual classification requires a readable declaration.
       directories = new Set();
@@ -291,6 +291,7 @@ function packageProfileForRoot(root: string): PackageProfile {
   markProfileVerified(root);
   if (cached?.stamp === stamp) return cached.profile;
   const bins = new Set<string>();
+  let hasNext = false;
   let hasServerDeps = false;
   let hasUiDeps = false;
   try {
@@ -298,6 +299,7 @@ function packageProfileForRoot(root: string): PackageProfile {
       const parsed: {
         bin?: string | Record<string, string>;
         dependencies?: Record<string, string>;
+        devDependencies?: Record<string, string>;
         peerDependencies?: Record<string, string>;
       } = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       const raw = typeof parsed.bin === 'string' ? [parsed.bin] : parsed.bin ? Object.values(parsed.bin) : [];
@@ -305,15 +307,21 @@ function packageProfileForRoot(root: string): PackageProfile {
         if (typeof entry === 'string') bins.add(path.resolve(root, entry));
       }
       const depNames = [...Object.keys(parsed.dependencies ?? {}), ...Object.keys(parsed.peerDependencies ?? {})];
+      hasNext = depNames.includes('next') || Object.hasOwn(parsed.devDependencies ?? {}, 'next');
       hasServerDeps = depNames.some((dep) => SERVER_PACKAGE_DEPS.test(dep));
       hasUiDeps = depNames.some((dep) => UI_PACKAGE_DEPS.test(dep));
     }
   } catch {
     // Ignore unreadable or malformed package.json files.
   }
-  const profile: PackageProfile = { bins, hasBin: bins.size > 0, hasServerDeps, hasUiDeps };
+  const profile: PackageProfile = { bins, hasBin: bins.size > 0, hasNext, hasServerDeps, hasUiDeps };
   packageProfileCache.set(root, { stamp, profile });
   return profile;
+}
+
+function packageUsesNext(file: string): boolean {
+  const root = findPackageRoot(path.dirname(path.resolve(file)));
+  return root !== undefined && packageProfileForRoot(root).hasNext;
 }
 
 function isPackageBinEntry(fileName: string, profile: PackageProfile | undefined): boolean {
@@ -459,4 +467,4 @@ export function classifyExecutionContext(
   return result;
 }
 
-export { hasUseClientDirective, isVendoredMinified, workspaceScopedPath };
+export { hasUseClientDirective, isVendoredMinified, packageUsesNext, workspaceScopedPath };

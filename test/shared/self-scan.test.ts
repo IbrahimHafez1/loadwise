@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
+import type { BaselineDocument } from '../../lib/shared/types/baseline.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
+import { tempProject } from './temp-project.js';
 
 interface PillarSection {
   findings?: Finding[];
@@ -23,6 +26,44 @@ function newFindings(report: Record<string, PillarSection>): string[] {
     ),
   );
 }
+
+function missingBaselineTargets(filename: string): string[] {
+  const document: BaselineDocument = JSON.parse(fs.readFileSync(filename, 'utf8'));
+  const base = path.dirname(filename);
+  return Object.entries(document.pillars).flatMap(([pillar, section]) =>
+    (section?.findings ?? []).flatMap(({ ruleId, file }) => {
+      const target = path.resolve(base, file);
+      return fs.statSync(target, { throwIfNoEntry: false })?.isFile() ? [] : [`${pillar} ${ruleId} ${file}`];
+    }),
+  );
+}
+
+test('the committed self-scan baseline references existing files', () => {
+  const missing = missingBaselineTargets(path.join(repoRoot, baselineFile));
+  assert.equal(
+    missing.length,
+    0,
+    `Missing self-scan baseline files:\n${missing.join('\n')}\nRemove the stale entries or run npm run selfscan:baseline.`,
+  );
+});
+
+test('self-scan baseline paths resolve relative to the baseline and identify deleted files', (context) => {
+  const file = '../../lib/sample.ts';
+  const document: BaselineDocument = {
+    version: 1,
+    pillars: {
+      maintainability: { findings: [{ ruleId: 'deep-control-flow', file, fingerprint: 'example', count: 1 }] },
+    },
+  };
+  const root = tempProject(context, {
+    [baselineFile]: JSON.stringify(document),
+    'lib/sample.ts': 'export const example = 1;',
+  });
+  const filename = path.join(root, baselineFile);
+  assert.deepEqual(missingBaselineTargets(filename), []);
+  fs.unlinkSync(path.join(root, 'lib/sample.ts'));
+  assert.deepEqual(missingBaselineTargets(filename), ['maintainability deep-control-flow ../../lib/sample.ts']);
+});
 
 // Loadwise checks its own lib/, bin/ and scripts/ against the baseline in scripts/self-scan/ (scope
 // in its config). After an intended fix or a deliberate new finding, refresh it with:

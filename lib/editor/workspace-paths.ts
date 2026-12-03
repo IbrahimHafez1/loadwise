@@ -3,6 +3,7 @@
 // folder cannot send the write elsewhere.
 import path from 'node:path';
 import fs from 'node:fs';
+import { readBoundedFixText } from '../shared/fix/read-fix-text.js';
 import { realTarget } from '../shared/system/real-target.js';
 
 function isInside(root: string, filename: string): boolean {
@@ -56,4 +57,28 @@ function samePathSpelling(left: string, right: string): boolean {
   }
 }
 
-export { isInside, isRealPathInside, samePathSpelling };
+/** Resolve `file` inside `rootPath`, returning `undefined` if it escapes (or equals `rootPath` unless `allowRoot`). */
+function insideRoot(rootPath: string, file: string, allowRoot = false): string | undefined {
+  const filename = path.resolve(rootPath, file);
+  const relative = path.relative(rootPath, filename);
+  if (
+    (!allowRoot && !relative) ||
+    relative === '..' ||
+    relative.startsWith('..' + path.sep) ||
+    path.isAbsolute(relative)
+  )
+    return;
+  return filename;
+}
+
+/** Read open editor text or bounded disk text for source-snapshot verification. */
+function readEditorSnapshotText(
+  openText: string | undefined,
+  filename: string,
+  maximumBytes: number,
+): string | undefined {
+  if (openText !== undefined) return openText.length <= maximumBytes ? openText : undefined;
+  return readBoundedFixText(filename, maximumBytes);
+}
+
+export { insideRoot, isInside, isRealPathInside, readEditorSnapshotText, samePathSpelling };

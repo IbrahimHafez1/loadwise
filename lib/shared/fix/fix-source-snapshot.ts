@@ -86,14 +86,16 @@ function boundedSnapshotReader(read: (file: string, maximumBytes: number) => str
 }
 
 function compatibleSnapshotKey({ ruleId, fix }: Finding): string | undefined {
-  // These specific edits replace only a thrown literal with a built-in Error construction.
-  if (ruleId === 'throw-non-error' && fix?.sourceSnapshot) return JSON.stringify(fix.sourceSnapshot);
+  // These specific edits replace only a thrown literal with a built-in Error construction,
+  // or remove a proven `.only` modifier from a direct test-runner call.
+  if ((ruleId === 'throw-non-error' || ruleId === 'focused-test-committed') && fix?.sourceSnapshot) {
+    return JSON.stringify(fix.sourceSnapshot);
+  }
 }
 
 export {
   compatibleSnapshotKey,
   boundedSnapshotReader,
-  snapshotByteLimit,
   editorSnapshotFileLimit,
   resolveSourceSnapshot,
   sourceHash,

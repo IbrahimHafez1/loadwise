@@ -17,6 +17,15 @@ Repeated linear lookups or rebuilt indexes.
 
 Reuse a Set or Map if inputs are stable and enough lookups justify construction. Preserve first-match semantics with duplicate keys.
 
+## Example from the editor
+
+```typescript
+const allowed = new Set(allowedIds);
+const visible = rows.filter(row => allowed.has(row.id));
+```
+
+Build the set once while allowedIds is stable.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:

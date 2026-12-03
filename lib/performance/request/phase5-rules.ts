@@ -365,6 +365,7 @@ function dependsOnIteration(
   if (symbols.size === 0) return false;
   function resolvesToIteration(expression: Expression, depth = 0, allowObjectLiteral = false): boolean {
     const origin = unwrapExpression(expression);
+    if (ts.isAwaitExpression(origin)) return resolvesToIteration(origin.expression, depth, allowObjectLiteral);
     if (ts.isPropertyAccessExpression(origin)) return resolvesToIteration(origin.expression, depth);
     if (ts.isElementAccessExpression(origin))
       return resolvesToIteration(origin.expression, depth) || resolvesToIteration(origin.argumentExpression, depth);
@@ -404,13 +405,16 @@ function enclosingText(node: Node): Node {
   }
 }
 
-function isOutputArgument(value: Node): boolean {
+const consoleOutputMethods = new Set(['debug', 'error', 'info', 'log', 'warn']);
+
+function isOutputArgument(value: Node, checker: CheckerAdapter): boolean {
   const parent = value.parent;
+  if (!ts.isCallExpression(parent) || !parent.arguments.some((argument) => argument === value)) return false;
+  const output = parent.expression;
+  if (!ts.isPropertyAccessExpression(output)) return false;
   return (
-    ts.isCallExpression(parent) &&
-    parent.arguments.some((argument) => argument === value) &&
-    ts.isPropertyAccessExpression(parent.expression) &&
-    OUTPUT_METHODS.has(parent.expression.name.text)
+    OUTPUT_METHODS.has(output.name.text) ||
+    (consoleOutputMethods.has(output.name.text) && isGlobalMethodCall(parent, 'console', output.name.text, checker))
   );
 }
 
@@ -426,7 +430,7 @@ function isSavedForOutput(declaration: VariableDeclaration, checker: CheckerAdap
   const references = (identifiersByName(statement.parent).get(name.text) ?? []).filter(
     (candidate) => candidate !== name && valueSymbol(candidate, checker) === symbol,
   );
-  return references.length === 1 && isOutputArgument(enclosingText(references[0]));
+  return references.length === 1 && isOutputArgument(enclosingText(references[0]), checker);
 }
 
 // Unwraps returned object/array/conditional expressions inside a mapping callback so per-item
@@ -458,7 +462,7 @@ function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapt
   const value = enclosingText(call);
   const parent = value.parent;
   if (ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === value))
-    return isOutputArgument(value);
+    return isOutputArgument(value, checker);
   if (ts.isVariableDeclaration(parent) && parent.initializer === value) return isSavedForOutput(parent, checker);
   if (!ts.isCallExpression(loop) || !ts.isPropertyAccessExpression(loop.expression)) return false;
   if (!MAPPING_METHODS.has(loop.expression.name.text)) return false;
