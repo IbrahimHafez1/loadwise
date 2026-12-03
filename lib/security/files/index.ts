@@ -80,15 +80,26 @@ function includesMarkupCheck(file: string, shouldCheckMarkup: PathPredicate | un
   return componentFile.test(file) && shouldCheckMarkup?.(file) !== false;
 }
 
+interface ProjectFileScan {
+  isChangedFile?: PathPredicate;
+  isIgnored?: PathPredicate;
+  includeUntracked?: boolean;
+  shouldCheckMarkup?: PathPredicate;
+  shouldCheckKubernetes?: PathPredicate;
+}
+
 // In git, candidate files come from the file checks and the token search. Outside git every file is eligible.
 function filesToRead(
   root: string,
-  isChangedFile: PathPredicate | undefined,
-  isIgnored: PathPredicate | undefined,
-  shouldCheckMarkup: PathPredicate | undefined,
-  shouldCheckKubernetes: PathPredicate,
+  {
+    isChangedFile,
+    isIgnored,
+    includeUntracked,
+    shouldCheckMarkup,
+    shouldCheckKubernetes = kubernetesScanFilter(),
+  }: ProjectFileScan,
 ) {
-  const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored);
+  const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored, includeUntracked);
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
   if (isChangedFile) {
     // A changed-file scan already has a small candidate set and needs no repository-wide token
@@ -147,20 +158,36 @@ function hasInfrastructureFiles(root: string) {
 }
 
 // Selected workspaces can share repository-level configuration files.
-function scanProjectFiles(
-  roots: readonly string[],
-  isChangedFile?: PathPredicate,
-  isIgnored?: PathPredicate,
+function scanProjectFiles(roots: readonly string[], scope: ProjectFileScan = {}): ScanResult {
+  return scanFiles(
+    roots.flatMap((root) => filesToRead(root, scope)),
+    scope.shouldCheckMarkup,
+    scope.shouldCheckKubernetes ?? kubernetesScanFilter(),
+  );
+}
+
+function scanDockerfiles(paths: readonly string[], isIgnored?: PathPredicate): ScanResult {
+  const files = paths.map((file) => path.resolve(file));
+  for (const file of files) {
+    if (!isDockerfile(path.basename(file)) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
+      throw new Error('Expected an existing Dockerfile: ' + file);
+  }
+  return scanFiles(
+    files.filter((file) => !isIgnored?.(file) && !isSkippedFile(file)),
+    () => false,
+    () => false,
+  );
+}
+
+function scanFiles(
+  files: readonly string[],
   shouldCheckMarkup?: PathPredicate,
   shouldCheckKubernetes = kubernetesScanFilter(),
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles = new Map<string, SkippedFile>();
   let scannedFiles = 0;
-  const files = new Set(
-    roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup, shouldCheckKubernetes)),
-  );
-  for (const absolute of files) {
+  for (const absolute of new Set(files)) {
     const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
     const noteComponentSkip = checkMarkup ? (reason: string) => recordFileSkip(skippedFiles, file, reason) : undefined;
@@ -186,4 +213,4 @@ function scanProjectFiles(
   return { scannedFiles, findings, ...(skippedFiles.size && { skippedFiles: [...skippedFiles.values()] }) };
 }
 
-export { hasInfrastructureFiles, isNamedConfigFile, kubernetesScanFilter, scanProjectFiles };
+export { hasInfrastructureFiles, isNamedConfigFile, kubernetesScanFilter, scanDockerfiles, scanProjectFiles };
