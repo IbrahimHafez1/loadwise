@@ -15,6 +15,8 @@ function expressRoute(body: string, preamble = '') {
   ].join('\n');
 }
 
+const routePrefixLength = "app.get('/proxy', async (req, res) => { ".length;
+
 function findings(source: string, files = stubs.express) {
   return lintBothWays(source, files).typed.filter((finding: LocatedFinding) => finding.ruleId === ruleId);
 }
@@ -114,6 +116,56 @@ test('an enforced exact host allowlist and SSRF-filtering agents keep the reques
   const literalApproved =
     "await axios.get('https://api.example.com/items', { httpAgent: ssrfFilter('https://api.example.com/items') });";
   assert.equal(findings(expressRoute(literalApproved, "import ssrfFilter from 'ssrf-req-filter';")).length, 0);
+});
+
+test('an options object that is mutated or aliased no longer proves the SSRF-filtering agents', () => {
+  const filterImport = "import ssrfFilter from 'ssrf-req-filter';";
+  const agents = '{ httpAgent: ssrfFilter(req.body.url), httpsAgent: ssrfFilter(req.body.url) }';
+  const unchanged = `const options = ${agents}; await axios.get(req.body.url, options);`;
+  assert.equal(findings(expressRoute(unchanged, filterImport)).length, 0);
+  const typeQuery = `const options = ${agents}; type Options = typeof options; await axios.get(req.body.url, options);`;
+  assert.equal(findings(expressRoute(typeQuery, filterImport)).length, 0);
+  const readOnlyReuse = [
+    `const options = ${agents}; await axios.get(req.body.url, options); await axios.post(req.body.url, {}, options);`,
+    `const options = ${agents}; if (req.body.flag) { await axios.get(req.body.url, options); } else { await axios.post(req.body.url, {}, options); }`,
+    `const options = ${agents}; console.log(options); await axios.get(req.body.url, options);`,
+    `const options = ${agents}; const { httpAgent } = options; await axios.get(req.body.url, options);`,
+  ];
+  for (const body of readOnlyReuse) assert.equal(findings(expressRoute(body, filterImport)).length, 0, body);
+  const freshPerIteration = `for (let i = 0; i < 2; i++) { const options: Record<string, unknown> = ${agents}; await axios.get(req.body.url, options); options.httpsAgent = undefined; }`;
+  assert.equal(findings(expressRoute(freshPerIteration, filterImport)).length, 0, freshPerIteration);
+  const sharedAcrossIterations = `const options: Record<string, unknown> = ${agents}; while (req.body.more) { await axios.get(req.body.url, options); options.httpsAgent = undefined; }`;
+  const sharedResult = findings(expressRoute(sharedAcrossIterations, filterImport));
+  assert.equal(sharedResult.length, 1, sharedAcrossIterations);
+  assert.equal(sharedResult[0].ruleId, ruleId);
+  assert.equal(sharedResult[0].line, 5);
+  assert.equal(sharedResult[0].column, sharedAcrossIterations.indexOf('axios.get') + routePrefixLength + 1);
+  const forInitializerOptions = `for (const options: Record<string, unknown> = ${agents}; req.body.more; ) { await axios.get(req.body.url, options); options.httpsAgent = undefined; }`;
+  const forInitializerResult = findings(expressRoute(forInitializerOptions, filterImport));
+  assert.equal(forInitializerResult.length, 1, forInitializerOptions);
+  assert.equal(forInitializerResult[0].ruleId, ruleId);
+  assert.equal(forInitializerResult[0].line, 5);
+  assert.equal(forInitializerResult[0].column, forInitializerOptions.indexOf('axios.get') + routePrefixLength + 1);
+  const sharedModuleOptions = `const options = ${agents};`;
+  assert.equal(
+    findings(expressRoute('await axios.get(req.body.url, options);', `${filterImport} ${sharedModuleOptions}`)).length,
+    0,
+  );
+  const mutatedOrEscaped = [
+    `const options = ${agents}; mutate(); await axios.get(req.body.url, options); function mutate() { (options as Record<string, unknown>).httpsAgent = undefined; }`,
+    `const options: Record<string, unknown> = ${agents}; for (let i = 0; i < 2; i++) { await axios.get(req.body.url, options); options.httpsAgent = undefined; }`,
+    `const options = ${agents}; String(options); await axios.get(req.body.url, options);`,
+    `const options = ${agents}; Object.assign(options, { httpsAgent: undefined }); await axios.get(req.body.url, options);`,
+    `const options: Record<string, unknown> = ${agents}; options.httpsAgent = undefined; await axios.get(req.body.url, options);`,
+    `const options = ${agents}; const alias = options; await axios.get(req.body.url, options);`,
+  ];
+  for (const body of mutatedOrEscaped) {
+    const result = findings(expressRoute(body, filterImport));
+    assert.equal(result.length, 1, body);
+    assert.equal(result[0].ruleId, ruleId);
+    assert.equal(result[0].line, 5, body);
+    assert.equal(result[0].column, body.indexOf('axios.get') + routePrefixLength + 1, body);
+  }
 });
 
 test('a host check must govern the same parsed URL used by the client', () => {
