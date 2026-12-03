@@ -635,6 +635,40 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
   );
 });
 
+test('graphql-n-plus-one-resolver resolves element-access keys as expressions', () => {
+  const resolver = `
+    declare function Resolver(type: () => unknown): ClassDecorator;
+    declare function Query(type: () => unknown): MethodDecorator;
+    declare function ResolveField(): MethodDecorator;
+    declare function Parent(): ParameterDecorator;
+    class Team { id!: string; }
+    class SingleTeam { id!: string; }
+    class LookupService {
+      constantKeySelectsSafeMember(id: string) {
+        const key = 'shared';
+        const request = { key: id, shared: 'https://example.test/shared' };
+        return fetch(request[key]);
+      }
+      constantKeySelectsParentMember(id: string) {
+        const key = 'target';
+        const request = { target: \`https://example.test/\${id}\`, shared: 'https://example.test/shared' };
+        return fetch(request[key]);
+      }
+    }
+    @Resolver(() => Team)
+    export class TeamResolver {
+      constructor(private readonly lookups: LookupService) {}
+      @Query(() => [Team])
+      teams() { return []; }
+      @ResolveField()
+      safe(@Parent() team: Team) { return this.lookups.constantKeySelectsSafeMember(team.id); }
+      @ResolveField()
+      unsafe(@Parent() team: Team) { return this.lookups.constantKeySelectsParentMember(team.id); }
+    }`;
+  const found = findingsFor(resolver, 'graphql-n-plus-one-resolver');
+  assert.equal(found.length, 1);
+});
+
 test('graphql-n-plus-one-resolver distinguishes collection deletes from delegated I/O', () => {
   const resolver = `const entries = new Map<string, string>();
 const seen = new Set<string>();

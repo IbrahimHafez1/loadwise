@@ -79,6 +79,14 @@ function propertyText(node: Node): string | undefined {
   return ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ? node.text : undefined;
 }
 
+// An element-access key is an expression: a bare identifier names a value, not a property.
+function elementKeyText(key: Node, checker: CheckerAdapter): string | undefined {
+  const expression = unwrapExpression(key);
+  if (!ts.isIdentifier(expression)) return propertyText(expression);
+  const source = constSource(expression, checker);
+  return source && (ts.isStringLiteralLike(source) || ts.isNumericLiteral(source)) ? source.text : undefined;
+}
+
 function constBindingSource(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
   const declaration = valueSymbol(identifier, checker)?.declarations?.[0];
   const source = constSource(identifier, checker);
@@ -154,7 +162,11 @@ function memberReadDependsOnSymbols(
   if (source === undefined || !ts.isObjectLiteralExpression(source)) return;
   if (hasMemberWrite(base, checker)) return false;
   const key = ts.isPropertyAccessExpression(access) ? access.name : access.argumentExpression;
-  const keyName = propertyText(key);
+  const keyName = ts.isPropertyAccessExpression(access) ? propertyText(key) : elementKeyText(key, checker);
+  // An unresolved element key may select any member, so only the key itself can carry the parent.
+  if (keyName === undefined && ts.isElementAccessExpression(access)) {
+    return dependsOnSymbols(key, symbols, checker, depth + 1);
+  }
   const member = keyName === undefined ? undefined : literalMemberSource(source, keyName);
   return member !== undefined && dependsOnSymbols(member, symbols, checker, depth + 1);
 }
