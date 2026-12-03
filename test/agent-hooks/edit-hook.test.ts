@@ -774,6 +774,37 @@ console.log(JSON.stringify({ findings }));
   assert.doesNotMatch(text, /issue\(s\) in src[\\/]other\.ts/);
 });
 
+test('the Codex adapter accepts indented headers outside an update hunk, as Codex does', (context) => {
+  const root = makeProject(
+    context,
+    `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf' && file
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'id' + file.length, message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src/added.ts'), 'export const added = 1;\n');
+  fs.writeFileSync(path.join(root, 'src/other.ts'), 'export const other = 1;\n');
+  const patch = [
+    '*** Begin Patch',
+    '  *** Add File: src/added.ts',
+    '+export const added = 1;',
+    ' *** Update File: src/other.ts',
+    '@@',
+    '-export const other = 0;',
+    '+export const other = 1;',
+    '*** End Patch',
+  ].join('\n');
+  const input = JSON.stringify({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const text = String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext);
+  assert.match(text, /issue\(s\) in src[\\/]added\.ts/);
+  assert.match(text, /issue\(s\) in src[\\/]other\.ts/);
+});
+
 test('a Codex session started in a subdirectory still finds the installed loadwise at the project root', (context) => {
   const root = makeProject(context, FAKE_WITH_FINDINGS);
   fs.writeFileSync(path.join(root, 'package.json'), '{}\n');

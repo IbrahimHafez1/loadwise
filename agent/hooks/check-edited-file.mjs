@@ -307,16 +307,26 @@ function isSqlMigration(filename, workspaceRoot) {
 }
 
 // Codex edits files through apply_patch; its hook input carries the patch text. The file headers follow the
-// apply-patch grammar: "*** Add File: ", "*** Update File: " and an optional "*** Move to: " destination.
-// Headers start at column 0; an indented or +/- prefixed line is patch content, not a header.
+// apply-patch grammar: "*** Add File: ", "*** Update File: ", "*** Delete File: " and an optional "*** Move to: "
+// destination. As in Codex's parser, a leading space inside an update hunk marks a context line, so only an
+// unindented line is a header there; elsewhere the parser trims the line before matching a header.
 function patchedFiles(patch) {
   if (typeof patch !== 'string') return [];
   const files = [];
+  let inUpdateHunk = false;
   for (const line of patch.split(/\r?\n/)) {
-    const header = /^\*\*\* (Add File|Update File|Move to): (.+)$/.exec(line);
+    const candidate = inUpdateHunk ? line.trimEnd() : line.trim();
+    const header = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(candidate);
     if (!header) continue;
-    if (header[1] === 'Move to') files.pop();
-    files.push(header[2].trim());
+    const [, kind, filePath] = header;
+    if (kind === 'Move to') {
+      if (!inUpdateHunk) continue;
+      files.pop();
+    } else {
+      inUpdateHunk = kind === 'Update File';
+      if (kind === 'Delete File') continue;
+    }
+    files.push(filePath.trim());
   }
   return files;
 }
