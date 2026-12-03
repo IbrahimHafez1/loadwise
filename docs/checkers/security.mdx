@@ -14,7 +14,7 @@ npx loadwise sec deps --online        # known-vulnerable packages in the lockfil
 npx loadwise sec polyglot src/        # ast-grep rules for Python, Go, Java, C#, Rust
 ```
 
-It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6, because the native engine finds less; `--engine native` (alias `--native`) prints a note that cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
+It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6. `--engine native` (alias `--native`) runs TypeScript 7. The two engines can differ in coverage, so rerun with `--engine js` when comparing findings or investigating an unexpected result. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
 
 ## Rules
 
@@ -32,6 +32,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`cors-credentials-any-origin`](/rules/security/cors-credentials-any-origin) (high): A credentialed CORS response allows arbitrary origins.
 - [`cors-origin-regex-unanchored`](/rules/security/cors-origin-regex-unanchored) (medium): A CORS origin regex also accepts look-alike hosts.
 - [`database-error-in-response`](/rules/security/database-error-in-response) (medium): An HTTP response includes a raw database error message.
+- [`discarded-signature-verification-result`](/rules/security/discarded-signature-verification-result) (high): A standalone call discards the result of Node.js synchronous signature verification.
 - [`dockerfile-add-remote-url`](/rules/security/dockerfile-add-remote-url) (medium): A Dockerfile ADD instruction retrieves a resource from a remote URL.
 - [`dockerfile-runs-as-root`](/rules/security/dockerfile-runs-as-root) (medium): The final image selects root or inherits an unverified base-image user.
 - [`dockerfile-secret-in-build`](/rules/security/dockerfile-secret-in-build) (high): A Dockerfile exposes a secret through a build argument or environment variable.
@@ -120,6 +121,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`java-sql-string-concat`](/rules/security/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.
 - [`python-insecure-deserialization`](/rules/security/python-insecure-deserialization) (high): pickle or marshal deserialization of untrusted data can execute arbitrary code.
 - [`python-requests-tls-verify-disabled`](/rules/security/python-requests-tls-verify-disabled) (high): Calling Python requests with verify=False disables TLS certificate verification.
+- [`python-sqlite-unbound-value`](/rules/security/python-sqlite-unbound-value) (medium): A Python sqlite3 query inserts a value into SQL text instead of binding it.
 - [`python-subprocess-shell-true`](/rules/security/python-subprocess-shell-true) (high): subprocess with shell=True or os.system passes input through a shell, risking command injection.
 - [`python-unsafe-yaml-load`](/rules/security/python-unsafe-yaml-load) (high): yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.
 - [`rust-command-shell`](/rules/security/rust-command-shell) (high): Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.

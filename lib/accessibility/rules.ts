@@ -4,14 +4,16 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
+import { attributeNamed, isOpaqueWrapper, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
 import { buttonMissingName, nestedInteractive } from './native-interactive.js';
+import { placeholderLinkAction, roleMissingChecked } from './interaction-semantics.js';
 import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
 import type { DocumentReferenceContext } from './document-reference-rules.js';
+import { dataTableMissingHeaders } from './table-headers.js';
 import {
   contentSettingAttributes,
   finding,
@@ -27,6 +29,9 @@ import {
 interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  isStaticHtml: boolean;
+  hiddenLinkAncestors: WeakMap<MarkupElement, boolean>;
+  svgLinkScopes: WeakMap<MarkupElement, boolean>;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -102,6 +107,7 @@ const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'
 const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
 // A branch of a Svelte `{#if}` / `{#await}` or an Angular `@if` renders instead of its sibling branch, which the element
 // model does not show, so headings in such a file are not compared.
+const htmlScript = /<script(?=[\s/>])/i;
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
 
 const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
@@ -314,7 +320,9 @@ function hasLabelFromContext(element: MarkupElement, context: RuleContext): bool
   const { ancestors, labelledIds } = context;
   // A control in a `<slot>`'s fallback content is labelled by whichever parent fills or wraps the slot.
   if (
-    ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.tagName === 'label' || ancestor.tagName === 'slot')
+    ancestors.some(
+      (ancestor) => isOpaqueWrapper(ancestor) || ancestor.tagName === 'label' || ancestor.tagName === 'slot',
+    )
   )
     return true;
   const id = attributeNamed(element, 'id');
@@ -534,6 +542,7 @@ const inputMissingAutocomplete: ElementRule = (element, context) => {
 };
 
 const elementRules: readonly ElementRule[] = [
+  dataTableMissingHeaders,
   imgMissingAlt,
   buttonMissingName,
   buttonMissingType,
@@ -551,6 +560,8 @@ const elementRules: readonly ElementRule[] = [
   linkTextNotDescriptive,
   mediaAutoplay,
   inputMissingAutocomplete,
+  placeholderLinkAction,
+  roleMissingChecked,
 ];
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
@@ -621,7 +632,7 @@ function trackHeading(
 // A certainly hidden element and everything in it are outside the outline, so they are skipped altogether.
 function walkHeadings(walk: HeadingWalk, element: MarkupElement, isUncertain: boolean): void {
   // Components decide whether to render their children. A spread can change an element's role or hide its subtree.
-  if (!element.isIntrinsic || element.hasSpreadAttributes) {
+  if (isOpaqueWrapper(element) || element.hasSpreadAttributes) {
     walk.previousLevel = undefined;
     return;
   }
@@ -651,6 +662,9 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     documentIds: plainHtmlFile.test(document.file)
       ? indexCompleteDocumentIds(document, hasIncludedTemplates)
       : undefined,
+    isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
+    hiddenLinkAncestors: new WeakMap(),
+    svgLinkScopes: new WeakMap(),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);

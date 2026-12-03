@@ -6,6 +6,15 @@ on:
       tag:
         type: string
         required: true
+      source-run-id:
+        type: string
+        default: ''
+      verified-commit:
+        type: string
+        default: ''
+      verified-package-integrity:
+        type: string
+        default: ''
     secrets:
       SENTRY_AUTH_TOKEN:
         required: true
@@ -57,52 +66,30 @@ jobs:
         working-directory: source
         env:
           RELEASE_TAG: ${{ inputs.tag }}
+          VERIFIED_COMMIT: ${{ inputs.verified-commit }}
+          VERIFIED_PACKAGE_INTEGRITY: ${{ inputs.verified-package-integrity }}
         run: node ../automation/.github/scripts/sentry-release.mjs
-  build:
-    needs: verify
-    if: github.event_name == 'push' && needs.verify.outputs.maps == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    outputs:
-      artifact: ${{ steps.maps.outputs.artifact-id }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Match this tag push to the verified npm commit
-        env:
-          PUBLISHED_COMMIT: ${{ needs.verify.outputs.commit }}
-        run: test "$(git rev-parse HEAD)" = "$PUBLISHED_COMMIT"
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Build matching source maps
-        run: |
-          npm ci --ignore-scripts
-          npm run build:sentry
-      - id: maps
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sentry-maps-${{ needs.verify.outputs.commit }}-${{ github.run_attempt }}
-          path: dist/sentry/
-          if-no-files-found: error
-          retention-days: 1
-
   associate:
-    needs: [verify, build]
-    if: >-
-      !cancelled() && needs.verify.result == 'success' &&
-      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    needs: verify
     runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: read
     timeout-minutes: 15
     steps:
-      - name: Download this build's symbols
-        if: needs.build.result == 'success'
+      - name: Download the verified tag build's symbols
+        id: symbols
+        continue-on-error: true
+        if: inputs.source-run-id != '' && needs.verify.outputs.maps == 'true'
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.build.outputs.artifact }}
+          name: release-sentry-maps-${{ needs.verify.outputs.commit }}
           path: symbols
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.source-run-id }}
+      - name: Note unavailable source maps
+        if: steps.symbols.outcome == 'failure'
+        run: echo "::warning::Sentry source maps were unavailable. Continuing with release and commit metadata."
       - name: Associate published release
         uses: getsentry/action-release@2e505a70ff06dac263413242aa3617fec90134e5 # v3.9.1
         env:
@@ -115,7 +102,7 @@ jobs:
           repo: ${{ github.repository }}
           previous_commit: ${{ needs.verify.outputs.previous }}
           commit: ${{ needs.verify.outputs.commit }}
-          sourcemaps: ${{ needs.build.result == 'success' && 'symbols' || '' }}
+          sourcemaps: ${{ steps.symbols.outcome == 'success' && 'symbols' || '' }}
           url_prefix: app:///dist
           inject: false
           disable_telemetry: true

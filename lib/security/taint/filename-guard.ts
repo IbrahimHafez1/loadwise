@@ -6,15 +6,16 @@ import type { SubjectTest } from '../types/condition-guards.js';
 // Each accepted range stays within ASCII digits or one case of letters. A hyphen at the edge is
 // literal.
 const safeClass = /\[-?(?:[a-z]-[a-z]|[A-Z]-[A-Z]|\d-\d|\\[dw.-]|[A-Za-z0-9_.])+-?\]/g;
-const extension = /\\\.(?:[A-Za-z0-9]+|\([A-Za-z0-9]+(?:\|[A-Za-z0-9]+)+\))$/;
+const extension =
+  /\\\.(?:[A-Za-z0-9]+|\([A-Za-z0-9]+(?:\|[A-Za-z0-9]+)+\)|\[(?:[a-z]-[a-z]|[A-Z]-[A-Z]|\d-\d|[A-Za-z0-9])+\]\+)$/;
 
 function isFilenamePattern(expression: Expression) {
   if (!ts.isRegularExpressionLiteral(expression)) return false;
   const anchored = /^\/\^(.+)\$\/i?$/.exec(expression.text);
   if (!anchored) return false;
-  // A stem can contain only filename characters, captures and quantifiers. The optional extension
-  // is fixed, or a group of fixed alternatives. No application regex is evaluated by the scanner.
-  // Without a fixed extension, an allowed dot could form an entire special directory component.
+  // A stem can contain only filename characters, captures and quantifiers. If the format has an
+  // extension, it must require at least one ASCII alphanumeric character after the final dot.
+  // Without a required extension, an allowed dot could form an entire special directory component.
   if (anchored[1].includes('.') && !extension.test(anchored[1])) return false;
   const stem = anchored[1]
     .replace(extension, '')

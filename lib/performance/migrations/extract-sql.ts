@@ -2,7 +2,9 @@ import { createPositionIndex } from '../sql/locations.js';
 import * as pgParser from '../sql/pg-parser.js';
 import { parseMysqlStatements } from '../sql/mysql-tokens.js';
 import { createOperation, containsPlaceholder } from './operations.js';
+import { extractSqlite } from './extract-sqlite.js';
 import { selectedSettings, variableSettings } from './postgres-settings.js';
+import { extractSqlServer } from './sqlserver.js';
 import type {
   AlterTableCmd,
   ColumnDef,
@@ -40,6 +42,9 @@ type UnplacedOperation = Omit<OperationInit, 'line' | 'column'>;
 type OperationFields = Omit<UnplacedOperation, keyof OperationBase>;
 
 type MysqlOperationFields = OperationFields & { offset?: number };
+
+// PostgreSQL's parser emits AccessExclusiveLock (including the default LOCK mode) as lock ID 8.
+const pgAccessExclusiveLock = 8;
 
 interface MappedExtraction {
   file: string;
@@ -110,7 +115,7 @@ function describeColumnDefinition(definition: ColumnDef): Omit<OperationFields, 
   const type = describeType(definition.typeName);
   const inlineConstraints = constraints.flatMap((constraint, index) => {
     const constraintType = constraint.contype && CONSTRAINT_TYPES[constraint.contype];
-    if (constraintType !== 'foreign' && constraintType !== 'check') return [];
+    if (constraintType !== 'foreign' && constraintType !== 'check' && constraintType !== 'unique') return [];
     if (isNotEnforced(constraints, index)) return [];
     return [
       {
@@ -172,6 +177,18 @@ function alterCommandFields(command: AlterTableCmd): OperationFields {
       return { kind: 'drop-constraint', constraintName: command.name };
     case 'AT_DropColumn':
       return { kind: 'drop-column', columnName: command.name };
+    case 'AT_AddInherit':
+      return {
+        kind: 'alter-table-other',
+        subtype: command.subtype,
+        postgresInheritanceParent: relationFields(definition.RangeVar),
+      };
+    case 'AT_AttachPartition':
+      return {
+        kind: 'alter-table-other',
+        subtype: command.subtype,
+        postgresPartitionChild: relationFields(definition.PartitionCmd?.name),
+      };
     default:
       return { kind: 'alter-table-other', subtype: command.subtype, columnName: command.name ?? null };
   }
@@ -252,6 +269,28 @@ function postgresOperations(statement: PgStatement, base: OperationBase): Unplac
     }
     case 'TransactionStmt':
       return [transactionOperation(node.TransactionStmt ?? {}, base)];
+    case 'AlterObjectSchemaStmt': {
+      const move = node.AlterObjectSchemaStmt;
+      return [
+        {
+          ...base,
+          kind: 'other',
+          ...relationFields(move?.relation),
+          postgresNewSchema: move?.objectType === 'OBJECT_TABLE' ? move.newschema : undefined,
+        },
+      ];
+    }
+    case 'LockStmt': {
+      const lock = node.LockStmt;
+      if (lock?.mode !== pgAccessExclusiveLock) return [{ ...base, kind: 'other' }];
+      return (lock.relations ?? []).map((relation: PgStatementNode) => ({
+        ...base,
+        kind: 'lock-table-access-exclusive',
+        onlyParent: relation.RangeVar?.inh !== true,
+        postgresLockNowait: lock.nowait,
+        ...relationFields(relation.RangeVar),
+      }));
+    }
     case 'VacuumStmt': {
       const body = node.VacuumStmt ?? {};
       return (body.options ?? []).some((option: PgStatementNode) => option.DefElem?.defname === 'full')
@@ -554,6 +593,8 @@ function extractSqlText(sqlText: string, { dialect, file, mapOffset }: SqlExtrac
   const text = sqlText.charCodeAt(0) === 0xfeff ? sqlText.slice(1) : sqlText;
   const mapper = mapOffset ?? defaultMapper(text);
   if (dialect === 'mysql') return extractMysql(text, { file, mapOffset: mapper });
+  if (dialect === 'sqlite') return extractSqlite(text, file, mapper);
+  if (dialect === 'sqlserver') return extractSqlServer(text, file, mapper);
   return extractPostgres(text, { file, mapOffset: mapper });
 }
 

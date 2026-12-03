@@ -24,7 +24,7 @@ import { pillarOfRule, rulesByPillar } from '../rule-registry.js';
 import { extractBaselineFlags } from './baseline-flags.js';
 import { normalizedBaselineLines } from './baseline-lines.js';
 import { findingBaseIds } from '../../performance/cli/finding-ids.js';
-import { discoverWorkspaces, selectWorkspaces } from '../workspaces.js';
+import { discoverWorkspaces } from '../workspaces.js';
 
 type FindingKeys = (findings: Finding[]) => FindingKey[];
 type OutsideScan = (entry: { ruleId: string; file: string }) => boolean;
@@ -109,7 +109,9 @@ function createFindingKeys(
   const legacyRoot = idRoot !== undefined && path.resolve(idRoot) !== baseDirectory ? path.resolve(idRoot) : undefined;
   return (findings: Finding[]) => {
     const located = findings.map((finding: Finding) => ({
-      ...finding,
+      ruleId: finding.ruleId,
+      line: finding.line,
+      target: finding.target,
       file: typeof finding.file === 'string' ? absoluteFileOf(finding) : finding.file,
     }));
     // Source-independent findings use their reported ids.
@@ -154,8 +156,8 @@ function selectedWorkspaceDirectories(
   selectors: readonly string[] | undefined,
 ): string[] | undefined {
   if (!selectors?.length) return undefined;
-  const { packages, withoutConfig } = discoverWorkspaces(projectRoot);
-  return selectWorkspaces([...packages, ...withoutConfig], projectRoot, selectors).map(({ directory }) => directory);
+  const { packages, withoutConfig } = discoverWorkspaces(projectRoot, selectors);
+  return [...packages, ...withoutConfig].map(({ directory }) => directory);
 }
 
 function isWithin(directory: string, target: string): boolean {

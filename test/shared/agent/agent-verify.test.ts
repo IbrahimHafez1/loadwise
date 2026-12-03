@@ -144,6 +144,56 @@ test('standalone polyglot reports preserve numeric skipped file counts', (contex
   }
 });
 
+test('saved review reports keep incomplete coverage and failed application details', (context) => {
+  const project = fixture(context);
+  project.write('outcomes.json', { outcomes: [decisions[0]] });
+  const envelope = { version: 1, directory: path.resolve('fixture-project') };
+  const source = 'saved.json';
+  project.write(source, {
+    ...envelope,
+    command: 'check',
+    report: { performance: { findings: [lookup] }, reliability: null },
+  });
+  const incomplete = project.run(source);
+  assert.equal(incomplete.status, 1, incomplete.stderr);
+  assert.deepEqual(JSON.parse(incomplete.stdout).unavailable, [{ source, checker: 'rel' }]);
+  project.write(source, {
+    ...envelope,
+    command: 'fix',
+    report: { applied: [], manual: [], pendingReview: [], failed: [{ ...lookup, reason: 'file changed' }] },
+  });
+  const fix = project.run(source);
+  assert.equal(fix.status, 0, fix.stderr);
+  assert.deepEqual(JSON.parse(fix.stdout).failedApplications, [{ ...lookup, source, reason: 'file changed' }]);
+});
+
+test('malformed and unsupported saved review envelopes fail validation', (context) => {
+  const project = fixture(context);
+  project.write('outcomes.json', { outcomes: [] });
+  const envelope = {
+    version: 1,
+    command: 'check',
+    directory: path.resolve('fixture-project'),
+    report: { performance: { findings: [] } },
+  };
+  for (const invalid of [
+    { ...envelope, version: undefined },
+    { ...envelope, version: 2 },
+    { ...envelope, command: undefined },
+    { ...envelope, command: 'test' },
+    { ...envelope, command: 'fix' },
+    { ...envelope, directory: 'relative' },
+    { ...envelope, report: undefined },
+    { ...envelope, report: [] },
+    { ...envelope, report: envelope },
+  ]) {
+    project.write('saved.json', invalid);
+    const result = project.run('saved.json');
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /saved\.json.*review (?:event|report)/);
+  }
+});
+
 test('unsupported skip reasons and coverage for missing or mismatched checkers fail validation', (context) => {
   const project = fixture(context);
   project.write('outcomes.json', { outcomes: [] });

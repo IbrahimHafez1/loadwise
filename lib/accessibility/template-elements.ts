@@ -5,26 +5,19 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 import { normalizeAttribute } from './template-attributes.js';
 import type { TemplateDialect } from './template-attributes.js';
 import { bindingNames, decodeVueExpression, svelteScopeNames, vueScopeNames } from './template-binding-scope.js';
+import {
+  buttonScopeBoundaries,
+  foreignContentRoots,
+  impliedClosures,
+  rawTextElements,
+  serverTagMarkers,
+  voidElements,
+} from './template-tag-tables.js';
 
 export type { TemplateDialect };
 
-const voidElements: ReadonlySet<string> = new Set([
-  'img',
-  'input',
-  'br',
-  'meta',
-  'link',
-  'area',
-  'base',
-  'col',
-  'embed',
-  'hr',
-  'source',
-  'track',
-  'wbr',
-]);
-// Their content is text or code, never markup.
-const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'title']);
+const linkTextClosingTag = /([^<{}]*)<\/a(?=[\s>])/iy;
+const captionTextClosingTag = /([^<{}]*)<\/caption(?=[\s>])/iy;
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
 // recursion stays shallow.
 const maxOpenElements = 500;
@@ -41,62 +34,6 @@ class TemplateNestingLimitError extends Error {
     super('Raw HTML template analysis exceeded its element nesting limit.');
   }
 }
-
-const paragraphClosers = [
-  'address',
-  'article',
-  'aside',
-  'blockquote',
-  'details',
-  'div',
-  'dl',
-  'fieldset',
-  'figure',
-  'footer',
-  'form',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'header',
-  'hr',
-  'main',
-  'menu',
-  'nav',
-  'ol',
-  'p',
-  'pre',
-  'section',
-  'table',
-  'ul',
-];
-const sectionGroup = ['td', 'th', 'tr', 'thead', 'tbody', 'tfoot'];
-// Opening the key tag closes an open element named in the value, for the HTML omitted-end-tag cases.
-const impliedClosures: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['li', new Set(['li'])],
-  ['dt', new Set(['dt', 'dd'])],
-  ['dd', new Set(['dt', 'dd'])],
-  ['td', new Set(['td', 'th'])],
-  ['th', new Set(['td', 'th'])],
-  ['tr', new Set(['td', 'th', 'tr'])],
-  ['thead', new Set(sectionGroup)],
-  ['tbody', new Set(sectionGroup)],
-  ['tfoot', new Set(sectionGroup)],
-  ['option', new Set(['option'])],
-  ['optgroup', new Set(['option', 'optgroup'])],
-  ...paragraphClosers.map((tag): [string, ReadonlySet<string>] => [tag, new Set(['p'])]),
-]);
-
-// Server-side markers that can sit between attributes inside a tag, with the closer that ends each.
-const serverTagMarkers: readonly (readonly [string, string])[] = [
-  ['{{', '}}'],
-  ['{%', '%}'],
-  ['{#', '#}'],
-  ['<%', '%>'],
-  ['<?', '?>'],
-];
 
 interface OpenElement {
   tagName: string;
@@ -419,7 +356,8 @@ class TemplateParser {
     // The SFC block itself is outside the compiled content.
     if (this.top().vuePre || (!sfcWrapper && parsed.vuePre)) frame.vuePre = true;
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
-    const hasNoChildren = parsed.isSelfClosing || (isIntrinsicLower && voidElements.has(tagName));
+    const selfCloses = this.selfClosesTag(tagName, parsed.isSelfClosing);
+    const hasNoChildren = selfCloses || (isIntrinsicLower && voidElements.has(tagName));
     const isTooDeep = this.stack.length > maxOpenElements;
     if (isTooDeep && !hasNoChildren && this.observers?.rawHtml) throw new TemplateNestingLimitError();
     if (!frame.vueLiteral && this.observers?.rawHtml) {
@@ -431,10 +369,9 @@ class TemplateParser {
         });
       }
     }
-    if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
+    this.setFrameStaticText(frame, tagName, parsed.next, selfCloses, parsed.isSelfClosing);
     if (hasNoChildren || isTooDeep) {
       this.stack.push(frame);
-      if (tagName === 'title' && parsed.isSelfClosing) frame.staticText = '';
       this.closeTop();
       return parsed.next;
     }
@@ -447,15 +384,47 @@ class TemplateParser {
     return parsed.next;
   }
 
-  /** The literal text between `<a ...>` and its `</a>`, or undefined when anything else sits in between. */
-  private linkText(contentStart: number): string | undefined {
-    const closingLink = /([^<{}]*)<\/a(?=[\s>])/iy;
-    closingLink.lastIndex = contentStart;
-    const match = closingLink.exec(this.text);
+  private selfClosesTag(tagName: string, isSelfClosing: boolean): boolean {
+    if (!isSelfClosing) return false;
+    // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
+    return (
+      this.dialect !== 'html' ||
+      foreignContentRoots.has(tagName) ||
+      this.stack.some((ancestor) => foreignContentRoots.has(ancestor.tagName))
+    );
+  }
+
+  private setFrameStaticText(
+    frame: OpenElement,
+    tagName: string,
+    contentStart: number,
+    selfCloses: boolean,
+    isSelfClosing: boolean,
+  ): void {
+    if (selfCloses) {
+      if (tagName === 'title' && isSelfClosing) frame.staticText = '';
+      return;
+    }
+    if (tagName === 'a') frame.staticText = this.literalText(contentStart, linkTextClosingTag);
+    else if (tagName === 'caption') frame.staticText = this.literalText(contentStart, captionTextClosingTag);
+  }
+
+  /** The literal text up to a closing tag, or undefined when markup interrupts it. */
+  private literalText(contentStart: number, closingTag: RegExp): string | undefined {
+    closingTag.lastIndex = contentStart;
+    const match = closingTag.exec(this.text);
     return match && contentStart + match[1].length < this.end ? match[1] : undefined;
   }
 
   private applyImpliedClosures(tagName: string): void {
+    if (tagName === 'button') {
+      const boundary = this.stack.findLastIndex(
+        ({ matchKey }) =>
+          matchKey === 'button' || buttonScopeBoundaries.has(matchKey) || foreignContentRoots.has(matchKey),
+      );
+      if (this.stack[boundary]?.matchKey === 'button') this.closeDownTo(boundary);
+      return;
+    }
     const closable = impliedClosures.get(tagName);
     if (!closable) return;
     while (this.stack.length > 1 && closable.has(this.top().matchKey)) this.closeTop();
@@ -614,7 +583,7 @@ function templateDocument(
   { start = 0, end = text.length, observers }: { start?: number; end?: number; observers?: TemplateObservers } = {},
 ): MarkupDocument {
   const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length), undefined, observers).parse();
-  return { file, roots, text };
+  return { file, roots, text, standaloneHtml: dialect === 'html' };
 }
 
 /** Parse the selected SFC block until its matching end tag, using the markup parser's normal token boundaries. */

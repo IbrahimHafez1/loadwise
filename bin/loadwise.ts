@@ -1,10 +1,9 @@
 #!/usr/bin/env node
+import { checkCrashFlag, commandTag, crashReportOption, recognizedCommands } from '../lib/shared/check-options.js';
 import { packageManifest } from '../lib/shared/package-root.js';
 import { terminalSafe } from '../lib/shared/system/terminal-safe.js';
 const { version } = packageManifest;
 import { respawnWithLargerHeap, shouldRespawnWithLargerHeap } from '../lib/shared/system/heap-limit.js';
-
-const crashReportOption = '--report-crashes';
 
 const usage = `Usage: loadwise [command] [options]
 
@@ -14,6 +13,7 @@ Start here
   loadwise fix                      Preview automatic fixes
   loadwise fix --apply              Apply automatic fixes
   loadwise explain <rule-id>        Read about a finding's rule
+  loadwise explain --list          Discover rules by checker or keyword
 
 Command help
   loadwise check --help             Scan scope, filters, and output
@@ -33,7 +33,7 @@ Checker help
 
 Running loadwise without a command runs check.
 Use --version (or -v) for the installed version.
-Prefix a command with ${crashReportOption} to opt in to crash reporting.
+Use ${crashReportOption} before a command or with check to opt in to crash reporting.
 Documentation: ${packageManifest.homepage}`;
 
 const checkUsage = `Usage: loadwise check [directory] [options]
@@ -58,8 +58,8 @@ Scope and configuration
   --online                         Query OSV with lockfile package names and versions
 
 Reports and thresholds
-  --json                           Output JSON grouped by checker, with _coverage for skipped or partial checks
-  --format <text|json|sarif|github>  Choose a report format
+  --json                           Output JSON grouped by checker, with _coverage for incomplete or inapplicable checks
+  --format <format>                text, json, sarif, github, gitlab, junit, checkstyle, markdown, or html
   --include-contextual             Show contextual findings and their reasons
   --ignore <rule-id>                Hide findings for a rule (repeatable)
   --min-impact <level>              Select low, medium, high, or critical and above
@@ -67,6 +67,7 @@ Reports and thresholds
   --baseline [file]                 Report findings new since the baseline
   --write-baseline [file]           Record the current findings
   --review                         Save the report and print an agent handoff
+  --report-crashes                 Opt in to reporting unexpected CLI errors
 
 Use either --only or --skip with comma-separated checker names.
 Checkers: perf, rel, maint, sec, a11y. Full names work too.
@@ -111,32 +112,8 @@ async function main(args: readonly string[]): Promise<number> {
 // projects. One re-spawn with a larger limit keeps their output and exit code the same; a limit the
 // user set is never replaced.
 const inProcessCheckers = new Set(['perf', 'rel', 'maint', 'sec', 'a11y']);
-const recognizedCommands = new Set([
-  'check',
-  'perf',
-  'rel',
-  'maint',
-  'sec',
-  'a11y',
-  'fix',
-  'explain',
-  'report-fp',
-  'lsp',
-  'editor',
-  'agent',
-  'completion',
-  '--version',
-  '-v',
-  '--help',
-  '-h',
-]);
-
-function normalizeCommandTag(rawCommand: string | undefined): string {
-  return rawCommand && recognizedCommands.has(rawCommand) ? rawCommand : 'check';
-}
-
 async function runMain(commandArgs: readonly string[], reportCrashesFlag: boolean): Promise<void> {
-  const command = normalizeCommandTag(commandArgs[0]);
+  const command = commandTag(commandArgs[0]);
   const crashReportingRequested =
     reportCrashesFlag ||
     Boolean(process.env.LOADWISE_SENTRY_DSN) ||
@@ -175,8 +152,9 @@ async function runMain(commandArgs: readonly string[], reportCrashesFlag: boolea
 }
 
 const args = process.argv.slice(2);
-const reportCrashesFlag = args[0] === crashReportOption;
-const commandArgs = reportCrashesFlag ? args.slice(1) : args;
+const globalCrashFlag = args[0] === crashReportOption;
+const commandArgs = globalCrashFlag ? args.slice(1) : args;
+const reportCrashesFlag = globalCrashFlag || checkCrashFlag(commandArgs);
 if (inProcessCheckers.has(commandArgs[0] ?? '') && shouldRespawnWithLargerHeap()) {
   respawnWithLargerHeap(import.meta.filename, args);
 } else {

@@ -41,7 +41,8 @@ export interface MarkupElement {
    */
   hasSpreadAttributes: boolean;
   /**
-   * Literal text of a link or title. Undefined when the element's content cannot be determined statically.
+   * Direct literal text recognized by the parser, such as link, title or caption text. Undefined when there is nested
+   * markup, an expression or an interpolation.
    */
   staticText?: string;
   /** True if the parser saw no direct text or expression that could name this button. */
@@ -53,6 +54,8 @@ export interface MarkupElement {
   isConditional?: boolean;
   /** An enclosing Vue element or this element has v-pre, so Vue does not compile its directives. */
   vuePre?: boolean;
+  /** A local JSX wrapper proven to render its children once, unchanged, in a native container. */
+  passesChildrenThrough?: true;
   /** The subtree can render a label whose target is not statically known. */
   mayContainLabels?: boolean;
   /** The direct and nested children, in source order. */
@@ -65,6 +68,8 @@ export interface MarkupElement {
 /** One file's elements, with the file path findings use. */
 export interface MarkupDocument {
   file: string;
+  /** The template parser identified standalone HTML markup. */
+  standaloneHtml?: boolean;
   /** The top-level elements; each element carries its children. */
   roots: readonly MarkupElement[];
   /** Text for content checks. Escaped Angular literals are decoded here, while positions refer to the original source file. */
@@ -100,6 +105,10 @@ function staticAttributeText(element: MarkupElement, name: string): string | und
   return attribute?.value.kind === 'static' ? attribute.value.text : undefined;
 }
 
+function isOpaqueWrapper(element: MarkupElement): boolean {
+  return !element.isIntrinsic && !element.passesChildrenThrough;
+}
+
 /** Every element of the document, parents before their children. */
 function* walkElements(roots: readonly MarkupElement[]): Generator<MarkupElement> {
   for (const element of roots) {
@@ -112,6 +121,7 @@ export {
   attributeNamed,
   conditionalDirectiveNames,
   intrinsicTagPattern,
+  isOpaqueWrapper,
   serverTemplateMarker,
   staticAttributeText,
   walkElements,

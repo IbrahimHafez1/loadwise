@@ -8,6 +8,7 @@ import type {
   JsxElement,
   JsxSelfClosingElement,
   Node,
+  ParameterDeclaration,
   SourceFile,
   SyntaxKind,
 } from 'typescript';
@@ -96,7 +97,7 @@ function isPropagationOnlyHandler(attribute: JsxAttribute): boolean {
   return statements.every(isPropagationOnlyCall);
 }
 
-function isOmittedTextAttribute(attribute: JsxAttribute, checker: CheckerAdapter | undefined): boolean {
+function isOmittedJsxAttribute(attribute: JsxAttribute, checker: CheckerAdapter | undefined): boolean {
   const initializer = attribute.initializer;
   if (!initializer) return true;
   if (!ts.isJsxExpression(initializer) || !initializer.expression) return false;
@@ -142,9 +143,10 @@ function translateAttributes(
       unwrapExpression(initializer.expression).kind === ts.SyntaxKind.FalseKeyword
     )
       continue;
-    if (name === 'onclick' && isPropagationOnlyHandler(attribute)) continue;
+    if (name === 'onclick' && (isOmittedJsxAttribute(attribute, checker) || isPropagationOnlyHandler(attribute)))
+      continue;
     if (name === 'autoplay' && isFalsyAutoplay(attribute)) continue;
-    if ((name === 'alt' || name === 'title') && isOmittedTextAttribute(attribute, checker)) continue;
+    if ((name === 'alt' || name === 'title') && isOmittedJsxAttribute(attribute, checker)) continue;
     attributes.push({ name, value: attributeValue(attribute, name), ...position(sourceFile, attribute.name) });
   }
   return { attributes, hasSpreadAttributes };
@@ -175,6 +177,82 @@ function childMaySupplyText(child: Node): boolean {
   return !isElementNode(child);
 }
 
+const transparentContainers = new Set(['article', 'aside', 'div', 'footer', 'header', 'main', 'nav', 'section']);
+
+function directChildExpression(container: JsxElement): Expression | undefined {
+  let expression: Expression | undefined;
+  for (const child of container.children) {
+    if (ts.isJsxText(child) && !child.text.trim()) continue;
+    if (expression || !ts.isJsxExpression(child) || !child.expression || child.dotDotDotToken) return;
+    expression = unwrapExpression(child.expression);
+  }
+  return expression;
+}
+
+function isChildrenReference(
+  expression: Expression,
+  parameter: ParameterDeclaration,
+  checker: CheckerAdapter,
+): boolean {
+  if (ts.isIdentifier(parameter.name)) {
+    return (
+      ts.isPropertyAccessExpression(expression) &&
+      !expression.questionDotToken &&
+      expression.name.text === 'children' &&
+      checker.getSymbolAtLocation(expression.expression)?.valueDeclaration === parameter
+    );
+  }
+  if (!ts.isObjectBindingPattern(parameter.name) || !ts.isIdentifier(expression)) return false;
+  const [binding] = parameter.name.elements;
+  return (
+    parameter.name.elements.length === 1 &&
+    !binding.dotDotDotToken &&
+    !binding.initializer &&
+    ts.isIdentifier(binding.name) &&
+    (binding.propertyName ?? binding.name).getText() === 'children' &&
+    checker.getSymbolAtLocation(expression)?.valueDeclaration === binding
+  );
+}
+
+function passesChildrenThrough(opening: JsxElement['openingElement'], checker: CheckerAdapter | undefined): boolean {
+  const { tagName, attributes } = opening;
+  if (!checker || !ts.isIdentifier(tagName) || intrinsicTagPattern.test(tagName.text) || attributes.properties.length)
+    return false;
+  const declaration = checker.getSymbolAtLocation(tagName)?.valueDeclaration;
+  if (
+    !declaration ||
+    declaration.getSourceFile() !== tagName.getSourceFile() ||
+    !ts.isVariableDeclaration(declaration) ||
+    (declaration.parent.flags & ts.NodeFlags.Const) === 0 ||
+    !declaration.initializer
+  )
+    return false;
+  const initializer = unwrapExpression(declaration.initializer);
+  if (!ts.isArrowFunction(initializer) && !ts.isFunctionExpression(initializer)) return false;
+  if (initializer.asteriskToken || initializer.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword))
+    return false;
+  const [parameter] = initializer.parameters;
+  if (initializer.parameters.length !== 1 || parameter.initializer || parameter.dotDotDotToken) return false;
+  const { body } = initializer;
+  const returned = ts.isBlock(body)
+    ? body.statements.length === 1 && ts.isReturnStatement(body.statements[0])
+      ? body.statements[0].expression
+      : undefined
+    : body;
+  if (!returned) return false;
+  const container = unwrapExpression(returned);
+  if (!ts.isJsxElement(container)) return false;
+  const wrapper = container.openingElement;
+  if (
+    !ts.isIdentifier(wrapper.tagName) ||
+    !transparentContainers.has(wrapper.tagName.text) ||
+    wrapper.attributes.properties.length
+  )
+    return false;
+  const expression = directChildExpression(container);
+  return !!expression && isChildrenReference(expression, parameter, checker);
+}
+
 function translateElement(
   sourceFile: SourceFile,
   node: JsxElementNode,
@@ -193,6 +271,7 @@ function translateElement(
   return {
     tagName,
     isIntrinsic: intrinsicTagPattern.test(tagName),
+    ...(ts.isJsxOpeningElement(opening) && passesChildrenThrough(opening, checker) && { passesChildrenThrough: true }),
     attributes,
     hasSpreadAttributes,
     ...(staticText === undefined ? {} : { staticText }),
