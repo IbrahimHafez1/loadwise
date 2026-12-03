@@ -24,8 +24,14 @@ function wrapThrownString({ finding, text }: SiteFixInput & { finding: ThrowStri
     edits: [plan.edit],
     sourceSnapshot: {
       hash: plan.snapshot.hash,
+      ...(plan.snapshot.membership && {
+        membership: {
+          ...plan.snapshot.membership,
+          root: path.relative(process.cwd(), plan.snapshot.membership.root) || '.',
+        },
+      }),
       files: plan.snapshot.files.map((name) =>
-        name === plan.source.fileName ? file : path.relative(process.cwd(), name),
+        path.relative(process.cwd(), name === plan.source.fileName ? file : name),
       ),
     },
     requiresReview: true,

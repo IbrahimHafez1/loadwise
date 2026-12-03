@@ -2,7 +2,11 @@ import { isDefaultLibrary, ts } from '../performance/engine/compiler.js';
 import { isUnshadowedGlobal, staticMemberName, symbolOf } from '../shared/analysis/ast-semantics.js';
 import { outermostWrapper } from './resource-leaks.js';
 import { walkNodes } from './walk.js';
-import { sourceHash } from '../shared/fix/fix-source-snapshot.js';
+import path from 'node:path';
+import { boundedSnapshotReader, sourceHash, sourceSnapshotMatches } from '../shared/fix/fix-source-snapshot.js';
+import { configInputs } from '../performance/engine/review-config-inputs.js';
+import { projectInventory } from '../shared/fix/fix-project-membership.js';
+import { readBoundedFixText } from '../shared/fix/read-fix-text.js';
 import type {
   CheckerAdapter,
   Finding,
@@ -23,6 +27,24 @@ const errorName = 'Error';
 const globalNames = new Set(['globalThis', 'global', 'window', 'self']);
 const projectErrorSources = new WeakMap<ProgramAdapter, FixSourceSnapshot | undefined>();
 
+function changesGlobalErrorBinding(root: Node): boolean {
+  let current = outermostWrapper(root);
+  while (true) {
+    const access = current.parent;
+    if (
+      !(ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) ||
+      access.expression !== current
+    )
+      return true;
+    const member = staticMemberName(access);
+    if (member === undefined) return true;
+    current = outermostWrapper(access);
+    const writes = ts.isAssignmentTarget(current) || ts.isDeleteExpression(current.parent);
+    if (member === errorName || !globalNames.has(member)) return member === errorName && writes;
+    if (writes) return true;
+  }
+}
+
 function hasGlobalErrorWrite(sourceFile: SourceFile, checker: CheckerAdapter, expected: SymbolAdapter): boolean {
   let changed = false;
   walkNodes(sourceFile, (node) => {
@@ -36,24 +58,54 @@ function hasGlobalErrorWrite(sourceFile: SourceFile, checker: CheckerAdapter, ex
       return true;
     }
     if (!globalNames.has(node.text) || !isUnshadowedGlobal(node, node.text, checker)) return;
-    const global = outermostWrapper(node);
-    const access = global.parent;
-    if (
-      (ts.isPropertyAccessExpression(access) || ts.isElementAccessExpression(access)) &&
-      access.expression === global
-    ) {
-      const member = staticMemberName(access);
-      const value = outermostWrapper(access);
-      changed =
-        (member === errorName || member === undefined) &&
-        (ts.isAssignmentTarget(value) || ts.isDeleteExpression(value.parent));
-    } else {
-      // Passing or aliasing the global object allows changes beyond a direct assignment.
-      changed = true;
-    }
+    changed = changesGlobalErrorBinding(node);
     return changed;
   });
   return changed;
+}
+
+function isUnderProject(root: string, file: string): boolean {
+  const relative = path.relative(root, file);
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+function captureProjectSnapshot(
+  program: ProgramAdapter,
+  sources: readonly SourceFile[],
+): FixSourceSnapshot | undefined {
+  const options = program.getCompilerOptions();
+  const compilerConfig = typeof options.configFilePath === 'string' ? options.configFilePath : undefined;
+  const files = sources.map(({ fileName }) => fileName);
+  const root = path.dirname(compilerConfig ?? files[0]);
+  const inventory = projectInventory(root, Boolean(compilerConfig));
+  const texts = sources.map(({ text }) => text);
+  if (!inventory) return;
+  if (!files.every((file) => isUnderProject(root, file))) return;
+  if (compilerConfig) {
+    const config = configInputs(
+      compilerConfig,
+      inventory.directories,
+      new Set(files.map((file) => path.resolve(file))),
+    );
+    if (!config) return;
+    const parsedConfig = options.configFile;
+    if (
+      parsedConfig &&
+      typeof parsedConfig === 'object' &&
+      'text' in parsedConfig &&
+      config.get(path.resolve(compilerConfig)) !== parsedConfig.text
+    )
+      return;
+    for (const [filename, text] of config) {
+      files.push(filename);
+      texts.push(text);
+    }
+  }
+  const hash = sourceHash(texts);
+  if (!hash) return;
+  const snapshot = { files, hash, membership: { root, hash: inventory.hash } };
+  // Align the compiler's source texts, the config read set and the inventory before offering an edit.
+  if (sourceSnapshotMatches(snapshot, boundedSnapshotReader(readBoundedFixText))) return snapshot;
 }
 
 function safeProjectSources(program: ProgramAdapter, checker: CheckerAdapter, constructor: SymbolAdapter) {
@@ -61,11 +113,10 @@ function safeProjectSources(program: ProgramAdapter, checker: CheckerAdapter, co
   const sources = (program.getToolingSourceFiles?.() ?? program.getSourceFiles?.())?.filter(
     (source) => !source.isDeclarationFile && !/[\\/]node_modules[\\/]/i.test(source.fileName),
   );
-  let snapshot: FixSourceSnapshot | undefined;
-  if (sources?.length && !sources.some((source) => hasGlobalErrorWrite(source, checker, constructor))) {
-    const hash = sourceHash(sources.map(({ text }) => text));
-    if (hash) snapshot = { files: sources.map(({ fileName }) => fileName), hash };
-  }
+  const snapshot =
+    sources?.length && !sources.some((source) => hasGlobalErrorWrite(source, checker, constructor))
+      ? captureProjectSnapshot(program, sources)
+      : undefined;
   projectErrorSources.set(program, snapshot);
   return snapshot;
 }

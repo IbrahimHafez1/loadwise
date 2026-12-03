@@ -2,13 +2,19 @@
 import path from 'node:path';
 import { askChoice, labelledLines } from '../../shared/fix/fix-terminal.js';
 import { applyFix } from '../../editor/apply-fix.js';
-import { sourceSnapshotMatches, staleSourceSnapshot } from '../../shared/fix/fix-source-snapshot.js';
+import {
+  boundedSnapshotReader,
+  compatibleSnapshotKey,
+  sourceSnapshotMatches,
+  staleSourceSnapshot,
+} from '../../shared/fix/fix-source-snapshot.js';
 import { diffLines, findingLabel } from './finding-text.js';
 import { applyFixSafely } from '../../shared/fix/fix-safety.js';
 import { projectFileAccess } from '../../shared/fix/project-file-access.js';
 import { errorMessage } from '../../shared/system/error-code.js';
 import { findRepositoryRoot } from '../../shared/formats/finding-location.js';
 import { findProjectRoot } from '../schema/context.js';
+import { realTarget } from '../../shared/system/real-target.js';
 import type { checkerHistory } from '../../shared/fix/fix-history.js';
 import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-presentation.js';
 import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
@@ -52,9 +58,49 @@ type FileAccess = ReturnType<typeof projectFileAccess>;
 
 // Finding paths are relative to the working directory. A fix can write beside its project, such as
 // to a schema at a monorepo's root, so writes are limited to the repository that holds each project.
-function fileAccessFor(roots: readonly string[]): FileAccess {
+function fileAccessFor(roots: readonly string[]) {
   const repositories = roots.map((root) => findRepositoryRoot(findProjectRoot(path.resolve(root))));
-  return projectFileAccess(repositories, process.cwd());
+  const files = projectFileAccess(repositories, process.cwd());
+  const writes = new Map<string, { before: string; after: string; proof: string }>();
+  function original(file: string, current: string, proof?: string): string {
+    if (!proof) return current;
+    const write = writes.get(realTarget(path.resolve(file)));
+    return write?.proof === proof && write.after === current ? write.before : current;
+  }
+  return {
+    forFinding(finding: Finding, fix: FindingFix): FileAccess | undefined {
+      const proof = compatibleSnapshotKey(finding);
+      const matches = () =>
+        sourceSnapshotMatches(
+          fix.sourceSnapshot,
+          boundedSnapshotReader((file, maximumBytes) => {
+            const text = files.readSnapshotText(file, maximumBytes);
+            return text === undefined ? undefined : original(file, text, proof);
+          }),
+          files.resolveDirectory,
+        );
+      if (!matches()) return;
+      if (!fix.sourceSnapshot) return files;
+      const seen = new Map<string, string>();
+      return {
+        ...files,
+        readFile(file) {
+          const text = files.readFile(file);
+          seen.set(realTarget(path.resolve(file)), text);
+          return text;
+        },
+        writeFile(file, text) {
+          const filename = realTarget(path.resolve(file));
+          const before = seen.get(filename);
+          if (before === undefined || files.readFile(file) !== before || !matches())
+            throw new Error(staleSourceSnapshot);
+          const originalText = original(file, before, proof);
+          files.writeFile(file, text);
+          if (proof) writes.set(filename, { before: originalText, after: text, proof });
+        },
+      };
+    },
+  };
 }
 
 function printFix(finding: FixableFinding, index: number, total: number): void {
@@ -99,9 +145,18 @@ function withoutComments(findings: Finding[], comments = true): void {
 
 // Applies a fix where earlier fixes of this run have moved its lines. A refused path, such as one
 // outside the project, fails this fix only.
-function applyTracked(fix: FindingFix, tracker: WriteTracker, capture: FixCapture, files: FileAccess) {
+type TrackedFileAccess = ReturnType<typeof fileAccessFor>;
+
+function applyTracked(
+  finding: Finding,
+  fix: FindingFix,
+  tracker: WriteTracker,
+  capture: FixCapture,
+  access: TrackedFileAccess,
+) {
   try {
-    if (!sourceSnapshotMatches(fix.sourceSnapshot, files.readFile)) return { error: staleSourceSnapshot };
+    const files = access.forFinding(finding, fix);
+    if (!files) return { error: staleSourceSnapshot };
     const changes = fix.changes.map((change) => {
       if (change.create || change.line !== 1 || !change.before.startsWith('\uFEFF')) return change;
       // Site hunks include the file's BOM, which the checker accessor handles separately.
@@ -127,13 +182,13 @@ function chosenFixFailure(
   appliedChanges: Set<string>,
   tracker: WriteTracker,
   capture: FixCapture,
-  files: FileAccess,
+  files: TrackedFileAccess,
 ): string | undefined {
   if (!finding) return 'unknown id';
   if (!finding.fix) return 'no automatic fix; this finding needs a manual change';
   const changes = JSON.stringify(finding.fix.changes);
   if (appliedChanges.has(changes)) return alreadyAppliedError;
-  const { error } = applyTracked(finding.fix, tracker, capture, files);
+  const { error } = applyTracked(finding, finding.fix, tracker, capture, files);
   if (!error) {
     appliedChanges.add(changes);
     capture.commit();
@@ -258,7 +313,7 @@ async function applyFixes(
       if (choice === 'a') applyRest = true;
     }
     const capture = captureFor(tracker, history);
-    const result = applyTracked(finding.fix, tracker, capture, files);
+    const result = applyTracked(finding, finding.fix, tracker, capture, files);
     if (result.error) {
       failed.push({ id: finding.id, reason: result.error });
       printTerminalLine('  Skipped: ' + result.error + '.');

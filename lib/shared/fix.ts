@@ -345,14 +345,14 @@ function applyBulkFixes(
     dryRun,
     validateUpdates: guard?.validateUpdates,
     commitUpdates: recordReversal
-      ? (applied, updates) => {
+      ? (applied, updates, beforeWrite) => {
           reversalId = recordBulk(
             directory,
             { applied, manual, pendingReview: includeReview ? [] : review },
             updates,
             (runId) => {
               const receipt = readReversalReceipt(directory, runId);
-              writeFixUpdates(updates, () => receipt.setState('applied'));
+              writeFixUpdates(updates, () => receipt.setState('applied'), beforeWrite);
             },
           );
           if (!reversalId) throw new Error('Could not save reversible fix history.');

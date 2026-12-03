@@ -15,7 +15,7 @@ import { exampleFor as accessibilityExample } from './accessibility-examples.js'
 import { getFindingComparison, inlineComparison } from './finding-comparison.js';
 import { rangeContains, samePosition, validateRange, wordRangeAt } from './editor-document.js';
 import { isRealPathInside } from './workspace-paths.js';
-import { resolveSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
+import { editorSnapshotFileLimit, resolveSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
 import { ruleDocUrl } from '../shared/reporting/rule-docs.js';
 import type { EditorDocument } from './editor-document.js';
 import type { Finding, FindingFix, FixChange, FixSourceSnapshot } from '../shared/types.js';
@@ -255,10 +255,16 @@ function isLocatedSite(site: unknown): site is LocatedSite {
   );
 }
 
-function insideRoot(rootPath: string, file: string): string | undefined {
+function insideRoot(rootPath: string, file: string, allowRoot = false): string | undefined {
   const filename = path.resolve(rootPath, file);
   const relative = path.relative(rootPath, filename);
-  if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return;
+  if (
+    (!allowRoot && !relative) ||
+    relative === '..' ||
+    relative.startsWith('..' + path.sep) ||
+    path.isAbsolute(relative)
+  )
+    return;
   return filename;
 }
 
@@ -351,10 +357,11 @@ function workspaceFix(rootPath: string, fix: FindingFix | undefined): WorkspaceF
     if (filename === undefined || !isRealPathInside(rootPath, filename)) return;
     changes.push({ ...change, filename });
   }
-  const sourceSnapshot = resolveSourceSnapshot(fix.sourceSnapshot, (file) => {
-    const filename = insideRoot(rootPath, file);
-    return filename !== undefined && isRealPathInside(rootPath, filename) ? filename : undefined;
-  });
+  const sourceSnapshot = resolveSourceSnapshot(
+    fix.sourceSnapshot,
+    (file) => insideRoot(rootPath, file, true),
+    editorSnapshotFileLimit,
+  );
   if (fix.sourceSnapshot !== undefined && !sourceSnapshot) return;
   return {
     changes,

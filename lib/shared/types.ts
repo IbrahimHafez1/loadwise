@@ -19,6 +19,7 @@ export interface FixChange {
 export interface FixSourceSnapshot {
   files: readonly string[];
   hash: string;
+  membership?: { root: string; hash: string };
 }
 
 /** `finding.fix` in JSON output. */

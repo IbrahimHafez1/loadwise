@@ -6,6 +6,7 @@ import { annotateImpact, filterMinImpact } from '../../shared/reporting/impact-l
 import { loadSettings } from '../../shared/config.js';
 import { baselineForScan } from '../../shared/reporting/baseline.js';
 import { resolveFormat } from '../../shared/formats/index.js';
+import { withReviewFixes } from '../../shared/fix/review-fix-mode.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
@@ -341,14 +342,16 @@ async function watchSource(values: ScanValues, policySource: PolicySource): Prom
       console.error(typeof message === 'string' ? terminalSafe(message) : message);
     }
   };
-  const watcher = watchProject(values.project ?? '.', {
-    policySource,
-    onResult(result) {
-      appendPrismaSchemaFindings(result, [values.project ?? '.']);
-      void printResult(result, values).catch(logError);
-    },
-    onError: logError,
-  });
+  const watcher = withReviewFixes(resolveFormat(values) !== 'text', () =>
+    watchProject(values.project ?? '.', {
+      policySource,
+      onResult(result) {
+        appendPrismaSchemaFindings(result, [values.project ?? '.']);
+        void printResult(result, values).catch(logError);
+      },
+      onError: logError,
+    }),
+  );
   const closeWatcher = () => {
     watcher.close();
   };
@@ -373,18 +376,20 @@ async function scanSource({
   // The editor watcher checks repeatedly in one process, which keeps it on the JS compiler. It
   // shows the reliability and security findings too, from the same Program.
   const editor = report !== printResult;
-  return await analyzeSourceCode(
-    {
-      project: inferredFiles ? [] : (workspace?.configs ?? values.project),
-      files: positionals,
-      standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
-      standaloneScope: workspaceSweepRoots(workspace, values.workspace),
-      standaloneExcluded: workspace?.skippedSources,
-      policy,
-      onlyFiles: scanFilter(values.settings, scope),
-      analyzers: editor ? await editorAnalyzers() : analyzers,
-    },
-    editor ? 'js' : engine,
+  return await withReviewFixes(values.fix || resolveFormat(values) !== 'text', async () =>
+    analyzeSourceCode(
+      {
+        project: inferredFiles ? [] : (workspace?.configs ?? values.project),
+        files: positionals,
+        standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
+        standaloneScope: workspaceSweepRoots(workspace, values.workspace),
+        standaloneExcluded: workspace?.skippedSources,
+        policy,
+        onlyFiles: scanFilter(values.settings, scope),
+        analyzers: editor ? await editorAnalyzers() : analyzers,
+      },
+      editor ? 'js' : engine,
+    ),
   );
 }
 
@@ -482,17 +487,19 @@ async function checkWithPillars({
     project: workspace?.configs ?? values.project,
     files: inferredFiles ?? positionals,
   });
-  const result: PerformanceScanResult = analyzeSources({
-    project: inferredFiles ? [] : (workspace?.configs ?? values.project),
-    files: positionals,
-    standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
-    standaloneScope: workspaceSweepRoots(workspace, values.workspace),
-    standaloneExcluded: workspace?.skippedSources,
-    policy,
-    onlyFiles: scanFilter(values.settings, scope),
-    analyzers: sharedAnalyzers(commands),
-    preRead,
-  });
+  const result: PerformanceScanResult = withReviewFixes(values.fix || resolveFormat(values) !== 'text', () =>
+    analyzeSources({
+      project: inferredFiles ? [] : (workspace?.configs ?? values.project),
+      files: positionals,
+      standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
+      standaloneScope: workspaceSweepRoots(workspace, values.workspace),
+      standaloneExcluded: workspace?.skippedSources,
+      policy,
+      onlyFiles: scanFilter(values.settings, scope),
+      analyzers: sharedAnalyzers(commands),
+      preRead,
+    }),
+  );
   if (!positionals.length && commands.some((command) => command !== 'a11y'))
     appendPrismaSchemaFindings(result, workspace?.configs ?? [project ?? '.'], scope);
   if (workspace) result.packages = workspace.packages;

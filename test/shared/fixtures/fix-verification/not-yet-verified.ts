@@ -36,6 +36,8 @@ const reasonsByRule = {
   'mongoose-hydrate-for-to-object': reviewVerificationReason,
   'error-rethrown-without-cause':
     'the shared verification harness scans loose files without compiler options; a configured-project CLI test in error-values-semantics.test.ts covers approval, runtime cause, rescan, and byte stability',
+  'throw-non-error':
+    'requires a configured project snapshot and review-level approval; covered by error-values-semantics.test.ts and language-server.test.ts',
 };
 
 export { reasonsByRule as notYetVerified };

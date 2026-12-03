@@ -393,6 +393,12 @@ async function scanForFixes(
               sourceSnapshot: {
                 ...finding.fix.sourceSnapshot,
                 files: finding.fix.sourceSnapshot.files.map(relativeFile),
+                ...(finding.fix.sourceSnapshot.membership && {
+                  membership: {
+                    ...finding.fix.sourceSnapshot.membership,
+                    root: relativeFile(finding.fix.sourceSnapshot.membership.root) || '.',
+                  },
+                }),
               },
             }),
           },
