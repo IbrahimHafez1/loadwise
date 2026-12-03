@@ -153,6 +153,8 @@ function isNonCredentialMetadataValue(expression: Expression): boolean {
       }
     } else if (ts.isShorthandPropertyAssignment(property) && credentialValuePattern.test(property.name.text)) {
       return false;
+    } else if (ts.isSpreadAssignment(property) && !isNonCredentialMetadataValue(property.expression)) {
+      return false;
     }
   }
   return true;

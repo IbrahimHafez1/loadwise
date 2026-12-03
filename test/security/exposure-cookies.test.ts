@@ -116,6 +116,7 @@ test('intentionally script-readable noncredential metadata cookies omit httpOnly
   assert.equal(contextual.length, 1);
   assert.ok(contextual[0].contextualReason);
   assert.match(contextual[0].message, /without secure, sameSite\./);
+  assert.deepEqual([contextual[0].ruleId, contextual[0].line, contextual[0].column], [ruleId, 6, 17]);
 
   const missingSecure = `
     declare const ctx: any;
@@ -125,18 +126,38 @@ test('intentionally script-readable noncredential metadata cookies omit httpOnly
   const [secureFinding] = defaultFindingsOf(ruleId, missingSecure);
   assert.ok(secureFinding);
   assert.match(secureFinding.message, /without secure\./);
+  assert.deepEqual([secureFinding.ruleId, secureFinding.line, secureFinding.column], [ruleId, 4, 17]);
 
   const realSessionCookie = `
     declare const ctx: any;
     declare const token: string;
     ctx.cookies.set('session', token, { path: '/', httpOnly: false });
   `;
-  assert.equal(defaultFindingsOf(ruleId, realSessionCookie).length, 1);
+  const realFindings = defaultFindingsOf(ruleId, realSessionCookie);
+  assert.equal(realFindings.length, 1);
+  assert.deepEqual([realFindings[0].ruleId, realFindings[0].line, realFindings[0].column], [ruleId, 4, 17]);
 
   const credentialJsonCookie = `
     declare const ctx: any;
     declare const token: string;
     ctx.cookies.set('sessions', JSON.stringify({ token }), { path: '/', httpOnly: false });
   `;
-  assert.equal(defaultFindingsOf(ruleId, credentialJsonCookie).length, 1);
+  const jsonFindings = defaultFindingsOf(ruleId, credentialJsonCookie);
+  assert.equal(jsonFindings.length, 1);
+  assert.deepEqual([jsonFindings[0].ruleId, jsonFindings[0].line, jsonFindings[0].column], [ruleId, 4, 17]);
+
+  const credentialSpreadCookie = `
+    declare const ctx: any;
+    declare const token: string;
+    ctx.cookies.set('sessions', JSON.stringify({ ...{ token } }), { httpOnly: false, secure: true, sameSite: 'lax' });
+  `;
+  const spreadFindings = defaultFindingsOf(ruleId, credentialSpreadCookie);
+  assert.equal(spreadFindings.length, 1);
+  assert.deepEqual([spreadFindings[0].ruleId, spreadFindings[0].line, spreadFindings[0].column], [ruleId, 4, 17]);
+
+  const safeSpreadCookie = `
+    declare const ctx: any;
+    ctx.cookies.set('sessions', JSON.stringify({ ...{ theme: 'dark' } }), { httpOnly: false, secure: true, sameSite: 'lax' });
+  `;
+  assert.equal(defaultFindingsOf(ruleId, safeSpreadCookie).length, 0);
 });
