@@ -1,14 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isMarkupFile, scanMarkupFiles } from '../../accessibility/markup-files.js';
-import { scanVueTracking } from '../frontend/template-tracking.js';
 import type { ScanResult } from '../../shared/types.js';
+import { scanVueTracking } from '../frontend/template-tracking.js';
 import type { ChangedScope } from '../types/source-scan-values.js';
 import type { SourceCommand } from '../types/source-command.js';
 import { scanFilter } from './cli-output.js';
 import type { PerformanceScanResult, ScanValues, WorkspaceTarget } from './cli-types.js';
 
-export interface MarkupScanInput {
+interface MarkupScanInput {
   values: ScanValues;
   workspace: WorkspaceTarget | undefined;
   scope: ChangedScope | undefined;
@@ -17,11 +17,11 @@ export interface MarkupScanInput {
   hasNamedSources: boolean;
 }
 
-// Markup files sit outside the TypeScript program, so their findings come from reading them after the scan. Markup
+// Markup files sit outside the TypeScript program, so their findings come from reading the selected files. Markup
 // files named on the command line are the only ones read; otherwise every one under the scanned folders is.
 const isVueFile = (file: string) => path.extname(file).toLowerCase() === '.vue';
 
-export function partitionMarkupInputs(namedFiles: readonly string[], commands: readonly SourceCommand[]) {
+function partitionMarkupInputs(namedFiles: readonly string[], commands: readonly SourceCommand[]) {
   const markupFilter = commands.includes('a11y') ? isMarkupFile : commands.includes('perf') ? isVueFile : undefined;
   const markupFiles = markupFilter ? namedFiles.filter(markupFilter) : [];
   return {
@@ -49,13 +49,14 @@ function markupScan(
   });
 }
 
-export function appendMarkupFindings(
-  result: PerformanceScanResult,
-  input: MarkupScanInput,
-  mode: 'a11y' | 'perf',
-): void {
-  const markup = markupScan(input, mode);
+function appendMarkupFindings(result: PerformanceScanResult, markup: ScanResult): void {
   result.scannedFiles += markup.scannedFiles;
   for (const finding of markup.findings) result.findings.push(finding);
   if (markup.skippedFiles) result.skippedFiles = [...(result.skippedFiles ?? []), ...markup.skippedFiles];
 }
+
+function hasMarkupCoverage(markup: ScanResult | undefined): boolean {
+  return Boolean(markup?.scannedFiles || markup?.skippedFiles?.length);
+}
+
+export { appendMarkupFindings, hasMarkupCoverage, isVueFile, markupScan, partitionMarkupInputs };

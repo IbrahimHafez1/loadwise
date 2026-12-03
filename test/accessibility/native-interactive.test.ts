@@ -155,6 +155,11 @@ test('SVG presentation display hides descendants without changing HTML display a
     );
 });
 
+test('standalone HTML ignores a button slash inside foreignObject like it does outside SVG', () => {
+  for (const source of ['<svg><foreignObject><button/>Save</button></foreignObject></svg>', '<button/>Save</button>'])
+    assert.deepEqual(templateFindings('page.html', source, missingName), [], source);
+});
+
 test('the name check skips buttons in initially hidden popovers', () => {
   assert.deepEqual(templateFindings('page.html', '<div popover="manual"><button></button></div>', missingName), []);
   assert.deepEqual(templateFindings('page.html', '<button popover></button>', missingName), []);

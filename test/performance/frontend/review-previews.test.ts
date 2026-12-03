@@ -396,11 +396,14 @@ test('explicit Vue scans keep project-wide schema and security findings out of s
     ['View.vue'],
   );
   const combined = run(root, ['perf', 'View.vue', '--with=sec', '--include-contextual', '--json']);
-  assert.equal(combined.status, 1, combined.stderr);
+  assert.equal(combined.status, 2, combined.stderr);
   const { performance, security } = JSON.parse(combined.stdout);
   assert.deepEqual(
     JSON.parse(performance.stdout).findings.map((finding: Finding) => finding.file),
     ['View.vue'],
   );
-  assert.deepEqual(JSON.parse(security.stdout).findings, []);
+  assert.equal(security.code, 2);
+  const securityReport = JSON.parse(security.stdout);
+  assert.deepEqual(securityReport.findings, []);
+  assert.match(securityReport.skippedFiles[0].reason, /only explicit markup files/i);
 });

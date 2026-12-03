@@ -11,6 +11,7 @@ import * as templateAutoescape from './template-autoescape.js';
 import * as validationPipe from './validation-pipe.js';
 import * as webhookVerification from './webhook-verification.js';
 import * as xml from './xml.js';
+import * as jsYaml from './js-yaml.js';
 import * as passwordResponse from './password-response.js';
 import * as storageAcl from './storage-acl.js';
 import * as urlSecrets from './url-secrets.js';
@@ -40,6 +41,7 @@ export const checks = {
     reflectedXss.checkCall,
     templateAutoescape.check,
     xml.check,
+    jsYaml.check,
     passwordResponse.checkCall,
     graphql.checkCall,
     urlSecrets.checkCall,

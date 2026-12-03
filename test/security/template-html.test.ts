@@ -195,21 +195,22 @@ test('disabled raw HTML rule leaves unsupported template coverage out of direct 
     }),
   });
   const bin = path.resolve('dist/bin/loadwise.js');
-  const run = (...args: string[]) =>
-    spawnSync(process.execPath, [bin, ...args, '--json'], {
+  for (const args of [['sec'], ['perf', '--with', 'sec']]) {
+    const run = spawnSync(process.execPath, [bin, ...args, '--json'], {
       cwd: root,
       encoding: 'utf8',
       windowsHide: true,
     });
-  const standalone = run('sec');
-  assert.equal(standalone.status, 0, standalone.stderr);
-  assert.deepEqual(JSON.parse(standalone.stdout).skippedFiles ?? [], []);
-
-  const combined = run('perf', '--with', 'sec');
-  assert.equal(combined.status, 2, combined.stderr);
-  const { performance, security } = JSON.parse(combined.stdout);
-  assert.equal(security.code, 0);
-  assert.deepEqual(JSON.parse(security.stdout).skippedFiles ?? [], []);
-  assert.equal(performance.code, 2);
-  assert.equal(JSON.parse(performance.stdout).skippedFiles[0].file, 'Preview.vue');
+    const combined = args[0] === 'perf';
+    assert.equal(run.status, combined ? 2 : 0, run.stderr);
+    const output = JSON.parse(run.stdout);
+    const report = combined ? JSON.parse(output.security.stdout) : output;
+    assert.deepEqual(report.skippedFiles ?? [], []);
+    if (combined) {
+      assert.equal(output.security.code, 0);
+      assert.equal(output.performance.code, 2);
+      const performance = JSON.parse(output.performance.stdout);
+      assert.match(performance.skippedFiles[0].reason, /lang="pug"/);
+    }
+  }
 });

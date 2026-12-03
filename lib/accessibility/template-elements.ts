@@ -43,9 +43,9 @@ interface OpenElement {
   attributes: MarkupAttribute[];
   hasSpreadAttributes: boolean;
   isConditional: boolean;
+  vuePre?: boolean;
   vueLiteral: boolean;
   scopedNames: Set<string>;
-  vuePre?: boolean;
   staticText?: string;
   hasPossibleDirectText?: true;
   children: MarkupElement[];
@@ -72,7 +72,6 @@ interface ParsedAttributes {
   isSelfClosing: boolean;
   vuePre?: boolean;
   next: number;
-  vueLiteral?: boolean;
   scopedNames?: string[];
   rawHtml?: { expression: string | undefined; offset: number }[];
 }
@@ -91,6 +90,17 @@ interface TemplateObservers {
 
 function lineStartOffsets(text: string): number[] {
   return [0, ...Array.from(text.matchAll(/\n/g), (newline) => newline.index + 1)];
+}
+
+function isPossibleButtonText(text: string, position: number, constructEnd: number): boolean {
+  const character = text[position];
+  return (
+    (constructEnd === -1 && !isWhitespace(character)) ||
+    character === '{' ||
+    text.startsWith('<![CDATA[', position) ||
+    text.startsWith('<%', position) ||
+    text.startsWith('<?', position)
+  );
 }
 
 function isTransparentTag(tagName: string, dialect: TemplateDialect): boolean {
@@ -142,23 +152,13 @@ class TemplateParser {
     while (this.position < this.end) {
       const element = this.top();
       const next = this.readConstruct(this.position, singleRoot && this.stack.length === 1);
-      if (element.tagName === 'button' && this.isPossibleButtonText(next)) element.hasPossibleDirectText = true;
+      if (element.tagName === 'button' && isPossibleButtonText(this.text, this.position, next))
+        element.hasPossibleDirectText = true;
       this.position = next === -1 ? this.position + 1 : next;
       if (singleRoot && this.stack.length === 1) break;
     }
     this.closeDownTo(1);
     return this.stack[0].children;
-  }
-
-  private isPossibleButtonText(constructEnd: number): boolean {
-    const character = this.text[this.position];
-    return (
-      (constructEnd === -1 && !isWhitespace(character)) ||
-      character === '{' ||
-      this.text.startsWith('<![CDATA[', this.position) ||
-      this.text.startsWith('<%', this.position) ||
-      this.text.startsWith('<?', this.position)
-    );
   }
 
   private top(): OpenElement {
@@ -342,6 +342,18 @@ class TemplateParser {
     });
   }
 
+  private notifyRawHtml(
+    frame: OpenElement,
+    rawHtml: readonly { expression: string | undefined; offset: number }[] | undefined,
+  ): void {
+    const observer = this.observers?.rawHtml;
+    if (frame.vueLiteral || !observer || !rawHtml?.length) return;
+    const scopes = [...this.stack.map((ancestor) => ancestor.scopedNames), frame.scopedNames];
+    for (const binding of rawHtml) {
+      observer({ expression: binding.expression, ...this.lineAndColumn(binding.offset), scopes });
+    }
+  }
+
   private readStartTag(at: number, sfcWrapper: boolean): number {
     let nameEnd = at + 1;
     while (nameEnd < this.end && !isWhitespace(this.text[nameEnd]) && !'/>'.includes(this.text[nameEnd])) nameEnd++;
@@ -363,7 +375,7 @@ class TemplateParser {
         this.svelteConditionalDepth > 0 ||
         (parent.isTransparent && parent.isConditional),
       isTransparent: isTransparentTag(tagName, this.dialect),
-      vueLiteral: this.top().vueLiteral || parsed.vueLiteral,
+      vueLiteral: this.top().vueLiteral || parsed.vuePre,
       scopedNames: parsed.scopedNames,
     });
     // Rendered template wrappers disappear from the output, so carry v-pre into their children.
@@ -374,15 +386,7 @@ class TemplateParser {
     const hasNoChildren = selfCloses || (isIntrinsicLower && voidElements.has(tagName));
     const isTooDeep = this.stack.length > maxOpenElements;
     if (isTooDeep && !hasNoChildren && this.observers?.rawHtml) throw new TemplateNestingLimitError();
-    if (!frame.vueLiteral && this.observers?.rawHtml) {
-      for (const binding of parsed.rawHtml ?? []) {
-        this.observers.rawHtml({
-          expression: binding.expression,
-          ...this.lineAndColumn(binding.offset),
-          scopes: [...this.stack.map((ancestor) => ancestor.scopedNames), frame.scopedNames],
-        });
-      }
-    }
+    this.notifyRawHtml(frame, parsed.rawHtml);
     this.setFrameStaticText(frame, tagName, parsed.next, selfCloses, parsed.isSelfClosing);
     if (hasNoChildren || isTooDeep) {
       this.stack.push(frame);
@@ -401,11 +405,12 @@ class TemplateParser {
   private selfClosesTag(tagName: string, isSelfClosing: boolean): boolean {
     if (!isSelfClosing) return false;
     // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
-    return (
-      this.dialect !== 'html' ||
-      foreignContentRoots.has(tagName) ||
-      this.stack.some((ancestor) => foreignContentRoots.has(ancestor.tagName))
+    if (this.dialect !== 'html' || foreignContentRoots.has(tagName)) return true;
+    // foreignObject content is parsed as HTML, so its slash is ignored.
+    const foreignAncestor = this.stack.findLast(
+      (ancestor) => foreignContentRoots.has(ancestor.tagName) || ancestor.tagName === 'foreignobject',
     );
+    return foreignAncestor !== undefined && foreignAncestor.tagName !== 'foreignobject';
   }
 
   private setFrameStaticText(
@@ -498,7 +503,6 @@ class TemplateParser {
     if (this.dialect === 'vue' && rawName === 'v-pre') parsed.vuePre = true;
     const { value, isBraced, next } = this.readAttributeValue(nameEnd);
     if (this.dialect === 'vue' && this.observers?.rawHtml) {
-      if (rawName === 'v-pre') parsed.vueLiteral = true;
       if (rawName === 'v-html' && value) {
         (parsed.rawHtml ??= []).push({ expression: decodeVueExpression(value), offset: index });
       } else {
