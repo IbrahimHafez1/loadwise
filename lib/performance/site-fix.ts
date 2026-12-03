@@ -119,6 +119,7 @@ const builderModuleLoaders: readonly (() => Promise<BuilderRegistryModule>)[] = 
   () => import('../accessibility/site-fixes/positive-tabindex.js'),
   () => import('../reliability/site-fixes/pool-timeout.js'),
   () => import('../accessibility/site-fixes/buttons.js'),
+  () => import('../accessibility/site-fixes/email-autocomplete.js'),
   () => import('../accessibility/site-fixes/viewport.js'),
   () => import('../accessibility/site-fixes/media-autoplay.js'),
   () => import('../security/site-fixes/injection.js'),

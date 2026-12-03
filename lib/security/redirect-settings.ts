@@ -1,11 +1,28 @@
 import { ts } from '../performance/engine/compiler.js';
-import { effectiveProperty, isUnshadowedGlobal, symbolOf, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import {
+  constInitializer,
+  effectiveProperty,
+  isUnshadowedGlobal,
+  staticPropertyName,
+  symbolOf,
+  unwrapExpression,
+} from '../shared/analysis/ast-semantics.js';
+import { referencesOf } from './auth-crypto/shared.js';
 import { importedFrom } from './bindings.js';
 import type { CallExpression, Expression, ObjectLiteralExpression } from 'typescript';
 import type { SecurityRuleContext } from '../shared/types.js';
 
 const methods = new Set(['get', 'head', 'options', 'delete', 'post', 'put', 'patch', 'request']);
 const axiosBodyMethods = new Set(['post', 'put', 'patch', 'postForm', 'putForm', 'patchForm']);
+const navigationParameter =
+  /^(?:to|link|url|uri|host|hostname|origin|endpoint|(?:next|destination|target|redirect|return|callback|continue|forward).*)$/i;
+const queryDataReason =
+  'The request has a fixed HTTP destination and only known encoded query fields vary. Confirm the endpoint does not use those fields to select a redirect.';
+
+interface QueryField {
+  name: string;
+  value: Expression;
+}
 
 function option(object: ObjectLiteralExpression, name: string) {
   const property = effectiveProperty(object, name, { guardSpreadGetters: true });
@@ -63,6 +80,68 @@ function clientCall(call: CallExpression, context: SecurityRuleContext) {
   return { client: binding.module, method };
 }
 
+function encodedQueryObject(expression: Expression, context: SecurityRuleContext): QueryField[] | undefined {
+  const value = unwrapExpression(expression);
+  const { checker } = context;
+  if (!ts.isCallExpression(value) || value.arguments.length !== 0) return;
+  const method = unwrapExpression(value.expression);
+  if (!ts.isPropertyAccessExpression(method) || method.name.text !== 'toString') return;
+  const receiver = unwrapExpression(method.expression);
+  const constructor = ts.isIdentifier(receiver) ? constInitializer(receiver, checker) : receiver;
+  if (!constructor || !ts.isNewExpression(constructor) || constructor.arguments?.length !== 1) return;
+  if (!isUnshadowedGlobal(unwrapExpression(constructor.expression), 'URLSearchParams', checker)) return;
+  if (ts.isIdentifier(receiver)) {
+    const declaration = checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+    const creation = declaration && ts.findAncestor(declaration, ts.isVariableStatement);
+    const use = ts.findAncestor(receiver, ts.isStatement);
+    // A fresh builder consumed in the following statement cannot have been mutated by an earlier use.
+    if (
+      !creation ||
+      creation.declarationList.declarations.length !== 1 ||
+      !use ||
+      creation.parent !== use.parent ||
+      creation.end !== use.pos ||
+      referencesOf(receiver, use, checker).length
+    )
+      return;
+  }
+  const fields = unwrapExpression(constructor.arguments[0]);
+  if (!ts.isObjectLiteralExpression(fields)) return;
+  const result: QueryField[] = [];
+  for (const property of fields.properties) {
+    if (!ts.isPropertyAssignment(property) && !ts.isShorthandPropertyAssignment(property)) return;
+    const name = staticPropertyName(property.name);
+    if (name === undefined) return;
+    result.push({ name, value: ts.isPropertyAssignment(property) ? property.initializer : property.name });
+  }
+  return result;
+}
+
+function encodedQueryFields(expression: Expression, context: SecurityRuleContext): QueryField[] | undefined {
+  const template = scalar(expression, context);
+  if (!template || !ts.isTemplateExpression(template)) return;
+  const prefix = template.head.text;
+  const queryStart = prefix.indexOf('?');
+  const fixed = queryStart >= 0 ? URL.parse(prefix.slice(0, queryStart)) : undefined;
+  if (!fixed || (fixed.protocol !== 'http:' && fixed.protocol !== 'https:') || prefix.includes('#')) return;
+  const final = template.templateSpans.at(-1);
+  if (final?.literal.text !== '') return;
+  if (template.templateSpans.length === 1 && prefix.slice(queryStart) === '?')
+    return encodedQueryObject(template.templateSpans[0].expression, context);
+
+  const fields: QueryField[] = [];
+  let separator = prefix.slice(queryStart);
+  for (const span of template.templateSpans) {
+    const name = /^[?&]([A-Za-z_][\w.-]*)=$/.exec(separator)?.[1];
+    const encoded = unwrapExpression(span.expression);
+    if (!name || !ts.isCallExpression(encoded) || encoded.arguments.length !== 1) return;
+    if (!isUnshadowedGlobal(unwrapExpression(encoded.expression), 'encodeURIComponent', context.checker)) return;
+    fields.push({ name, value: encoded.arguments[0] });
+    separator = span.literal.text;
+  }
+  return fields;
+}
+
 export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRuleContext) {
   const target = clientCall(call, context);
   if (!target || !call.arguments[0]) return;
@@ -92,13 +171,32 @@ export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRul
     (gotBudget && ts.isNumericLiteral(gotBudget) && Number(gotBudget.text) === 0)
   )
     return;
-  const trace = context.taint.trace(url, 'url');
+  const fields = encodedQueryFields(url, context);
+  const traces = fields?.map(({ name, value }) => ({ name, trace: context.taint.trace(value, 'url') }));
+  const navigation = traces?.find(({ name, trace }) => trace && navigationParameter.test(name));
+  const unresolvedNavigation = fields?.some(({ name, value }) => {
+    if (!navigationParameter.test(name)) return false;
+    const target = scalar(value, context);
+    return !target || !ts.isStringLiteralLike(target);
+  });
+  // Options on clients such as Axios and Got can contribute independent query fields.
+  const simpleOptions =
+    !call.arguments[1] ||
+    (target.client === 'fetch' &&
+      ts.isObjectLiteralExpression(call.arguments[1]) &&
+      call.arguments[1].properties.every(
+        (property) =>
+          ts.isPropertyAssignment(property) &&
+          staticPropertyName(property.name) === 'method' &&
+          ts.isStringLiteralLike(property.initializer),
+      ));
+  const trace = navigation?.trace ?? context.taint.trace(url, 'url') ?? traces?.find(({ trace }) => trace)?.trace;
   if (!trace) return;
   context.report(
     call,
     'ssrf-redirect-bypass',
     'This request uses a request-derived URL without a visible policy disabling automatic redirects. Check each redirect destination or disable automatic redirects for this client.',
-    undefined,
+    fields && !navigation && !unresolvedNavigation && simpleOptions && !configFirst ? queryDataReason : undefined,
     { taint: trace },
   );
 }

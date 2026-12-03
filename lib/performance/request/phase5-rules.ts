@@ -10,6 +10,7 @@ import { standardInterface } from '../collections/repeated.js';
 import { isProjectFunction, signatureDeclaration } from '../query-loops/service-call-resolution.js';
 import { checkMongooseMissingLean } from './mongoose-lean.js';
 import { checkNodeEventListenerLeak } from './node-event-listener-leak.js';
+import { dependsOnSymbols, forwardsKeyToQuery, listParent } from './graphql-list-lookups.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
@@ -41,7 +42,7 @@ import type {
   SourceFile,
   VariableDeclaration,
 } from 'typescript';
-import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter } from '../../shared/types.js';
 
 const MAPPING_METHODS = new Set(['map', 'flatMap']);
 const OUTPUT_METHODS = new Set(['push', 'write']);
@@ -190,30 +191,23 @@ function delegatedResolverQuery(
     ts.isMethodDeclaration(resolver) && hasGraphqlDecorator(resolver, GQL_DECORATORS)
       ? resolver.parameters.filter((parameter) => hasGraphqlDecorator(parameter, GQL_PARENT_DECORATORS))
       : resolver.parameters.slice(0, 1);
-  const symbols = new Set(
-    parents.flatMap((parameter) => bindingIdentifiers(parameter.name, [])).map((name) => valueSymbol(name, checker)),
-  );
-  symbols.delete(undefined);
-  if (symbols.size === 0) return;
-
-  function dependsOnParent(root: Node, depth = 0): boolean {
-    if (ts.isFunctionLike(root)) return false;
-    return containsMatchingNode(root, (candidate) => {
-      if (!ts.isIdentifier(candidate)) return false;
-      if (symbols.has(valueSymbol(candidate, checker))) return true;
-      const source = depth < MAX_SOURCE_DEPTH ? constSource(candidate, checker) : undefined;
-      return source !== undefined && dependsOnParent(source, depth + 1);
-    });
+  const symbols = new Set<SymbolAdapter>();
+  for (const parameter of parents) {
+    for (const name of bindingIdentifiers(parameter.name, [])) {
+      const symbol = valueSymbol(name, checker);
+      if (symbol) symbols.add(symbol);
+    }
   }
-
+  if (symbols.size === 0) return;
+  let readsList: boolean | undefined;
   let query: CallExpression | undefined;
   containsMatchingNode(resolver.body, (node) => {
-    if (
-      !ts.isCallExpression(node) ||
-      !node.arguments.some((argument) => dependsOnParent(argument)) ||
-      !callsProjectQuery(node, context)
-    )
+    if (!ts.isCallExpression(node) || !node.arguments.some((argument) => dependsOnSymbols(argument, symbols, checker)))
       return false;
+    if (!callsProjectQuery(node, context)) {
+      readsList ??= listParent(resolver, context);
+      if (!readsList || !forwardsKeyToQuery(node, symbols, { context, usesDataLoader })) return false;
+    }
     query = node;
     return true;
   });
