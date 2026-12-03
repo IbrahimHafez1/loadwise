@@ -43,6 +43,29 @@ function focusMayBeManaged(element: MarkupElement): boolean {
   );
 }
 
+function findTabIndexEdit(element: MarkupElement, entry: LoadedFile): [number, Span] | undefined {
+  const attributes = element.attributes.filter(({ name }) => name === 'tabindex');
+  if (
+    attributes.length !== 1 ||
+    !tabbableControls.has(element.tagName) ||
+    !isKnownTabStop(element) ||
+    staticAttributeText(element, 'type')?.includes('&')
+  ) {
+    return undefined;
+  }
+  const [{ line, column }] = attributes;
+  const lineStart = entry.lineStarts[line - 1];
+  const lineEnd = entry.lineStarts[line] ?? entry.text.length;
+  if (lineEnd - lineStart > maxPreviewCharacters) return undefined;
+  const offset = lineStart + column - 1;
+  tabIndexLiteral.lastIndex = offset;
+  const { indices } = tabIndexLiteral.exec(entry.text) ?? {};
+  const span = indices?.[1] ?? indices?.[2] ?? indices?.[3];
+  if (!span || span[1] > lineEnd) return undefined;
+  const value = Number(entry.text.slice(...span));
+  return Number.isSafeInteger(value) && value > 0 ? [offset, span] : undefined;
+}
+
 function indexTabIndexEdits(entry: LoadedFile): ReadonlyMap<number, Span> {
   const edits = new Map<number, Span>();
   if (isAngularTemplate(entry.absolute) || serverTemplateMarker.test(entry.text)) return edits;
@@ -51,27 +74,8 @@ function indexTabIndexEdits(entry: LoadedFile): ReadonlyMap<number, Span> {
 
   function visit(element: MarkupElement): void {
     if (focusMayBeManaged(element)) return;
-    const attributes = element.attributes.filter(({ name }) => name === 'tabindex');
-    if (
-      attributes.length === 1 &&
-      tabbableControls.has(element.tagName) &&
-      isKnownTabStop(element) &&
-      !staticAttributeText(element, 'type')?.includes('&')
-    ) {
-      const [{ line, column }] = attributes;
-      const lineStart = entry.lineStarts[line - 1];
-      const lineEnd = entry.lineStarts[line] ?? entry.text.length;
-      const offset = lineStart + column - 1;
-      if (lineEnd - lineStart <= maxPreviewCharacters) {
-        tabIndexLiteral.lastIndex = offset;
-        const { indices } = tabIndexLiteral.exec(entry.text) ?? {};
-        const span = indices?.[1] ?? indices?.[2] ?? indices?.[3];
-        if (span && span[1] <= lineEnd) {
-          const value = Number(entry.text.slice(...span));
-          if (Number.isSafeInteger(value) && value > 0) edits.set(offset, span);
-        }
-      }
-    }
+    const edit = findTabIndexEdit(element, entry);
+    if (edit) edits.set(edit[0], edit[1]);
     for (const child of element.children) visit(child);
   }
 
