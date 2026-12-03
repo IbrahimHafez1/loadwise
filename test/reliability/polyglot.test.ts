@@ -1411,6 +1411,16 @@ func (closer) ReadAll(body io.ReadCloser) ([]byte, error) {
     return io.ReadAll(body)
 }
 type client interface { Get(string) (*http.Response, error) }
+type closingBytes []byte
+func (closingBytes) ReadAll(body io.ReadCloser) ([]byte, error) {
+    defer body.Close()
+    return io.ReadAll(body)
+}
+func namedResult(url string) (io closingBytes, err error) {
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    return io.ReadAll(response.Body)
+}
 `,
     'reachable.py': `cached = None
 def global_handle(path):
@@ -1449,6 +1459,11 @@ def read(contents):
     with factory() as open:
         pass
     handle = open(contents)
+    return handle.read()
+`,
+    'walrus_binding.py': `def read(path, factory):
+    (open := factory)
+    handle = open(path)
     return handle.read()
 `,
     'member_assignment.py': `def read(path, holder):

@@ -51,6 +51,8 @@ utils:
               has: { field: alias, regex: '^open$' }
       - any: [{ kind: assignment }, { kind: for_statement }]
         has: { field: left, matches: binds-open }
+      - kind: named_expression
+        has: { field: name, matches: binds-open }
       - kind: as_pattern
         inside: { kind: with_item }
         has: { field: alias, matches: binds-open }

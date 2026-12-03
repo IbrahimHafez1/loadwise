@@ -210,6 +210,9 @@ rule:
                     field: receiver
                     has: { kind: parameter_declaration, has: { field: name, regex: '^(http|io)$' } }
                 - has:
+                    field: result
+                    has: { kind: parameter_declaration, has: { field: name, regex: '^(http|io)$' } }
+                - has:
                     field: body
                     has:
                       stopBy: { kind: func_literal }
