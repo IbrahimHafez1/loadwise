@@ -2,4 +2,4 @@
 section: Fixed
 ---
 
-Keep native schema tooling findings contextual when a companion JavaScript configuration adds separate inputs.
+Keep schema tooling findings contextual in both engines when a companion project shares the generator file, and show them as normal findings only when that project calls the generator.

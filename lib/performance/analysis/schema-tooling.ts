@@ -218,37 +218,102 @@ function runsOnlyInSchemaTooling(owner: Node, program: ProgramAdapter, checker: 
   const modes = configuredModes(root, state);
   const result = modes.size > 0 && findToolingUse({ owner, root, modes, program, checker, state });
   state.entryUses.set(owner, result);
+  if (result) {
+    const names = toolingFunctionsByFile.get(owner.parent.fileName) ?? new Set<string>();
+    names.add(owner.name.text);
+    toolingFunctionsByFile.set(owner.parent.fileName, names);
+  }
   return result;
 }
 
 const schemaToolingReason = 'Only called from the project’s configured schema-generation branch; assess tooling time.';
 
+/** Per file: how many programs reference each exported name; `*` stands for any name. */
+type ProgramUses = Map<string, Map<string, number>>;
+
+const anyExport = '*';
+// Functions classified as tooling-only, by the source file that declares them.
+const toolingFunctionsByFile = new Map<string, Set<string>>();
+
+function importedNames(statement: Statement): string[] {
+  if (ts.isImportDeclaration(statement)) {
+    const clause = statement.importClause;
+    if (clause?.isTypeOnly) return [];
+    const named = clause?.namedBindings;
+    if (clause?.name || (named && !ts.isNamedImports(named))) return [anyExport];
+    return named
+      ? named.elements
+          .filter((element) => !element.isTypeOnly)
+          .map((element) => (element.propertyName ?? element.name).text)
+      : [];
+  }
+  if (!ts.isExportDeclaration(statement) || statement.isTypeOnly) return [];
+  const exports = statement.exportClause;
+  if (!exports || !ts.isNamedExports(exports)) return [anyExport];
+  return exports.elements
+    .filter((element) => !element.isTypeOnly)
+    .map((element) => (element.propertyName ?? element.name).text);
+}
+
+function namesUsedPerFile(
+  files: readonly SourceFile[],
+  checker: CheckerAdapter,
+  resolveKey: (file: string) => string,
+): Map<string, Set<string>> {
+  const used = new Map<string, Set<string>>();
+  const addUse = (file: string, name: string) => {
+    const names = used.get(file) ?? new Set<string>();
+    names.add(name);
+    used.set(file, names);
+  };
+  const dynamic = files.some(accessesModuleDynamically);
+  for (const source of files) {
+    if (dynamic) addUse(resolveKey(source.fileName), anyExport);
+    for (const statement of source.statements) {
+      if (!(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) || !statement.moduleSpecifier)
+        continue;
+      const target = checker.getSymbolAtLocation(statement.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
+      if (!target) continue;
+      for (const name of importedNames(statement)) addUse(resolveKey(target.fileName), name);
+    }
+  }
+  return used;
+}
+
 function recordProgramFiles(
   program: ProgramAdapter,
-  programsForFile: Map<string, number>,
+  programsForFile: ProgramUses,
   resolveKey: (file: string) => string,
 ): void {
   const allFiles = program.getToolingSourceFiles?.() ?? program.getSourceFiles?.() ?? [];
-  const seen = new Set<string>();
-  for (const source of allFiles) {
-    if (source.isDeclarationFile || /[/\\]node_modules[/\\]/.test(source.fileName)) continue;
-    const key = resolveKey(source.fileName);
-    if (seen.has(key)) continue;
-    seen.add(key);
-    programsForFile.set(key, (programsForFile.get(key) ?? 0) + 1);
+  const files = allFiles.filter(
+    (source) => !source.isDeclarationFile && !/[/\\]node_modules[/\\]/.test(source.fileName),
+  );
+  const used = namesUsedPerFile(files, program.getTypeChecker(), resolveKey);
+  for (const [file, names] of used) {
+    const counts = programsForFile.get(file) ?? new Map<string, number>();
+    for (const name of names.has(anyExport) ? [anyExport] : names) counts.set(name, (counts.get(name) ?? 0) + 1);
+    programsForFile.set(file, counts);
   }
 }
 
+// A file shared with another program is only a tooling-only use when no other program references
+// the same generator; a program that reads other exports of the file does not call it.
 function clearMultiProgramSchemaToolingReason(
   findings: Iterable<Finding>,
-  programsForFile: ReadonlyMap<string, number>,
+  programsForFile: ProgramUses,
   resolveKey: (file: string) => string,
 ): void {
+  const toolingFunctions = new Map<string, Set<string>>();
+  for (const [file, names] of toolingFunctionsByFile) toolingFunctions.set(resolveKey(file), names);
+  toolingFunctionsByFile.clear();
   for (const finding of findings) {
     if (finding.contextualReason !== schemaToolingReason || !finding.file) continue;
-    if ((programsForFile.get(resolveKey(finding.file)) ?? 0) > 1) {
-      delete finding.contextualReason;
-    }
+    const key = resolveKey(finding.file);
+    const counts = programsForFile.get(key);
+    const wildcard = counts?.get(anyExport) ?? 0;
+    const shared = [...(toolingFunctions.get(key) ?? [])].some((name) => (counts?.get(name) ?? 0) + wildcard > 1);
+    if (shared || !toolingFunctions.has(key)) delete finding.contextualReason;
   }
 }
 
@@ -259,3 +324,4 @@ export {
   runsOnlyInSchemaTooling,
   schemaToolingReason,
 };
+export type { ProgramUses };

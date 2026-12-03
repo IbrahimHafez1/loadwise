@@ -105,6 +105,16 @@ test('the native engine classifies the same full-project schema fixture', (conte
     assert.equal(found[0].line, 4);
     assert.equal(found[0].contextualReason, undefined);
   }
+  const versionConsumer = {
+    'companion.js': "import { version } from './schema.js';\nexport const current = version;",
+    'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
+  };
+  for (const engine of ['native', 'js']) {
+    const tool = `${generator}\nexport const version = 1;`;
+    const found = scanFixture(context, { engine, tool, extra: versionConsumer, discover: true });
+    assert.equal(found.length, 1);
+    assert.match(reasonOf(found[0]), /schema-generation branch/);
+  }
 });
 
 test('partial input and public packages retain visible filesystem findings', (context) => {

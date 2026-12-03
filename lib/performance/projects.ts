@@ -496,7 +496,7 @@ function scanSources({
   // Several configs can include the same file, which must report once.
   const sharesFilesAcrossConfigs = [project].flat().length > 1;
   const mergesFindings = sharesFilesAcrossConfigs || entries.some(({ companion }) => companion);
-  const programsForFile = new Map<string, number>();
+  const programsForFile = new Map<string, Map<string, number>>();
 
   function createSharedLibs(): SharedLibs {
     return {

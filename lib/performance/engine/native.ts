@@ -192,13 +192,13 @@ function scanNative({
   let enableSchemaTooling: (adapter: ProgramAdapter) => void;
   let recordProgramFiles: (
     adapter: ProgramAdapter,
-    programsForFile: Map<string, number>,
+    programsForFile: Map<string, Map<string, number>>,
     resolveKey: (file: string) => string,
   ) => void;
   // Chosen once the native syntax is selected, because the default analyzer loads its rules lazily.
   let selectedAnalyzers: SourceAnalyzer[] = [];
   const visitedConfigs = new Set<string>();
-  const programsForFile = new Map<string, number>();
+  const programsForFile = new Map<string, Map<string, number>>();
   let usesReferences = false;
   const multipleProjects = [project].flat().length > 1;
   const notedRootFiles = new Set<string>();
