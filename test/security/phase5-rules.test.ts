@@ -521,6 +521,30 @@ test('origin predicates must return the membership result directly', () => {
   assert.deepEqual(matches, [true, false, false, false]);
 });
 
+test('origin prefix rejects origins reassigned in their declaring function', () => {
+  const source = [
+    'function prepare(origin: string) {',
+    '  const target = `${origin}/status`;',
+    "  origin = 'https://ready.example';",
+    '  return () => {',
+    "    if (['https://ready.example'].includes(origin)) {",
+    '      return fetch(target);',
+    '    }',
+    '  };',
+    '}',
+  ].join('\n');
+  const matched = withProgram(source, {}, (program, sourceFile) => {
+    let result = false;
+    walkNodes(sourceFile, (node) => {
+      if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'fetch') {
+        result = isAllowedOriginPrefix(node, node.arguments[0], program.getTypeChecker());
+      }
+    });
+    return result;
+  });
+  assert.equal(matched, false);
+});
+
 test('fixed request destinations distinguish query data, first-hop authorization and redirect policy', () => {
   const source = [
     "function approved(origin: string) { const allowed = ['https://ready.example', 'https://backup.example']; return allowed.includes(origin); }",

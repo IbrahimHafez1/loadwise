@@ -101,7 +101,14 @@ function stableIdentifier(
   const symbol = checker.getSymbolAtLocation(value);
   const declaration = symbol?.valueDeclaration;
   if (!symbol || !declaration || !(ts.isParameter(declaration) || constantDeclaration(value, checker))) return;
-  if (!isReassigned(scopeOf(sink), symbol, checker, properties)) return value;
+  const sinkScope = scopeOf(sink);
+  const declarationScope = scopeOf(declaration);
+  if (
+    !isReassigned(sinkScope, symbol, checker, properties) &&
+    (declarationScope === sinkScope || !isReassigned(declarationScope, symbol, checker, properties))
+  ) {
+    return value;
+  }
 }
 
 function sameValue(node: Expression | undefined, reference: Expression | undefined, checker: CheckerAdapter): boolean {
@@ -462,12 +469,15 @@ function isAllowedOriginPrefix(sink: Node, expression: Expression, checker: Chec
     originDeclaration && ts.isBindingElement(originDeclaration)
       ? ts.findAncestor(originDeclaration, ts.isVariableDeclaration)
       : undefined;
+  const originScope = originDeclaration ? scopeOf(originDeclaration) : undefined;
+  const sinkScope = scopeOf(sink);
   const origin =
     stableIdentifier(originValue, sink, checker) ??
     (originSymbol &&
     binding &&
     binding.parent.flags & ts.NodeFlags.Const &&
-    !isReassigned(scopeOf(sink), originSymbol, checker)
+    !isReassigned(sinkScope, originSymbol, checker) &&
+    (!originScope || originScope === sinkScope || !isReassigned(originScope, originSymbol, checker))
       ? originValue
       : undefined);
   return (
