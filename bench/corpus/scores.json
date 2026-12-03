@@ -998,14 +998,14 @@
       "recall": 1
     },
     "sec/express-cookie-auth-missing-csrf": {
-      "tp": 4,
+      "tp": 2,
       "fp": 6,
-      "missed": 0,
+      "missed": 2,
       "unlabelled": 0,
-      "findings": 10,
+      "findings": 8,
       "contextual": 4,
-      "precision": 0.4,
-      "recall": 1
+      "precision": 0.25,
+      "recall": 0.5
     },
     "sec/knex-raw-dynamic-text": {
       "tp": 0,
@@ -1170,12 +1170,12 @@
     "sec/path-traversal": {
       "tp": 0,
       "fp": 3,
-      "missed": 0,
+      "missed": 4,
       "unlabelled": 2,
       "findings": 5,
       "contextual": 11,
       "precision": 0,
-      "recall": null
+      "recall": 0
     },
     "sec/insecure-cipher": {
       "tp": 0,
@@ -1909,7 +1909,7 @@
     "directus sec/express-cookie-auth-missing-csrf api/src/auth/drivers/openid.ts:474": true,
     "directus sec/express-cookie-auth-missing-csrf api/src/auth/drivers/saml.ts:213": true,
     "directus sec/express-cookie-auth-missing-csrf api/src/controllers/auth.ts:141": true,
-    "directus sec/express-cookie-auth-missing-csrf api/src/controllers/shares.ts:54": true,
+    "directus sec/express-cookie-auth-missing-csrf api/src/controllers/shares.ts:54": false,
     "directus a11y/a11y-img-missing-alt app/src/layouts/kanban/kanban.vue:235": true,
     "directus a11y/a11y-img-missing-alt app/src/interfaces/input-rich-text-html/drawers/image-drawer.vue:34": true,
     "directus a11y/a11y-viewport-zoom-disabled app/index.html:7": true,
@@ -2349,7 +2349,7 @@
     "juice-shop sec/escape-replace-incomplete lib/utils.ts:41": true,
     "juice-shop sec/ssrf-redirect-bypass routes/profileImageUrlUpload.ts:24": true,
     "juice-shop sec/express-cookie-auth-missing-csrf lib/insecurity.ts:192": true,
-    "juice-shop sec/express-cookie-auth-missing-csrf server.ts:321": true,
+    "juice-shop sec/express-cookie-auth-missing-csrf server.ts:707": false,
     "juice-shop a11y/a11y-img-missing-alt frontend/src/app/score-board/score-board.component.html:41": true,
     "juice-shop a11y/a11y-html-missing-lang frontend/src/assets/private/threejs-demo.html:2": true,
     "medusa perf/array-repeated-find packages/core/core-flows/src/cart/steps/upsert-tax-lines-for-items.ts:155": true,

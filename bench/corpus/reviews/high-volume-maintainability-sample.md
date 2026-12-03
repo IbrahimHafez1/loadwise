@@ -26,3 +26,7 @@ The eligible counts are after excluding contextual and labelled findings, before
 | [Outline document store, line 1](https://github.com/outline/outline/blob/ee3c88bc14a6f1bf91ce5230272d0b6d5062db89/app/stores/DocumentsStore.ts#L1)                                    | `large-module`           | Actionable. The 895-line store combines query views, archive and draft filtering, document relationships and write operations. These responsibilities offer a clearer review boundary than file length alone.                                           |
 
 Six findings warrant review and two were judged intentional in this sample. The repository choice, one-file limit, and contextual exclusions limit the result to these eight sites. These decisions are separate from the saved scorecard and establish no population-wide precision estimate.
+
+## Known false positive: exported helper reached only from script entries
+
+Novu `apps/api/admin/make-json-backup.ts:16` ([issue #465](https://github.com/IbrahimHafez1/loadwise/issues/465)) stays a documented false positive for `stray-console`. The `console.log` sits in the exported `makeJsonBackup` helper, which only the `admin:*` script entries reach. The rule runs per file, before the import graph exists, and in changed-files mode importers are never parsed. Proving that no production module imports the helper would need a post-pass over the full edge list or a new package-wide parse, so it is intentionally not built. A path or sibling-of-entry heuristic would also silence real production findings.

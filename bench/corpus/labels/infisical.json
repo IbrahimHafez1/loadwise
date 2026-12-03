@@ -13,7 +13,7 @@
     "file": "backend/src/services/pki-sync/pki-sync-certificate-map-fns.ts",
     "line": 89,
     "verdict": "missed",
-    "note": "findOne per certificate inside a loop"
+    "note": "Known miss (issue 484). findOne per certificate inside a loop. The caller gets a Pick<> method from a project-local factory that delegates to a second factory. Following the factory body through that chain is fragile, and the in-memory twin has the identical type."
   },
   {
     "pillar": "sec",

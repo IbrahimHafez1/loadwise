@@ -340,24 +340,24 @@
     "ruleId": "path-traversal",
     "file": "routes/fileServer.ts",
     "line": 32,
-    "verdict": "fp",
-    "note": "file name is checked for slashes and an allowlisted extension before resolve"
+    "verdict": "tp",
+    "note": "True positive on Windows hosts (issue 486): file name is checked for slashes and an allowlisted extension before resolve, but a slash-only rejection is bypassable with a backslash traversal or a drive prefix."
   },
   {
     "pillar": "sec",
     "ruleId": "path-traversal",
     "file": "routes/keyServer.ts",
     "line": 14,
-    "verdict": "fp",
-    "note": "file name containing a slash is rejected, so it cannot leave the directory"
+    "verdict": "tp",
+    "note": "True positive on Windows hosts (issue 486): file name containing a slash is rejected, but a slash-only rejection is bypassable with a backslash traversal or a drive prefix."
   },
   {
     "pillar": "sec",
     "ruleId": "path-traversal",
     "file": "routes/logfileServer.ts",
     "line": 14,
-    "verdict": "fp",
-    "note": "file name containing a slash is rejected, so it cannot leave the directory"
+    "verdict": "tp",
+    "note": "True positive on Windows hosts (issue 486): file name containing a slash is rejected, but a slash-only rejection is bypassable with a backslash traversal or a drive prefix."
   },
   {
     "pillar": "sec",
@@ -372,8 +372,8 @@
     "ruleId": "path-traversal",
     "file": "routes/quarantineServer.ts",
     "line": 14,
-    "verdict": "fp",
-    "note": "file name containing a slash is rejected, so it cannot leave the directory"
+    "verdict": "tp",
+    "note": "True positive on Windows hosts (issue 486): file name containing a slash is rejected, but a slash-only rejection is bypassable with a backslash traversal or a drive prefix."
   },
   {
     "pillar": "sec",
@@ -603,8 +603,8 @@
     "pillar": "sec",
     "ruleId": "express-cookie-auth-missing-csrf",
     "file": "server.ts",
-    "line": 321,
-    "verdict": "tp",
-    "note": "Express installs the cookie parser and uses cookie-authenticated requests on state-changing routes without a dedicated CSRF check at the application boundary."
+    "line": 707,
+    "verdict": "missed",
+    "note": "Known miss (issue 471). POST /profile is registered at server.ts:707 and updateUserProfile reads req.cookies.token to update the username, with no CSRF check. The cookie parser is installed at server.ts:321. Other routes use security.isAuthorized(), which uses express-jwt and reads the Authorization header, so they do not establish ambient cookie auth."
   }
 ]
