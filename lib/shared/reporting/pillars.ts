@@ -331,7 +331,10 @@ function namesIn(list: string, flag: string): Set<string> {
     .map((item) => item.trim())
     .filter(Boolean)) {
     const checker = pillars.find(({ name, jsonKey }) => selector === name || selector === jsonKey);
-    if (!checker) throw new Error(`Unknown ${flag} name "${selector}"; use ${pillarNames.join(', ')}.`);
+    if (!checker) {
+      const quotedSelector = JSON.stringify(selector).replaceAll(/[\u0085\u2028\u2029]/g, ' ');
+      throw new Error(`Unknown ${flag} name ${quotedSelector}; use ${pillarNames.join(', ')}.`);
+    }
     names.add(checker.name);
   }
   return names;
