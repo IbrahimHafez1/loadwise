@@ -109,7 +109,10 @@ const polyglotRules = [
   'java-shared-date-format',
   'kotlin-run-blocking-in-suspend',
   'python-bare-except',
+  'python-mutated-mutable-default',
   'python-swallowed-exception',
+  'rust-blocking-std-in-async',
+  'rust-mutex-guard-across-await',
   'rust-unwrap-in-production',
 ];
 
@@ -189,6 +192,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'prisma-transaction-client-escape': 'critical',
   'promise-return-escapes-catch': 'high',
   'python-bare-except': 'medium',
+  'python-mutated-mutable-default': 'medium',
   'python-swallowed-exception': 'medium',
   'query-runner-not-released': 'critical',
   'react-async-effect-callback': 'medium',
@@ -200,6 +204,8 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'retry-without-backoff': 'medium',
   'return-in-finally': 'high',
   'return-newline': 'high',
+  'rust-blocking-std-in-async': 'medium',
+  'rust-mutex-guard-across-await': 'medium',
   'rust-unwrap-in-production': 'medium',
   'sql-insert-truncated-at-semicolon': 'high',
   'stream-pipe-unhandled-error': 'high',
@@ -315,6 +321,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'promise-return-escapes-catch':
     'Returning a promise directly from a protected try block can bypass its catch on rejection.',
   'python-bare-except': 'A bare except also catches SystemExit and KeyboardInterrupt, hiding shutdowns and bugs.',
+  'python-mutated-mutable-default': 'A function directly mutates an object shared as a default argument between calls.',
   'python-swallowed-exception': 'A Python except block only passes, so the failure is dropped silently.',
   'query-runner-not-released':
     'A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.',
@@ -333,6 +340,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'retry-without-backoff': 'A retry loop calls the network again with no delay between attempts.',
   'return-in-finally': 'Returning from finally can replace a pending return value or suppress a thrown error.',
   'return-newline': 'A line break after return ends the statement before the apparent return value.',
+  'rust-blocking-std-in-async': 'An async Rust function directly executes a synchronous standard-library call.',
+  'rust-mutex-guard-across-await': 'A standard Rust MutexGuard remains live across an await.',
   'rust-unwrap-in-production': 'Rust code outside tests calls unwrap(), turning an Err or None into a panic.',
   'sql-insert-truncated-at-semicolon': 'A SQL dump parser ends INSERT values at a semicolon inside quoted text.',
   'stream-pipe-unhandled-error':
