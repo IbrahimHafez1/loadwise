@@ -36,12 +36,26 @@ function isTempRoot(directory: string): boolean {
   return realDirectory(directory) === realTemporaryDirectory();
 }
 
+// A path that does not exist yet, such as a file an ignore rule is asked about, keeps the real
+// spelling of its nearest existing ancestor so it compares with a resolved base.
+function realExistingPrefix(target: string): string {
+  const missing: string[] = [];
+  for (let current = path.resolve(target); ; current = path.dirname(current)) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...missing.reverse());
+    } catch {
+      if (current === path.dirname(current)) return path.resolve(target);
+      missing.push(path.basename(current));
+    }
+  }
+}
+
 // Keep a named symlink under the base. Compare real parent directories only when the
 // base and file use different spellings, such as a symlinked macOS temporary root.
 function relativeToBase(base: string, file: string): string {
   let relativeFile = path.relative(base, file);
   if (relativeFile.startsWith('..') || path.isAbsolute(relativeFile)) {
-    const realFileParent = realDirectory(path.dirname(file));
+    const realFileParent = realExistingPrefix(path.dirname(file));
     relativeFile = path.relative(realDirectory(base), path.join(realFileParent, path.basename(file)));
   }
   return relativeFile.split(path.sep).join('/');

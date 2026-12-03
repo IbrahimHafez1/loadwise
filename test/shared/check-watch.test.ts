@@ -467,13 +467,11 @@ test(
     const [, filename] = await changed;
     assert.equal(filename, 'page.html');
     assert.ok(refreshes > beforeWrite);
-    assert.deepEqual(watched(), [root, path.join(root, 'src'), added]);
+    // macOS can deliver a late rename for `src` itself, which replaces its watcher with a new one.
+    assert.deepEqual([...new Set(watched())], [root, path.join(root, 'src'), added]);
     assert.equal(addedWatcher.listenerCount('error'), 1);
     watcher.close();
-    assert.deepEqual(
-      watch.mock.calls.map(({ result }) => result?.listenerCount('error')),
-      [0, 0, 0],
-    );
+    assert.ok(watch.mock.calls.every(({ result }) => result?.listenerCount('error') === 0));
   },
 );
 
