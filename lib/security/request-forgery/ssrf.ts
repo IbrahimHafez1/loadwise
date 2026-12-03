@@ -263,9 +263,12 @@ function optionsMutatedOrEscaped(
   if (!hazards.length) return false;
   if (scopeOf(declaration) !== scopeOf(use)) return true;
   const useStart = use.getStart();
-  // A loop that also declares the options builds a fresh object each pass, so only outer loops carry a mutation over.
+  // A loop body that also declares the options builds a fresh object each pass; a `for` initializer runs once, so that loop carries it.
   const loops = enclosingLoops(use).filter(
-    (loop) => declaration.getStart() < loop.getStart() || declaration.getEnd() > loop.getEnd(),
+    (loop) =>
+      declaration.getStart() < loop.getStart() ||
+      declaration.getEnd() > loop.getEnd() ||
+      (ts.isForStatement(loop) && loop.initializer === declaration.parent),
   );
   return hazards.some(
     ({ node, inNestedFunction }) =>

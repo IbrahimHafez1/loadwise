@@ -140,6 +140,12 @@ test('an options object that is mutated or aliased no longer proves the SSRF-fil
   assert.equal(sharedResult[0].ruleId, ruleId);
   assert.equal(sharedResult[0].line, 5);
   assert.equal(sharedResult[0].column, sharedAcrossIterations.indexOf('axios.get') + routePrefixLength + 1);
+  const forInitializerOptions = `for (const options: Record<string, unknown> = ${agents}; req.body.more; ) { await axios.get(req.body.url, options); options.httpsAgent = undefined; }`;
+  const forInitializerResult = findings(expressRoute(forInitializerOptions, filterImport));
+  assert.equal(forInitializerResult.length, 1, forInitializerOptions);
+  assert.equal(forInitializerResult[0].ruleId, ruleId);
+  assert.equal(forInitializerResult[0].line, 5);
+  assert.equal(forInitializerResult[0].column, forInitializerOptions.indexOf('axios.get') + routePrefixLength + 1);
   const sharedModuleOptions = `const options = ${agents};`;
   assert.equal(
     findings(expressRoute('await axios.get(req.body.url, options);', `${filterImport} ${sharedModuleOptions}`)).length,
