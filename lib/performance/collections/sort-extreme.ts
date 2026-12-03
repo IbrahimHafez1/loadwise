@@ -136,6 +136,29 @@ function isNumberType(type: TypeAdapter, allowMissing: boolean): boolean {
   );
 }
 
+function checkDefaultNumericSort(call: CallExpression, { checker, report }: PerformanceRuleContext): void {
+  const method = call.expression;
+  if (call.arguments.length || !ts.isPropertyAccessExpression(method) || !isStandardArrayCall(call, checker)) return;
+  const receiver = checker.getTypeAtLocation(method.expression);
+  const arrays = receiver.isUnion() ? (receiver.types ?? []) : [receiver];
+  if (
+    !arrays.length ||
+    !arrays.every((array) => {
+      if (!checker.isArrayType(array)) return false;
+      const [element] = checker.getTypeArguments(array);
+      return element !== undefined && isNumberType(element, false);
+    })
+  )
+    return;
+
+  report(
+    method.name,
+    'numeric-array-default-sort',
+    'Without a comparator, this array sorts numbers as strings, so 10 sorts before 2.',
+    'Confirm whether lexicographic order is intentional before choosing a numeric comparator and a policy for NaN.',
+  );
+}
+
 function checkSortExtreme(call: CallExpression, { checker, report }: PerformanceRuleContext): void {
   const method = call.expression;
   if (
@@ -179,4 +202,4 @@ function checkSortExtreme(call: CallExpression, { checker, report }: Performance
   );
 }
 
-export { checkSortExtreme };
+export { checkDefaultNumericSort, checkSortExtreme };

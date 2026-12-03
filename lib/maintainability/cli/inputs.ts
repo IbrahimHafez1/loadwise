@@ -62,7 +62,7 @@ function noteMissingBase(diagnostic: Diagnostic): void {
 function listFiles(
   root: string,
   exclude: readonly string[] = [],
-  isIgnored: (file: string) => boolean = () => false,
+  isIgnored: (file: string, subtree?: boolean) => boolean = () => false,
   gitEntries?: GitEntrySource,
 ): string[] {
   const directory = path.resolve(root);
@@ -75,7 +75,7 @@ function listFiles(
   function ignoredFolder(relative: string): boolean {
     const name = path.posix.basename(relative);
     return (
-      isIgnored(relative) ||
+      isIgnored(relative, true) ||
       ignoredFolders.has(name) ||
       isBuildOutputFolder(directory, relative) ||
       (name === 'venv' && fs.existsSync(path.join(directory, relative, 'pyvenv.cfg')))
@@ -94,17 +94,20 @@ function listFiles(
     folders.set(relative, permitted);
     return permitted;
   }
-  function ignoredFile(relative: string): boolean {
-    return exclusions.has(relative) || isIgnored(relative) || /(?:\.min\.(?:[cm]?js|css)|\.map)$/i.test(relative);
+  function ignoredPath(relative: string, subtree = false): boolean {
+    return (
+      exclusions.has(relative) || isIgnored(relative, subtree) || /(?:\.min\.(?:[cm]?js|css)|\.map)$/i.test(relative)
+    );
   }
   function addGitEntries(relative: string, entries: readonly string[]): void {
     for (const name of entries) {
       if (!name) continue;
       const file = path.posix.join(relative, name);
-      if (ignoredFile(file) || !safeFolder(path.posix.dirname(file))) continue;
+      const ignored = ignoredPath(file);
+      if ((ignored && ignoredPath(file, true)) || !safeFolder(path.posix.dirname(file))) continue;
       const absolute = path.join(directory, file);
       const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
-      if (stat?.isFile()) files.add(file);
+      if (stat?.isFile() && !ignored) files.add(file);
       else if (stat?.isDirectory() && safeFolder(file) && fs.existsSync(path.join(absolute, '.git'))) scan(file, true);
     }
   }
@@ -122,7 +125,7 @@ function listFiles(
     }
     for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
       const file = path.posix.join(relative, entry.name);
-      if (ignoredFile(file)) continue;
+      if (ignoredPath(file, entry.isDirectory())) continue;
       if (entry.isFile()) files.add(file);
       else if (entry.isDirectory() && !ignoredFolder(file)) {
         scan(file, fs.existsSync(path.join(directory, file, '.git')));

@@ -1224,6 +1224,51 @@ test('nested folder severity overrides parent-reported findings for its files an
   );
 });
 
+test('editor actions show the ownership note before applying an email autocomplete fix', async (context) => {
+  const file = 'profile.html';
+  const before = '<input type="email" id="email" name="email" aria-label="Email">';
+  const workspace = createWorkspace(temporaryBase(), 'profile', { 'tsconfig.json': '{}', [file]: before });
+  const ruleId = 'a11y-input-missing-autocomplete';
+  const note = 'Confirm this field collects the current user’s own email address.';
+  writeReport(workspace, 'a11y.json', [
+    {
+      file,
+      line: 1,
+      column: 1,
+      ruleId,
+      message: 'Missing autocomplete.',
+      fix: {
+        requiresReview: true,
+        requiresExplicitSelection: true,
+        note,
+        changes: [{ file, line: 1, before, after: before.replace('>', ' autocomplete="email">') }],
+      },
+    },
+  ]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, file);
+  await until(() => codes(client.diagnostics.get(uri)).includes(ruleId), 'email diagnostic');
+  const [review] = (await codeActions(client, uri, 0)).map(record);
+  assert.equal(review.title, 'Review fix: ' + ruleId);
+  assert.equal(review.isPreferred, false);
+  assert.equal(review.edit, undefined);
+  const [lens] = list(await client.request('textDocument/codeLens', { textDocument: { uri } }));
+  assert.equal(record(record(lens).command).title, review.title);
+  assert.deepEqual(await codeActions(client, uri, 0, ['source.fixAll']), []);
+
+  const execute = (action: unknown) => client.request('workspace/executeCommand', record(record(action).command));
+  await execute(review);
+  const requests = (name: string) => client.serverRequests.filter(({ method }) => method === name);
+  assert.equal(record(requests('window/showMessageRequest').at(-1)?.params).message, note);
+  assert.equal(requests('workspace/applyEdit').length, 0);
+
+  client.onRequest('window/showMessageRequest', () => ({ title: 'Apply fix' }));
+  await execute(lens);
+  const edits = requests('workspace/applyEdit');
+  assert.equal(edits.length, 1);
+  assert.match(JSON.stringify(edits[0].params), /autocomplete/);
+});
+
 test('a refused multi-file edit without a failure index warns that earlier changes may remain', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',

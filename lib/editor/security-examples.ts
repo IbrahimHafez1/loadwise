@@ -23,6 +23,10 @@ const phase5Examples: Record<string, readonly string[]> = {
     "const secret = process.env.JWT_SECRET;\nif (!secret) throw new Error('Missing JWT_SECRET');\nconst token = jwt.sign({ sub: userId }, secret, { expiresIn: '15m' });",
     'Load a high-entropy >= 256-bit secret from environment or KMS instead of a weak literal.',
   ],
+  'kysely-scope-unverified': [
+    "const invoices = await db.selectFrom('invoice')\n  .where('organizationId', '=', requireOrg())\n  .selectAll()\n  .execute();",
+    'Use the scoped field and the authorization helper named by the Kysely policy.',
+  ],
   'server-action-missing-auth': [
     "'use server';\nexport async function deleteAccount(id: string) {\n  const session = await auth();\n  if (!session) throw new Error('Unauthorized');\n  await db.user.delete({ where: { id } });\n}",
     'Verify the caller session before mutating state in a Server Action.',
