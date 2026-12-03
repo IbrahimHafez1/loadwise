@@ -74,6 +74,55 @@ test('listener leak recognizes request-local file streams with a matching teardo
   );
 });
 
+test('listener leak skips one listener per emitter in a top-level loop over a fixed literal', () => {
+  const source = `declare function spawn(command: string): { on(event: string, handler: (error: Error) => void): void };
+    declare const dynamicChildren: ReturnType<typeof spawn>[];
+    const first = spawn('tsc');
+    const second = spawn('app');
+    const pairs = [['tsc watch', first], ['app watch', second]] as const;
+    for (const [name, child] of [['tsc watch', first], ['app watch', second]] as const) {
+      child.on('error', () => console.log(name));
+    }
+    for (const [name, child] of pairs) {
+      child.on('error', () => console.log(name));
+    }
+    for (const child of dynamicChildren) {
+      child.on('error', () => {}); // report
+    }
+    for (const child of [first, first]) {
+      child.on('error', () => {}); // report
+    }
+    for (const child of [first]) {
+      child.on('error', () => {}); // report
+    }
+    export function restart() {
+      for (const child of [first, second]) {
+        child.on('error', () => {}); // report
+      }
+    }
+    const grown = [first, second];
+    grown.push(first);
+    for (const child of grown) {
+      child.on('error', () => {}); // report
+    }
+    for (let child of [first, second]) {
+      child = first;
+      child.on('error', () => {}); // report
+    }
+    const wrapped = { bus: first };
+    const alias = { bus: first };
+    for (const child of [wrapped, alias]) {
+      child.bus.on('error', () => {}); // report
+    }`;
+  const expected = source.split('\n').flatMap((line, index) => (line.includes('// report') ? [index + 1] : []));
+  assert.deepEqual(
+    lint(source)
+      .filter((finding) => finding.ruleId === 'node-event-listener-leak')
+      .map(({ line }) => line),
+    expected,
+  );
+});
+
 test('listener leak recognizes per-render elements created by a mapped list', () => {
   const source = `const sharedButton = document.createElement('button');
     const retained: HTMLButtonElement[] = [];

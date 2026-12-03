@@ -1,4 +1,5 @@
 import type { Finding, RulePolicy } from '../types.js';
+import type { DeclarativeImportRule } from '../declarative-rule-packs.js';
 import type { IgnorePattern } from '../system/glob.js';
 
 export type RuleOptionValue = number | boolean | string | readonly string[];
@@ -18,12 +19,14 @@ export interface ConfigOverride {
 /** The contents of loadwise.config.json once validated. */
 export interface LoadwiseConfig {
   $schema?: string;
+  extends?: string;
   checkers?: string[];
   ignore?: IgnorePattern[];
   rules?: Record<string, RuleSetting>;
   overrides?: ConfigOverride[];
   performance?: RulePolicy;
   maintainability?: RulePolicy;
+  rulePacks?: string[];
   security?: SecurityPolicy;
 }
 
@@ -43,6 +46,8 @@ export interface LoadedConfig {
   filename: string;
   directory: string;
   config: LoadwiseConfig;
+  parent?: LoadedConfig;
+  declarativeRules?: readonly DeclarativeImportRule[];
 }
 
 /**
@@ -61,6 +66,7 @@ export interface LoadwiseSettings {
   maintainability: RulePolicy | undefined;
   security: SecurityPolicy | undefined;
   checkers: string[] | undefined;
+  declarativeRules?: readonly DeclarativeImportRule[];
   /** Returns the effective per-rule options for a rule and optional relative file path, if any. */
   ruleOptions(ruleId: string, relativeFile?: string): RuleOptions | undefined;
   /** True when the global rule or any file override could enable this rule. */

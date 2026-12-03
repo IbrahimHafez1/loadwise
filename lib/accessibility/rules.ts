@@ -11,16 +11,19 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
+import { buttonMissingName, nestedInteractive } from './native-interactive.js';
 import { hasPageScriptingOrStyles, mediaAutoplay, videoCaptionsReview } from './media-rules.js';
 import { placeholderLinkAction, roleMissingChecked } from './interaction-semantics.js';
 import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
 import type { DocumentReferenceContext } from './document-reference-rules.js';
 import { dataTableMissingHeaders } from './table-headers.js';
 import {
+  contentSettingAttributes,
   finding,
   hasAttribute,
   isHiddenFromAssistiveTechnology,
   isPossiblyHidden,
+  isPresentationalRole,
   isStaticValue,
   mayPreventTabFocus,
   maySupplyName,
@@ -80,7 +83,6 @@ const genericLinkTexts: ReadonlySet<string> = new Set([
   'this link',
 ]);
 // Attributes that put other content into a link than the literal text the source shows.
-const contentSettingAttributes: readonly string[] = ['v-html', 'v-text', 'innerhtml', 'textcontent', 'innertext'];
 const personalDataNames: ReadonlySet<string> = new Set([
   'email',
   'emailaddress',
@@ -144,13 +146,6 @@ function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleCo
 
 function hasAccessibleNameAttribute(element: MarkupElement): boolean {
   return hasAttribute(element, 'aria-label') || hasAttribute(element, 'aria-labelledby');
-}
-
-function isPresentationalRole(element: MarkupElement): boolean {
-  const role = attributeNamed(element, 'role');
-  if (!role) return false;
-  if (role.value.kind === 'dynamic') return true;
-  return ['presentation', 'none'].includes(role.value.text.trim().toLowerCase());
 }
 
 function isImageWithoutAlt(element: MarkupElement): boolean {
@@ -511,7 +506,9 @@ const inputMissingAutocomplete: ElementRule = (element, context) => {
 const elementRules: readonly ElementRule[] = [
   dataTableMissingHeaders,
   imgMissingAlt,
+  buttonMissingName,
   buttonMissingType,
+  nestedInteractive,
   clickableNonInteractive,
   invalidAria,
   invalidIdReference,
