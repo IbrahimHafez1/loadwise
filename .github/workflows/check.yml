@@ -140,7 +140,7 @@ jobs:
 
   # Ubuntu + Node 24 shards run on every push and pull request, unless a busy queue moves them into `passed`.
   check:
-    name: tests (ubuntu-latest, node 24, shard ${{ matrix.shard }}/3)
+    name: tests (ubuntu-latest, node 24, shard ${{ matrix.shard }}/4)
     needs: scope
     if: needs.scope.outputs.serial != 'true'
     runs-on: ubuntu-latest
@@ -148,7 +148,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -165,7 +165,7 @@ jobs:
         if: matrix.shard == 1 && needs.scope.outputs.package-smoke == 'true'
         run: node dist/scripts/pack-smoke.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
+        run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
       - name: Run representative recall cases
         if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.docs-only != 'true' && matrix.shard == 1 && !cancelled() && steps.build.outcome == 'success' }}
         run: |
@@ -174,7 +174,7 @@ jobs:
 
   # Node 22 and Windows run on main pushes and on OS/packaging/CI-sensitive PRs (or with the `full-ci` label).
   check-compat:
-    name: tests (${{ matrix.os }}, node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
+    name: tests (${{ matrix.os }}, node ${{ matrix.node }}, shard ${{ matrix.shard }}/4)
     needs: scope
     if: needs.scope.outputs.full-matrix != 'false'
     runs-on: ${{ matrix.os }}
@@ -186,9 +186,11 @@ jobs:
           - { os: ubuntu-latest, node: 22, shard: 1 }
           - { os: ubuntu-latest, node: 22, shard: 2 }
           - { os: ubuntu-latest, node: 22, shard: 3 }
+          - { os: ubuntu-latest, node: 22, shard: 4 }
           - { os: windows-latest, node: 24, shard: 1 }
           - { os: windows-latest, node: 24, shard: 2 }
           - { os: windows-latest, node: 24, shard: 3 }
+          - { os: windows-latest, node: 24, shard: 4 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -205,7 +207,7 @@ jobs:
         if: matrix.os == 'windows-latest' && matrix.shard == 1 && needs.scope.outputs.package-smoke == 'true'
         run: node dist/scripts/pack-smoke.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
+        run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
 
   # Each macOS runner covers a shard of both engines from the same checkout and build. Pull requests run it only
   # with the `full-ci` label.
@@ -242,11 +244,15 @@ jobs:
           PERF_CHECK_TEST_NATIVE: '1'
 
   native-engine:
-    name: performance tests on the native engine
+    name: performance tests on the native engine (shard ${{ matrix.shard }}/2)
     needs: scope
     if: needs.scope.outputs.docs-only != 'true' && needs.scope.outputs.serial != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -258,7 +264,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: >-
-          node --import ./dist/test/manual-session.js --test --test-concurrency=2
+          node --import ./dist/test/manual-session.js --test --test-shard=${{ matrix.shard }}/2 --test-concurrency=2
           dist/test/performance/*.test.js dist/test/performance/*/*.test.js
           dist/test/shared/analysis/ast-semantics.test.js
           dist/test/reliability/switch-exhaustive.test.js

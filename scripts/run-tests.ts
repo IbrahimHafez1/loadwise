@@ -1,5 +1,5 @@
 // Runs the test suite: `npm test` and each CI shard share this one list of test files.
-// Full-suite CI uses --ci-shard=1/3 for stable file assignments. Other options, including Node's
+// Full-suite CI uses --ci-shard=I/N for stable file assignments. Other options, including Node's
 // --test-shard, are forwarded before the test files so Node parses them as options.
 
 import { spawnSync } from 'node:child_process';
@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { testFiles } from './test-files.js';
+import { slowSuiteWeights } from './test-weights.js';
 
 function currentTests(glob: string, expand: boolean): string[] {
   const sourceGlob = glob.slice('dist/'.length).replace(/\.js$/, '.ts');
@@ -94,13 +95,32 @@ function ciShard(files: readonly string[], option: string): string[] {
   if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || index > count) {
     throw new Error('Expected --ci-shard=I/N with 1 <= I <= N.');
   }
-  // Node's sorted round-robin assignment repeatedly groups expensive suites together. Hashing the
-  // suite name spreads them out, and adding a file preserves every existing suite's assignment.
+  // Node's sorted round-robin assignment repeatedly groups expensive suites together. The known slow suites are
+  // placed by weight, and hashing the name of every other suite spreads the small ones evenly while adding a file
+  // preserves every existing suite's assignment.
+  const slowBuckets = slowSuiteBuckets(count);
   return files.filter((file) => {
     const name = path.relative('dist/test', file).split(path.sep).join('/').slice(0, -'.test.js'.length);
-    const bucket = createHash('sha256').update(name).digest().readUInt32BE() % count;
+    const bucket = slowBuckets.get(name) ?? createHash('sha256').update(name).digest().readUInt32BE() % count;
     return bucket === index - 1;
   });
+}
+
+// Longest-processing-time assignment over the whole weight table, so a suite's shard never depends on which files
+// the caller selected.
+function slowSuiteBuckets(count: number): Map<string, number> {
+  const bySize = Object.entries(slowSuiteWeights).sort(
+    ([nameA, weightA], [nameB, weightB]) => weightB - weightA || nameA.localeCompare(nameB),
+  );
+  // More shards than slow suites leave the extra shards with hashed suites only.
+  const loads = Array.from({ length: Math.min(count, bySize.length) }, () => 0);
+  const buckets = new Map<string, number>();
+  for (const [name, weight] of bySize) {
+    const lightest = loads.indexOf(Math.min(...loads));
+    loads[lightest] += weight;
+    buckets.set(name, lightest);
+  }
+  return buckets;
 }
 
 const { options, files: explicitFiles, shardOption } = runnerArguments(process.argv.slice(2));
