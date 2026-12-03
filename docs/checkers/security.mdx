@@ -54,6 +54,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`hardcoded-secret`](/rules/security/hardcoded-secret) (critical): The source supplies a literal credential or cryptographic secret.
 - [`insecure-cipher`](/rules/security/insecure-cipher) (medium): A cryptographic operation selects an insecure cipher or mode.
 - [`insecure-random-for-secret`](/rules/security/insecure-random-for-secret) (high): A sensitive token or secret uses a non-cryptographic random source.
+- [`js-yaml-unsafe-schema`](/rules/security/js-yaml-unsafe-schema) (high): A resolved js-yaml loader enables JavaScript-specific YAML constructors.
 - [`jsx-javascript-url`](/rules/security/jsx-javascript-url) (high): In React 18 and older or Preact, a URL search parameter or location hash starts a JSX href, action or iframe src (javascript: XSS).
 - [`jwt-decode-for-auth`](/rules/security/jwt-decode-for-auth) (high): Authentication uses decoded JWT claims without verifying the token signature.
 - [`jwt-none-algorithm`](/rules/security/jwt-none-algorithm) (critical): JWT signing or verification allows an unsigned token.
@@ -61,6 +62,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`jwt-verify-without-algorithms`](/rules/security/jwt-verify-without-algorithms) (high): JWT verification does not restrict the accepted signing algorithms.
 - [`jwt-weak-secret-literal`](/rules/security/jwt-weak-secret-literal) (high): JWT signing or verification uses a short (\< 32 chars) or weak literal secret susceptible to brute-force forgery.
 - [`knex-raw-dynamic-text`](/rules/security/knex-raw-dynamic-text) (critical): A dynamic SQL fragment reaches Knex without parameter binding.
+- [`kubernetes-privileged-container`](/rules/security/kubernetes-privileged-container) (high): A Kubernetes workload explicitly requests a privileged container.
 - [`kysely-scope-unverified`](/rules/security/kysely-scope-unverified) (high): A Kysely read lacks the row scope required by the declared policy.
 - [`ldap-filter-injection`](/rules/security/ldap-filter-injection) (high): Request data reaches an LDAP search filter without RFC 4515 filter escaping or a filter builder.
 - [`mass-assignment`](/rules/security/mass-assignment) (high): An unfiltered request body reaches a persistence operation.
