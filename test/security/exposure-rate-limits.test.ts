@@ -75,15 +75,21 @@ export class QueueController {
 }`;
   assert.equal(reported(controller('queue-token', '')).all.length, 0);
   assert.equal(reported(controller('csrf-token', '')).all.length, 0);
-  assert.equal(reported(controller('queue-token', '@Body() body: unknown')).defaults.length, 1);
-  assert.equal(reported(controller('token', '')).defaults.length, 1);
+  const compound = reported(controller('queue-token', '@Body() body: unknown')).defaults;
+  assert.equal(compound.length, 1);
+  assert.deepEqual([compound[0].line, compound[0].column], [4, 4]);
+  const standalone = reported(controller('token', '')).defaults;
+  assert.equal(standalone.length, 1);
+  assert.deepEqual([standalone[0].line, standalone[0].column], [4, 4]);
   const oauth = `import { Controller, Post } from '@nestjs/common';
 @Controller('oauth')
 export class OAuthController {
   @Post('token')
   exchange() {}
 }`;
-  assert.equal(reported(oauth).defaults.length, 1);
+  const oauthFindings = reported(oauth).defaults;
+  assert.equal(oauthFindings.length, 1);
+  assert.deepEqual([oauthFindings[0].line, oauthFindings[0].column], [4, 4]);
 });
 
 test('a limiter in the same registration is accepted', () => {
