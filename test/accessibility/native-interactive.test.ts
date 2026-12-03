@@ -160,6 +160,14 @@ test('standalone HTML ignores a button slash inside foreignObject like it does o
     assert.deepEqual(templateFindings('page.html', source, missingName), [], source);
 });
 
+test('standalone HTML ignores a button slash inside MathML text integration points', () => {
+  assert.deepEqual(
+    templateFindings('page.html', '<math><mtext><button/>Save</button></mtext></math>', missingName),
+    [],
+  );
+  assert.equal(templateFindings('page.html', '<math><mtext><button></button></mtext></math>', missingName).length, 1);
+});
+
 test('the name check skips buttons in initially hidden popovers', () => {
   assert.deepEqual(templateFindings('page.html', '<div popover="manual"><button></button></div>', missingName), []);
   assert.deepEqual(templateFindings('page.html', '<button popover></button>', missingName), []);

@@ -14,6 +14,8 @@ import {
   voidElements,
 } from './template-tag-tables.js';
 
+const htmlIntegrationPoints = new Set(['foreignobject', 'mi', 'mo', 'mn', 'ms', 'mtext']);
+
 export type { TemplateDialect };
 
 const linkTextClosingTag = /([^<{}]*)<\/a(?=[\s>])/iy;
@@ -406,11 +408,11 @@ class TemplateParser {
     if (!isSelfClosing) return false;
     // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
     if (this.dialect !== 'html' || foreignContentRoots.has(tagName)) return true;
-    // foreignObject content is parsed as HTML, so its slash is ignored.
+    // foreignObject and MathML text integration points parse their content as HTML, so the slash is ignored.
     const foreignAncestor = this.stack.findLast(
-      (ancestor) => foreignContentRoots.has(ancestor.tagName) || ancestor.tagName === 'foreignobject',
+      (ancestor) => foreignContentRoots.has(ancestor.tagName) || htmlIntegrationPoints.has(ancestor.tagName),
     );
-    return foreignAncestor !== undefined && foreignAncestor.tagName !== 'foreignobject';
+    return foreignAncestor !== undefined && !htmlIntegrationPoints.has(foreignAncestor.tagName);
   }
 
   private setFrameStaticText(
