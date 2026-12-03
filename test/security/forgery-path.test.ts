@@ -332,7 +332,9 @@ test('an uploaded file name is contextual and the multer path is clean', () => {
   assert.match(result[0].contextualReason ?? '', /multer/);
 });
 
-function helperRoute(helperReturns: string, caller: string) {
+const separatorPrefix = 'basePath.endsWith(sep) ? basePath : `${basePath}${sep}`';
+
+function helperRoute(helperReturns: string, caller: string, prefix = separatorPrefix) {
   const helper = `import { resolve, sep } from 'path';
 const root = '/srv/files';
 function resolveStoragePath(assetKey: string): string | null {
@@ -340,7 +342,7 @@ function resolveStoragePath(assetKey: string): string | null {
   if (segments.includes('..')) return null;
   const basePath = resolve(root);
   const safePath = resolve(basePath, ...segments);
-  const basePrefix = basePath.endsWith(sep) ? basePath : \`\${basePath}\${sep}\`;
+  const basePrefix = ${prefix};
   if (!safePath.startsWith(basePrefix)) return null;
   ${helperReturns}
 }`;
@@ -360,4 +362,42 @@ test('a helper with an unguarded return or a caller without the null check is st
   assert.equal(findings(unguardedReturn).length, 1);
   const noCheck = helperRoute('return safePath;', 'await readFile(filePath as string);');
   assert.equal(findings(noCheck).length, 1);
+});
+
+test('a prefix that does not end in the separator keeps the helper and direct sinks reported', () => {
+  const caller = 'if (!filePath) return;\nawait readFile(filePath);';
+  for (const prefix of [
+    'basePath.endsWith(`x`) ? basePath : `${basePath}${sep}`',
+    'basePath.endsWith(sep) ? other : `${basePath}${sep}`',
+    'basePath.endsWith(sep) ? basePath : basePath',
+    '`${basePath}${sep}x`',
+    "basePath + '/x'",
+  ]) {
+    assert.equal(findings(helperRoute('return safePath;', caller, prefix)).length, 1, prefix);
+  }
+  assert.equal(findings(helperRoute('return safePath;', caller)).length, 0);
+});
+
+test('a null check on a different variable does not guard the helper result', () => {
+  const otherCheck = helperRoute(
+    'return safePath;',
+    'const other = 1;\nif (!other) return;\nawait readFile(filePath);',
+  );
+  assert.equal(findings(otherCheck).length, 1);
+});
+
+test('a direct prefix check is contained only when the prefix ends in the separator', () => {
+  const direct = (prefix: string) =>
+    expressRoute(
+      [
+        "const base = path.resolve('/srv/files');",
+        'const full = path.resolve(base, String(req.query.name));',
+        `const prefix = ${prefix};`,
+        'if (!full.startsWith(prefix)) return;',
+        'await readFile(full);',
+      ].join('\n'),
+    );
+  assert.equal(findings(direct('base.endsWith(path.sep) ? base : `${base}${path.sep}`')).length, 0);
+  assert.equal(findings(direct('base.endsWith(path.sep) ? other : `${base}${path.sep}`')).length, 1);
+  assert.equal(findings(direct("base + '/x'")).length, 1);
 });
