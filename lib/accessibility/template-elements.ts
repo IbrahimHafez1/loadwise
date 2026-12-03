@@ -172,6 +172,8 @@ function isWhitespace(character: string | undefined): boolean {
   return character === ' ' || character === '\n' || character === '\t' || character === '\r' || character === '\f';
 }
 
+const rawTextClosers = ['</script', '</style', '</textarea', '</title'];
+
 type PositionAt = (offset: number) => { line: number; column: number };
 
 class TemplateParser {
@@ -293,12 +295,40 @@ class TemplateParser {
     return -1;
   }
 
-  /** Skips `<{...}>` and, when a matching `</{...}>` follows, its uncertain body up to the closing `>`. */
+  /**
+   * Skips `<{...}>` and its uncertain body. The body ends at the dynamic closing tag that balances the opening one; without it,
+   * at the first literal raw-text closer, because the dynamic name may be `script` or `style` and a `/` does not
+   * self-close those.
+   */
   private skipDynamicTag(at: number): number {
     const parsed = this.parseAttributes(at + 1);
+    const closeStart = this.matchingDynamicCloser(parsed.next);
+    if (closeStart !== -1) return this.skipUntil('>', closeStart + 3);
     if (parsed.isSelfClosing) return parsed.next;
-    const closeStart = this.indexWithin('</{', parsed.next);
-    return closeStart === -1 ? parsed.next : this.skipUntil('>', closeStart + 3);
+    const rawTextCloser = rawTextClosers
+      .map((closer) => this.indexWithin(closer, parsed.next))
+      .filter((index) => index !== -1)
+      .sort((first, second) => first - second)[0];
+    return rawTextCloser === undefined ? parsed.next : this.skipUntil('>', rawTextCloser);
+  }
+
+  /** The `</{` that closes the dynamic tag opened just before `from`, stepping over balanced dynamic tags inside. */
+  private matchingDynamicCloser(from: number): number {
+    let depth = 1;
+    for (let cursor = from; ;) {
+      const opener = this.indexWithin('<{', cursor);
+      const closer = this.indexWithin('</{', cursor);
+      if (closer === -1) return -1;
+      if (opener === -1 || closer < opener) {
+        depth--;
+        if (depth === 0) return closer;
+        cursor = closer + 3;
+        continue;
+      }
+      const nested = this.parseAttributes(opener + 1);
+      if (!nested.isSelfClosing) depth++;
+      cursor = nested.next;
+    }
   }
 
   private readBrace(at: number): number {

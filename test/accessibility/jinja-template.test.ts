@@ -67,6 +67,16 @@ test('Jinja keeps literal HTML locations and skips template-only and dynamically
   const dynamicWrapped = `<{{ tag_name }}>const sample = '<img src="photo.png">';</{{ tag_name }}>\n<img src="literal.png">`;
   assert.deepEqual(sites(file, dynamicWrapped), [['a11y-img-missing-alt', 2, 1]]);
 
+  // A dynamic name may be a raw-text element, so a slash, an inner closer or a literal closer must not expose its body.
+  for (const quietTemplate of [
+    `<{{ tag }}/>\nconst example = "<img src='example.png'>";\n</{{ tag }}>`,
+    `<{{ outer }}>\n// <{{ inner }}></{{ inner }}>\nconst example = "<img src='example.png'>";\n</{{ outer }}>`,
+    `<{{ tag }}>\nconst example = "<img src='example.png'>";\n</script>`,
+  ]) {
+    assert.deepEqual(sites(file, quietTemplate), []);
+  }
+  assert.deepEqual(sites(file, `<{{ tag }}>\n</script>\n<img src="literal.png">`), [['a11y-img-missing-alt', 3, 1]]);
+
   // Literal script control has no findings and is not skipped.
   const literalScript = `<script>\nconst example = "<img src='example.png'>";\n</script>`;
   assert.deepEqual(analyzeTemplateFile(file, literalScript).findings, []);
