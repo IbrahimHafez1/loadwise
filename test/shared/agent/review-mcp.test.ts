@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough, Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
-import { createTempDirectory, removeTempDirectory } from '../temp-project.js';
+import type { TestContext } from 'node:test';
+import { createTempDirectory, removeTempDirectory, tempProject } from '../temp-project.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { isRecord } from '../../../lib/shared/system/is-record.js';
 
 interface JsonRpcRequest {
   jsonrpc: '2.0';
@@ -117,15 +120,7 @@ const request = (id: number | undefined, method: string, params?: object): JsonR
 const call = (id: number, name: string, args: object): JsonRpcRequest =>
   request(id, 'tools/call', { name, arguments: args });
 
-test('an active session can scan its project, read all pages and keep project files intact', async (context) => {
-  const base = process.platform === 'win32' ? path.join(os.tmpdir(), 'AI-Work') : os.tmpdir();
-  await fs.mkdir(base, { recursive: true });
-  const project = createTempDirectory('loadwise-mcp-scan-', base);
-  context.after(() => removeTempDirectory(project));
-  await fs.writeFile(path.join(project, 'tsconfig.json'), '{}');
-  const source = await fs.readFile(packagePath('examples/slow.ts'), 'utf8');
-  const files = Array.from({ length: 10 }, (_, index) => path.join(project, `example-${index}.ts`));
-  await Promise.all(files.map((file) => fs.writeFile(file, source)));
+function openSession(context: TestContext, project: string) {
   const input = new PassThrough();
   const output = new PassThrough();
   const replies = createInterface({ input: output })[Symbol.asyncIterator]();
@@ -135,12 +130,24 @@ test('an active session can scan its project, read all pages and keep project fi
     await server;
     output.end();
   });
-  async function send(message: JsonRpcRequest): Promise<McpResult> {
+  return async (message: JsonRpcRequest): Promise<McpResult> => {
     input.write(JSON.stringify(message) + '\n');
     const { value } = await replies.next();
     assert.ok(value);
     return JSON.parse(value).result;
-  }
+  };
+}
+
+test('an active session can scan its project, read all pages and keep project files intact', async (context) => {
+  const base = process.platform === 'win32' ? path.join(os.tmpdir(), 'AI-Work') : os.tmpdir();
+  await fs.mkdir(base, { recursive: true });
+  const project = createTempDirectory('loadwise-mcp-scan-', base);
+  context.after(() => removeTempDirectory(project));
+  await fs.writeFile(path.join(project, 'tsconfig.json'), '{}');
+  const source = await fs.readFile(packagePath('examples/slow.ts'), 'utf8');
+  const files = Array.from({ length: 10 }, (_, index) => path.join(project, `example-${index}.ts`));
+  await Promise.all(files.map((file) => fs.writeFile(file, source)));
+  const send = openSession(context, project);
   await send(request(1, 'initialize', { protocolVersion: '2025-11-25' }));
   for (const invalid of [{ directory: '..' }, { online: true }, { checkers: [] }, { checkers: ['--fix'] }]) {
     assert.equal((await send(call(2, 'loadwise_check', invalid))).isError, true);
@@ -173,6 +180,116 @@ test('an active session can scan its project, read all pages and keep project fi
   ]);
   assert.ok(foreign);
   assert.equal(resultOf(foreign).isError, true);
+});
+
+test('MCP paginates the same workspace-scoped changed-line findings as the offline CLI', async (context) => {
+  const source = await fs.readFile(packagePath('examples/slow.ts'), 'utf8');
+  const project = tempProject(context, {
+    'package.json': '{"workspaces":["packages/*"]}',
+    'packages/app/package.json': '{"name":"app"}',
+    'packages/app/tsconfig.json': '{"include":["*.ts"]}',
+    'packages/app/existing.ts': source,
+    'packages/other/package.json': '{"name":"other"}',
+    'packages/other/tsconfig.json': '{"include":["*.ts"]}',
+    'packages/other/existing.ts': source,
+    'packages/broken/package.json': '{malformed unrelated workspace',
+  });
+  const outside = tempProject(context, { 'package.json': '{"name":"outside"}', 'tsconfig.json': '{}' });
+  function git(...args: string[]) {
+    const result = spawnSync('git', args, { cwd: project, encoding: 'utf8', windowsHide: true });
+    assert.equal(result.status, 0, result.stderr);
+  }
+  git('init', '-q');
+  git('add', '.');
+  git('-c', 'user.email=test@example.invalid', '-c', 'user.name=Test', 'commit', '-qm', 'base');
+  const changed = Array.from({ length: 10 }, (_, index) => `changed-${index}.ts`);
+  for (const file of changed) await fs.writeFile(path.join(project, 'packages', 'app', file), source);
+  await fs.writeFile(path.join(project, 'packages', 'other', 'outside-scope.ts'), source);
+  git('add', '--', 'packages/app/changed-0.ts');
+
+  const send = openSession(context, project);
+  await send(request(1, 'initialize', { protocolVersion: '2025-11-25' }));
+  for (const invalid of [
+    { staged: true, changedSince: 'HEAD' },
+    { staged: 'true' },
+    { changedSince: '--help' },
+    { changedSince: ' ' },
+    { workspace: [] },
+    { workspace: [outside] },
+  ]) {
+    assert.equal((await send(call(2, 'loadwise_check', invalid))).isError, true);
+  }
+
+  const scope = { checkers: ['performance'], workspace: ['app'] };
+  async function readReport(first: McpResult): Promise<ReportEvent> {
+    assert.equal(first.isError, false, textOf(first, 0));
+    const initial: ReportEvent | ReportPage = JSON.parse(textOf(first, 0));
+    if ('report' in initial) return initial;
+    let page = initial;
+    const { id } = page;
+    let document = page.text;
+    while (page.nextOffset !== null) {
+      const next = await send(call(4, 'loadwise_read_report', { id, offset: page.nextOffset }));
+      assert.equal(next.isError, false, textOf(next, 0));
+      page = JSON.parse(textOf(next, 0));
+      document += page.text;
+    }
+    return JSON.parse(document);
+  }
+  const first = await send(call(3, 'loadwise_check', { ...scope, uncommitted: true }));
+  assert.equal(first.isError, false, textOf(first, 0));
+  const page: ReportPage = JSON.parse(textOf(first, 0));
+  assert.ok(page.nextOffset !== null && page.nextOffset > 0, textOf(first, 0));
+  const event = await readReport(first);
+  const direct = spawnSync(
+    process.execPath,
+    [
+      packagePath('dist/bin/loadwise.js'),
+      'check',
+      '--json',
+      '--only',
+      'perf',
+      '--uncommitted',
+      '--workspace',
+      './packages/app',
+    ],
+    { cwd: project, encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(direct.status, 1, direct.stderr);
+  assert.equal(event.exitCode, direct.status);
+  assert.deepEqual(event.report, JSON.parse(direct.stdout));
+
+  function fileNames(report: ReportEvent): Set<string> {
+    const items = report.report.performance?.findings;
+    assert.ok(items?.length);
+    return new Set(
+      items.map((item) => {
+        assert.ok(isRecord(item) && typeof item.file === 'string');
+        return path.basename(item.file);
+      }),
+    );
+  }
+  assert.deepEqual(fileNames(event), new Set(changed));
+  const staged = await readReport(await send(call(5, 'loadwise_check', { ...scope, staged: true })));
+  assert.deepEqual(fileNames(staged), new Set(['changed-0.ts']));
+  const since = await readReport(
+    await send(call(6, 'loadwise_check', { ...scope, changedSince: 'HEAD@{0 seconds ago}' })),
+  );
+  assert.deepEqual(fileNames(since), new Set(changed));
+});
+
+test('MCP rejects a declared workspace linked outside the configured project', async (context) => {
+  const project = tempProject(context, { 'package.json': '{"workspaces":["linked"]}' });
+  const outside = tempProject(context, { 'package.json': '{malformed outside workspace', 'tsconfig.json': '{}' });
+  await fs.symlink(outside, path.join(project, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+  const [, reply] = await exchange(project, [
+    request(1, 'initialize', { protocolVersion: '2025-11-25' }),
+    call(2, 'loadwise_check', { workspace: ['linked'] }),
+  ]);
+  assert.ok(reply);
+  const result = resultOf(reply);
+  assert.equal(result.isError, true);
+  assert.match(textOf(result, 0), /Workspace packages must stay within the configured project/);
 });
 
 test('MCP negotiates the client protocol and keeps notifications and diagnostics out of stdout', async () => {

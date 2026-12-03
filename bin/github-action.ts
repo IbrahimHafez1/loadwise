@@ -3,15 +3,18 @@ import path from 'node:path';
 import { runCheck } from '../lib/shared/check.js';
 import { loadSettings } from '../lib/shared/config.js';
 import { renderReports } from '../lib/shared/formats/index.js';
+import { actionSummary, actionText } from '../lib/shared/reporting/action-summary.js';
 import { selectPillars } from '../lib/shared/reporting/pillars.js';
 import { mergeBaseSince } from '../lib/performance/migrations/enforce.js';
 import { isRecord } from '../lib/shared/system/is-record.js';
+import { optionArguments } from '../lib/shared/system/shell-argument.js';
 import type { ReportEntry } from '../lib/shared/types/report-formats.js';
 
 const {
   GITHUB_OUTPUT,
   GITHUB_EVENT_NAME,
   GITHUB_EVENT_PATH,
+  GITHUB_STEP_SUMMARY,
   RUNNER_TEMP,
   LOADWISE_CHECKERS,
   LOADWISE_PATH,
@@ -20,6 +23,14 @@ const {
   LOADWISE_FAIL_ON,
   LOADWISE_UPLOAD_SARIF,
   LOADWISE_ANNOTATIONS,
+  LOADWISE_CONFIG,
+  LOADWISE_BASELINE,
+  LOADWISE_WORKSPACES,
+  LOADWISE_SKIP,
+  LOADWISE_MIN_IMPACT,
+  LOADWISE_IGNORE,
+  LOADWISE_INCLUDE_CONTEXTUAL,
+  LOADWISE_ONLINE,
 } = process.env;
 
 type ReportEntries = readonly ReportEntry[];
@@ -30,8 +41,14 @@ function requiredEnvironment(value: string | undefined, name: string): string {
   return value;
 }
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
+function reportError(error: unknown): void {
+  const message = error instanceof Error ? error.message : String(error);
+  // A trusted prefix and escaped line separators keep details on one diagnostic line.
+  // Escape opening brackets because the legacy runner protocol also recognizes inline commands.
+  const escapedMessage = message
+    .replaceAll(/[\p{Cc}\p{Zl}\p{Zp}]/gu, (character) => '\\u' + character.charCodeAt(0).toString(16).padStart(4, '0'))
+    .replaceAll('[', '\\u005b');
+  console.error(`Loadwise: ${escapedMessage}`);
 }
 
 function eventBase(): unknown {
@@ -79,49 +96,95 @@ function changedOnlyComparison(directory: string): { base: string } | { warning:
 }
 
 function includesReliability(directory: string): boolean {
-  const only = LOADWISE_CHECKERS || loadSettings({ directory }).checkers?.join(',');
-  return selectPillars({ only }).some(({ name }) => name === 'rel');
+  const selection =
+    LOADWISE_CHECKERS || LOADWISE_SKIP
+      ? { only: LOADWISE_CHECKERS || undefined, skip: LOADWISE_SKIP || undefined }
+      : { only: loadSettings({ directory, explicit: configFile(directory) }).checkers?.join(',') };
+  return selectPillars(selection).some(({ name }) => name === 'rel');
 }
 
 const upload = LOADWISE_UPLOAD_SARIF === 'true';
 const annotate = LOADWISE_ANNOTATIONS === 'true';
 const incompleteScanCode = 2;
 
+function repeatedInput(flag: string, value = ''): string[] {
+  return value
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .flatMap((line) => optionArguments(flag, line));
+}
+
+function configFile(directory: string): string | undefined {
+  return LOADWISE_CONFIG ? path.resolve(directory, LOADWISE_CONFIG) : undefined;
+}
+
+function policyArgs(directory: string): string[] {
+  const args: string[] = [];
+  const config = configFile(directory);
+  if (config) args.push('--config', config);
+  if (LOADWISE_BASELINE) args.push('--baseline', path.resolve(directory, LOADWISE_BASELINE));
+  if (LOADWISE_SKIP) args.push(...optionArguments('--skip', LOADWISE_SKIP));
+  if (LOADWISE_MIN_IMPACT) args.push(...optionArguments('--min-impact', LOADWISE_MIN_IMPACT));
+  if (LOADWISE_INCLUDE_CONTEXTUAL === 'true') args.push('--include-contextual');
+  if (LOADWISE_ONLINE === 'true') args.push('--online');
+  return [...args, ...repeatedInput('--workspace', LOADWISE_WORKSPACES), ...repeatedInput('--ignore', LOADWISE_IGNORE)];
+}
+
+async function writeSummary(filename: string, entries: ReportEntries): Promise<void> {
+  try {
+    await fs.promises.appendFile(filename, actionSummary(entries) + '\n');
+  } catch {
+    console.warn('Could not write the Loadwise job summary.');
+  }
+}
+
+function comparisonArgs(directory: string): { flags: string[]; incomplete: boolean } {
+  if (LOADWISE_CHANGED_ONLY !== 'true') return { flags: [], incomplete: false };
+  const comparison = changedOnlyComparison(directory);
+  if ('base' in comparison) return { flags: ['--changed-since', comparison.base], incomplete: false };
+  console.warn(comparison.warning);
+  const contractGate = LOADWISE_FAIL_ON === 'contract';
+  const incomplete = (contractGate || comparison.requiredBase !== undefined) && includesReliability(directory);
+  if (incomplete) {
+    console.error(
+      contractGate
+        ? 'Cannot compare API contracts without a usable base commit. The contract-gated scan is incomplete.'
+        : `Cannot compare API contracts without a usable ${comparison.requiredBase}. The changed-only scan is incomplete.`,
+    );
+  }
+  return { flags: [], incomplete };
+}
+
 async function run(): Promise<number> {
   const args: string[] = [];
-  const directory = LOADWISE_PATH || '.';
+  const directory = path.resolve(LOADWISE_PATH || '.');
   if (LOADWISE_CHECKERS) args.push('--only', LOADWISE_CHECKERS);
-  let incompleteContractComparison = false;
-  if (LOADWISE_CHANGED_ONLY === 'true') {
-    const absoluteDirectory = path.resolve(directory);
-    const comparison = changedOnlyComparison(absoluteDirectory);
-    if ('base' in comparison) args.push('--changed-since', comparison.base);
-    else {
-      console.warn(comparison.warning);
-      const contractGate = LOADWISE_FAIL_ON === 'contract';
-      incompleteContractComparison =
-        (contractGate || comparison.requiredBase !== undefined) && includesReliability(absoluteDirectory);
-      if (incompleteContractComparison) {
-        console.error(
-          contractGate
-            ? 'Cannot compare API contracts without a usable base commit. The contract-gated scan is incomplete.'
-            : `Cannot compare API contracts without a usable ${comparison.requiredBase}. The changed-only scan is incomplete.`,
-        );
-      }
-    }
-  }
+  const comparison = comparisonArgs(directory);
+  args.push(...comparison.flags);
   if (LOADWISE_FAIL_ON) args.push('--fail-on', LOADWISE_FAIL_ON);
-  if (upload || annotate) args.push('--format', upload ? 'sarif' : 'github');
+  args.push(...policyArgs(directory));
+  if (upload || annotate || GITHUB_STEP_SUMMARY) args.push('--format', upload ? 'sarif' : 'github');
   args.push('--', directory);
 
   let reportsForUpload: ReportEntries | undefined;
+  let reportsForSummary: ReportEntries | undefined;
   function actionFormats(_format: string, entries: ReportEntries): string {
     if (upload && entries.some(({ report }) => report)) reportsForUpload = entries;
-    return annotate ? renderReports('github', entries) : '';
+    if (GITHUB_STEP_SUMMARY) {
+      reportsForSummary = entries.map((entry) =>
+        comparison.incomplete && entry.pillar === 'reliability'
+          ? { ...entry, coverage: { status: 'incomplete', exitCode: incompleteScanCode } }
+          : entry,
+      );
+    }
+    if (annotate) return renderReports('github', entries);
+    return upload ? '' : actionText(entries);
   }
 
   const sourceExitCode = await runCheck(args, undefined, actionFormats);
-  const exitCode = incompleteContractComparison ? incompleteScanCode : sourceExitCode;
+  const exitCode = comparison.incomplete ? incompleteScanCode : sourceExitCode;
+  if (reportsForSummary && GITHUB_STEP_SUMMARY) await writeSummary(GITHUB_STEP_SUMMARY, reportsForSummary);
   if (reportsForUpload && exitCode !== incompleteScanCode) {
     const directory = await fs.promises.mkdtemp(
       path.join(requiredEnvironment(RUNNER_TEMP, 'RUNNER_TEMP'), 'loadwise-report-'),
@@ -136,12 +199,12 @@ async function run(): Promise<number> {
 
 run()
   .catch((error: unknown) => {
-    console.error(messageOf(error));
+    reportError(error);
     return incompleteScanCode;
   })
   // The composite action uploads SARIF before applying the checker exit code.
   .then((exitCode) => fs.appendFileSync(requiredEnvironment(GITHUB_OUTPUT, 'GITHUB_OUTPUT'), `exit-code=${exitCode}\n`))
   .catch((error: unknown) => {
-    console.error(messageOf(error));
+    reportError(error);
     process.exitCode = incompleteScanCode;
   });

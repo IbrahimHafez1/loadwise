@@ -29,6 +29,8 @@ const uncachedFlags = new Set([
   '--write-baseline',
   '--online',
   '--review',
+  // A full-project fingerprint would read outside the selected workspace scope.
+  '--workspace',
 ]);
 // No checker reads these, so they are listed by size alone instead of being read.
 const binaryExtensions = new Set(
