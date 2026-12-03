@@ -1,0 +1,7 @@
+- id: loadwise
+  name: Loadwise staged checks
+  entry: node node_modules/loadwise/dist/bin/loadwise.js check --staged
+  language: system
+  minimum_pre_commit_version: '3.2.0'
+  pass_filenames: false
+  stages: [pre-commit]
