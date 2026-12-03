@@ -4,23 +4,11 @@ import path from 'node:path';
 import { packagePath } from '../shared/package-root.js';
 import { writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
 import { absoluteSetting, editorDataDirectory, ensureEditorServer, type EditorServerCommand } from './setup-server.js';
+import { setupZed, zedDataDirectory } from './zed-setup.js';
 
 function copyTemplate(relative: string, destination: string): void {
   const content = fs.readFileSync(packagePath('integrations', relative), 'utf8');
   writeResolvedFileAtomic(destination, content);
-}
-
-function prepareZed(directory: string, server: EditorServerCommand): string {
-  fs.mkdirSync(path.join(directory, 'src'), { recursive: true });
-  for (const file of ['extension.toml', 'Cargo.toml', 'Cargo.lock', 'src/lib.rs']) {
-    copyTemplate('zed/' + file, path.join(directory, file));
-  }
-  writeResolvedFileAtomic(path.join(directory, 'server.json'), JSON.stringify([server.command, server.args[0]]));
-  return [
-    'In Zed run “zed: install dev extension” and select:',
-    directory,
-    'Zed compiles the extension using Rust installed via rustup. Open a supported file in a project folder.',
-  ].join('\n');
 }
 
 function sublimePackages(): string {
@@ -83,6 +71,9 @@ export async function setupConfiguredEditor(editor: 'zed' | 'sublime'): Promise<
   const server = await ensureEditorServer();
   const root = editorDataDirectory();
   return editor === 'zed'
-    ? prepareZed(path.join(root, 'zed'), server)
+    ? setupZed(
+        { zed: zedDataDirectory(), packaged: packagePath('integrations', 'zed'), development: path.join(root, 'zed') },
+        server,
+      )
     : prepareSublime(path.join(root, 'sublime', sublimePackage), server, sublimePackages());
 }

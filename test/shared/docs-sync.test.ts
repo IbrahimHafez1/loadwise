@@ -313,7 +313,13 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   }
   assert.ok(packedPaths.includes('plugin/hooks/check-edited-file.mjs'), 'npm pack should include the plugin hook');
   assert.ok(packedPaths.includes('plugin/hooks/hooks.json'), 'npm pack should include the plugin hook manifest');
-  for (const template of ['sublime/plugin.py', 'zed/extension.toml', 'zed/Cargo.toml', 'zed/src/lib.rs']) {
+  for (const template of [
+    'sublime/plugin.py',
+    'zed/extension.toml',
+    'zed/Cargo.toml',
+    'zed/LICENSE',
+    'zed/src/lib.rs',
+  ]) {
     assert.ok(packedPaths.includes(`integrations/${template}`), `npm pack should include ${template}`);
   }
   const ctsSources = packedPaths.filter((filePath) => filePath.endsWith('.cts'));

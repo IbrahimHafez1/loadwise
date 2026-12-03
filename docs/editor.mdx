@@ -18,7 +18,7 @@ Use `--editor <name>` to select a client explicitly. Automated tests cover setup
 | VS Code, VSCodium, Cursor (now Grok Build), Windsurf, Antigravity IDE       | `code`, `codium`, `cursor`, `windsurf`, `antigravity-ide` | Compatible desktop extension host and CLI launcher. Open a trusted workspace after installation.                                                                          |
 | IntelliJ IDEA, WebStorm, PyCharm, Rider and other compatible JetBrains IDEs | `jetbrains`                                               | Install LSP4IJ, then import the generated template.                                                                                                                       |
 | Neovim, Helix, Emacs, Vim                                                   | `nvim`, `helix`, `emacs`, `vim`                           | Neovim 0.11+, Helix 23.10+, Eglot or vim-lsp respectively. Follow the printed activation or merge steps.                                                                  |
-| Zed, Sublime Text                                                           | `zed`, `sublime`                                          | Zed development extension or Sublime LSP package.                                                                                                                         |
+| Zed, Sublime Text                                                           | `zed`, `sublime`                                          | Zed or Sublime LSP package.                                                                                                                                               |
 | Eclipse or another configurable LSP client                                  | `stdio`                                                   | Register the printed command and arguments. Eclipse uses LSP4E. [Eclipse setup guide](https://github.com/IbrahimHafez1/loadwise/blob/main/integrations/eclipse/README.md) |
 | Visual Studio desktop, Xcode                                                | Terminal                                                  | Run `npx loadwise check` in the project folder.                                                                                                                           |
 
@@ -99,7 +99,16 @@ language-servers = ["typescript-language-server", "loadwise"]
 
 ### Zed
 
-Run `npx loadwise editor setup --editor zed`. Setup prepares a user-level Loadwise server and a development extension with its launch details. Install Rust through rustup, open Zed's command palette, run **zed: install dev extension**, and select the directory printed by setup. Zed compiles the extension to WebAssembly. Open a supported source file in a project folder. If you customized that language's `language_servers` list, include `"loadwise"` alongside its other servers. After upgrading Loadwise, rerun setup and reinstall the generated development extension so it uses the new server. [Zed development extension installation](https://zed.dev/docs/extensions/developing-extensions#developing-an-extension-locally)
+Run `npx loadwise editor setup --editor zed`, then restart Zed. Setup prepares a user-level Loadwise server and copies the prebuilt Loadwise extension from the npm package into Zed's installed extensions, so you need neither Rust nor a development extension. Open a supported source file in a trusted project folder. If you customized that language's `language_servers` list, include `"loadwise"` alongside its other servers.
+
+The extension chooses the server when Zed starts it, in this order:
+
+1. `lsp.loadwise.binary.path` and `lsp.loadwise.binary.arguments` from Zed settings. List every argument, ending with `lsp` and `--stdio`; `npx loadwise editor setup --editor stdio` prints both values.
+2. The project's own `node_modules/loadwise`, run with Node, when the root `package.json` lists `loadwise` as a dependency.
+3. The user-level server recorded by the last `editor setup --editor zed`.
+4. `loadwise` on your `PATH`.
+
+Every path is passed as a separate argument, so paths with spaces need no quoting. Zed starts no language server, including Loadwise, in a worktree you have not trusted. After upgrading Loadwise, rerun setup to point Zed at the new server; the extension itself does not change. If you used an earlier Loadwise development extension, setup replaces it. To work on the extension, run `npm run build:zed` in a Loadwise checkout with Rust and the `wasm32-wasip2` target. A checkout without that build makes setup prepare a development extension to install with **zed: install dev extension**. [Zed language server settings](https://zed.dev/docs/configuring-languages#configuring-language-servers)
 
 ### Sublime Text
 

@@ -12,3 +12,6 @@ test/performance/integration/orms/verify.cjs
 .test-tmp/
 # Local scratch artifacts and internal audit notes
 /.scratch/
+# Built by `npm run build:zed` and by Zed development installs
+integrations/zed/target/
+integrations/zed/extension.wasm
