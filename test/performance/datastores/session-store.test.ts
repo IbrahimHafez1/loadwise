@@ -134,3 +134,13 @@ test('skips options that escape through shorthand, export specifiers or export m
     [7],
   );
 });
+
+test('skips options with a getter that could replace the store', () => {
+  const source = [
+    "import session from 'express-session';",
+    'declare const shared: object;',
+    'const options = { store: new session.MemoryStore(), get cookie() { (this as any).store = shared; return {}; } };',
+    'session(options);',
+  ].join('\n');
+  assert.equal(check(source).length, 0);
+});
