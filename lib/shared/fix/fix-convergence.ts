@@ -1,14 +1,12 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import { applyFix } from '../../editor/apply-fix.js';
 import { realTarget } from '../system/real-target.js';
-import { explainPassLimit, introducedSyntaxError, refusalReason, validateSource } from './fix-safety.js';
+import { explainPassLimit } from './fix-safety.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
-import { formatUpdates } from './fix-presentation.js';
-import { coalesceImportChanges, isPureImportChange } from './fix-imports.js';
+import { isPureImportChange } from './fix-imports.js';
 import { checkStagedTypes } from './fix-typecheck.js';
+import { changeKey, matchingChange, showFormattedChanges, stageFixes, withoutByteOrderMark } from './fix-staging.js';
 import type { StagedHistory } from './fix-typecheck.js';
-import { currentText, projectFileAccess, writeFixUpdates } from './project-file-access.js';
+import { projectFileAccess, writeFixUpdates } from './project-file-access.js';
 import {
   boundedSnapshotReader,
   compatibleSnapshotKey,
@@ -20,17 +18,10 @@ import type { Finding, FixChange, FixSourceSnapshot } from '../types.js';
 import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js';
 
 const MAX_FIX_PASSES = 4;
-const byteOrderMark = '\uFEFF';
 
 export interface RefusedFinding {
   finding: Finding;
   reason: string;
-}
-
-interface StagedFixes {
-  updates: FileUpdate[];
-  refusals: Map<string, string>;
-  hunksByFile: Map<string, UpdateHunk[]>;
 }
 
 interface AppliedFileEdits {
@@ -67,91 +58,8 @@ function hasFix(finding: Finding): finding is FixableFinding {
   return Boolean(finding.fix);
 }
 
-function withoutByteOrderMark(text: string): string {
-  return text.startsWith(byteOrderMark) ? text.slice(1) : text;
-}
-
-function matchingChange(change: FixChange): FixChange {
-  if (change.create || change.line !== 1) return change;
-  return { ...change, before: withoutByteOrderMark(change.before), after: withoutByteOrderMark(change.after) };
-}
-
-const changeKey = (file: string, change: FixChange): string =>
-  JSON.stringify([file, change.line, change.before, change.after, Boolean(change.create)]);
-
 export function hunkRange(change: FixChange): [number, number] {
   return change.create ? [1, Infinity] : [change.line, change.line + change.before.split('\n').length - 1];
-}
-
-function collectChanges(findings: readonly FixableFinding[], directory: string): FixChange[] {
-  const root = fs.realpathSync.native(directory);
-  const changes = new Map<string, FixChange>();
-  for (const finding of findings) {
-    for (const change of finding.fix.changes) {
-      const file = realTarget(path.resolve(directory, change.file));
-      const relative = path.relative(root, file);
-      if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) {
-        throw new Error(`Fix #${finding.id} targets a file outside the current project: ${change.file}`);
-      }
-      const matching = matchingChange(change);
-      changes.set(changeKey(file, matching), { ...matching, file });
-    }
-  }
-  return [...changes.values()];
-}
-
-function stageFixes(
-  findings: readonly FixableFinding[],
-  directory: string,
-  virtualFiles: ReadonlyMap<string, string>,
-): StagedFixes {
-  const readText = (file: string): string | undefined => virtualFiles.get(file) ?? currentText(file);
-  const matchingText = (file: string): string | undefined => {
-    const text = readText(file);
-    return text === undefined ? text : withoutByteOrderMark(text);
-  };
-  const changes = coalesceImportChanges(collectChanges(findings, directory), matchingText);
-  const originals = new Map<string, string | undefined>();
-  const updates: FileUpdate[] = [];
-  const refusals = new Map<string, string>();
-  const hunksByFile = new Map<string, UpdateHunk[]>();
-  function capture(change: FixChange): void {
-    const hunks = hunksByFile.get(change.file) ?? [];
-    hunksByFile.set(change.file, hunks);
-    hunks.push({
-      key: changeKey(change.file, change),
-      row: change.line - 1,
-      removed: change.create ? 0 : change.before.split('\n').length,
-      added: change.after.split('\n').length,
-    });
-  }
-  const result = changes.length
-    ? applyFix(
-        { changes },
-        {
-          readFile(file: string): string | undefined {
-            const text = readText(file);
-            originals.set(file, text);
-            return text === undefined ? text : withoutByteOrderMark(text);
-          },
-          writeFile(file: string, text: string): void {
-            const before = originals.get(file);
-            const after = before?.startsWith(byteOrderMark) ? byteOrderMark + text : text;
-            const syntaxError = introducedSyntaxError(file, before, after);
-            if (syntaxError) {
-              refusals.set(file, refusalReason(file, syntaxError));
-              return;
-            }
-            validateSource(file, after);
-            updates.push({ file, before, after });
-          },
-        },
-        { exactLocation: true, capture },
-      )
-    : undefined;
-  if (result?.error)
-    throw new Error(result.error + '. No fixes applied. Run loadwise check to choose individual fixes.');
-  return { updates, refusals, hunksByFile };
 }
 
 function splitRefused(
@@ -282,59 +190,6 @@ function splitOverlapConflicts(findings: readonly FixableFinding[], directory: s
     }
   }
   return { kept: findings.filter((finding) => !refusedFindings.has(finding)), refused };
-}
-
-function showFormattedChanges(
-  findings: readonly FixableFinding[],
-  directory: string,
-  updates: FileUpdate[],
-  hunksByFile: Map<string, UpdateHunk[]>,
-  typeErrorFiles: (candidates: FileUpdate[]) => ReadonlySet<string>,
-): void {
-  const formatted = formatUpdates(
-    directory,
-    updates.map((update: FileUpdate) => ({ ...update, hunks: hunksByFile.get(update.file) ?? [] })),
-  );
-  const unformatted = new Set<string>();
-  const candidates = updates.map((update: FileUpdate): FileUpdate => {
-    const text = formatted.texts.get(update.file);
-    if (text === undefined) return update;
-    if (introducedSyntaxError(update.file, update.before, text)) {
-      unformatted.add(update.file);
-      return update;
-    }
-    const after = update.after.startsWith(byteOrderMark) ? byteOrderMark + withoutByteOrderMark(text) : text;
-    return { ...update, after };
-  });
-  if (candidates.some((candidate, index) => candidate !== updates[index])) {
-    for (const file of typeErrorFiles(candidates)) unformatted.add(file);
-  }
-  for (const [index, update] of updates.entries()) {
-    if (candidates[index] === update || unformatted.has(update.file)) continue;
-    update.after = candidates[index].after;
-    const hunks = hunksByFile.get(update.file) ?? [];
-    const resized: UpdateHunk[] = [];
-    for (const hunk of hunks) {
-      const formattedHunk = formatted.hunks.get(hunk.key);
-      // A formatter can merge or expand adjacent hunks. Only resize hunks with the same original bounds.
-      if (
-        !formattedHunk?.after ||
-        formattedHunk.line !== hunk.row + 1 ||
-        formattedHunk.before.split('\n').length !== hunk.removed
-      )
-        break;
-      resized.push({ ...hunk, added: formattedHunk.after.split('\n').length });
-    }
-    hunksByFile.set(update.file, resized.length === hunks.length ? resized : []);
-  }
-  for (const finding of findings) {
-    for (const change of finding.fix.changes) {
-      const file = realTarget(path.resolve(directory, change.file));
-      if (unformatted.has(file)) continue;
-      const hunk = formatted.hunks.get(changeKey(file, matchingChange(change)));
-      if (hunk) Object.assign(change, hunk);
-    }
-  }
 }
 
 // The whitespace an earlier pass added in front of every non-blank line of `before` at `row`, such as a

@@ -25,6 +25,8 @@ const voidElements: ReadonlySet<string> = new Set([
 ]);
 // Their content is text or code, never markup.
 const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'title']);
+const linkTextClosingTag = /([^<{}]*)<\/a(?=[\s>])/iy;
+const captionTextClosingTag = /([^<{}]*)<\/caption(?=[\s>])/iy;
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
 // recursion stays shallow.
 const maxOpenElements = 500;
@@ -409,9 +411,13 @@ class TemplateParser {
         });
       }
     }
-    if (tagName === 'a' && !parsed.isSelfClosing) frame.staticText = this.linkText(parsed.next);
+    if (!parsed.isSelfClosing) {
+      if (tagName === 'a') frame.staticText = this.literalText(parsed.next, linkTextClosingTag);
+      else if (tagName === 'caption') frame.staticText = this.literalText(parsed.next, captionTextClosingTag);
+    }
     if (hasNoChildren || isTooDeep) {
       this.stack.push(frame);
+      if (tagName === 'title' && parsed.isSelfClosing) frame.staticText = '';
       this.closeTop();
       return parsed.next;
     }
@@ -421,11 +427,10 @@ class TemplateParser {
     return parsed.next;
   }
 
-  /** The literal text between `<a ...>` and its `</a>`, or undefined when anything else sits in between. */
-  private linkText(contentStart: number): string | undefined {
-    const closingLink = /([^<{}]*)<\/a(?=[\s>])/iy;
-    closingLink.lastIndex = contentStart;
-    const match = closingLink.exec(this.text);
+  /** The literal text up to a closing tag, or undefined when markup interrupts it. */
+  private literalText(contentStart: number, closingTag: RegExp): string | undefined {
+    closingTag.lastIndex = contentStart;
+    const match = closingTag.exec(this.text);
     return match && contentStart + match[1].length < this.end ? match[1] : undefined;
   }
 
@@ -444,6 +449,10 @@ class TemplateParser {
     if (frame.tagName === 'script' && this.stack.length === 1 && match)
       this.observers?.script?.(this.text.slice(bodyStart, bodyEnd), frame.attributes);
     this.stack.push(frame);
+    if (frame.tagName === 'title') {
+      const text = this.text.slice(bodyStart, bodyEnd);
+      if (!/[<{]/.test(text)) frame.staticText = text;
+    }
     this.closeTop();
     const close = this.indexWithin('>', bodyEnd);
     return close === -1 ? this.end : close + 1;

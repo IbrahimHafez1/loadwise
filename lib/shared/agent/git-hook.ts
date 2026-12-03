@@ -160,6 +160,33 @@ function isHookMode(mode: string): mode is HookMode {
   return hookModes.some((candidate) => candidate === mode);
 }
 
+function isSharedWorktreeHook(gitRoot: string, resolvedHook: string): boolean {
+  const commonDir = path.resolve(gitRoot, gitOutput(gitRoot, ['rev-parse', '--git-common-dir']));
+  if (path.relative(path.join(commonDir, 'hooks', 'pre-commit'), resolvedHook)) return false;
+  const gitDir = path.resolve(gitRoot, gitOutput(gitRoot, ['rev-parse', '--git-dir']));
+  return path.relative(commonDir, gitDir) !== '';
+}
+
+function sharedHookInstructions(mode: HookMode): string {
+  const changeScope =
+    mode === 'off'
+      ? 'To remove Loadwise only here, prepare a local copy before changing this checkout’s routing.'
+      : 'If the shared hooks directory is inside the primary checkout, rerun this command in the corresponding project there to update the hook for all worktrees that inherit it.';
+  const verifyBlock =
+    mode === 'off'
+      ? 'confirm the Loadwise block is absent from .loadwise-hooks/pre-commit'
+      : 'confirm the Loadwise block is present in .loadwise-hooks/pre-commit';
+  return [
+    'This Git hook is shared with other worktrees.',
+    changeScope,
+    'Keep existing hook-manager routing. For unmanaged hooks, prepare operator-owned, ignored and untracked .loadwise-hooks with every existing check and its trusted helper files.',
+    `Run this command with a temporary core.hooksPath override, ${verifyBlock}, and test the replacement hooks before switching Git to them.`,
+    'See the linked Git worktrees guide for keeping copied checks current and restoring inherited routing.',
+    'Only after verification, with worktree-specific configuration enabled (see "git help worktree"), run:\n' +
+      '  git config --worktree core.hooksPath .loadwise-hooks',
+  ].join(' ');
+}
+
 function installHook(projectRoot: string, mode: string): HookInstallResult {
   if (!isHookMode(mode)) throw new Error('--hook must be block, warn or off.');
   const resolvedProject = realTarget(path.resolve(projectRoot));
@@ -171,6 +198,7 @@ function installHook(projectRoot: string, mode: string): HookInstallResult {
   const resolvedHook = realTarget(filename);
   const relHook = path.relative(gitRoot, resolvedHook);
   if (!relHook || relHook === '..' || relHook.startsWith('..' + path.sep) || path.isAbsolute(relHook)) {
+    if (isSharedWorktreeHook(gitRoot, resolvedHook)) throw new Error(sharedHookInstructions(mode));
     throw new Error(`Refusing to write git hook outside repository root: ${filename}`);
   }
   const existing = readIfPresent(filename);

@@ -100,7 +100,7 @@ function normalizedRow(
   return '\0baseline-tokens-v1\0' + JSON.stringify([ended, row]);
 }
 
-function normalizedBaselineLines(findings: readonly Finding[]) {
+function normalizedBaselineLines(findings: readonly Pick<Finding, 'file' | 'line'>[]) {
   const lines = new Map<string, Set<number>>();
   for (const { file, line } of findings) {
     if (!file || !line || !scriptFile.test(file)) continue;
