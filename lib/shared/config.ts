@@ -57,6 +57,8 @@ const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
   'bcrypt-low-cost': { minCost: { type: 'integer', min: 1, max: 31 } },
   'orm-deep-offset': { maxOffset: { type: 'integer', min: 1 } },
   'upload-without-size-limit': { maxBytes: { type: 'integer', min: 1 } },
+  'pool-without-connection-timeout': { connectionTimeoutMillis: { type: 'integer', min: 1, max: 2 ** 31 - 1 } },
+  'llm-call-without-max-tokens': { maxOutputTokens: { type: 'integer', min: 1, max: Number.MAX_SAFE_INTEGER } },
 };
 
 function readConfigFile(filename: string): string {
@@ -370,8 +372,10 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
         overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off')
       );
     },
-    isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean {
-      const relativeFile = relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file));
+    isRuleEnabled(ruleId: string, fileBase: string, filename: string): boolean {
+      const relativeFile = overrides.some(({ rules }) => Object.hasOwn(rules, ruleId))
+        ? relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, filename))
+        : '';
       return levelFor(ruleId, relativeFile) !== 'off';
     },
     // Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level.

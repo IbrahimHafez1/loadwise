@@ -37,6 +37,7 @@ Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.
 - [`angular-subscribe-without-cleanup`](/rules/performance/angular-subscribe-without-cleanup) (medium): An RxJS subscription in a component has no completing operator or ngOnDestroy unsubscribe and keeps running after destruction.
 - [`array-repeated-find`](/rules/performance/array-repeated-find) (medium): An array is searched with find or findIndex repeatedly where a Map lookup would do.
 - [`array-repeated-membership`](/rules/performance/array-repeated-membership) (medium): An array is tested with includes or indexOf repeatedly where a Set would do.
+- [`array-shift-in-fifo-drain`](/rules/performance/array-shift-in-fifo-drain) (low): A FIFO drain repeatedly removes the first array element.
 - [`dom-layout-thrashing`](/rules/performance/dom-layout-thrashing) (medium): A loop reads layout metrics and mutates DOM styles or classes, forcing a reflow on each iteration.
 - [`dom-listener-without-cleanup`](/rules/performance/dom-listener-without-cleanup) (low): A window or document listener uses an inline function with no AbortSignal or once, so it can never be removed.
 - [`dom-unthrottled-scroll-resize`](/rules/performance/dom-unthrottled-scroll-resize) (low): A scroll, resize, mousemove, wheel or touch listener runs unthrottled work (or is non-passive) on the main thread.
@@ -46,6 +47,7 @@ Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.
 - [`frontend-barrel-heavy-import`](/rules/performance/frontend-barrel-heavy-import) (low): A client module imports the whole of lodash or moment instead of subpaths or a lighter library.
 - [`graphql-n-plus-one-resolver`](/rules/performance/graphql-n-plus-one-resolver) (high): A GraphQL field resolver executes a database or HTTP query per parent item without DataLoader batching.
 - [`heavy-media-in-request-handler`](/rules/performance/heavy-media-in-request-handler) (medium): Heavy image (sharp) or PDF rendering runs directly inside an HTTP request handler.
+- [`js-fixed-regexp-in-loop`](/rules/performance/js-fixed-regexp-in-loop) (low): A stateless RegExp is repeatedly constructed from fixed arguments.
 - [`json-roundtrip-clone`](/rules/performance/json-roundtrip-clone) (low): A value is deep-cloned with JSON.parse(JSON.stringify(...)) on a request path.
 - [`json-stringify-in-loop`](/rules/performance/json-stringify-in-loop) (medium): JSON.stringify runs inside a loop instead of serializing once or streaming.
 - [`list-count-per-request`](/rules/performance/list-count-per-request) (medium): A list endpoint runs a full count query on every request.
@@ -121,7 +123,7 @@ Covered libraries: Prisma, Drizzle ORM (PostgreSQL, MySQL and SQLite core APIs),
 
 ### Project-defined access policy
 
-Put the policy in the `performance` section of `loadwise.config.json` beside the selected project config (in the working directory for explicit source files), or pass `--policy path/to/file.json`. A policy can use just the sections the project needs: `parallelReads` (groups of exports that may start together, used by `known-reads-awaited-serially`), `fireAndForget` (helper names that `floating-promise` accepts without an await), and `prismaScopes` and `drizzleScopes` (see [Project-defined row scopes](/checkers/security#project-defined-row-scopes)). Duplicate JSON keys within the same object produce a configuration error. [Example policy](https://github.com/IbrahimHafez1/loadwise/blob/main/examples/query-policy.json)
+Put the policy in the `performance` section of `loadwise.config.json` beside the selected project config (in the working directory for explicit source files), or pass `--policy path/to/file.json`. A policy can use just the sections the project needs: `parallelReads` (groups of exports that may start together, used by `known-reads-awaited-serially`), `fireAndForget` (helper names that `floating-promise` accepts without an await), and `prismaScopes`, `drizzleScopes` and `kyselyScopes` (see [Project-defined row scopes](/checkers/security#project-defined-row-scopes)). Duplicate JSON keys within the same object produce a configuration error. [Example policy](https://github.com/IbrahimHafez1/loadwise/blob/main/examples/query-policy.json)
 
 ### Async work and sorting
 
@@ -132,6 +134,7 @@ Put the policy in the `performance` section of `loadwise.config.json` beside the
 - [`drizzle-last-insert-id`](/rules/performance/drizzle-last-insert-id) (medium): A MySQL insert is followed by an extra query for its generated ID.
 - [`known-reads-awaited-serially`](/rules/performance/known-reads-awaited-serially) (medium): Two independent reads from a configured parallelReads group are awaited one after the other.
 - [`next-server-fetch-waterfall`](/rules/performance/next-server-fetch-waterfall) (medium): A Next.js Server Component page awaits independent GET requests in sequence.
+- [`numeric-array-default-sort`](/rules/performance/numeric-array-default-sort) (medium): An array of numbers is sorted without a comparator.
 - [`numeric-sort-for-extreme`](/rules/performance/numeric-sort-for-extreme) (low): A numeric sort is used only to read the smallest or largest value.
 - [`prisma-count-for-existence`](/rules/performance/prisma-count-for-existence) (medium): A Prisma query counts all matches only to check whether any row exists.
 - [`promise-combinator-serial-await`](/rules/performance/promise-combinator-serial-await) (medium): Promise.all receives calls that were already awaited one by one.
