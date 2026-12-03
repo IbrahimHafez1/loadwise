@@ -16,6 +16,11 @@ jobs:
     name: VSIX (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
+    # Hosted runners sometimes stall on the registry (EIDLETIMEOUT); retry fetches instead of failing the job.
+    env:
+      npm_config_fetch_retries: 5
+      npm_config_fetch_retry_mintimeout: 20000
+      npm_config_fetch_retry_maxtimeout: 120000
     strategy:
       fail-fast: false
       matrix:
@@ -35,9 +40,9 @@ jobs:
             package-lock.json
             editor/package-lock.json
       # This checkout compiles JavaScript; the VSIX staging install includes and checks the native binaries.
-      - run: npm ci --omit=optional
+      - run: npm ci --prefer-offline --omit=optional
       # The platform-specific bundler comes from a locked optional package. Its install hook is unnecessary.
-      - run: npm ci --prefix editor --include=optional --ignore-scripts
+      - run: npm ci --prefer-offline --prefix editor --include=optional --ignore-scripts
       - run: npm test --prefix editor
       - run: npm run editor:package
       - name: Smoke test the packaged extension

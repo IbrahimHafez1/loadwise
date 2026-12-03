@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { test } from 'node:test';
-import { runNpm } from '../../scripts/pack-smoke.js';
+import type { SpawnSyncReturns } from 'node:child_process';
+import { installWithRetry, isNetworkFailure, runNpm } from '../../scripts/pack-smoke.js';
 import { tempProject } from './temp-project.js';
 
 function setNpmEnvironment(context: { after: (restore: () => void) => void }, key: string, value?: string): void {
@@ -64,3 +65,38 @@ test(
     assert.throws(() => runNpm(['--version'], project), /custom npm.*npm\.cmd.*npm run pack:smoke/);
   },
 );
+
+function npmResult(status: number, stderr = '', error?: Error): SpawnSyncReturns<string> {
+  return { status, stderr, stdout: '', error, pid: 0, output: [], signal: null };
+}
+
+test('the tarball install retries once after a network failure', () => {
+  let calls = 0;
+  const results = [npmResult(1, 'npm error code EIDLETIMEOUT'), npmResult(0)];
+  const nextResult = (): SpawnSyncReturns<string> => results[calls++] ?? npmResult(1);
+  const result = installWithRetry(nextResult, () => '');
+  assert.equal(calls, 2);
+  assert.equal(result.status, 0);
+});
+
+test('the tarball install retries once after a spawn timeout and then gives up', () => {
+  const timeout = Object.assign(new Error('spawnSync npm ETIMEDOUT'), { code: 'ETIMEDOUT' });
+  let calls = 0;
+  const result = installWithRetry(
+    () => (calls++, npmResult(1, '', timeout)),
+    () => '',
+  );
+  assert.equal(calls, 2);
+  assert.equal(result.status, 1);
+});
+
+test('the tarball install does not retry a real install error', () => {
+  let calls = 0;
+  const result = installWithRetry(
+    () => (calls++, npmResult(1, 'npm error code ETARGET\nnotarget')),
+    () => '',
+  );
+  assert.equal(calls, 1);
+  assert.equal(result.status, 1);
+  assert.equal(isNetworkFailure(npmResult(0)), false);
+});
