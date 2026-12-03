@@ -1,0 +1,96 @@
+import { validRoleNames } from './aria-tables.js';
+import { attributeNamed, staticAttributeText } from './markup.js';
+import type { MarkupElement } from './markup.js';
+import { finding, hasAttribute, isPossiblyHidden, isStaticValue } from './rule-utilities.js';
+import type { ElementRule } from './rules.js';
+
+const noOpLinkDestination = /^javascript:\s*(?:void\s*\(\s*0\s*\)\s*)?;?$/i;
+
+function inSvgScope(ancestors: readonly MarkupElement[], cache: WeakMap<MarkupElement, boolean>): boolean {
+  let inSvg = false;
+  let boundary = ancestors.length - 1;
+  for (; boundary >= 0; boundary--) {
+    const ancestor = ancestors[boundary];
+    const known = cache.get(ancestor);
+    if (known !== undefined) {
+      inSvg = known;
+      break;
+    }
+    // foreignObject returns to HTML. A nested SVG establishes a new SVG scope.
+    const { tagName } = ancestor;
+    if (tagName === 'svg' || tagName.toLowerCase() === 'foreignobject') {
+      inSvg = tagName === 'svg';
+      break;
+    }
+  }
+  for (let index = Math.max(boundary, 0); index < ancestors.length; index++) cache.set(ancestors[index], inSvg);
+  return inSvg;
+}
+
+function linkDestination(
+  element: MarkupElement,
+  ancestors: readonly MarkupElement[],
+  svgLinkScopes: WeakMap<MarkupElement, boolean>,
+) {
+  const href = attributeNamed(element, 'href');
+  if (href) return href.value;
+  const xlink = attributeNamed(element, 'xlink:href') ?? attributeNamed(element, 'xlinkhref');
+  if (!xlink) return;
+  return inSvgScope(ancestors, svgLinkScopes) ? xlink.value : undefined;
+}
+
+function isHiddenLinkAncestor(element: MarkupElement, cache: WeakMap<MarkupElement, boolean>): boolean {
+  const known = cache.get(element);
+  if (known !== undefined) return known;
+  const hidden = !element.isIntrinsic || ['iframe', 'template'].includes(element.tagName) || isPossiblyHidden(element);
+  cache.set(element, hidden);
+  return hidden;
+}
+
+const placeholderLinkAction: ElementRule = (
+  element,
+  { document, ancestors, includesOtherTemplates, hiddenLinkAncestors, svgLinkScopes },
+) => {
+  if (element.tagName !== 'a' || !element.isIntrinsic || element.hasSpreadAttributes || includesOtherTemplates)
+    return [];
+  const click = attributeNamed(element, 'onclick')?.value;
+  if (!click || (click.kind === 'static' && !click.text.trim())) return [];
+  if (['download', 'routerlink', 'to'].some((name) => hasAttribute(element, name)) || isPossiblyHidden(element))
+    return [];
+  if (ancestors.some((ancestor) => isHiddenLinkAncestor(ancestor, hiddenLinkAncestors))) return [];
+  const destination = linkDestination(element, ancestors, svgLinkScopes);
+  if (destination?.kind === 'dynamic') return [];
+  const href = destination?.text.trim() ?? '';
+  if (href && !noOpLinkDestination.test(href) && !(href === '#' && isStaticValue(element, 'role', 'button'))) return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-placeholder-link-action',
+      'This anchor has a click handler but no usable destination. Use a native button for an action or give the link a real destination for navigation.',
+    ),
+  ];
+};
+
+const roleMissingChecked: ElementRule = (element, { document }) => {
+  if (!element.isIntrinsic || element.hasSpreadAttributes || hasAttribute(element, 'aria-checked')) return [];
+  const role = staticAttributeText(element, 'role')
+    ?.trim()
+    .toLowerCase()
+    .split(/\s+/)
+    .find((token) => validRoleNames.has(token));
+  if (role !== 'checkbox' && role !== 'switch') return [];
+  const type = attributeNamed(element, 'type')?.value;
+  if (element.tagName === 'input' && (type?.kind === 'dynamic' || isStaticValue(element, 'type', 'checkbox')))
+    return [];
+  return [
+    finding(
+      document,
+      element,
+      'a11y-aria-role-missing-checked',
+      `The explicit ${role} role has no aria-checked state. Expose the control's actual checked state or use a native checkbox.`,
+    ),
+  ];
+};
+
+export { placeholderLinkAction, roleMissingChecked };
