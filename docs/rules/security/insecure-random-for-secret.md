@@ -16,6 +16,16 @@ fixable: inline
 
 Use `crypto.randomBytes`, `randomInt` or `randomUUID`; names that only end in `id` are contextual. `Math.floor(Math.random() * N)` has a source fix.
 
+## Example from the editor
+
+```typescript
+import { randomBytes, randomInt } from 'node:crypto';
+const resetToken = randomBytes(32).toString('hex');
+const otp = randomInt(100000, 1000000);
+```
+
+Use crypto.randomBytes for tokens, crypto.randomInt for numeric codes and crypto.randomUUID for identifiers.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:

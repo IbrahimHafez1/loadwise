@@ -1,0 +1,49 @@
+id: kotlin-run-blocking-in-suspend
+language: Kotlin
+severity: warning
+message: This runBlocking call blocks the current thread inside a suspend function. Review the coroutine scope before replacing it with a suspending operation.
+rule:
+  all:
+    - kind: call_expression
+    - inside:
+        kind: function_declaration
+        stopBy:
+          any: [{ kind: function_declaration }, { kind: lambda_literal }, { kind: anonymous_function }]
+        has:
+          kind: modifiers
+          has: { kind: function_modifier, regex: '^suspend$' }
+    - any:
+        - all:
+            - has: { kind: navigation_expression, regex: '^kotlinx\.coroutines\.runBlocking$' }
+            - inside:
+                kind: source_file
+                stopBy: end
+                not:
+                  has:
+                    stopBy: end
+                    any: [{ kind: function_declaration }, { kind: parameter }, { kind: variable_declaration }]
+                    has: { kind: simple_identifier, regex: '^kotlinx$' }
+        - all:
+            - has: { kind: simple_identifier, pattern: $CALLEE }
+            - inside:
+                kind: function_declaration
+                stopBy: { kind: function_declaration }
+                inside: { kind: source_file }
+                not:
+                  has: { field: receiver, kind: receiver_type }
+            - inside:
+                kind: source_file
+                stopBy: end
+                has:
+                  kind: import_list
+                  has:
+                    any:
+                      - all:
+                          - pattern: import kotlinx.coroutines.$CALLEE
+                          - regex: '^import\s+kotlinx\.coroutines\.runBlocking$'
+                      - pattern: import kotlinx.coroutines.runBlocking as $CALLEE
+                not:
+                  has:
+                    stopBy: end
+                    any: [{ kind: function_declaration }, { kind: parameter }, { kind: variable_declaration }]
+                    has: { kind: simple_identifier, pattern: $CALLEE }
