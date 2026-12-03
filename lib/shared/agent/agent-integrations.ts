@@ -15,10 +15,13 @@ const serverName = 'loadwise';
 const legacyPluginId = 'loadwise@loadwise';
 const hookScript = 'node_modules/loadwise/agent/hooks/check-edited-file.mjs';
 const installedCliScript = 'dist/bin/loadwise.js';
-// A line in the shipped command file that tells it apart from a command the user wrote.
-const commandMarker = '<!-- loadwise:agent-command -->';
-const claudeCommandFile = '.claude/commands/loadwise.md';
-const shippedCommandFile = 'agent/commands/loadwise.md';
+// Earlier versions installed a Claude Code `/loadwise` command. Removal still recognises it by its marker line or by
+// the description line every shipped copy carried.
+const legacyCommandFile = '.claude/commands/loadwise.md';
+const legacyCommandMarker = '<!-- loadwise:agent-command -->';
+const legacyCommandDescription = 'description: Check a project or fix its Loadwise findings in this session';
+// A line in the hook scripts written for Cline that tells them apart from a script the user wrote.
+const scriptMarker = '# loadwise:agent-hook';
 const installHint =
   'Install loadwise in this project (npm install --save-dev loadwise) and rerun npx loadwise agent init to set up the agent hooks and MCP servers.';
 
@@ -42,6 +45,17 @@ interface HookTarget {
   event: string;
   matcher: string;
   handler: JsonObject;
+  // `flat`: handlers sit directly under the event, with a `version` field (Copilot, Cursor). `root`: the file is the
+  // hooks object itself (Devin). Otherwise `hooks.<event>` holds `{ matcher, hooks }` groups.
+  shape?: 'flat' | 'root';
+}
+
+// A hook script for a tool that runs executables by path. It runs the same launcher as the JSON hooks.
+interface ScriptHook {
+  file: string;
+  toolMode: string;
+  // The script prints this when the launcher stays silent, as the Cline extension expects a JSON result.
+  fallbackOutput?: string;
 }
 
 interface McpTarget {
@@ -57,9 +71,10 @@ interface McpTarget {
 interface AgentTool {
   name: string;
   id: string;
-  // A tool other than Claude Code is configured when this folder exists or `--tools` names it.
-  folder?: string;
+  // A tool other than Claude Code is configured when one of these paths exists or `--tools` names it.
+  detect?: string[];
   hook?: HookTarget;
+  scripts?: ScriptHook[];
   mcp?: McpTarget;
 }
 
@@ -74,13 +89,34 @@ const agentTools: AgentTool[] = [
       matcher: 'Edit|Write|MultiEdit',
       handler: { type: 'command', command: hookCommand('claude'), timeout: 30 },
     },
-    // GitHub Copilot CLI reads the same workspace-root file.
+    // GitHub Copilot (CLI, VS Code and cloud agent) reads this workspace-root file too, resolving relative paths from
+    // the folder that holds it. `.vscode/mcp.json` is VS Code's deprecated format, so it is not written.
     mcp: { file: '.mcp.json', format: 'json', withType: true },
+  },
+  {
+    name: 'GitHub Copilot',
+    id: 'copilot',
+    detect: ['.github/copilot-instructions.md', '.github/hooks', '.github/copilot'],
+    // Copilot CLI, the VS Code agent and the cloud agent read every `.github/hooks/*.json`. The cloud agent runs only
+    // `bash`, and the same launcher string is valid in bash and PowerShell. Its MCP server is the shared `.mcp.json`.
+    hook: {
+      file: '.github/hooks/loadwise.json',
+      event: 'postToolUse',
+      matcher: 'edit|create',
+      shape: 'flat',
+      handler: {
+        type: 'command',
+        matcher: 'edit|create',
+        bash: hookCommand('copilot'),
+        powershell: hookCommand('copilot'),
+        timeoutSec: 30,
+      },
+    },
   },
   {
     name: 'Gemini CLI',
     id: 'gemini',
-    folder: '.gemini',
+    detect: ['.gemini'],
     // Gemini runs hooks in the project directory; its timeout is in milliseconds.
     hook: {
       file: '.gemini/settings.json',
@@ -93,7 +129,7 @@ const agentTools: AgentTool[] = [
   {
     name: 'Codex',
     id: 'codex',
-    folder: '.codex',
+    detect: ['.codex'],
     // Codex runs hooks in the session directory and matches apply_patch edits as Edit or Write.
     hook: {
       file: '.codex/hooks.json',
@@ -106,18 +142,41 @@ const agentTools: AgentTool[] = [
   {
     name: 'Cursor',
     id: 'cursor',
-    folder: '.cursor',
+    detect: ['.cursor'],
+    // Only postToolUse can return `additional_context`; project hooks run from the project root.
+    hook: {
+      file: '.cursor/hooks.json',
+      event: 'postToolUse',
+      matcher: 'Write',
+      shape: 'flat',
+      handler: { command: hookCommand('cursor'), matcher: 'Write', timeout: 30 },
+    },
     mcp: { file: '.cursor/mcp.json', format: 'json', withType: true, projectVariable: '${workspaceFolder}' },
   },
   {
     name: 'Devin (Windsurf)',
     id: 'devin',
-    folder: '.devin',
+    detect: ['.devin', '.windsurf'],
+    // The whole file is a hooks object in Claude Code's format.
+    hook: {
+      file: '.devin/hooks.v1.json',
+      event: 'PostToolUse',
+      matcher: 'write|edit|apply_patch',
+      shape: 'root',
+      handler: { type: 'command', command: hookCommand('devin') },
+    },
     mcp: { file: '.devin/mcp_config.json', format: 'json', withType: false },
   },
   {
-    name: 'Cline CLI',
+    name: 'Cline',
     id: 'cline',
+    detect: ['.clinerules', '.cline'],
+    // The CLI and SDK read `.cline/hooks`; the VS Code extension reads `.clinerules/hooks` and only on macOS and Linux.
+    scripts: [
+      { file: '.cline/hooks/PostToolUse.sh', toolMode: 'cline-cli' },
+      { file: '.clinerules/hooks/PostToolUse', toolMode: 'cline', fallbackOutput: '{"cancel":false}' },
+    ],
+    // Cline reads MCP servers only from this one user-level file, for every project.
     mcp: { file: '.cline/data/settings/cline_mcp_settings.json', format: 'json', withType: false, global: true },
   },
 ];
@@ -236,7 +295,30 @@ function dropIfEmpty(parent: JsonObject, key: string): void {
 }
 
 function isOurHook(hook: unknown): boolean {
-  return isObject(hook) && typeof hook.command === 'string' && hook.command.includes(hookScript);
+  return (
+    isObject(hook) &&
+    [hook.command, hook.bash].some((command) => typeof command === 'string' && command.includes(hookScript))
+  );
+}
+
+function withoutOurFlatHook(settings: JsonObject, event: string): void {
+  const hooks = settings.hooks;
+  if (!isObject(hooks) || !Array.isArray(hooks[event])) return;
+  hooks[event] = hooks[event].filter((hook: unknown) => !isOurHook(hook));
+  dropIfEmpty(hooks, event);
+  dropIfEmpty(settings, 'hooks');
+  // `version` alone is not worth keeping in a file Loadwise created.
+  if (Object.keys(settings).join() === 'version') delete settings.version;
+}
+
+function withOurFlatHook(settings: JsonObject, target: HookTarget): void {
+  settings.version ??= 1;
+  const hooks = childObject(settings, 'hooks');
+  const groups = hooks[target.event];
+  const existing: unknown[] = Array.isArray(groups) ? groups : [];
+  const ours = existing.filter(isOurHook);
+  if (ours.length === 1 && JSON.stringify(ours[0]) === JSON.stringify(target.handler)) return;
+  hooks[target.event] = [...existing.filter((hook: unknown) => !isOurHook(hook)), target.handler];
 }
 
 function withoutOurHook(settings: JsonObject, event: string): void {
@@ -384,31 +466,65 @@ function legacyPluginEnabled(root: string): boolean {
   });
 }
 
-function setUpClaudeCommand(root: string, action: IntegrationAction, written: string[]): void {
-  const filename = targetFile(root, { file: claudeCommandFile });
-  const shipped = fs.readFileSync(packagePath(shippedCommandFile), 'utf8');
+function removeLegacyClaudeCommand(root: string, written: string[]): void {
+  const filename = targetFile(root, { file: legacyCommandFile });
   const existing = readText(filename);
-  if (action === 'off') {
-    if (existing === undefined) return;
-    if (existing !== shipped && !existing.includes(commandMarker)) {
-      console.warn(`Left ${filename} in place: it is not a command that loadwise installed.`);
-      return;
-    }
-    unlinkWithRetry(filename);
-    written.push(`Removed ${filename}`);
-    return;
-  }
-  if (existing === shipped) return;
-  if (existing !== undefined && !existing.includes(commandMarker)) {
+  if (existing === undefined) return;
+  if (!existing.includes(legacyCommandMarker) && !existing.includes(legacyCommandDescription)) {
     console.warn(`Left ${filename} in place: it is not a command that loadwise installed.`);
     return;
   }
+  unlinkWithRetry(filename);
+  written.push(`Removed ${filename}`);
+}
+
+function scriptContent(script: ScriptHook): string {
+  const launch = hookCommand(script.toolMode);
+  const lines = [
+    '#!/bin/sh',
+    `${scriptMarker} (managed by npx loadwise agent init)`,
+    '# Runs from the project root; the launcher finds the installed hook script and stays silent without one.',
+    'cd "$(dirname "$0")/../.." 2>/dev/null',
+  ];
+  if (script.fallbackOutput === undefined) return [...lines, `exec ${launch}`, ''].join('\n');
+  return [
+    ...lines,
+    `output=$(${launch})`,
+    `if [ -n "$output" ]; then printf '%s\n' "$output"; else printf '%s\n' '${script.fallbackOutput}'; fi`,
+    '',
+  ].join('\n');
+}
+
+function setUpScriptHook(
+  root: string,
+  tool: AgentTool,
+  script: ScriptHook,
+  action: IntegrationAction,
+  written: string[],
+): void {
+  const filename = targetFile(root, script);
+  const existing = readText(filename);
+  if (existing === undefined && action === 'off') return;
+  if (existing !== undefined && !existing.includes(scriptMarker)) {
+    console.warn(`Left ${filename} in place: it is not a hook that loadwise installed.`);
+    return;
+  }
+  if (action === 'off') {
+    unlinkWithRetry(filename);
+    written.push(`Removed the loadwise hook ${filename}`);
+    return;
+  }
+  const content = scriptContent(script);
+  if (existing === content) return;
   fs.mkdirSync(path.dirname(filename), { recursive: true });
-  writeFileAtomic(filename, shipped);
-  written.push(`Wrote ${filename}: the /loadwise command for Claude Code`);
+  writeFileAtomic(filename, content);
+  fs.chmodSync(filename, 0o755);
+  written.push(`Wrote ${filename}: ${tool.name} PostToolUse hook script`);
 }
 
 function setUpHook(root: string, tool: AgentTool, action: IntegrationAction, written: string[]): void {
+  for (const script of tool.scripts ?? []) setUpScriptHook(root, tool, script, action, written);
+  if (tool.id === 'claude' && action === 'off') removeLegacyClaudeCommand(root, written);
   const target = tool.hook;
   if (!target) return;
   if (tool.id === 'claude' && action === 'on' && legacyPluginEnabled(root)) {
@@ -417,16 +533,20 @@ function setUpHook(root: string, tool: AgentTool, action: IntegrationAction, wri
     );
     return;
   }
-  const filename = updateJsonFile(targetFile(root, target), action, (settings) =>
-    action === 'on' ? withOurHook(settings, target) : withoutOurHook(settings, target.event),
-  );
+  const filename = updateJsonFile(targetFile(root, target), action, (file) => {
+    const settings = target.shape === 'root' ? { hooks: file } : file;
+    if (target.shape === 'flat') {
+      if (action === 'on') withOurFlatHook(settings, target);
+      else withoutOurFlatHook(settings, target.event);
+    } else if (action === 'on') withOurHook(settings, target);
+    else withoutOurHook(settings, target.event);
+  });
   if (filename)
     written.push(
       action === 'on'
-        ? `Wrote ${filename}: ${tool.name} ${target.event} hook (matcher ${target.matcher}) running ${String(target.handler.command)}`
+        ? `Wrote ${filename}: ${tool.name} ${target.event} hook (matcher ${target.matcher}) running ${String(target.handler.command ?? target.handler.bash)}`
         : `Removed the loadwise hook from ${filename}`,
     );
-  if (tool.id === 'claude') setUpClaudeCommand(root, action, written);
 }
 
 function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, written: string[]): void {
@@ -464,23 +584,36 @@ interface IntegrationOptions {
   global?: boolean;
 }
 
-function isSelected(root: string, tool: AgentTool, options: IntegrationOptions, action: IntegrationAction): boolean {
-  if (tool.mcp?.global) return options.global === true;
-  if (!tool.folder || options.tools?.includes(tool.id)) return true;
+function isDetected(root: string, tool: AgentTool, options: IntegrationOptions): boolean {
+  if (!tool.detect || options.tools?.includes(tool.id)) return true;
+  return tool.detect.some((relative) => fs.existsSync(path.join(root, relative)));
+}
+
+function isSelected(
+  root: string,
+  tool: AgentTool,
+  options: IntegrationOptions,
+  action: IntegrationAction,
+  part: 'hook' | 'mcp',
+): boolean {
+  // A file in the user's home folder is only touched by removal when `--global` asks for it.
+  if (part === 'mcp' && tool.mcp?.global)
+    return options.global === true || (action === 'on' && isDetected(root, tool, options));
   // Removal cleans every project file Loadwise may have written, whether or not the folder is still in use.
-  if (action === 'off') return true;
-  return fs.statSync(path.join(root, tool.folder), { throwIfNoEntry: false })?.isDirectory() === true;
+  return action === 'off' || isDetected(root, tool, options);
 }
 
 function coverageSummary(root: string, options: IntegrationOptions): string[] {
   const covered: string[] = [];
   const skipped: string[] = [];
   for (const tool of agentTools) {
-    if (!isSelected(root, tool, options, 'on')) {
-      skipped.push(`${tool.name} (${tool.mcp?.global ? '--global' : `--tools ${tool.id}`})`);
+    const hookOn = Boolean(tool.hook ?? tool.scripts) && options.hooks === 'on' && isDetected(root, tool, options);
+    const mcpOn = Boolean(tool.mcp) && options.mcp === 'on' && isSelected(root, tool, options, 'on', 'mcp');
+    if (!isDetected(root, tool, options) && !mcpOn) {
+      skipped.push(`${tool.name} (--tools ${tool.id})`);
       continue;
     }
-    const parts = [tool.hook && options.hooks === 'on' && 'hook', tool.mcp && options.mcp === 'on' && 'MCP'];
+    const parts = [hookOn && 'hook', mcpOn && 'MCP'];
     const enabled = parts.filter((part): part is string => typeof part === 'string');
     if (enabled.length) covered.push(`${tool.name} (${enabled.join(', ')})`);
   }
@@ -492,8 +625,8 @@ function coverageSummary(root: string, options: IntegrationOptions): string[] {
 
 // Returns one line per file it wrote or removed, then which tools were covered. A missing action skips that part.
 function setUpIntegrations(root: string, options: IntegrationOptions): string[] {
-  const unknown = options.tools?.filter((id) => !toolIds.includes(id) || id === 'claude' || id === 'cline');
-  if (unknown?.length) throw new Error('--tools accepts gemini, codex, cursor and devin.');
+  const unknown = options.tools?.filter((id) => !toolIds.includes(id) || id === 'claude');
+  if (unknown?.length) throw new Error('--tools accepts copilot, gemini, codex, cursor, devin and cline.');
   // Only setting up needs the install; removal works without it.
   if ((options.hooks === 'on' || options.mcp === 'on') && !findInstalledPackage(root)) {
     console.warn(installHint);
@@ -505,8 +638,9 @@ function setUpIntegrations(root: string, options: IntegrationOptions): string[] 
   }
   const written: string[] = [];
   for (const tool of agentTools) {
-    if (options.hooks && isSelected(root, tool, options, options.hooks)) setUpHook(root, tool, options.hooks, written);
-    if (options.mcp && isSelected(root, tool, options, options.mcp)) setUpMcp(root, tool, options.mcp, written);
+    if (options.hooks && isSelected(root, tool, options, options.hooks, 'hook'))
+      setUpHook(root, tool, options.hooks, written);
+    if (options.mcp && isSelected(root, tool, options, options.mcp, 'mcp')) setUpMcp(root, tool, options.mcp, written);
   }
   if (options.hooks === 'on' || options.mcp === 'on') written.push(...coverageSummary(root, options));
   return written;

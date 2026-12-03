@@ -8,7 +8,6 @@ import { isolateHistory } from '../history-test-state.js';
 import { tempDirectory } from '../temp-project.js';
 
 const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
-const packageRoot = path.resolve(import.meta.dirname, '../../..', '..');
 const hookScript = 'node_modules/loadwise/agent/hooks/check-edited-file.mjs';
 const portableCli = 'node_modules/loadwise/dist/bin/loadwise.js';
 const portableServer = { command: 'node', args: [portableCli, 'agent', 'mcp'] };
@@ -16,7 +15,7 @@ const cursorServer = {
   command: 'node',
   args: [`\${workspaceFolder}/${portableCli}`, 'agent', 'mcp', '${workspaceFolder}'],
 };
-const marker = '<!-- loadwise:agent-command -->';
+const legacyMarker = '<!-- loadwise:agent-command -->';
 isolateHistory();
 
 interface Project {
@@ -33,7 +32,7 @@ function installedProject(context: TestContext, { installed = true, folders = []
   const root = tempDirectory(context, 'loadwise-integrations-');
   const home = tempDirectory(context, 'loadwise-home-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
-  for (const folder of folders) fs.mkdirSync(path.join(root, folder));
+  for (const folder of folders) fs.mkdirSync(path.join(root, folder), { recursive: true });
   if (installed) {
     fs.mkdirSync(path.dirname(path.join(root, hookScript)), { recursive: true });
     fs.writeFileSync(path.join(root, hookScript), 'console.log(JSON.stringify(process.argv.slice(2)));\n');
@@ -92,7 +91,7 @@ test('agent init registers the Claude Code hook, command and MCP server, idempot
   assert.equal(first.status, 0, first.stderr);
   assert.match(first.stdout, /settings\.json: Claude Code PostToolUse hook/);
   assert.match(first.stdout, /Configured: Claude Code \(hook, MCP\)\./);
-  assert.match(first.stdout, /Not detected, add with: .*Codex \(--tools codex\).*Cline CLI \(--global\)/);
+  assert.match(first.stdout, /Not detected, add with: .*Codex \(--tools codex\).*Cline \(--tools cline\)/);
 
   assert.deepEqual(readJson(root, '.claude/settings.json'), {
     hooks: {
@@ -110,17 +109,16 @@ test('agent init registers the Claude Code hook, command and MCP server, idempot
       ],
     },
   });
-  assert.equal(read(root, '.claude/commands/loadwise.md'), read(packageRoot, 'agent/commands/loadwise.md'));
   assert.deepEqual(readJson(root, '.mcp.json'), {
     mcpServers: { loadwise: { type: 'stdio', ...portableServer } },
   });
   for (const folder of allTools) assert.equal(fs.existsSync(path.join(root, folder)), false, folder);
 
-  const files = ['.claude/settings.json', '.claude/commands/loadwise.md', '.mcp.json'];
+  const files = ['.claude/settings.json', '.mcp.json'];
   const before = snapshot(root, files);
   const second = init(project);
   assert.equal(second.status, 0, second.stderr);
-  assert.doesNotMatch(second.stdout, /Wrote .*(settings|loadwise\.md|mcp)/);
+  assert.doesNotMatch(second.stdout, /Wrote .*(settings|mcp)/);
   assert.deepEqual(snapshot(root, files), before);
 });
 
@@ -214,7 +212,7 @@ test('agent init merges into existing files and removal keeps their other entrie
   });
   assert.deepEqual(readJson(root, '.cursor/mcp.json'), { mcpServers: { other: { command: 'x' } } });
   assert.equal(read(root, '.codex/config.toml'), codexConfig);
-  for (const removed of ['.claude/commands/loadwise.md', '.mcp.json', '.codex/hooks.json'])
+  for (const removed of ['.mcp.json', '.codex/hooks.json'])
     assert.equal(fs.existsSync(path.join(root, removed)), false, removed);
 });
 
@@ -315,43 +313,26 @@ test('a hoisted install above the project root counts as installed and the MCP p
   assert.deepEqual(readJson(workspace, '.mcp.json').mcpServers.loadwise.args, [`../../${portableCli}`, 'agent', 'mcp']);
 });
 
-test('--edit-hooks off removes an older shipped /loadwise command by its marker and keeps a user-written one', (context) => {
+test('--edit-hooks off removes the old /loadwise command by marker or description and keeps a user-written one', (context) => {
   const project = installedProject(context);
   const { root } = project;
   const commandFile = path.join(root, '.claude/commands/loadwise.md');
-  assert.equal(init(project).status, 0);
-  assert.ok(read(root, '.claude/commands/loadwise.md').includes(marker));
-  fs.writeFileSync(
-    commandFile,
-    `older version
-${marker}
-`,
-  );
-  assert.equal(init(project, '--edit-hooks', 'off').status, 0);
-  assert.equal(fs.existsSync(commandFile), false);
-
   fs.mkdirSync(path.dirname(commandFile), { recursive: true });
+  for (const content of [
+    `older version\n${legacyMarker}\n`,
+    '---\ndescription: Check a project or fix its Loadwise findings in this session\n---\nbody\n',
+  ]) {
+    fs.writeFileSync(commandFile, content);
+    assert.equal(init(project, '--edit-hooks', 'off').status, 0);
+    assert.equal(fs.existsSync(commandFile), false);
+  }
+
   fs.writeFileSync(commandFile, 'my own command\n');
+  assert.equal(init(project).status, 0);
   const kept = init(project, '--edit-hooks', 'off');
   assert.equal(kept.status, 0);
   assert.equal(read(root, '.claude/commands/loadwise.md'), 'my own command\n');
   assert.match(kept.stderr, /Left .*loadwise\.md/);
-});
-
-test('agent init leaves a user-written /loadwise command alone and still updates a marked one', (context) => {
-  const project = installedProject(context);
-  const commandFile = path.join(project.root, '.claude/commands/loadwise.md');
-  fs.mkdirSync(path.dirname(commandFile), { recursive: true });
-  fs.writeFileSync(commandFile, 'my own command\n');
-  const kept = init(project);
-  assert.equal(kept.status, 0, kept.stderr);
-  assert.equal(fs.readFileSync(commandFile, 'utf8'), 'my own command\n');
-  assert.match(kept.stderr, /Left .*loadwise\.md in place/);
-  assert.ok(fs.existsSync(path.join(project.root, '.mcp.json')));
-
-  fs.writeFileSync(commandFile, `older version\n${marker}\n`);
-  assert.equal(init(project).status, 0);
-  assert.equal(read(project.root, '.claude/commands/loadwise.md'), read(packageRoot, 'agent/commands/loadwise.md'));
 });
 
 test('removal works after loadwise is uninstalled, while setup still asks for the install', (context) => {
@@ -381,4 +362,131 @@ test('the Codex TOML edit ignores a table header inside a multi-line string', (c
 
   assert.equal(init(project, '--mcp', 'off').status, 0);
   assert.equal(read(root, '.codex/config.toml'), config);
+});
+
+const everyTool = ['.gemini', '.codex', '.cursor', '.devin', '.clinerules', '.cline', '.github/hooks'];
+// The hook command each tool's file holds, by file, so one test can run them all.
+const hookFiles: { file: string; tool: string; read: (value: ReturnType<typeof readJson>) => string }[] = [
+  { file: '.claude/settings.json', tool: 'claude', read: (v) => v.hooks.PostToolUse[0].hooks[0].command },
+  { file: '.gemini/settings.json', tool: 'gemini', read: (v) => v.hooks.AfterTool[0].hooks[0].command },
+  { file: '.codex/hooks.json', tool: 'codex', read: (v) => v.hooks.PostToolUse[0].hooks[0].command },
+  { file: '.github/hooks/loadwise.json', tool: 'copilot', read: (v) => v.hooks.postToolUse[0].bash },
+  { file: '.cursor/hooks.json', tool: 'cursor', read: (v) => v.hooks.postToolUse[0].command },
+  { file: '.devin/hooks.v1.json', tool: 'devin', read: (v) => v.PostToolUse[0].hooks[0].command },
+];
+
+test('every supported tool gets a hook and an MCP server from one agent init', (context) => {
+  const project = installedProject(context, { folders: everyTool });
+  const { root } = project;
+  const result = init(project);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stdout, /Configured: .*Claude Code \(hook, MCP\).*GitHub Copilot \(hook\).*Cline \(hook, MCP\)/);
+
+  const copilot = readJson(root, '.github/hooks/loadwise.json');
+  assert.equal(copilot.version, 1);
+  assert.equal(copilot.hooks.postToolUse[0].matcher, 'edit|create');
+  assert.equal(copilot.hooks.postToolUse[0].bash, copilot.hooks.postToolUse[0].powershell);
+  assert.equal(copilot.hooks.postToolUse[0].timeoutSec, 30);
+  const cursorHooks = readJson(root, '.cursor/hooks.json');
+  assert.equal(cursorHooks.version, 1);
+  assert.equal(cursorHooks.hooks.postToolUse[0].matcher, 'Write');
+  assert.deepEqual(Object.keys(readJson(root, '.devin/hooks.v1.json')), ['PostToolUse']);
+  assert.equal(readJson(root, '.devin/hooks.v1.json').PostToolUse[0].matcher, 'write|edit|apply_patch');
+
+  for (const script of ['.cline/hooks/PostToolUse.sh', '.clinerules/hooks/PostToolUse']) {
+    const text = read(root, script);
+    assert.match(text, /^#!\/bin\/sh\n# loadwise:agent-hook/);
+    assert.ok(text.includes(hookScript));
+    if (process.platform !== 'win32') assert.equal(fs.statSync(path.join(root, script)).mode & 0o111, 0o111);
+  }
+  assert.match(read(root, '.clinerules/hooks/PostToolUse'), /cancel/);
+
+  // Cline's only MCP file is the user-level one, written because Cline is detected.
+  const cline = readJson(project.home, '.cline/data/settings/cline_mcp_settings.json');
+  assert.deepEqual(cline.mcpServers.loadwise, printedServer(project));
+
+  const files = [...hookFiles.map(({ file }) => file), '.clinerules/hooks/PostToolUse', '.cursor/mcp.json'];
+  const before = snapshot(root, files);
+  assert.equal(init(project).status, 0);
+  assert.deepEqual(snapshot(root, files), before);
+});
+
+test('each tool hook command runs the installed script in its own mode, from a subfolder', (context) => {
+  const project = installedProject(context, { folders: everyTool });
+  const { root } = project;
+  assert.equal(init(project).status, 0);
+  const subfolder = path.join(root, 'packages', 'app');
+  fs.mkdirSync(subfolder, { recursive: true });
+  const env = { ...process.env, CLAUDE_PROJECT_DIR: '' };
+  for (const { file, tool, read: commandOf } of hookFiles) {
+    const run = spawnSync(commandOf(readJson(root, file)), { cwd: subfolder, shell: true, encoding: 'utf8', env });
+    assert.equal(run.status, 0, `${tool}: ${run.stderr}`);
+    assert.equal(run.stdout.trim(), JSON.stringify([tool]), tool);
+  }
+  if (process.platform === 'win32') return;
+  for (const [script, mode] of [
+    ['.cline/hooks/PostToolUse.sh', 'cline-cli'],
+    ['.clinerules/hooks/PostToolUse', 'cline'],
+  ]) {
+    const run = spawnSync(path.join(root, script), { cwd: subfolder, encoding: 'utf8', env });
+    assert.equal(run.status, 0, run.stderr);
+    assert.ok(run.stdout.includes(mode), run.stdout);
+  }
+});
+
+test('the Copilot hook command also runs under Windows PowerShell and every tool removes cleanly', (context) => {
+  const project = installedProject(context, { folders: everyTool });
+  const { root } = project;
+  assert.equal(init(project, '--global').status, 0);
+  if (process.platform === 'win32') {
+    const command = readJson(root, '.github/hooks/loadwise.json').hooks.postToolUse[0].powershell;
+    const run = spawnSync('powershell.exe', ['-NoProfile', '-Command', command], {
+      cwd: path.join(root, '.github'),
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout.trim(), JSON.stringify(['copilot']));
+  }
+
+  const removal = init(project, '--edit-hooks', 'off', '--mcp', 'off', '--global');
+  assert.equal(removal.status, 0, removal.stderr);
+  for (const removed of [
+    '.github/hooks/loadwise.json',
+    '.cursor/hooks.json',
+    '.devin/hooks.v1.json',
+    '.cline/hooks/PostToolUse.sh',
+    '.clinerules/hooks/PostToolUse',
+    '.mcp.json',
+    '.claude/settings.json',
+  ])
+    assert.equal(fs.existsSync(path.join(root, removed)), false, removed);
+  assert.equal(fs.existsSync(path.join(project.home, '.cline/data/settings/cline_mcp_settings.json')), false);
+});
+
+test('removal keeps other Copilot and Devin hooks and a user-written Cline script', (context) => {
+  const project = installedProject(context, { folders: everyTool });
+  const { root } = project;
+  const otherCopilot = { type: 'command', bash: 'echo hi' };
+  fs.writeFileSync(
+    path.join(root, '.github/hooks/loadwise.json'),
+    JSON.stringify({ version: 1, hooks: { postToolUse: [otherCopilot] } }),
+  );
+  const otherDevin = { matcher: 'Bash', hooks: [{ type: 'command', command: 'echo hi' }] };
+  fs.writeFileSync(path.join(root, '.devin/hooks.v1.json'), JSON.stringify({ PostToolUse: [otherDevin] }));
+  fs.mkdirSync(path.join(root, '.clinerules/hooks'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.clinerules/hooks/PostToolUse'), '#!/bin/sh\necho mine\n');
+  const result = init(project);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Left .*PostToolUse in place/);
+  assert.equal(read(root, '.clinerules/hooks/PostToolUse'), '#!/bin/sh\necho mine\n');
+  assert.equal(readJson(root, '.github/hooks/loadwise.json').hooks.postToolUse.length, 2);
+  assert.equal(readJson(root, '.devin/hooks.v1.json').PostToolUse.length, 2);
+
+  assert.equal(init(project, '--edit-hooks', 'off').status, 0);
+  assert.deepEqual(readJson(root, '.github/hooks/loadwise.json'), {
+    version: 1,
+    hooks: { postToolUse: [otherCopilot] },
+  });
+  assert.deepEqual(readJson(root, '.devin/hooks.v1.json'), { PostToolUse: [otherDevin] });
+  assert.equal(read(root, '.clinerules/hooks/PostToolUse'), '#!/bin/sh\necho mine\n');
 });

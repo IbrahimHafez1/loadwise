@@ -33,7 +33,7 @@ const publishedSchema =
   'https://raw.githubusercontent.com/IbrahimHafez1/loadwise/main/schema/loadwise.config.schema.json';
 const initUsage =
   'Usage: loadwise agent init [--mode ask|auto] [--hook [block|warn|off]]\n' +
-  '       [--edit-hooks off | --no-edit-hooks] [--mcp off | --no-mcp] [--tools gemini,codex,cursor,devin] [--global]\n' +
+  '       [--edit-hooks off | --no-edit-hooks] [--mcp off | --no-mcp] [--tools gemini,codex,cursor,devin,copilot,cline] [--global]\n' +
   '       loadwise agent init --print-config | --write-config';
 const usage = `Usage: loadwise agent <command> [options]
 
