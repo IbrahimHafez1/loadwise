@@ -44,6 +44,11 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # `loadwise editor setup --editor zed` installs this prebuilt module, so users never compile the extension.
+      - name: Build the Zed extension
+        run: |
+          rustup target add wasm32-wasip2
+          npm run build:zed
       - name: Verify the release tarball
         id: verify
         run: |
@@ -51,6 +56,7 @@ jobs:
           mkdir -p "$destination"
           npm pack --ignore-scripts --pack-destination "$destination"
           tarball="$destination/loadwise-${GITHUB_REF_NAME#v}.tgz"
+          tar -tzf "$tarball" | grep -qx 'package/integrations/zed/extension.wasm'
           node dist/scripts/pack-smoke.js "$tarball"
           sha256=$(sha256sum "$tarball")
           echo "sha256=${sha256%% *}" >> "$GITHUB_OUTPUT"

@@ -1,6 +1,7 @@
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { generatedSource } from './duplicates.js';
+import { targetsEnclosingTypeParameter } from './generic-assertion-target.js';
 import {
   hasTestCaseFileName,
   isVendoredMinified,
@@ -657,7 +658,7 @@ function checkDoubleTypeAssertions(sourceFile: SourceFile, file: string): Findin
   if (!/\bas\b|<[^>]*>/.test(sourceFile.text) || !/\b(?:unknown|any)\b/.test(sourceFile.text)) return [];
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node) => {
-    if (!isDoubleAssertion(node)) return;
+    if (!isDoubleAssertion(node) || targetsEnclosingTypeParameter(node)) return;
     findings.push(
       findingAt(sourceFile, file, node.getStart(sourceFile), {
         ruleId: 'double-type-assertion',

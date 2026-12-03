@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -8,6 +9,32 @@ import path from 'node:path';
 const source = path.resolve(import.meta.dirname, import.meta.filename.endsWith('.ts') ? '..' : '../..');
 const runnerTemp = fs.realpathSync.native(process.env.RUNNER_TEMP || os.tmpdir());
 const runtimePrefix = 'loadwise-runtime-';
+const prebuilt = fs.existsSync(path.join(source, 'dist/bin/github-action.js'));
+// Bump the format when the cached layout or the install and compile commands change shape.
+const cacheFormat = 'loadwise-runtime-v1';
+// actions/cache restores into and saves from this fixed staging path; scans never run from it.
+const cacheDirectory = path.join(runnerTemp, 'loadwise-runtime-cache');
+const cacheManifest = 'loadwise-runtime-manifest.json';
+// What a cold setup produces: installed dependencies, plus the compiled output of an unbuilt checkout.
+const cachedEntries = prebuilt ? ['node_modules'] : ['node_modules', 'dist'];
+
+interface CacheManifest {
+  key: string;
+  files: Record<string, string>;
+}
+
+function runtimeEntries(): string[] {
+  return [
+    'package.json',
+    'package-lock.json',
+    'polyglot',
+    'schema',
+    'scripts/setup-dev-hooks.mjs',
+    ...(prebuilt
+      ? ['dist/bin', 'dist/lib', 'dist/polyglot', 'lib/performance/vendor']
+      : ['bin', 'lib', 'tsconfig.json', 'tsconfig.action.json']),
+  ];
+}
 
 function cleanupRuntime(filename: string): void {
   const runtime = path.resolve(filename);
@@ -25,19 +52,8 @@ function cleanupRuntime(filename: string): void {
 
 function stageRuntime(): string {
   const runtime = fs.mkdtempSync(path.join(runnerTemp, runtimePrefix));
-  const prebuilt = fs.existsSync(path.join(source, 'dist/bin/github-action.js'));
-  const runtimeEntries = [
-    'package.json',
-    'package-lock.json',
-    'polyglot',
-    'schema',
-    'scripts/setup-dev-hooks.mjs',
-    ...(prebuilt
-      ? ['dist/bin', 'dist/lib', 'dist/polyglot', 'lib/performance/vendor']
-      : ['bin', 'lib', 'tsconfig.json', 'tsconfig.action.json']),
-  ];
   try {
-    for (const entry of runtimeEntries) {
+    for (const entry of runtimeEntries()) {
       const origin = path.join(source, entry);
       if (!fs.existsSync(origin)) continue;
       const destination = path.join(runtime, entry);
@@ -55,5 +71,109 @@ function stageRuntime(): string {
   return runtime;
 }
 
-if (process.argv[2] === '--cleanup') cleanupRuntime(process.argv[3] ?? '');
+// Maps each file below the entries to its SHA-256, and each symlink to its target, by relative path.
+function fingerprint(root: string, entries: readonly string[], skipMaps = false): Record<string, string> {
+  const files: Record<string, string> = {};
+  const visit = (relative: string) => {
+    const filename = path.join(root, relative);
+    const stats = fs.lstatSync(filename, { throwIfNoEntry: false });
+    if (!stats) return;
+    const key = relative.split(path.sep).join('/');
+    if (stats.isSymbolicLink()) files[key] = `symlink:${fs.readlinkSync(filename)}`;
+    else if (stats.isDirectory()) for (const child of fs.readdirSync(filename)) visit(path.join(relative, child));
+    else if (!skipMaps || !key.endsWith('.map')) {
+      files[key] = createHash('sha256').update(fs.readFileSync(filename)).digest('hex');
+    }
+  };
+  for (const entry of entries) visit(entry);
+  return Object.fromEntries(Object.entries(files).sort(([left], [right]) => (left < right ? -1 : 1)));
+}
+
+// The key covers the Action's own runtime content and lock file, the commands in action.yml, the
+// runner OS and architecture, and the Node version, so any change to them misses the cache.
+function cacheKey(): string {
+  const content = createHash('sha256').update(cacheFormat);
+  for (const [file, digest] of Object.entries(fingerprint(source, ['action.yml', ...runtimeEntries()], true))) {
+    content.update(`${file}\0${digest}\n`);
+  }
+  const platform = process.env.RUNNER_OS || process.platform;
+  const arch = process.env.RUNNER_ARCH || process.arch;
+  return `${cacheFormat}-${platform}-${arch}-node${process.versions.node}-${content.digest('hex')}`.toLowerCase();
+}
+
+// A pull request whose head lives in another repository can run Action code its author controls,
+// so it never writes the cache. actions/cache already scopes such a save to the pull request ref,
+// out of reach of base-branch runs; skipping it also keeps fork runs off the repository's cache quota.
+function maySaveCache(): boolean {
+  if (!process.env.GITHUB_EVENT_NAME?.startsWith('pull_request')) return true;
+  return process.env.LOADWISE_PR_HEAD_REPOSITORY === process.env.GITHUB_REPOSITORY;
+}
+
+function cleanupCache(): void {
+  fs.rmSync(cacheDirectory, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+}
+
+// Clears a stale staging directory a persistent runner may still hold, then prints step outputs.
+function prepareCache(): void {
+  cleanupCache();
+  console.log(`key=${cacheKey()}`);
+  console.log(`directory=${cacheDirectory}`);
+  console.log(`save=${maySaveCache()}`);
+}
+
+function readManifest(): CacheManifest | undefined {
+  try {
+    const manifest: CacheManifest = JSON.parse(fs.readFileSync(path.join(cacheDirectory, cacheManifest), 'utf8'));
+    return manifest;
+  } catch {
+    return undefined;
+  }
+}
+
+function sameFiles(actual: Record<string, string>, expected: Record<string, string>): boolean {
+  const actualEntries = Object.entries(actual);
+  return (
+    actualEntries.length === Object.keys(expected).length &&
+    actualEntries.every(([file, digest]) => Object.hasOwn(expected, file) && expected[file] === digest)
+  );
+}
+
+// Moves a restored cache into the staged runtime only when its manifest has the expected key and
+// every cached file matches it; anything else leaves the runtime to a cold build. The manifest
+// catches incomplete or mismatched restores; the trust boundary itself is the actions/cache scope.
+function restoreCache(runtime: string, key: string): boolean {
+  const manifest = readManifest();
+  if (!manifest) {
+    console.log('No cached Loadwise runtime was restored.');
+    return false;
+  }
+  if (manifest.key !== key || !sameFiles(fingerprint(cacheDirectory, cachedEntries), manifest.files)) {
+    console.log('::warning::The cached Loadwise runtime did not match its manifest; building it again.');
+    return false;
+  }
+  for (const entry of cachedEntries) {
+    const cached = path.join(cacheDirectory, entry);
+    if (fs.existsSync(cached)) fs.renameSync(cached, path.join(runtime, entry));
+  }
+  return true;
+}
+
+function storeCache(runtime: string, key: string): void {
+  cleanupCache();
+  fs.mkdirSync(cacheDirectory);
+  for (const entry of cachedEntries) {
+    const origin = path.join(runtime, entry);
+    if (!fs.existsSync(origin)) continue;
+    fs.cpSync(origin, path.join(cacheDirectory, entry), { recursive: true, verbatimSymlinks: true });
+  }
+  const manifest: CacheManifest = { key, files: fingerprint(cacheDirectory, cachedEntries) };
+  fs.writeFileSync(path.join(cacheDirectory, cacheManifest), JSON.stringify(manifest));
+}
+
+const [mode, runtimeArgument = '', keyArgument = ''] = process.argv.slice(2);
+if (mode === '--cleanup') cleanupRuntime(runtimeArgument);
+else if (mode === '--prepare-cache') prepareCache();
+else if (mode === '--restore-cache') process.exitCode = restoreCache(runtimeArgument, keyArgument) ? 0 : 1;
+else if (mode === '--store-cache') storeCache(runtimeArgument, keyArgument);
+else if (mode === '--cleanup-cache') cleanupCache();
 else console.log(stageRuntime());

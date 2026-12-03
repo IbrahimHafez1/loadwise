@@ -17,11 +17,14 @@ export interface TempProjectOptions {
 
 export const boundaryManifest = '{ "private": true }\n';
 
-/** The folder that holds every test project. */
+/**
+ * The folder that holds every test project. It is resolved because macOS places os.tmpdir() under
+ * the /var -> /private/var link, and Loadwise and Git report the resolved spelling.
+ */
 export function temporaryRoot(): string {
   const base = process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, 'Temp', 'AI-Work') : os.tmpdir();
   fs.mkdirSync(base, { recursive: true });
-  return base;
+  return fs.realpathSync(base);
 }
 
 /** Allocate a folder for fixtures that manage their own teardown order. */

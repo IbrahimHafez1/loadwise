@@ -92,7 +92,8 @@ function runnerFixture(context: TestContext) {
       cwd: directory,
       encoding: 'utf8',
       env: { ...process.env, NODE_TEST_CONTEXT: undefined },
-      timeout: 10_000,
+      // One Node process per glob; a loaded Windows runner has taken over 10 seconds for all of them.
+      timeout: 60_000,
     });
   return { directory, fixtures, runTests };
 }

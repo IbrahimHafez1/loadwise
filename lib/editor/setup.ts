@@ -28,7 +28,7 @@ Choose the integration for your editor:
   antigravity-ide                  Install the VSIX in Antigravity IDE
   nvim, helix, emacs, vim           Set up an editor language client
   jetbrains                        Prepare the JetBrains LSP integration
-  zed                              Prepare a Zed development extension
+  zed                              Install the Loadwise Zed extension
   sublime                          Install the Sublime Text LSP client package
   stdio                            Get the command for another LSP client
 

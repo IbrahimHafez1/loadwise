@@ -70,6 +70,33 @@ runs:
         node-version: '24'
         package-manager-cache: false
 
+    - name: Key the Loadwise runtime cache
+      id: runtime-cache-key
+      shell: bash
+      env:
+        LOADWISE_ACTION_PATH: ${{ github.action_path }}
+        LOADWISE_PR_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+      run: |
+        stage_script="$LOADWISE_ACTION_PATH/dist/scripts/stage-action.js"
+        if [ ! -f "$stage_script" ]; then stage_script="$LOADWISE_ACTION_PATH/scripts/stage-action.ts"; fi
+        echo "setup-started=$(date +%s)" >> "$GITHUB_OUTPUT"
+        # Without a key the cache steps are skipped and the run step takes the cold setup path.
+        if cache_outputs=$(node "$stage_script" --prepare-cache); then
+          echo "$cache_outputs" >> "$GITHUB_OUTPUT"
+        else
+          echo "::warning::Could not prepare the Loadwise runtime cache; installing the runtime without it."
+        fi
+
+    # Pull request caches are scoped to their ref, so a fork can read base-branch caches but never
+    # write one a base-branch run reads. The run step verifies a restored manifest before use.
+    - name: Restore the Loadwise runtime cache
+      if: ${{ steps.runtime-cache-key.outputs.key != '' }}
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime-cache-key.outputs.directory }}
+        key: ${{ steps.runtime-cache-key.outputs.key }}
+
     - name: Run loadwise
       id: loadwise
       shell: bash
@@ -90,20 +117,55 @@ runs:
         LOADWISE_IGNORE: ${{ inputs.ignore }}
         LOADWISE_INCLUDE_CONTEXTUAL: ${{ inputs.include-contextual }}
         LOADWISE_ONLINE: ${{ inputs.online }}
+        LOADWISE_RUNTIME_CACHE_KEY: ${{ steps.runtime-cache-key.outputs.key }}
+        LOADWISE_RUNTIME_CACHE_SAVE: ${{ steps.runtime-cache-key.outputs.save }}
+        LOADWISE_SETUP_STARTED: ${{ steps.runtime-cache-key.outputs.setup-started }}
       run: |
-        setup_started=$SECONDS
+        # Setup time starts before cache key preparation and restore, so warm and cold runs compare fairly.
+        setup_started=${LOADWISE_SETUP_STARTED:-$(date +%s)}
         stage_script="$LOADWISE_ACTION_PATH/dist/scripts/stage-action.js"
         if [ ! -f "$stage_script" ]; then stage_script="$LOADWISE_ACTION_PATH/scripts/stage-action.ts"; fi
         runtime=$(node "$stage_script")
         trap 'node "$stage_script" --cleanup "$runtime" || echo "::warning::Could not clean up the Loadwise runtime."' EXIT
-        npm --prefix "$runtime" ci --omit=dev --include=optional --no-audit --no-fund
-        if [ ! -f "$runtime/dist/bin/github-action.js" ]; then
-          node "$runtime/node_modules/typescript/bin/tsc" -p "$runtime/tsconfig.action.json" --noCheck
+        if node "$stage_script" --restore-cache "$runtime" "$LOADWISE_RUNTIME_CACHE_KEY"; then
+          runtime_cache=hit
+        else
+          runtime_cache=miss
+          npm --prefix "$runtime" ci --omit=dev --include=optional --no-audit --no-fund
+          if [ ! -f "$runtime/dist/bin/github-action.js" ]; then
+            node "$runtime/node_modules/typescript/bin/tsc" -p "$runtime/tsconfig.action.json" --noCheck
+          fi
+          if [ "$LOADWISE_RUNTIME_CACHE_SAVE" = true ]; then
+            if node "$stage_script" --store-cache "$runtime" "$LOADWISE_RUNTIME_CACHE_KEY"; then
+              echo "runtime-cache-save=true" >> "$GITHUB_OUTPUT"
+            else
+              echo "::warning::Could not stage the Loadwise runtime for caching."
+            fi
+          fi
         fi
-        echo "Loadwise runtime setup took $((SECONDS - setup_started))s."
+        echo "Loadwise runtime setup took $(($(date +%s) - setup_started))s (runtime cache $runtime_cache)."
         scan_started=$SECONDS
         node "$runtime/dist/bin/github-action.js"
         echo "Loadwise scan took $((SECONDS - scan_started))s."
+
+    - name: Save the Loadwise runtime cache
+      if: ${{ !cancelled() && steps.loadwise.outputs.runtime-cache-save == 'true' }}
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.runtime-cache-key.outputs.directory }}
+        key: ${{ steps.runtime-cache-key.outputs.key }}
+
+    # Persistent runners keep RUNNER_TEMP between jobs; the SARIF report lives elsewhere.
+    - name: Clean up the Loadwise runtime cache
+      if: ${{ always() && steps.runtime-cache-key.outputs.directory != '' }}
+      shell: bash
+      env:
+        LOADWISE_ACTION_PATH: ${{ github.action_path }}
+      run: |
+        stage_script="$LOADWISE_ACTION_PATH/dist/scripts/stage-action.js"
+        if [ ! -f "$stage_script" ]; then stage_script="$LOADWISE_ACTION_PATH/scripts/stage-action.ts"; fi
+        node "$stage_script" --cleanup-cache || echo "::warning::Could not clean up the Loadwise runtime cache."
 
     - name: Upload SARIF
       if: ${{ !cancelled() && steps.loadwise.outcome == 'success' && steps.loadwise.outputs.sarif-file != '' }}
