@@ -43,6 +43,31 @@ const complexityFindings = (report: { findings: Finding[] }) =>
 const readBaseline = (root: string) => JSON.parse(fs.readFileSync(path.join(root, 'loadwise-baseline.json'), 'utf8'));
 const sha1 = (parts: string[]) => crypto.createHash('sha1').update(parts.join('\0')).digest('hex').slice(0, 12);
 
+test('a workspace baseline refresh preserves findings in a workspace pruned by the scan boundary', (context) => {
+  const root = project(context, { 'package.json': '{"workspaces":["packages/*","web"]}' });
+  const app = path.join(root, 'packages', 'app');
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, 'package.json'), '{"name":"web"}');
+  fs.writeFileSync(path.join(app, 'tsconfig.json'), tsconfig);
+  fs.writeFileSync(path.join(app, 'orders.ts'), slowSource);
+  const outside = project(context, { 'package.json': '{"name":"outside"}', 'tsconfig.json': tsconfig });
+  fs.symlinkSync(outside, path.join(root, 'web'), process.platform === 'win32' ? 'junction' : 'dir');
+
+  const previous = { file: 'web/orders.ts', ruleId: 'array-repeated-find', fingerprint: 'recorded', count: 1 };
+  fs.writeFileSync(
+    path.join(root, 'loadwise-baseline.json'),
+    JSON.stringify({ version: 1, pillars: { performance: { findings: [previous] } } }),
+  );
+  const refresh = loadwise(root, 'check', '--only', 'perf', '--workspace', 'web', '--write-baseline', '--json');
+  assert.equal(refresh.code, 0, refresh.stderr);
+  const entries = readBaseline(root).pillars.performance.findings;
+  assert.ok(entries.some(({ file }: Finding) => file === 'packages/app/orders.ts'));
+  assert.deepEqual(
+    entries.find(({ file }: Finding) => file === previous.file),
+    previous,
+  );
+});
+
 test('a refresh preserves a skipped file until a clean scan can confirm its findings were fixed', (context) => {
   const source = complexFunction('orders');
   const root = project(context, { 'tsconfig.json': tsconfig, 'orders.ts': source });

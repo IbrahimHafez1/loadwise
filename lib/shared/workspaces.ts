@@ -9,6 +9,12 @@ import { isTempRoot } from './project-root.js';
 import * as ts from 'typescript';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { workspaceGitEntries } from '../maintainability/cli/git-inventory.js';
+import {
+  isWithin,
+  scopedWorkspaceDirectories,
+  workspaceBoundary,
+  workspaceBoundaryError,
+} from './workspace-selection.js';
 
 export interface WorkspaceDirectory {
   name: string;
@@ -243,7 +249,7 @@ function isWorkspaceMember(root: string, directory: string): boolean {
 // { packages: [{ name, directory, config }], withoutConfig: [{ name, directory }] } for a monorepo root;
 // both lists are empty when the root declares no workspaces.
 // The doctor uses canonical paths for filesystem access and keeps declared paths for selectors and display.
-function discoverWorkspaces(
+function discoverResolvedWorkspaces(
   root: string,
   resolvePath = declaredPath,
   onUnreadableWorkspace?: () => void,
@@ -267,6 +273,44 @@ function discoverWorkspaces(
   return { packages, withoutConfig };
 }
 
+function containedWorkspacePath(withinBoundary: (filename: string) => boolean): WorkspacePath {
+  return (filename) => (withinBoundary(filename) ? filename : undefined);
+}
+
+function discoverWorkspaces(
+  root: string,
+  selectors: readonly string[] = [],
+  caller = process.cwd(),
+): { packages: WorkspacePackage[]; withoutConfig: WorkspaceDirectory[] } {
+  if (!selectors.length) return discoverResolvedWorkspaces(root);
+  const withinBoundary = workspaceBoundary(root);
+  const resolvePath = containedWorkspacePath(withinBoundary);
+  const requirePath = (filename: string): string => {
+    const resolved = resolvePath(filename);
+    if (resolved === undefined) throw new Error(workspaceBoundaryError);
+    return resolved;
+  };
+  const directories = packageDirectories(root, workspacePatterns(root, requirePath), undefined, resolvePath);
+  const readWorkspace = (directory: string): WorkspaceDirectory => {
+    const manifestName = readJson(requirePath(path.join(directory, 'package.json')))?.name;
+    return { name: typeof manifestName === 'string' ? manifestName : path.relative(root, directory), directory };
+  };
+  const workspaces = scopedWorkspaceDirectories(root, selectors, {
+    caller,
+    candidates: directories,
+    withinBoundary,
+    readWorkspace,
+  });
+  const packages: WorkspacePackage[] = [];
+  const withoutConfig: WorkspaceDirectory[] = [];
+  for (const workspace of workspaces) {
+    const config = projectConfig(workspace.directory, requirePath);
+    if (config) packages.push({ ...workspace, config });
+    else withoutConfig.push(workspace);
+  }
+  return { packages, withoutConfig };
+}
+
 function projectPathWithin(root: string): WorkspacePath {
   // This checks the current path. Subsequent filesystem operations are separate from resolution.
   const resolvedRoot = fs.realpathSync.native(root);
@@ -280,11 +324,6 @@ function projectPathWithin(root: string): WorkspacePath {
       throw error;
     }
   };
-}
-
-function isWithin(directory: string, filename: string): boolean {
-  const relative = path.relative(directory, filename);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
 function isPackageRoot(directory: string): boolean {
@@ -322,9 +361,14 @@ function coveringConfig(directory: string): string | undefined {
 
 function packagesByName(workspaceRoot: string, patterns: readonly string[]): Map<string, string> {
   const packages = new Map<string, string>();
-  for (const packageDirectory of packageDirectories(workspaceRoot, patterns)) {
-    const name = readJson(path.join(packageDirectory, 'package.json'))?.name;
-    if (typeof name === 'string') packages.set(name, packageDirectory);
+  const resolvePath = containedWorkspacePath(workspaceBoundary(workspaceRoot));
+  for (const directory of packageDirectories(workspaceRoot, patterns, undefined, resolvePath)) {
+    try {
+      const name = readJson(resolvePath(path.join(directory, 'package.json')))?.name;
+      if (typeof name === 'string') packages.set(name, directory);
+    } catch {
+      // A sibling with an unreadable manifest cannot resolve an import by package name.
+    }
   }
   return packages;
 }
@@ -593,6 +637,7 @@ function missingPackageBase(diagnostic: ts.Diagnostic): string | undefined {
 export {
   declaredWorkspaceDirectories,
   coveringConfig,
+  discoverResolvedWorkspaces,
   discoverWorkspaces,
   isWithin,
   missingPackageBase,
