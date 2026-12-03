@@ -114,6 +114,30 @@ const databaseRules = [
 // them.
 const knownRules = new Set([...sourceRules, ...indexRules, ...databaseRules]);
 
+const polyglotRules = [
+  'csharp-ef-count-materialized',
+  'csharp-ef-query-in-loop',
+  'csharp-fixed-regex-in-loop',
+  'csharp-string-concat-in-loop',
+  'go-fixed-regexp-in-loop',
+  'go-sql-query-in-loop',
+  'go-string-concat-in-loop',
+  'java-fixed-regex-in-loop',
+  'java-jdbc-query-in-loop',
+  'java-string-concat-in-loop',
+  'php-eloquent-query-in-loop',
+  'python-blocking-sleep-in-async',
+  'python-copy-growing-list',
+  'python-fixed-regex-in-loop',
+  'python-n-plus-one-orm-loop',
+  'python-sync-requests-in-async',
+  'python-unbounded-comprehension',
+  'ruby-active-record-query-in-loop',
+  'rust-clone-in-loop',
+  'rust-fixed-regex-in-loop',
+  'rust-format-in-loop',
+];
+
 // Impact levels (see lib/shared/reporting/impact-levels.ts) for every rule id a performance finding can
 // carry, including the trace, plan and polyglot rules that are not --ignore targets. README
 // criteria: critical is data loss, an outage or a lock risk in production; high a per-request
@@ -414,4 +438,4 @@ const descriptionByRule = {
   'whole-payload-in-memory': 'An operation loads an entire file, stream, or response into memory.',
 };
 
-export { sourceRules, indexRules, databaseRules, knownRules, impactByRule, descriptionByRule };
+export { sourceRules, indexRules, databaseRules, polyglotRules, knownRules, impactByRule, descriptionByRule };
