@@ -7,7 +7,6 @@ import { tempDirectory } from '../../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { knownRules, impactByRule } from '../../../lib/performance/rule-ids.js';
 import { impactLevels } from '../../../lib/shared/reporting/impact-levels.js';
-import { packagePath } from '../../../lib/shared/package-root.js';
 
 interface ImpactReportFinding {
   ruleId: string;
@@ -62,17 +61,6 @@ test('the impact table names no rule that does not exist', () => {
     Object.keys(impactByRule).filter((rule) => !known.has(rule)),
     [],
   );
-});
-
-test('the README lists the impact level of every performance rule', () => {
-  const readme = fs.readFileSync(packagePath('README.md'), 'utf8');
-  // syntax-error skips the file instead of becoming a finding, so the rule index has no row for it.
-  const wrong = Object.entries(impactByRule).filter(
-    ([rule, level]) =>
-      rule !== 'syntax-error' &&
-      !new RegExp(['\\[`', rule, '`\\]\\([^)]*\\)\\s*\\|\\s*', level, '\\s*\\|'].join('')).test(readme),
-  );
-  assert.deepEqual(wrong, []);
 });
 
 function project(context: TestContext) {

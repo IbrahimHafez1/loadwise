@@ -5,8 +5,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  CHECKERS,
   RULE_DOCS_DIR,
-  escapeCell,
   isChecker,
   isFixable,
   readPages,
@@ -15,7 +15,7 @@ import {
   renderRuleExamples,
   writeRuleExample,
 } from '../../scripts/rule-docs.js';
-import { ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
+import { repositoryUrl, ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 import { ruleOptionSchemas } from '../../lib/shared/config.js';
 import { tempProject } from './temp-project.js';
@@ -177,6 +177,21 @@ test('every rule documentation link points at an existing page', () => {
   assert.equal(ruleDocUrl('syntax-error'), undefined);
 });
 
+test('the compact README catalog links every legacy rule anchor to its absolute URL', () => {
+  const missingLinks = ruleIds.filter((ruleId) => {
+    const page = pageById.get(ruleId);
+    return (
+      !page ||
+      !readme.includes(`<a id="${ruleId}"></a>[\`${ruleId}\`](${repositoryUrl}/blob/main/docs/${page.route}.md)`)
+    );
+  });
+  assert.deepEqual(missingLinks, []);
+  assert.doesNotMatch(readme, /^\| Rule \| Impact \| What it flags \|$/m);
+  for (const checker of CHECKERS) {
+    assert.ok(readme.includes(`https://loadwise.mintlify.app/checkers/${checker}`), checker);
+  }
+});
+
 test('the README rule index is generated from the rule pages', async () => {
   const generated = await renderReadme(
     path.join(root, 'README.md'),
@@ -311,13 +326,6 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
     (filePath) => /^dist\/(?:test|scripts|bench|sentry)\//.test(filePath) || /^dist\/.*\.map$/.test(filePath),
   );
   assert.deepEqual(devOutput, [], `npm pack should not include development output: ${devOutput.join(', ')}`);
-});
-
-test('escapeCell escapes GitHub table delimiters while preserving inline Markdown', () => {
-  assert.equal(escapeCell('a | b'), 'a \\| b');
-  assert.equal(escapeCell('a \\| b'), 'a \\\\| b');
-  assert.equal(escapeCell('`a \\| b`'), '`a \\\\| b`');
-  assert.equal(escapeCell('`C:\\temp` and \\*literal\\*'), '`C:\\temp` and \\*literal\\*');
 });
 
 test('the command and agent guides cover review, reporting, and direct checker memory', () => {
