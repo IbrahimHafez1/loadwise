@@ -18,7 +18,7 @@ import { findProjectRoot } from '../schema/context.js';
 import { realTarget } from '../../shared/system/real-target.js';
 import type { checkerHistory } from '../../shared/fix/fix-history.js';
 import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-presentation.js';
-import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
+import type { Finding, FindingFix, FixChange, SkippedFile } from '../../shared/types.js';
 import { checkerHistory as checkerHistoryFixHistory } from '../../shared/fix/fix-history.js';
 import { attachSiteFixes, loadBuilders } from '../site-fix.js';
 import { printTerminalLine } from '../../shared/system/terminal-safe.js';
@@ -45,6 +45,7 @@ interface FixRunOptions {
 
 interface ChosenFixOptions extends FixRunOptions {
   json?: boolean;
+  skippedFiles?: readonly SkippedFile[];
 }
 
 interface AllFixOptions extends FixRunOptions {
@@ -210,6 +211,7 @@ async function applyChosenFixes(
   ids: readonly string[],
   {
     json = false,
+    skippedFiles,
     checker = 'perf',
     project = process.cwd(),
     roots = [project ?? '.'],
@@ -248,7 +250,10 @@ async function applyChosenFixes(
   }
   if (format !== false && applied.length) tracker.format(project ?? process.cwd());
   history?.finish(alreadyApplied, failed);
-  if (json) console.log(JSON.stringify({ applied, alreadyApplied, failed }, null, 2));
+  if (json)
+    console.log(
+      JSON.stringify({ applied, alreadyApplied, failed, ...(skippedFiles?.length && { skippedFiles }) }, null, 2),
+    );
   else {
     const shared = alreadyApplied.length ? `, ${alreadyApplied.length} already applied by another` : '';
     console.log(`\nApplied ${applied.length} of ${ids.length} chosen fix(es)${shared}.`);

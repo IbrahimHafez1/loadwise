@@ -259,6 +259,7 @@ export interface RulePolicy {
   drizzleScopes?: Readonly<Record<string, ScopePolicy>>;
   kyselyScopes?: Readonly<Record<string, ScopePolicy>>;
   ruleOptions?: (ruleId: string, relativeFile?: string) => Readonly<RuleOptions> | undefined;
+  isRuleEnabled?: (ruleId: string, filename: string) => boolean;
   projectDirectory?: string;
   [setting: string]: unknown;
 }

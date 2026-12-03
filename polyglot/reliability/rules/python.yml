@@ -16,6 +16,95 @@ rule:
           has: { nthChild: { position: 1, reverse: true }, kind: raise_statement, regex: '^raise$' }
 
 ---
+id: python-file-not-closed
+language: Python
+severity: warning
+message: This function returns the contents of the file and leaves the local handle open. Put the read inside a with block so the handle is closed.
+ignores: ['**/test_*.py', '**/*_test.py', '**/tests/**', '**/conftest.py']
+utils:
+  unpacking-target:
+    any:
+      - { kind: pattern_list }
+      - { kind: tuple_pattern }
+      - { kind: list_pattern }
+      - { kind: list_splat_pattern }
+      - { kind: as_pattern_target }
+  binds-open:
+    any:
+      - { kind: identifier, regex: '^open$' }
+      - matches: unpacking-target
+        has:
+          kind: identifier
+          regex: '^open$'
+          stopBy: { not: { matches: unpacking-target } }
+  shadows-open:
+    any:
+      - any: [{ kind: function_definition }, { kind: class_definition }]
+        has: { field: name, regex: '^open$' }
+      - any: [{ kind: import_statement }, { kind: import_from_statement }]
+        has:
+          field: name
+          any:
+            - kind: dotted_name
+              regex: '^open(\.|$)'
+            - kind: aliased_import
+              has: { field: alias, regex: '^open$' }
+      - any: [{ kind: assignment }, { kind: for_statement }]
+        has: { field: left, matches: binds-open }
+      - kind: named_expression
+        has: { field: name, matches: binds-open }
+      - kind: as_pattern
+        inside: { kind: with_item }
+        has: { field: alias, matches: binds-open }
+      # A bare name in a match pattern, or the alias of `pattern as open`, captures the subject.
+      - kind: case_pattern
+        any:
+          - has: { kind: dotted_name, regex: '^open$', stopBy: end }
+          - has:
+              kind: as_pattern
+              stopBy: end
+              has: { kind: identifier, regex: '^open$' }
+rule:
+  all:
+    - kind: expression_statement
+    - has: { pattern: $FILE = open($$$ARGS) }
+    - precedes:
+        any:
+          - pattern: return $FILE.read($$$READ)
+          - pattern: return $FILE.readlines($$$READ)
+    - inside:
+        kind: block
+        inside: { kind: function_definition, field: body }
+        not:
+          has:
+            any: [{ kind: global_statement }, { kind: nonlocal_statement }]
+            has: { kind: identifier, pattern: $FILE }
+            stopBy:
+              any: [{ kind: function_definition }, { kind: class_definition }]
+    - not:
+        inside:
+          kind: function_definition
+          stopBy: end
+          any:
+            - has: { field: parameters, has: { kind: identifier, regex: '^open$', stopBy: end } }
+            - has:
+                field: body
+                has:
+                  matches: shadows-open
+                  stopBy:
+                    any: [{ kind: function_definition }, { kind: class_definition }]
+    - not:
+        inside:
+          kind: module
+          stopBy: end
+          has:
+            matches: shadows-open
+            stopBy:
+              any: [{ kind: function_definition }, { kind: class_definition }]
+constraints:
+  FILE: { kind: identifier }
+
+---
 # Only broad catches are reported (Exception, BaseException, or a tuple containing one). Narrow types such as
 # FileNotFoundError, KeyError or OSError with `pass` are idiomatic EAFP and are not reported.
 id: python-swallowed-exception
