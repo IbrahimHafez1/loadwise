@@ -14,6 +14,7 @@ export default {
   'frontend-storage-secret-token': { needs: 'syntax' },
   'graphql-introspection-enabled': { needs: 'syntax' },
   'graphql-query-depth-unbounded': { needs: 'syntax' },
+  'js-yaml-unsafe-schema': { needs: 'import' },
   'jsx-javascript-url': { needs: 'syntax' },
   'mass-assignment': { needs: 'types' },
   'nest-validation-without-whitelist': { needs: 'import' },

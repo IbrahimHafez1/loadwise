@@ -15,6 +15,7 @@ import {
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
 import { REACT_MODULES, importedName, walkAll, walkSkippingFunctions } from './frontend-helpers.js';
+import { angularTrackingCandidate } from './template-tracking.js';
 import type {
   ArrowFunction,
   Expression,
@@ -398,15 +399,20 @@ function reportUntracked(
   property: PropertyAssignment,
   loops: string[],
   context: PerformanceRuleContext,
+  templateText: string,
   templateUrl?: string,
 ) {
   const more = loops.length > 1 ? ` (and ${loops.length - 1} more in this template)` : '';
   const location = templateUrl ? ` in \`${templateUrl}\`` : '';
   const loop = loops[0].replaceAll(CONTROL_CHARACTERS, ' ');
+  // An external template can be shared by classes that lack the proposed tracking method.
+  const candidate = !templateUrl && loops.length === 1 ? angularTrackingCandidate(templateText, loops[0]) : undefined;
   context.report(
     property,
     'angular-ngfor-missing-trackby',
     `\`*ngFor="${loop}"\`${location}${more} has no \`trackBy\`, so when the list is replaced with new objects Angular destroys and recreates the DOM for every item instead of moving the ones that stayed. Add \`trackBy: trackById\` with a function returning a stable identifier, or migrate to \`@for (... ; track item.id)\`.`,
+    undefined,
+    candidate && { angularTracking: { expression: loops[0], ...candidate } },
   );
 }
 
@@ -415,13 +421,13 @@ function checkNgForTrackBy(metadata: ObjectLiteralExpression, context: Performan
   const inlineText = inline && stringValueOf(inline.initializer);
   if (inline && inlineText) {
     const loops = untrackedLoops(inlineText);
-    if (loops.length) reportUntracked(inline, loops, context);
+    if (loops.length) reportUntracked(inline, loops, context, inlineText);
   }
   const external = metadataProperty(metadata, 'templateUrl');
   const template = external && externalTemplate(external, metadata.getSourceFile().fileName);
   if (!external || !template) return;
   const loops = untrackedLoops(template.text);
-  if (loops.length) reportUntracked(external, loops, context, template.url);
+  if (loops.length) reportUntracked(external, loops, context, template.text, template.url);
 }
 
 export { checkComponentInComponent, checkNgForTrackBy, isFunctionNode };

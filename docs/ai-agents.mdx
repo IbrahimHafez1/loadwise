@@ -70,6 +70,8 @@ The hook keeps only the findings for the edited file. Findings go back to Claude
 
 All checks share one deadline of 20 seconds, and up to two checkers run at once. Set `LOADWISE_HOOK_TIMEOUT_MS` to a positive whole number of milliseconds to change the deadline; other values use the default. A checker that runs past its share of the deadline, or prints more than 16 MiB, is stopped along with the processes it started, and the other checkers can still report. The hook never downloads anything: without a local install, outside a project, on other file types, or when a run fails or times out before any checker reports, it exits silently; if a single checker errors or times out, the other checkers can still return partial feedback. The plugin also adds a `/loadwise [args]` command for read-only checks and a `/loadwise fix [checker names]` workflow for agent-reviewed remediation. Use `/loadwise fix --dry-run` for a preview or `/loadwise fix --apply` for automatic edits. Add `--uncommitted` to focus either operation on local changes. To turn the hook off, run `/plugin disable loadwise` (or `/plugin uninstall loadwise`).
 
+To troubleshoot a quiet edit hook, set `LOADWISE_HOOK_DEBUG=1` in the environment that launches Claude Code. The hook writes short status messages to stderr for a missing local launcher, checker timeouts, invalid output and completed single-file scans with no findings. It keeps findings on stdout as before. Unset the variable to restore the quiet default.
+
 ## Git pre-commit hook
 
 ```sh
