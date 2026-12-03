@@ -102,6 +102,20 @@ test('escape-replace-incomplete stays quiet for comparison operands and final JS
       return value;
     }
     export const encode = (value: unknown) => JSON.stringify(value, replaceValue);`,
+    String.raw`export const encode = (value: unknown) => JSON.stringify(value, (_key, item) => typeof item === 'string' ? item.replaceAll("'", "\\'") : item);`,
+    String.raw`export const encode = (value: unknown) => JSON.stringify(value, (_key, item) => {
+      if (typeof item === 'string') return item.replaceAll("'", "\\'");
+      return item;
+    });`,
+    String.raw`export const encode = (value: unknown) => JSON.stringify(value, function (_key, item) {
+      return typeof item === 'string' ? item.replace(/"/g, '\\"') : item;
+    });`,
+    String.raw`const replaceValue = (_key: string, item: unknown) => typeof item === 'string' ? item.replaceAll("'", "\\'") : item;
+    export const encode = (value: unknown) => JSON.stringify(value, replaceValue);`,
+    String.raw`function replaceValue(_key: string, value: unknown) {
+      return typeof value === 'string' ? value.replaceAll("'", "\\'") : value;
+    }
+    export const encode = (value: unknown) => JSON.stringify(value, replaceValue);`,
   ]);
   assertReported(
     [
@@ -134,6 +148,24 @@ test('escape-replace-incomplete stays quiet for comparison operands and final JS
         export { replaceValue as exportedReplacer };`,
         1,
         67,
+      ],
+      [
+        String.raw`const replaceValue = (_key: string, value: string) => value.replaceAll("'", "\\'");
+        export const encode = (value: string) => JSON.stringify(value, replaceValue);
+        export const raw = (value: string) => replaceValue('', value);`,
+        1,
+        61,
+      ],
+      [
+        String.raw`export const replaceValue = (_key: string, value: string) => value.replaceAll("'", "\\'");
+        export const encode = (value: string) => JSON.stringify(value, replaceValue);`,
+        1,
+        68,
+      ],
+      [
+        String.raw`export const encode = (values: string[]) => values.map((value) => value.replaceAll("'", "\\'"));`,
+        1,
+        73,
       ],
     ],
     'leaves backslashes unescaped',

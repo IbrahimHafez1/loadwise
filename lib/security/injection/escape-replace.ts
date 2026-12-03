@@ -172,33 +172,60 @@ function isJsonStringify(call: CallExpression, context: SecurityRuleContext) {
   );
 }
 
-function isLocalJsonReplacer(call: CallExpression, context: SecurityRuleContext): boolean {
-  const owner = ts.findAncestor(call, ts.isFunctionLike);
-  if (!owner || !ts.isFunctionDeclaration(owner) || !owner.name) return false;
-  const name = owner.name;
-  if (ts.isSourceFile(owner.parent) && !ts.isExternalModule(owner.parent)) return false;
-  if (ts.getModifiers(owner)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) return false;
+function isExportedByName(name: Identifier, context: SecurityRuleContext) {
   // Export specifiers have their own alias symbols, so a symbol-based reference walk may miss them.
+  return context.sourceFile.statements.some(
+    (statement) =>
+      ts.isExportDeclaration(statement) &&
+      !statement.moduleSpecifier &&
+      statement.exportClause &&
+      ts.isNamedExports(statement.exportClause) &&
+      statement.exportClause.elements.some((entry) => (entry.propertyName ?? entry.name).text === name.text),
+  );
+}
+
+function isJsonReplacerArgument(argument: Node, context: SecurityRuleContext) {
+  const consumer = argument.parent;
+  return ts.isCallExpression(consumer) && consumer.arguments[1] === argument && isJsonStringify(consumer, context);
+}
+
+function onlyUsedAsJsonReplacer(name: Identifier, context: SecurityRuleContext) {
+  if (isExportedByName(name, context)) return false;
+  const uses = referencesOf(name, context.sourceFile, context.checker);
+  return uses.length > 0 && uses.every((use) => isJsonReplacerArgument(outerExpression(use), context));
+}
+
+function isLocalJsonReplacer(owner: Node, context: SecurityRuleContext): boolean {
+  if (ts.isFunctionDeclaration(owner)) {
+    if (!owner.name || (ts.isSourceFile(owner.parent) && !ts.isExternalModule(owner.parent))) return false;
+    if (ts.getModifiers(owner)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) return false;
+    return onlyUsedAsJsonReplacer(owner.name, context);
+  }
+  if (!ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner)) return false;
+  const holder = outerExpression(owner);
+  if (isJsonReplacerArgument(holder, context)) return true;
+  const declaration = holder.parent;
+  if (!ts.isVariableDeclaration(declaration) || declaration.initializer !== holder) return false;
+  if (!ts.isIdentifier(declaration.name) || !ts.isVariableDeclarationList(declaration.parent)) return false;
+  if (!(declaration.parent.flags & ts.NodeFlags.Const)) return false;
+  const statement = declaration.parent.parent;
   if (
-    context.sourceFile.statements.some(
-      (statement) =>
-        ts.isExportDeclaration(statement) &&
-        !statement.moduleSpecifier &&
-        statement.exportClause &&
-        ts.isNamedExports(statement.exportClause) &&
-        statement.exportClause.elements.some((entry) => (entry.propertyName ?? entry.name).text === name.text),
-    )
+    ts.isVariableStatement(statement) &&
+    ts.getModifiers(statement)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)
   )
     return false;
-  const uses = referencesOf(name, context.sourceFile, context.checker);
-  return (
-    uses.length > 0 &&
-    uses.every((use) => {
-      const argument = outerExpression(use);
-      const consumer = argument.parent;
-      return ts.isCallExpression(consumer) && consumer.arguments[1] === argument && isJsonStringify(consumer, context);
-    })
-  );
+  return onlyUsedAsJsonReplacer(declaration.name, context);
+}
+
+// The value a function returns: a `return` statement or an arrow body, through conditional branches.
+function returningFunction(call: CallExpression): Node | undefined {
+  let expression = outerExpression(call);
+  while (ts.isConditionalExpression(expression.parent) && expression.parent.condition !== expression) {
+    expression = outerExpression(expression.parent);
+  }
+  const consumer = expression.parent;
+  if (ts.isReturnStatement(consumer)) return ts.findAncestor(consumer, ts.isFunctionLike);
+  return ts.isArrowFunction(consumer) && consumer.body === expression ? consumer : undefined;
 }
 
 function consumedByComparisonOrJson(call: CallExpression, context: SecurityRuleContext): boolean {
@@ -213,7 +240,8 @@ function consumedByComparisonOrJson(call: CallExpression, context: SecurityRuleC
       operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
     );
   }
-  if (ts.isReturnStatement(consumer)) return isLocalJsonReplacer(call, context);
+  const owner = returningFunction(call);
+  if (owner) return isLocalJsonReplacer(owner, context);
   if (!ts.isCallExpression(consumer) || consumer.arguments[0] !== expression) return false;
   if (consumer.arguments.length === 1 && isJsonStringify(consumer, context)) return true;
   const method = methodName(consumer);
