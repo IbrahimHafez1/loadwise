@@ -306,3 +306,70 @@ test('glob matcher keeps braces beyond the depth limit literal and paired', () =
   assert.equal(nineLevels.test('a}'), false);
   assert.equal(nineLevels.test('c}'), false);
 });
+
+test('glob brace alternatives may span folders and nest inside a path', () => {
+  const spanning = globExpression('src/{a/b,c}.ts');
+  assert.equal(spanning.test('src/a/b.ts'), true);
+  assert.equal(spanning.test('src/c.ts'), true);
+  assert.equal(spanning.test('src/a.ts'), false);
+
+  const nestedInFolder = globExpression('test/{unit,{e2e,smoke}}/*.test.js');
+  assert.equal(nestedInFolder.test('test/smoke/a.test.js'), true);
+  assert.equal(nestedInFolder.test('test/{e2e/a.test.js'), false);
+
+  assert.equal(globExpression('a}b').test('a}b'), true);
+});
+
+test('glob character classes match one character within a folder or the bracketed text itself', () => {
+  const positive = globExpression('src/[ab].js');
+  assert.equal(positive.test('src/a.js'), true);
+  assert.equal(positive.test('src/b.js'), true);
+  assert.equal(positive.test('src/c.js'), false);
+  assert.equal(positive.test('src/[ab].js'), true);
+
+  const range = globExpression('test/v[0-9]/*.ts');
+  assert.equal(range.test('test/v2/a.ts'), true);
+  assert.equal(range.test('test/vx/a.ts'), false);
+
+  const routeFolder = createGlobMatcher(['app/[id]']);
+  assert.equal(routeFolder('app/[id]/page.tsx'), true);
+  assert.equal(routeFolder('app/i/page.tsx'), true);
+  assert.equal(routeFolder('app/x/page.tsx'), false);
+});
+
+test('negated glob classes never cross a folder and keep a leading hyphen literal', () => {
+  for (const negation of ['!', '^']) {
+    const negated = globExpression(`foo[${negation}a]bar`);
+    assert.equal(negated.test('fooxbar'), true);
+    assert.equal(negated.test('fooabar'), false);
+    assert.equal(negated.test('foo/bar'), false);
+  }
+
+  const hyphen = globExpression('foo[!-0]bar');
+  assert.equal(hyphen.test('foo-bar'), false);
+  assert.equal(hyphen.test('foo0bar'), false);
+  assert.equal(hyphen.test('foo.bar'), true);
+
+  assert.equal(globExpression('a[/]b').test('a/b'), false);
+});
+
+test('empty, negation-only and invalid glob classes stay literal', () => {
+  assert.equal(globExpression('foo[!]bar').test('foo[!]bar'), true);
+  assert.equal(globExpression('foo[!]bar').test('fooxbar'), false);
+  assert.equal(globExpression('a[]b').test('a[]b'), true);
+  assert.equal(globExpression('[z-a].ts').test('[z-a].ts'), true);
+  assert.equal(globExpression('[z-a].ts').test('m.ts'), false);
+  assert.equal(globExpression('unclosed[ab').test('unclosed[ab'), true);
+  assert.equal(globExpression(String.raw`a[\]b`).test(String.raw`a\b`), true);
+});
+
+test('braces and wildcards inside a glob class are class members', () => {
+  const braceMembers = globExpression('{src,lib}/x[{,}].ts');
+  assert.equal(braceMembers.test('src/x{.ts'), true);
+  assert.equal(braceMembers.test('lib/x,.ts'), true);
+  assert.equal(braceMembers.test('lib/xa.ts'), false);
+
+  const wildcardMember = globExpression('a[*?]b');
+  assert.equal(wildcardMember.test('a*b'), true);
+  assert.equal(wildcardMember.test('axb'), false);
+});
