@@ -9,7 +9,7 @@ import { checkCompose, isComposeFile } from './compose.js';
 import { checkComponentMarkup } from './component-markup.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
-import examplesModule from '../examples/files.cjs';
+import * as examplesModule from '../examples/files.js';
 const examples: Record<string, readonly [string, string]> = examplesModule.default;
 import type { ScanResult, SkippedFile } from '../../shared/types.js';
 import type { FileFinding } from '../types/file-finding.js';
@@ -70,14 +70,16 @@ function includesMarkupCheck(file: string, shouldCheckMarkup: PathPredicate | un
   return componentFile.test(file) && shouldCheckMarkup?.(file) !== false;
 }
 
+interface ProjectFileScan {
+  isChangedFile?: PathPredicate;
+  isIgnored?: PathPredicate;
+  includeUntracked?: boolean;
+  shouldCheckMarkup?: PathPredicate;
+}
+
 // In git, candidate files come from the file checks and the token search. Outside git every file is eligible.
-function filesToRead(
-  root: string,
-  isChangedFile: PathPredicate | undefined,
-  isIgnored: PathPredicate | undefined,
-  shouldCheckMarkup: PathPredicate | undefined,
-) {
-  const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored);
+function filesToRead(root: string, { isChangedFile, isIgnored, includeUntracked, shouldCheckMarkup }: ProjectFileScan) {
+  const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored, includeUntracked);
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
   if (isChangedFile) {
     // A changed-file scan already has a small candidate set and needs no repository-wide token
@@ -129,17 +131,30 @@ function hasInfrastructureFiles(root: string) {
 }
 
 // Selected workspaces can share repository-level configuration files.
-function scanProjectFiles(
-  roots: readonly string[],
-  isChangedFile?: PathPredicate,
-  isIgnored?: PathPredicate,
-  shouldCheckMarkup?: PathPredicate,
-): ScanResult {
+function scanProjectFiles(roots: readonly string[], scope: ProjectFileScan = {}): ScanResult {
+  return scanFiles(
+    roots.flatMap((root) => filesToRead(root, scope)),
+    scope.shouldCheckMarkup,
+  );
+}
+
+function scanDockerfiles(paths: readonly string[], isIgnored?: PathPredicate): ScanResult {
+  const files = paths.map((file) => path.resolve(file));
+  for (const file of files) {
+    if (!isDockerfile(path.basename(file)) || !fs.lstatSync(file, { throwIfNoEntry: false })?.isFile())
+      throw new Error('Expected an existing Dockerfile: ' + file);
+  }
+  return scanFiles(
+    files.filter((file) => !isIgnored?.(file) && !isSkippedFile(file)),
+    () => false,
+  );
+}
+
+function scanFiles(files: readonly string[], shouldCheckMarkup?: PathPredicate): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles = new Map<string, SkippedFile>();
   let scannedFiles = 0;
-  const files = new Set(roots.flatMap((root) => filesToRead(root, isChangedFile, isIgnored, shouldCheckMarkup)));
-  for (const absolute of files) {
+  for (const absolute of new Set(files)) {
     const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
     const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
     const text = readScannedFile(absolute, checkMarkup ? file : undefined, skippedFiles);
@@ -159,4 +174,4 @@ function scanProjectFiles(
   return { scannedFiles, findings, ...(skippedFiles.size && { skippedFiles: [...skippedFiles.values()] }) };
 }
 
-export { hasInfrastructureFiles, isNamedConfigFile, scanProjectFiles };
+export { hasInfrastructureFiles, isNamedConfigFile, scanDockerfiles, scanProjectFiles };

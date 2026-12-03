@@ -368,3 +368,125 @@ rule:
 constraints:
   QUERY: { regex: '^Query(Context)?$' }
   RESULT: { kind: identifier }
+
+---
+id: go-http-call-without-deadline
+language: Go
+severity: warning
+message: This HTTP handler uses a package-level call that does not carry the inbound request context. Review the upstream timeout and cancellation policy.
+ignores: ['**/*_test.go']
+utils:
+  request-package-parameter:
+    kind: parameter_declaration
+    has: { field: name, pattern: $PKG }
+  request-package-short-binding:
+    kind: short_var_declaration
+    has: { field: left, has: { kind: identifier, pattern: $PKG } }
+  request-package-for-clause:
+    kind: for_clause
+    has: { field: initializer, matches: request-package-short-binding }
+  request-package-switch:
+    any: [{ kind: expression_switch_statement }, { kind: type_switch_statement }]
+    has: { field: initializer, matches: request-package-short-binding }
+rule:
+  all:
+    - pattern:
+        context: 'func check() { $PKG.$METHOD($$$ARGS) }'
+        selector: call_expression
+    - inside:
+        kind: function_declaration
+        stopBy:
+          any: [{ kind: function_declaration }, { kind: func_literal }]
+        has:
+          field: parameters
+          has:
+            kind: parameter_declaration
+            has:
+              field: type
+              kind: pointer_type
+              has:
+                kind: qualified_type
+                all:
+                  - has: { field: package, pattern: $PKG }
+                  - has: { field: name, regex: '^Request$' }
+        not:
+          any:
+            - has: { field: parameters, has: { matches: request-package-parameter } }
+            - has: { field: result, has: { matches: request-package-parameter } }
+    - any:
+        - all:
+            - pattern:
+                context: 'func check() { http.$METHOD($$$ARGS) }'
+                selector: call_expression
+            - inside:
+                kind: source_file
+                stopBy: end
+                has: { kind: import_spec, regex: '^"net/http"$', stopBy: end }
+        - inside:
+            kind: source_file
+            stopBy: end
+            has:
+              kind: import_spec
+              stopBy: end
+              all:
+                - has: { field: name, pattern: $PKG }
+                - has: { field: path, regex: '^"net/http"$' }
+    - not:
+        inside:
+          kind: block
+          stopBy: end
+          has:
+            kind: statement_list
+            has:
+              any:
+                - kind: short_var_declaration
+                  has: { field: left, has: { kind: identifier, pattern: $PKG } }
+                - kind: var_declaration
+                  has: { kind: var_spec, stopBy: end, has: { field: name, pattern: $PKG } }
+    - not:
+        inside:
+          kind: for_statement
+          stopBy: { kind: function_declaration }
+          has:
+            kind: range_clause
+            has: { field: left, has: { kind: identifier, pattern: $PKG } }
+    - not:
+        any:
+          - inside:
+              field: body
+              kind: for_statement
+              stopBy: { kind: function_declaration }
+              has: { matches: request-package-for-clause }
+          - inside:
+              field: condition
+              matches: request-package-for-clause
+              stopBy: { kind: function_declaration }
+          - inside:
+              field: update
+              matches: request-package-for-clause
+              stopBy: { kind: function_declaration }
+    - not:
+        any:
+          - inside:
+              field: value
+              matches: request-package-switch
+              stopBy: { kind: function_declaration }
+          - inside:
+              any: [{ kind: expression_case }, { kind: type_case }, { kind: default_case }]
+              inside:
+                any:
+                  - matches: request-package-switch
+                  - kind: type_switch_statement
+                    has: { field: alias, has: { kind: identifier, pattern: $PKG } }
+              stopBy: { kind: function_declaration }
+    - not:
+        inside:
+          kind: if_statement
+          stopBy: { kind: function_declaration }
+          has:
+            field: initializer
+            kind: short_var_declaration
+            has: { field: left, has: { kind: identifier, pattern: $PKG } }
+constraints:
+  PKG: { any: [{ kind: identifier }, { kind: package_identifier }] }
+  METHOD: { regex: '^(Get|Post|PostForm)$' }
