@@ -30,3 +30,201 @@ rule:
     - has:
         kind: block
         regex: '^(pass|\.\.\.)$'
+
+---
+id: python-mutated-mutable-default
+language: Python
+severity: warning
+message: This mutates a default object shared between calls. Create a fresh object per invocation unless sharing is intentional.
+utils:
+  unpacking-target:
+    any: [{ kind: pattern_list }, { kind: tuple_pattern }, { kind: list_pattern }, { kind: list_splat_pattern }]
+  parameter-rebind:
+    any:
+      - pattern: $PARAM
+      - matches: unpacking-target
+        has:
+          pattern: $PARAM
+          stopBy:
+            not: { matches: unpacking-target }
+  follows-parameter-rebind:
+    follows:
+      matches: parameter-rebind
+      stopBy: end
+  unpacked-default-write:
+    all:
+      - pattern: $PARAM[$INDEX]
+      # Targets are assigned left to right, including nested unpacking.
+      - not:
+          any:
+            - matches: follows-parameter-rebind
+            - inside:
+                all:
+                  - matches: unpacking-target
+                  - matches: follows-parameter-rebind
+                stopBy:
+                  not: { matches: unpacking-target }
+rule:
+  all:
+    - kind: expression_statement
+    - has:
+        any:
+          - pattern: $PARAM.$MUTATOR($$$ARGS)
+          - kind: assignment
+            all:
+              - has: { field: right, pattern: $WRITE_VALUE }
+              - has:
+                  field: left
+                  any:
+                    - pattern: $PARAM[$INDEX]
+                    - matches: unpacking-target
+                      has:
+                        matches: unpacked-default-write
+                        stopBy:
+                          not: { matches: unpacking-target }
+              # Python evaluates the value first. A lambda body has its own scope, but its defaults are eager.
+              - not:
+                  has:
+                    field: right
+                    has:
+                      kind: named_expression
+                      has: { field: name, pattern: $PARAM }
+                      stopBy: { inside: { kind: lambda, field: body } }
+    - inside:
+        kind: block
+        inside:
+          kind: function_definition
+          field: body
+          has:
+            field: parameters
+            has:
+              all:
+                - any: [{ kind: default_parameter }, { kind: typed_default_parameter }]
+                - has: { field: name, pattern: $PARAM }
+                - has:
+                    field: value
+                    any: [{ kind: list }, { kind: dictionary }, { kind: set }]
+    - not:
+        follows:
+          stopBy: end
+          any:
+            - kind: expression_statement
+              has:
+                kind: assignment
+                stopBy: { not: { kind: assignment } }
+                all:
+                  - has: { field: right, pattern: $REBIND_VALUE }
+                  - has: { field: left, matches: parameter-rebind }
+            - kind: for_statement
+              all:
+                - has: { field: left, matches: parameter-rebind }
+                - has:
+                    field: right
+                    any: [{ kind: list }, { kind: tuple }]
+                    # A splat alone could supply no items.
+                    has:
+                      pattern: $ELEMENT
+                      not:
+                        any: [{ kind: list_splat }, { kind: comment }]
+constraints:
+  PARAM: { kind: identifier }
+  MUTATOR:
+    {
+      regex: '^(append|extend|insert|remove|pop|clear|reverse|sort|update|setdefault|popitem|add|discard|difference_update|intersection_update|symmetric_difference_update)$',
+    }
+---
+id: python-requests-without-timeout
+language: Python
+severity: warning
+message: The direct requests call has no visible timeout. Review the caller’s timeout, retry, and streaming requirements before setting one.
+utils:
+  request-unpacking-target:
+    any: [{ kind: pattern_list }, { kind: tuple_pattern }, { kind: list_pattern }, { kind: list_splat_pattern }]
+  request-binding-target:
+    any:
+      - { kind: identifier, pattern: $CLIENT }
+      - matches: request-unpacking-target
+        has:
+          kind: identifier
+          pattern: $CLIENT
+          stopBy: { not: { matches: request-unpacking-target } }
+  request-assignment:
+    kind: assignment
+    has: { field: left, matches: request-binding-target }
+  request-loop-binding:
+    kind: for_statement
+    has: { field: left, matches: request-binding-target }
+  request-scope-binding:
+    any: [{ matches: request-assignment }, { matches: request-loop-binding }]
+  request-scope-boundary:
+    any: [{ kind: class_definition }, { kind: function_definition }]
+rule:
+  all:
+    - pattern: $CLIENT.$METHOD($$$ARGS)
+    - inside:
+        kind: module
+        stopBy: end
+        has:
+          kind: import_statement
+          any:
+            - all:
+                - has:
+                    kind: dotted_name
+                    has: { kind: identifier, pattern: $CLIENT }
+                - regex: '^import\s+requests$'
+            - has:
+                kind: aliased_import
+                all:
+                  - has: { field: name, regex: '^requests$' }
+                  - has: { field: alias, pattern: $CLIENT }
+    - not:
+        inside:
+          kind: module
+          stopBy: end
+          has:
+            matches: request-scope-binding
+            stopBy: { matches: request-scope-boundary }
+    - not:
+        inside:
+          kind: class_definition
+          stopBy: { matches: request-scope-boundary }
+          has:
+            field: body
+            has:
+              matches: request-scope-binding
+              stopBy: { matches: request-scope-boundary }
+    - not:
+        has:
+          field: arguments
+          has:
+            any:
+              - kind: dictionary_splat
+              - kind: keyword_argument
+                has: { field: name, regex: '^(timeout|stream)$' }
+    - not:
+        inside:
+          kind: function_definition
+          stopBy: end
+          any:
+            - has: { field: parameters, has: { kind: identifier, pattern: $CLIENT, stopBy: end } }
+            - has:
+                field: body
+                has:
+                  matches: request-scope-binding
+                  stopBy: { matches: request-scope-boundary }
+    - not:
+        inside:
+          kind: lambda
+          field: body
+          stopBy: end
+          has:
+            field: parameters
+            has:
+              any:
+                - { kind: identifier, pattern: $CLIENT }
+                - { kind: default_parameter, has: { field: name, pattern: $CLIENT } }
+                - any: [{ kind: list_splat_pattern }, { kind: dictionary_splat_pattern }]
+                  has: { kind: identifier, pattern: $CLIENT }
+constraints:
+  CLIENT: { kind: identifier }
+  METHOD: { regex: '^(request|get|post|put|patch|delete|head|options)$' }

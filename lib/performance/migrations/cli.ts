@@ -19,6 +19,7 @@ import {
 import { MIGRATION_RULES, annotateUnit } from './operations.js';
 import { checkMysqlUnit } from './rules-mysql.js';
 import { checkSqliteUnit } from './rules-sqlite.js';
+import { checkSqlServerUnit } from './sqlserver.js';
 import { checkPostgresUnit, createPostgresRegistry } from './rules-postgres.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
@@ -43,7 +44,7 @@ interface MigrationsResult {
 }
 
 const usage = `Usage:
-  loadwise rel migrations [paths...] [--changed-since <git-ref>] [--baseline <file>] [--write-baseline] [--dialect postgres|mysql|sqlite] [--json] [--include-contextual] [--ignore rule-id] [--min-impact low|medium|high|critical]
+  loadwise rel migrations [paths...] [--changed-since <git-ref>] [--baseline <file>] [--write-baseline] [--dialect postgres|mysql|sqlite|sqlserver] [--json] [--include-contextual] [--ignore rule-id] [--min-impact low|medium|high|critical]
 
 With no paths, find Prisma, Drizzle, TypeORM, Knex and Sequelize migrations under the current directory.
 Only new migrations fail. --changed-since <ref> enforces files added or modified since the merge base of <ref> and HEAD, plus untracked files.
@@ -53,7 +54,7 @@ Findings in other migrations are contextual: counted, listed with --include-cont
 Migration checks read files only and never connect to a database.
 Exit codes: 0 passed, 1 findings in enforced migrations, 2 invalid input or configuration.`;
 
-const DIALECTS = new Set(['postgres', 'mysql', 'sqlite']);
+const DIALECTS = new Set(['postgres', 'mysql', 'sqlite', 'sqlserver']);
 const KNOWN_RULES = new Set(MIGRATION_RULES);
 
 function isMigrationDialect(value: string): value is MigrationDialect {
@@ -77,7 +78,7 @@ function parseOptions(argv: string[]) {
     },
   });
   if (values.dialect !== undefined && !isMigrationDialect(values.dialect)) {
-    throw new Error('--dialect must be postgres, mysql, or sqlite.');
+    throw new Error('--dialect must be postgres, mysql, sqlite, or sqlserver.');
   }
   parseMinImpact(values['min-impact']);
   for (const ruleId of values.ignore) {
@@ -101,18 +102,21 @@ function findMigrations(positionals: string[], dialect: MigrationDialect | undef
   const found =
     positionals.length > 0 ? collectPaths(positionals, { dialect, cwd }) : discoverMigrations(cwd, { dialect });
   for (const skipped of found.skipped) {
-    console.error(`Skipped ${skipped} migrations: only Postgres, MySQL, and SQLite migrations are checked.`);
-  }
-  const { migrations, skippedSqlite } = readMigrations(found.files, cwd, positionals);
-  if (skippedSqlite > 0) {
     console.error(
-      `Skipped ${skippedSqlite} SQLite migration file(s) that could not be resolved inside the selected roots. Name an external file or its directory explicitly to check it.`,
+      `Skipped ${skipped} migrations: only Postgres, MySQL, SQLite, and SQL Server migrations are checked.`,
+    );
+  }
+  const { migrations, skippedExternal } = readMigrations(found.files, cwd, positionals);
+  for (const [dialect, count] of skippedExternal) {
+    const label = migrationDialectLabels[dialect];
+    console.error(
+      `Skipped ${count} ${label} migration file(s) that could not be resolved inside the selected roots. Name an external file or its directory explicitly to check it.`,
     );
   }
   return migrations;
 }
 
-function sqliteReadPath(file: string, allowedRoots: readonly string[]): string | undefined {
+function containedReadPath(file: string, allowedRoots: readonly string[]): string | undefined {
   let resolved: string;
   try {
     resolved = fs.realpathSync.native(file);
@@ -126,23 +130,34 @@ function sqliteReadPath(file: string, allowedRoots: readonly string[]): string |
   return allowed ? resolved : undefined;
 }
 
+const migrationDialectLabels: Record<MigrationDialect, string> = {
+  postgres: 'PostgreSQL',
+  mysql: 'MySQL',
+  sqlite: 'SQLite',
+  sqlserver: 'SQL Server',
+};
+
+function requiresContainedRead({ dialect, requireContainedRead }: MigrationFile): boolean {
+  return requireContainedRead === true || dialect === 'sqlite' || dialect === 'sqlserver';
+}
+
 function readMigrations(files: readonly MigrationFile[], root: string, selectedPaths: readonly string[] = []) {
-  const allowedRoots = files.some((file) => file.dialect === 'sqlite')
+  const allowedRoots = files.some(requiresContainedRead)
     ? (selectedPaths.length ? selectedPaths : [root]).map((file) => fs.realpathSync.native(path.resolve(root, file)))
     : [];
   const migrations: LoadedMigration[] = [];
-  let skippedSqlite = 0;
+  const skippedExternal = new Map<MigrationDialect, number>();
   for (const file of files) {
-    const readPath = file.dialect === 'sqlite' ? sqliteReadPath(file.path, allowedRoots) : file.path;
+    const readPath = requiresContainedRead(file) ? containedReadPath(file.path, allowedRoots) : file.path;
     if (!readPath) {
-      skippedSqlite++;
+      skippedExternal.set(file.dialect, (skippedExternal.get(file.dialect) ?? 0) + 1);
       continue;
     }
     const text = fs.readFileSync(readPath, 'utf8');
     if (file.framework === 'code' && !definesUpFunction(text, file.path)) continue;
     migrations.push({ ...file, text, displayPath: displayPath(file.path, root) });
   }
-  return { migrations, skippedSqlite };
+  return { migrations, skippedExternal };
 }
 
 function selectPolicy(values: MigrationOptions, cwd: string, fileCount: number): MigrationPolicy {
@@ -161,6 +176,7 @@ function selectPolicy(values: MigrationOptions, cwd: string, fileCount: number):
 
 function checkUnit(unit: MigrationUnit, registry: PostgresRegistry) {
   if (unit.dialect === 'sqlite') return checkSqliteUnit(unit);
+  if (unit.dialect === 'sqlserver') return checkSqlServerUnit(unit);
   return unit.dialect === 'mysql' ? checkMysqlUnit(unit) : checkPostgresUnit(unit, registry);
 }
 

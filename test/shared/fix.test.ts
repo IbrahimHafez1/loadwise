@@ -445,7 +445,10 @@ test('disjoint edits may not add duplicate bindings or helper implementations to
     const edits = ['first', 'second'].map((call, index) =>
       finding('sample.ts', index + 2, `  ${call}();`, `  ${helper}\n  ${call}();`),
     );
-    assert.throws(() => applyBulkFixes(edits, directory), /redeclare|duplicate implementation/);
+    const result = applyBulkFixes(edits, directory);
+    assert.equal(result.applied.length, 0);
+    assert.equal(result.refused.length, edits.length);
+    assert.ok(result.refused.every(({ reason }) => /redeclare|duplicate implementation/.test(reason)));
     assert.equal(read('sample.ts'), original);
   }
 });

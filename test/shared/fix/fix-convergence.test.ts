@@ -771,6 +771,56 @@ test('syntax-refused deferred fixes do not use up the passes a valid fix needs',
   assert.equal(fs.readFileSync(path.join(root, 'route.ts'), 'utf8'), 'export const value = 2;\n');
 });
 
+test('binding refusals keep independent fixes and reject a touched multi-file finding as a whole', (context) => {
+  const conflicted = 'export function example() {\n  first();\n  second();\n  third();\n}\n';
+  const original = 'export const value = 1;\n';
+  const root = tempProject(context, { 'conflicted.ts': conflicted, 'paired.ts': original, 'independent.ts': original });
+  const changeValue = (file: string) => ({
+    file,
+    line: 1,
+    before: 'export const value = 1;',
+    after: 'export const value = 2;',
+  });
+  const findings = [
+    convergenceFinding('paired', [
+      { file: 'conflicted.ts', line: 2, before: '  first();', after: '  function lookup() {}\n  first();' },
+      changeValue('paired.ts'),
+    ]),
+    convergenceFinding('other-conflict', [
+      { file: 'conflicted.ts', line: 3, before: '  second();', after: '  function lookup() {}\n  second();' },
+    ]),
+    convergenceFinding('same-file', [{ file: 'conflicted.ts', line: 4, before: '  third();', after: '  fourth();' }]),
+    convergenceFinding('independent', [changeValue('independent.ts')]),
+  ];
+  const read = (file: string) => fs.readFileSync(path.join(root, file), 'utf8');
+  const preview = applyBulkFixes(findings, root, { dryRun: true, verifyTypes: false });
+  assert.deepEqual(
+    preview.updates.map(({ file }) => path.basename(file)),
+    ['independent.ts'],
+  );
+  assert.deepEqual(
+    preview.refused.map(({ finding }) => finding.id),
+    ['paired', 'other-conflict', 'same-file'],
+  );
+  assert.ok(preview.refused.every(({ reason }) => /duplicate implementation/.test(reason)));
+  assert.equal(read('independent.ts'), original);
+  assert.throws(
+    () => applyBulkFixes(findings, root, { requireAll: true, verifyTypes: false }),
+    /Selected fixes could not all be applied/,
+  );
+  assert.equal(read('independent.ts'), original);
+  assert.equal(read('conflicted.ts'), conflicted);
+  assert.equal(read('paired.ts'), original);
+  const applied = applyBulkFixes(findings, root, { verifyTypes: false });
+  assert.deepEqual(
+    applied.applied.map(({ id }) => id),
+    ['independent'],
+  );
+  assert.equal(read('independent.ts'), 'export const value = 2;\n');
+  assert.equal(read('conflicted.ts'), conflicted);
+  assert.equal(read('paired.ts'), original);
+});
+
 test('a type error seen in the rejected batch is still checked while that batch is split', (context) => {
   const route = "import { readC } from './reader.js';\nexport const result = readC();\n";
   const reader = 'export function readA() {\n  return 1;\n}\nexport function readC() {\n  return 1;\n}\n';

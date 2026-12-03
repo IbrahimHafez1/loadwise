@@ -64,7 +64,7 @@ const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --handoff] [di
   --only   Select checkers by name. Spaces or commas separate multiple names.
   --no-verify-types  Skip Layer-2 semantic type-check verification on modified TS files.
   --no-comments  Do not add the "// Loadwise <rule-id>: <why>" comment above each fixed statement.
-  --no-format    Skip project Prettier when applying edits.
+  --no-format    Skip project formatting when applying edits.
   Checkers: performance (perf), reliability (rel), maintainability (maint), security (sec), accessibility (a11y).
   Omit checker names to use the project's configured checkers.
 

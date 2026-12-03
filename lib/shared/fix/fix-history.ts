@@ -126,6 +126,12 @@ function storage(project: string, create: boolean, suffix = ''): HistoryStorage 
   if (create) fs.mkdirSync(base, { recursive: true, mode: 0o700 });
   const baseStat = fs.lstatSync(base, { throwIfNoEntry: false });
   if (!baseStat) return;
+  if (baseStat.isSymbolicLink()) {
+    const setting = process.platform === 'win32' ? 'LOCALAPPDATA' : 'XDG_STATE_HOME';
+    throw new Error(
+      `Linked Loadwise state base. Set ${setting} to an absolute user-owned state directory outside this project.`,
+    );
+  }
   if (!baseStat.isDirectory() || (process.getuid && (baseStat.uid !== process.getuid() || baseStat.mode & 0o022))) {
     throw new Error('Expected a user-owned local state directory: ' + base);
   }

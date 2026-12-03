@@ -14,6 +14,7 @@ export interface AnalysisLimits extends SizeLimits {
   maxDepth?: number;
   maxComplexity?: number;
   maxClassLines?: number;
+  allowedConsoleMethods?: readonly string[];
   minDuplicateNodes?: number;
 }
 
