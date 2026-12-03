@@ -68,6 +68,8 @@ export interface LoadwiseSettings {
   /** Returns whether the rule runs for this source file, using the config's override precedence. */
   isRuleEnabled(ruleId: string, filename: string): boolean;
   isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean;
+  /** True when neither the global setting nor any path override can enable a rule. */
+  isRuleOffEverywhere(ruleId: string): boolean;
   /** Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level. */
   apply(findings: Finding[], fileBase: string): Finding[];
   /** "warn" never counts, "error" always counts, and the rest count when isContract allows them. */
