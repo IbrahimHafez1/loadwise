@@ -1,7 +1,8 @@
 import { addAbortListener } from 'node:events';
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { configFileName, isWithinPolicyRoot, parseEditorConfigFile } from '../shared/config.js';
+import { configFileName, parseEditorConfigFile } from '../shared/config.js';
+import { isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import { errorCode } from '../shared/system/error-code.js';
 
 const maxPolicyKiB = 256;
@@ -98,15 +99,15 @@ async function readCheckerPolicy(
       if (errorCode(error) !== 'ENOENT' && errorCode(error) !== 'ENOTDIR') throw error;
       // Keep watching a deleted policy so restoring it triggers another scan.
       const directory = await fs.realpath(path.dirname(requested)).catch(() => undefined);
-      if (directory && isWithinPolicyRoot(boundary, directory)) dependencies.add(requested);
+      if (directory && isPathInsideOrEqual(boundary, directory)) dependencies.add(requested);
       throw new Error('Cannot find config file ' + requested, { cause: error });
     }
     signal.throwIfAborted();
-    if (!isWithinPolicyRoot(boundary, identity))
+    if (!isPathInsideOrEqual(boundary, identity))
       throw new Error('Inherited config is outside the editor project: ' + requested);
     const directory = await fs.realpath(path.dirname(requested));
     signal.throwIfAborted();
-    if (isWithinPolicyRoot(boundary, directory)) dependencies.add(requested);
+    if (isPathInsideOrEqual(boundary, directory)) dependencies.add(requested);
     dependencies.add(identity);
     const inherited = await readPolicy(identity, signal, true);
     if (inherited === undefined) throw new Error('Cannot read inherited config file ' + requested);

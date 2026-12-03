@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
 import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
+import { isPathInside } from '../../shared/system/path-inside.js';
 import type { Finding, FixResult, LoadedFile } from '../../shared/types.js';
 
 const TSCONFIG_FILE = /(?:^|\/)tsconfig(?:\.[\w-]+)*\.json$/i;
@@ -128,11 +129,6 @@ function isSharedConfig(root: string, filename: string, readFile: typeof ts.sys.
   });
 }
 
-function withinDirectory(directory: string, filename: string): boolean {
-  const relative = path.relative(directory, filename);
-  return Boolean(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
-}
-
 function previewInputs(root: string) {
   const project = fs.realpathSync(root);
   const libraries = fs.realpathSync(path.dirname(ts.getDefaultLibFilePath({})));
@@ -149,7 +145,7 @@ function previewInputs(root: string) {
     const bundledLibrary = path.dirname(real) === libraries && /^lib\..*\.d\.ts$/.test(path.basename(real));
     if (
       !stat.isFile() ||
-      (!bundledLibrary && real !== compilerManifest && !withinDirectory(project, real)) ||
+      (!bundledLibrary && real !== compilerManifest && !isPathInside(project, real)) ||
       filesLeft < 1 ||
       stat.size > bytesLeft
     ) {

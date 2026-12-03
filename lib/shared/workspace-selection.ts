@@ -1,11 +1,7 @@
 import path from 'node:path';
+import { isPathInsideOrEqual } from './system/path-inside.js';
 import { realTarget } from './system/real-target.js';
 import type { WorkspaceDirectory } from './workspaces.js';
-
-function isWithin(directory: string, filename: string): boolean {
-  const relative = path.relative(directory, filename);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-}
 
 const workspaceBoundaryError = 'Workspace packages must stay within the configured project.';
 
@@ -17,7 +13,7 @@ function workspaceBoundary(root: string): (filename: string) => boolean {
     if (previous !== undefined) return previous;
     let contained = false;
     try {
-      contained = isWithin(canonicalRoot, realTarget(filename));
+      contained = isPathInsideOrEqual(canonicalRoot, realTarget(filename));
     } catch {
       // An unresolvable workspace entry cannot be classified as inside the root.
     }
@@ -48,7 +44,9 @@ function scopedWorkspaceDirectories(
   let names: WorkspaceDirectory[] | undefined;
   for (const selector of selectors) {
     const paths = [...new Set([path.resolve(caller, selector), path.resolve(root, selector)])];
-    const localPaths = paths.filter((candidate) => isWithin(root, candidate) || isWithin(canonicalRoot, candidate));
+    const localPaths = paths.filter(
+      (candidate) => isPathInsideOrEqual(root, candidate) || isPathInsideOrEqual(canonicalRoot, candidate),
+    );
     const containedPaths = localPaths.filter(withinBoundary);
     const leavesProject = !localPaths.length || containedPaths.length !== localPaths.length;
     const explicitPath = isExplicitPath(selector);
@@ -78,4 +76,4 @@ function scopedWorkspaceDirectories(
   });
 }
 
-export { isWithin, scopedWorkspaceDirectories, workspaceBoundary, workspaceBoundaryError };
+export { scopedWorkspaceDirectories, workspaceBoundary, workspaceBoundaryError };

@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
-import { isWithin } from '../../shared/workspaces.js';
+import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 import type { CompilerOptions } from 'typescript';
 
 const configNames = ['tsconfig.json', 'jsconfig.json'];
@@ -11,7 +11,7 @@ function aliasOptionsOf(config: string, directory: string): CompilerOptions | un
   const host = { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} };
   const parsed = ts.getParsedCommandLineOfConfigFile(config, {}, host);
   if (!parsed?.options.paths) return;
-  const coversDirectory = parsed.fileNames.some((file) => isWithin(directory, file));
+  const coversDirectory = parsed.fileNames.some((file) => isPathInsideOrEqual(directory, file));
   if (!coversDirectory) return;
   return Object.fromEntries(aliasOptionNames.map((name) => [name, parsed.options[name]]));
 }

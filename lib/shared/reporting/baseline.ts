@@ -6,6 +6,7 @@ import path from 'node:path';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { impactRank } from './impact-levels.js';
 import { errorCode } from '../system/error-code.js';
+import { isPathInsideOrEqual } from '../system/path-inside.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type {
   BaselineCount,
@@ -160,15 +161,10 @@ function selectedWorkspaceDirectories(
   return [...packages, ...withoutConfig].map(({ directory }) => directory);
 }
 
-function isWithin(directory: string, target: string): boolean {
-  const relative = path.relative(directory, target);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-}
-
 // Scanned files or folders limit the scan only when none of them holds the baseline's folder.
 function limitedToPaths(baselineFile: string, scope: BaselineScope | undefined): boolean {
   const paths = scope?.paths ?? [];
-  return paths.length > 0 && !paths.some((scanned: string) => isWithin(scanned, path.dirname(baselineFile)));
+  return paths.length > 0 && !paths.some((scanned: string) => isPathInsideOrEqual(scanned, path.dirname(baselineFile)));
 }
 
 // Whether a recorded entry lies outside what this scan could report: a workspace it skipped, files
@@ -187,7 +183,7 @@ function createOutsideScan(
   const impactByRule = scope.minImpact === undefined ? undefined : rulesByPillar[pillar].impactByRule;
   const baseDirectory = path.dirname(baselineFile);
   const inAny = (directories: readonly string[], file: string): boolean =>
-    directories.some((directory: string) => isWithin(directory, path.resolve(baseDirectory, file)));
+    directories.some((directory: string) => isPathInsideOrEqual(directory, path.resolve(baseDirectory, file)));
   return ({ ruleId, file }) =>
     ignored.has(ruleId) ||
     (impactByRule !== undefined && impactRank(impactByRule[ruleId]) < impactRank(scope.minImpact)) ||

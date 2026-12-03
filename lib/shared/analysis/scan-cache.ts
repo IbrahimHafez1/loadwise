@@ -9,7 +9,8 @@ import { isGeneratedCacheFile, readCacheEntry, trustedCacheDirectory, writeCache
 import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
-import { declaredWorkspaceDirectories, isWithin } from '../workspaces.js';
+import { declaredWorkspaceDirectories } from '../workspaces.js';
+import { isPathInsideOrEqual } from '../system/path-inside.js';
 import { configFileName, loadConfig } from '../config.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
@@ -234,7 +235,7 @@ function workspaceInstalls(topLevel: string, names: ReadonlySet<string>): InputS
 }
 
 function excludeGeneratedCacheFiles(topLevel: string, cacheDirectory: string, names: Set<string>): void {
-  if (!isWithin(topLevel, cacheDirectory)) return;
+  if (!isPathInsideOrEqual(topLevel, cacheDirectory)) return;
   const relativeCache = path.relative(topLevel, cacheDirectory).split(path.sep).join('/') || '.';
   const generated = [...names].filter(
     (name) => path.posix.dirname(name) === relativeCache && isGeneratedCacheFile(path.join(topLevel, name)),

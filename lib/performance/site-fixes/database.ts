@@ -8,6 +8,7 @@ import path from 'node:path';
 import { detectFramework } from '../migrations/extract-code.js';
 import { readConfigStrings } from '../migrations/discover.js';
 import { requireReview, ts, calleeCall } from './helpers.js';
+import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 import type { FileTarget, Finding, FixResult, SiteFixInput } from '../../shared/types.js';
 
 const PG_NAME = String.raw`"(?:[^"]|"")+"`;
@@ -234,8 +235,7 @@ function readText(file: string): string {
 }
 
 function isWithinRoot(root: string, target: string): boolean {
-  const relative = path.relative(path.resolve(root), path.resolve(root, target));
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  return isPathInsideOrEqual(path.resolve(root), path.resolve(root, target));
 }
 
 function prismaDirectory(root: string): string | undefined {

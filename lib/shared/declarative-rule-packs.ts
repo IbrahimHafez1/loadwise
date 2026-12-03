@@ -3,6 +3,7 @@ import path from 'node:path';
 import type { BigIntStats } from 'node:fs';
 import { rejectDuplicateKeys } from '../performance/query-loops/query-policy.js';
 import { isRecord } from './system/is-record.js';
+import { isPathInside } from './system/path-inside.js';
 
 export interface DeclarativeImportRule {
   ruleId: string;
@@ -16,14 +17,9 @@ const slug = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const maxPackBytes = 1024 * 1024;
 const packReadFlags = fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0) | (fs.constants.O_NOFOLLOW ?? 0);
 
-function inside(directory: string, filename: string): boolean {
-  const relative = path.relative(directory, filename);
-  return Boolean(relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
-}
-
 function packCandidate(directory: string, requested: string): string {
   const candidate = path.resolve(directory, requested);
-  if (path.isAbsolute(requested) || !inside(directory, candidate)) {
+  if (path.isAbsolute(requested) || !isPathInside(directory, candidate)) {
     throw new Error('Rule pack paths must be relative and stay within the config directory: ' + requested);
   }
   if (!packedFilename.test(requested)) throw new Error('Expected a .loadwise-rules.json file: ' + requested);
@@ -31,7 +27,7 @@ function packCandidate(directory: string, requested: string): string {
 }
 
 function checkPackLocation(directory: string, filename: string, requested: string): void {
-  if (!inside(directory, filename)) {
+  if (!isPathInside(directory, filename)) {
     throw new Error('Rule pack paths must stay within the config directory: ' + requested);
   }
 }

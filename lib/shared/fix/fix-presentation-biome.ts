@@ -3,7 +3,7 @@ import { existsSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { isRecord } from '../system/is-record.js';
-import { isWithin } from '../workspaces.js';
+import { isPathInsideOrEqual } from '../system/path-inside.js';
 import type { FileFormatResult, FormatFile, LineHunk } from '../types/fix-presentation.js';
 import { lineHunks, splitRows } from './fix-presentation-rows.js';
 import { introducedSyntaxError } from './fix-safety.js';
@@ -19,7 +19,7 @@ interface BiomeProject {
 }
 
 function projectBiome(folder: string, root: string): BiomeProject | undefined {
-  if (!isWithin(root, folder)) return;
+  if (!isPathInsideOrEqual(root, folder)) return;
   let binary: string | undefined;
   let configDirectory: string | undefined;
   for (let directory = path.resolve(folder); ; directory = path.dirname(directory)) {
@@ -88,9 +88,9 @@ function formatBiome(
     // The package's JS launcher spawns the native CLI. Supervise the actual formatter directly.
     const projectRoot = realpathSync(root);
     const launcher = realpathSync(binary);
-    if (!isWithin(projectRoot, launcher)) return unchanged;
+    if (!isPathInsideOrEqual(projectRoot, launcher)) return unchanged;
     const executable = realpathSync(createRequire(launcher).resolve((platformPackage ??= platformBinary())));
-    if (!isWithin(projectRoot, executable)) return unchanged;
+    if (!isPathInsideOrEqual(projectRoot, executable)) return unchanged;
     const run = (args: string[], input?: string) => {
       const remaining = Math.ceil(deadline - performance.now());
       if (remaining <= 0) return;

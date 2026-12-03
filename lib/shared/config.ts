@@ -8,6 +8,7 @@ import { configuredRuleIds, pillarNames } from './reporting/pillar-rules.js';
 import { createGlobMatcher, createIgnoreMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
+import { isPathInsideOrEqual } from './system/path-inside.js';
 import { jsoncSyntaxError, maskJsonComments } from './system/jsonc-config.js';
 import type { Finding } from './types.js';
 import type {
@@ -144,11 +145,6 @@ function recordConfig(visited: Set<string>, identity: string, filename: string):
   visited.add(identity);
 }
 
-function isWithinPolicyRoot(root: string, filename: string): boolean {
-  const relative = path.relative(root, filename);
-  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-}
-
 function editorPolicyRoot(directory: string): string {
   const canonicalRoot = fs.realpathSync.native(directory);
   for (let candidate = canonicalRoot; ; candidate = path.dirname(candidate)) {
@@ -199,7 +195,7 @@ function loadConfigChain(
         throw new Error('Cannot find config file ' + filename, { cause: error });
       throw error;
     }
-    if (!isWithinPolicyRoot(getEditorRoot(), identity))
+    if (!isPathInsideOrEqual(getEditorRoot(), identity))
       throw new Error('Inherited config is outside the editor project: ' + filename);
   }
   const parsed = parseConfigSource(
@@ -521,4 +517,4 @@ function loadSettings({
 }
 
 export { loadConfig, loadSettings, ruleOptionSchemas };
-export { configFileName, isWithinPolicyRoot, loadEditorConfigFile, parseConfigFile, parseEditorConfigFile };
+export { configFileName, loadEditorConfigFile, parseConfigFile, parseEditorConfigFile };

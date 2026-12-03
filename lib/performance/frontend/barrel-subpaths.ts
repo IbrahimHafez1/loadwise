@@ -2,6 +2,7 @@ import path from 'node:path';
 import bundled from 'typescript';
 import { isRecord } from '../../shared/system/is-record.js';
 import { realTarget } from '../../shared/system/real-target.js';
+import { isPathInside } from '../../shared/system/path-inside.js';
 import type { CompilerOptions, ExportDeclaration, ImportDeclaration, SourceFile, StringLiteral } from 'typescript';
 import { ts } from '../engine/compiler.js';
 
@@ -20,8 +21,7 @@ function packageDirectory(filename: string, name: string): string | undefined {
 }
 
 function inPackage(root: string, file: string): boolean {
-  const relative = path.relative(realTarget(root), realTarget(file));
-  return relative !== '' && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+  return isPathInside(realTarget(root), realTarget(file));
 }
 
 function readSource(filename: string): SourceFile | undefined {

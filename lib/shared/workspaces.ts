@@ -5,16 +5,12 @@ import path from 'node:path';
 import { globExpression } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
+import { isPathInsideOrEqual } from './system/path-inside.js';
 import { isTempRoot, realDirectory } from './project-root.js';
 import * as ts from 'typescript';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { workspaceGitEntries } from '../maintainability/cli/git-inventory.js';
-import {
-  isWithin,
-  scopedWorkspaceDirectories,
-  workspaceBoundary,
-  workspaceBoundaryError,
-} from './workspace-selection.js';
+import { scopedWorkspaceDirectories, workspaceBoundary, workspaceBoundaryError } from './workspace-selection.js';
 
 export interface WorkspaceDirectory {
   name: string;
@@ -178,7 +174,7 @@ function matchSegments(
   target: string | undefined,
   resolvePath: WorkspacePath,
 ): void {
-  if (target && !isWithin(directory, target)) return;
+  if (target && !isPathInsideOrEqual(directory, target)) return;
   if (!segments.length) {
     if (!target || path.relative(directory, target) === '') matches.add(directory);
     return;
@@ -317,7 +313,7 @@ function projectPathWithin(root: string): WorkspacePath {
   return (filename) => {
     try {
       const resolved = fs.realpathSync.native(filename);
-      return isWithin(resolvedRoot, resolved) ? resolved : undefined;
+      return isPathInsideOrEqual(resolvedRoot, resolved) ? resolved : undefined;
     } catch (error) {
       const code = errorCode(error);
       if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
@@ -338,7 +334,7 @@ function includesSourceUnder(config: string, directory: string): boolean {
     { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} },
   );
   return (parsed?.fileNames ?? []).some(
-    (file) => /\.[cm]?[jt]sx?$/i.test(file) && !/\.d\.[cm]?ts$/i.test(file) && isWithin(directory, file),
+    (file) => /\.[cm]?[jt]sx?$/i.test(file) && !/\.d\.[cm]?ts$/i.test(file) && isPathInsideOrEqual(directory, file),
   );
 }
 
@@ -577,8 +573,10 @@ function workspacePackageCoverage(
 ) {
   const coverage = configlessCoverage(directory, inventory);
   const children = packageDirectories(directory, workspacePatterns(directory));
-  const selectedChildren = selectedDirectories.filter((child) => child !== directory && isWithin(directory, child));
-  const outsideSelectedChildren = (file: string) => !selectedChildren.some((child) => isWithin(child, file));
+  const selectedChildren = selectedDirectories.filter(
+    (child) => child !== directory && isPathInsideOrEqual(directory, child),
+  );
+  const outsideSelectedChildren = (file: string) => !selectedChildren.some((child) => isPathInsideOrEqual(child, file));
 
   const nestedWorkspaceSkips =
     !coverage || children.length
@@ -586,7 +584,9 @@ function workspacePackageCoverage(
           .filter((file) => implementationSource.test(file))
           .map((file) => path.resolve(directory, file))
           .filter(
-            (file) => outsideSelectedChildren(file) && (!coverage || children.some((child) => isWithin(child, file))),
+            (file) =>
+              outsideSelectedChildren(file) &&
+              (!coverage || children.some((child) => isPathInsideOrEqual(child, file))),
           )
       : [];
   return {
@@ -631,7 +631,6 @@ export {
   coveringConfig,
   discoverResolvedWorkspaces,
   discoverWorkspaces,
-  isWithin,
   missingPackageBase,
   projectConfig,
   projectPathWithin,

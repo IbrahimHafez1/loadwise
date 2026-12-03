@@ -5,6 +5,7 @@ import path from 'node:path';
 import * as bundled from 'typescript';
 import { ts } from '../engine/compiler.js';
 import { realTarget } from '../../shared/system/real-target.js';
+import { isPathInside } from '../../shared/system/path-inside.js';
 import { findRepositoryRoot } from '../../shared/formats/finding-location.js';
 import { findProjectRoot } from '../schema/context.js';
 import {
@@ -365,11 +366,6 @@ function metadataProperty(metadata: ObjectLiteralExpression, name: string): Prop
   if (property && property !== 'unknown' && ts.isPropertyAssignment(property)) return property;
 }
 
-function isInside(root: string, file: string): boolean {
-  const relative = path.relative(root, file);
-  return Boolean(relative) && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-}
-
 // The template file when it stays inside the repository or standalone project after resolving links; `../`
 // segments or a link leading out are read like a missing file.
 function containedTemplatePath(sourceFileName: string, url: string): string | undefined {
@@ -377,9 +373,9 @@ function containedTemplatePath(sourceFileName: string, url: string): string | un
   const root = findRepositoryRoot(directory, findProjectRoot(directory));
   const file = path.resolve(directory, url);
   try {
-    if (!isInside(root, file)) return undefined;
+    if (!isPathInside(root, file)) return undefined;
     const target = realTarget(file);
-    return isInside(realTarget(root), target) ? target : undefined;
+    return isPathInside(realTarget(root), target) ? target : undefined;
   } catch {
     return undefined;
   }

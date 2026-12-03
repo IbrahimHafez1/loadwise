@@ -36,7 +36,8 @@ import { createScanSession, explicitProject } from './scan-session.js';
 import { createProjectWatches } from './project-watches.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
-import { fileKey, filenameOf, isInside, isRealPathInside, readEditorSnapshotText } from './workspace-paths.js';
+import { fileKey, filenameOf, isRealPathInside, readEditorSnapshotText } from './workspace-paths.js';
+import { isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import type { PublishedFinding } from './diagnostics.js';
 import type { EditorDocument } from './editor-document.js';
 import type { FixWorkspace } from './fix-edits.js';
@@ -196,7 +197,7 @@ function startServer(connection: Connection): void {
   }
   /** Every folder that contains the file, the deepest first. */
   function foldersFor(filename: string): FolderState[] {
-    return deepestFirst().filter((folder) => isInside(folder.root, filename));
+    return deepestFirst().filter((folder) => isPathInsideOrEqual(folder.root, filename));
   }
   function folderFor(filename: string): FolderState | undefined {
     return foldersFor(filename)[0];

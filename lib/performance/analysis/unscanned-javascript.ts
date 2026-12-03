@@ -6,7 +6,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import { listFiles } from '../../maintainability/cli/inputs.js';
 import { isVendoredMinified } from '../../shared/analysis/execution-context.js';
-import { isWithin } from '../../shared/workspaces.js';
+import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 
 // A folder scanned with configs that have `allowJs` off, and whether the JavaScript they leave out is checked.
 interface LeftOutScope {
@@ -48,7 +48,7 @@ function excludedBy(config: string): (filename: string) => boolean {
     );
     listed.fileNames.forEach((filename) => kept.add(canonical(filename)));
   }
-  return (filename) => isWithin(folder, filename) && !kept.has(canonical(filename));
+  return (filename) => isPathInsideOrEqual(folder, filename) && !kept.has(canonical(filename));
 }
 
 // `isScanned` takes an absolute file name; `onlyFiles` limits the scan to changed or not ignored files.
