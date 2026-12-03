@@ -57,7 +57,7 @@ import { errorMessage, parseCommand, showHelp } from './cli-arguments.js';
 import { reliabilityUsage } from '../../reliability/usage.js';
 import { accessibilityUsage } from '../../accessibility/usage.js';
 import { hasFrontendSources, mayHaveVueTemplates } from '../../accessibility/frontend-detect.js';
-import { appendMarkupFindings, hasMarkupCoverage, markupScan, partitionMarkupInputs } from './cli-markup.js';
+import { appendMarkupFindings, hasMarkupCoverage, isVueFile, markupScan, partitionMarkupInputs } from './cli-markup.js';
 import {
   assignFindingIds,
   findingRoot,
@@ -563,7 +563,13 @@ async function checkWithPillars({
       ...values,
       project,
       baselineOptions,
-      fixCommand: sourceReport.fixAllCommand(command, project, namedFiles, values),
+      // A standalone perf run accepts only Vue templates among the markup files, so other markup stays out of its fix command.
+      fixCommand: sourceReport.fixAllCommand(
+        command,
+        project,
+        command === 'perf' ? [...positionals, ...markupFiles.filter(isVueFile)] : namedFiles,
+        values,
+      ),
       ...(command === 'rel' && { sourcePillar: 'reliability' }),
       ...(command === 'a11y' && { sourcePillar: 'accessibility' }),
       ...(scope && { changedLines: scope.changedLines }),
