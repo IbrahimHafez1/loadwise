@@ -85,6 +85,24 @@ test('nested and recursive helper calls propagate working-directory changes to t
   }
 });
 
+test('local instance method calls propagate working-directory changes to the rewrite', () => {
+  for (const [operation, expected] of [
+    ["process.chdir('/output')", 0],
+    ['void 0', 1],
+  ] as const) {
+    const source = [
+      "import { readFileSync, writeFileSync } from 'node:fs';",
+      `class OutputDirectory { enter() { ${operation}; } }`,
+      'const outputDirectory = new OutputDirectory();',
+      "export function rewrite(filename: string) { const text = readFileSync(filename, 'utf8'); outputDirectory.enter(); writeFileSync(filename, text.replace('old', 'new')); }",
+    ].join('\n');
+    const findings = withProgram(source, {}, analyzeFile).filter(
+      ({ ruleId }) => ruleId === 'lossy-same-file-text-rewrite',
+    );
+    assert.equal(findings.length, expected);
+  }
+});
+
 test('permissive UTF-8 replacement can change untouched bytes, while a fatal decoder rejects them', () => {
   const input = Buffer.from([0xe9, 0x20, 0x61]);
   assert.deepEqual([...Buffer.from(input.toString('utf8').replace('a', 'b'))], [0xef, 0xbf, 0xbd, 0x20, 0x62]);

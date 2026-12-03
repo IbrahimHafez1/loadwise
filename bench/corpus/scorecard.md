@@ -19,7 +19,7 @@ Manifest repositories: 17
 
 ## perf
 
-98 rules: 23 measured, 22 thin, 53 unmeasured
+99 rules: 23 measured, 22 thin, 54 unmeasured
 
 | Rule                                 | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------ | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -125,7 +125,7 @@ Manifest repositories: 17
 
 ## rel
 
-80 rules: 14 measured, 3 thin, 63 unmeasured
+84 rules: 14 measured, 3 thin, 67 unmeasured
 
 | Rule                                  | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -150,6 +150,7 @@ Manifest repositories: 17
 | interval-not-cleared                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | invalid-typeof-comparison             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | loop-index-past-length                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| lossy-same-file-text-rewrite          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | migration-breaking-drop               | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-breaking-rename             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-column-type-rewrite         | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -332,7 +333,7 @@ Manifest repositories: 17
 
 ## a11y
 
-18 rules: 5 measured, 1 thin, 12 unmeasured
+20 rules: 5 measured, 1 thin, 14 unmeasured
 
 | Rule                            | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |

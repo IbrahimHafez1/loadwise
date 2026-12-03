@@ -19,7 +19,7 @@ export function directoryChangeSites(scan: Scan): Node[] {
     const callee = unwrapExpression(node.expression);
     const symbolNode = ts.isIdentifier(callee)
       ? callee
-      : isAccess(callee) && unwrapExpression(callee.expression).kind === ts.SyntaxKind.ThisKeyword
+      : isAccess(callee)
         ? ts.isPropertyAccessExpression(callee)
           ? callee.name
           : callee
