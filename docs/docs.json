@@ -54,6 +54,7 @@
                   "rules/performance/angular-subscribe-without-cleanup",
                   "rules/performance/array-repeated-find",
                   "rules/performance/array-repeated-membership",
+                  "rules/performance/array-shift-in-fifo-drain",
                   "rules/performance/dom-layout-thrashing",
                   "rules/performance/dom-listener-without-cleanup",
                   "rules/performance/dom-unthrottled-scroll-resize",
@@ -139,6 +140,7 @@
                   "rules/performance/drizzle-last-insert-id",
                   "rules/performance/known-reads-awaited-serially",
                   "rules/performance/next-server-fetch-waterfall",
+                  "rules/performance/numeric-array-default-sort",
                   "rules/performance/numeric-sort-for-extreme",
                   "rules/performance/prisma-count-for-existence",
                   "rules/performance/promise-combinator-serial-await",
@@ -645,6 +647,10 @@
     {
       "source": "/rules/array-repeated-membership",
       "destination": "/rules/performance/array-repeated-membership"
+    },
+    {
+      "source": "/rules/array-shift-in-fifo-drain",
+      "destination": "/rules/performance/array-shift-in-fifo-drain"
     },
     {
       "source": "/rules/assignment-in-condition",
@@ -1357,6 +1363,10 @@
     {
       "source": "/rules/notification-send-in-loop",
       "destination": "/rules/performance/notification-send-in-loop"
+    },
+    {
+      "source": "/rules/numeric-array-default-sort",
+      "destination": "/rules/performance/numeric-array-default-sort"
     },
     {
       "source": "/rules/numeric-sort-for-extreme",
