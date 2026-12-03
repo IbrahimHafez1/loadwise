@@ -1164,6 +1164,17 @@ test('json-stringify-in-loop ignores a per-row value bound as a query parameter 
   }`;
   assert.equal(lint(perRow).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
 
+  const wrapped = `export async function record(
+    rows: { line: number }[],
+    manager: { query: (sql: string, parameters: unknown[]) => Promise<void> },
+  ) {
+    for (const row of rows) {
+      await manager.query('INSERT INTO errs (message) VALUES ($1)', [JSON.stringify(row) as string]);
+      await manager.query('INSERT INTO errs (message) VALUES ($1)', ([JSON.stringify(row)] as string[]));
+    }
+  }`;
+  assert.equal(lint(wrapped).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+
   const invariant = `export async function record(
     rows: { line: number }[],
     settings: object,

@@ -227,13 +227,13 @@ test('per-id and per-element queries still report, also inside a loop over chunk
   const perId = chunkRepro(
     'for (const id of ids) { const row = await repo.findOne({ where: { id } }); if (row) rows.push(row); }',
   );
-  assert.equal(chunkLines(perId).length, 1);
+  assert.deepEqual(chunkLines(perId), [11]);
   const perElement = chunkRepro(
     'for (const chunk of chunkItems(ids)) for (const id of chunk) { const row = await repo.findOne({ where: { id } }); if (row) rows.push(row); }',
   );
-  assert.equal(chunkLines(perElement).length, 1);
+  assert.deepEqual(chunkLines(perElement), [11]);
   const unbatchedArm = chunkRepro(
     'for (const chunk of chunkItems(ids)) rows.push(...(await repo.find({ where: [{ a: In(chunk) }, { b: ids[0] }] })));',
   );
-  assert.equal(chunkLines(unbatchedArm).length, 1);
+  assert.deepEqual(chunkLines(unbatchedArm), [11]);
 });

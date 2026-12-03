@@ -416,13 +416,27 @@ const queryParameterMethods = new Set(['query', 'execute']);
 
 // `manager.query(sql, [row.line, JSON.stringify(outcome)])`: the value is one bound parameter of this
 // row's statement, so it cannot be serialized once for the whole loop.
+function outermostTypeWrapper(node: Node): Node {
+  let outer = node;
+  while (
+    ts.isParenthesizedExpression(outer.parent) ||
+    ts.isAsExpression(outer.parent) ||
+    ts.isSatisfiesExpression(outer.parent) ||
+    ts.isTypeAssertionExpression(outer.parent) ||
+    ts.isNonNullExpression(outer.parent)
+  )
+    outer = outer.parent;
+  return outer;
+}
+
 function isQueryParameter(value: Node): boolean {
-  const parameters = value.parent;
+  const parameters = outermostTypeWrapper(value).parent;
   if (!ts.isArrayLiteralExpression(parameters)) return false;
-  const query = parameters.parent;
+  const argument = outermostTypeWrapper(parameters);
+  const query = argument.parent;
   return (
     ts.isCallExpression(query) &&
-    query.arguments.some((argument) => argument === parameters) &&
+    query.arguments.some((candidate) => candidate === argument) &&
     ts.isPropertyAccessExpression(query.expression) &&
     queryParameterMethods.has(query.expression.name.text)
   );
