@@ -87,12 +87,15 @@ Use Tab after a command or option. For example, `loadwise check --cha` suggests 
 ```bash
 npx loadwise fix                                  # preview automatic edits
 npx loadwise fix --apply                          # apply automatic edits
+npx loadwise fix --interactive                    # approve fixes one finding at a time
 npx loadwise fix --all                            # generated edits eligible for bulk application
 npx loadwise fix --all performance security       # only the named checkers
 npx loadwise fix --all --dry-run                  # preview all edits eligible for bulk application
 ```
 
 A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
+
+Run `loadwise fix --interactive` in a terminal to preview all hunks for each finding. Enter `y` to approve, `n` to skip, or `a` to approve the remaining automatic edits. Review-marked edits each need their own `y`. Enter `q` or end input to stop prompting and apply the approved edits. Scope, source and type checks still apply before writing.
 
 Use `loadwise fix --patch > preview.diff` to export the preview as a Git patch. Redirect stdout to a file or pipe when using `--patch`. Use `--all` for edits eligible for bulk application or `--id` for a specific finding. From the checked directory, verify it with `git apply --check preview.diff`. On the same source revision, applying the patch yields the same file bytes as a fix with the same selection and comment options and `--no-format`. For example, compare `loadwise fix --only perf --patch > preview.diff` with `loadwise fix --only perf --apply --no-format`. Patch export skips project formatting, and any diagnostics go to stderr.
 

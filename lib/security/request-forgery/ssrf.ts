@@ -2,7 +2,15 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { constInitializer, effectiveProperty, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
-import { strip, propertyValue, isGlobalIdentifier, hopReason, isAllowedHost, isHostHeader } from './shared.js';
+import {
+  strip,
+  propertyValue,
+  isGlobalIdentifier,
+  hopReason,
+  isAllowedHost,
+  isAllowedOriginPrefix,
+  isHostHeader,
+} from './shared.js';
 import type {
   Block,
   CallExpression,
@@ -312,6 +320,7 @@ function checkRequestUrl(call: CallExpression, context: SecurityRuleContext) {
   for (const { expression, hostOnly } of candidates) {
     const control = hostOnly ? hostControl(expression, context) : context.taint.urlControl(expression);
     if (!control || (control.part === 'path' && !control.rawPathname)) continue;
+    if (!hostOnly && isAllowedOriginPrefix(call, expression, context.checker)) continue;
     if (isAllowedHost(call, expression, context, hostOnly)) continue;
     const { trace } = control;
     const reason =
