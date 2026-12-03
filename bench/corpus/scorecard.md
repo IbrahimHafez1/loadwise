@@ -44,7 +44,7 @@ Manifest repositories: 17
 | heavy-media-in-request-handler       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | known-reads-awaited-serially         | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | list-count-per-request               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| llm-call-without-max-tokens          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| llm-call-without-max-tokens          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | mongo-collection-scan-observed       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | mongoose-hydrate-for-to-object       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | next-server-fetch-waterfall          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -177,7 +177,7 @@ Manifest repositories: 17
 | pg-advisory-lock-session              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | pg-listen-session                     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | pg-transaction-on-pool                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| pool-without-connection-timeout       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| pool-without-connection-timeout       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | prisma-dependent-writes               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | prisma-read-modify-write              | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | prisma-transaction-client-escape      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |

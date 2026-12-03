@@ -57,6 +57,8 @@ const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
   'bcrypt-low-cost': { minCost: { type: 'integer', min: 1, max: 31 } },
   'orm-deep-offset': { maxOffset: { type: 'integer', min: 1 } },
   'upload-without-size-limit': { maxBytes: { type: 'integer', min: 1 } },
+  'pool-without-connection-timeout': { connectionTimeoutMillis: { type: 'integer', min: 1, max: 2 ** 31 - 1 } },
+  'llm-call-without-max-tokens': { maxOutputTokens: { type: 'integer', min: 1, max: Number.MAX_SAFE_INTEGER } },
 };
 
 function readConfigFile(filename: string): string {

@@ -6,7 +6,7 @@ import { parseArgs } from 'node:util';
 import { scanForFixes } from './check.js';
 import { pillars } from './reporting/pillars.js';
 import { realTarget } from './system/real-target.js';
-import type { Finding, FixChange } from './types.js';
+import type { Finding, FindingFix, FixChange } from './types.js';
 import type { FileUpdate, FixableFinding } from './types/fix-run.js';
 import { ruleWhy, withoutWhyComment } from './fix/fix-presentation.js';
 import { labelledLines, previewDiff } from './fix/fix-terminal.js';
@@ -26,6 +26,7 @@ interface BulkFixOptions {
   guard?: FixScopeGuard;
   requireAll?: boolean;
   includeReview?: boolean;
+  selectedById?: boolean;
   format?: boolean;
   verifyTypes?: boolean;
   dryRun?: boolean;
@@ -36,10 +37,14 @@ function hasFix(finding: Finding): finding is FixableFinding {
   return Boolean(finding.fix);
 }
 
+function needsFixReview(fix: FindingFix): boolean {
+  return Boolean(fix.requiresReview || fix.requiresExplicitSelection);
+}
+
 const usage = `Usage: loadwise fix [--apply | --all | --id <id> | --handoff] [directory] [checkers...]
   With no edit mode, preview automatic fixes.
   --apply, --yes    Apply automatic fixes.
-  --all    Apply every generated fix, including edits marked for individual review.
+  --all    Apply generated fixes, including review-marked edits eligible for bulk application.
   --dry-run      Show generated edits before project formatting, without writing files.
   --id <id>      Apply exactly the named findings, including review-marked edits (repeatable or comma-separated).
   [directory]    Project folder (default: current folder). Use ./perf for a folder named like a checker.
@@ -292,6 +297,7 @@ function applyBulkFixes(
   directory: string,
   {
     includeReview = false,
+    selectedById = false,
     format = false,
     verifyTypes = true,
     dryRun = false,
@@ -307,7 +313,7 @@ function applyBulkFixes(
     return process.platform === 'win32' ? file.toLowerCase() : file;
   };
   for (const finding of reviewReservations) {
-    if (!finding.fix?.requiresReview) continue;
+    if (!finding.fix || !needsFixReview(finding.fix)) continue;
     for (const change of finding.fix.changes) {
       const file = target(change);
       const ranges = reviewedRanges.get(file) ?? [];
@@ -332,13 +338,15 @@ function applyBulkFixes(
         reason:
           'The complete fix extends outside the selected workspace or changed lines, or the staged file has unstaged edits.',
       });
-    else if (finding.fix.requiresReview || finding.fix.changes.some(touchesReviewedLines)) review.push(finding);
+    else if (needsFixReview(finding.fix) || finding.fix.changes.some(touchesReviewedLines)) review.push(finding);
     else automatic.push(finding);
   }
   if (requireAll && outsideScope.length)
     throw new Error(outsideScope.map(({ finding, reason }) => `#${finding.id}: ${reason}`).join('\n'));
+  const canApplyReview = ({ fix }: FixableFinding) => includeReview && (selectedById || !fix.requiresExplicitSelection);
+  const pendingReview = review.filter((finding) => !canApplyReview(finding));
   let reversalId: string | undefined;
-  const written = writeFixes(includeReview ? [...automatic, ...review] : automatic, directory, {
+  const written = writeFixes([...automatic, ...review.filter(canApplyReview)], directory, {
     requireAll,
     format,
     verifyTypes,
@@ -346,20 +354,23 @@ function applyBulkFixes(
     validateUpdates: guard?.validateUpdates,
     commitUpdates: recordReversal
       ? (applied, updates) => {
-          reversalId = recordBulk(
-            directory,
-            { applied, manual, pendingReview: includeReview ? [] : review },
-            updates,
-            (runId) => {
-              const receipt = readReversalReceipt(directory, runId);
-              writeFixUpdates(updates, () => receipt.setState('applied'));
-            },
-          );
+          reversalId = recordBulk(directory, { applied, manual, pendingReview }, updates, (runId) => {
+            const receipt = readReversalReceipt(directory, runId);
+            writeFixUpdates(updates, () => receipt.setState('applied'));
+          });
           if (!reversalId) throw new Error('Could not save reversible fix history.');
         }
       : undefined,
   });
-  return { automatic, manual, review, ...written, refused: [...outsideScope, ...written.refused], reversalId };
+  return {
+    automatic,
+    manual,
+    review,
+    pendingReview,
+    ...written,
+    refused: [...outsideScope, ...written.refused],
+    reversalId,
+  };
 }
 
 async function attachRecipe(scanned: Finding[], recipe: string | undefined, directory: string): Promise<Finding[]> {
@@ -406,7 +417,7 @@ function printFixReport(
     console.log('\nDiff');
     printDryRunDiff(updates, directory);
   }
-  if (!includeReview) printOutstanding('Requires individual review', review);
+  printOutstanding('Requires individual review', result.pendingReview);
   printOutstanding('Manual changes', manual);
   if (refused.length) {
     console.log(`\nRefused fixes (${refused.length})`);
@@ -498,6 +509,7 @@ async function runFix(args: string[]): Promise<number> {
     reviewReservations: rules && !includeReview ? scannedAll : findings,
     guard: fixScopeGuard(scope),
     requireAll: Boolean(ids) || recordReversal,
+    selectedById: Boolean(ids),
     includeReview,
     format,
     verifyTypes,
@@ -526,14 +538,13 @@ async function outputFixResult(
     scope,
     scopeArgs,
   } = options;
-  const { applied, manual, review, refused, changedFiles, reversalId } = result;
+  const { applied, manual, pendingReview, refused, changedFiles, reversalId } = result;
   if (patch) {
     const { renderFixPatch } = await import('./fix/fix-patch.js');
     for (const { finding, reason } of refused) console.error(terminalSafe(location(finding) + ': ' + reason));
     process.stdout.write(renderFixPatch(result.updates, scope.directory));
     return 0;
   }
-  const pendingReview = includeReview ? [] : review;
   if (changedFiles && !dryRun && !recordReversal)
     recordBulk(scope.directory, {
       applied,
