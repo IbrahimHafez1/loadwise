@@ -42,6 +42,44 @@ test('MCP configuration pins the executable and project even when the client sta
   }
 });
 
+test('starter config previews without setup and writes without overwriting', (context) => {
+  const root = tempRoot(context);
+  const configFile = path.join(root, 'loadwise.config.json');
+  const relativeSchema = './node_modules/loadwise/schema/loadwise.config.schema.json';
+  const fallback = initAgent(root, '--print-config');
+  assert.equal(fallback.status, 0, fallback.stderr);
+  assert.match(JSON.parse(fallback.stdout).$schema, /^https:\/\/.*loadwise\.config\.schema\.json$/);
+  assert.equal(fs.existsSync(configFile), false);
+
+  const packagedSchema = path.join(root, relativeSchema);
+  fs.mkdirSync(path.dirname(packagedSchema), { recursive: true });
+  fs.writeFileSync(packagedSchema, '{}');
+  const preview = initAgent(root, '--print-config');
+  assert.equal(preview.status, 0, preview.stderr);
+  assert.deepEqual(JSON.parse(preview.stdout), { $schema: relativeSchema, rules: {} });
+  assert.equal(fs.existsSync(configFile), false);
+
+  for (const incompatible of [
+    ['--print-config', '--write-config'],
+    ['--write-config', '--mode=ask'],
+    ['--write-config', '--hook'],
+  ]) {
+    assert.equal(initAgent(root, ...incompatible).status, 2);
+    assert.equal(fs.existsSync(configFile), false);
+  }
+  const written = initAgent(root, '--write-config');
+  assert.equal(written.status, 0, written.stderr);
+  assert.deepEqual(JSON.parse(fs.readFileSync(configFile, 'utf8')), JSON.parse(preview.stdout));
+  fs.writeFileSync(configFile, '{"rules":{"unused-binding":"off"}}');
+  const refused = initAgent(root, '--write-config');
+  assert.equal(refused.status, 2);
+  assert.match(refused.stderr, /already exists/);
+  assert.equal(fs.readFileSync(configFile, 'utf8'), '{"rules":{"unused-binding":"off"}}');
+  for (const filename of ['AGENTS.md', 'CLAUDE.md', '.git']) {
+    assert.equal(fs.existsSync(path.join(root, filename)), false);
+  }
+});
+
 test('agent init writes one block covering every checker', (context) => {
   const root = tempRoot(context);
   assert.equal(initAgent(root).status, 0);

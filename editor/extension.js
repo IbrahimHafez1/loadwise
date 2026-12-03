@@ -6,6 +6,38 @@ let client;
 let starting;
 let startingCandidate;
 let deactivated = false;
+let stopDiscovering;
+
+// These inputs mirror the source, markup, and named infrastructure inputs of the server.
+const sourceSuffixes =
+  'js jsx ts tsx mjs mts cjs cts py go java cs rs rb php kt kts c h cc cpp cxx hpp hh hxx html htm vue svelte astro sql';
+const startupInputs = [
+  ...sourceSuffixes.split(' ').map((suffix) => '*.' + suffix),
+  'tsconfig*.json',
+  'jsconfig*.json',
+  'schema.prisma',
+  '.env',
+  '.env.*',
+  'Dockerfile',
+  'Dockerfile.*',
+  '*.Dockerfile',
+  '*.Dockerfile.*',
+  ...[
+    'compose',
+    'compose.*',
+    'compose-*',
+    'docker-compose',
+    'docker-compose.*',
+    'docker-compose-*',
+    '*.compose',
+  ].flatMap((name) => [name + '.yml', name + '.yaml']),
+];
+const inputGlob =
+  '**/{' +
+  startupInputs.join(',').replaceAll(/[a-z]/gi, (letter) => `[${letter.toLowerCase()}${letter.toUpperCase()}]`) +
+  '}';
+const ignoredInputGlob =
+  '**/{.git,node_modules,dist,build,coverage,.next,.nuxt,.venv,venv,__pycache__,target,vendor}/**';
 
 async function configuration(params, token, next) {
   const settings = await next(params, token);
@@ -23,6 +55,19 @@ async function configuration(params, token, next) {
 
 export function activate(context) {
   deactivated = false;
+  const discovery = new vscode.CancellationTokenSource();
+  const token = discovery.token;
+  const creationWatcher = vscode.workspace.createFileSystemWatcher(inputGlob, false, true, true);
+  function stopDiscovery() {
+    if (token.isCancellationRequested) return;
+    discovery.cancel();
+    discovery.dispose();
+    creationWatcher.dispose();
+  }
+  stopDiscovering = stopDiscovery;
+  let checking;
+  let checkAgain = false;
+  let warnedSearchFailure = false;
   function start() {
     if (
       deactivated ||
@@ -53,6 +98,7 @@ export function activate(context) {
             await candidate.stop().catch(() => {});
           } else {
             client = candidate;
+            stopDiscovery();
           }
         },
         async (error) => {
@@ -72,8 +118,64 @@ export function activate(context) {
     startingCandidate = candidate;
     return promise;
   }
+  async function discoverInputs() {
+    let searchFailed;
+    do {
+      checkAgain = false;
+      searchFailed = false;
+      for (const folder of vscode.workspace.workspaceFolders ?? []) {
+        if (token.isCancellationRequested || !vscode.workspace.isTrusted) return;
+        if (folder.uri.scheme !== 'file') continue;
+        const project = vscode.workspace.getConfiguration('loadwise', folder.uri).get('project');
+        if (typeof project === 'string' && project.trim()) return start();
+        let match;
+        try {
+          [match] = await vscode.workspace.findFiles(
+            new vscode.RelativePattern(folder, inputGlob),
+            ignoredInputGlob,
+            1,
+            token,
+          );
+        } catch {
+          searchFailed = true;
+          continue;
+        }
+        if (
+          !token.isCancellationRequested &&
+          match &&
+          vscode.workspace.getWorkspaceFolder(match)?.uri.scheme === 'file'
+        ) {
+          return start();
+        }
+      }
+    } while (checkAgain && !token.isCancellationRequested);
+    if (
+      searchFailed &&
+      !warnedSearchFailure &&
+      !token.isCancellationRequested &&
+      vscode.workspace.isTrusted &&
+      !starting
+    ) {
+      warnedSearchFailure = true;
+      void vscode.window.showWarningMessage(
+        'Loadwise could not search the workspace for supported files. Run Loadwise: Rescan Workspace to start it manually.',
+      );
+    }
+  }
+
+  function startWhenReady() {
+    if (token.isCancellationRequested || client || starting || !vscode.workspace.isTrusted) return starting;
+    if (checking) {
+      checkAgain = true;
+      return checking;
+    }
+    checking = discoverInputs().finally(() => {
+      checking = undefined;
+    });
+    return checking;
+  }
   const retryStart = () => {
-    start()?.catch(() => {});
+    startWhenReady()?.catch(() => {});
   };
   const runServerCommand = (command) => async () => {
     try {
@@ -89,19 +191,36 @@ export function activate(context) {
     }
   };
   context.subscriptions.push(
+    { dispose: stopDiscovery },
+    creationWatcher.onDidCreate(retryStart),
+    vscode.workspace.onDidOpenTextDocument(({ uri }) => {
+      if (uri.scheme === 'file' && vscode.workspace.getWorkspaceFolder(uri)) retryStart();
+    }),
     vscode.workspace.onDidChangeWorkspaceFolders(retryStart),
     vscode.workspace.onDidGrantWorkspaceTrust(retryStart),
+    vscode.workspace.onDidChangeConfiguration((event) => {
+      if (
+        !token.isCancellationRequested &&
+        vscode.workspace.workspaceFolders?.some(
+          (folder) => folder.uri.scheme === 'file' && event.affectsConfiguration('loadwise.project', folder.uri),
+        )
+      ) {
+        retryStart();
+      }
+    }),
     vscode.commands.registerCommand('loadwise.rescanWorkspace', runServerCommand('loadwise.scan')),
     vscode.commands.registerCommand('loadwise.manageDismissed', runServerCommand('loadwise.showDismissed')),
   );
   // Swallow the initial rejection so the host records a successful activation and still calls deactivate().
-  return start()?.catch((error) => {
+  return startWhenReady()?.catch((error) => {
     console.error('Loadwise language client failed to start', error);
   });
 }
 
 export async function deactivate() {
   deactivated = true;
+  stopDiscovering?.();
+  stopDiscovering = undefined;
   const active = client;
   client = undefined;
   const pending = startingCandidate;

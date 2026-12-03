@@ -124,13 +124,14 @@ test('Node unhandled-rejection mode accepts separate and inline values before te
   const { fixtures, runTests } = runnerFixture(context);
   const selected = fixtures[0];
   for (const args of [
-    ['--unhandled-rejections', 'strict'],
+    ['--unhandled-rejections', 'strict', selected.file],
     ['--unhandled-rejections=strict', '--', selected.file],
   ]) {
     const run = runTests('--test-concurrency', '1', '--test-name-pattern', selected.name + '$', ...args);
     assert.ifError(run.error);
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, new RegExp(`^ok \\d+ - ${selected.name}$`, 'm'));
+    assert.match(run.stdout, /^# tests 1$/m);
   }
 });
 

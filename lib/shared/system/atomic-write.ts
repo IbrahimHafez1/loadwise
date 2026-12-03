@@ -59,20 +59,32 @@ function writeFileAtomic(filename: string, text: string, mode?: number) {
 }
 
 // Fix targets have already been resolved and authorized. An in-place write would update each name.
-function writeResolvedFileAtomic(target: string, text: string, mode?: number): void {
+function writeResolvedFileAtomic(
+  target: string,
+  text: string,
+  modeOrAssert?: number | (() => void),
+  assertStillReplaceable?: () => void,
+): void {
+  const mode = typeof modeOrAssert === 'number' ? modeOrAssert : undefined;
+  const assert = typeof modeOrAssert === 'function' ? modeOrAssert : assertStillReplaceable;
   const existing = fs.lstatSync(target, { throwIfNoEntry: false });
   if (existing?.isSymbolicLink()) throw new Error('Refusing to replace a symbolic link: ' + target);
   if (existing && existing.nlink > 1) throw new Error('Refusing to write a hard-linked file: ' + target);
-  replaceFileAtomic(target, text, mode ?? existing?.mode);
+  replaceFileAtomic(target, text, mode ?? existing?.mode, assert);
 }
 
-function replaceFileAtomic(target: string, text: string, mode: number | undefined): void {
+function replaceFileAtomic(
+  target: string,
+  text: string,
+  mode: number | undefined,
+  assertStillReplaceable?: () => void,
+): void {
   const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
   try {
     fs.writeFileSync(temporary, text, { flag: 'wx' });
     // Set after creation: the umask would narrow a mode passed to the write.
     if (mode !== undefined) fs.chmodSync(temporary, mode & 0o7777);
-    renameWithRetry(temporary, target);
+    renameWithRetry(temporary, target, assertStillReplaceable);
   } finally {
     fs.rmSync(temporary, { force: true });
   }

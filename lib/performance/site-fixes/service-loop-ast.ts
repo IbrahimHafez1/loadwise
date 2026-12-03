@@ -2,6 +2,7 @@
 // loop-bound names, parameter and property lookups.
 import { ts } from './helpers.js';
 import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
+import { bindingNames } from '../../shared/analysis/binding-names.js';
 import { isMethodCall } from './method-calls.js';
 import type {
   BindingName,
@@ -45,13 +46,6 @@ export function contains(node: Node, predicate: (node: Node) => boolean): boolea
     else ts.forEachChild(child, visit);
   })(node);
   return found;
-}
-
-function bindingNames(name: BindingName, names = new Set<string>()): Set<string> {
-  if (ts.isIdentifier(name)) names.add(name.text);
-  else
-    for (const element of name.elements ?? []) if (!ts.isOmittedExpression(element)) bindingNames(element.name, names);
-  return names;
 }
 
 // Names declared by the loop binding and inside its body: values that differ per item.

@@ -13,6 +13,12 @@ async function reportBase(project: string): Promise<string> {
       : os.tmpdir();
   if (!path.isAbsolute(base)) throw new Error('Expected an absolute user storage directory.');
   const stat = await fs.lstat(base);
+  if (stat.isSymbolicLink()) {
+    const setting = process.platform === 'win32' ? 'LOCALAPPDATA' : 'TMPDIR';
+    throw new Error(
+      `Linked Loadwise report base. Set ${setting} to an existing absolute user storage directory outside this project.`,
+    );
+  }
   if (!stat.isDirectory()) throw new Error('Expected a directory for private Loadwise reports.');
   if (process.getuid) {
     const trustedOwner = stat.uid === process.getuid() || stat.uid === 0;
