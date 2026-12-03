@@ -150,9 +150,22 @@ async function retryRules(configPath: string, language: string, disabledRules: r
   return [...enabled, JSON.stringify(error)].join('\n---\n');
 }
 
+const requestBudgetReviewReasons = new Map([
+  ['go-http-call-without-deadline', 'The caller or transport may provide its own timeout policy.'],
+  ['python-requests-without-timeout', 'The caller may provide a timeout or streaming policy.'],
+]);
+
 function finding(file: string, match: AstGrepMatch): PolyglotFinding {
   const { line: row, column } = match.range.start;
-  return { file, line: row + 1, column: column + 1, ruleId: match.ruleId, message: match.message };
+  const contextualReason = requestBudgetReviewReasons.get(match.ruleId);
+  return {
+    file,
+    line: row + 1,
+    column: column + 1,
+    ruleId: match.ruleId,
+    message: match.message,
+    ...(contextualReason && { contextualReason }),
+  };
 }
 
 export async function resolveAstGrepBinary(): Promise<string | undefined> {
@@ -310,6 +323,7 @@ async function scanPolyglot(
       ...ruleOverrides,
       '--globs',
       excludedDirectories,
+      ...disabledRules.map((ruleId) => `--off=${ruleId}`),
       '--',
       ...inputs,
     ],
@@ -384,12 +398,17 @@ async function checkPolyglot(
   paths: readonly string[],
   pillar: keyof typeof configByPillar = 'performance',
   isIgnored?: IgnoreCheck,
+  advisoryEnabled?: (ruleId: string) => boolean,
 ): Promise<PolyglotScan> {
+  const disabledRules =
+    pillar === 'reliability' && advisoryEnabled
+      ? [...requestBudgetReviewReasons.keys()].filter((ruleId) => !advisoryEnabled(ruleId))
+      : [];
   return scanPolyglot(
     configByPillar[pillar],
     paths,
     isIgnored,
-    [],
+    disabledRules,
     pillar === 'performance' ? performanceExtensions : reliabilityExtensions,
   );
 }

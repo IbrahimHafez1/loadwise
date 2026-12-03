@@ -6,6 +6,7 @@ import { SourceMap } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import { parseArgs } from 'node:util';
+import { checkCrashFlag } from '../../lib/shared/check-options.js';
 import { sourceCheckOptions, validateSourceOptions } from '../../lib/performance/analysis/source-options.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 import { tempDirectory } from './temp-project.js';
@@ -275,6 +276,36 @@ test('source option validation throws CliUsageError that isExpectedCliError clas
       (error) => error instanceof CliUsageError && isExpectedCliError(error),
     );
   }
+});
+
+test('check crash opt-in follows explicit and implicit dispatch and honors the option terminator', () => {
+  assert.equal(checkCrashFlag(['check', '.', '--report-crashes']), true);
+  assert.equal(checkCrashFlag(['.', '--report-crashes']), true);
+  assert.equal(checkCrashFlag(['check', '.', '--', '--report-crashes']), false);
+  assert.equal(checkCrashFlag(['.', '--', '--report-crashes']), false);
+  assert.equal(checkCrashFlag(['.', '--workspace', '--report-crashes']), false);
+  assert.equal(checkCrashFlag(['fix', '.', '--report-crashes']), false);
+  assert.equal(checkCrashFlag(['editor', '--report-crashes']), false);
+});
+
+test('check accepts crash-reporting flags and keeps option values unambiguous', () => {
+  const binEntry = path.join(packageRoot, 'dist', 'bin', 'loadwise.js');
+  const directory = path.join(packageRoot, 'a-project-that-does-not-exist');
+  const run = (...args: string[]) => spawnSync(process.execPath, [binEntry, ...args], { encoding: 'utf8' });
+
+  for (const command of [[], ['check']]) {
+    const scoped = run(...command, directory, '--report-crashes');
+    assert.equal(scoped.status, 2);
+    assert.match(scoped.stderr, /Expected a project directory/);
+  }
+
+  const help = run('check', '--report-crashes', '--help');
+  assert.equal(help.status, 0, help.stderr);
+  assert.match(help.stdout, /Usage: loadwise check/);
+
+  const ambiguous = run('check', '--workspace', '--report-crashes', directory);
+  assert.equal(ambiguous.status, 2);
+  assert.match(ambiguous.stderr, /argument is ambiguous/);
 });
 
 test('invalid maintainability worker limits do not send crash reports', { timeout: 15000 }, async (context) => {
