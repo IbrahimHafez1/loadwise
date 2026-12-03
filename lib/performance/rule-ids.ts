@@ -106,6 +106,7 @@ const databaseRules = [
   'db-missing-index',
   'db-seq-scan-heavy-table',
   'db-slow-query-plan',
+  'db-sqlite-large-scan',
   'db-unindexed-foreign-key',
   'db-unused-index',
   'mongo-collection-scan-observed',
@@ -114,6 +115,30 @@ const databaseRules = [
 // One --ignore list is shared by every command, so a CI script can pass the same flags to each of
 // them.
 const knownRules = new Set([...sourceRules, ...indexRules, ...databaseRules]);
+
+const polyglotRules = [
+  'csharp-ef-count-materialized',
+  'csharp-ef-query-in-loop',
+  'csharp-fixed-regex-in-loop',
+  'csharp-string-concat-in-loop',
+  'go-fixed-regexp-in-loop',
+  'go-sql-query-in-loop',
+  'go-string-concat-in-loop',
+  'java-fixed-regex-in-loop',
+  'java-jdbc-query-in-loop',
+  'java-string-concat-in-loop',
+  'php-eloquent-query-in-loop',
+  'python-blocking-sleep-in-async',
+  'python-copy-growing-list',
+  'python-fixed-regex-in-loop',
+  'python-n-plus-one-orm-loop',
+  'python-sync-requests-in-async',
+  'python-unbounded-comprehension',
+  'ruby-active-record-query-in-loop',
+  'rust-clone-in-loop',
+  'rust-fixed-regex-in-loop',
+  'rust-format-in-loop',
+];
 
 // Impact levels (see lib/shared/reporting/impact-levels.ts) for every rule id a performance finding can
 // carry, including the trace, plan and polyglot rules that are not --ignore targets. README
@@ -136,6 +161,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'db-missing-index': 'high',
   'db-seq-scan-heavy-table': 'high',
   'db-slow-query-plan': 'high',
+  'db-sqlite-large-scan': 'medium',
   'db-unindexed-foreign-key': 'high',
   'db-unused-index': 'low',
   'dom-layout-thrashing': 'medium',
@@ -276,6 +302,7 @@ const descriptionByRule = {
   'db-missing-index': 'A query plan scans a table that a suggested index would let it seek.',
   'db-seq-scan-heavy-table': 'A large table is read by many sequential scans on the live database.',
   'db-slow-query-plan': 'A plan uses full scans or large MySQL filesorts or temporary tables.',
+  'db-sqlite-large-scan': 'A filtered SQLite query plans an unindexed scan of a large table.',
   'db-unindexed-foreign-key': 'A foreign key on the live database has no index that leads with its columns.',
   'db-unused-index': 'A database index has not been scanned since statistics were last reset.',
   'dom-layout-thrashing':
@@ -417,4 +444,4 @@ const descriptionByRule = {
   'whole-payload-in-memory': 'An operation loads an entire file, stream, or response into memory.',
 };
 
-export { sourceRules, indexRules, databaseRules, knownRules, impactByRule, descriptionByRule };
+export { sourceRules, indexRules, databaseRules, polyglotRules, knownRules, impactByRule, descriptionByRule };
