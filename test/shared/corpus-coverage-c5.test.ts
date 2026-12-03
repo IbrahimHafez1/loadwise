@@ -98,6 +98,25 @@ test('a package without a config is checked when it mixes JavaScript and TypeScr
   assert.ok(JSON.parse(security.stdout).scannedFiles >= 2, security.stderr);
 });
 
+test('security separates source coverage from readable files in a configless non-Git package', (context) => {
+  const root = project(context, {
+    'package.json': '{"name":"neutral"}',
+    'first.ts': 'export const first = 1;\n',
+    'second.ts': 'export const second = 2;\n',
+  });
+  const run = spawnSync(process.execPath, [cli, 'check', '--only', 'sec', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+    env: { ...process.env, LOADWISE_AGENT: '0', GIT_CEILING_DIRECTORIES: path.dirname(root) },
+  });
+  assert.equal(run.status, 0, run.stderr);
+  const { security } = JSON.parse(run.stdout);
+  assert.equal(security.scannedFiles, 5);
+  assert.equal(security.sourceScannedFiles, 2);
+  assert.deepEqual(security.findings, []);
+});
+
 test("a package without a config keeps the skipped-checker note when a sub-folder's tsconfig holds its TypeScript", (context) => {
   const root = project(context, {
     'package.json': '{"name":"nested"}',

@@ -4,16 +4,27 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
+import { attributeNamed, isOpaqueWrapper, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
+import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
+import type { DocumentReferenceContext } from './document-reference-rules.js';
+import { dataTableMissingHeaders } from './table-headers.js';
+import {
+  finding,
+  hasAttribute,
+  isHiddenFromAssistiveTechnology,
+  isPossiblyHidden,
+  isStaticValue,
+  maySupplyName,
+} from './rule-utilities.js';
 
-interface RuleContext extends FormContext {
-  document: MarkupDocument;
+interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  isStaticHtml: boolean;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -90,30 +101,8 @@ const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'
 const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
 // A branch of a Svelte `{#if}` / `{#await}` or an Angular `@if` renders instead of its sibling branch, which the element
 // model does not show, so headings in such a file are not compared.
+const htmlScript = /<script(?=[\s/>])/i;
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
-
-function finding(
-  document: MarkupDocument,
-  at: { line: number; column: number },
-  ruleId: string,
-  message: string,
-): Finding {
-  return { file: document.file, line: at.line, column: at.column, ruleId, message };
-}
-
-function hasAttribute(element: MarkupElement, name: string): boolean {
-  return attributeNamed(element, name) !== undefined;
-}
-
-function isStaticValue(element: MarkupElement, name: string, expected: string): boolean {
-  return staticAttributeText(element, name)?.trim().toLowerCase() === expected;
-}
-
-// aria-hidden, even a computed one, takes the element out of what assistive technology reads.
-function isHiddenFromAssistiveTechnology(element: MarkupElement): boolean {
-  const hidden = attributeNamed(element, 'aria-hidden');
-  return hidden !== undefined && (hidden.value.kind === 'dynamic' || hidden.value.text.trim().toLowerCase() === 'true');
-}
 
 // The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
 // so it does not count here; isPossiblyHidden is the cautious reading.
@@ -169,10 +158,6 @@ function ariaHiddenFocus(element: MarkupElement, { document, ancestors }: RuleCo
   ];
 }
 
-function isPossiblyHidden(element: MarkupElement): boolean {
-  return hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element);
-}
-
 function hasAccessibleNameAttribute(element: MarkupElement): boolean {
   return hasAttribute(element, 'aria-label') || hasAttribute(element, 'aria-labelledby');
 }
@@ -191,11 +176,6 @@ function isImageWithoutAlt(element: MarkupElement): boolean {
   }
   const isLinkedArea = element.tagName === 'area' && hasAttribute(element, 'href');
   return (element.tagName === 'img' || isLinkedArea) && !hasAttribute(element, 'alt');
-}
-
-function maySupplyName(element: MarkupElement, name: string): boolean {
-  const attribute = attributeNamed(element, name);
-  return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
 const imgMissingAlt: ElementRule = (element, context) => {
@@ -347,7 +327,9 @@ function hasLabelFromContext(element: MarkupElement, context: RuleContext): bool
   const { ancestors, labelledIds } = context;
   // A control in a `<slot>`'s fallback content is labelled by whichever parent fills or wraps the slot.
   if (
-    ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.tagName === 'label' || ancestor.tagName === 'slot')
+    ancestors.some(
+      (ancestor) => isOpaqueWrapper(ancestor) || ancestor.tagName === 'label' || ancestor.tagName === 'slot',
+    )
   )
     return true;
   const id = attributeNamed(element, 'id');
@@ -567,10 +549,13 @@ const inputMissingAutocomplete: ElementRule = (element, context) => {
 };
 
 const elementRules: readonly ElementRule[] = [
+  dataTableMissingHeaders,
   imgMissingAlt,
   buttonMissingType,
   clickableNonInteractive,
   invalidAria,
+  invalidIdReference,
+  svgImageMissingName,
   missingFormLabel,
   htmlMissingLang,
   iframeMissingTitle,
@@ -584,7 +569,9 @@ const elementRules: readonly ElementRule[] = [
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {
-  for (const rule of elementRules) findings.push(...rule(element, context));
+  for (const rule of elementRules) {
+    for (const finding of rule(element, context)) findings.push(finding);
+  }
   stack.push(element);
   for (const child of element.children) checkElement(child, context, stack, findings);
   stack.pop();
@@ -648,7 +635,7 @@ function trackHeading(
 // A certainly hidden element and everything in it are outside the outline, so they are skipped altogether.
 function walkHeadings(walk: HeadingWalk, element: MarkupElement, isUncertain: boolean): void {
   // Components decide whether to render their children. A spread can change an element's role or hide its subtree.
-  if (!element.isIntrinsic || element.hasSpreadAttributes) {
+  if (isOpaqueWrapper(element) || element.hasSpreadAttributes) {
     walk.previousLevel = undefined;
     return;
   }
@@ -668,11 +655,17 @@ function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): 
 
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
+  const hasIncludedTemplates = includesOtherTemplates(document);
   const context: RuleContext = {
     document,
     ancestors: stack,
     ...formAndLabelTargets(document),
-    includesOtherTemplates: includesOtherTemplates(document),
+    includesOtherTemplates: hasIncludedTemplates,
+    svgVisibility: new WeakMap(),
+    documentIds: plainHtmlFile.test(document.file)
+      ? indexCompleteDocumentIds(document, hasIncludedTemplates)
+      : undefined,
+    isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
@@ -683,3 +676,4 @@ function checkMarkup(document: MarkupDocument): Finding[] {
 }
 
 export { checkMarkup };
+export type { ElementRule };

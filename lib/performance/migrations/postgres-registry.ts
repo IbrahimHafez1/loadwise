@@ -67,9 +67,9 @@ function renameIndexTable(
   }
 }
 
-// A rollback only reverts renames made after its savepoint was created. An unknown savepoint proves
-// nothing, so it may revert any earlier rename.
-function renameFollowsRolledBackSavepoint(earlier: MigrationOperation[], renamePosition: number): boolean {
+// A rollback only reverts operations after its savepoint was created. An unknown savepoint might
+// revert any earlier operation.
+export function mayBeRolledBackToSavepoint(earlier: MigrationOperation[], operationPosition: number): boolean {
   const savepoints: { name: string | undefined; position: number }[] = [];
   for (const [position, { savepointAction, savepointName }] of earlier.entries()) {
     if (!savepointAction) continue;
@@ -83,10 +83,10 @@ function renameFollowsRolledBackSavepoint(earlier: MigrationOperation[], renameP
       continue;
     }
     if (index === -1) {
-      if (position > renamePosition) return true;
+      if (position > operationPosition) return true;
       continue;
     }
-    if (position > renamePosition && savepoints[index].position < renamePosition) return true;
+    if (position > operationPosition && savepoints[index].position < operationPosition) return true;
     savepoints.length = index + 1;
   }
   return false;
@@ -115,7 +115,7 @@ function indexTargetContext(
       operation.kind === 'rename-table' &&
       (operation.table === table.table || operation.newName === table.table) &&
       (!schema || !operation.tableSchema || operation.tableSchema === schema) &&
-      renameFollowsRolledBackSavepoint(earlier, position),
+      mayBeRolledBackToSavepoint(earlier, position),
   );
   return {
     table,

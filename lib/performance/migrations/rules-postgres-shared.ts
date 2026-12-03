@@ -28,12 +28,10 @@ export function displayRelation(
   return display(name, dialect);
 }
 
-// Lock, rewrite and constraint rules apply only to tables that existed before this migration.
-export function isExistingTable(operation: MigrationOperation): boolean {
+// Most lock, rewrite and constraint rules apply only to tables that existed before the migration.
+export function isExistingTable(operation: MigrationOperation, createdHere = operation.createdInSameUnit): boolean {
   return (
-    Boolean(operation.table) &&
-    !operation.createdInSameUnit &&
-    (operation.assumeTableExists || !containsPlaceholder(operation.table))
+    Boolean(operation.table) && !createdHere && (operation.assumeTableExists || !containsPlaceholder(operation.table))
   );
 }
 
