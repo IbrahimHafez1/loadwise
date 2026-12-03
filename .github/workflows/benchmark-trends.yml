@@ -2,6 +2,10 @@ name: scanner benchmark trends
 
 on:
   workflow_dispatch:
+  # Each run compares against the previous successful run's artifact, which expires after 90 days.
+  # A weekly run on the default branch keeps that baseline available between manual runs.
+  schedule:
+    - cron: '17 4 * * 1'
 
 permissions:
   contents: read
