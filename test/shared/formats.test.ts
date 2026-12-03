@@ -214,6 +214,53 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   assert.equal(maintainability.results[0].level, 'error');
 });
 
+test('SARIF attaches external CWE tags to mapped security rule descriptors only', () => {
+  const expected = {
+    'command-injection': '078',
+    'dom-xss-sink': '079',
+    'drizzle-sql-raw-dynamic': '089',
+    'knex-raw-dynamic-text': '089',
+    'ldap-filter-injection': '090',
+    'mysql-dynamic-query-text': '089',
+    'open-redirect': '601',
+    'path-traversal': '022',
+    'pg-dynamic-query-text': '089',
+    'reflected-xss-response': '079',
+    'sequelize-dynamic-query-text': '089',
+    'ssrf-request-url': '918',
+    'typeorm-dynamic-query-text': '089',
+    'xml-external-entities': '611',
+  };
+  const findings = [...Object.keys(expected), 'bcrypt-low-cost', 'ssrf-redirect-bypass'].map((ruleId) => ({
+    file: 'app.ts',
+    ruleId,
+    message: 'Finding.',
+    line: 2,
+  }));
+  const log: SarifLog = JSON.parse(
+    formatSarif([
+      { pillar: 'security', root, report: { findings } },
+      { pillar: 'performance', root, report: { findings: [findings[0]] } },
+    ]),
+  );
+  assert.equal(log.version, '2.1.0');
+  const [security, performance] = log.runs;
+  type TaggedRule = SarifRule & { properties?: { tags?: string[] } };
+  const tagged = security.tool.driver.rules.flatMap(({ id, properties }: TaggedRule) =>
+    properties?.tags ? [[id, properties.tags]] : [],
+  );
+  assert.deepEqual(
+    Object.fromEntries(tagged),
+    Object.fromEntries(Object.entries(expected).map(([id, cwe]) => [id, ['security', `external/cwe/cwe-${cwe}`]])),
+  );
+  assert.deepEqual(
+    security.results.map(({ ruleId }) => ruleId),
+    findings.map(({ ruleId }) => ruleId),
+  );
+  const [performanceRule]: TaggedRule[] = performance.tool.driver.rules;
+  assert.equal(performanceRule.properties?.tags, undefined);
+});
+
 test('sarif locations are relative to the repository root, not the scanned folder', (context) => {
   const repository = project(context, {});
   fs.mkdirSync(path.join(repository, '.git'));
