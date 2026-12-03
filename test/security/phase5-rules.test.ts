@@ -545,6 +545,30 @@ test('origin prefix rejects origins reassigned in their declaring function', () 
   assert.equal(matched, false);
 });
 
+test('guarded host-only closure stays quiet when declaring scope reassigns parameter before guard', () => {
+  const source = [
+    "import http from 'node:http';",
+    "import express from 'express';",
+    'const app = express();',
+    'function prepare(host: string) {',
+    '  host = host.trim();',
+    '  return () => {',
+    "    if (host === 'ready.example') {",
+    "      http.request({ hostname: host, path: '/status' });",
+    '    }',
+    '  };',
+    '}',
+    "app.get('/check', (req, res) => {",
+    '  prepare(String(req.query.host))();',
+    "  res.send('ok');",
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    lint(source).filter(({ ruleId }) => ruleId === 'ssrf-request-url'),
+    [],
+  );
+});
+
 test('fixed request destinations distinguish query data, first-hop authorization and redirect policy', () => {
   const source = [
     "function approved(origin: string) { const allowed = ['https://ready.example', 'https://backup.example']; return allowed.includes(origin); }",
@@ -569,9 +593,9 @@ test('fixed request destinations distinguish query data, first-hop authorization
   const findings = lint(source);
   assert.deepEqual(
     findings
-      .filter(({ contextualReason, ruleId }) => ruleId === 'ssrf-request-url' && !contextualReason)
-      .map(({ line }) => line),
-    [17],
+      .filter(({ ruleId }) => ruleId === 'ssrf-request-url')
+      .map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [[17, false]],
   );
   assert.deepEqual(
     findings

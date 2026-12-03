@@ -102,10 +102,15 @@ function stableIdentifier(
   const declaration = symbol?.valueDeclaration;
   if (!symbol || !declaration || !(ts.isParameter(declaration) || constantDeclaration(value, checker))) return;
   const sinkScope = scopeOf(sink);
+  const readScope = scopeOf(value);
   const declarationScope = scopeOf(declaration);
   if (
     !isReassigned(sinkScope, symbol, checker, properties) &&
-    (declarationScope === sinkScope || !isReassigned(declarationScope, symbol, checker, properties))
+    (readScope === sinkScope ||
+      (!isReassigned(readScope, symbol, checker, properties) &&
+        (declarationScope === readScope ||
+          declarationScope === sinkScope ||
+          !isReassigned(declarationScope, symbol, checker, properties))))
   ) {
     return value;
   }
