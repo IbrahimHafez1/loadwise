@@ -12,10 +12,13 @@ import {
   readPages,
   readRegistry,
   renderReadme,
+  renderRuleExamples,
+  writeRuleExample,
 } from '../../scripts/rule-docs.js';
-import { repositoryUrl, ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
+import { ruleDocUrl } from '../../lib/shared/reporting/rule-docs.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 import { ruleOptionSchemas } from '../../lib/shared/config.js';
+import { tempProject } from './temp-project.js';
 
 const root = packageRoot;
 const binEntry = path.join(root, 'dist/bin/loadwise.js');
@@ -161,11 +164,17 @@ test('each rule page matches the registry', () => {
 
 // SARIF helpUri and the editor's codeDescription link here, so every linked rule needs its page.
 test('every rule documentation link points at an existing page', () => {
+  const site = JSON.parse(fs.readFileSync(path.join(root, 'docs/docs.json'), 'utf8'));
+  const navigation = new Set(
+    [...JSON.stringify(site.navigation).matchAll(/"(rules\/[^"]+)"/g)].map((match) => match[1]),
+  );
   const missing = ruleIds.filter((ruleId) => {
     const page = pageById.get(ruleId);
-    return !page || ruleDocUrl(ruleId) !== `${repositoryUrl}/blob/main/docs/${page.route}.md`;
+    return !page || !navigation.has(page.route) || ruleDocUrl(ruleId) !== `https://loadwise.mintlify.app/${page.route}`;
   });
   assert.deepEqual(missing, []);
+  assert.equal(ruleDocUrl('unknown-rule'), undefined);
+  assert.equal(ruleDocUrl('syntax-error'), undefined);
 });
 
 test('the README rule index is generated from the rule pages', async () => {
@@ -187,6 +196,58 @@ test('every rule id has exactly one README anchor', () => {
   );
 });
 
+test('selected rule examples are current and preserve the editor language and review guidance', async () => {
+  const generated = await renderRuleExamples(root, pages);
+  for (const [file, { source, text }] of generated) {
+    assert.equal(source, text, file);
+  }
+  const markdownFor = (route: string): string => {
+    const rendered = generated.get(`docs/rules/${route}.md`)?.text.replaceAll('\r\n', '\n');
+    assert.ok(rendered, route);
+    return rendered.split('## Example from the editor\n')[1].split('## Configuration\n')[0];
+  };
+  const membership = markdownFor('performance/array-repeated-membership');
+  assert.ok(membership.includes('```typescript'));
+  assert.ok(membership.includes('new Set(allowedIds)'));
+  assert.ok(!membership.includes('### Flagged example'));
+  const swallowed = markdownFor('reliability/swallowed-error');
+  assert.ok(swallowed.includes('### Flagged example'));
+  assert.ok(swallowed.includes('### Possible rewrite'));
+  assert.ok(swallowed.includes('throw new OrderNotSavedError'));
+  const image = markdownFor('accessibility/a11y-img-missing-alt');
+  assert.ok(image.includes('```html'));
+  assert.ok(image.includes('alt='));
+  assert.ok(markdownFor('performance/python-copy-growing-list').includes('```python'));
+  assert.ok(markdownFor('performance/typeorm-transaction-in-loop').includes('rollback behavior can be preserved'));
+});
+
+test('rule example writes retain authored formatting and refuse edits saved after rendering', async (context) => {
+  const originals = await renderRuleExamples(root, pages);
+  const rulePath = 'docs/rules/performance/array-repeated-membership.md';
+  const authored = '## Authored notes\r\n\r\n-   Deliberate formatting.\r\n\r\n';
+  const files = Object.fromEntries([...originals].map(([file, { source }]) => [file, source]));
+  files['.prettierrc.json'] = fs.readFileSync(path.join(root, '.prettierrc.json'), 'utf8');
+  files[rulePath] = files[rulePath]
+    .replaceAll('\r\n', '\n')
+    .replaceAll('\n', '\r\n')
+    .replace('## Example from the editor', authored + '## Example from the editor')
+    .replace('new Set(allowedIds)', 'stale example');
+  const project = tempProject(context, files);
+  const rendered = await renderRuleExamples(project, readPages(project));
+  const selected = rendered.get(rulePath);
+  assert.ok(selected);
+  assert.equal(selected.text, selected.source.replace('stale example', 'new Set(allowedIds)'));
+  const filename = path.join(project, rulePath);
+  const concurrent = selected.source.replace('Deliberate formatting.', 'An edit saved during generation.');
+  fs.writeFileSync(filename, concurrent);
+  assert.throws(() => writeRuleExample(filename, selected), /Rule page changed during generation/);
+  assert.equal(fs.readFileSync(filename, 'utf8'), concurrent);
+  const retry = (await renderRuleExamples(project, readPages(project))).get(rulePath);
+  assert.ok(retry);
+  writeRuleExample(filename, retry);
+  assert.equal(fs.readFileSync(filename, 'utf8'), concurrent.replace('stale example', 'new Set(allowedIds)'));
+});
+
 // A later docs site reads these pages as MDX, where a bare < or { starts markup or an expression.
 test('rule pages have no bare < or { outside code', () => {
   const bareMarkup = pages
@@ -201,6 +262,13 @@ test('rule pages have no bare < or { outside code', () => {
   assert.deepEqual(bareMarkup, []);
 });
 
+test('the README demo points to a commit-pinned public GIF', () => {
+  assert.match(
+    readme,
+    /!\[[^\]\n]+\]\(https:\/\/raw\.githubusercontent\.com\/IbrahimHafez1\/loadwise\/[a-f0-9]{40}\/docs\/assets\/cli-workflow\.gif\)/,
+  );
+});
+
 test('npm pack ships examples/*.ts and no implementation .ts or .cts source files', () => {
   const pack = spawnSync('npm', ['pack', '--dry-run', '--json'], {
     cwd: root,
@@ -211,9 +279,23 @@ test('npm pack ships examples/*.ts and no implementation .ts or .cts source file
   const parsed: { files?: { path: string }[] }[] = JSON.parse(pack.stdout);
   const packedPaths = (parsed[0]?.files ?? []).map((entry) => entry.path);
   assert.ok(packedPaths.length > 0, 'npm pack reported no files');
-  assert.ok(packedPaths.includes('docs/assets/cli-workflow.gif'), 'npm pack should include the README demo');
+  assert.ok(packedPaths.includes('README.md'), 'npm pack should include the README');
+  assert.ok(!packedPaths.includes('docs/assets/cli-workflow.gif'), 'npm pack should omit the remotely hosted demo');
   assert.ok(packedPaths.includes('examples/slow.ts'), 'npm pack should include examples/slow.ts');
   assert.ok(packedPaths.includes('examples/indexed.ts'), 'npm pack should include examples/indexed.ts');
+  for (const guidePath of [
+    'README.md',
+    'findings/tsconfig.json',
+    'findings/source.ts',
+    'findings/avatar.html',
+    'clean/tsconfig.json',
+    'clean/source.ts',
+    'clean/avatar.html',
+    'labels.py',
+    'labels-clean.py',
+  ]) {
+    assert.ok(packedPaths.includes(`examples/${guidePath}`), `npm pack should include examples/${guidePath}`);
+  }
   assert.ok(packedPaths.includes('plugin/hooks/check-edited-file.mjs'), 'npm pack should include the plugin hook');
   assert.ok(packedPaths.includes('plugin/hooks/hooks.json'), 'npm pack should include the plugin hook manifest');
   for (const template of ['sublime/plugin.py', 'zed/extension.toml', 'zed/Cargo.toml', 'zed/src/lib.rs']) {
@@ -236,4 +318,23 @@ test('escapeCell escapes GitHub table delimiters while preserving inline Markdow
   assert.equal(escapeCell('a \\| b'), 'a \\\\| b');
   assert.equal(escapeCell('`a \\| b`'), '`a \\\\| b`');
   assert.equal(escapeCell('`C:\\temp` and \\*literal\\*'), '`C:\\temp` and \\*literal\\*');
+});
+
+test('the command and agent guides cover review, reporting, and direct checker memory', () => {
+  const commands = fs.readFileSync(path.join(root, 'docs/commands.mdx'), 'utf8');
+  const agents = fs.readFileSync(path.join(root, 'docs/ai-agents.mdx'), 'utf8');
+  const entrySource = fs.readFileSync(path.join(root, 'bin/loadwise.ts'), 'utf8');
+  const directCheckers = /const inProcessCheckers = new Set\(\[([^\]]+)\]\)/.exec(entrySource)?.[1];
+  const memoryParagraph = commands.split(/\r?\n/).find((line) => line.startsWith('**Memory.**'));
+  assert.ok(directCheckers, 'could not read the CLI’s in-process checkers');
+  assert.ok(memoryParagraph, 'missing the command guide memory paragraph');
+  assert.deepEqual(
+    [...memoryParagraph.matchAll(/`loadwise ([a-z0-9]+)`/g)].map((match) => match[1]),
+    [...directCheckers.matchAll(/'([a-z0-9]+)'/g)].map((match) => match[1]),
+  );
+  assert.ok(commands.includes('`loadwise check --review`'));
+  assert.ok(commands.includes('`npx loadwise --report-crashes check`'));
+  assert.ok(commands.includes('SECURITY.md#scope'));
+  assert.ok(agents.includes('npx loadwise agent prompt --pr --report-fp'));
+  assert.ok(agents.includes('`npx loadwise report-fp --rule <rule-id>`'));
 });

@@ -49,6 +49,7 @@ const synchronousCallbackMethods = new Set([
 ]);
 const synchronousCallbackOwner =
   /^(?:(?:Readonly)?(?:Array|Map|Set)|ArrayConstructor|String|(?:Big)?(?:Int|Uint|Float)\d+(?:Clamped)?Array)$/;
+const groupingOwner = /^(?:Map|Object)Constructor$/;
 // Methods whose callback results form the list they return.
 const listMappingMethods = new Set(['flatMap', 'from', 'map']);
 // Promise methods that run a callback before the promise they return settles.
@@ -60,6 +61,7 @@ const arrayForEachMethods = new Set(['forEach']);
 // only passed along.
 const callbackPositions = new Map([
   ['from', [1]],
+  ['groupBy', [1]],
   ['replace', [1]],
   ['replaceAll', [1]],
   ['then', [0, 1]],
@@ -269,10 +271,16 @@ function memberSymbol(access: AccessExpression, checker: CheckerAdapter) {
 
 // A member that the default library declares on `owner`, unless the file assigns that member itself: a typed receiver
 // still resolves to the library declaration after the replacement. Untyped code gives a member no declaration, so its
-// name is trusted; a member declared anywhere else is not.
-function isBuiltInMember(access: AccessExpression, owner: RegExp, checker: CheckerAdapter): boolean {
+// name is trusted unless the caller requires library evidence; a member declared anywhere else is not.
+function isBuiltInMember(
+  access: AccessExpression,
+  owner: RegExp,
+  checker: CheckerAdapter,
+  requiresDeclaration = false,
+): boolean {
   if (isAssignedMember(access, checker)) return false;
   const declarations = memberSymbol(access, checker)?.declarations ?? [];
+  if (requiresDeclaration && !declarations.length) return false;
   return declarations.every(
     (declaration: Node) =>
       ts.isInterfaceDeclaration(declaration.parent) &&
@@ -664,6 +672,12 @@ function finishesBeforeCallerContinues(callback: Node, checker: CheckerAdapter):
   if (isAsync(callback)) return isAwaitedMapping(call, checker);
   if (isBuiltInMethodCall(call, synchronousCallbackMethods, synchronousCallbackOwner, checker)) return true;
   const callee = unwrapExpression(call.expression);
+  if (
+    isAccess(callee) &&
+    staticMemberName(callee) === 'groupBy' &&
+    isBuiltInMember(callee, groupingOwner, checker, true)
+  )
+    return true;
   if (isTransitionStarter(callee, checker)) return true;
   return [...synchronousCallbackExports].some(([name, modules]) => importedName(callee, checker, modules) === name);
 }

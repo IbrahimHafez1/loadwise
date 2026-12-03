@@ -55,6 +55,7 @@
 /rules/db-missing-index.md
 /rules/db-seq-scan-heavy-table.md
 /rules/db-slow-query-plan.md
+/rules/db-sqlite-large-scan.md
 /rules/db-unindexed-foreign-key.md
 /rules/db-unused-index.md
 /rules/deep-control-flow.md
@@ -160,6 +161,7 @@
 /rules/migration-mysql-table-copy.md
 /rules/migration-not-null-without-default.md
 /rules/migration-set-not-null-scan.md
+/rules/migration-sqlserver-offline-index.md
 /rules/migration-table-rewrite-command.md
 /rules/migration-unparsed.md
 /rules/migration-volatile-default.md

@@ -44,6 +44,7 @@ import { checkOrmQuery } from './orm/orm-queries.js';
 import { createTransactionLoopCheck } from './orm/typeorm-transaction-loops.js';
 import { checkPromiseAwait } from './async/awaits.js';
 import { checkSortExtreme } from './collections/sort-extreme.js';
+import { checkNextPageFetches } from './frontend/next-fetch-waterfall.js';
 import { checkNodeBlockingCall, flushBlockingCalls } from './request/node-fs.js';
 import { checkPoolCreation } from './datastores/pooling.js';
 import { check as checkLlmMaxTokens } from './request/llm-max-tokens.js';
@@ -283,6 +284,7 @@ function scanFile(
     if (pendingBlockingCalls?.length) flushBlockingCalls(pendingBlockingCalls, context);
     checkWorkbookDecodes(sourceFile, context);
   }
+  if (runFullFileRules) checkNextPageFetches(sourceFile, context);
   return findings.sort(
     (left, right) =>
       (left.line ?? 0) - (right.line ?? 0) ||
