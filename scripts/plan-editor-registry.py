@@ -21,7 +21,8 @@ def read_manifest(archive, name):
     return archive.read(entry)
 
 
-def inspect_vsix(filename, publisher, name, version, target, prerelease):
+def inspect_vsix(filename, expected, prerelease):
+    publisher, name, version, target = (expected[key] for key in ("publisher", "name", "version", "target"))
     with ZipFile(filename) as archive:
         package = json.loads(read_manifest(archive, "extension/package.json"))
         manifest = xml.fromstring(read_manifest(archive, "extension.vsixmanifest"))
@@ -63,7 +64,9 @@ def make_plan(metadata, directory, editor, channel):
             digest = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
         if digest != asset.get("digest") or filename.stat().st_size != asset.get("size"):
             raise ValueError(f"{filename.name}: local size or digest does not match the GitHub release")
-        engine = inspect_vsix(filename, publisher, name, version, target, prerelease)
+        engine = inspect_vsix(
+            filename, {"publisher": publisher, "name": name, "version": version, "target": target}, prerelease
+        )
         plan_assets.append({"target": target, "file": filename.name, "digest": digest, "vscode": engine})
     if len({asset["vscode"] for asset in plan_assets}) != 1:
         raise ValueError("Expected the same VS Code engine range on all six targets")
