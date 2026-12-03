@@ -1,7 +1,35 @@
 name: Rule request
-description: Suggest an issue Loadwise should catch.
+description: Suggest a Loadwise check or an edit it should offer.
 labels: [rule-request]
 body:
+  - type: markdown
+    attributes:
+      value: |
+        [Report vulnerabilities in Loadwise privately](https://github.com/IbrahimHafez1/loadwise/security/advisories/new).
+  - type: dropdown
+    id: checker
+    attributes:
+      label: Loadwise checker
+      options:
+        - Performance
+        - Reliability
+        - Maintainability
+        - Security
+        - Accessibility
+        - Unsure
+    validations:
+      required: true
+  - type: input
+    id: language
+    attributes:
+      label: Language or file format
+      placeholder: TypeScript, Go, Python or SQL
+    validations:
+      required: true
+  - type: input
+    id: rule-id
+    attributes:
+      label: Existing rule ID, if applicable
   - type: textarea
     id: problem
     attributes:
@@ -12,13 +40,19 @@ body:
   - type: textarea
     id: bad-code
     attributes:
-      label: Code that should be reported
-      render: ts
+      label: Code that should be reported or changed
+      description: Use a fenced code block with the language or file format of your example.
     validations:
       required: true
   - type: textarea
     id: good-code
     attributes:
-      label: Similar code that must not be reported
-      description: Correct code the rule has to leave alone. This keeps the rule precise.
-      render: ts
+      label: Similar code the rule or fix must leave alone
+      description: Show a similar example that should stay as written.
+    validations:
+      required: true
+  - type: textarea
+    id: expected-edit
+    attributes:
+      label: Proposed edit, if requesting a fix
+      description: Show the expected code after the edit and explain when a developer should review it.
