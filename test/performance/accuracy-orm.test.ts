@@ -183,3 +183,57 @@ test('closed value domains, failure paths, memoised loads and first-miss probes 
     }`;
   assert.deepEqual(loopLines(source), markedLines(source));
 });
+
+const chunkTypeorm = {
+  'node_modules/typeorm/index.d.ts': `${typeorm}
+export declare function In<T>(values: readonly T[]): object;`,
+};
+function chunkLines(source: string) {
+  return lint(source, chunkTypeorm)
+    .filter((finding: Finding) => finding.ruleId === 'orm-query-in-loop')
+    .map((finding: Finding) => finding.line);
+}
+
+const chunkRepro = (loop: string) => `import { Repository, In } from 'typeorm';
+    type Row = { id: string; a: string; b: string };
+    declare const repo: Repository<Row>;
+    function chunkItems<T>(items: readonly T[], size = 200): T[][] {
+      const chunks: T[][] = [];
+      for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
+      return chunks;
+    }
+    async function load(ids: string[]) {
+      const rows: Row[] = [];
+      ${loop}
+      return rows;
+    }`;
+
+test('a loop over chunks that filters each chunk with In() is one batched query per pass', () => {
+  const single = chunkRepro(
+    'for (const chunk of chunkItems(ids)) rows.push(...(await repo.find({ where: { id: In(chunk) } })));',
+  );
+  assert.deepEqual(chunkLines(single), []);
+  const disjunction = chunkRepro(
+    'for (const chunk of chunkItems(ids)) rows.push(...(await repo.find({ where: [{ a: In(chunk) }, { b: In(chunk) }] })));',
+  );
+  assert.deepEqual(chunkLines(disjunction), []);
+  const heldDisjunction = chunkRepro(
+    'for (const chunk of chunkItems(ids)) { const where = [{ a: In(chunk) }, { b: In(chunk) }]; rows.push(...(await repo.find({ where }))); }',
+  );
+  assert.deepEqual(chunkLines(heldDisjunction), []);
+});
+
+test('per-id and per-element queries still report, also inside a loop over chunks', () => {
+  const perId = chunkRepro(
+    'for (const id of ids) { const row = await repo.findOne({ where: { id } }); if (row) rows.push(row); }',
+  );
+  assert.deepEqual(chunkLines(perId), [11]);
+  const perElement = chunkRepro(
+    'for (const chunk of chunkItems(ids)) for (const id of chunk) { const row = await repo.findOne({ where: { id } }); if (row) rows.push(row); }',
+  );
+  assert.deepEqual(chunkLines(perElement), [11]);
+  const unbatchedArm = chunkRepro(
+    'for (const chunk of chunkItems(ids)) rows.push(...(await repo.find({ where: [{ a: In(chunk) }, { b: ids[0] }] })));',
+  );
+  assert.deepEqual(chunkLines(unbatchedArm), [11]);
+});
