@@ -66,6 +66,26 @@ export class AuthController {
   assert.equal(reported(source).defaults.length, 1);
 });
 
+test('Nest compound token routes are reported only when the handler takes input', () => {
+  const controller = (route: string, parameters: string) => `import { Controller, Post, Body } from '@nestjs/common';
+@Controller('queue')
+export class QueueController {
+  @Post('${route}')
+  issue(${parameters}) {}
+}`;
+  assert.equal(reported(controller('queue-token', '')).all.length, 0);
+  assert.equal(reported(controller('csrf-token', '')).all.length, 0);
+  assert.equal(reported(controller('queue-token', '@Body() body: unknown')).defaults.length, 1);
+  assert.equal(reported(controller('token', '')).defaults.length, 1);
+  const oauth = `import { Controller, Post } from '@nestjs/common';
+@Controller('oauth')
+export class OAuthController {
+  @Post('token')
+  exchange() {}
+}`;
+  assert.equal(reported(oauth).defaults.length, 1);
+});
+
 test('a limiter in the same registration is accepted', () => {
   const source = `${express}import rateLimit from 'express-rate-limit';
 const loginLimiter = rateLimit({ windowMs: 60000, max: 5 });
