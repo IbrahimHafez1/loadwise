@@ -8,6 +8,7 @@ import * as planEstimates from './plan-estimates.js';
 import * as hypopg from './hypopg.js';
 import * as measure from './measure.js';
 import * as snapshot from './snapshot.js';
+import { inspectSqlite } from './sqlite-plan.js';
 import { formatImpact } from '../cli/impact.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
@@ -51,11 +52,12 @@ DB_NAME|DB_DATABASE. The driver is the project's own pg, mysql2 or mongodb packa
 Options:
   --url-env NAME              Variable holding the connection URL (default DATABASE_URL)
   --env-file FILE             Read the variables from FILE only, without loading it into the environment
-  --engine postgres|mysql|mongo
+  --engine postgres|mysql|mongo|sqlite
                               Needed with DB_HOST-style variables when DB_PORT is not the engine default
   --schema-snapshot FILE      Write a version 1 schema snapshot for --schema
   --top N                     Slowest statements to explain (default 20)
   --queries FILE              Concrete SELECT statements to explain
+  --sqlite-file FILE          Existing local database for --engine sqlite and --queries
   --analyze                   Run EXPLAIN ANALYZE on --queries SELECTs inside rolled-back read-only transactions
   --measure --i-understand-this-locks-tables
                               PostgreSQL staging only: time each suggested index for --queries by building it
@@ -92,7 +94,7 @@ interface PgTopStatementRow {
 }
 
 interface DbResult {
-  engine: DbEngine;
+  engine: DbEngine | 'sqlite';
   serverVersion: string;
   roundTrip?: RoundTrip;
   statsAgeDays?: number;
@@ -127,6 +129,7 @@ function readArguments(argv: string[]) {
         'url-env': { type: 'string' },
         'env-file': { type: 'string' },
         engine: { type: 'string' },
+        'sqlite-file': { type: 'string' },
         'schema-snapshot': { type: 'string' },
         top: { type: 'string' },
         queries: { type: 'string' },
@@ -160,9 +163,11 @@ function parseOptions(argv: string[]): DbOptions {
         : 'db takes no positional arguments. Run `loadwise perf db --help`.',
     );
   }
-  if (values.engine !== undefined && !isDbEngine(values.engine)) {
-    throw new CliUsageError('--engine must be postgres, mysql or mongo.');
+  if (values.engine !== undefined && values.engine !== 'sqlite' && !isDbEngine(values.engine)) {
+    throw new CliUsageError('--engine must be postgres, mysql, mongo or sqlite.');
   }
+  if (values['sqlite-file'] !== undefined && values.engine !== 'sqlite')
+    throw new CliUsageError('--sqlite-file requires --engine sqlite.');
   if (values.measure && !values.queries) throw new CliUsageError('--measure needs --queries with concrete SELECTs.');
   return {
     ...values,
@@ -455,12 +460,37 @@ async function inspect(
   return { ...inspected, notes: context.notes };
 }
 
+async function executeSqlite(options: DbOptions, dependencies: DbDependencies): Promise<number> {
+  if (!options['sqlite-file'] || !options.queries)
+    throw new CliUsageError('--engine sqlite needs --sqlite-file and --queries.');
+  if (options.analyze || options.measure || options['schema-snapshot'] || options['url-env'] || options['env-file'])
+    throw new CliUsageError('SQLite only supports read-only query plans from a local database file.');
+  const inspected = await inspectSqlite(dependencies.cwd, options['sqlite-file'], options.queries);
+  const result = {
+    ...inspected,
+    engine: 'sqlite' as const,
+    contextualCount: 0,
+    findings: assignFindingIds(dedupe(inspected.findings), dependencies.cwd).filter(
+      (finding) => !options.ignore.has(finding.ruleId),
+    ),
+  };
+  if (options.json) dependencies.stdout(JSON.stringify(result, null, 2));
+  else {
+    const write = terminalPrinter(dependencies.stdout);
+    for (const plan of result.plans)
+      for (const detail of plan.details) write(`${options.queries}:${plan.line} ${detail}`);
+    printText(write, result, options);
+  }
+  return result.findings.length ? 1 : 0;
+}
+
 async function execute(argv: string[], dependencies: DbDependencies): Promise<number> {
   const options = parseOptions(argv);
   if (options.help) {
     dependencies.stdout(usage);
     return 0;
   }
+  if (options.engine === 'sqlite') return executeSqlite(options, dependencies);
   const connection = drivers.resolveConnection({
     env: dependencies.env,
     urlEnv: options['url-env'],
