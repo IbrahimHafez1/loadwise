@@ -543,3 +543,41 @@ test('findIndex inside a loop is reported like find, without the find fix detail
   assert.match(findings[0].message, /with findIndex\(\)/);
   assert.equal(findings[0].fix, undefined);
 });
+
+test('loop-copy advice is contextual only when the initial array and each copy are truly small', () => {
+  const source = [
+    'function sample(rows: number[], appended: number[], seed: number[], getValue: (value: number) => number) {',
+    '  let bounded: number[] = [];',
+    '  for (const value of [1, 2]) { bounded = [...bounded, value]; }',
+    '  let unknownIteration: number[] = [];',
+    '  for (const value of rows) { unknownIteration = [...unknownIteration, value]; }',
+    '  let unknownSeed = seed;',
+    '  for (const value of [1, 2]) { unknownSeed = [...unknownSeed, value]; }',
+    '  let unknownAppend: number[] = [];',
+    '  for (const value of [1, 2]) { unknownAppend = [...unknownAppend, ...appended, value]; }',
+    '  let doubled: number[] = [];',
+    '  for (const value of [1, 2]) { doubled = [...doubled, ...doubled, value]; }',
+    '  let callInCopy: number[] = [];',
+    '  for (const value of [1, 2]) { callInCopy = [...callInCopy, getValue(value)]; }',
+    '  let large: number[] = [1, 2, 3, 4, 5, 6, 7, 8];',
+    '  for (const value of [1, 2]) { large = [...large, value]; }',
+    '  let extraStatement: number[] = [];',
+    '  for (const value of [1, 2]) { getValue(value); extraStatement = [...extraStatement, value]; }',
+    '  return [bounded, unknownIteration, unknownSeed, unknownAppend, doubled, callInCopy, large, extraStatement];',
+    '}',
+  ].join('\n');
+  const findings = lint(source).filter(({ ruleId }) => ruleId === 'loop-copy-accumulator');
+  assert.deepEqual(
+    findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [3, true],
+      [5, false],
+      [7, false],
+      [9, false],
+      [11, false],
+      [13, false],
+      [15, false],
+      [17, false],
+    ],
+  );
+});
