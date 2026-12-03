@@ -283,13 +283,64 @@ interface TextRange {
   end: number;
 }
 
-// The `[mcp_servers.loadwise]` table runs from its header to the next table header.
-function ownTomlTable(text: string): TextRange | undefined {
-  const start = text.search(new RegExp(`^\\[mcp_servers\\.${serverName}\\][ \\t]*\\r?$`, 'm'));
-  if (start < 0) return undefined;
-  const afterHeader = text.indexOf('\n', start) + 1 || text.length;
-  const nextTable = text.slice(afterHeader).search(/^[ \t]*\[/m);
-  return { start, end: nextTable < 0 ? text.length : afterHeader + nextTable };
+// The delimiter of a multi-line string still open at the end of `line`, given the one open at its start.
+function openMultilineString(line: string, openDelimiter: string | undefined): string | undefined {
+  let delimiter = openDelimiter;
+  let index = 0;
+  while (index < line.length) {
+    if (delimiter) {
+      if (delimiter === '"""' && line[index] === '\\') index += 2;
+      else if (line.startsWith(delimiter, index)) {
+        delimiter = undefined;
+        index += 3;
+      } else index += 1;
+      continue;
+    }
+    const character = line[index];
+    if (character === '#') break;
+    if (line.startsWith('"""', index) || line.startsWith("'''", index)) {
+      delimiter = line.slice(index, index + 3);
+      index += 3;
+    } else if (character === '"' || character === "'") {
+      index += 1;
+      while (index < line.length && line[index] !== character)
+        index += character === '"' && line[index] === '\\' ? 2 : 1;
+      index += 1;
+    } else index += 1;
+  }
+  return delimiter;
+}
+
+interface TomlLine {
+  text: string;
+  start: number;
+  end: number;
+  // False for a line that begins inside a multi-line string, which is never a table header or a key.
+  startsOutsideString: boolean;
+}
+
+function tomlLines(text: string): TomlLine[] {
+  const lines: TomlLine[] = [];
+  let openDelimiter: string | undefined;
+  for (let start = 0; start < text.length;) {
+    const newline = text.indexOf('\n', start);
+    const end = newline < 0 ? text.length : newline + 1;
+    const lineText = text.slice(start, end);
+    lines.push({ text: lineText, start, end, startsOutsideString: openDelimiter === undefined });
+    openDelimiter = openMultilineString(lineText, openDelimiter);
+    start = end;
+  }
+  return lines;
+}
+
+// The `[mcp_servers.loadwise]` table runs from its header to the next table header, ignoring bracket lines that are
+// part of a multi-line string.
+function ownTomlTable(lines: TomlLine[]): TextRange | undefined {
+  const header = new RegExp(`^\\[mcp_servers\\.${serverName}\\][ \\t]*\\r?\\n?$`);
+  const headerIndex = lines.findIndex((line) => line.startsOutsideString && header.test(line.text));
+  if (headerIndex < 0) return undefined;
+  const next = lines.slice(headerIndex + 1).find((line) => line.startsOutsideString && /^[ \t]*\[/.test(line.text));
+  return { start: lines[headerIndex].start, end: next ? next.start : lines[lines.length - 1].end };
 }
 
 function withTomlTable(text: string, table: TextRange | undefined, block: string): string {
@@ -303,8 +354,12 @@ function withTomlTable(text: string, table: TextRange | undefined, block: string
 // Codex keeps MCP servers in TOML. Loadwise owns one `[mcp_servers.loadwise]` table and edits only that table's text.
 function updateTomlFile(filename: string, action: IntegrationAction, entry: JsonObject): string | undefined {
   const text = readText(filename) ?? '';
-  const table = ownTomlTable(text);
-  const outside = table ? text.slice(0, table.start) + text.slice(table.end) : text;
+  const lines = tomlLines(text);
+  const table = ownTomlTable(lines);
+  const outside = lines
+    .filter((line) => line.startsOutsideString && !(table && line.start >= table.start && line.start < table.end))
+    .map((line) => line.text)
+    .join('');
   if (new RegExp(`\\b${serverName}\\b`).test(outside)) {
     console.warn(`Skipped ${filename}: it defines ${serverName} in a form agent init does not edit.`);
     return undefined;
@@ -344,6 +399,10 @@ function setUpClaudeCommand(root: string, action: IntegrationAction, written: st
     return;
   }
   if (existing === shipped) return;
+  if (existing !== undefined && !existing.includes(commandMarker)) {
+    console.warn(`Left ${filename} in place: it is not a command that loadwise installed.`);
+    return;
+  }
   fs.mkdirSync(path.dirname(filename), { recursive: true });
   writeFileAtomic(filename, shipped);
   written.push(`Wrote ${filename}: the /loadwise command for Claude Code`);
@@ -435,10 +494,14 @@ function coverageSummary(root: string, options: IntegrationOptions): string[] {
 function setUpIntegrations(root: string, options: IntegrationOptions): string[] {
   const unknown = options.tools?.filter((id) => !toolIds.includes(id) || id === 'claude' || id === 'cline');
   if (unknown?.length) throw new Error('--tools accepts gemini, codex, cursor and devin.');
-  const installed = findInstalledPackage(root) !== undefined;
-  if ((options.hooks === 'on' || options.mcp === 'on') && !installed) {
+  // Only setting up needs the install; removal works without it.
+  if ((options.hooks === 'on' || options.mcp === 'on') && !findInstalledPackage(root)) {
     console.warn(installHint);
-    return [];
+    return setUpIntegrations(root, {
+      ...options,
+      hooks: options.hooks === 'on' ? undefined : options.hooks,
+      mcp: options.mcp === 'on' ? undefined : options.mcp,
+    });
   }
   const written: string[] = [];
   for (const tool of agentTools) {

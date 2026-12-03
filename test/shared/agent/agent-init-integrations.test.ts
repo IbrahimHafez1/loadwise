@@ -337,3 +337,48 @@ ${marker}
   assert.equal(read(root, '.claude/commands/loadwise.md'), 'my own command\n');
   assert.match(kept.stderr, /Left .*loadwise\.md/);
 });
+
+test('agent init leaves a user-written /loadwise command alone and still updates a marked one', (context) => {
+  const project = installedProject(context);
+  const commandFile = path.join(project.root, '.claude/commands/loadwise.md');
+  fs.mkdirSync(path.dirname(commandFile), { recursive: true });
+  fs.writeFileSync(commandFile, 'my own command\n');
+  const kept = init(project);
+  assert.equal(kept.status, 0, kept.stderr);
+  assert.equal(fs.readFileSync(commandFile, 'utf8'), 'my own command\n');
+  assert.match(kept.stderr, /Left .*loadwise\.md in place/);
+  assert.ok(fs.existsSync(path.join(project.root, '.mcp.json')));
+
+  fs.writeFileSync(commandFile, `older version\n${marker}\n`);
+  assert.equal(init(project).status, 0);
+  assert.equal(read(project.root, '.claude/commands/loadwise.md'), read(packageRoot, 'agent/commands/loadwise.md'));
+});
+
+test('removal works after loadwise is uninstalled, while setup still asks for the install', (context) => {
+  const project = installedProject(context);
+  const { root } = project;
+  assert.equal(init(project).status, 0);
+  fs.rmSync(path.join(root, 'node_modules'), { recursive: true });
+
+  const removal = init(project, '--edit-hooks', 'off');
+  assert.equal(removal.status, 0, removal.stderr);
+  assert.match(removal.stderr, /npm install --save-dev loadwise/);
+  assert.equal(fs.existsSync(path.join(root, '.claude/settings.json')), false);
+  assert.ok(fs.existsSync(path.join(root, '.mcp.json')));
+
+  assert.equal(init(project, '--no-edit-hooks', '--mcp', 'off').status, 0);
+  assert.equal(fs.existsSync(path.join(root, '.mcp.json')), false);
+});
+
+test('the Codex TOML edit ignores a table header inside a multi-line string', (context) => {
+  const project = installedProject(context, { folders: ['.codex'] });
+  const { root } = project;
+  const config = 'developer_instructions = """\n[mcp_servers.loadwise]\n"""\napproval_policy = "on-request"\n';
+  fs.writeFileSync(path.join(root, '.codex/config.toml'), config);
+  assert.equal(init(project).status, 0);
+  const written = read(root, '.codex/config.toml');
+  assert.ok(written.startsWith(config + '\n[mcp_servers.loadwise]\ncommand = "node"'), written);
+
+  assert.equal(init(project, '--mcp', 'off').status, 0);
+  assert.equal(read(root, '.codex/config.toml'), config);
+});
