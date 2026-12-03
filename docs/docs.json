@@ -277,6 +277,8 @@
                   "rules/reliability/retry-without-backoff",
                   "rules/reliability/return-in-finally",
                   "rules/reliability/return-newline",
+                  "rules/reliability/rust-blocking-std-in-async",
+                  "rules/reliability/rust-mutex-guard-across-await",
                   "rules/reliability/rust-unwrap-in-production",
                   "rules/reliability/sql-insert-truncated-at-semicolon",
                   "rules/reliability/stream-pipe-unhandled-error",
@@ -1693,6 +1695,10 @@
       "destination": "/rules/performance/ruby-active-record-query-in-loop"
     },
     {
+      "source": "/rules/rust-blocking-std-in-async",
+      "destination": "/rules/reliability/rust-blocking-std-in-async"
+    },
+    {
       "source": "/rules/rust-clone-in-loop",
       "destination": "/rules/performance/rust-clone-in-loop"
     },
@@ -1707,6 +1713,10 @@
     {
       "source": "/rules/rust-format-in-loop",
       "destination": "/rules/performance/rust-format-in-loop"
+    },
+    {
+      "source": "/rules/rust-mutex-guard-across-await",
+      "destination": "/rules/reliability/rust-mutex-guard-across-await"
     },
     {
       "source": "/rules/rust-reqwest-danger-accept-invalid-certs",

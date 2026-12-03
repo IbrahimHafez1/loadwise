@@ -110,6 +110,8 @@ const polyglotRules = [
   'kotlin-run-blocking-in-suspend',
   'python-bare-except',
   'python-swallowed-exception',
+  'rust-blocking-std-in-async',
+  'rust-mutex-guard-across-await',
   'rust-unwrap-in-production',
 ];
 
@@ -200,6 +202,8 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'retry-without-backoff': 'medium',
   'return-in-finally': 'high',
   'return-newline': 'high',
+  'rust-blocking-std-in-async': 'medium',
+  'rust-mutex-guard-across-await': 'medium',
   'rust-unwrap-in-production': 'medium',
   'sql-insert-truncated-at-semicolon': 'high',
   'stream-pipe-unhandled-error': 'high',
@@ -333,6 +337,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'retry-without-backoff': 'A retry loop calls the network again with no delay between attempts.',
   'return-in-finally': 'Returning from finally can replace a pending return value or suppress a thrown error.',
   'return-newline': 'A line break after return ends the statement before the apparent return value.',
+  'rust-blocking-std-in-async': 'An async Rust function directly executes a synchronous standard-library call.',
+  'rust-mutex-guard-across-await': 'A standard Rust MutexGuard remains live across an await.',
   'rust-unwrap-in-production': 'Rust code outside tests calls unwrap(), turning an Err or None into a panic.',
   'sql-insert-truncated-at-semicolon': 'A SQL dump parser ends INSERT values at a semicolon inside quoted text.',
   'stream-pipe-unhandled-error':
