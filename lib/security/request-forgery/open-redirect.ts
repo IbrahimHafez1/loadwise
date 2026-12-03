@@ -22,6 +22,7 @@ import {
 } from './shared.js';
 import { isUnshadowedGlobal, staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { isGuardedByCondition } from '../taint/guards.js';
+import { trustedBindingAt, withBindingGuidance } from '../trusted-bindings.js';
 import { isUrlConstructor } from '../taint/url-parts.js';
 import { queryOnlyRedirect } from './open-redirect-query.js';
 import type {
@@ -397,6 +398,28 @@ function hasParsedOriginGuard(
   });
 }
 
+function configuredPredicate(sink: Node, target: Expression, context: SecurityRuleContext) {
+  const bindings = context.policy?.security?.trustedBindings;
+  if (!bindings?.length) return;
+  const value = stableIdentifier(target, sink, context.checker);
+  if (!value) return;
+  return bindings.find(
+    (binding) =>
+      binding.use === 'redirect-target-predicate' &&
+      isGuardedByCondition(sink, (condition, truth) => {
+        if (
+          !truth ||
+          !ts.isCallExpression(condition) ||
+          ts.isOptionalChain(condition) ||
+          condition.arguments.length !== 1 ||
+          !sameValue(condition.arguments[0], value, context.checker)
+        )
+          return false;
+        return trustedBindingAt(condition.expression, 'redirect-target-predicate', context) === binding;
+      }),
+  );
+}
+
 function reportTarget(node: Node, target: Expression, context: SecurityRuleContext) {
   if (startsWithFixedPath(target, context) || isFixedPathHelperCall(target, context)) return;
   const control = context.taint.urlControl(target);
@@ -421,7 +444,12 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
         : (hopReason(trace) ??
           (refererLabel.test(trace.label) ? refererReason : undefined) ??
           contextualReasonFor(node, target, trace, context));
-  context.report(node, ruleId, message(trace.label), reason, { taint: trace });
+  const guidance = withBindingGuidance(
+    message(trace.label),
+    configuredPredicate(node, target, context),
+    'is checked before this redirect. Verify that it rejects destinations outside the allowed origins.',
+  );
+  context.report(node, ruleId, guidance, reason, { taint: trace });
 }
 
 function checkRedirectCall(call: CallExpression, context: SecurityRuleContext) {

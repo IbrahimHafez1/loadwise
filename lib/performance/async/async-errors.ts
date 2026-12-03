@@ -1,18 +1,28 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
+import { isUnshadowedGlobal, symbolOf } from '../../shared/analysis/ast-semantics.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { isTempRoot } from '../../shared/project-root.js';
+import { walkNodes } from '../../reliability/walk.js';
+import { calleeImplementation } from './floating-promises.js';
 import type {
   ArrowFunction,
   CallExpression,
   Expression,
+  FunctionDeclaration,
   FunctionExpression,
   Node,
   ParameterDeclaration,
   SourceFile,
 } from 'typescript';
-import type { PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
+import type {
+  CheckerAdapter,
+  PerformanceRuleContext,
+  ProgramAdapter,
+  SymbolAdapter,
+  TypeAdapter,
+} from '../../shared/types.js';
 
 type CallbackFunction = ArrowFunction | FunctionExpression;
 
@@ -73,19 +83,148 @@ function isCatchCall(expression: Expression): boolean {
   );
 }
 
-// Awaits of `fn` itself (nested functions handle their own) that a try/catch does not cover.
-function hasUncaughtAwait(fn: CallbackFunction): boolean {
-  let found = false;
-  (function visit(node: Node): void {
-    if (found) return;
-    if (node !== fn && ts.isFunctionLike(node)) return;
-    const awaits = ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier);
-    if (awaits && !isCaught(node, fn)) {
-      found = true;
+function primitiveReturn(type: TypeAdapter): boolean {
+  if (type.isUnion()) return !!type.types?.length && type.types.every(primitiveReturn);
+  return Boolean(
+    type.flags &
+    (ts.TypeFlags.StringLike |
+      ts.TypeFlags.NumberLike |
+      ts.TypeFlags.BooleanLike |
+      ts.TypeFlags.BigIntLike |
+      ts.TypeFlags.ESSymbolLike |
+      ts.TypeFlags.Undefined |
+      ts.TypeFlags.Null |
+      ts.TypeFlags.Void),
+  );
+}
+
+function isLiteralPrimitive(node: Expression, checker: CheckerAdapter): boolean {
+  return (
+    isUnshadowedGlobal(node, 'undefined', checker) ||
+    ts.isStringLiteralLike(node) ||
+    ts.isNumericLiteral(node) ||
+    ts.isBigIntLiteral(node) ||
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.SyntaxKind.FalseKeyword ||
+    node.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
+function isInertArgument(node: Expression, checker: CheckerAdapter): boolean {
+  if (isLiteralPrimitive(node, checker)) return true;
+  if (!ts.isIdentifier(node)) return false;
+  const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  return (
+    !!declaration &&
+    declaration.getSourceFile() === node.getSourceFile() &&
+    (ts.isParameter(declaration) ||
+      (ts.isVariableDeclaration(declaration) && !!declaration.initializer && declaration.end < node.pos))
+  );
+}
+
+type HelperContainment = 'contained' | 'declared' | 'unproven';
+const helperContainmentByChecker = new WeakMap<CheckerAdapter, WeakMap<FunctionDeclaration, HelperContainment>>();
+const assignmentsByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, WeakSet<SymbolAdapter>>>();
+
+function assignedBindings(sourceFile: SourceFile, checker: CheckerAdapter): WeakSet<SymbolAdapter> {
+  let byFile = assignmentsByChecker.get(checker);
+  if (!byFile) assignmentsByChecker.set(checker, (byFile = new WeakMap()));
+  const known = byFile.get(sourceFile);
+  if (known) return known;
+  const assigned = new WeakSet<SymbolAdapter>();
+  walkNodes(sourceFile, (node) => {
+    if (!ts.isIdentifier(node) || !ts.isAssignmentTarget(node)) return;
+    const symbol = symbolOf(node, checker);
+    if (symbol) assigned.add(symbol);
+  });
+  byFile.set(sourceFile, assigned);
+  return assigned;
+}
+
+function classifyLocalHelper(helper: FunctionDeclaration, checker: CheckerAdapter): HelperContainment {
+  const sourceFile = helper.getSourceFile();
+  if (!helper.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return 'unproven';
+  if (helper.parameters.some((parameter) => !ts.isIdentifier(parameter.name) || parameter.initializer))
+    return 'unproven';
+  const [guarded] = helper.body?.statements ?? [];
+  if (helper.body?.statements.length !== 1 || !guarded || !ts.isTryStatement(guarded) || guarded.finallyBlock)
+    return 'unproven';
+  const [fallback] = guarded.catchClause?.block.statements ?? [];
+  if (
+    !guarded.catchClause ||
+    (guarded.catchClause.variableDeclaration && !ts.isIdentifier(guarded.catchClause.variableDeclaration.name)) ||
+    guarded.catchClause.block.statements.length !== 1 ||
+    !fallback ||
+    !ts.isReturnStatement(fallback) ||
+    (fallback.expression && !isLiteralPrimitive(ts.skipOuterExpressions(fallback.expression), checker))
+  )
+    return 'unproven';
+  // A function declaration can be reassigned within its scope. Only trust calls to its original binding.
+  if (!helper.name) return 'unproven';
+  const symbol = checker.getSymbolAtLocation(helper.name);
+  if (!symbol || assignedBindings(sourceFile, checker).has(symbol)) return 'unproven';
+
+  let unproven = false;
+  let declared = false;
+  const declaredReturn = helper.type && checker.getAwaitedType(checker.getTypeAtLocation(helper.type));
+  function visit(node: Node): void {
+    if (unproven || ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node) && node.expression) {
+      const returned = ts.skipOuterExpressions(node.expression);
+      if (ts.isAwaitExpression(returned)) return;
+      const type = checker.getTypeAtLocation(returned);
+      if (primitiveReturn(type)) return;
+      if (
+        type.flags & ts.TypeFlags.Any &&
+        ts.isIdentifier(returned) &&
+        declaredReturn &&
+        primitiveReturn(declaredReturn)
+      )
+        declared = true;
+      else unproven = true;
       return;
     }
     ts.forEachChild(node, visit);
-  })(fn.body);
+  }
+  visit(guarded.tryBlock);
+  return unproven ? 'unproven' : declared ? 'declared' : 'contained';
+}
+
+function localHelperContainment(expression: Expression, checker: CheckerAdapter): HelperContainment {
+  const call = ts.skipOuterExpressions(expression);
+  if (
+    !ts.isCallExpression(call) ||
+    !ts.isIdentifier(call.expression) ||
+    !call.arguments.every((argument) => isInertArgument(argument, checker))
+  )
+    return 'unproven';
+  const helper = calleeImplementation(call, checker);
+  if (!helper || !ts.isFunctionDeclaration(helper) || helper.getSourceFile() !== call.getSourceFile())
+    return 'unproven';
+  let byHelper = helperContainmentByChecker.get(checker);
+  if (!byHelper) helperContainmentByChecker.set(checker, (byHelper = new WeakMap()));
+  const cached = byHelper.get(helper);
+  if (cached) return cached;
+  const result = classifyLocalHelper(helper, checker);
+  byHelper.set(helper, result);
+  return result;
+}
+
+// Awaits of `fn` itself (nested functions handle their own) that a try/catch does not cover.
+function callbackAwaitContainment(fn: CallbackFunction, checker?: CheckerAdapter): HelperContainment {
+  let found: HelperContainment = 'contained';
+  function visit(node: Node): void {
+    if (found === 'unproven') return;
+    if (node !== fn && ts.isFunctionLike(node)) return;
+    const awaits = ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier);
+    if (awaits && !isCaught(node, fn)) {
+      const containment =
+        checker && ts.isAwaitExpression(node) ? localHelperContainment(node.expression, checker) : 'unproven';
+      if (containment === 'unproven' || (containment === 'declared' && found === 'contained')) found = containment;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(fn.body);
   return found;
 }
 
@@ -170,7 +309,9 @@ function checkRoute(node: CallExpression, context: PerformanceRuleContext): void
   if (!ts.isPropertyAccessExpression(callee) || !ROUTE_METHODS.has(callee.name.text)) return;
   const handlers = node.arguments.filter(
     (argument): argument is CallbackFunction =>
-      isAsyncFunctionArgument(argument) && looksLikeExpressHandler(argument) && hasUncaughtAwait(argument),
+      isAsyncFunctionArgument(argument) &&
+      looksLikeExpressHandler(argument) &&
+      callbackAwaitContainment(argument) === 'unproven',
   );
   if (handlers.length === 0) return;
   const sourceFile = node.getSourceFile();
@@ -211,9 +352,14 @@ function checkCallback(node: CallExpression, context: PerformanceRuleContext): v
       ? 'Runs in a test fixture rather than a production process.'
       : undefined;
   for (const argument of node.arguments) {
-    if (isAsyncFunctionArgument(argument) && hasUncaughtAwait(argument)) {
-      context.report(argument, CALLBACK_RULE, CALLBACK_MESSAGE, testReason);
-    }
+    if (!isAsyncFunctionArgument(argument)) continue;
+    const containment = callbackAwaitContainment(argument, context.checker);
+    if (containment === 'contained') continue;
+    const helperReason =
+      containment === 'declared'
+        ? 'The local helper declares a primitive result and catches failures, although a returned value is untyped.'
+        : undefined;
+    context.report(argument, CALLBACK_RULE, CALLBACK_MESSAGE, testReason ?? helperReason);
   }
 }
 

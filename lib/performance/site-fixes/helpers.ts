@@ -3,8 +3,8 @@
 import { ts } from '../engine/compiler.js';
 import { createReferenceChecks } from '../engine/reference-checks.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { bindingNames } from '../../shared/analysis/binding-names.js';
 import type {
-  BindingName,
   CallExpression,
   Expression,
   Node,
@@ -221,13 +221,6 @@ function hasMultilineTemplate(sourceFile: SourceFile, start: number, end: number
     else ts.forEachChild(child, visit);
   })(sourceFile);
   return found;
-}
-
-// Every name a for-of binds per item: `item`, `[index, item]` or `{ id, name }`.
-function bindingNames(name: BindingName, names = new Set<string>()): Set<string> {
-  if (ts.isIdentifier(name)) names.add(name.text);
-  else for (const element of name.elements) if (!ts.isOmittedExpression(element)) bindingNames(element.name, names);
-  return names;
 }
 
 // Wraps a builder so the fixes it returns wait for individual review: `loadwise fix --yes` and
