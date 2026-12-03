@@ -110,6 +110,37 @@ test('skips options with an inherited store or later writes, keeps untouched opt
   );
 });
 
+test('skips a MemoryStore constructor that the file reassigns, keeps the untouched one', () => {
+  const reassigned = [
+    "import session from 'express-session';",
+    'declare const sharedStore: object;',
+    'session.MemoryStore = function () { return sharedStore; } as any;',
+    "session({ secret: 's', store: new session.MemoryStore() });",
+  ].join('\n');
+  assert.equal(check(reassigned).length, 0);
+  const inFunction = [
+    "import session from 'express-session';",
+    'declare const sharedStore: object;',
+    "session({ secret: 's', store: new session.MemoryStore() });",
+    'export function patch() { (session as any).MemoryStore = function () { return sharedStore; }; }',
+  ].join('\n');
+  assert.equal(check(inFunction).length, 0);
+  const bulk = [
+    "import session from 'express-session';",
+    'Object.assign(session, { MemoryStore: class {} });',
+    "session({ secret: 's', store: new session.MemoryStore() });",
+  ].join('\n');
+  assert.equal(check(bulk).length, 0);
+  const plain = [
+    "import session from 'express-session';",
+    "session({ secret: 's', store: new session.MemoryStore() });",
+  ].join('\n');
+  const findings = check(plain);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].ruleId, 'session-memory-store');
+  assert.equal(findings[0].line, 2);
+});
+
 test('skips an unresolved spread after an explicit MemoryStore', () => {
   const source = [
     "import session from 'express-session';",

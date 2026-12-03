@@ -1,6 +1,7 @@
 import { ts } from '../engine/compiler.js';
-import { effectiveProperty, isEffectivelySet } from '../../shared/analysis/ast-semantics.js';
+import { effectiveProperty, isEffectivelySet, staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../../security/bindings.js';
+import { walkNodes } from '../../reliability/walk.js';
 import type {
   CallExpression,
   Expression,
@@ -9,7 +10,7 @@ import type {
   ObjectLiteralExpression,
   VariableDeclaration,
 } from 'typescript';
-import type { PerformanceRuleContext } from '../../shared/types.js';
+import type { PerformanceRuleContext, SymbolAdapter } from '../../shared/types.js';
 
 const RULE_ID = 'session-memory-store';
 const EXPRESS_SESSION = 'express-session';
@@ -114,6 +115,45 @@ function resolveObjectLiteral(
   return ts.isObjectLiteralExpression(initializer) ? initializer : undefined;
 }
 
+const OBJECT_WRITERS = new Set(['assign', 'defineProperty', 'defineProperties']);
+
+// `Object.assign(session, ...)` or `Object.defineProperty(session, ...)` can replace a member in bulk.
+function isBulkWriteTo(
+  node: CallExpression,
+  target: SymbolAdapter | undefined,
+  context: PerformanceRuleContext,
+): boolean {
+  const callee = ts.skipOuterExpressions(node.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !OBJECT_WRITERS.has(callee.name.text)) return false;
+  const [destination] = node.arguments;
+  if (!destination) return false;
+  const written = ts.skipOuterExpressions(destination);
+  return ts.isIdentifier(written) && context.checker.getSymbolAtLocation(written) === target;
+}
+
+// A write to `session.MemoryStore` anywhere in the file, including inside a function that may run
+// first, means the constructor no longer has to be the in-process store.
+function isMemoryStoreRewritten(receiver: Expression, context: PerformanceRuleContext): boolean {
+  if (!ts.isIdentifier(receiver)) return false;
+  const target = context.checker.getSymbolAtLocation(receiver);
+  let rewritten = false;
+  walkNodes(receiver.getSourceFile(), (node) => {
+    if (ts.isCallExpression(node)) {
+      rewritten = isBulkWriteTo(node, target, context);
+    } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
+      const member = staticMemberName(node);
+      const base = ts.skipOuterExpressions(node.expression);
+      rewritten =
+        (member === undefined || member === 'MemoryStore') &&
+        ts.isIdentifier(base) &&
+        context.checker.getSymbolAtLocation(base) === target &&
+        ts.isAssignmentTarget(node);
+    }
+    return rewritten;
+  });
+  return rewritten;
+}
+
 // An explicit `new MemoryStore()` from express-session is the default in-process store.
 function isExpressMemoryStore(value: Expression, context: PerformanceRuleContext): boolean {
   const created = ts.skipOuterExpressions(value);
@@ -122,9 +162,12 @@ function isExpressMemoryStore(value: Expression, context: PerformanceRuleContext
   const isMember = ts.isPropertyAccessExpression(constructor);
   const binding = importedFrom(isMember ? constructor.expression : constructor, context.checker);
   if (binding?.module !== EXPRESS_SESSION) return false;
-  return isMember
-    ? constructor.name.text === 'MemoryStore' && (binding.exported === '*' || binding.exported === 'default')
-    : binding.exported === 'MemoryStore';
+  if (!isMember) return binding.exported === 'MemoryStore';
+  return (
+    constructor.name.text === 'MemoryStore' &&
+    (binding.exported === '*' || binding.exported === 'default') &&
+    !isMemoryStoreRewritten(ts.skipOuterExpressions(constructor.expression), context)
+  );
 }
 
 // Only a store that is statically absent, or an explicit MemoryStore, is certain to use memory; a
