@@ -19,7 +19,7 @@ Manifest repositories: 17
 
 ## perf
 
-100 rules: 23 measured, 22 thin, 55 unmeasured
+102 rules: 23 measured, 22 thin, 57 unmeasured
 
 | Rule                                 | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------ | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -128,7 +128,7 @@ Manifest repositories: 17
 
 ## rel
 
-80 rules: 14 measured, 3 thin, 63 unmeasured
+83 rules: 14 measured, 3 thin, 66 unmeasured
 
 | Rule                                  | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -248,7 +248,7 @@ Manifest repositories: 17
 
 ## sec
 
-81 rules: 17 measured, 26 thin, 38 unmeasured
+82 rules: 17 measured, 26 thin, 39 unmeasured
 
 | Rule                                    | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | --------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -267,6 +267,7 @@ Manifest repositories: 17
 | graphql-introspection-enabled           | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | graphql-query-depth-unbounded           | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | insecure-cipher                         | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| js-yaml-unsafe-schema                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | jsx-javascript-url                      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | jwt-none-algorithm                      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | jwt-weak-secret-literal                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -337,7 +338,7 @@ Manifest repositories: 17
 
 ## a11y
 
-18 rules: 5 measured, 1 thin, 12 unmeasured
+21 rules: 5 measured, 1 thin, 15 unmeasured
 
 | Rule                            | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
