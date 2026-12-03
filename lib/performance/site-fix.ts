@@ -116,6 +116,7 @@ const builderModuleLoaders: readonly (() => Promise<BuilderRegistryModule>)[] = 
   () => import('../reliability/site-fixes/crlf-line-split.js'),
   () => import('../reliability/site-fixes/resource-leaks.js'),
   () => import('../reliability/site-fixes/error-values.js'),
+  () => import('../accessibility/site-fixes/positive-tabindex.js'),
   () => import('../reliability/site-fixes/pool-timeout.js'),
   () => import('../accessibility/site-fixes/buttons.js'),
   () => import('../accessibility/site-fixes/html-language.js'),
