@@ -232,7 +232,9 @@ function parameterRules(language: string, parser: string) {
             { kind: 'identifier', inside: { ...slots, inside: list } },
           ],
         }
-      : { ...slots, inside: list };
+      : language === 'Rust'
+        ? { ...slots, not: { has: { field: 'pattern', regex: /^(?:mut\s+)?self$/.source } }, inside: list }
+        : { ...slots, inside: list };
   return [
     { id: parameterListId, language: parser, severity: 'hint', rule: list, message: 'Parameter list.' },
     { id: parameterSlotId, language: parser, severity: 'hint', rule: slot, message: 'Counted parameter.' },
