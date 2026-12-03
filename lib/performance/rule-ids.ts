@@ -105,6 +105,7 @@ const databaseRules = [
   'db-missing-index',
   'db-seq-scan-heavy-table',
   'db-slow-query-plan',
+  'db-sqlite-large-scan',
   'db-unindexed-foreign-key',
   'db-unused-index',
   'mongo-collection-scan-observed',
@@ -159,6 +160,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'db-missing-index': 'high',
   'db-seq-scan-heavy-table': 'high',
   'db-slow-query-plan': 'high',
+  'db-sqlite-large-scan': 'medium',
   'db-unindexed-foreign-key': 'high',
   'db-unused-index': 'low',
   'dom-layout-thrashing': 'medium',
@@ -298,6 +300,7 @@ const descriptionByRule = {
   'db-missing-index': 'A query plan scans a table that a suggested index would let it seek.',
   'db-seq-scan-heavy-table': 'A large table is read by many sequential scans on the live database.',
   'db-slow-query-plan': 'A plan uses full scans or large MySQL filesorts or temporary tables.',
+  'db-sqlite-large-scan': 'A filtered SQLite query plans an unindexed scan of a large table.',
   'db-unindexed-foreign-key': 'A foreign key on the live database has no index that leads with its columns.',
   'db-unused-index': 'A database index has not been scanned since statistics were last reset.',
   'dom-layout-thrashing':

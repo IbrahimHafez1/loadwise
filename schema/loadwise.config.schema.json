@@ -47,6 +47,7 @@
           "a11y-aria-hidden-focus",
           "a11y-button-missing-type",
           "a11y-clickable-non-interactive",
+          "a11y-competing-autofocus",
           "a11y-data-table-missing-headers",
           "a11y-heading-level-skipped",
           "a11y-html-missing-lang",
@@ -102,6 +103,7 @@
           "csharp-fixed-regex-in-loop",
           "csharp-process-start",
           "csharp-string-concat-in-loop",
+          "csharp-sync-task-wait-in-async",
           "data-access-boundary",
           "database-error-in-response",
           "db-duplicate-index",
@@ -109,6 +111,7 @@
           "db-pool-client-not-released",
           "db-seq-scan-heavy-table",
           "db-slow-query-plan",
+          "db-sqlite-large-scan",
           "db-unindexed-foreign-key",
           "db-unused-index",
           "deep-control-flow",
@@ -154,6 +157,7 @@
           "go-error-discarded",
           "go-exec-command-shell",
           "go-fixed-regexp-in-loop",
+          "go-http-call-without-deadline",
           "go-sql-query-in-loop",
           "go-sql-rows-leaked",
           "go-sql-rows-unchecked-err",
@@ -198,6 +202,7 @@
           "jwt-weak-secret-literal",
           "knex-raw-dynamic-text",
           "known-reads-awaited-serially",
+          "kotlin-run-blocking-in-suspend",
           "large-class",
           "large-module",
           "ldap-filter-injection",
@@ -220,6 +225,7 @@
           "migration-mysql-table-copy",
           "migration-not-null-without-default",
           "migration-set-not-null-scan",
+          "migration-sqlserver-offline-index",
           "migration-table-access-exclusive-lock",
           "migration-table-rewrite-command",
           "migration-unparsed",
@@ -290,8 +296,10 @@
           "python-fixed-regex-in-loop",
           "python-insecure-deserialization",
           "python-interactive-debugger",
+          "python-mutated-mutable-default",
           "python-n-plus-one-orm-loop",
           "python-requests-tls-verify-disabled",
+          "python-requests-without-timeout",
           "python-sqlite-unbound-value",
           "python-subprocess-shell-true",
           "python-swallowed-exception",
@@ -328,10 +336,12 @@
           "return-in-finally",
           "return-newline",
           "ruby-active-record-query-in-loop",
+          "rust-blocking-std-in-async",
           "rust-clone-in-loop",
           "rust-command-shell",
           "rust-fixed-regex-in-loop",
           "rust-format-in-loop",
+          "rust-mutex-guard-across-await",
           "rust-reqwest-danger-accept-invalid-certs",
           "rust-unsafe-raw-pointer-deref",
           "rust-unwrap-in-production",
@@ -659,6 +669,36 @@
               "additionalProperties": false
             }
           ]
+        },
+        "stray-console": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "allowedMethods": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": ["log", "info", "debug", "warn", "error", "trace", "dir", "table"]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
         }
       }
     },
@@ -682,6 +722,7 @@
                 "a11y-aria-hidden-focus",
                 "a11y-button-missing-type",
                 "a11y-clickable-non-interactive",
+                "a11y-competing-autofocus",
                 "a11y-data-table-missing-headers",
                 "a11y-heading-level-skipped",
                 "a11y-html-missing-lang",
@@ -737,6 +778,7 @@
                 "csharp-fixed-regex-in-loop",
                 "csharp-process-start",
                 "csharp-string-concat-in-loop",
+                "csharp-sync-task-wait-in-async",
                 "data-access-boundary",
                 "database-error-in-response",
                 "db-duplicate-index",
@@ -744,6 +786,7 @@
                 "db-pool-client-not-released",
                 "db-seq-scan-heavy-table",
                 "db-slow-query-plan",
+                "db-sqlite-large-scan",
                 "db-unindexed-foreign-key",
                 "db-unused-index",
                 "deep-control-flow",
@@ -789,6 +832,7 @@
                 "go-error-discarded",
                 "go-exec-command-shell",
                 "go-fixed-regexp-in-loop",
+                "go-http-call-without-deadline",
                 "go-sql-query-in-loop",
                 "go-sql-rows-leaked",
                 "go-sql-rows-unchecked-err",
@@ -833,6 +877,7 @@
                 "jwt-weak-secret-literal",
                 "knex-raw-dynamic-text",
                 "known-reads-awaited-serially",
+                "kotlin-run-blocking-in-suspend",
                 "large-class",
                 "large-module",
                 "ldap-filter-injection",
@@ -855,6 +900,7 @@
                 "migration-mysql-table-copy",
                 "migration-not-null-without-default",
                 "migration-set-not-null-scan",
+                "migration-sqlserver-offline-index",
                 "migration-table-access-exclusive-lock",
                 "migration-table-rewrite-command",
                 "migration-unparsed",
@@ -925,8 +971,10 @@
                 "python-fixed-regex-in-loop",
                 "python-insecure-deserialization",
                 "python-interactive-debugger",
+                "python-mutated-mutable-default",
                 "python-n-plus-one-orm-loop",
                 "python-requests-tls-verify-disabled",
+                "python-requests-without-timeout",
                 "python-sqlite-unbound-value",
                 "python-subprocess-shell-true",
                 "python-swallowed-exception",
@@ -963,10 +1011,12 @@
                 "return-in-finally",
                 "return-newline",
                 "ruby-active-record-query-in-loop",
+                "rust-blocking-std-in-async",
                 "rust-clone-in-loop",
                 "rust-command-shell",
                 "rust-fixed-regex-in-loop",
                 "rust-format-in-loop",
+                "rust-mutex-guard-across-await",
                 "rust-reqwest-danger-accept-invalid-certs",
                 "rust-unsafe-raw-pointer-deref",
                 "rust-unwrap-in-production",
@@ -1294,6 +1344,36 @@
                     "additionalProperties": false
                   }
                 ]
+              },
+              "stray-console": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "allowedMethods": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": ["log", "info", "debug", "warn", "error", "trace", "dir", "table"]
+                            }
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
               }
             }
           }
@@ -1360,9 +1440,17 @@
           "items": {
             "type": "object",
             "properties": {
-              "module": { "type": "string", "pattern": "^[A-Za-z0-9_@./:#-]+$" },
-              "export": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
-              "use": { "enum": ["auth-route-middleware", "redirect-target-predicate"] }
+              "module": {
+                "type": "string",
+                "pattern": "^[A-Za-z0-9_@./:#-]+$"
+              },
+              "export": {
+                "type": "string",
+                "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$"
+              },
+              "use": {
+                "enum": ["auth-route-middleware", "redirect-target-predicate"]
+              }
             },
             "required": ["module", "export", "use"],
             "additionalProperties": false
