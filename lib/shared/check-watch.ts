@@ -1,0 +1,130 @@
+import { spawn } from 'node:child_process';
+import type { ChildProcess } from 'node:child_process';
+import { watchCheckInputs } from './check-watch-inputs.js';
+import { stopWatchWorker, verifyClosedWatchWorker } from './check-watch-process.js';
+import { packagePath } from './package-root.js';
+import { terminalSafe } from './system/terminal-safe.js';
+
+interface WatchInput {
+  args: readonly string[];
+  directory: string;
+  format: 'text' | 'json';
+  dependencyFiles: readonly string[];
+}
+
+const settleMilliseconds = 150;
+const maximumReportChars = 64 * 1024 * 1024;
+const stopSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
+
+function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): Promise<number> {
+  return new Promise((resolve) => {
+    let debounce: NodeJS.Timeout | undefined;
+    let worker: ChildProcess | undefined;
+    let dirty = false;
+    let closing = false;
+    let exitCode = 2;
+    let stopping: Promise<boolean> | undefined;
+
+    function finish(): void {
+      for (const signal of stopSignals) process.off(signal, close);
+      process.off('disconnect', close);
+      resolve(exitCode);
+    }
+
+    function stopScan(child: ChildProcess, immediate = false): void {
+      stopping ??= stopWatchWorker(child, immediate)
+        .catch(() => false)
+        .then((stopped) => {
+          if (!stopped && child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+          return stopped;
+        });
+    }
+
+    function close(): void {
+      if (closing) return;
+      closing = true;
+      if (dirty || worker) exitCode = 2;
+      if (debounce) clearTimeout(debounce);
+      inputs.close();
+      if (!worker) return finish();
+      stopScan(worker);
+    }
+
+    function rerun(): void {
+      dirty = true;
+      if (closing || worker) return;
+      if (debounce) clearTimeout(debounce);
+      debounce = setTimeout(scan, settleMilliseconds);
+    }
+
+    function printWatchError(message: string): void {
+      exitCode = 2;
+      if (format === 'json') console.log(JSON.stringify({ watchError: terminalSafe(message) }));
+      else console.error(terminalSafe(message));
+    }
+
+    function scan(): void {
+      if (closing || worker) return;
+      dirty = false;
+      let stdout = '';
+      let errorMessage: string | undefined;
+      const child = spawn(process.execPath, [packagePath('dist/bin/loadwise.js'), 'check', ...args], {
+        detached: process.platform !== 'win32',
+        windowsHide: true,
+        stdio: ['ignore', 'pipe', 'inherit'],
+        env: { ...process.env, LOADWISE_AGENT: '0' },
+      });
+      worker = child;
+      child.stdout.setEncoding('utf8').on('data', (text: string) => {
+        if (closing || errorMessage) return;
+        if (format === 'text') process.stdout.write(text);
+        else if (stdout.length + text.length <= maximumReportChars) stdout += text;
+        else {
+          errorMessage = 'Watch report exceeded the output limit.';
+          stopScan(child, true);
+        }
+      });
+      child.on('error', (error: Error) => {
+        errorMessage = error.message;
+      });
+      child.on('close', (code, signal) => {
+        const complete = (treeStopped: boolean): void => {
+          worker = undefined;
+          stopping = undefined;
+          if (!treeStopped) {
+            const failure = 'Watch could not confirm that the checker process tree stopped.';
+            printWatchError(errorMessage ? errorMessage + ' ' + failure : failure);
+            return closing ? finish() : close();
+          }
+          if (closing) return finish();
+          exitCode = code === 0 || code === 1 ? code : 2;
+          if (errorMessage) printWatchError(errorMessage);
+          else if (format === 'json') {
+            try {
+              console.log(JSON.stringify(JSON.parse(stdout)));
+            } catch {
+              printWatchError(`Check exited with status ${code} without a JSON report. See stderr for details.`);
+            }
+          }
+          if (dirty) rerun();
+        };
+        // Checker pipes belong to the worker, so the leader can close while its group is still running.
+        const expectedExit = signal === null && (code === 0 || code === 1 || code === 2);
+        stopping ??= verifyClosedWatchWorker(child.pid, expectedExit).catch(() => false);
+        void stopping.then(complete);
+      });
+    }
+
+    // A fresh ordinary check preserves each checker's coverage and can reuse cached reports for unchanged inputs.
+    const inputs = watchCheckInputs(directory, dependencyFiles, rerun, (error) => {
+      printWatchError(error.message);
+      close();
+    });
+    // A repeated stop signal should not restore the default exit action while cleanup is still running.
+    for (const signal of stopSignals) process.on(signal, close);
+    if (process.connected) process.once('disconnect', close);
+    scan();
+  });
+}
+
+export { watchCheck };

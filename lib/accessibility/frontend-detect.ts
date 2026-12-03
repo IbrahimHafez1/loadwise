@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { isRecord } from '../shared/system/is-record.js';
-import { discoverWorkspaces, selectWorkspaces } from '../shared/workspaces.js';
+import { discoverWorkspaces } from '../shared/workspaces.js';
 
 const frontendFilePattern = /\.(?:[jt]sx|html?|vue|svelte|astro)$/i;
 const frontendPackages: ReadonlySet<string> = new Set([
@@ -94,9 +94,8 @@ function hasFrontendSources(directory: string): boolean {
 function hasFrontendSourcesInWorkspaces(directory: string, selectors: readonly string[]): boolean {
   if (!selectors.length) return hasFrontendSources(directory);
   try {
-    const { packages, withoutConfig } = discoverWorkspaces(directory);
-    const chosen = selectWorkspaces([...packages, ...withoutConfig], path.resolve(directory), selectors);
-    return chosen.some((workspace) => hasFrontendSources(workspace.directory));
+    const { packages, withoutConfig } = discoverWorkspaces(directory, selectors);
+    return [...packages, ...withoutConfig].some((workspace) => hasFrontendSources(workspace.directory));
   } catch {
     // An unmatched selector is reported by the checker itself.
     return true;

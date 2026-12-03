@@ -55,10 +55,12 @@ Scope and configuration
   --staged                         Check lines changed in the Git index
   --changed-since <git-ref>         Check lines changed since a Git ref
   --config <file>                   Use a different Loadwise configuration
+  --watch                           Refresh the selected checkers after saves and removals
   --online                         Query OSV with lockfile package names and versions
 
 Reports and thresholds
   --json                           Output JSON grouped by checker, with _coverage for incomplete or inapplicable checks
+                                   With --watch, print one JSON snapshot per line
   --format <format>                text, json, sarif, github, gitlab, junit, checkstyle, markdown, or html
   --include-contextual             Show contextual findings and their reasons
   --ignore <rule-id>                Hide findings for a rule (repeatable)
