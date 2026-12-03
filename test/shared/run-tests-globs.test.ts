@@ -306,3 +306,84 @@ test('glob matcher keeps braces beyond the depth limit literal and paired', () =
   assert.equal(nineLevels.test('a}'), false);
   assert.equal(nineLevels.test('c}'), false);
 });
+
+test('glob brace alternatives may span folders and nest inside a path', () => {
+  const spanning = globExpression('src/{a/b,c}.ts');
+  assert.equal(spanning.test('src/a/b.ts'), true);
+  assert.equal(spanning.test('src/c.ts'), true);
+  assert.equal(spanning.test('src/a.ts'), false);
+
+  const nestedInFolder = globExpression('test/{unit,{e2e,smoke}}/*.test.js');
+  assert.equal(nestedInFolder.test('test/smoke/a.test.js'), true);
+  assert.equal(nestedInFolder.test('test/{e2e/a.test.js'), false);
+
+  assert.equal(globExpression('a}b').test('a}b'), true);
+});
+
+const withClasses = { characterClasses: true };
+
+test('brackets stay literal unless character classes are enabled', () => {
+  const literal = globExpression('src/[ab].js');
+  assert.equal(literal.test('src/[ab].js'), true);
+  assert.equal(literal.test('src/a.js'), false);
+
+  const routeFolder = createGlobMatcher(['app/[id]']);
+  assert.equal(routeFolder('app/[id]/page.tsx'), true);
+  assert.equal(routeFolder('app/i/page.tsx'), false);
+});
+
+test('enabled character classes match one character within a folder and not the bracketed text', () => {
+  const positive = globExpression('src/[ab].js', withClasses);
+  assert.equal(positive.test('src/a.js'), true);
+  assert.equal(positive.test('src/b.js'), true);
+  assert.equal(positive.test('src/c.js'), false);
+  assert.equal(positive.test('src/[ab].js'), false);
+
+  const range = globExpression('test/v[0-9]/*.ts', withClasses);
+  assert.equal(range.test('test/v2/a.ts'), true);
+  assert.equal(range.test('test/vx/a.ts'), false);
+
+  const backslashMember = globExpression(String.raw`a[\]b`, withClasses);
+  assert.equal(backslashMember.test(String.raw`a\b`), true);
+  assert.equal(backslashMember.test('a]b'), false);
+});
+
+test('negated character classes never cross a folder and keep a leading hyphen literal', () => {
+  for (const negation of ['!', '^']) {
+    const negated = globExpression(`foo[${negation}a]bar`, withClasses);
+    assert.equal(negated.test('fooxbar'), true);
+    assert.equal(negated.test('fooabar'), false);
+    assert.equal(negated.test('foo/bar'), false);
+  }
+
+  const hyphen = globExpression('foo[!-0]bar', withClasses);
+  assert.equal(hyphen.test('foo-bar'), false);
+  assert.equal(hyphen.test('foo0bar'), false);
+  assert.equal(hyphen.test('foo.bar'), true);
+
+  assert.equal(globExpression('a[/]b', withClasses).test('a/b'), false);
+});
+
+test('empty, negation-only, unclosed and invalid character classes stay literal', () => {
+  assert.equal(globExpression('foo[!]bar', withClasses).test('foo[!]bar'), true);
+  assert.equal(globExpression('foo[!]bar', withClasses).test('fooxbar'), false);
+  assert.equal(globExpression('a[]b', withClasses).test('a[]b'), true);
+  assert.equal(globExpression('[z-a].ts', withClasses).test('[z-a].ts'), true);
+  assert.equal(globExpression('[z-a].ts', withClasses).test('m.ts'), false);
+  assert.equal(globExpression('unclosed[ab', withClasses).test('unclosed[ab'), true);
+});
+
+test('braces and wildcards inside an enabled character class are class members', () => {
+  const braceMembers = globExpression('{src,lib}/x[{,}].ts', withClasses);
+  assert.equal(braceMembers.test('src/x{.ts'), true);
+  assert.equal(braceMembers.test('lib/x,.ts'), true);
+  assert.equal(braceMembers.test('lib/xa.ts'), false);
+
+  const wildcardMember = globExpression('a[*?]b', withClasses);
+  assert.equal(wildcardMember.test('a*b'), true);
+  assert.equal(wildcardMember.test('axb'), false);
+
+  const literalBrackets = globExpression('{src,lib}/x[{,}].ts');
+  assert.equal(literalBrackets.test('src/x[].ts'), true);
+  assert.equal(literalBrackets.test('src/x{.ts'), false);
+});
