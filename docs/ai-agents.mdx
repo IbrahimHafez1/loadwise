@@ -95,3 +95,25 @@ Cleanup that removes ignored files can delete `.loadwise-hooks` while Git still 
 To restore the linked checkout's previous hook routing, first confirm worktree-specific configuration is still enabled. If there was no prior local override, run `git config --worktree --unset core.hooksPath`. Otherwise restore the recorded value with `git config --worktree core.hooksPath <previous-path>`. Verify the resolved directory and rerun its checks before relying on the restored routing.
 
 Restoring hook routing leaves the repository-wide `extensions.worktreeConfig` setting in place, including after an interruption. If you enabled it and need to undo that separately, have the repository owner check for `worktree` entries in `git config --show-scope --name-only --list` in every checkout while the extension is enabled. Coordinate with every affected worktree and use Git's worktree configuration instructions to restore any moved settings. Restore the original shared setting only when no checkout still depends on the extension. If it was absent, remove it with `git config --local --unset extensions.worktreeConfig`. If it was explicitly off, restore that value.
+
+### pre-commit framework
+
+For repositories using the Python [pre-commit framework](https://pre-commit.com/), add this entry to `.pre-commit-config.yaml`. The example pins a commit that contains the hook manifest.
+
+```yaml
+repos:
+  - repo: https://github.com/IbrahimHafez1/loadwise
+    rev: b4f57b8c1ac938a9f757bf0ccb12d6e3f16303b8
+    hooks:
+      - id: loadwise
+```
+
+Use pre-commit 3.2 or later and Node.js 22.13 or later on `PATH`. Install the published `loadwise` package as a dev dependency in the repository root's `node_modules`. The hook invokes that installation directly. The framework temporarily shelves unstaged edits, and Loadwise checks staged lines using the Git index.
+
+If your repository has one checkout, uses Git's default hooks directory, and has no framework hook there, run `pre-commit install --hook-type pre-commit`. Linked worktrees share the default hooks directory. Coordinate any shared installation or removal with the other hook owners, or use the existing-hook approach below for a rollout by checkout.
+
+If `git config --get core.hooksPath` returns a path, keep that setting. Have the hook owner add `pre-commit run --hook-stage pre-commit` to the existing hook or hook manager and propagate a failing exit status. If the existing command already runs the framework, verify that it selects Loadwise at the `pre-commit` stage. A command that selects only another hook needs a separate `pre-commit run loadwise --hook-stage pre-commit` step.
+
+Keep an existing direct Loadwise check until the configured framework step runs Loadwise in that checkout. Then use the framework step alone to avoid scanning twice. For a shared hook, designate the participating checkouts and use `pre-commit run loadwise --hook-stage pre-commit` as their Loadwise step. Propagate its failure if the config is missing or no longer includes Loadwise at that stage. Keep the direct check in other checkouts that already use it.
+
+To roll back a manually added framework step, restore the direct check in the hook you manage before removing the step or changing its configuration. To roll back a wrapper installed with `pre-commit install`, run `pre-commit uninstall --hook-type pre-commit` first. Then verify the restored hook still has the direct check, or restore it to the active hook before resuming commits.
