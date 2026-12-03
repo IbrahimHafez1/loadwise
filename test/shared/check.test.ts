@@ -476,6 +476,28 @@ test('check help covers scan options without loading project settings', (context
   assert.doesNotMatch(run.stdout, /loadwise agent verify/);
 });
 
+test('check --help prints help despite an invalid config, while a normal check still reports it', (context) => {
+  const root = project(context, {
+    'loadwise.config.json': JSON.stringify({ maintainability: { exclude: 'generated' } }),
+  });
+  const help = loadwise(root, 'check', '--help');
+  assert.equal(help.code, 0, help.stderr);
+  assert.match(help.stdout, /^Usage: loadwise check /);
+  const normal = loadwise(root, 'check', '--only', 'maint');
+  assert.equal(normal.code, 2);
+  assert.notEqual(normal.stderr, '');
+});
+
+test('check --help prints help when the directory is missing, while a normal check still rejects it', (context) => {
+  const root = project(context, {});
+  const help = loadwise(root, 'check', path.join(root, 'missing-dir'), '--help');
+  assert.equal(help.code, 0, help.stderr);
+  assert.match(help.stdout, /^Usage: loadwise check /);
+  const normal = loadwise(root, 'check', path.join(root, 'missing-dir'));
+  assert.equal(normal.code, 2);
+  assert.match(normal.stderr, /Expected a project directory/);
+});
+
 test('agent help lists all agent subcommands and works through the existing aliases', () => {
   const run = loadwise(os.tmpdir(), 'agent', '--help');
   assert.equal(run.code, 0, run.stderr);

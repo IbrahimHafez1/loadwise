@@ -58,7 +58,8 @@ const missingBaseNote =
 const perCheckerBulkFix =
   /^Fix all: npx loadwise (?:perf|rel|maint|sec|a11y) [^\r\n]*--fix --only [0-9a-f]{12}(?:-\d+)?(?:,[0-9a-f]{12}(?:-\d+)?)*\r?\n/gm;
 
-function parseCheckArgs(args: readonly string[]) {
+// Reads the flags without touching the directory or config, so --help works when either is broken.
+function readCheckArgs(args: readonly string[]) {
   // Each checker takes --fix, so `loadwise --fix` is a natural guess; point it to the fix command instead of a parser error.
   if (args.includes('--fix')) {
     throw new Error(
@@ -71,6 +72,10 @@ function parseCheckArgs(args: readonly string[]) {
     allowPositionals: true,
     options: checkOptions,
   });
+  return { values, positionals, baselineOptions };
+}
+
+function validateCheckArgs({ values, positionals, baselineOptions }: ReturnType<typeof readCheckArgs>) {
   if (positionals.length > 1) throw new Error('check accepts at most one directory.');
   if (values['fail-on'] !== undefined && !['all', 'contract'].includes(values['fail-on'])) {
     throw new Error('--fail-on must be all or contract.');
@@ -128,6 +133,10 @@ function parseCheckArgs(args: readonly string[]) {
     ),
   );
   return { values, format, directory, selected: selectPillars(choice), settings, baselineOptions };
+}
+
+function parseCheckArgs(args: readonly string[]) {
+  return validateCheckArgs(readCheckArgs(args));
 }
 
 // Every checker gets the same absolute baseline file, so each fills its own section of it.
@@ -441,12 +450,13 @@ async function runCheck(
   usage?: string,
   formatReports: typeof renderReports = renderReports,
 ): Promise<number> {
-  const options = parseCheckArgs(args);
-  const { values, format, directory, selected } = options;
-  if (values.help) {
+  const parsedArgs = readCheckArgs(args);
+  if (parsedArgs.values.help) {
     console.log(usage);
     return 0;
   }
+  const options = validateCheckArgs(parsedArgs);
+  const { values, format, directory, selected } = options;
   if (values.watch) {
     const { watchCheck } = await import('./check-watch.js');
     const endOfOptions = args.indexOf('--');
