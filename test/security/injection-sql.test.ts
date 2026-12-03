@@ -203,6 +203,33 @@ test('a resolved formatter does not become Knex through a same-shaped builder', 
   assert.deepEqual(sqlFindings(source), []);
 });
 
+test('a Knex-annotated dependency member identifies composed text without installed types', () => {
+  const source = [
+    "import type { Knex as DatabaseClient } from 'knex';",
+    'type Formatter = { raw(text: string, values: unknown[]): string };',
+    'export class Store {',
+    '  constructor(private db: { client: DatabaseClient }, private renderer: { client: Formatter }) {}',
+    '  build(labels: string[], ids: string[], mixed: { client: DatabaseClient } | { client: Formatter }) {',
+    '    const changes = labels.map(label => `WHEN TRUE THEN ${label}`).join(" ");',
+    '    const text = `SELECT CASE ${changes} END WHERE id = ?`;',
+    '    this.db.client.raw(text, ids);',
+    '    this.db.client.raw("SELECT ? WHERE id = ?", ["name", ...ids]);',
+    '    this.renderer.client.raw(text, ids);',
+    '    mixed.client.raw(text, ids);',
+    '  }',
+    '}',
+  ].join('\n');
+  const { typed, untyped } = lintBothWays(source, packages);
+  for (const findings of [typed, untyped]) {
+    assert.deepEqual(
+      findings
+        .filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text')
+        .map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [[8, true]],
+    );
+  }
+});
+
 test('an unresolved formatter does not become Knex through a same-shaped builder', () => {
   const source = [
     'class Labels {',

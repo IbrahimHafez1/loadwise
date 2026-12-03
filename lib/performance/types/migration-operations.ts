@@ -2,8 +2,9 @@
 // reduced to.
 import type { Node as PgNode } from '@pgsql/types';
 import type { ParseErrorInfo } from './pg-statements.js';
+import type { SqlServerControl } from '../sql/sqlserver-control.js';
 
-export type MigrationDialect = 'postgres' | 'mysql' | 'sqlite';
+export type MigrationDialect = 'postgres' | 'mysql' | 'sqlite' | 'sqlserver';
 
 export type OperationKind =
   | 'create-table'
@@ -71,6 +72,8 @@ export interface OperationInit extends OperationPosition {
   createIfAbsent?: boolean;
   columnName?: string | null;
   concurrent?: boolean;
+  online?: boolean;
+  sqlServerControl?: SqlServerControl;
   notValid?: boolean;
   usingIndex?: boolean;
   inTransaction?: boolean;

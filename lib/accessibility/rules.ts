@@ -9,6 +9,9 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
+import { placeholderLinkAction, roleMissingChecked } from './interaction-semantics.js';
+import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
+import type { DocumentReferenceContext } from './document-reference-rules.js';
 import { dataTableMissingHeaders } from './table-headers.js';
 import {
   finding,
@@ -19,11 +22,12 @@ import {
   maySupplyName,
 } from './rule-utilities.js';
 
-interface RuleContext extends FormContext {
-  document: MarkupDocument;
+interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
   isStaticHtml: boolean;
+  hiddenLinkAncestors: WeakMap<MarkupElement, boolean>;
+  svgLinkScopes: WeakMap<MarkupElement, boolean>;
 }
 
 type ElementRule = (element: MarkupElement, context: RuleContext) => Finding[];
@@ -553,6 +557,8 @@ const elementRules: readonly ElementRule[] = [
   buttonMissingType,
   clickableNonInteractive,
   invalidAria,
+  invalidIdReference,
+  svgImageMissingName,
   missingFormLabel,
   htmlMissingLang,
   iframeMissingTitle,
@@ -562,11 +568,15 @@ const elementRules: readonly ElementRule[] = [
   linkTextNotDescriptive,
   mediaAutoplay,
   inputMissingAutocomplete,
+  placeholderLinkAction,
+  roleMissingChecked,
 ];
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {
-  for (const rule of elementRules) findings.push(...rule(element, context));
+  for (const rule of elementRules) {
+    for (const finding of rule(element, context)) findings.push(finding);
+  }
   stack.push(element);
   for (const child of element.children) checkElement(child, context, stack, findings);
   stack.pop();
@@ -650,12 +660,19 @@ function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): 
 
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
+  const hasIncludedTemplates = includesOtherTemplates(document);
   const context: RuleContext = {
     document,
     ancestors: stack,
     ...formAndLabelTargets(document),
-    includesOtherTemplates: includesOtherTemplates(document),
+    includesOtherTemplates: hasIncludedTemplates,
+    svgVisibility: new WeakMap(),
+    documentIds: plainHtmlFile.test(document.file)
+      ? indexCompleteDocumentIds(document, hasIncludedTemplates)
+      : undefined,
     isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
+    hiddenLinkAncestors: new WeakMap(),
+    svgLinkScopes: new WeakMap(),
   };
   const findings: Finding[] = [];
   for (const root of document.roots) checkElement(root, context, stack, findings);
