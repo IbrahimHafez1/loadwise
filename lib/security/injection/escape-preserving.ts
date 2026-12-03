@@ -44,10 +44,27 @@ function regexCannotMatchBackslash(source: string): boolean {
 
 function patternKeepsBackslashes(pattern: Expression): boolean {
   const value = unwrap(pattern);
-  if (ts.isStringLiteralLike(value)) return !value.text.includes(BACKSLASH);
+  if (ts.isStringLiteralLike(value)) return value.text !== '' && !value.text.includes(BACKSLASH);
   if (!ts.isRegularExpressionLiteral(value)) return false;
   const end = value.text.lastIndexOf('/');
-  return !value.text.slice(end + 1).includes('y') && regexCannotMatchBackslash(value.text.slice(1, end));
+  const source = value.text.slice(1, end);
+  const flags = value.text.slice(end + 1);
+  return !flags.includes('y') && regexCannotMatchBackslash(source) && !canMatchEmpty(source, flags);
+}
+
+// An empty match can fall between the two characters of an escaped backslash pair and split it.
+function canMatchEmpty(source: string, flags: string): boolean {
+  try {
+    return new RegExp(source, flags).test('');
+  } catch {
+    return true;
+  }
+}
+
+// A backslash in the replacement is only safe when it escapes the character after it; a bare or doubled one
+// can pair up with the escape applied later.
+function replacementAddsBareBackslash(replacement: string): boolean {
+  return replacement.replaceAll(/\\[^\\]/g, '').includes(BACKSLASH);
 }
 
 function isStringMethodName(nameNode: Node, context: SecurityRuleContext): boolean {
@@ -67,7 +84,11 @@ function isKeepingCall(call: CallExpression, name: string): boolean {
   if (KEEPING_METHODS.has(name)) return true;
   if (!REPLACE_METHODS.has(name) || call.arguments.length !== 2) return false;
   const replacement = unwrap(call.arguments[1]);
-  return ts.isStringLiteralLike(replacement) && patternKeepsBackslashes(call.arguments[0]);
+  return (
+    ts.isStringLiteralLike(replacement) &&
+    !replacementAddsBareBackslash(replacement.text) &&
+    patternKeepsBackslashes(call.arguments[0])
+  );
 }
 
 function sliceOfRoot(

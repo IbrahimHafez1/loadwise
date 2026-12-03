@@ -369,9 +369,29 @@ test('escape-replace-incomplete follows escaped backslashes through slice partit
 });
 
 test('escape-replace-incomplete reports when a map callback or conditional write can drop escaped backslashes', () => {
-  const reported = (source: string) => assert.equal(scan(source).length, 1, source);
-  reported(serializer('', 'line.slice(last)', KEPT_START));
-  reported(serializer(ESCAPE_STEP, 'line.slice(last + 1)', KEPT_START));
-  reported(serializer(ESCAPE_STEP, 'line.slice(last)', String.raw`str.replace(/^[:#\-*+]./, '')`));
-  reported(serializer(ESCAPE_STEP, 'line.slice(last)', String.raw`str.replace(/^[:#\-*+]/, '\\$&').slice(1)`));
+  assertReported(
+    [
+      [serializer('', 'line.slice(last)', KEPT_START), 17, 17],
+      [serializer(ESCAPE_STEP, 'line.slice(last + 1)', KEPT_START), 17, 17],
+      [serializer(ESCAPE_STEP, 'line.slice(last)', String.raw`str.replace(/^[:#\-*+]./, '')`), 17, 17],
+      [serializer(ESCAPE_STEP, 'line.slice(last)', String.raw`str.replace(/^[:#\-*+]/, '\$&').slice(1)`), 17, 17],
+    ],
+    'leaves backslashes unescaped',
+  );
+});
+
+test('escape-replace-incomplete reports map callbacks whose replace can split or add backslashes', () => {
+  const source = (callback: string) =>
+    String.raw`export function format(raw: string) {
+      return raw.replaceAll('\\', '\\\\').split(',').map(${callback}).join(',').replaceAll('|', '\\|');
+    }`;
+  assertQuiet([source("(line) => line.replaceAll('a', '\\\\$&')")]);
+  assertReported(
+    [
+      [source("(line) => line.replace(/(?:)/g, '|')"), 2, 106],
+      [source("(line) => line.replaceAll('', '|')"), 2, 104],
+      [source("(line) => line.replace(/a/g, '\\\\')"), 2, 104],
+    ],
+    'leaves backslashes unescaped',
+  );
 });
