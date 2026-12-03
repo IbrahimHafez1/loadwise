@@ -113,17 +113,47 @@ function parseJson(text: string, label: string): unknown {
   }
 }
 
-function quoteForCmd(argument: string): string {
-  if (/["%]/.test(argument)) throw new Error(`Cannot pass ${argument} to cmd.exe`);
-  return /[\s&|<>^()]/.test(argument) ? `"${argument}"` : argument;
+function windowsNpmCli(): string {
+  const isFile = (candidate: string): boolean => {
+    try {
+      return fs.statSync(candidate).isFile();
+    } catch {
+      return false;
+    }
+  };
+  // npm scripts carry the CLI path selected by their launcher, including custom shims.
+  const currentNpm = process.env.npm_execpath;
+  if (currentNpm && path.isAbsolute(currentNpm) && path.basename(currentNpm) === 'npm-cli.js' && isFile(currentNpm)) {
+    return currentNpm;
+  }
+  // For direct runs, use the first npm.cmd on PATH. Its layout may require a launcher to select the CLI.
+  const pathNpm = (process.env.PATH ?? '')
+    .split(path.delimiter)
+    .map((directory) => directory.replace(/^"(.*)"$/, '$1'))
+    .find((directory) => path.isAbsolute(directory) && isFile(path.join(directory, 'npm.cmd')));
+  const npmCli = path.join(pathNpm ?? path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js');
+  if (isFile(npmCli)) return npmCli;
+  if (pathNpm) {
+    throw new Error(
+      `Could not find npm-cli.js beside ${path.join(pathNpm, 'npm.cmd')}. Run npm run pack:smoke with your npm launcher.`,
+    );
+  }
+  throw new Error(
+    'Package smoke needs npm. Install npm alongside Node.js or run npm run pack:smoke with your npm launcher.',
+  );
 }
 
-function runNpm(args: readonly string[], cwd: string): SpawnSyncReturns<string> {
-  const options = { cwd, encoding: 'utf8', timeout: COMMAND_TIMEOUT_MS, maxBuffer: MAX_OUTPUT_BYTES } as const;
-  if (process.platform !== 'win32') return spawnSync('npm', args, { ...options, shell: false });
-  // npm is npm.cmd on Windows, which only cmd.exe can start. One quoted command line keeps temp paths with spaces whole
-  // and avoids Node's warning about unescaped shell arguments.
-  return spawnSync(['npm', ...args.map(quoteForCmd)].join(' '), { ...options, shell: true });
+export function runNpm(args: readonly string[], cwd: string): SpawnSyncReturns<string> {
+  const options = {
+    cwd,
+    encoding: 'utf8',
+    timeout: COMMAND_TIMEOUT_MS,
+    maxBuffer: MAX_OUTPUT_BYTES,
+    shell: false,
+  } as const;
+  if (process.platform !== 'win32') return spawnSync('npm', args, options);
+  // Launch npm's JavaScript entry to preserve arguments without cmd.exe expansion.
+  return spawnSync(process.execPath, [windowsNpmCli(), ...args], options);
 }
 
 function runNode(args: readonly string[], cwd: string, input?: string): SpawnSyncReturns<string> {

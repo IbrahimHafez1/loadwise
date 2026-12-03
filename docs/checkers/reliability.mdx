@@ -7,7 +7,7 @@ description: "loadwise rel: runtime and concurrency failures, migration safety a
 
 ## Source rules
 
-Some rules moved here from the performance and maintainability checkers and kept their ids, so existing `// loadwise-reviewed` comments, `--ignore` flags and config `rules` entries keep working. `csharp-async-void` and the `python-`, `go-`, `java-`, `csharp-` and `rust-` rules come from `loadwise rel polyglot`, which needs the optional ast-grep executable.
+Some rules moved here from the performance and maintainability checkers and kept their ids, so existing `// loadwise-reviewed` comments, `--ignore` flags and config `rules` entries keep working. `csharp-async-void` and the `python-`, `go-`, `java-`, `csharp-`, `kotlin-` and `rust-` rules come from `loadwise rel polyglot`, which needs the optional ast-grep executable.
 
 {/* loadwise:rules:start checker=reliability group=source-rules */}
 
@@ -22,6 +22,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`crlf-unsafe-line-split`](/rules/reliability/crlf-unsafe-line-split) (medium): Splitting file text on a bare newline leaves carriage returns on CRLF lines and can change exact comparisons.
 - [`csharp-async-void`](/rules/reliability/csharp-async-void) (high): An async void method cannot be awaited and can crash the process on unhandled exceptions.
 - [`csharp-disposable-without-using`](/rules/reliability/csharp-disposable-without-using) (medium): A C# stream, connection or other IDisposable is created without using, so an exception leaks it.
+- [`csharp-sync-task-wait-in-async`](/rules/reliability/csharp-sync-task-wait-in-async) (medium): A C# async method uses Result or Wait() on a recognized Task parameter.
 - [`db-pool-client-not-released`](/rules/reliability/db-pool-client-not-released) (high): A locally checked-out database connection can leave its scope without being released.
 - [`discarded-error-result`](/rules/reliability/discarded-error-result) (high): A call discards a typed Either or Result that can carry a failure as a value.
 - [`drizzle-unfiltered-write`](/rules/reliability/drizzle-unfiltered-write) (critical): A Drizzle update or delete executes without an effective where clause.
@@ -41,6 +42,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`java-resource-without-try`](/rules/reliability/java-resource-without-try) (high): A Java stream, reader or connection is opened outside try-with-resources, so an exception leaks it.
 - [`java-shared-date-format`](/rules/reliability/java-shared-date-format) (medium): A shared Java SimpleDateFormat is used without visible synchronization.
 - [`json-parse-unguarded`](/rules/reliability/json-parse-unguarded) (medium): JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.
+- [`kotlin-run-blocking-in-suspend`](/rules/reliability/kotlin-run-blocking-in-suspend) (low): A direct coroutine runBlocking call blocks the thread of a suspend function.
 - [`loop-index-past-length`](/rules/reliability/loop-index-past-length) (high): A loop runs its index up to and including length, so the last pass reads past the end.
 - [`mongoose-aggregate-uncast-id`](/rules/reliability/mongoose-aggregate-uncast-id) (high): A Mongoose aggregate $match compares \_id to an uncast string instead of an ObjectId.
 - [`nan-comparison`](/rules/reliability/nan-comparison) (high): A value is compared to NaN with an equality operator, which is never true.
@@ -67,6 +69,8 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`retry-without-backoff`](/rules/reliability/retry-without-backoff) (medium): A retry loop calls the network again with no delay between attempts.
 - [`return-in-finally`](/rules/reliability/return-in-finally) (high): Returning from finally can replace a pending return value or suppress a thrown error.
 - [`return-newline`](/rules/reliability/return-newline) (high): A line break after return ends the statement before the apparent return value.
+- [`rust-blocking-std-in-async`](/rules/reliability/rust-blocking-std-in-async) (medium): An async Rust function directly executes a synchronous standard-library call.
+- [`rust-mutex-guard-across-await`](/rules/reliability/rust-mutex-guard-across-await) (medium): A standard Rust MutexGuard remains live across an await.
 - [`rust-unwrap-in-production`](/rules/reliability/rust-unwrap-in-production) (medium): Rust code outside tests calls unwrap(), turning an Err or None into a panic.
 - [`sql-insert-truncated-at-semicolon`](/rules/reliability/sql-insert-truncated-at-semicolon) (high): A SQL dump parser ends INSERT values at a semicolon inside quoted text.
 - [`stream-pipe-unhandled-error`](/rules/reliability/stream-pipe-unhandled-error) (high): A stream is piped with .pipe() and no error handling, so a stream error can crash the process or leak the file.

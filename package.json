@@ -83,7 +83,6 @@
     "polyglot/shared-rules/",
     "schema/",
     "examples/",
-    "docs/assets/cli-workflow.gif",
     "PERFORMANCE.md",
     "LICENSE"
   ],
