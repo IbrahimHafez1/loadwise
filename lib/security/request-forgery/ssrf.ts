@@ -263,7 +263,10 @@ function optionsMutatedOrEscaped(
   if (!hazards.length) return false;
   if (scopeOf(declaration) !== scopeOf(use)) return true;
   const useStart = use.getStart();
-  const loops = enclosingLoops(use);
+  // A loop that also declares the options builds a fresh object each pass, so only outer loops carry a mutation over.
+  const loops = enclosingLoops(use).filter(
+    (loop) => declaration.getStart() < loop.getStart() || declaration.getEnd() > loop.getEnd(),
+  );
   return hazards.some(
     ({ node, inNestedFunction }) =>
       inNestedFunction ||
