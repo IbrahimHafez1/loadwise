@@ -135,7 +135,7 @@ function hasNoStore(optionsArgument: Expression, context: PerformanceRuleContext
   // A literal `__proto__` can supply an inherited store that own-property analysis cannot see.
   if (hasPrototypeProperty(options)) return false;
   // A getter runs when the middleware reads the option and can reassign `this.store`.
-  if (options.properties.some(ts.isGetAccessor)) return false;
+  if (options.properties.some(ts.isGetAccessorDeclaration)) return false;
   if (isEffectivelySet(options, 'store', context.checker) === false) return true;
   const store = effectiveProperty(options, 'store');
   if (!store || store === 'unknown' || !ts.isPropertyAssignment(store)) return false;
