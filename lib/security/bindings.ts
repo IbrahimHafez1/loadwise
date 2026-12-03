@@ -164,6 +164,14 @@ function typeNameOf(typeNode: TypeNode | undefined): EntityName | undefined {
   }
 }
 
+function importedTypeName(typeName: EntityName | undefined, checker: CheckerAdapter): ModuleBinding | undefined {
+  if (typeName && ts.isQualifiedName(typeName)) {
+    const namespace = importedFrom(typeName.left, checker);
+    return namespace?.exported === '*' ? { module: namespace.module, exported: typeName.right.text } : undefined;
+  }
+  return typeName && ts.isIdentifier(typeName) ? importedFrom(typeName, checker) : undefined;
+}
+
 // The receiver's declaration carries a type imported from a module: `private readonly dataSource:
 // DataSource` or `model: Model<User>`. This is how NestJS-injected instances are recognised without
 // installed packages.
@@ -186,12 +194,27 @@ function declaredTypeImport(expression: Expression, checker: CheckerAdapter): Mo
     )
   )
     return;
-  const typeName = typeNameOf(declaration.type);
-  if (typeName && ts.isQualifiedName(typeName)) {
-    const namespace = importedFrom(typeName.left, checker);
-    return namespace?.exported === '*' ? { module: namespace.module, exported: typeName.right.text } : undefined;
-  }
-  return typeName && ts.isIdentifier(typeName) ? importedFrom(typeName, checker) : undefined;
+  return importedTypeName(typeNameOf(declaration.type), checker);
+}
+
+// A directly annotated member can identify an injected client before its package types are installed.
+function declaredPropertyTypeImport(
+  expression: Expression | undefined,
+  checker: CheckerAdapter,
+): ModuleBinding | undefined {
+  const receiver = stripExpression(expression);
+  if (!receiver || !ts.isPropertyAccessExpression(receiver) || ts.isOptionalChain(receiver)) return;
+  const declarations = checker.getSymbolAtLocation(receiver.name)?.declarations;
+  if (declarations?.length !== 1) return;
+  const [property] = declarations;
+  if (
+    !ts.isPropertySignature(property) ||
+    property.questionToken ||
+    !property.type ||
+    !ts.isTypeReferenceNode(property.type)
+  )
+    return;
+  return importedTypeName(property.type.typeName, checker);
 }
 
 // The module a declaration file belongs to: the `declare module 'x'` around it, or its package
@@ -339,4 +362,4 @@ function libraryCall(
   if (method && uniqueMethodNames.has(method)) return { module: undefined, exported: undefined, method, tier: 'name' };
 }
 
-export { stripExpression, libraryCall, importedFrom, declaredTypeImport, moduleName };
+export { stripExpression, libraryCall, importedFrom, declaredTypeImport, declaredPropertyTypeImport, moduleName };
