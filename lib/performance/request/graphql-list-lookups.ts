@@ -2,8 +2,17 @@ import { ts } from '../engine/compiler.js';
 import { consumesPrismaQuery, prismaModelName } from '../orm/prisma.js';
 import { isProjectFunction, operationFamily, signatureDeclaration } from '../query-loops/service-call-resolution.js';
 import { isUnshadowedGlobal, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { isReassigned } from '../../security/taint/guards.js';
 import { constSource, containsMatchingNode, MAX_SOURCE_DEPTH, valueSymbol } from './phase5-ast.js';
-import type { CallExpression, ClassLikeDeclaration, Expression, MethodDeclaration, Node, SourceFile } from 'typescript';
+import type {
+  CallExpression,
+  ClassLikeDeclaration,
+  Expression,
+  Identifier,
+  MethodDeclaration,
+  Node,
+  SourceFile,
+} from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter, SymbolAdapter } from '../../shared/types.js';
 
 const resolverDecorators = new Set(['Resolver']);
@@ -63,6 +72,39 @@ function listParent(resolver: Node, { program, checker }: PerformanceRuleContext
   return listModels.has(model);
 }
 
+function propertyText(node: Node): string | undefined {
+  return ts.isIdentifier(node) || ts.isStringLiteralLike(node) || ts.isNumericLiteral(node) ? node.text : undefined;
+}
+
+function constBindingSource(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const declaration = valueSymbol(identifier, checker)?.declarations?.[0];
+  const source = constSource(identifier, checker);
+  if (!source || !declaration || !ts.isBindingElement(declaration) || !ts.isObjectLiteralExpression(source)) {
+    return source;
+  }
+  const keyName = propertyText(declaration.propertyName ?? declaration.name);
+  if (keyName === undefined) return;
+  for (let index = source.properties.length - 1; index >= 0; index -= 1) {
+    const property = source.properties[index];
+    if (ts.isSpreadAssignment(property)) return;
+    if (ts.isPropertyAssignment(property)) {
+      if (ts.isComputedPropertyName(property.name)) return;
+      if (propertyText(property.name) === keyName) return unwrapExpression(property.initializer);
+      continue;
+    }
+    if (ts.isShorthandPropertyAssignment(property) && property.name.text === keyName) return property.name;
+    if (
+      (ts.isMethodDeclaration(property) ||
+        ts.isGetAccessorDeclaration(property) ||
+        ts.isSetAccessorDeclaration(property)) &&
+      propertyText(property.name) === keyName
+    ) {
+      return;
+    }
+  }
+  return declaration.initializer ? unwrapExpression(declaration.initializer) : undefined;
+}
+
 function dependsOnSymbols(
   root: Node,
   symbols: ReadonlySet<SymbolAdapter>,
@@ -73,7 +115,7 @@ function dependsOnSymbols(
   if (ts.isIdentifier(root)) {
     const symbol = valueSymbol(root, checker);
     if (symbol && symbols.has(symbol)) return true;
-    const source = depth < MAX_SOURCE_DEPTH ? constSource(root, checker) : undefined;
+    const source = depth < MAX_SOURCE_DEPTH ? constBindingSource(root, checker) : undefined;
     return source !== undefined && dependsOnSymbols(source, symbols, checker, depth + 1);
   }
   return ts.forEachChild(root, (child) => dependsOnSymbols(child, symbols, checker, depth) || undefined) === true;
@@ -113,7 +155,7 @@ function forwardsKeyToQuery(
   for (const [index, parameter] of declaration.parameters.entries()) {
     if (!positions[index] || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) continue;
     const symbol = valueSymbol(parameter.name, checker);
-    if (symbol) forwarded.add(symbol);
+    if (symbol && !isReassigned(declaration.body, symbol, checker)) forwarded.add(symbol);
   }
   return (
     forwarded.size > 0 &&

@@ -530,6 +530,18 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
         const key = id;
         return this.repository.read(key);
       }
+      async destructuredParentKey(id: string) {
+        const { lookupKey: alias } = { parentId: 'global', lookupKey: id };
+        return this.repository.read(alias);
+      }
+      async destructuredConstantKey(id: string) {
+        const { lookupKey } = { parentId: id, lookupKey: 'global' };
+        return this.repository.read(lookupKey);
+      }
+      async reassignedKey(id: string) {
+        id = 'global';
+        return this.repository.read(id);
+      }
       async ignoredKey(id: string) {
         return this.repository.read('global');
       }
@@ -546,6 +558,18 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
       @ResolveField()
       async role(@Parent() team: Team) {
         return this.service.findTeamRole(team.id); // report
+      }
+      @ResolveField()
+      async destructuredRole(@Parent() team: Team) {
+        return this.service.destructuredParentKey(team.id); // report
+      }
+      @ResolveField()
+      async destructuredConstantRole(@Parent() team: Team) {
+        return this.service.destructuredConstantKey(team.id);
+      }
+      @ResolveField()
+      async reassignedRole(@Parent() team: Team) {
+        return this.service.reassignedKey(team.id);
       }
       @ResolveField()
       async globalRole(@Parent() team: Team) { return this.service.ignoredKey(team.id); }
@@ -566,13 +590,13 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
       @ResolveField()
       async role(@Parent() team: SingleTeam) { return this.service.findTeamRole(team.id); }
     }`;
-  const expected = resolver.split('\n').findIndex((line) => line.includes('// report')) + 1;
+  const expected = resolver.split('\n').flatMap((line, index) => (line.includes('// report') ? [index + 1] : []));
   assert.deepEqual(
     findingsFor(resolver, 'graphql-n-plus-one-resolver', {
       'node_modules/@prisma/client/index.d.ts':
         'export interface MemberDelegate { findUnique(query: unknown): Promise<unknown> } export class PrismaClient { member: MemberDelegate }',
     }).map(({ line }) => line),
-    [expected],
+    expected,
   );
 });
 
