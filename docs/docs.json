@@ -262,6 +262,7 @@
                   "rules/reliability/json-parse-unguarded",
                   "rules/reliability/kotlin-run-blocking-in-suspend",
                   "rules/reliability/loop-index-past-length",
+                  "rules/reliability/lossy-same-file-text-rewrite",
                   "rules/reliability/mongoose-aggregate-uncast-id",
                   "rules/reliability/nan-comparison",
                   "rules/reliability/next-server-env-in-client",
@@ -469,6 +470,7 @@
                   "rules/security/go-exec-command-shell",
                   "rules/security/go-sql-sprintf-injection",
                   "rules/security/go-tls-insecure-skip-verify",
+                  "rules/security/java-des-cipher",
                   "rules/security/java-objectinputstream-request-deserialization",
                   "rules/security/java-runtime-exec",
                   "rules/security/java-sql-string-concat",
@@ -1112,6 +1114,10 @@
       "destination": "/rules/reliability/invalid-typeof-comparison"
     },
     {
+      "source": "/rules/java-des-cipher",
+      "destination": "/rules/security/java-des-cipher"
+    },
+    {
       "source": "/rules/java-fixed-regex-in-loop",
       "destination": "/rules/performance/java-fixed-regex-in-loop"
     },
@@ -1242,6 +1248,10 @@
     {
       "source": "/rules/loop-index-past-length",
       "destination": "/rules/reliability/loop-index-past-length"
+    },
+    {
+      "source": "/rules/lossy-same-file-text-rewrite",
+      "destination": "/rules/reliability/lossy-same-file-text-rewrite"
     },
     {
       "source": "/rules/mass-assignment",
