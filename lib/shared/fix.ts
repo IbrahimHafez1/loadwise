@@ -9,13 +9,14 @@ import { realTarget } from './system/real-target.js';
 import type { Finding, FindingFix, FixChange } from './types.js';
 import type { FileUpdate, FixableFinding } from './types/fix-run.js';
 import { ruleWhy, withoutWhyComment } from './fix/fix-presentation.js';
-import { diffLines, labelledLines, openChoicePrompt, previewDiff } from './fix/fix-terminal.js';
+import { labelledLines, previewDiff } from './fix/fix-terminal.js';
 import { groupByReason } from './reporting/reason-groups.js';
 import { formatHandoff, fixInstructions } from './fix/fix-handoff.js';
 import { attachRecipeFixes } from './fix/fix-recipes.js';
 import { readReversalReceipt, recordBulk } from './fix/fix-history.js';
 import { writeReviewHandoff } from './agent/review-delivery.js';
 import { hunkRange, writeFixes } from './fix/fix-convergence.js';
+import { applyInteractiveFixes, validateInteractive } from './fix/fix-interactive.js';
 import { writeFixUpdates } from './fix/project-file-access.js';
 import { stylePatchLine } from './system/terminal-style.js';
 import { printTerminalLine, terminalSafe } from './system/terminal-safe.js';
@@ -192,25 +193,6 @@ function pythonPreviewHash(values: FixValues, ids: readonly string[] | undefined
   )
     throw new Error('--polyglot-preview is read-only. It cannot use an apply or review-recording mode.');
   return sourceHash;
-}
-
-function validateInteractive(values: FixValues): void {
-  const incompatible = [
-    'apply',
-    'yes',
-    'all',
-    'id',
-    'dry-run',
-    'handoff',
-    'json',
-    'patch',
-    'reverse',
-    'record-reversal',
-    'polyglot-preview',
-  ] as const;
-  const conflict = incompatible.find((flag) => values[flag] !== undefined);
-  if (conflict) throw new Error(`--interactive cannot be combined with --${conflict}.`);
-  if (!process.stdin.isTTY) throw new Error('--interactive must be run in a terminal.');
 }
 
 function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<typeof parseFixArgs>) {
@@ -409,60 +391,10 @@ function applyBulkFixes(
 
 type FixRunResult = ReturnType<typeof applyBulkFixes>;
 
-async function applyInteractiveFixes(
-  findings: Finding[],
-  directory: string,
-  options: BulkFixOptions,
-): Promise<FixRunResult> {
-  const { automatic, manual, review, outsideScope } = classifyFixes(findings, directory, options);
-  const approved: FixableFinding[] = [];
-  if (automatic.length || review.length) {
-    const reviewed = new Set(review);
-    const prompt = openChoicePrompt();
-    let approveAutomatic = false;
-    try {
-      for (const finding of [...automatic, ...review]) {
-        const needsReview = reviewed.has(finding);
-        if (approveAutomatic && !needsReview) {
-          approved.push(finding);
-          continue;
-        }
-        printFixes([finding]);
-        for (const change of finding.fix.changes) {
-          printTerminalLine(`    ${change.file}:${change.line}`);
-          for (const line of diffLines(change.before, change.after)) printTerminalLine(line);
-        }
-        const answer = await prompt.ask(
-          needsReview ? 'Apply this review-marked fix? [y/N/q] ' : 'Apply this fix? [y/N/a/q] ',
-          !needsReview,
-        );
-        if (prompt.interrupted) {
-          approved.length = 0;
-          break;
-        }
-        if (answer === 'q') break;
-        if (answer === 'a') approveAutomatic = true;
-        if (answer === 'a' || answer === 'y') approved.push(finding);
-      }
-    } finally {
-      prompt.close();
-    }
-  }
-  const written = writeFixes(approved, directory, {
-    format: options.format ?? false,
-    verifyTypes: options.verifyTypes ?? true,
-    validateUpdates: options.guard?.validateUpdates,
-  });
-  const approvedSet = new Set(approved);
-  return {
-    automatic,
-    manual,
-    review,
-    pendingReview: review.filter((finding) => !approvedSet.has(finding)),
-    ...written,
-    refused: [...outsideScope, ...written.refused],
-    reversalId: undefined,
-  };
+function applyInteractive(findings: Finding[], directory: string, options: BulkFixOptions): Promise<FixRunResult> {
+  return applyInteractiveFixes(classifyFixes(findings, directory, options), directory, options, (finding) =>
+    printFixes([finding]),
+  );
 }
 
 async function attachRecipe(scanned: Finding[], recipe: string | undefined, directory: string): Promise<Finding[]> {
@@ -611,7 +543,7 @@ async function runFix(args: string[]): Promise<number> {
     recordReversal,
   };
   const result = interactive
-    ? await applyInteractiveFixes(findings, scope.directory, bulkOptions)
+    ? await applyInteractive(findings, scope.directory, bulkOptions)
     : applyBulkFixes(findings, scope.directory, bulkOptions);
   return outputFixResult(args, options, findings, result);
 }
