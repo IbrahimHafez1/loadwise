@@ -32,7 +32,7 @@ import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
-import { scanDockerfiles, scanProjectFiles } from './files/index.js';
+import { kubernetesScanFilter, scanDockerfiles, scanProjectFiles } from './files/index.js';
 import { templateRawHtmlRule } from './files/component-markup.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
 import * as report from '../shared/reporting/source-report.js';
@@ -63,6 +63,7 @@ With no arguments, check tsconfig.json or jsconfig.json in the current directory
 Security checks read prismaScopes, drizzleScopes and kyselyScopes from the "performance" section of loadwise.config.json, or from the file named by --policy.
 The "security.trustedBindings" config adds review guidance for matched imports on supported findings.
 Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --native) uses the TypeScript 7 native compiler, which can differ in coverage. Rules that need a package's types stay silent until it is installed; rules that recognise libraries by their imports work without node_modules.
+The js-yaml-unsafe-schema rule requires the installed package version from the JS engine.
 --fix shows each available code fix and asks before applying it; --fix --yes skips the ValidationPipe whitelist change.
 --fix --only id1,id2 applies exactly those findings' fixes without asking; with --json it prints { applied, alreadyApplied, failed }.
 --fix adds a "// Loadwise <rule-id>: <why>" comment above each fixed statement and formats the changed lines with the project's Prettier; --no-comments and --no-format turn these off.
@@ -225,6 +226,7 @@ function scanFiles(
     includeUntracked: values['changed-since'] !== undefined,
     shouldCheckMarkup: (file) =>
       !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, base, file) !== false,
+    shouldCheckKubernetes: kubernetesScanFilter(values.settings, values.ignore),
   });
 }
 
@@ -271,6 +273,7 @@ async function scanProjectSources(
             policy: {
               ...sourcePolicy(values.policy, values.settings).read(),
               ruleOptions: values.settings.ruleOptions,
+              isRuleEnabled: values.settings.isRuleEnabled,
               projectDirectory: values.settings.directory ?? directory,
               security: values.settings.security,
             },
@@ -284,7 +287,7 @@ async function scanProjectSources(
 }
 
 const nativeCoverageNote =
-  'Note: TypeScript 7 native engine coverage can differ from the JS engine. Rerun with --engine js to compare findings.';
+  'Note: TypeScript 7 native engine coverage can differ from the JS engine (and js-yaml-unsafe-schema requires the JS engine). Rerun with --engine js to compare findings.';
 
 // auto and js use TypeScript 6; native runs only when asked for. Loading the JS
 // engine binds the shared rules to TypeScript 6, so it is required only when native is not chosen.
@@ -353,6 +356,7 @@ function runFixMode(
   if (values.onlyIds.length) {
     return applyChosenFixes(result.findings, values.onlyIds, {
       json: format === 'json',
+      skippedFiles: result.skippedFiles,
       checker: 'sec',
       project: historyProject,
       roots,
@@ -458,7 +462,9 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
     result.skippedFiles = [...(result.skippedFiles ?? []), ...fileReport.skippedFiles];
   }
   if (values.fix) {
-    const incomplete = incompleteDependencyCoverage(result);
+    // Named IDs explicitly authorize independent edits. Keep the coverage loss in their receipt.
+    const skipped = values.onlyIds.length ? undefined : fileReport.skippedFiles?.[0];
+    const incomplete = incompleteDependencyCoverage(result) ?? (skipped && `the scan skipped ${skipped.file}`);
     if (incomplete) {
       console.error(terminalSafe(`Cannot apply security fixes because ${incomplete}. No fixes applied.`));
       return 2;
