@@ -51,6 +51,25 @@ function commitFixture(directory: string) {
   );
 }
 
+test('workspace fix scope excludes a linked package pruned by the scan boundary', (context) => {
+  const root = tempProject(context, {
+    'package.json': '{"workspaces":["packages/*","web"]}',
+    'packages/app/package.json': '{"name":"web"}',
+    'packages/app/orders.ts': 'export const orders = [];\n',
+  });
+  const outside = tempProject(context, { 'package.json': '{"name":"outside"}' });
+  fs.symlinkSync(outside, path.join(root, 'web'), process.platform === 'win32' ? 'junction' : 'dir');
+  const guard = fixScopeGuard({ directory: root, workspace: ['web'] });
+  assert.ok(guard);
+  const change = { line: 1, before: 'export const orders = [];', after: 'export const orders = [1];' };
+  assert.equal(guard.allowsChange({ ...change, file: 'packages/app/orders.ts' }), true);
+  assert.equal(guard.allowsChange({ ...change, file: 'web/orders.ts' }), false);
+  assert.throws(
+    () => fixScopeGuard({ directory: root, workspace: ['./web'] }),
+    /must stay within the configured project/,
+  );
+});
+
 test('fix applies the named directory, config and workspace together', (context) => {
   const root = tempProject(context, {
     'project/package.json': '{"workspaces":["packages/*"]}',

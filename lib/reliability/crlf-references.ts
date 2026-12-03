@@ -9,6 +9,8 @@ import type {
   FunctionExpression,
   Identifier,
   Node,
+  ParameterDeclaration,
+  ReturnStatement,
   SourceFile,
   VariableDeclaration,
 } from 'typescript';
@@ -115,7 +117,10 @@ function localFunction(expression: Expression | undefined, scan: Scan): LocalFun
   const declarations = scan.checker.getSymbolAtLocation(value)?.declarations ?? [];
   for (const declaration of declarations) {
     if (declaration.getSourceFile().fileName !== scan.sourceFile.fileName) return;
-    if (ts.isFunctionDeclaration(declaration) && declaration.body) return declaration;
+    if (ts.isFunctionDeclaration(declaration) && declaration.body) {
+      if (declaration.name && references(declaration.name, declaration, scan.sourceFile, scan).some(isWritten)) return;
+      return declaration;
+    }
     if (ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)) {
       const initializer = unwrapExpression(declaration.initializer);
       return isFunctionValue(initializer) ? initializer : undefined;
@@ -123,8 +128,46 @@ function localFunction(expression: Expression | undefined, scan: Scan): LocalFun
   }
 }
 
+function runtimeParameters(fn: LocalFunction): readonly ParameterDeclaration[] {
+  const first = fn.parameters[0];
+  return first && ts.isIdentifier(first.name) && first.name.text === 'this' ? fn.parameters.slice(1) : fn.parameters;
+}
+
+function blockHasReturnOrThrow(root: Node): boolean {
+  let found = false;
+  const visit = (node: Node): void => {
+    if (found || ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(root, visit);
+  return found;
+}
+
+function hasAbruptFinallyOverride(returnNode: ReturnStatement, fn: LocalFunction): boolean {
+  let current: Node | undefined = returnNode.parent;
+  while (current && current !== fn) {
+    const parent: Node | undefined = current.parent;
+    if (
+      parent &&
+      ts.isTryStatement(parent) &&
+      parent.finallyBlock &&
+      (current === parent.tryBlock || current === parent.catchClause) &&
+      blockHasReturnOrThrow(parent.finallyBlock)
+    ) {
+      return true;
+    }
+    current = parent;
+  }
+  return false;
+}
+
 export {
   constInitializer,
+  hasAbruptFinallyOverride,
   identifierBinding,
   isConstDeclaration,
   isFunctionValue,
@@ -132,5 +175,6 @@ export {
   localFunction,
   outermost,
   references,
+  runtimeParameters,
 };
 export type { LocalFunction, Scan };
