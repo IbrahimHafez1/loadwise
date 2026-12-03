@@ -47,16 +47,19 @@
           "a11y-aria-hidden-focus",
           "a11y-button-missing-type",
           "a11y-clickable-non-interactive",
+          "a11y-data-table-missing-headers",
           "a11y-heading-level-skipped",
           "a11y-html-missing-lang",
           "a11y-iframe-missing-title",
           "a11y-img-missing-alt",
           "a11y-input-missing-autocomplete",
           "a11y-invalid-aria",
+          "a11y-invalid-id-reference",
           "a11y-link-text-not-descriptive",
           "a11y-media-autoplay",
           "a11y-missing-form-label",
           "a11y-positive-tabindex",
+          "a11y-svg-image-missing-name",
           "a11y-viewport-zoom-disabled",
           "angular-bypass-security-trust",
           "angular-default-change-detection",
@@ -70,7 +73,9 @@
           "array-repeated-find",
           "array-repeated-membership",
           "assignment-in-condition",
+          "async-array-predicate",
           "async-callback-unhandled-rejection",
+          "async-promise-executor",
           "async-route-unhandled-rejection",
           "auth-route-without-rate-limit",
           "await-before-early-exit",
@@ -203,6 +208,7 @@
           "nest-validation-without-whitelist",
           "next-image-any-remote-host",
           "next-server-env-in-client",
+          "next-server-fetch-waterfall",
           "node-event-listener-leak",
           "node-sync-compression-in-async",
           "node-sync-crypto-in-async",
@@ -629,16 +635,19 @@
                 "a11y-aria-hidden-focus",
                 "a11y-button-missing-type",
                 "a11y-clickable-non-interactive",
+                "a11y-data-table-missing-headers",
                 "a11y-heading-level-skipped",
                 "a11y-html-missing-lang",
                 "a11y-iframe-missing-title",
                 "a11y-img-missing-alt",
                 "a11y-input-missing-autocomplete",
                 "a11y-invalid-aria",
+                "a11y-invalid-id-reference",
                 "a11y-link-text-not-descriptive",
                 "a11y-media-autoplay",
                 "a11y-missing-form-label",
                 "a11y-positive-tabindex",
+                "a11y-svg-image-missing-name",
                 "a11y-viewport-zoom-disabled",
                 "angular-bypass-security-trust",
                 "angular-default-change-detection",
@@ -652,7 +661,9 @@
                 "array-repeated-find",
                 "array-repeated-membership",
                 "assignment-in-condition",
+                "async-array-predicate",
                 "async-callback-unhandled-rejection",
+                "async-promise-executor",
                 "async-route-unhandled-rejection",
                 "auth-route-without-rate-limit",
                 "await-before-early-exit",
@@ -785,6 +796,7 @@
                 "nest-validation-without-whitelist",
                 "next-image-any-remote-host",
                 "next-server-env-in-client",
+                "next-server-fetch-waterfall",
                 "node-event-listener-leak",
                 "node-sync-compression-in-async",
                 "node-sync-crypto-in-async",
@@ -1242,6 +1254,27 @@
         }
       },
       "minProperties": 1,
+      "additionalProperties": false
+    },
+    "security": {
+      "type": "object",
+      "description": "Optional trusted imports for review guidance on security findings.",
+      "properties": {
+        "trustedBindings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "module": { "type": "string", "pattern": "^[A-Za-z0-9_@./:#-]+$" },
+              "export": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+              "use": { "enum": ["auth-route-middleware", "redirect-target-predicate"] }
+            },
+            "required": ["module", "export", "use"],
+            "additionalProperties": false
+          }
+        }
+      },
       "additionalProperties": false
     },
     "maintainability": {

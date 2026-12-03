@@ -110,6 +110,15 @@ async function chooseEditor(available: string[]): Promise<string> {
   }
 }
 
+export function editorEnvironment(): NodeJS.ProcessEnv {
+  const env = { ...process.env };
+  if (process.platform === 'win32') {
+    env.ELECTRON_RUN_AS_NODE = '1';
+    delete env.VSCODE_DEV;
+  }
+  return env;
+}
+
 export function editorLauncher(product: Product): EditorLauncher {
   const launcher = locate(product);
   if (launcher) return launcher;
