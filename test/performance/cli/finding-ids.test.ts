@@ -5,7 +5,7 @@ import path from 'node:path';
 import ts from 'typescript';
 import type { Node, SourceFile } from 'typescript';
 import test from 'node:test';
-import { assignFindingIds } from '../../../lib/performance/cli/finding-ids.js';
+import { assignFindingIds, findingBaseIds } from '../../../lib/performance/cli/finding-ids.js';
 import { assignFindingIds as assignMaintFindingIds } from '../../../lib/maintainability/cli/finding-ids.js';
 import type { Finding } from '../../../lib/shared/types.js';
 import os from 'node:os';
@@ -39,6 +39,16 @@ test('a finding on a unique line keeps the id that hashes rule, file and line te
   assert.equal(finding.id, sha([rule, 'b.ts', call]));
   const [maint] = assignMaintFindingIds([{ ...finding, file: 'b.ts', id: undefined }], root);
   assert.equal(maint.id, finding.id);
+});
+
+test('configured edits change the selection ID without changing the baseline fingerprint', (context) => {
+  const root = tempProject(context, { 'b.ts': fn('a').join('\n') });
+  const [finding] = findingsOn(root, 'b.ts');
+  const original = [{ ...finding, fixSelectionKey: 'budget=100' }];
+  const updated = [{ ...finding, fixSelectionKey: 'budget=200' }];
+  assert.notDeepEqual(ids(assignFindingIds(original, root)), ids(assignFindingIds(updated, root)));
+  assert.deepEqual(findingBaseIds(original, root), findingBaseIds([finding], root));
+  assert.deepEqual(findingBaseIds(updated, root), findingBaseIds([finding], root));
 });
 
 test('identical lines in differently named functions keep their ids when a copy is added above', (context) => {

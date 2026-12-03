@@ -52,7 +52,8 @@ function fixArgument(context: ServerContext, value: unknown): WorkspaceFix | und
     changes,
     ...(sourceSnapshot && { sourceSnapshot }),
     note: typeof value.note === 'string' ? value.note : undefined,
-    requiresReview: value.requiresReview === true,
+    requiresReview: value.requiresReview === true || value.requiresExplicitSelection === true,
+    ...(value.requiresExplicitSelection === true && { requiresExplicitSelection: true }),
   };
 }
 
@@ -132,9 +133,15 @@ async function applyEdit(context: ServerContext, { edit, createdFiles }: FixEdit
 
 async function applyFix(context: ServerContext, value: unknown): Promise<void> {
   const fix = fixArgument(context, value);
-  if (!fix) return context.connection.window.showWarningMessage('Loadwise could not read this fix.');
+  const { window } = context.connection;
+  if (!fix) return window.showWarningMessage('Loadwise could not read this fix.');
+  if (fix.requiresExplicitSelection) {
+    const apply = { title: 'Apply fix' };
+    const choice = await window.showWarningMessage(fix.note ?? 'Review this Loadwise edit before applying it.', apply);
+    if (choice?.title !== apply.title) return;
+  }
   const result = fixEdit(fix, context.fixWorkspace());
-  if (result.edit === undefined) return context.connection.window.showWarningMessage(result.error);
+  if (result.edit === undefined) return window.showWarningMessage(result.error);
   await applyEdit(context, result, 'Loadwise could not apply the fix.');
 }
 

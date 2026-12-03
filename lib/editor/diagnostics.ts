@@ -17,23 +17,12 @@ import { insideRoot, isRealPathInside } from './workspace-paths.js';
 import { editorSnapshotFileLimit, resolveSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
 import { ruleDocUrl } from '../shared/reporting/rule-docs.js';
 import type { EditorDocument, LocatedSite } from './editor-document.js';
-import type { Finding, FindingFix, FixChange, FixSourceSnapshot } from '../shared/types.js';
+import type { Finding, FindingFix } from '../shared/types.js';
 import type { Comparison, CodeComparison } from './types/comparison.js';
 import type { DismissalEntry } from './types/dismissal.js';
 import type { FixExample } from './types/fix-example.js';
-
-/** A change with the absolute file it applies to. */
-export interface WorkspaceChange extends FixChange {
-  filename: string;
-}
-
-/** A site fix whose files are all inside the workspace folder. */
-export interface WorkspaceFix {
-  changes: WorkspaceChange[];
-  sourceSnapshot?: FixSourceSnapshot;
-  note: string | undefined;
-  requiresReview: boolean;
-}
+import type { WorkspaceChange, WorkspaceFix } from './types/workspace-fix.js';
+export type { WorkspaceChange, WorkspaceFix } from './types/workspace-fix.js';
 
 /** What the server remembers of a published finding. */
 export interface DiagnosticAnchor {
@@ -330,7 +319,8 @@ function workspaceFix(rootPath: string, fix: FindingFix | undefined): WorkspaceF
     changes,
     ...(sourceSnapshot && { sourceSnapshot }),
     note: typeof fix.note === 'string' ? fix.note : undefined,
-    requiresReview: fix.requiresReview === true,
+    requiresReview: fix.requiresReview === true || fix.requiresExplicitSelection === true,
+    ...(fix.requiresExplicitSelection === true && { requiresExplicitSelection: true }),
   };
 }
 

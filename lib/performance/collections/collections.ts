@@ -4,6 +4,8 @@ import { isMethodCall, syncCallback } from './collection-bindings.js';
 import { checkCollectionAssignment } from './collection-copy.js';
 import { checkFind, checkMembership, checkRebuiltLookup } from './collection-lookups.js';
 import { checkReducer } from './collection-reduce.js';
+import { checkDefaultNumericSort } from './sort-extreme.js';
+import { checkArrayDrain } from './array-drains.js';
 import type { CallExpression } from 'typescript';
 import type { PerformanceRuleContext } from '../../shared/types.js';
 
@@ -22,6 +24,11 @@ function checkCollectionCall(call: CallExpression, context: PerformanceRuleConte
       return checkMembership(call, context);
     case 'reduce':
       return checkReducer(call, context);
+    case 'shift':
+      return checkArrayDrain(call, context);
+    case 'sort':
+    case 'toSorted':
+      return checkDefaultNumericSort(call, context);
   }
 }
 

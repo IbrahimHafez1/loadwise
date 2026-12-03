@@ -1,0 +1,168 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { writeResolvedFileAtomic } from '../system/atomic-write.js';
+import { errorCode } from '../system/error-code.js';
+
+const cacheFilename = /^[0-9a-f]{64}\.json$/;
+const temporaryCacheFilename = /^\.[0-9a-f]{64}\.json\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
+
+function recordPrefix(name: string): string {
+  return `{"kind":"loadwise-scan-cache/v1","key":"${name.slice(0, -'.json'.length)}","report":`;
+}
+
+function isGeneratedCacheFile(filename: string): boolean {
+  const name = path.basename(filename);
+  return temporaryCacheFilename.test(name) || (cacheFilename.test(name) && ownedCacheRecord(filename) !== undefined);
+}
+
+function trustedAncestor(
+  entry: fs.Stats,
+  uid: number | undefined,
+  cacheOwned: boolean,
+  isCacheDirectory: boolean,
+): boolean {
+  // System-owned path aliases such as macOS /var are allowed above the selected root.
+  if (!entry.isDirectory()) return entry.isSymbolicLink() && uid !== undefined && entry.uid === 0 && !cacheOwned;
+  if (uid === undefined) return true;
+  if (entry.uid !== uid && (cacheOwned || entry.uid !== 0)) return false;
+  // Sticky shared ancestors such as /tmp protect user-owned children against replacement.
+  if (entry.mode & 0o022 && (cacheOwned || !(entry.mode & 0o1000))) return false;
+  return !isCacheDirectory || (entry.mode & 0o077) === 0;
+}
+
+function trustedCacheAncestors(directory: string): boolean {
+  const uid = process.getuid?.();
+  const customRoot = path.dirname(directory);
+  for (let current = directory; ; current = path.dirname(current)) {
+    const entry = fs.lstatSync(current, { throwIfNoEntry: false });
+    const isCacheDirectory = current === directory;
+    const cacheOwned = isCacheDirectory || current === customRoot;
+    if (entry && !trustedAncestor(entry, uid, cacheOwned, isCacheDirectory)) return false;
+    if (path.dirname(current) === current) return true;
+  }
+}
+
+function createCacheDirectories(parent: string, missing: readonly string[], canonical: string): boolean {
+  for (const name of missing) {
+    parent = path.join(parent, name);
+    try {
+      fs.mkdirSync(parent, { mode: 0o700 });
+    } catch (error) {
+      if (errorCode(error) !== 'EEXIST') return false;
+    }
+    if (!fs.lstatSync(parent).isDirectory() || !trustedCacheAncestors(canonical)) return false;
+  }
+  return true;
+}
+
+function trustedCacheDirectory(requested: string, create = false): string | undefined {
+  const directory = path.resolve(requested);
+  try {
+    if (!trustedCacheAncestors(directory)) return;
+    // Resolve existing parents even before the first report has created its cache directory.
+    const missing: string[] = [];
+    let current = directory;
+    while (!fs.lstatSync(current, { throwIfNoEntry: false })) {
+      missing.unshift(path.basename(current));
+      current = path.dirname(current);
+    }
+    const parent = fs.realpathSync.native(current);
+    const canonical = path.join(parent, ...missing);
+    if (canonical !== directory && !trustedCacheAncestors(canonical)) return;
+    if (create && !createCacheDirectories(parent, missing, canonical)) return;
+    return canonical;
+  } catch {
+    return;
+  }
+}
+
+function trustedCacheEntry(entry: fs.Stats): boolean {
+  const uid = process.getuid?.();
+  return (
+    entry.isFile() && entry.nlink === 1 && (uid === undefined || (entry.uid === uid && (entry.mode & 0o077) === 0))
+  );
+}
+
+function withTrustedCacheFile<Result>(
+  filename: string,
+  updateTimestamp: boolean,
+  visit: (descriptor: number, opened: fs.Stats) => Result | undefined,
+): Result | undefined {
+  try {
+    const entry = fs.lstatSync(filename, { throwIfNoEntry: false });
+    if (!entry || !trustedCacheEntry(entry)) return;
+    const { O_RDONLY, O_RDWR, O_NOFOLLOW, O_NONBLOCK } = fs.constants;
+    // Windows needs a writable handle to update the entry's timestamp.
+    const access = updateTimestamp && process.platform === 'win32' ? O_RDWR : O_RDONLY;
+    const descriptor = fs.openSync(filename, access | (O_NOFOLLOW ?? 0) | (O_NONBLOCK ?? 0));
+    try {
+      const opened = fs.fstatSync(descriptor);
+      if (!trustedCacheEntry(opened) || opened.dev !== entry.dev || opened.ino !== entry.ino) return;
+      const prefix = Buffer.from(recordPrefix(path.basename(filename)));
+      const header = Buffer.alloc(prefix.length);
+      if (fs.readSync(descriptor, header, 0, header.length, 0) !== prefix.length || !header.equals(prefix)) return;
+      return visit(descriptor, opened);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+  } catch {
+    return;
+  }
+}
+
+function ownedCacheRecord(filename: string): fs.Stats | undefined {
+  // Retention only needs the bounded ownership header. The full report can be large.
+  return withTrustedCacheFile(filename, false, (_descriptor, opened) => opened);
+}
+
+function readCacheEntry<Result>(filename: string, isValid: (value: unknown) => value is Result): Result | undefined {
+  return withTrustedCacheFile(filename, true, (descriptor) => {
+    let record: unknown;
+    try {
+      record = JSON.parse(fs.readFileSync(descriptor, 'utf8'));
+    } catch {
+      return;
+    }
+    if (!record || typeof record !== 'object' || !('report' in record) || !isValid(record.report)) return;
+    const now = new Date();
+    fs.futimesSync(descriptor, now, now);
+    return record.report;
+  });
+}
+
+function writeCacheEntry(
+  directory: string,
+  name: string,
+  report: unknown,
+  maxEntries: number,
+  protectedEntries: (directory: string) => ReadonlySet<string> | undefined,
+): void {
+  try {
+    // The cache directory may have changed while the checker ran.
+    if (trustedCacheDirectory(directory, true) !== directory) return;
+    const tracked = protectedEntries(directory);
+    if (!tracked || tracked.has(name)) return;
+    const filename = path.join(directory, name);
+    const entry = fs.lstatSync(filename, { throwIfNoEntry: false });
+    if (entry && !ownedCacheRecord(filename)) return;
+    writeResolvedFileAtomic(filename, recordPrefix(name) + JSON.stringify(report) + '}', 0o600);
+    const candidates = fs.readdirSync(directory).filter((file) => cacheFilename.test(file) && !tracked.has(file));
+    if (candidates.length <= maxEntries) return;
+    const entries = candidates
+      .flatMap((file) => {
+        const target = path.join(directory, file);
+        const stat = ownedCacheRecord(target);
+        return stat ? [{ target, stat }] : [];
+      })
+      .sort((first, second) => second.stat.mtimeMs - first.stat.mtimeMs);
+    for (const { target, stat } of entries.slice(maxEntries)) {
+      const current = fs.lstatSync(target, { throwIfNoEntry: false });
+      if (current && trustedCacheEntry(current) && current.dev === stat.dev && current.ino === stat.ino)
+        fs.rmSync(target, { force: true });
+    }
+  } catch {
+    // A cache that cannot be written only costs speed.
+  }
+}
+
+export { isGeneratedCacheFile, readCacheEntry, trustedCacheDirectory, writeCacheEntry };

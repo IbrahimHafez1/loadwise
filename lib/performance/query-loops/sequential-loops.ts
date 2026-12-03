@@ -151,6 +151,7 @@ const mutatingMethods = new Set([
   'update',
   'updateMany',
   'delete',
+  'del',
   'deleteMany',
   'insert',
   'create',

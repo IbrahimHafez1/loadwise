@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkOptions } from './check-options.js';
-import { loadSettings } from './config.js';
+import { configFileName, loadSettings } from './config.js';
 import { isRecord } from './system/is-record.js';
 import { realTarget } from './system/real-target.js';
 import { selectPillars, runPillars } from './reporting/pillars.js';
@@ -33,6 +33,7 @@ interface CheckValues {
   help?: boolean;
   json?: boolean;
   review?: boolean;
+  watch?: boolean;
   format?: string;
   online?: boolean;
   'include-contextual'?: boolean;
@@ -81,6 +82,17 @@ function parseCheckArgs(args: readonly string[]) {
     throw new Error('Choose either --staged or --changed-since.');
   }
   const format = resolveFormat(values, true);
+  if (values.watch) {
+    if (
+      values.review ||
+      values.staged ||
+      values.uncommitted ||
+      values['changed-since'] !== undefined ||
+      baselineOptions.writeBaseline
+    )
+      throw new Error('--watch cannot be combined with --review, --write-baseline, or Git change filters.');
+    if (format !== 'text' && format !== 'json') throw new Error('--watch supports text and JSON output.');
+  }
   const directory = path.resolve(positionals[0] ?? '.');
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory())
     throw new Error('Expected a project directory.');
@@ -431,6 +443,23 @@ async function runCheck(
   if (values.help) {
     console.log(usage);
     return 0;
+  }
+  if (values.watch) {
+    const { watchCheck } = await import('./check-watch.js');
+    const endOfOptions = args.indexOf('--');
+    const scanArgs = args.filter(
+      (argument, index) => argument !== '--watch' || (endOfOptions !== -1 && index > endOfOptions),
+    );
+    const inputFiles = [
+      options.settings.filename ?? path.join(directory, configFileName),
+      options.baselineOptions.baseline && resolveBaselineFile(options.baselineOptions.baseline, directory),
+    ];
+    return watchCheck({
+      args: scanArgs,
+      directory,
+      format: format === 'json' ? 'json' : 'text',
+      dependencyFiles: inputFiles.filter((item): item is string => typeof item === 'string'),
+    });
   }
   if (format === 'text') printScanScope(options);
   const runs = await scanCheck(options);

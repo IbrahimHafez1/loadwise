@@ -38,6 +38,7 @@ const reasonsByRule = {
     'the shared verification harness scans loose files without compiler options; a configured-project CLI test in error-values-semantics.test.ts covers approval, runtime cause, rescan, and byte stability',
   'throw-non-error':
     'requires a configured project snapshot and review-level approval; covered by error-values-semantics.test.ts and language-server.test.ts',
+  'a11y-media-autoplay': 'offers a reviewed edit covered by accessibility media-autoplay tests',
 };
 
 export { reasonsByRule as notYetVerified };
