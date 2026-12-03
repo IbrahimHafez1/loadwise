@@ -5,7 +5,16 @@ import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { referencesOf } from '../auth-crypto/shared.js';
 import { declarationsOf, declaredInDefaultLibrary, unwrap } from '../exposure/frontend-security.js';
 import { isReassigned } from '../taint/guards.js';
-import type { Block, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type {
+  ArrowFunction,
+  Block,
+  CallExpression,
+  Expression,
+  FunctionExpression,
+  Identifier,
+  Node,
+  SourceFile,
+} from 'typescript';
 import type { SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
 
 const ruleId = 'escape-replace-incomplete';
@@ -235,11 +244,25 @@ interface ChainWalk {
   seen: Set<Node>;
 }
 
-function returnsUnchangedElement(callback: Expression | undefined, context: SecurityRuleContext): boolean {
+function singleReturnedExpression(
+  callback: Expression | undefined,
+): { mapper: ArrowFunction | FunctionExpression; returned: Expression } | undefined {
   const mapper = unwrap(callback);
-  if (!mapper || (!ts.isArrowFunction(mapper) && !ts.isFunctionExpression(mapper))) return false;
-  if (mapper.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) return false;
-  if (ts.isFunctionExpression(mapper) && mapper.asteriskToken) return false;
+  if (!mapper || (!ts.isArrowFunction(mapper) && !ts.isFunctionExpression(mapper))) return;
+  if (mapper.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) return;
+  if (ts.isFunctionExpression(mapper) && mapper.asteriskToken) return;
+  const body = mapper.body;
+  const returned = ts.isBlock(body)
+    ? body.statements.length === 1 && ts.isReturnStatement(body.statements[0]) && body.statements[0].expression
+    : body;
+  const value = returned && unwrap(returned);
+  return value ? { mapper, returned: value } : undefined;
+}
+
+function returnsUnchangedElement(callback: Expression | undefined, context: SecurityRuleContext): boolean {
+  const result = singleReturnedExpression(callback);
+  if (!result) return false;
+  const { mapper, returned } = result;
   const [element] = mapper.parameters;
   if (
     !element ||
@@ -249,15 +272,21 @@ function returnsUnchangedElement(callback: Expression | undefined, context: Secu
     element.initializer
   )
     return false;
-  const body = mapper.body;
-  const returned = ts.isBlock(body)
-    ? body.statements.length === 1 && ts.isReturnStatement(body.statements[0]) && body.statements[0].expression
-    : body;
-  const value = returned && unwrap(returned);
   return (
-    !!value &&
-    ts.isIdentifier(value) &&
-    context.checker.getSymbolAtLocation(value)?.declarations?.includes(element) === true
+    ts.isIdentifier(returned) && context.checker.getSymbolAtLocation(returned)?.declarations?.includes(element) === true
+  );
+}
+
+function returnsBackslashFreeLiteral(callback: Expression | undefined, context: SecurityRuleContext): boolean {
+  const result = singleReturnedExpression(callback);
+  if (!result) return false;
+  const value = constantValue(result.returned, context);
+  return (
+    (ts.isStringLiteralLike(value) && !value.text.includes(BACKSLASH)) ||
+    ts.isNumericLiteral(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
   );
 }
 
@@ -272,12 +301,10 @@ function escapedByCall(
   const method = methodName(call);
   const nameNode = ts.isIdentifier(callee) ? callee : method?.nameNode;
   if (!nameNode || !declaredInDefaultLibrary(nameNode, walk.context)) return true;
-  if (
-    method?.name === 'map' &&
-    isStandardArrayCall(call, walk.context.checker) &&
-    !returnsUnchangedElement(call.arguments[0], walk.context)
-  )
-    return false;
+  if (method?.name === 'map' && isStandardArrayCall(call, walk.context.checker)) {
+    if (returnsBackslashFreeLiteral(call.arguments[0], walk.context)) return true;
+    if (!returnsUnchangedElement(call.arguments[0], walk.context)) return false;
+  }
   if (ts.isIdentifier(callee) && BACKSLASH_FREE_RESULTS.has(callee.text)) return true;
   const input = ts.isIdentifier(callee) ? call.arguments[0] : method?.receiver;
   return input !== undefined && next(input);
