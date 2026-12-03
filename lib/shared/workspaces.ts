@@ -5,7 +5,7 @@ import path from 'node:path';
 import { globExpression } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
-import { isTempRoot } from './project-root.js';
+import { isTempRoot, realDirectory } from './project-root.js';
 import * as ts from 'typescript';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { workspaceGitEntries } from '../maintainability/cli/git-inventory.js';
@@ -422,14 +422,6 @@ function workspaceSourceEntry(directory: string, subpath: string): string | unde
     }
   }
   return undefined;
-}
-
-function realDirectory(directory: string): string {
-  try {
-    return fs.realpathSync.native(directory);
-  } catch {
-    return path.resolve(directory);
-  }
 }
 
 // A selector is a package name or a path to its folder, relative to the working directory or to the

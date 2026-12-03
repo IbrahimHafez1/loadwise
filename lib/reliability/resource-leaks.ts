@@ -4,7 +4,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { calleeName } from '../performance/analysis/call-syntax.js';
 import { walkNodes } from './walk.js';
-import { isIgnoredSource } from './source-helpers.js';
+import { findingAt, isIgnoredSource } from './source-helpers.js';
 import { checkIntervals, enclosingFunction, isIntervalCall } from './resource-leak-intervals.js';
 import type {
   BindingElement,
@@ -563,11 +563,6 @@ function acquisitionMessage(acquisition: Acquisition, state: LeakState): string 
   return `\`${name}.${release}()\` is not in a finally block, so an error before it leaves ${what} unreleased and ${consequence}. ${remedy}`;
 }
 
-function findingAt(sourceFile: SourceFile, file: string, node: Node, ruleId: string, message: string): Finding {
-  const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-  return { file, line: position.line + 1, column: position.character + 1, ruleId, message };
-}
-
 function checkAcquisitions(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]): void {
   if (!acquisitionWords.test(sourceFile.text)) return;
   const isPlaywrightTestFile = importsModule(sourceFile, (moduleName) => moduleName === '@playwright/test');
@@ -593,7 +588,6 @@ export { checkResourceLeaks };
 // Shared with the child-process rule, which resolves imports and finds uses of a local the same way.
 export {
   declaringStatement,
-  findingAt,
   importedReference,
   importsModule,
   noMethods,

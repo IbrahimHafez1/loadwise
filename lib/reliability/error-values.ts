@@ -2,8 +2,8 @@
 // value that is not an Error, and a log line that keeps the message but loses the stack.
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
-import { isIgnoredSource } from './source-helpers.js';
-import { findingAt, insideNestedFunction, outermostWrapper } from './resource-leaks.js';
+import { findingAt, isIgnoredSource } from './source-helpers.js';
+import { insideNestedFunction, outermostWrapper } from './resource-leaks.js';
 import { errorCausePlan, planErrorCause } from './error-cause-plan.js';
 import type { CauseFinding } from './error-cause-plan.js';
 import { planThrownString, throwStringPlan } from './throw-string-plan.js';
@@ -13,6 +13,7 @@ import {
   resolveImportedBinding,
   staticMemberName,
   staticPropertyName,
+  symbolOf,
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
 import type { Block, CatchClause, Expression, Identifier, Node, SourceFile, ThrowStatement } from 'typescript';
@@ -63,13 +64,6 @@ function isGlobalErrorConstructor(identifier: Identifier, checker: CheckerAdapte
   );
 }
 
-function referencedSymbol(identifier: Identifier, checker: CheckerAdapter): object | undefined {
-  const parent = identifier.parent;
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-    ? checker.getShorthandAssignmentValueSymbol(parent)
-    : checker.getSymbolAtLocation(identifier);
-}
-
 // With a checker the binding decides, so a parameter, variable or nested catch that reuses the name is another value.
 function readsCaughtError(
   node: Node,
@@ -78,7 +72,7 @@ function readsCaughtError(
   checker: CheckerAdapter | undefined,
 ): node is Identifier {
   if (!ts.isIdentifier(node) || node.text !== caught.name) return false;
-  if (checker && caught.symbol) return referencedSymbol(node, checker) === caught.symbol;
+  if (checker && caught.symbol) return symbolOf(node, checker) === caught.symbol;
   const isPropertyName = ts.isPropertyAccessExpression(node.parent) && node.parent.name === node;
   return !isPropertyName && !isShadowedByNestedCatch(node, caught.name, clause);
 }

@@ -6,14 +6,14 @@ import { declaredWorkspaceDirectories as workspaceDirectories } from '../workspa
 import type { SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../types.js';
 
-export type ExecutionRuntime = 'node-server' | 'browser' | 'cli-tooling' | 'test-fixture' | 'unknown';
+type ExecutionRuntime = 'node-server' | 'browser' | 'cli-tooling' | 'test-fixture' | 'unknown';
 
-export interface ExecutionContext {
+interface ExecutionContext {
   runtime: ExecutionRuntime;
   reasons: string[];
 }
 
-export type TestPathKind = 'test-file' | 'test-directory' | 'fixture' | 'helper' | 'e2e';
+type TestPathKind = 'test-file' | 'test-directory' | 'fixture' | 'helper' | 'e2e';
 
 const TEST_FILE_PATTERN = /[.-](?:i?(?:spec|test)|int-spec|test-d)\.[cm]?[jt]sx?$/i;
 const TEST_DIRECTORY_PATTERN = /(?:^|\/)(?:tests?|specs?|__tests__|integration-tests?|test-d|type-tests|dtslint)\//i;

@@ -32,7 +32,7 @@ export function reportRows({ pillar, root, repositoryDirectory, report }: Report
   }));
 }
 
-export interface CoverageNote {
+interface CoverageNote {
   pillar: FormatPillar;
   reason: string;
   file?: string;

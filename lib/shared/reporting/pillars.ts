@@ -495,4 +495,4 @@ async function runSharedSourceCheck(
   return { reports: Object.fromEntries(keys.map((key, index) => [key, reports[index]])) };
 }
 
-export { pillarNames, pillars, registeredRuleIds, selectPillars, runPillars, runChecker, spawnChecker };
+export { pillars, registeredRuleIds, selectPillars, runPillars, runChecker, spawnChecker };

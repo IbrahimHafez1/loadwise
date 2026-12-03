@@ -21,13 +21,13 @@ import {
   typeScriptFile,
   readOnlyArrayMembers,
   arrayCopyIndent,
-  skipParentheses,
   outerParenthesized,
   nearestFunctionOrFile,
   bindingNames,
   bindsName,
   isAssignmentTarget,
 } from './collection-helpers.js';
+import { skipParentheses } from '../analysis/call-syntax.js';
 
 interface AccumulatorDeclaration {
   declaration: VariableDeclaration;

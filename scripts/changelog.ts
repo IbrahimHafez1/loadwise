@@ -153,4 +153,4 @@ function main(): number {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) process.exitCode = main();
 
-export { SECTIONS, parseFragment, readFragments, foldFragments, releaseLinks };
+export { parseFragment, readFragments, foldFragments, releaseLinks };

@@ -6,6 +6,7 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { pathToFileURL } from 'node:url';
 import { testFiles } from '../../scripts/test-files.js';
+import { slowSuiteWeights } from '../../scripts/test-weights.js';
 import { createGlobMatcher, globExpression } from '../../lib/shared/system/glob.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
@@ -212,19 +213,65 @@ test('an incremental build ignores orphaned tests and reports missing output for
 test('CI shards run every suite exactly once from a compiled-only checkout', (context) => {
   const { fixtures, runTests } = runnerFixture(context);
   const names = [];
-  for (let index = 1; index <= 3; index++) {
-    const run = runTests(`--ci-shard=${index}/3`);
-    assert.ifError(run.error);
-    assert.equal(run.status, 0, run.stderr);
-    names.push(...Array.from(run.stdout.matchAll(/^ok \d+ - (linked runner fixture \d+)$/gm), (match) => match[1]));
+  for (const shardCount of [3, 4]) {
+    const shardNames = [];
+    for (let index = 1; index <= shardCount; index++) {
+      const run = runTests(`--ci-shard=${index}/${shardCount}`);
+      assert.ifError(run.error);
+      assert.equal(run.status, 0, run.stderr);
+      shardNames.push(
+        ...Array.from(run.stdout.matchAll(/^ok \d+ - (linked runner fixture \d+)$/gm), (match) => match[1]),
+      );
+    }
+    assert.deepEqual(shardNames.sort(), fixtures.map(({ name }) => name).sort(), `${shardCount} shards`);
+    names.push(...shardNames);
   }
-  assert.deepEqual(names.sort(), fixtures.map(({ name }) => name).sort());
+  assert.equal(names.length, fixtures.length * 2);
   const empty = runTests('--ci-shard=1/4294967296');
   assert.equal(empty.status, 0, empty.stderr);
   assert.equal(empty.stdout, '');
   const invalid = runTests('--ci-shard=4/3');
   assert.equal(invalid.status, 1);
   assert.match(invalid.stderr, /Expected --ci-shard/);
+});
+
+test('every weighted slow suite is a test file that a runner glob runs', () => {
+  const compiledPaths = new Set(compiledTests.map(({ compiled }) => compiled));
+  const missing = Object.keys(slowSuiteWeights).filter((name) => !compiledPaths.has(`dist/test/${name}.test.js`));
+  assert.deepEqual(missing, []);
+});
+
+test('weighted CI shards keep each suite in one shard and spread the slow suites', (context) => {
+  const { directory, runTests } = runnerFixture(context);
+  const slowNames = Object.keys(slowSuiteWeights);
+  const lightNames = Array.from({ length: 40 }, (_, index) => `shared/light-${index}`);
+  const suites = [...slowNames, ...lightNames].map((name) => {
+    const file = `dist/test/${name}.test.js`;
+    fs.mkdirSync(path.dirname(path.join(directory, file)), { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, file),
+      `require('node:test')(${JSON.stringify(`weighted ${name}`)}, () => {});`,
+    );
+    return { name, file };
+  });
+  const shardCount = 4;
+  const assignments = new Map<string, number>();
+  for (let index = 1; index <= shardCount; index++) {
+    // A subset reaches the same assignment as the full list, so only the selected files need to exist.
+    const run = runTests(`--ci-shard=${index}/${shardCount}`, ...suites.map(({ file }) => file));
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    for (const [, name] of run.stdout.matchAll(/^ok \d+ - weighted (.+)$/gm)) {
+      assert.equal(assignments.has(name), false, `${name} ran twice`);
+      assignments.set(name, index);
+    }
+  }
+  assert.deepEqual([...assignments.keys()].sort(), suites.map(({ name }) => name).sort());
+
+  const loads = Array.from({ length: shardCount }, () => 0);
+  for (const name of slowNames) loads[(assignments.get(name) ?? 0) - 1] += slowSuiteWeights[name];
+  const largestWeight = Math.max(...Object.values(slowSuiteWeights));
+  assert.ok(Math.max(...loads) - Math.min(...loads) <= largestWeight, `slow suite loads ${loads.join(', ')}`);
 });
 
 test('glob matcher handles nested brace alternatives, flat braces, and unmatched braces', () => {

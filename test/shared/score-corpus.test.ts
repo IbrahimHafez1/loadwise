@@ -4,24 +4,20 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { packagePath } from '../../lib/shared/package-root.js';
-import { formatScorecard } from '../../scripts/scorecard.js';
+import { buildScorecard, classifyStatus, formatCoverageSection, formatScorecard } from '../../scripts/scorecard.js';
+import { createBoundedCapture, spawnWithBoundedOutput } from '../../scripts/bounded-spawn.js';
 import {
   MINIMUM_LABELS_FOR_FLOOR,
   PRECISION_FLOOR,
-  buildScorecard,
-  classifyStatus,
   countDeltas,
   findBelowFloor,
   findBelowMinPrecision,
   findRegressions,
-  formatCoverageSection,
   labelStates,
   main,
   normalizeFile,
   overallPrecision,
   parseArgs,
-  createBoundedCapture,
-  spawnWithBoundedOutput,
   parseMinPrecision,
   parseScan,
   scoreUnits,

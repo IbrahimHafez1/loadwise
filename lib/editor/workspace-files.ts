@@ -8,7 +8,7 @@ import { samePathSpelling } from './workspace-paths.js';
 import { isNamedConfigFile } from '../security/files/index.js';
 
 /** What a changed file means for the folder's scans. */
-export type FileChangeKind = 'source' | 'config' | 'dismissals' | 'ignored';
+type FileChangeKind = 'source' | 'config' | 'dismissals' | 'ignored';
 
 const sourceSuffixes = new Set(
   'js jsx ts tsx mjs mts cjs cts py go java cs rs rb php kt kts c h cc cpp cxx hpp hh hxx'.split(' '),

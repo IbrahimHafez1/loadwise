@@ -59,7 +59,7 @@ export interface AnalyzedSource {
 }
 
 /** A file a worker thread could not analyse, with the reason. */
-export interface FailedSource {
+interface FailedSource {
   failure: string;
   parseErrors?: undefined;
   facts?: undefined;

@@ -29,6 +29,8 @@ npm run build
 node --import ./dist/test/manual-session.js --test dist/test/shared/fix-resilience.test.js
 ```
 
+The property-based fuzz tests use [fast-check](https://fast-check.dev) and live in `test/shared/fuzz-properties.test.ts`. Run them with `node --import ./dist/test/manual-session.js --test dist/test/shared/fuzz-properties.test.js`. A failure prints the seed and a shrunk counterexample; turn the counterexample into a plain regression test.
+
 For the language server and editor module tests:
 
 ```sh
@@ -69,6 +71,8 @@ For everyday development, use the focused regression tests above and run `npm ru
 The public rule scorecard is a snapshot. `npm run bench:scorecard` renders it from saved scores and labels without scanning repositories. Refresh it when publishing new accuracy measurements. Read precision and recall alongside the sample counts and known misses.
 
 The corpus expects pinned checkouts from `bench/corpus/manifest.json` under `../loadwise-corpus/<name>`. Check the run's skipped-project list before interpreting results. The existing precision floor is 80% for default-level rules with at least ten reported findings, subject to the recorded exceptions. See [PERFORMANCE.md](PERFORMANCE.md) for the timing methodology.
+
+The **scanner benchmark trends** workflow runs the scanner, security, trace and pattern benchmarks weekly on main and on manual dispatch, and compares each run with the previous successful one on the same branch. Two measurement notes record decisions that are not repeated in CI: [bench/maintainability-syntax.md](bench/maintainability-syntax.md) covers the native syntax pilot for the maintainability scanner, and [bench/ci-apple-silicon.md](bench/ci-apple-silicon.md) covers the macOS jobs in full CI.
 
 To repeat the optional six-package ORM declaration integration, run the commands below. The fixture typechecks the application, compares exact diagnostic locations and checks that clean controls stay quiet.
 
@@ -128,6 +132,10 @@ npm run bench:recall
 - Add a changelog fragment instead of editing `CHANGELOG.md`: one file `changes/<short-kebab-slug>.md` with `section: Added|Changed|Deprecated|Removed|Fixed|Security` in its frontmatter and the entry text as the body, written like a `CHANGELOG.md` bullet without the leading `- `. [changes/README.md](changes/README.md) has an example. This keeps open pull requests from conflicting over the same lines.
 - Do not commit built `.js` / `.cjs` artifacts or `.tgz` archives (they are gitignored).
 
+## Continuous integration
+
+`CI passed` is the only check the `main` branch requires. It passes when every job in `.github/workflows/check.yml` succeeded or was skipped as the run's scope expects. Pushes to `main` run the full matrix. A pull request runs a scoped set: the Linux Node 24 shards always run, Windows and Node 22 run only when the change touches CI, packaging, editor, script or other platform-sensitive paths, and macOS runs only with the `full-ci` label. To force the full matrix, including macOS and the ARM64 VSIX, add the `full-ci` label and re-run all jobs. When hosted runners are busy (the run's first job waited more than two minutes for a runner), the tests run in the single `tests (serial)` job instead of the Linux shards.
+
 ## Pull request scope and conflicts
 
 Keep a pull request to one or two rules. A refactor that touches many rules or shared code goes in its own pull request, so it can be reviewed and reverted on its own.
@@ -156,9 +164,13 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 
    When npm has no `gitHead`, run **release** manually from the default branch with `release-tag` and the original `source-run-id`. The resume verifies the public npm version against the original tarball and passes the verified commit and integrity to Sentry. It requires the original tarball and editor artifacts. Uploading symbols for releases with source maps requires the original tag run's map artifact.
 
+### Signing an older release
+
+A release published before signing existed has no `loadwise-<version>.sigstore.json` asset. Once per such release, run the **sign published release** workflow manually with `release-tag`. It checks every VSIX against the digest GitHub recorded and the npm tarball against the registry integrity, signs them with a custom predicate (not build provenance, since this workflow did not build them), and uploads the bundle. It stops without changes when the bundle already exists. [Verifying release signatures](docs/release-signatures.md)
+
 ### Editor registry preflight
 
-GitHub Releases is the existing distribution channel. Before a maintainer publishes to the Visual Studio Marketplace or Open VSX, confirm access to the `IbrahimHafez1` publisher or namespace and the `IbrahimHafez1.loadwise` listing on each registry. Keep the same extension ID, license, description and repository link as the packaged extension. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX publishing](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions) · [Open VSX namespace access](https://github.com/eclipse-openvsx/openvsx/wiki/Namespace-Access)
+The desktop extension is not published to the Visual Studio Marketplace or Open VSX. GitHub Releases is the only distribution channel, and `loadwise editor setup` installs from it. The preflight below is for a maintainer who later decides to publish to a registry. Before publishing, confirm access to the `IbrahimHafez1` publisher or namespace and the `IbrahimHafez1.loadwise` listing on each registry. Keep the same extension ID, license, description and repository link as the packaged extension. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX publishing](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions) · [Open VSX namespace access](https://github.com/eclipse-openvsx/openvsx/wiki/Namespace-Access)
 
 Use GitHub CLI 2.75.0 or later (which includes asset digests in `gh release view --json assets`) and Python 3.11 or later to check the six assets from one verified GitHub release before any registry upload. Replace `v0.8.0` with the release under review.
 

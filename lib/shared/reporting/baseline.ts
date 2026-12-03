@@ -335,11 +335,4 @@ function baselineNoteLines({ hidden, stale }: { hidden: number; stale: number | 
   return lines;
 }
 
-export {
-  DEFAULT_BASELINE_NAME,
-  applyBaselineOptions,
-  baselineForScan,
-  baselineNoteLines,
-  extractBaselineFlags,
-  resolveBaselineFile,
-};
+export { applyBaselineOptions, baselineForScan, baselineNoteLines, extractBaselineFlags, resolveBaselineFile };

@@ -7,7 +7,7 @@ import type { SchemaOrm, SchemaTable } from '../types/schema-model.js';
 
 export type ConditionProperty = PropertyAssignment | ShorthandPropertyAssignment;
 
-export interface ConditionTarget {
+interface ConditionTarget {
   site: QuerySite;
   table: SchemaTable;
   column: string;
@@ -15,7 +15,7 @@ export interface ConditionTarget {
   node: Node;
 }
 
-export interface ConditionExtra {
+interface ConditionExtra {
   operator?: string;
   expression?: string;
   insensitive?: boolean;
@@ -38,7 +38,7 @@ export function newSite(orm: SchemaOrm, node: Node): QuerySite {
 
 export { unwrap };
 
-export function isScalarType(type: TypeAdapter): boolean {
+function isScalarType(type: TypeAdapter): boolean {
   if (type.isUnion()) return (type.types ?? []).every(isScalarType);
   if (scalarFlags.some((flag) => type.flags & ts.TypeFlags[flag])) return true;
   return type.getSymbol()?.name === 'Date';

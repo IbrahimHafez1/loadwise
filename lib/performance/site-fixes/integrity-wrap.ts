@@ -6,7 +6,7 @@ import type { TextEdit } from '../../shared/types.js';
 
 // What wrapStatements wraps: the statements from `first` to `last`, the lines around them, and the
 // edits inside.
-export interface WrapRequest {
+interface WrapRequest {
   text: string;
   sourceFile: SourceFile;
   first: Node;
@@ -16,7 +16,7 @@ export interface WrapRequest {
   replacements: TextEdit[];
 }
 
-export interface WrappedStatements {
+interface WrappedStatements {
   edits: TextEdit[];
   reindented: boolean;
 }

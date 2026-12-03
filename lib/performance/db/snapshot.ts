@@ -109,4 +109,4 @@ function writeSnapshot(filename: string, snapshot: SchemaSnapshot) {
   fs.writeFileSync(filename, JSON.stringify(snapshot, null, 2) + '\n');
 }
 
-export { snapshotVersion, measureRoundTrip, snapshotTables, buildSnapshot, writeSnapshot };
+export { measureRoundTrip, snapshotTables, buildSnapshot, writeSnapshot };

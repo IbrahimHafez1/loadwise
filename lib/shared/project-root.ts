@@ -61,4 +61,4 @@ function relativeToBase(base: string, file: string): string {
   return relativeFile.split(path.sep).join('/');
 }
 
-export { isTempRoot, relativeToBase, safeExists };
+export { isTempRoot, realDirectory, relativeToBase, safeExists };

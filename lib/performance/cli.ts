@@ -6,8 +6,7 @@ import { formatImpact } from './cli/impact.js';
 import { notifyEditor } from '../shared/agent/notify-editor.js';
 import { runAgentCommand } from '../shared/agent/agent-init.js';
 import { parseCommand, readJsonFile, showHelp } from './cli/cli-arguments.js';
-import { printResult, scanFilter } from './cli/cli-output.js';
-import { projectDirectory, relativeToCwd, sourcePolicy, workspaceTarget } from './cli/cli-policy.js';
+import { printResult } from './cli/cli-output.js';
 import { checkCode } from './cli/cli-scan.js';
 import { terminalSafe } from '../shared/system/terminal-safe.js';
 
@@ -122,4 +121,4 @@ async function main(args: readonly string[]): Promise<number> {
   return checkCode(sourceArgs, printResult, baselineOptions);
 }
 
-export { main, runPolyglot, sourcePolicy, workspaceTarget, projectDirectory, scanFilter, relativeToCwd };
+export { main, runPolyglot };

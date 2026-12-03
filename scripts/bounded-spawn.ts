@@ -4,7 +4,7 @@ const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 export const MAX_OUTPUT_BYTES = 1024 * 1024 * 1024;
 const MAX_STDERR_BYTES = 4096;
 
-export interface BoundedCapture {
+interface BoundedCapture {
   push(chunk: Buffer | string): void;
   text(): string;
   readonly truncated: boolean;
@@ -54,7 +54,7 @@ export function createBoundedCapture(maxBytes: number): BoundedCapture {
   };
 }
 
-export interface CapturedRun {
+interface CapturedRun {
   stdout: string;
   status: number | null;
 }

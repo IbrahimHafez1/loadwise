@@ -413,4 +413,4 @@ function check(call: CallExpression, context: SecurityRuleContext) {
   else reportValue(condition, context, sanitizerReason(context));
 }
 
-export { check, ruleId };
+export { check };

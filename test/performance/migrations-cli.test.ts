@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { describe, test } from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
@@ -29,18 +29,25 @@ function write(root: string, name: string, text: string) {
   fs.writeFileSync(path.join(root, name), text);
 }
 
+// Asynchronous so the independent subtests below can run their CLI processes side by side.
 function migrations(cwd: string, ...args: string[]) {
-  const result = spawnSync(process.execPath, ['-e', RUNNER, '--', ...args], {
-    cwd,
-    encoding: 'utf8',
-    env: { ...process.env, DATABASE_URL: SENTINEL_DATABASE_URL },
-    timeout: 60_000,
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((resolve, reject) => {
+    const child = spawn(process.execPath, ['-e', RUNNER, '--', ...args], {
+      cwd,
+      env: { ...process.env, DATABASE_URL: SENTINEL_DATABASE_URL },
+      timeout: 60_000,
+    });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.setEncoding('utf8').on('data', (chunk: string) => (stdout += chunk));
+    child.stderr.setEncoding('utf8').on('data', (chunk: string) => (stderr += chunk));
+    child.on('error', reject);
+    child.on('close', (code) => resolve({ code, stdout, stderr }));
   });
-  return { code: result.status, stdout: result.stdout, stderr: result.stderr };
 }
 
-describe('loadwise rel migrations', () => {
-  test('SQLite reports unprotected rebuilds and unsupported syntax without PostgreSQL lock findings', (context) => {
+describe('loadwise rel migrations', { concurrency: true }, () => {
+  test('SQLite reports unprotected rebuilds and unsupported syntax without PostgreSQL lock findings', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-migration-');
     const files = ['01-fresh.sql', '02-destructive.sql', '03-safe.sql', '04-filtered.sql', '05-unsupported.sql'];
     write(
@@ -82,7 +89,7 @@ describe('loadwise rel migrations', () => {
       files[4],
       'ALTER TABLE orders ALTER COLUMN amount SET NOT NULL;\nCREATE INDEX CONCURRENTLY index_name ON orders (amount);\n',
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', ...files);
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', ...files);
     assert.equal(result.code, 1, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.scannedFiles, files.length);
@@ -97,7 +104,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite rebuilds need a full copy and a complete foreign-key check sequence', (context) => {
+  test('SQLite rebuilds need a full copy and a complete foreign-key check sequence', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-rebuild-');
     const cases = [
       { name: 'enabled', before: ["PRAGMA foreign_keys = 'ON';"] },
@@ -146,7 +153,7 @@ describe('loadwise rel migrations', () => {
         ].join('\n'),
       );
     }
-    const result = migrations(root, '--dialect', 'sqlite', '--json', ...cases.map(({ name }) => `${name}.sql`));
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', ...cases.map(({ name }) => `${name}.sql`));
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -169,7 +176,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite matches implicit creates to main-qualified drops and keeps other schemas separate', (context) => {
+  test('SQLite matches implicit creates to main-qualified drops and keeps other schemas separate', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-create-schema-');
     write(
       root,
@@ -186,7 +193,7 @@ describe('loadwise rel migrations', () => {
         'DROP TABLE reverse;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'schemas.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'schemas.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -195,7 +202,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite rebuilds compare resolved table identities across mixed qualifiers', (context) => {
+  test('SQLite rebuilds compare resolved table identities across mixed qualifiers', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-rebuild-schemas-');
     const cases = [
       { file: 'mixed.sql', drop: 'MAIN.original' },
@@ -219,7 +226,7 @@ describe('loadwise rel migrations', () => {
         ].join('\n'),
       );
     }
-    const result = migrations(root, '--dialect', 'sqlite', '--json', ...cases.map(({ file }) => file));
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', ...cases.map(({ file }) => file));
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -228,7 +235,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite resolves unqualified changes to a tracked temp table before main', (context) => {
+  test('SQLite resolves unqualified changes to a tracked temp table before main', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-temp-shadow-');
     write(
       root,
@@ -245,12 +252,12 @@ describe('loadwise rel migrations', () => {
         'DROP TABLE temp.moved_entries;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'shadow.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'shadow.sql');
     assert.equal(result.code, 0, result.stdout || result.stderr);
     assert.deepEqual(JSON.parse(result.stdout).findings, []);
   });
 
-  test('SQLite tracks temp shadows without treating conditional creates as new tables', (context) => {
+  test('SQLite tracks temp shadows without treating conditional creates as new tables', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-conditional-temp-');
     write(
       root,
@@ -267,7 +274,7 @@ describe('loadwise rel migrations', () => {
         'DROP TABLE temporary;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'conditional.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'conditional.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -276,7 +283,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite treats a restored table as existing after a rebuild', (context) => {
+  test('SQLite treats a restored table as existing after a rebuild', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-rebuild-later-drop-');
     const rebuild = (copy: string, destructive: string) =>
       [
@@ -297,7 +304,7 @@ describe('loadwise rel migrations', () => {
       'rename.sql',
       rebuild('INSERT INTO replacement SELECT id FROM original;', 'ALTER TABLE original RENAME TO archived;'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'drop.sql', 'rename.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'drop.sql', 'rename.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -310,7 +317,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite unsupported savepoint rollback cannot leave stale creation evidence', (context) => {
+  test('SQLite unsupported savepoint rollback cannot leave stale creation evidence', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-savepoint-boundary-');
     write(
       root,
@@ -325,14 +332,14 @@ describe('loadwise rel migrations', () => {
         'COMMIT;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.ok(findings.some(({ line, ruleId }) => line === 5 && ruleId === 'migration-unparsed'));
     assert.ok(findings.some(({ line, ruleId }) => line === 6 && ruleId === 'migration-breaking-drop'));
   });
 
-  test('SQLite savepoint rollback preserves tables created before the savepoint', (context) => {
+  test('SQLite savepoint rollback preserves tables created before the savepoint', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-savepoint-fresh-');
     write(
       root,
@@ -350,7 +357,7 @@ describe('loadwise rel migrations', () => {
         'COMMIT;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'fresh.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'fresh.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -359,7 +366,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite treats directly recreated existing names as existing tables', (context) => {
+  test('SQLite treats directly recreated existing names as existing tables', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-recreated-name-');
     write(
       root,
@@ -375,7 +382,7 @@ describe('loadwise rel migrations', () => {
         'DROP TABLE new_only;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'recreated.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'recreated.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -390,7 +397,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite clears reverted creation evidence after rolling back an outermost savepoint', (context) => {
+  test('SQLite clears reverted creation evidence after rolling back an outermost savepoint', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-outer-savepoint-');
     write(
       root,
@@ -403,13 +410,13 @@ describe('loadwise rel migrations', () => {
         'DROP TABLE main.original;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.ok(findings.some(({ line, ruleId }) => line === 5 && ruleId === 'migration-breaking-drop'));
   });
 
-  test('SQLite restores table identities on rollback and keeps changes after commit', (context) => {
+  test('SQLite restores table identities on rollback and keeps changes after commit', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-rollback-');
     const statements = [
       'CREATE TABLE scratch (id INTEGER);',
@@ -426,7 +433,7 @@ describe('loadwise rel migrations', () => {
       'DROP TABLE pending;',
     ];
     write(root, 'rollback.sql', statements.join('\n'));
-    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -435,7 +442,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQLite source migrations use driver hints and report their SQL location', (context) => {
+  test('SQLite source migrations use driver hints and report their SQL location', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-code-migration-');
     write(root, 'package.json', '{"dependencies":{"better-sqlite3":"12","typeorm":"0.3"}}');
     write(
@@ -449,7 +456,7 @@ describe('loadwise rel migrations', () => {
         '}',
       ].join('\n'),
     );
-    const result = migrations(root, '--json');
+    const result = await migrations(root, '--json');
     assert.equal(result.code, 1, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.equal(report.scannedFiles, 1);
@@ -459,20 +466,20 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('configured SQLite migration bodies stay inside the selected roots after resolving links', (context) => {
+  test('configured SQLite migration bodies stay inside the selected roots after resolving links', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-contained-root-');
     const separate = tempDirectory(context, 'loadwise-sqlite-separate-root-');
     const fixture = path.join(separate, '01-example.sql');
     write(separate, '01-example.sql', 'DROP TABLE example;');
     fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
     write(root, 'drizzle.config.ts', "export default { dialect: 'sqlite', out: './linked-migrations' };");
-    const automatic = migrations(root, '--json');
+    const automatic = await migrations(root, '--json');
     assert.equal(automatic.code, 0, automatic.stderr);
     assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 0, findings: [] });
     assert.match(automatic.stderr, /could not be resolved inside the selected roots/);
 
     for (const input of [fixture, separate]) {
-      const explicit = migrations(root, '--dialect', 'sqlite', '--json', input);
+      const explicit = await migrations(root, '--dialect', 'sqlite', '--json', input);
       assert.equal(explicit.code, 1, explicit.stderr);
       const report = JSON.parse(explicit.stdout);
       assert.equal(report.scannedFiles, 1);
@@ -483,7 +490,7 @@ describe('loadwise rel migrations', () => {
     }
   });
 
-  test('SQLite rebuilds with a conflict policy that can skip rows still report the original drop', (context) => {
+  test('SQLite rebuilds with a conflict policy that can skip rows still report the original drop', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-conflict-');
     const file = 'rebuild.sql';
     write(
@@ -501,7 +508,7 @@ describe('loadwise rel migrations', () => {
         'PRAGMA foreign_keys = ON;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlite', '--json', file);
+    const result = await migrations(root, '--dialect', 'sqlite', '--json', file);
     assert.equal(result.code, 1, result.stderr);
     const report = JSON.parse(result.stdout);
     assert.deepEqual(
@@ -510,7 +517,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQL Server only flags known offline index builds on existing tables', (context) => {
+  test('SQL Server only flags known offline index builds on existing tables', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-migrations-');
     write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');
     write(
@@ -526,7 +533,7 @@ describe('loadwise rel migrations', () => {
         'CREATE SPATIAL INDEX [unknown] ON [dbo].[orders] ([location]);',
       ].join('\n'),
     );
-    const { code, stdout, stderr } = migrations(root, '--dialect', 'sqlserver', '--json');
+    const { code, stdout, stderr } = await migrations(root, '--dialect', 'sqlserver', '--json');
     assert.equal(code, 1, stderr);
     const findings: Finding[] = JSON.parse(stdout).findings;
     assert.deepEqual(
@@ -537,21 +544,21 @@ describe('loadwise rel migrations', () => {
       ],
     );
     assert.ok(findings.every(({ fix }) => fix === undefined));
-    assert.deepEqual(JSON.parse(migrations(root, '--json').stdout).findings, findings);
+    assert.deepEqual(JSON.parse((await migrations(root, '--json')).stdout).findings, findings);
   });
 
-  test('inferred SQL Server migrations preserve selected-root containment', (context) => {
+  test('inferred SQL Server migrations preserve selected-root containment', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-contained-root-');
     const separate = tempDirectory(context, 'loadwise-sqlserver-separate-root-');
     write(separate, '01-example.sql', 'CREATE INDEX example_idx ON dbo.example(id);');
     fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
     write(root, 'knexfile.js', "module.exports = { migrations: { directory: './linked-migrations' } };");
     write(root, 'package.json', '{"dependencies":{"mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}');
-    const automatic = migrations(root, '--json');
+    const automatic = await migrations(root, '--json');
     assert.equal(automatic.code, 0, automatic.stderr);
     assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 0, findings: [] });
     assert.match(automatic.stderr, /Skipped 1 SQL Server migration.*inside the selected roots/);
-    const explicit = migrations(root, '--dialect', 'sqlserver', '--json', separate);
+    const explicit = await migrations(root, '--dialect', 'sqlserver', '--json', separate);
     assert.equal(explicit.code, 1, explicit.stderr);
     const report = JSON.parse(explicit.stdout);
     assert.equal(report.scannedFiles, 1);
@@ -561,7 +568,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQL Server checks TypeORM literal index statements without parsing them as PostgreSQL', (context) => {
+  test('SQL Server checks TypeORM literal index statements without parsing them as PostgreSQL', async (context) => {
     const root = tempDirectory(context, 'loadwise-typeorm-sqlserver-');
     write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');
     write(
@@ -579,7 +586,7 @@ describe('loadwise rel migrations', () => {
       }
     `,
     );
-    const result = migrations(root, '--json');
+    const result = await migrations(root, '--json');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -589,7 +596,7 @@ describe('loadwise rel migrations', () => {
     assert.match(findings[0].message, /orders_idx/);
   });
 
-  test('a SQL Server metadata fallback keeps the previous SQLite read boundary', (context) => {
+  test('a SQL Server metadata fallback keeps the previous SQLite read boundary', async (context) => {
     const root = tempDirectory(context, 'loadwise-migration-fallback-root-');
     const separate = tempDirectory(context, 'loadwise-migration-separate-root-');
     write(separate, '01-example.sql', 'CREATE INDEX example_idx ON example(id);');
@@ -599,24 +606,24 @@ describe('loadwise rel migrations', () => {
     write(root, 'drizzle.config.ts', "export default { dialect: 'postgresql', out: './drizzle' };");
     write(root, 'drizzle/01-local.sql', 'SELECT 1;');
 
-    const automatic = migrations(root, '--json');
+    const automatic = await migrations(root, '--json');
     assert.equal(automatic.code, 0, automatic.stderr);
     assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 1, findings: [] });
     assert.match(automatic.stderr, /Skipped 1 PostgreSQL migration.*inside the selected roots/);
 
-    const explicit = migrations(root, '--dialect', 'postgres', '--json', separate);
+    const explicit = await migrations(root, '--dialect', 'postgres', '--json', separate);
     assert.equal(explicit.code, 1, explicit.stderr);
     const report = JSON.parse(explicit.stdout);
     assert.equal(report.scannedFiles, 1);
     assert.equal(report.findings[0].ruleId, 'migration-index-not-concurrent');
 
     write(root, 'package.json', '{"dependencies":{"pg":"8"}}');
-    const postgres = migrations(root, '--json');
+    const postgres = await migrations(root, '--json');
     assert.equal(postgres.code, 1, postgres.stderr);
     assert.equal(JSON.parse(postgres.stdout).scannedFiles, 2);
   });
 
-  test('SQL Server keeps default schema aliases contextual and module batches opaque', (context) => {
+  test('SQL Server keeps default schema aliases contextual and module batches opaque', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-batches-');
     write(
       root,
@@ -638,9 +645,9 @@ describe('loadwise rel migrations', () => {
         'CREATE INDEX standalone ON dbo.orders(id);',
       ].join('\n'),
     );
-    const scan = (...options: string[]) =>
+    const scan = async (...options: string[]) =>
       migrations(root, '--dialect', 'sqlserver', '--json', ...options, 'mixed.sql');
-    const summarize = ({ stdout }: ReturnType<typeof migrations>) => {
+    const summarize = ({ stdout }: Awaited<ReturnType<typeof migrations>>) => {
       const findings: Finding[] = JSON.parse(stdout).findings;
       return findings.map(({ ruleId, line, column, contextualReason }) => [
         ruleId,
@@ -649,14 +656,14 @@ describe('loadwise rel migrations', () => {
         Boolean(contextualReason),
       ]);
     };
-    const { code, stderr } = scan();
+    const { code, stderr } = await scan();
     assert.equal(code, 1, stderr);
     const ruleId = 'migration-sqlserver-offline-index';
-    assert.deepEqual(summarize(scan()), [
+    assert.deepEqual(summarize(await scan()), [
       [ruleId, 6, 1, false],
       [ruleId, 14, 1, false],
     ]);
-    assert.deepEqual(summarize(scan('--include-contextual')), [
+    assert.deepEqual(summarize(await scan('--include-contextual')), [
       [ruleId, 2, 1, true],
       [ruleId, 4, 1, true],
       [ruleId, 6, 1, false],
@@ -664,7 +671,7 @@ describe('loadwise rel migrations', () => {
     ]);
   });
 
-  test('SQL Server preserves bare BEGIN evidence and invalidates creation across database changes or rollback', (context) => {
+  test('SQL Server preserves bare BEGIN evidence and invalidates creation across database changes or rollback', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-context-');
     write(
       root,
@@ -687,7 +694,7 @@ describe('loadwise rel migrations', () => {
         'CREATE INDEX after_idx ON dbo.fresh_again(id);',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
+    const result = await migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -702,7 +709,7 @@ describe('loadwise rel migrations', () => {
     assert.match(findings[0].contextualReason ?? '', /collation/);
   });
 
-  test('SQL Server preserves creations before the active savepoint or outer transaction', (context) => {
+  test('SQL Server preserves creations before the active savepoint or outer transaction', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-savepoints-');
     write(
       root,
@@ -733,7 +740,7 @@ describe('loadwise rel migrations', () => {
         'END;',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
+    const result = await migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -746,7 +753,7 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('SQL Server resolves qualified creation against known and unknown database context', (context) => {
+  test('SQL Server resolves qualified creation against known and unknown database context', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-databases-');
     write(
       root,
@@ -768,7 +775,7 @@ describe('loadwise rel migrations', () => {
         'CREATE INDEX unicode_db_idx ON dbo.fresh(id);',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'identity.sql');
+    const result = await migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'identity.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -784,7 +791,7 @@ describe('loadwise rel migrations', () => {
     assert.match(findings[0].contextualReason ?? '', /database/i);
   });
 
-  test('SQL Server accepts Unicode identifiers and treats accent-only evidence as contextual', (context) => {
+  test('SQL Server accepts Unicode identifiers and treats accent-only evidence as contextual', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-unicode-');
     write(
       root,
@@ -799,7 +806,7 @@ describe('loadwise rel migrations', () => {
         'CREATE INDEX different_idx ON dbo.Orders(id);',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'names.sql');
+    const result = await migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'names.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -814,7 +821,7 @@ describe('loadwise rel migrations', () => {
     assert.match(findings[0].contextualReason ?? '', /collation/);
   });
 
-  test('SQL Server separates TRY and END headers without splitting CASE expressions', (context) => {
+  test('SQL Server separates TRY and END headers without splitting CASE expressions', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-blocks-');
     write(
       root,
@@ -837,7 +844,7 @@ describe('loadwise rel migrations', () => {
         'CREATE INDEX another_idx ON dbo.orders(id);',
       ].join('\n'),
     );
-    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'blocks.sql');
+    const result = await migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'blocks.sql');
     assert.equal(result.code, 1, result.stderr);
     const findings: Finding[] = JSON.parse(result.stdout).findings;
     assert.deepEqual(
@@ -854,20 +861,20 @@ describe('loadwise rel migrations', () => {
     );
   });
 
-  test('migration text reports sanitize file names and JSON preserves them', (context) => {
+  test('migration text reports sanitize file names and JSON preserves them', async (context) => {
     const root = temporaryProject(context);
     const file = 'prisma/migrations/20240102_\u007f/migration.sql';
     write(root, file, 'CREATE INDEX orders_id_idx ON orders (id);\n');
-    const text = migrations(root);
+    const text = await migrations(root);
     assert.equal(text.code, 1);
     assert.ok(text.stdout.includes(file.replace('\u007f', '\uFFFD')));
-    const json = migrations(root, '--json');
+    const json = await migrations(root, '--json');
     assert.ok(JSON.parse(json.stdout).findings.some((finding: Finding) => finding.file === file));
   });
 
-  test('without a baseline every migration is enforced, with one stderr hint', (context) => {
+  test('without a baseline every migration is enforced, with one stderr hint', async (context) => {
     const root = temporaryProject(context);
-    const { code, stdout, stderr } = migrations(root);
+    const { code, stdout, stderr } = await migrations(root);
     assert.equal(code, 1);
     assert.match(
       stdout,
@@ -878,19 +885,19 @@ describe('loadwise rel migrations', () => {
     assert.match(stderr, /All 1 migration file\(s\) are enforced\. Run `loadwise rel migrations --write-baseline`/);
   });
 
-  test('--write-baseline accepts existing files; only new ones fail; old findings are contextual', (context) => {
+  test('--write-baseline accepts existing files; only new ones fail; old findings are contextual', async (context) => {
     const root = temporaryProject(context);
-    const written = migrations(root, '--write-baseline');
+    const written = await migrations(root, '--write-baseline');
     assert.equal(written.code, 0);
     assert.match(written.stdout, /Wrote 1 migration file\(s\) to loadwise.migrations-baseline\.json\./);
 
-    const accepted = migrations(root);
+    const accepted = await migrations(root);
     assert.equal(accepted.code, 0);
     assert.equal(accepted.stderr, '');
     assert.match(accepted.stdout, /0 finding\(s\)\.\n1 contextual finding\(s\) available with --include-contextual\./);
 
     write(root, NEW_MIGRATION, 'CREATE INDEX orders_id_idx ON orders (id);\n');
-    const { code, stdout } = migrations(root, '--json', '--include-contextual');
+    const { code, stdout } = await migrations(root, '--json', '--include-contextual');
     assert.equal(code, 1);
     const result = JSON.parse(stdout);
     assert.equal(result.scannedFiles, 2);
@@ -901,7 +908,7 @@ describe('loadwise rel migrations', () => {
     assert.equal(byRule['migration-index-not-concurrent'].contextualReason, undefined);
     assert.equal(typeof byRule['migration-index-not-concurrent'].example.after, 'string');
 
-    const ignored = migrations(
+    const ignored = await migrations(
       root,
       '--ignore',
       'migration-index-not-concurrent',
@@ -911,17 +918,17 @@ describe('loadwise rel migrations', () => {
     assert.equal(ignored.code, 0);
   });
 
-  test('explicit paths are checked without discovery', (context) => {
+  test('explicit paths are checked without discovery', async (context) => {
     const root = temporaryProject(context);
     write(root, 'loose/add.sql', 'ALTER TABLE users ADD COLUMN state text NOT NULL;\n');
-    const { code, stdout } = migrations(root, 'loose/add.sql', '--dialect', 'postgres', '--json');
+    const { code, stdout } = await migrations(root, 'loose/add.sql', '--dialect', 'postgres', '--json');
     assert.equal(code, 1);
     const result = JSON.parse(stdout);
     assert.equal(result.scannedFiles, 1);
     assert.ok(result.findings.some((finding: Finding) => finding.ruleId === 'migration-not-null-without-default'));
   });
 
-  test('helper modules next to code migrations are neither counted nor baselined', (context) => {
+  test('helper modules next to code migrations are neither counted nor baselined', async (context) => {
     const root = tempDirectory(context, 'loadwise-migrations-cli-');
     write(root, 'package.json', '{"dependencies":{"pg":"8","typeorm":"0.3"}}');
     write(
@@ -934,24 +941,24 @@ describe('loadwise rel migrations', () => {
       'src/migrations/support/lock-timeout.ts',
       'export async function withLockTimeout(queryRunner) { await queryRunner.query("SET lock_timeout = \'5s\'"); }\n',
     );
-    const { stdout } = migrations(root, '--json');
+    const { stdout } = await migrations(root, '--json');
     assert.equal(JSON.parse(stdout).scannedFiles, 1);
-    const written = migrations(root, '--write-baseline');
+    const written = await migrations(root, '--write-baseline');
     assert.match(written.stdout, /Wrote 1 migration file\(s\)/);
   });
 
-  test('invalid input exits 2', (context) => {
+  test('invalid input exits 2', async (context) => {
     const root = temporaryProject(context);
-    const unknownRule = migrations(root, '--ignore', 'no-such-rule');
+    const unknownRule = await migrations(root, '--ignore', 'no-such-rule');
     assert.equal(unknownRule.code, 2);
     assert.match(unknownRule.stderr, /Unknown migration rule: no-such-rule/);
-    assert.equal(migrations(root, '--dialect', 'turso').code, 2);
-    assert.equal(migrations(root, '--baseline', 'missing.json').code, 2);
-    assert.equal(migrations(root, '--write-baseline', '--changed-since', 'main').code, 2);
-    assert.equal(migrations(root, '--unknown-flag').code, 2);
+    assert.equal((await migrations(root, '--dialect', 'turso')).code, 2);
+    assert.equal((await migrations(root, '--baseline', 'missing.json')).code, 2);
+    assert.equal((await migrations(root, '--write-baseline', '--changed-since', 'main')).code, 2);
+    assert.equal((await migrations(root, '--unknown-flag')).code, 2);
   });
 
-  test('--changed-since with an unresolvable ref exits 2 with the fetch hint', (context) => {
+  test('--changed-since with an unresolvable ref exits 2 with the fetch hint', async (context) => {
     const root = temporaryProject(context);
     const git = (...args: string[]) =>
       execFileSync('git', ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', ...args], {
@@ -961,13 +968,13 @@ describe('loadwise rel migrations', () => {
     git('init', '-q', '-b', 'main');
     git('add', '.');
     git('commit', '-q', '-m', 'base');
-    const missing = migrations(root, '--changed-since', 'origin/main');
+    const missing = await migrations(root, '--changed-since', 'origin/main');
     assert.equal(missing.code, 2);
     assert.match(missing.stderr, /fetch full history/);
-    assert.equal(migrations(root, '--changed-since=--output=x').code, 2);
+    assert.equal((await migrations(root, '--changed-since=--output=x')).code, 2);
 
     write(root, NEW_MIGRATION, "SET lock_timeout = '5s';\nDROP TABLE orders;\n");
-    const { code, stdout } = migrations(root, '--changed-since', 'main', '--json');
+    const { code, stdout } = await migrations(root, '--changed-since', 'main', '--json');
     assert.equal(code, 1);
     const result = JSON.parse(stdout);
     assert.deepEqual(
@@ -977,8 +984,8 @@ describe('loadwise rel migrations', () => {
     assert.equal(result.contextualFindingCount, 1);
   });
 
-  test('--help prints usage and exits 0', (context) => {
-    const { code, stdout } = migrations(temporaryProject(context), '--help');
+  test('--help prints usage and exits 0', async (context) => {
+    const { code, stdout } = await migrations(temporaryProject(context), '--help');
     assert.equal(code, 0);
     assert.match(stdout, /^Usage:\n {2}loadwise rel migrations /);
   });

@@ -2,7 +2,17 @@
 
 Keep the standalone ARM64 VSIX job. In four comparable successful main runs, it finished before the last test job. A replay that appended its work to either Mac shard saved no time and added up to 50 seconds. Separate jobs also let a maintainer retry a test shard without repackaging successful targets.
 
-The measured workflow runs a regular suite shard and a native-engine shard on each of two Apple Silicon runners. The ARM64 VSIX uses a third runner. [Main workflow](https://github.com/IbrahimHafez1/loadwise/blob/05fb49d4bbf0ca0a6c337ab09bca0a2a27c22210/.github/workflows/check.yml) · [Editor package workflow](https://github.com/IbrahimHafez1/loadwise/blob/05fb49d4bbf0ca0a6c337ab09bca0a2a27c22210/.github/workflows/editor-package.yml) · [Investigation #189](https://github.com/IbrahimHafez1/loadwise/issues/189)
+## Current layout
+
+[`check.yml`](../.github/workflows/check.yml) runs macOS only on the full-matrix path: on every push to main, and on a pull request only when it carries the `full-ci` label. Hosted macOS runners start one or two jobs at a time, so other pull requests leave them to main.
+
+- **Tests.** The `macos` job runs `tests (macos-latest, node 24, shard N/2)` on two Apple Silicon runners. Each shard runs its half of the regular suite and then its half of the native-engine performance and reliability tests from the same checkout and build. It depends only on the `scope` job, not on lint.
+- **VSIX.** [`editor-package.yml`](../.github/workflows/editor-package.yml) builds `darwin-x64` on `macos-15-intel` when macOS runs, and `darwin-arm64` on a separate `macos-latest` runner only when the full matrix also runs. The other arm64 targets follow the same full-matrix rule.
+- **Gate.** `CI passed` treats the macOS jobs as skipped when the scope turns them off.
+
+## December 2, 2026 measurement
+
+These numbers were taken at commit [`05fb49d`](https://github.com/IbrahimHafez1/loadwise/blob/05fb49d4bbf0ca0a6c337ab09bca0a2a27c22210/.github/workflows/check.yml), before scope selection moved out of the lint job (#1125) and before arm64 VSIX targets were limited to the full matrix (#1128). The two Mac test shards and the separate ARM64 VSIX runner match the current layout, but the dependency on lint no longer applies. [Editor package workflow at that commit](https://github.com/IbrahimHafez1/loadwise/blob/05fb49d4bbf0ca0a6c337ab09bca0a2a27c22210/.github/workflows/editor-package.yml) · [Investigation #189](https://github.com/IbrahimHafez1/loadwise/issues/189)
 
 | Successful main run                                                               | Dispatch to `CI passed` | Longest ARM wait | Last job before gate | Replay change on shard 1 / shard 2 |
 | --------------------------------------------------------------------------------- | ----------------------: | ---------------: | -------------------- | ---------------------------------: |
@@ -11,9 +21,9 @@ The measured workflow runs a regular suite shard and a native-engine shard on ea
 | [46896392108](https://github.com/IbrahimHafez1/loadwise/actions/runs/46896392108) |                1h05m05s |           14m08s | Ubuntu shard 2       |                            0s / 0s |
 | [46771043514](https://github.com/IbrahimHafez1/loadwise/actions/runs/46771043514) |                1h58m40s |           24m01s | Ubuntu shard 2       |                            0s / 0s |
 
-Full wall time was 42m18s at the median and 1h58m40s in the slowest run. Median ARM64 VSIX timing was 10m11s from dispatch to eligibility, 12m08s from eligibility to runner start, and 59s on the runner. Job eligibility is the later of job creation and lint completion when lint is a dependency. Queue time uses the Actions job start timestamp only when the API records a runner or a started step.
+Full wall time was 42m18s at the median and 1h58m40s in the slowest run. Median ARM64 VSIX timing was 10m11s from dispatch to eligibility, 12m08s from eligibility to runner start, and 59s on the runner. Job eligibility was the later of job creation and lint completion, because lint was then a dependency. Queue time uses the Actions job start timestamp only when the API records a runner or a started step.
 
-The December 2, 2026 snapshot covered the latest 12 completed main runs, the latest 12 successful main runs, and three issue references. The 12 latest completions were cancelled before any jobs appeared. Of the successful runs, six used the earlier parallel-main policy, two succeeded on retry, and the four above succeeded on their first attempt under serialized main. Only one of these four had all ARM queues below two minutes, and all four predate the latest package-smoke scoping change.
+The snapshot covered the latest 12 completed main runs, the latest 12 successful main runs, and three issue references. The 12 latest completions were cancelled before any jobs appeared. Of the successful runs, six used the earlier parallel-main policy, two succeeded on retry, and the four above succeeded on their first attempt under serialized main. Only one of these four had all ARM queues below two minutes, and all four predate the latest package-smoke scoping change.
 
 Five Mac test shards were cancelled after roughly 15 minutes without a runner. These failed-job retries kept all six successful VSIX jobs:
 
@@ -23,6 +33,6 @@ Five Mac test shards were cancelled after roughly 15 minutes without a runner. T
 | [Main 46864455628](https://github.com/IbrahimHafez1/loadwise/actions/runs/46864455628/attempts/2)       |                3s / 4m54s |               4s / 13m50s |                    30m05s |
 | [Main 46747322580](https://github.com/IbrahimHafez1/loadwise/actions/runs/46747322580/attempts/2)       |            5m04s / 10m00s |  Inherited from attempt 1 |                    37m44s |
 
-In the current layout, **Re-run failed jobs** retries the failed test shard or the failed package job and reevaluates the gate. Run 46896392108 verified both regular and native Mac shards, the ARM64 VSIX smoke and upload, and the presence of all six downloadable artifacts. [Run artifacts](https://github.com/IbrahimHafez1/loadwise/actions/runs/46896392108#artifacts)
+**Re-run failed jobs** retries the failed test shard or the failed package job and reevaluates the gate. Run 46896392108 verified both regular and native Mac shards, the ARM64 VSIX smoke and upload, and the presence of all six downloadable artifacts. [Run artifacts](https://github.com/IbrahimHafez1/loadwise/actions/runs/46896392108#artifacts)
 
 The replay uses attempt-specific Actions job records. It replaces the standalone ARM64 completion with the selected shard's completion plus the observed package time from editor dependency install through upload and job teardown. All other timestamps stay fixed. The replay cannot measure how removing a runner request would change scheduling. Any future comparison should use the same source commit across several low-demand and busy runs, verify both Mac suites and all six VSIX assets, and test independent suite and packaging failures with the existing CI gate and release workflow preserved.

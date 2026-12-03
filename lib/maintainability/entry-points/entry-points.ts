@@ -17,6 +17,7 @@ import type { Expression, Node, SourceFile } from 'typescript';
 import type { EntryPoints } from '../types/entry-points.js';
 import type { ImportedNames, ModuleImport } from '../types/module-usage.js';
 import type { SourceFacts } from '../types/source-facts.js';
+import { isRecord } from '../../shared/system/is-record.js';
 
 // The parts of a package.json the entry-point search reads.
 interface PackageManifest {
@@ -41,10 +42,6 @@ interface NestProject {
   root?: string;
   entryFile?: string;
   projects?: Record<string, NestProject>;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 const sourceExtensions = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];

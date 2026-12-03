@@ -644,4 +644,4 @@ async function run(argv: string[]): Promise<number> {
   }
 }
 
-export { run, usage, checkContracts };
+export { run, checkContracts };

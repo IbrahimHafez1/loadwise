@@ -368,7 +368,6 @@ function createFinding(
 
 export {
   MIGRATION_RULES,
-  OPERATION_KINDS,
   DYNAMIC_PLACEHOLDER_PREFIX,
   createOperation,
   containsPlaceholder,

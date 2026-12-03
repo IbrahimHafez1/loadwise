@@ -660,6 +660,6 @@ async function analyzeSourceCode(options: SourceCodeOptions, engine: string): Pr
 
 // Raw SQL index rules parse synchronously during the scan, and the WASM parser can only load
 // asynchronously.
-export async function loadSqlParser(): Promise<void> {
+async function loadSqlParser(): Promise<void> {
   return (await import('../sql/pg-parser.js')).ensureLoaded();
 }

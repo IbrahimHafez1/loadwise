@@ -9,7 +9,6 @@ import { testPathKind } from '../shared/analysis/execution-context.js';
 import { moduleExport } from './child-process.js';
 import type { RequireBindings } from './child-process.js';
 import {
-  findingAt,
   insideNestedFunction,
   isIntervalCall,
   isUsingDeclaration,
@@ -17,7 +16,7 @@ import {
   referenceKind,
   referencesTo,
 } from './resource-leaks.js';
-import { isAccess } from './source-helpers.js';
+import { findingAt, isAccess } from './source-helpers.js';
 import { walkNodes } from './walk.js';
 import type {
   AwaitExpression,

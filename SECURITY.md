@@ -14,6 +14,10 @@ Please report security vulnerabilities privately through [GitHub Security Adviso
 
 Include a brief description of the issue, steps to reproduce (or a minimal fixture), and any affected CLI flags or modes. You can expect an initial response within 72 hours and updates as a fix is prepared.
 
+## Verifying releases
+
+Releases carry a Sigstore attestation bundle named `loadwise-<version>.sigstore.json`. [Release signatures](docs/release-signatures.md) shows how to verify a download with the GitHub CLI.
+
 ## Scope
 
 Loadwise runs its source, configuration, trace and query-plan checks locally by default. The two opt-in network features are independent.

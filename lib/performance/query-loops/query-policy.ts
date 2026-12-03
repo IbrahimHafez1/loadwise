@@ -2,16 +2,13 @@ import fs from 'node:fs';
 import type { ScopePolicy } from '../../shared/types.js';
 import type { PerformancePolicy } from '../types/performance-policy.js';
 import { validateParallelReads } from './parallel-reads-policy.js';
+import { isRecord } from '../../shared/system/is-record.js';
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MODULE_NAME = /^(?:#|@(?:[\w-][\w.-]*)?\/)?[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/;
 
 function stableModuleName(value: unknown): value is string {
   return typeof value === 'string' && MODULE_NAME.test(value);
-}
-
-function record(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
 }
 
 function rejectDuplicateKeys(contents: string, label = 'query policy key') {
@@ -50,7 +47,7 @@ function isNameList(value: unknown): value is string[] {
 // Also validates the "performance" section of loadwise.config.json, which holds the same policy.
 function validateQueryPolicy(policy: unknown): PerformancePolicy {
   if (
-    !record(policy) ||
+    !isRecord(policy) ||
     !Object.keys(policy).length ||
     Object.keys(policy).some(
       (key) => !['prismaScopes', 'drizzleScopes', 'kyselyScopes', 'parallelReads', 'fireAndForget'].includes(key),
@@ -64,14 +61,14 @@ function validateQueryPolicy(policy: unknown): PerformancePolicy {
   for (const section of ['prismaScopes', 'drizzleScopes', 'kyselyScopes'] as const) {
     if (!(section in policy)) continue;
     const scopes = policy[section];
-    if (!record(scopes) || !Object.keys(scopes).length)
+    if (!isRecord(scopes) || !Object.keys(scopes).length)
       throw new TypeError('Expected a nonempty ' + section + ' policy.');
     const drizzle = section === 'drizzleScopes';
     const checkedScopes: [string, ScopePolicy][] = [];
     for (const [name, scope] of Object.entries(scopes)) {
       if (
         !NAME.test(name) ||
-        !record(scope) ||
+        !isRecord(scope) ||
         Object.keys(scope).sort().join(',') !== (drizzle ? 'export,field,from,tableFrom' : 'export,field,from') ||
         typeof scope.field !== 'string' ||
         !scope.field.length ||

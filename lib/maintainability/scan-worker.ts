@@ -1,6 +1,7 @@
 import { parentPort, workerData } from 'node:worker_threads';
 import { createResolver } from './cli/inputs.js';
 import { readSourceFiles, analyzeSource } from './analysis/analyze-source.js';
+import { errorMessage } from '../shared/system/error-code.js';
 import type { SourceAnalysis } from './types/source-analysis.js';
 import type { BatchReply, BatchRequest, ScanWorkerData } from './types/scan-worker.js';
 
@@ -12,10 +13,6 @@ const resolve = createResolver(root, new Set(jsFiles));
 // Each request is a batch of project-relative files; the reply keeps their order. A failure is
 // reported per file so the caller can raise the first one in file order, as a single-threaded scan
 // would.
-function describeFailure(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 // A rejection in an async listener would crash the worker without a reply, so any failure outside
 // the per-file analysis is reported for every file of the batch instead.
 port.on('message', async ({ batch, files, limits }: BatchRequest) => {
@@ -29,7 +26,7 @@ port.on('message', async ({ batch, files, limits }: BatchRequest) => {
           disk: entries[index],
         });
       } catch (error) {
-        return { failure: describeFailure(error) };
+        return { failure: errorMessage(error) };
       }
     });
     const reply: BatchReply = { batch, results };
@@ -37,7 +34,7 @@ port.on('message', async ({ batch, files, limits }: BatchRequest) => {
   } catch (error) {
     const reply: BatchReply = {
       batch,
-      results: files.map((): SourceAnalysis => ({ failure: describeFailure(error) })),
+      results: files.map((): SourceAnalysis => ({ failure: errorMessage(error) })),
     };
     port.postMessage(reply);
   }

@@ -53,12 +53,6 @@ const nonMutatingMembers = new Set([
 ]);
 export const arrayCopyIndent = '  ';
 
-export function skipParentheses(node: Node): Node {
-  let current = node;
-  while (ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
-}
-
 export function outerParenthesized(node: Node): Node {
   let current = node;
   while (ts.isParenthesizedExpression(current.parent)) current = current.parent;

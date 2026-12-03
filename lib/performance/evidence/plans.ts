@@ -1,4 +1,5 @@
 import type { Finding } from '../../shared/types.js';
+import { isRecord } from '../../shared/system/is-record.js';
 
 // An EXPLAIN document is untrusted JSON, so its parts are checked with these guards before they are
 // read.
@@ -45,10 +46,6 @@ const STAGE_CHILDREN = [
   'rightChild',
 ];
 
-function object(value: unknown): value is JsonRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
-
 function count(value: unknown, label: string, allowFraction = false): number {
   const numeric = allowFraction
     ? Number.isFinite(value) && typeof value === 'number' && value <= Number.MAX_SAFE_INTEGER
@@ -61,7 +58,7 @@ function count(value: unknown, label: string, allowFraction = false): number {
 
 // The value at `key` of an object, or undefined when the parent is not an object.
 function member(value: unknown, key: string): unknown {
-  return object(value) ? value[key] : undefined;
+  return isRecord(value) ? value[key] : undefined;
 }
 
 function children(value: unknown): unknown[] {
@@ -90,12 +87,12 @@ function reportPage({ findings, ruleId, node, path, walked, returned }: PageRepo
 }
 
 function diskKiB(sort: unknown, incremental: boolean): number {
-  if (!object(sort)) throw new TypeError('Invalid PostgreSQL sort statistics.');
+  if (!isRecord(sort)) throw new TypeError('Invalid PostgreSQL sort statistics.');
   if (!incremental) return sort['Sort Space Type'] === 'Disk' ? count(sort['Sort Space Used'], 'Sort Space Used') : 0;
   let peak = 0;
   for (const name of ['Full-sort Groups', 'Pre-sorted Groups']) {
     const group = sort[name];
-    if (!object(group)) continue;
+    if (!isRecord(group)) continue;
     const disk = group['Sort Space Disk'];
     if (disk !== undefined && count(group['Group Count'], 'Group Count') > 0) {
       peak = Math.max(peak, count(member(disk, 'Peak Sort Space Used'), 'Peak Sort Space Used'));
@@ -111,7 +108,7 @@ function inspectPostgres(root: unknown): PlanInspection {
     const entry = pending.pop();
     if (!entry) break;
     const { node, path } = entry;
-    if (!object(node) || typeof node['Node Type'] !== 'string') throw new TypeError('Invalid PostgreSQL plan node.');
+    if (!isRecord(node) || typeof node['Node Type'] !== 'string') throw new TypeError('Invalid PostgreSQL plan node.');
     const loops = count(node['Actual Loops'], 'Actual Loops (EXPLAIN ANALYZE required)');
     const averageRows = count(node['Actual Rows'], 'Actual Rows (EXPLAIN ANALYZE required)', true);
     if (!loops) continue;
@@ -155,7 +152,7 @@ function inspectPostgres(root: unknown): PlanInspection {
     if (
       node['Node Type'] === 'Limit' &&
       primaryChildren.length === 1 &&
-      object(onlyChild) &&
+      isRecord(onlyChild) &&
       onlyChild['Actual Loops'] === loops
     ) {
       const childAverage = count(onlyChild['Actual Rows'], 'limit child Actual Rows', true);
@@ -187,7 +184,7 @@ function collectionNodes(logicalRoot: unknown): Map<number, JsonRecord> {
   const pending: unknown[] = [logicalRoot];
   while (pending.length) {
     const stage = pending.pop();
-    if (!object(stage) || typeof stage.stage !== 'string') throw new TypeError('Invalid MongoDB winning plan.');
+    if (!isRecord(stage) || typeof stage.stage !== 'string') throw new TypeError('Invalid MongoDB winning plan.');
     if (stage.stage === 'COLLSCAN' && typeof stage.planNodeId === 'number' && Number.isInteger(stage.planNodeId)) {
       logical.set(stage.planNodeId, stage);
     }
@@ -236,7 +233,7 @@ function isMongoSkip(stage: JsonRecord): boolean {
 }
 
 function checkMongoSkip(findings: Finding[], stage: JsonRecord, path: string): void {
-  if (!object(stage.inputStage)) throw new TypeError('Unsupported MongoDB skip with no executed input stage.');
+  if (!isRecord(stage.inputStage)) throw new TypeError('Unsupported MongoDB skip with no executed input stage.');
   const walked = count(stage.inputStage.nReturned, 'SKIP inputStage.nReturned');
   const returned = count(stage.nReturned, 'SKIP.nReturned');
   const opens = count(stage.opens ?? 1, 'SKIP opens');
@@ -277,7 +274,7 @@ function checkMongoScan(
 function shardEntries(stage: JsonRecord, path: string): StageEntry[] {
   const entries: StageEntry[] = [];
   for (const [index, shard] of children(stage.shards ?? []).entries()) {
-    if (!object(shard) || shard.executionSuccess === false)
+    if (!isRecord(shard) || shard.executionSuccess === false)
       throw new TypeError('Invalid or unsuccessful MongoDB shard execution.');
     entries.push({ stage: shard.executionStages, path: path + '.shards[' + index + '].executionStages' });
   }
@@ -286,7 +283,7 @@ function shardEntries(stage: JsonRecord, path: string): StageEntry[] {
 
 function inspectMongo(document: JsonRecord): PlanInspection {
   const stats = document.executionStats;
-  if (!object(stats) || !object(stats.executionStages))
+  if (!isRecord(stats) || !isRecord(stats.executionStages))
     throw new TypeError('MongoDB executionStats with executed stages is required.');
   if (stats.executionSuccess === false) throw new TypeError('MongoDB reports an unsuccessful execution.');
   count(stats.nReturned, 'executionStats.nReturned');
@@ -298,7 +295,7 @@ function inspectMongo(document: JsonRecord): PlanInspection {
     const entry = pending.pop();
     if (!entry) break;
     const { stage, path, parent } = entry;
-    if (!object(stage) || typeof stage.stage !== 'string') throw new TypeError('Invalid MongoDB execution stage.');
+    if (!isRecord(stage) || typeof stage.stage !== 'string') throw new TypeError('Invalid MongoDB execution stage.');
     if (stage.opens === 0) continue;
     if (stage.stage === 'SORT' || stage.stage === 'sort') checkMongoSort(findings, stage, path);
     if (isMongoSkip(stage)) checkMongoSkip(findings, stage, path);
@@ -322,10 +319,10 @@ function inspectMongo(document: JsonRecord): PlanInspection {
 function inspectPlan(document: unknown): PlanInspection {
   if (Array.isArray(document) && document.length === 1) {
     const [entry]: unknown[] = document;
-    if (object(entry) && object(entry.Plan)) return inspectPostgres(entry.Plan);
+    if (isRecord(entry) && isRecord(entry.Plan)) return inspectPostgres(entry.Plan);
   }
-  if (object(document) && object(document.Plan)) return inspectPostgres(document.Plan);
-  if (object(document) && ('executionStats' in document || 'queryPlanner' in document)) return inspectMongo(document);
+  if (isRecord(document) && isRecord(document.Plan)) return inspectPostgres(document.Plan);
+  if (isRecord(document) && ('executionStats' in document || 'queryPlanner' in document)) return inspectMongo(document);
   throw new TypeError(
     'Expected PostgreSQL EXPLAIN (ANALYZE, FORMAT JSON) or MongoDB explain("executionStats") with a query-stage tree.',
   );

@@ -57,7 +57,7 @@ export interface OperationPosition {
   column: number;
 }
 
-export interface InlineConstraint {
+interface InlineConstraint {
   constraintType: ConstraintType;
   constraintName: string | null;
   notValid: boolean;
@@ -167,7 +167,7 @@ export interface MigrationUnit {
   operations: MigrationOperation[];
 }
 
-export interface FindingExample {
+interface FindingExample {
   before: string;
   after: string;
 }

@@ -1,7 +1,7 @@
 import type { FixResult } from '../../shared/types.js';
 
 /** A new module a fix writes next to the flagged file. */
-export interface CreatedModule {
+interface CreatedModule {
   file: string;
   text: string;
 }

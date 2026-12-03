@@ -14,7 +14,7 @@ export type TextResult = { text: string; error?: undefined } | { text?: undefine
 /** Either the files that were written or the reason the fix was refused. */
 export type ApplyResult = { files: string[]; error?: undefined } | { files?: undefined; error: string };
 
-export interface ApplyOptions {
+interface ApplyOptions {
   /** Refuse unless every change is at its reported line. */
   exactLocation?: boolean;
   /** Receives each change as it was applied, with the lines it really replaced. */
