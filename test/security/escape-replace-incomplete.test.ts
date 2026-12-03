@@ -11,12 +11,16 @@ function scan(source: string): Finding[] {
   return withProgram(source, {}, (program, sourceFile) => analyze(program, sourceFile));
 }
 
-function assertReported(sources: readonly string[], fragment: string) {
-  for (const source of sources) {
+type ReportedCase = readonly [source: string, line: number, column: number];
+
+function assertReported(cases: readonly ReportedCase[], fragment: string) {
+  for (const [source, line, column] of cases) {
     const findings = scan(source);
     assert.equal(findings.length, 1, source);
     assert.equal(findings[0].ruleId, 'escape-replace-incomplete', source);
     assert.match(findings[0].message, new RegExp(fragment), source);
+    assert.equal(findings[0].line, line, source);
+    assert.equal(findings[0].column, column, source);
   }
 }
 
@@ -27,15 +31,15 @@ function assertQuiet(sources: readonly string[]) {
 test('escape-replace-incomplete reports a replace that escapes only the first match', () => {
   assertReported(
     [
-      String.raw`export const quote = (name: string) => name.replace('"', '\\"');`,
-      String.raw`export const html = (html: string) => html.replace('<', '&lt;');`,
-      String.raw`export const amp = (text: string) => text.replace('&', '&amp;');`,
-      String.raw`export const apostrophe = (text: string) => text.replace("'", '&#39;');`,
-      String.raw`export const percent = (text: string) => text.replace('%', '%25');`,
-      String.raw`export const newline = (text: string) => text.replace('\n', '\\n');`,
-      String.raw`export const backslash = (text: string) => text.replace('\\', '\\\\');`,
-      String.raw`export const regex = (html: string) => html.replace(/</, '&lt;');`,
-      String.raw`export const matched = (name: string) => name.replace('"', '\\$&');`,
+      [String.raw`export const quote = (name: string) => name.replace('"', '\\"');`, 1, 45],
+      [String.raw`export const html = (html: string) => html.replace('<', '&lt;');`, 1, 44],
+      [String.raw`export const amp = (text: string) => text.replace('&', '&amp;');`, 1, 43],
+      [String.raw`export const apostrophe = (text: string) => text.replace("'", '&#39;');`, 1, 50],
+      [String.raw`export const percent = (text: string) => text.replace('%', '%25');`, 1, 47],
+      [String.raw`export const newline = (text: string) => text.replace('\n', '\\n');`, 1, 47],
+      [String.raw`export const backslash = (text: string) => text.replace('\\', '\\\\');`, 1, 49],
+      [String.raw`export const regex = (html: string) => html.replace(/</, '&lt;');`, 1, 45],
+      [String.raw`export const matched = (name: string) => name.replace('"', '\\$&');`, 1, 47],
     ],
     'escapes only the first match',
   );
@@ -44,14 +48,14 @@ test('escape-replace-incomplete reports a replace that escapes only the first ma
 test('escape-replace-incomplete reports a backslash escape that leaves backslashes unescaped', () => {
   assertReported(
     [
-      String.raw`export const cell = (cell: string) => cell.replaceAll('|', '\\|');`,
-      String.raw`export const escapeCell = (text: string): string => text.replaceAll('|', '\\|');`,
-      String.raw`export const quote = (s: string) => s.replace(/"/g, '\\"');`,
-      String.raw`export const quotes = (s: string) => s.replace(/["']/g, '\\$&');`,
-      String.raw`export const like = (s: string) => s.trim().replaceAll('%', '\\%');`,
+      [String.raw`export const cell = (cell: string) => cell.replaceAll('|', '\\|');`, 1, 44],
+      [String.raw`export const escapeCell = (text: string): string => text.replaceAll('|', '\\|');`, 1, 58],
+      [String.raw`export const quote = (s: string) => s.replace(/"/g, '\\"');`, 1, 39],
+      [String.raw`export const quotes = (s: string) => s.replace(/["']/g, '\\$&');`, 1, 40],
+      [String.raw`export const like = (s: string) => s.trim().replaceAll('%', '\\%');`, 1, 45],
       // Escaping backslashes afterwards doubles the backslash the quote escape added.
-      String.raw`export const late = (s: string) => s.replace(/"/g, '\\"').replace(/\\/g, '\\\\');`,
-      String.raw`export const json = (value: object) => JSON.stringify(value).replaceAll('"', '\\"');`,
+      [String.raw`export const late = (s: string) => s.replace(/"/g, '\\"').replace(/\\/g, '\\\\');`, 1, 38],
+      [String.raw`export const json = (value: object) => JSON.stringify(value).replaceAll('"', '\\"');`, 1, 62],
     ],
     'leaves backslashes unescaped',
   );
@@ -88,25 +92,95 @@ export const own = new Doc().replace('<', '&lt;');`,
   ]);
 });
 
+test('escape-replace-incomplete stays quiet for comparison operands and final JSON encoding', () => {
+  assertQuiet([
+    String.raw`export const contains = (outer: string, inner: string) => outer.includes(inner.replace(/"/g, '\\"'));`,
+    String.raw`export const equal = (outer: string, inner: string) => inner.replace(/"/g, '\\"') === outer;`,
+    String.raw`export const encode = (value: string) => JSON.stringify(value.replaceAll("'", "\\'"));`,
+    String.raw`function replaceValue(_key: string, value: unknown) {
+      if (typeof value === 'string') return value.replaceAll("'", "\\'");
+      return value;
+    }
+    export const encode = (value: unknown) => JSON.stringify(value, replaceValue);`,
+  ]);
+  assertReported(
+    [
+      [
+        String.raw`class Sink { includes(value: string) { return value; } }
+        export const encode = (input: string) => new Sink().includes(input.replaceAll("'", "\\'"));`,
+        2,
+        76,
+      ],
+      [
+        String.raw`function replaceValue(_key: string, value: string) { return value.replaceAll("'", "\\'"); }
+        export const encode = (value: string) => JSON.stringify(value, replaceValue);
+        export const raw = (value: string) => replaceValue('', value);`,
+        1,
+        67,
+      ],
+      [
+        String.raw`export const encode = (value: string, JSON: { stringify(input: string): string }) => JSON.stringify(value.replaceAll("'", "\\'"));`,
+        1,
+        107,
+      ],
+      [
+        String.raw`export const encode = (value: string) => JSON.stringify(value.replaceAll("'", "\\'"), (_key, item) => item);`,
+        1,
+        63,
+      ],
+      [
+        String.raw`function replaceValue(_key: string, value: string) { return value.replaceAll("'", "\\'"); }
+        export const encode = (value: string) => JSON.stringify(value, replaceValue);
+        export { replaceValue as exportedReplacer };`,
+        1,
+        67,
+      ],
+    ],
+    'leaves backslashes unescaped',
+  );
+  assertReported(
+    [
+      [
+        String.raw`export const contains = (outer: string, inner: string) => outer.includes(inner.replace('"', '\\"'));`,
+        1,
+        80,
+      ],
+    ],
+    'first match',
+  );
+});
+
 test('escape-replace-incomplete sees through receiver syntax variants', () => {
   assertReported(
     [
-      String.raw`export const parenthesized = (cell: string) => (cell).replace('<', '&lt;');`,
-      String.raw`export const converted = (value: unknown) => String(value).replace('<', '&lt;');`,
-      String.raw`export const optional = (s?: string) => s?.replace('<', '&lt;');`,
-      String.raw`export function aliased(cell: string) { const alias = cell; return alias.replace('<', '&lt;'); }`,
-      String.raw`export const element = (s: string) => s['replace']('<', '&lt;');`,
-      String.raw`const LT = '<'; const ENTITY = '&lt;'; export const named = (s: string) => s.replace(LT, ENTITY);`,
+      [String.raw`export const parenthesized = (cell: string) => (cell).replace('<', '&lt;');`, 1, 55],
+      [String.raw`export const converted = (value: unknown) => String(value).replace('<', '&lt;');`, 1, 60],
+      [String.raw`export const optional = (s?: string) => s?.replace('<', '&lt;');`, 1, 44],
+      [
+        String.raw`export function aliased(cell: string) { const alias = cell; return alias.replace('<', '&lt;'); }`,
+        1,
+        74,
+      ],
+      [String.raw`export const element = (s: string) => s['replace']('<', '&lt;');`, 1, 41],
+      [
+        String.raw`const LT = '<'; const ENTITY = '&lt;'; export const named = (s: string) => s.replace(LT, ENTITY);`,
+        1,
+        78,
+      ],
     ],
     'escapes only the first match',
   );
   assertReported(
     [
-      String.raw`export const parenthesized = (cell: string) => (cell).replaceAll('|', '\\|');`,
-      String.raw`export const converted = (value: unknown) => String(value).replaceAll('|', '\\|');`,
-      String.raw`export const optional = (s?: string) => s?.replaceAll('|', '\\|');`,
-      String.raw`export function aliased(cell: string) { const alias = cell; return alias.replaceAll('|', '\\|'); }`,
-      String.raw`const QUOTES = /["']/g; export const named = (s: string) => s.replace(QUOTES, '\\$&');`,
+      [String.raw`export const parenthesized = (cell: string) => (cell).replaceAll('|', '\\|');`, 1, 55],
+      [String.raw`export const converted = (value: unknown) => String(value).replaceAll('|', '\\|');`, 1, 60],
+      [String.raw`export const optional = (s?: string) => s?.replaceAll('|', '\\|');`, 1, 44],
+      [
+        String.raw`export function aliased(cell: string) { const alias = cell; return alias.replaceAll('|', '\\|'); }`,
+        1,
+        74,
+      ],
+      [String.raw`const QUOTES = /["']/g; export const named = (s: string) => s.replace(QUOTES, '\\$&');`, 1, 63],
     ],
     'leaves backslashes unescaped',
   );
@@ -126,11 +200,31 @@ test('escape-replace-incomplete reports each call of a chain at its method name'
 test('escape-replace-incomplete only credits assignments that feed the same receiver', () => {
   assertReported(
     [
-      String.raw`export function preview(cell: string) { const preview = cell.replaceAll('\\', '\\\\'); return [preview, cell.replaceAll('|', '\\|')]; }`,
-      String.raw`export function discard(cell: string) { cell.replaceAll('\\', '\\\\'); return cell.replaceAll('|', '\\|'); }`,
-      String.raw`export function shadow(cell: string) { { let cell = 'plain'; cell = cell.replaceAll('\\', '\\\\'); } return cell.replaceAll('|', '\\|'); }`,
-      String.raw`export function overwrite(cell: string, plain: string) { cell = cell.replaceAll('\\', '\\\\'); cell = plain; return cell.replaceAll('|', '\\|'); }`,
-      String.raw`export function branch(cell: string, show: boolean) { if (show) cell = cell.replaceAll('\\', '\\\\'); return cell.replaceAll('|', '\\|'); }`,
+      [
+        String.raw`export function preview(cell: string) { const preview = cell.replaceAll('\\', '\\\\'); return [preview, cell.replaceAll('|', '\\|')]; }`,
+        1,
+        110,
+      ],
+      [
+        String.raw`export function discard(cell: string) { cell.replaceAll('\\', '\\\\'); return cell.replaceAll('|', '\\|'); }`,
+        1,
+        84,
+      ],
+      [
+        String.raw`export function shadow(cell: string) { { let cell = 'plain'; cell = cell.replaceAll('\\', '\\\\'); } return cell.replaceAll('|', '\\|'); }`,
+        1,
+        114,
+      ],
+      [
+        String.raw`export function overwrite(cell: string, plain: string) { cell = cell.replaceAll('\\', '\\\\'); cell = plain; return cell.replaceAll('|', '\\|'); }`,
+        1,
+        122,
+      ],
+      [
+        String.raw`export function branch(cell: string, show: boolean) { if (show) cell = cell.replaceAll('\\', '\\\\'); return cell.replaceAll('|', '\\|'); }`,
+        1,
+        115,
+      ],
     ],
     'leaves backslashes unescaped',
   );
@@ -146,7 +240,11 @@ test('escape-replace-incomplete tracks the matching initializer in a declaration
   ]);
   assertReported(
     [
-      String.raw`export function formatCell(cell: string) { let escaped = cell.replaceAll('\\', '\\\\'), label = (escaped = cell); return [label, escaped.replaceAll('|', '\\|')]; }`,
+      [
+        String.raw`export function formatCell(cell: string) { let escaped = cell.replaceAll('\\', '\\\\'), label = (escaped = cell); return [label, escaped.replaceAll('|', '\\|')]; }`,
+        1,
+        138,
+      ],
     ],
     'leaves backslashes unescaped',
   );
@@ -160,7 +258,11 @@ test('escape-replace-incomplete preserves reads before a containing assignment w
   ]);
   assertReported(
     [
-      String.raw`export function formatCell(cell: string, plain: string) { cell = cell.replaceAll('\\', '\\\\'); cell = (cell = plain, cell.replaceAll('|', '\\|')); return cell; }`,
+      [
+        String.raw`export function formatCell(cell: string, plain: string) { cell = cell.replaceAll('\\', '\\\\'); cell = (cell = plain, cell.replaceAll('|', '\\|')); return cell; }`,
+        1,
+        124,
+      ],
     ],
     'leaves backslashes unescaped',
   );
@@ -174,9 +276,21 @@ test('escape-replace-incomplete traces direct enclosing blocks without crossing 
   ]);
   assertReported(
     [
-      String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell.replaceAll('\\', '\\\\'); if (show) { escaped = cell; return escaped.replaceAll('|', '\\|'); } }`,
-      String.raw`export function formatCell(cell: string) { let escaped = cell.replaceAll('\\', '\\\\'); if ((escaped = cell)) { return escaped.replaceAll('|', '\\|'); } }`,
-      String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell; if (show || (escaped = cell.replaceAll('\\', '\\\\'))) { return escaped.replaceAll('|', '\\|'); } }`,
+      [
+        String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell.replaceAll('\\', '\\\\'); if (show) { escaped = cell; return escaped.replaceAll('|', '\\|'); } }`,
+        1,
+        147,
+      ],
+      [
+        String.raw`export function formatCell(cell: string) { let escaped = cell.replaceAll('\\', '\\\\'); if ((escaped = cell)) { return escaped.replaceAll('|', '\\|'); } }`,
+        1,
+        128,
+      ],
+      [
+        String.raw`export function formatCell(cell: string, show: boolean) { let escaped = cell; if (show || (escaped = cell.replaceAll('\\', '\\\\'))) { return escaped.replaceAll('|', '\\|'); } }`,
+        1,
+        151,
+      ],
     ],
     'leaves backslashes unescaped',
   );
@@ -187,4 +301,41 @@ test('escape-replace-incomplete defers when the receiver walk exhausts its depth
   assertQuiet([
     String.raw`export function formatCell(cell: string) { return cell.replaceAll('\\', '\\\\')${normalizers}.replaceAll('|', '\\|'); }`,
   ]);
+});
+
+test('escape-replace-incomplete only carries escape evidence through value-preserving array maps', () => {
+  const source = (callback: string) =>
+    String.raw`export function format(input: string, raw: string) {
+      const lines = input.replaceAll('\\', '\\\\').split('\n');
+      const output = lines.map(${callback}).join('\n');
+      return output.replaceAll('|', '\\|');
+    }`;
+  assertQuiet([
+    source('(line) => line'),
+    source('function (line) { return (line); }'),
+    source("() => 'plain'"),
+    source('(line, index) => line'),
+  ]);
+  assertReported(
+    [
+      [source('() => raw'), 4, 21],
+      [source('(line) => line.slice(1)'), 4, 21],
+      [source('(line, index) => index === 0 ? raw : line'), 4, 21],
+      [source('(line) => { line = raw; return line; }'), 4, 21],
+      [source('(line, index, items, ignored = (line = raw)) => line'), 4, 21],
+    ],
+    'leaves backslashes unescaped',
+  );
+});
+
+test('escape-replace-incomplete accepts array map callbacks that escape backslashes on each element', () => {
+  const source = (callback: string) =>
+    String.raw`export function format(raw: string) {
+      return raw.split(',').map(${callback}).join(',').replaceAll('|', '\\|');
+    }`;
+  assertQuiet([
+    source("(line) => line.replaceAll('\\\\', '\\\\\\\\')"),
+    source("(line) => line.trim().replaceAll('\\\\', '\\\\\\\\')"),
+  ]);
+  assertReported([[source('(line) => line.trim()'), 2, 66]], 'leaves backslashes unescaped');
 });
