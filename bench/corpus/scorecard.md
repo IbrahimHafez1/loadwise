@@ -128,7 +128,7 @@ Manifest repositories: 17
 
 ## rel
 
-83 rules: 14 measured, 3 thin, 66 unmeasured
+84 rules: 14 measured, 3 thin, 67 unmeasured
 
 | Rule                                  | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -153,6 +153,7 @@ Manifest repositories: 17
 | interval-not-cleared                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | invalid-typeof-comparison             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | loop-index-past-length                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| lossy-same-file-text-rewrite          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | migration-breaking-drop               | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-breaking-rename             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | migration-column-type-rewrite         | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -248,7 +249,7 @@ Manifest repositories: 17
 
 ## sec
 
-82 rules: 17 measured, 26 thin, 39 unmeasured
+83 rules: 17 measured, 26 thin, 40 unmeasured
 
 | Rule                                    | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | --------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -354,10 +355,10 @@ Manifest repositories: 17
 | a11y-link-text-not-descriptive  | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-media-autoplay             | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | a11y-placeholder-link-action    | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| a11y-positive-tabindex          | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| a11y-positive-tabindex          | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | a11y-svg-image-missing-name     | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-video-captions-review      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| a11y-viewport-zoom-disabled     | high   |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | no  | measured   |
+| a11y-viewport-zoom-disabled     | high   |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
 | a11y-html-missing-lang          | medium |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | no  | measured   |
 | a11y-iframe-missing-title       | medium |   7 |   1 |      1 |      9 |       88% (8) |                 53% |    88% (8) |              53% | no  | thin       |
 | a11y-clickable-non-interactive  | high   |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |

@@ -1,0 +1,29 @@
+id: java-unshadowed-javax
+language: Java
+rule:
+  not:
+    any:
+      - inside:
+          kind: block
+          stopBy: end
+          has:
+            kind: local_variable_declaration
+            has:
+              kind: variable_declarator
+              has: { field: name, regex: '^javax$' }
+      - inside:
+          any: [{ kind: method_declaration }, { kind: constructor_declaration }, { kind: lambda_expression }]
+          stopBy: end
+          has:
+            kind: formal_parameters
+            has:
+              kind: formal_parameter
+              has: { field: name, regex: '^javax$' }
+      - inside:
+          any: [{ kind: class_body }, { kind: interface_body }, { kind: enum_body_declarations }]
+          stopBy: end
+          has:
+            kind: field_declaration
+            has:
+              kind: variable_declarator
+              has: { field: name, regex: '^javax$' }

@@ -645,5 +645,5 @@ function checkMarkup(document: MarkupDocument): Finding[] {
   return findings;
 }
 
-export { checkMarkup };
+export { checkMarkup, isKnownTabStop, mayPreventTabFocus, tabbableControls };
 export type { ElementRule, RuleContext };
