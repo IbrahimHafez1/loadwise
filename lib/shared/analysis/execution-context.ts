@@ -296,7 +296,7 @@ function packageToolingEntries(root: string, scripts?: Record<string, string>): 
     if (!operatorScript.test(name)) {
       // Other commands can add flags, environment assignments or shell wrappers around the same entry.
       for (const token of command.matchAll(/(?:^|[\s"'=])([^\s"';&|]+\.[cm]?[jt]sx?)(?=[\s"';&|]|$)/gi)) {
-        otherScriptFiles.add(path.basename(token[1]));
+        otherScriptFiles.add(path.resolve(root, token[1]));
       }
       continue;
     }
@@ -307,7 +307,7 @@ function packageToolingEntries(root: string, scripts?: Record<string, string>): 
     if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
     entries.add(absolute);
   }
-  for (const file of entries) if (otherScriptFiles.has(path.basename(file))) entries.delete(file);
+  for (const file of entries) if (otherScriptFiles.has(file)) entries.delete(file);
   return entries;
 }
 

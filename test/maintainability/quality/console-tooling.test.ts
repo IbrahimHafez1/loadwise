@@ -34,6 +34,13 @@ test('operator entries keep production handlers and helper escapes reportable', 
     }),
     [2],
   );
+  assert.deepEqual(
+    reported(context, body.slice(0, 2), {
+      build: 'tsx src/report.ts',
+      start: 'node tasks/report.ts',
+    }),
+    [],
+  );
   assert.deepEqual(reported(context, body, { build: 'node ../outside/report.ts' }), [2, 4]);
 });
 
@@ -43,6 +50,12 @@ test('an explicit Oxlint no-console waiver covers exactly the next physical line
     '  // oxlint-disable-next-line no-alert, no-console -- tests report the original error',
     "  console.error('test'); console.warn('same waived line');",
     "  console.error('production');",
+    '  // oxlint-disable-next-line no-console no-debugger',
+    "  console.log('space-separated');",
+    '  // oxlint-disable-next-line no-console - intentional',
+    "  console.log('single-hyphen description');",
+    '  // oxlint-disable-next-line no-debugger',
+    "  console.log('debugger-only');",
     '  // oxlint-disable-next-line no-alert -- no-console',
     "  console.log('unrelated directive');",
     '  // oxlint-disable-next-line no-console',
@@ -53,7 +66,7 @@ test('an explicit Oxlint no-console waiver covers exactly the next physical line
     "`; console.warn('inside a string');",
     '}',
   ];
-  assert.deepEqual(reported(context, body), [5, 7, 10, 13]);
+  assert.deepEqual(reported(context, body), [5, 11, 13, 16, 19]);
 });
 
 test('an Oxlint no-console waiver also covers a method declaration on the next line', (context) => {
