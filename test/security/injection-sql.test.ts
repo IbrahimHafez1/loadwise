@@ -286,6 +286,7 @@ test('a type assertion on the knex member base keeps it quiet', () => {
     'function asserted(db, value: string) { (db as { knex: { raw(text: string): void } }).knex.raw("select " + value); }',
     'function anyAsserted(db, value: string) { (db as any).knex.raw("select " + value); }',
     'function bare(db, value: string) { (db).knex.raw("select " + value); }',
+    'function receiverAsserted(db, value: string) { (db.knex as { raw(text: string): void }).raw("select " + value); }',
   ].join('\n');
   assert.deepEqual(
     sqlFindings(source).map(([ruleId, line]) => [ruleId, line]),

@@ -601,10 +601,10 @@ test('knex member JSDoc tag placement matches across engines', { skip: nativeSki
   ]);
 });
 
-// A native compiler difference: the JS engine reads the JSDoc before the statement as typing the arrow's
-// parameters, the native compiler does not attach it, so the JS engine stays quiet and native reports.
+// The native compiler does not carry the statement's JSDoc into `(target = function)`, so a parameter of a
+// function in a parenthesised assignment counts as annotated in both engines. A plain unannotated arrow reports.
 test(
-  'knex member on a parameter of a function assigned to a property differs between engines',
+  'knex member on a parameter of a function in a parenthesised assignment stays quiet in both engines',
   {
     skip: nativeSkip,
   },
@@ -615,15 +615,16 @@ test(
         'const holder = {};',
         '/** @param {any} db */',
         'const assigned = (holder.fn = (db, value) => db.knex.raw("select " + value));',
+        'const bare = (db, value) => db.knex.raw("select " + value);',
       ].join('\n'),
     });
-    assert.deepEqual(knexLocations(runCli(directory, 'js', ['--include-contextual']).result), []);
-    assert.deepEqual(knexLocations(runCli(directory, 'native', ['--include-contextual']).result), ['assigned.js:3']);
+    assert.deepEqual(knexLocations(runCli(directory, 'js', ['--include-contextual']).result), ['assigned.js:4']);
+    assert.deepEqual(knexLocations(runCli(directory, 'native', ['--include-contextual']).result), ['assigned.js:4']);
   },
 );
 
-// A native compiler difference: it folds `@type` on a `this.x = value` assignment into the property's type,
-// so the member stays quiet; the JS engine does not and reports.
+// The native compiler folds `@type` on a `this.x = value` assignment into the property's type; the JS engine
+// treats the assignment declaration as annotated. Both stay quiet.
 test(
   'knex member on a constructor property typed by a JSDoc tag stays quiet in both engines',
   {
