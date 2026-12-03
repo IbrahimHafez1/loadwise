@@ -145,7 +145,9 @@ function parentMountIndex(context: SecurityRuleContext) {
       continue;
     const apps = new Map<VariableDeclaration, ApplicationMiddleware>();
     function register(call: CallExpression): void {
-      if (!ts.isPropertyAccessExpression(call.expression) || call.expression.name.text !== 'use') return;
+      if (!ts.isPropertyAccessExpression(call.expression)) return;
+      const method = call.expression.name.text;
+      if (method !== 'use' && !routes.has(method)) return;
       const app = routerBinding(call, context);
       const factory = app?.initializer && unwrapExpression(app.initializer);
       if (!app || !factory || !ts.isCallExpression(factory)) return;
@@ -153,6 +155,13 @@ function parentMountIndex(context: SecurityRuleContext) {
       if (binding?.module !== 'express' || binding.method || !['*', 'default'].includes(binding.exported ?? '')) return;
       const application = apps.get(app) ?? { middleware: [], unorderedProtection: false };
       apps.set(app, application);
+      if (method !== 'use') {
+        // A route-level check can run before a mounted router's matching handler, so its order is unknown.
+        application.unorderedProtection ||= call.arguments
+          .slice(1)
+          .some((argument) => middlewareKinds(argument, context).some((kind) => kind !== 'cookie'));
+        return;
+      }
       const additions = mountedMiddleware(call, 'use', app, context);
       if (!ts.isExpressionStatement(call.parent) || app.parent.parent.parent !== call.parent.parent) {
         application.unorderedProtection ||= additions.some((mount) => mount.kind !== 'cookie');
@@ -275,6 +284,7 @@ function factoryCookieScope(childRouter: VariableDeclaration, context: SecurityR
     if (!covered) continue;
     const nested: FunctionDeclaration[] = [];
     let protectedRouter = false;
+    let terminated = false;
     walkNodes(router.getSourceFile(), (node) => {
       if (
         !ts.isCallExpression(node) ||
@@ -285,7 +295,9 @@ function factoryCookieScope(childRouter: VariableDeclaration, context: SecurityR
         return;
       if (mountedMiddleware(node, 'use', router, context).some((entry) => entry.kind !== 'cookie'))
         protectedRouter = true;
-      nested.push(...mountedFactories(node, context.checker));
+      // A terminal handler registered earlier can end the request before a later mounted factory runs.
+      if (!terminated) nested.push(...mountedFactories(node, context.checker));
+      if (node.arguments.some(endsChain)) terminated = true;
     });
     if (!protectedRouter) for (const child of nested) factories.add(child);
   }

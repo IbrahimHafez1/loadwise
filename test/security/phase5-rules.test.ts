@@ -463,6 +463,23 @@ test('CSRF credential consumers use only ordered middleware on the application m
     check(["app.use('/api', cookies());", "app.use('/api/protected', csrf());", "app.use('/api', mounted);"]),
     [4],
   );
+  const unfilteredLines = withProgram(
+    source,
+    { 'app.ts': [...setup, "app.use('/api', cookies());", "app.use('/api', mounted);"].join('\n'), 'other.ts': source },
+    (program, file) =>
+      collectPhase5SecurityFindings(program, file)
+        .filter((finding) => finding.ruleId === 'express-cookie-auth-missing-csrf')
+        .map((finding) => finding.line),
+  );
+  assert.ok(!unfilteredLines.includes(5) && !unfilteredLines.includes(7), 'cookie-only issuers produce no warning');
+  assert.deepEqual(
+    check([
+      'app.use(cookies());',
+      "app.post('/api/refresh', csrf({ cookie: true }));",
+      "app.use('/api', mounted);",
+    ]),
+    [],
+  );
   assert.deepEqual(
     check(["app.use('/api', (_req, res) => res.sendStatus(410));", 'app.use(cookies());', "app.use('/api', mounted);"]),
     [],
@@ -518,6 +535,7 @@ test('cookie credential consumers inherit an ordered parser through a mounted ro
           .map(({ line }) => line),
     );
   assert.deepEqual(check(direct), [5]);
+  assert.deepEqual(check("parent.use('/provider', (_req, res) => res.sendStatus(410));\n" + direct), []);
   assert.deepEqual(check(chosen), [5]);
   assert.deepEqual(check(chosen, [...app].reverse()), []);
   assert.deepEqual(check(chosen, [app[0], "app.use('/api/private', csrf());", app[1]]), []);
