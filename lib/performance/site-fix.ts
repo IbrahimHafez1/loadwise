@@ -113,6 +113,7 @@ const builderModuleLoaders: readonly (() => Promise<BuilderRegistryModule>)[] = 
   () => import('./site-fixes/json-parse.js'),
   () => import('../reliability/site-fixes/suspicious-logic.js'),
   () => import('../reliability/site-fixes/boundary-access.js'),
+  () => import('../reliability/site-fixes/crlf-line-split.js'),
   () => import('../reliability/site-fixes/resource-leaks.js'),
   () => import('../reliability/site-fixes/error-values.js'),
   () => import('../reliability/site-fixes/pool-timeout.js'),
