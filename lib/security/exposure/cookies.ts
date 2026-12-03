@@ -11,13 +11,17 @@ import {
   chainRootName,
   methodName,
 } from './literals.js';
-import type { CallExpression, Expression, Node, ObjectLiteralExpression } from 'typescript';
-import type { SecurityRuleContext } from '../../shared/types.js';
+import type { CallExpression, Expression, Node, ObjectLiteralExpression, PropertyName } from 'typescript';
+import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
 
 const ruleId = 'cookie-missing-security-flags';
 const sensitiveNamePattern = /sess|sid|token|auth|jwt|refresh|access/i;
 // Anti-forgery cookies are read by scripts on purpose.
 const scriptReadableNamePattern = /csrf|xsrf/i;
+const credentialNamePattern =
+  /token|auth|jwt|refresh|access|secret|password|credential|(?:^|[_-])sid$|session(?:[_-]?id)?$/i;
+const credentialValuePattern =
+  /token|secret|password|passwd|pwd|credential|jwt|bearer|api[-_]?key|private[-_]?key|auth/i;
 const responseNames = new Set(['res', 'response', 'reply']);
 const sessionModules = new Set(['express-session', 'cookie-session', '@fastify/session', '@fastify/secure-session']);
 // cookie-session reads its flags from the options themselves; the other session libraries from
@@ -126,6 +130,83 @@ export function isScriptReadableCookieName(expression: Expression): boolean {
   return scriptReadableNamePattern.test(nameOf(expression));
 }
 
+function isNullishLiteral(expression: Expression): boolean {
+  const node = unwrap(expression);
+  return node.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(node) && node.text === 'undefined');
+}
+
+function propertyNameOf(name: PropertyName): string {
+  if (ts.isIdentifier(name) || ts.isStringLiteralLike(name) || ts.isNumericLiteral(name)) return name.text;
+  if (ts.isComputedPropertyName(name)) return nameOf(name.expression);
+  return '';
+}
+
+function isNonCredentialMetadataValue(expression: Expression): boolean {
+  const node = unwrap(expression);
+  if (credentialValuePattern.test(nameOf(node))) return false;
+  if (!ts.isObjectLiteralExpression(node)) return true;
+  for (const property of node.properties) {
+    if (ts.isPropertyAssignment(property)) {
+      const propName = propertyNameOf(property.name);
+      if (credentialValuePattern.test(propName) || !isNonCredentialMetadataValue(property.initializer)) {
+        return false;
+      }
+    } else if (ts.isShorthandPropertyAssignment(property) && credentialValuePattern.test(property.name.text)) {
+      return false;
+    } else if (ts.isSpreadAssignment(property) && !isNonCredentialMetadataValue(property.expression)) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isSerializedMetadata(expression: Expression | undefined, checker: CheckerAdapter, depth = 0): boolean {
+  if (!expression || depth > 4) return false;
+  const node = unwrap(expression);
+  if (ts.isIdentifier(node)) {
+    const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) {
+      return false;
+    }
+    return isSerializedMetadata(declaration.initializer, checker, depth + 1);
+  }
+  if (ts.isConditionalExpression(node)) {
+    const whenTrueNullish = isNullishLiteral(node.whenTrue);
+    const whenFalseNullish = isNullishLiteral(node.whenFalse);
+    if (whenTrueNullish && whenFalseNullish) return false;
+    return (
+      (whenTrueNullish || isSerializedMetadata(node.whenTrue, checker, depth + 1)) &&
+      (whenFalseNullish || isSerializedMetadata(node.whenFalse, checker, depth + 1))
+    );
+  }
+  if (!ts.isCallExpression(node)) return false;
+  const callee = unwrap(node.expression);
+  if (ts.isIdentifier(callee) && callee.text === 'encodeURIComponent' && node.arguments.length >= 1) {
+    return isSerializedMetadata(node.arguments[0], checker, depth + 1);
+  }
+  if (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === 'JSON' &&
+    callee.name.text === 'stringify' &&
+    node.arguments.length >= 1
+  ) {
+    return isNonCredentialMetadataValue(node.arguments[0]);
+  }
+  return false;
+}
+
+function isScriptReadableMetadataCookie(
+  nameArgument: Expression,
+  valueArgument: Expression,
+  options: ObjectLiteralExpression | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  if (!options || !isFalse(findProperty(options, 'httpOnly')?.value)) return false;
+  if (credentialNamePattern.test(nameOf(nameArgument))) return false;
+  return isSerializedMetadata(valueArgument, checker);
+}
+
 function report(node: Node, context: SecurityRuleContext, assessment: CookieAssessment) {
   if (!assessment.missing.length) return;
   const flags = assessment.missing.join(', ');
@@ -170,7 +251,9 @@ function checkCookieCall(call: CallExpression, context: SecurityRuleContext) {
     if (!options || !isFullyLiteral(options)) return;
   }
   if (isClearingCookie(valueArgument, options)) return;
-  const scriptReadable = scriptReadableNamePattern.test(nameOf(nameArgument));
+  const scriptReadable =
+    scriptReadableNamePattern.test(nameOf(nameArgument)) ||
+    isScriptReadableMetadataCookie(nameArgument, valueArgument, options, context.checker);
   const callee = unwrap(call.expression);
   report(
     ts.isPropertyAccessExpression(callee) ? callee.name : callee,

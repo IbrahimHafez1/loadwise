@@ -57,6 +57,8 @@ export interface Finding {
   hotPath?: HotPath;
   /** The analyzer that produced the finding, set when several analyzers ran in one pass. */
   pillar?: PillarName;
+  /** Configured edit input that must match when selecting the finding by ID. */
+  fixSelectionKey?: string;
   id?: string;
   [detail: string]: unknown;
 }
@@ -108,7 +110,11 @@ export interface SiteFixInput {
   comments?: boolean;
 }
 
-export type SiteFixBuilder = (input: SiteFixInput) => FixResult | undefined;
+export interface SiteFixBuilder {
+  (input: SiteFixInput): FixResult | undefined;
+  /** Optional metadata-only check before loading or parsing the finding's file. */
+  canPreview?: (finding: Finding) => boolean;
+}
 
 /**
  * The symbol surface rules use; TypeScript 6 symbols and native adapted symbols both provide it.
@@ -242,6 +248,7 @@ export interface RulePolicy {
   parallelReads?: unknown;
   prismaScopes?: Readonly<Record<string, ScopePolicy>>;
   drizzleScopes?: Readonly<Record<string, ScopePolicy>>;
+  kyselyScopes?: Readonly<Record<string, ScopePolicy>>;
   ruleOptions?: (ruleId: string, relativeFile?: string) => Readonly<RuleOptions> | undefined;
   projectDirectory?: string;
   [setting: string]: unknown;
