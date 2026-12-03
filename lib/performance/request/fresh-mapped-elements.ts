@@ -30,9 +30,20 @@ function loopOfElement(declaration: Node | undefined): { loop: ForOfStatement; v
   return ts.isForOfStatement(loop) && loop.initializer === declaration.parent ? { loop, viaEntries: false } : undefined;
 }
 
+// `unwrapExpression` keeps `list ?? []`, so strip an empty-array fallback here.
+function withoutEmptyFallback(expression: Expression): Expression {
+  const unwrapped = unwrapExpression(expression);
+  if (!ts.isBinaryExpression(unwrapped) || unwrapped.operatorToken.kind !== ts.SyntaxKind.QuestionQuestionToken)
+    return unwrapped;
+  const fallback = unwrapExpression(unwrapped.right);
+  return ts.isArrayLiteralExpression(fallback) && fallback.elements.length === 0
+    ? unwrapExpression(unwrapped.left)
+    : unwrapped;
+}
+
 // The list may be read as `list`, `list ?? []` or `list.entries()` / `list.values()`.
 function iteratedList(loop: ForOfStatement, viaEntries: boolean): Identifier | undefined {
-  let source = unwrapExpression(loop.expression);
+  let source = withoutEmptyFallback(loop.expression);
   if (
     ts.isCallExpression(source) &&
     source.arguments.length === 0 &&

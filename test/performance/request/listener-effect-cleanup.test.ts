@@ -126,11 +126,30 @@ test('listener leak recognizes per-render elements created by a mapped list', ()
       for (const element of buttons) {
         element.addEventListener('click', () => react());
       }
+    }
+    export function nullishLoop() {
+      const buttons = options.map(() => {
+        const button = document.createElement('button');
+        return button;
+      });
+      for (const element of buttons ?? []) {
+        element.addEventListener('click', () => react());
+      }
+    }
+    export function mutatedNullishLoop() {
+      const buttons = options.map(() => {
+        const button = document.createElement('button');
+        return button;
+      });
+      buttons.push(sharedButton);
+      for (const element of buttons ?? []) {
+        element.addEventListener('click', () => react());
+      }
     }`;
   assert.deepEqual(
     lint(source)
       .filter((finding) => finding.ruleId === 'node-event-listener-leak')
       .map(({ line }) => line),
-    [19, 29, 39],
+    [19, 29, 39, 69],
   );
 });
