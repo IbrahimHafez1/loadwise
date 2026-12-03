@@ -10,6 +10,7 @@ export interface MigrationFile {
   path: string;
   framework: MigrationFileFramework;
   dialect: MigrationDialect;
+  requireContainedRead?: true;
 }
 
 /** A migration whose text has been read. */

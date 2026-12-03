@@ -505,3 +505,50 @@ function load($ids, $cache, $fixed) {
     scan.findings.map(({ ruleId }) => ruleId),
   );
 });
+
+test(
+  'Java and C# loop concatenation distinguishes direct string operands from numeric computations',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Loop.java': `class Loop {
+  void scan(String prefix) {
+    int total = 0;
+    String result = "";
+    for (;;) {
+      total = total + Integer.parseInt("2");
+      result = result + "next";
+      result = result + Integer.parseInt("2");
+      prefix = prefix + "next";
+    }
+  }
+}`,
+      'Loop.cs': `class Loop {
+  void Scan(string prefix) {
+    int total = 0;
+    string result = "";
+    for (;;) {
+      total = total + int.Parse("2");
+      total = total + "key".Length;
+      result = result + "next";
+      result = result + int.Parse("2");
+      prefix = prefix + @"next";
+    }
+  }
+}`,
+    });
+    const result = await checkPolyglot([directory]);
+    const actual = result.findings
+      .filter(({ ruleId }) => ruleId.endsWith('-string-concat-in-loop'))
+      .map(({ ruleId, line }) => `${ruleId}:${line}`)
+      .sort();
+    assert.deepEqual(actual, [
+      'csharp-string-concat-in-loop:10',
+      'csharp-string-concat-in-loop:8',
+      'csharp-string-concat-in-loop:9',
+      'java-string-concat-in-loop:7',
+      'java-string-concat-in-loop:8',
+      'java-string-concat-in-loop:9',
+    ]);
+  },
+);

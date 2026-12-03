@@ -4,11 +4,13 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
-import { attributeNamed, serverTemplateMarker, staticAttributeText } from './markup.js';
+import { attributeNamed, isOpaqueWrapper, serverTemplateMarker, staticAttributeText } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
+import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
+import type { DocumentReferenceContext } from './document-reference-rules.js';
 import { dataTableMissingHeaders } from './table-headers.js';
 import {
   finding,
@@ -19,8 +21,7 @@ import {
   maySupplyName,
 } from './rule-utilities.js';
 
-interface RuleContext extends FormContext {
-  document: MarkupDocument;
+interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
   isStaticHtml: boolean;
@@ -326,7 +327,9 @@ function hasLabelFromContext(element: MarkupElement, context: RuleContext): bool
   const { ancestors, labelledIds } = context;
   // A control in a `<slot>`'s fallback content is labelled by whichever parent fills or wraps the slot.
   if (
-    ancestors.some((ancestor) => !ancestor.isIntrinsic || ancestor.tagName === 'label' || ancestor.tagName === 'slot')
+    ancestors.some(
+      (ancestor) => isOpaqueWrapper(ancestor) || ancestor.tagName === 'label' || ancestor.tagName === 'slot',
+    )
   )
     return true;
   const id = attributeNamed(element, 'id');
@@ -551,6 +554,8 @@ const elementRules: readonly ElementRule[] = [
   buttonMissingType,
   clickableNonInteractive,
   invalidAria,
+  invalidIdReference,
+  svgImageMissingName,
   missingFormLabel,
   htmlMissingLang,
   iframeMissingTitle,
@@ -564,7 +569,9 @@ const elementRules: readonly ElementRule[] = [
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {
-  for (const rule of elementRules) findings.push(...rule(element, context));
+  for (const rule of elementRules) {
+    for (const finding of rule(element, context)) findings.push(finding);
+  }
   stack.push(element);
   for (const child of element.children) checkElement(child, context, stack, findings);
   stack.pop();
@@ -628,7 +635,7 @@ function trackHeading(
 // A certainly hidden element and everything in it are outside the outline, so they are skipped altogether.
 function walkHeadings(walk: HeadingWalk, element: MarkupElement, isUncertain: boolean): void {
   // Components decide whether to render their children. A spread can change an element's role or hide its subtree.
-  if (!element.isIntrinsic || element.hasSpreadAttributes) {
+  if (isOpaqueWrapper(element) || element.hasSpreadAttributes) {
     walk.previousLevel = undefined;
     return;
   }
@@ -648,11 +655,16 @@ function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): 
 
 function checkMarkup(document: MarkupDocument): Finding[] {
   const stack: MarkupElement[] = [];
+  const hasIncludedTemplates = includesOtherTemplates(document);
   const context: RuleContext = {
     document,
     ancestors: stack,
     ...formAndLabelTargets(document),
-    includesOtherTemplates: includesOtherTemplates(document),
+    includesOtherTemplates: hasIncludedTemplates,
+    svgVisibility: new WeakMap(),
+    documentIds: plainHtmlFile.test(document.file)
+      ? indexCompleteDocumentIds(document, hasIncludedTemplates)
+      : undefined,
     isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
   };
   const findings: Finding[] = [];
