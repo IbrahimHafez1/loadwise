@@ -272,6 +272,7 @@ jobs:
     uses: ./.github/workflows/editor-package.yml
     with:
       macos: ${{ needs.scope.outputs.macos != 'false' }}
+      arm64: ${{ needs.scope.outputs.full-matrix != 'false' }}
 
   # While the hosted runners are busy the tests run in this one job instead of the `check` and `native-engine` jobs, so
   # pull requests finish one after another.
