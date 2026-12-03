@@ -127,4 +127,36 @@ function rangeContains(range: Range, position: Position): boolean {
   return comparePositions(range.start, position) <= 0 && comparePositions(position, range.end) <= 0;
 }
 
-export { createEditorDocument, rangeContains, readDiskDocument, samePosition, validateRange, wordRangeAt };
+/** Where a finding is, once it is known to point at a real line and column. */
+export interface LocatedSite {
+  file: string;
+  line: number;
+  column: number;
+}
+
+/** Whether `site` is a valid 1-based file/line/column location. */
+function isLocatedSite(site: unknown): site is LocatedSite {
+  if (typeof site !== 'object' || site === null) return false;
+  if (!('file' in site) || !('line' in site) || !('column' in site)) return false;
+  return (
+    typeof site.file === 'string' &&
+    site.file !== '' &&
+    !site.file.includes('\0') &&
+    typeof site.line === 'number' &&
+    Number.isSafeInteger(site.line) &&
+    site.line >= 1 &&
+    typeof site.column === 'number' &&
+    Number.isSafeInteger(site.column) &&
+    site.column >= 1
+  );
+}
+
+export {
+  createEditorDocument,
+  isLocatedSite,
+  rangeContains,
+  readDiskDocument,
+  samePosition,
+  validateRange,
+  wordRangeAt,
+};

@@ -250,6 +250,7 @@ function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: Fi
     ...(result.note && { note: result.note }),
     ...((result.requiresReview || result.requiresExplicitSelection) && { requiresReview: true }),
     ...(result.requiresExplicitSelection && { requiresExplicitSelection: true }),
+    ...(result.sourceSnapshot && { sourceSnapshot: result.sourceSnapshot }),
     ...(result.comment && { comment: result.comment }),
   };
   for (const { file, row } of commentRows) rememberCommentRow(fix, file, row);
