@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { pillarOfRule, pillarOrder, rulesByPillar } from '../../lib/shared/rule-registry.js';
 import { polyglotRules } from '../../lib/reliability/rule-ids.js';
+import { javaDesModeEvidenceRule } from '../../lib/security/polyglot.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 const root = packageRoot;
@@ -51,7 +52,14 @@ test('every contract rule is one of its pillar rules', () => {
 
 test('each polyglot rule set reports only its own pillar rules', () => {
   for (const pillar of ['performance', 'reliability', 'security'] as const) {
-    for (const ruleId of polyglotIds(pillar)) assert.equal(pillarOfRule(ruleId), pillar, ruleId);
+    const ruleIds = polyglotIds(pillar);
+    if (pillar === 'security') {
+      // The security adapter consumes this helper match to classify the public DES finding.
+      assert.equal(ruleIds.filter((ruleId) => ruleId === javaDesModeEvidenceRule).length, 1);
+      assert.equal(pillarOfRule(javaDesModeEvidenceRule), undefined);
+      ruleIds.splice(ruleIds.indexOf(javaDesModeEvidenceRule), 1);
+    }
+    for (const ruleId of ruleIds) assert.equal(pillarOfRule(ruleId), pillar, ruleId);
   }
   assert.deepEqual(polyglotIds('reliability').sort(), [...polyglotRules].sort());
 });
