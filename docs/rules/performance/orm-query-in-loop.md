@@ -16,8 +16,8 @@ related: [drizzle-query-in-loop, typeorm-transaction-in-loop, orm-count-material
 In JavaScript and TypeScript, `orm-query-in-loop` also reports these datastore reads repeated once per loop item, recognized from their package types and method names:
 
 - Elasticsearch (`@elastic/elasticsearch`) and OpenSearch (`@opensearch-project/opensearch`) `Client` `get()` and `search()` calls. Use `mget` or `msearch` for independent reads.
-- AWS SDK v3 DynamoDB point reads: `send(new GetItemCommand(...))` on a `DynamoDBClient`, or `send(new GetCommand(...))` on a `DynamoDBDocumentClient`. Use `BatchGetItem` or `BatchGetCommand` in supported batch sizes, and retry unprocessed keys.
-- Supabase reads built from `from(...).select(...)` on a `SupabaseClient` that are awaited or otherwise consumed. Use one bounded PostgREST `.in(column, ids)` read.
+- AWS SDK v3 DynamoDB point reads: `send(new GetItemCommand(...))` on a `DynamoDBClient`, or `send(new GetCommand(...))` on a `DynamoDBDocumentClient`. Deduplicate keys before issuing `BatchGetItem` or `BatchGetCommand` in supported batch sizes (duplicate keys cause a `ValidationException`), retry unprocessed keys, and map the returned items back to the original inputs.
+- Supabase reads built from `from(...).select(...)` on a `SupabaseClient` that are awaited or otherwise consumed. Use one bounded PostgREST `.in(column, ids)` read; because Supabase caps responses at 1,000 rows by default, paginate with `range()` or otherwise confirm the response includes every matching row.
 
 A Supabase read whose `.in()` filter already receives the loop's whole collection is skipped. A loop that passes the previous result back into the next call as a cursor (pagination continuation) is skipped too. Wrappers and custom clients with the same method names are not recognized.
 
