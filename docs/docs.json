@@ -1168,12 +1168,12 @@
       "destination": "/rules/performance/known-reads-awaited-serially"
     },
     {
-      "source": "/rules/kubernetes-privileged-container",
-      "destination": "/rules/security/kubernetes-privileged-container"
-    },
-    {
       "source": "/rules/kotlin-run-blocking-in-suspend",
       "destination": "/rules/reliability/kotlin-run-blocking-in-suspend"
+    },
+    {
+      "source": "/rules/kubernetes-privileged-container",
+      "destination": "/rules/security/kubernetes-privileged-container"
     },
     {
       "source": "/rules/large-class",
