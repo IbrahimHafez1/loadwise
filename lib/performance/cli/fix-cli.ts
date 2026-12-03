@@ -222,6 +222,39 @@ function printAutomaticSummary({ applied, failed, fixable, findings, all, deferr
   );
 }
 
+async function applyInteractiveFixLoop(
+  fixable: readonly FixableFinding[],
+  all: boolean,
+  tracker: WriteTracker,
+  history: FixHistory,
+  files: ReturnType<typeof fileAccessFor>,
+): Promise<{ applied: Finding[]; failed: FixFailure[] }> {
+  let applyRest = all;
+  const applied: Finding[] = [];
+  const failed: FixFailure[] = [];
+  for (const [index, finding] of fixable.entries()) {
+    printFix(finding, index + 1, fixable.length);
+    if (!applyRest || finding.fix.requiresReview) {
+      const choice = await askChoice(applyPrompt);
+      if (choice === 'q') break;
+      if (choice === 'n') continue;
+      if (choice === 'a') applyRest = true;
+    }
+    const capture = captureFor(tracker, history);
+    const result = applyTracked(finding.fix, tracker, capture, files);
+    if (result.error) {
+      failed.push({ id: finding.id, reason: result.error });
+      printTerminalLine('  Skipped: ' + result.error + '.');
+    } else {
+      applied.push(finding);
+      capture.commit();
+      history?.accept(finding);
+      console.log('  Applied.');
+    }
+  }
+  return { applied, failed };
+}
+
 async function applyFixes(
   findings: Finding[],
   {
@@ -250,30 +283,8 @@ async function applyFixes(
     throw new Error('--fix asks before each change; use --fix --yes without a terminal.');
   const history = checkerHistoryFixHistory(project, process.cwd(), checker);
   if (history && withheld.length) attachSiteFixes(withheld);
-  let applyRest = all;
   const files = fileAccessFor(roots);
-  const applied: Finding[] = [];
-  const failed: FixFailure[] = [];
-  for (const [index, finding] of fixable.entries()) {
-    printFix(finding, index + 1, fixable.length);
-    if (!applyRest || finding.fix.requiresReview) {
-      const choice = await askChoice(applyPrompt);
-      if (choice === 'q') break;
-      if (choice === 'n') continue;
-      if (choice === 'a') applyRest = true;
-    }
-    const capture = captureFor(tracker, history);
-    const result = applyTracked(finding.fix, tracker, capture, files);
-    if (result.error) {
-      failed.push({ id: finding.id, reason: result.error });
-      printTerminalLine('  Skipped: ' + result.error + '.');
-    } else {
-      applied.push(finding);
-      capture.commit();
-      history?.accept(finding);
-      console.log('  Applied.');
-    }
-  }
+  const { applied, failed } = await applyInteractiveFixLoop(fixable, all, tracker, history, files);
   if (format !== false && applied.length) tracker.format(project ?? process.cwd());
   history?.finish([], failed, findings.concat(withheld), deferredReview);
   printAutomaticSummary({
