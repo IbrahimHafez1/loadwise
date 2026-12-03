@@ -153,7 +153,7 @@ function summarizeProgram(program: ProgramAdapter): ProgramSummary {
   );
   const uses = middlewareUses(program, sources);
   const summary: ProgramSummary = {
-    nestAppLimited: [...uses.limited.keys()].some(isNestApplication),
+    nestAppLimited: nestApplicationsLimited(uses, sources),
     limiterFiles: new Set(limiterSources.map((source) => source.fileName)),
     appliedFiles: new Set(appliedSources.map((source) => source.fileName)),
     ...uses,
@@ -229,7 +229,41 @@ function receiverDeclaration(expression: Expression, checker: CheckerAdapter): N
 function isNestApplication(declaration: Node) {
   if (ts.isParameter(declaration))
     return Boolean(declaration.type && nestApplicationType.test(declaration.type.getText()));
-  return ts.isVariableDeclaration(declaration) && Boolean(declaration.initializer?.getText().includes('NestFactory'));
+  return isNestRoot(declaration);
+}
+
+function isNestRoot(declaration: Node) {
+  if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+  let initializer = unwrap(declaration.initializer);
+  if (ts.isAwaitExpression(initializer)) initializer = unwrap(initializer.expression);
+  const callee = ts.isCallExpression(initializer) ? unwrap(initializer.expression) : undefined;
+  return Boolean(
+    callee &&
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === 'NestFactory' &&
+    callee.name.text === 'create',
+  );
+}
+
+function nestRoots(sources: readonly SourceFile[]) {
+  const roots: Node[] = [];
+  for (const source of sources) {
+    if (!source.text.includes('NestFactory')) continue;
+    (function visit(node: Node): void {
+      if (isNestRoot(node)) roots.push(node);
+      ts.forEachChild(node, visit);
+    })(source);
+  }
+  return roots;
+}
+
+// Controllers carry no link to an application, so a limiter on a Nest application covers them only
+// when it is unambiguous: every `NestFactory.create` application is limited, or there is at most one.
+function nestApplicationsLimited(uses: MiddlewareUses, sources: readonly SourceFile[]) {
+  if (![...uses.limited.keys()].some(isNestApplication)) return false;
+  const roots = nestRoots(sources);
+  return roots.length <= 1 || roots.every((root) => uses.limited.has(root));
 }
 
 // The route's app or router applies a limiter, or an app or router it is mounted on does.

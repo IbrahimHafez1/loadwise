@@ -143,6 +143,35 @@ other.use(createRateLimitMiddleware());`,
   assert.equal(reported(nestLoginController, files).defaults.length, 1);
 });
 
+const nestBootstrap = (name: string, limited: boolean) => `import { NestFactory } from '@nestjs/core';
+declare const AppModule: unknown;
+declare function createRateLimitMiddleware(): any;
+export async function ${name}() {
+  const app = await NestFactory.create(AppModule);
+  ${limited ? 'app.use(createRateLimitMiddleware());' : ''}
+}`;
+
+test('a limiter on one of two Nest applications still leaves the Nest login reported', () => {
+  const files = { 'a.ts': nestBootstrap('limitedMain', true), 'b.ts': nestBootstrap('plainMain', false) };
+  assert.equal(reported(nestLoginController, files).defaults.length, 1);
+});
+
+test('a limiter on the only NestFactory application is accepted, and when every application is limited', () => {
+  assert.equal(reported(nestLoginController, { 'a.ts': nestBootstrap('main', true) }).all.length, 0);
+  const both = { 'a.ts': nestBootstrap('first', true), 'b.ts': nestBootstrap('second', true) };
+  assert.equal(reported(nestLoginController, both).all.length, 0);
+});
+
+test('an initializer that only mentions NestFactory is not a Nest application', () => {
+  const files = {
+    'other.ts': `declare function createOtherApplication(name: string): any;
+declare function createRateLimitMiddleware(): any;
+const other = createOtherApplication('NestFactory');
+other.use(createRateLimitMiddleware());`,
+  };
+  assert.equal(reported(nestLoginController, files).defaults.length, 1);
+});
+
 const limiterImportLine = "import rateLimit from 'express-rate-limit';\n";
 const loginRoute = `${express}app.post('/login', loginHandler);`;
 
