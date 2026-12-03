@@ -405,6 +405,9 @@ test('postmessage-missing-origin-check: a named origin, workers and ports are cl
   for (const source of clean) assert.equal(findingsOf('postmessage-missing-origin-check', source).length, 0, source);
 });
 
+const registrationLine = (source: string) =>
+  source.split('\n').findIndex((line) => line.includes("addEventListener('message'")) + 1;
+
 test('postmessage-missing-origin-check: diagnostic-only listeners remain contextual', () => {
   const sources = [
     "window.addEventListener('message', (event) => { console.log(event.data); });",
@@ -416,6 +419,7 @@ test('postmessage-missing-origin-check: diagnostic-only listeners remain context
     const findings = findingsOf('postmessage-missing-origin-check', source);
     assert.equal(findings.length, 1, source);
     assert.match(findings[0].contextualReason ?? '', /diagnostic output/, source);
+    assert.equal(findings[0].line, registrationLine(source), source);
   }
 });
 
@@ -430,6 +434,7 @@ test('postmessage-missing-origin-check: only proven bounded iframe dimensions ar
   ].join('\n');
   const [finding] = findingsOf(rule, layout);
   assert.match(finding?.contextualReason ?? '', /bounded layout/);
+  assert.equal(finding.line, registrationLine(layout));
 
   const controls = [
     layout.replace('1024', '1000000'),
@@ -439,7 +444,11 @@ test('postmessage-missing-origin-check: only proven bounded iframe dimensions ar
     layout.replace('frame.style.height = size;', '{ frame.style.height = size; recordOperation(event.data); }'),
     layout.replace('event.data.kind', 'recordOperation(event.data)'),
   ];
-  for (const source of controls) assert.equal(defaultFindingsOf(rule, source).length, 1, source);
+  for (const source of controls) {
+    const findings = defaultFindingsOf(rule, source);
+    assert.equal(findings.length, 1, source);
+    assert.equal(findings[0].line, registrationLine(source), source);
+  }
 });
 
 test('postmessage-missing-origin-check: unknown operations remain in the default report', () => {
@@ -460,8 +469,12 @@ test('postmessage-missing-origin-check: unknown operations remain in the default
     'onMessage = (event) => recordOperation(event.data);',
     "window.addEventListener('message', onMessage);",
   ].join('\n');
-  for (const source of [listener, diagnosticCall, customLogger, mutableHandler])
-    assert.equal(defaultFindingsOf(rule, source).length, 1, source);
+  const sensitiveEffect = listener.replace('recordOperation(event.data)', "localStorage.setItem('token', event.data.token)");
+  for (const source of [listener, diagnosticCall, customLogger, mutableHandler, sensitiveEffect]) {
+    const findings = defaultFindingsOf(rule, source);
+    assert.equal(findings.length, 1, source);
+    assert.equal(findings[0].line, registrationLine(source), source);
+  }
   assert.deepEqual(findingsOf(rule, guarded), []);
 });
 
@@ -484,7 +497,9 @@ test('postmessage-missing-origin-check: growing log state and layout with anothe
     ].join('\n'),
   ];
   for (const source of sources) {
-    assert.equal(defaultFindingsOf(rule, source).length, 1, source);
+    const findings = defaultFindingsOf(rule, source);
+    assert.equal(findings.length, 1, source);
+    assert.equal(findings[0].line, registrationLine(source), source);
     const guarded = source.replace('(event) => {', '(event) => {\n  if (event.origin !== location.origin) return;');
     assert.deepEqual(findingsOf(rule, guarded), []);
   }
