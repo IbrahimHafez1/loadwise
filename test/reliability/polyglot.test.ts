@@ -87,6 +87,155 @@ test('Python rules flag bare and swallowed exceptions and keep expected control 
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
 });
 
+test('Python mutable defaults are reported only when their parameter is mutated', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'service.py': `def append(items=[]):
+    items.append(1)
+    return items
+
+def update(mapping={}):
+    mapping['key'] = 1
+
+def discard(values={1, 2}):
+    values.discard(2)
+
+def reassign(items=[]):
+    items = []
+    items.append(1)
+
+def defer(items=[]):
+    def inner():
+        items.append(1)
+    return inner
+
+def fresh(items=None):
+    items = [] if items is None else items
+    items.append(1)
+
+def immutable(items=()):
+    return items + (1,)
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'service.py:2:python-mutated-mutable-default',
+    'service.py:6:python-mutated-mutable-default',
+    'service.py:9:python-mutated-mutable-default',
+  ]);
+});
+
+test(
+  'Python mutable default review follows unpacking and only guaranteed loop rebinds',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'assignment-chain.py': `def collect(items=[]):
+    another = items = []
+    items.append(1)
+`,
+      'assignment-conditional.py': `def collect(condition, items=[]):
+    if condition:
+        items = []
+    items.append(1)
+`,
+      'loop-empty.py': `def collect(items=[]):
+    for items in []:
+        pass
+    items.append(1)
+`,
+      'loop-unknown.py': `def collect(values, items=[]):
+    for items in values:
+        pass
+    items.append(1)
+`,
+      'loop-splat.py': `def collect(values, items=[]):
+    for items in [*values]:
+        pass
+    items.append(1)
+`,
+      'loop-assigned.py': `def collect(items=[]):
+    for items in [[]]:
+        pass
+    items.append(1)
+`,
+      'unpack.py': `def collect(items=[]):
+    (count, [items, other]) = (0, [[], 1])
+    items.append(1)
+`,
+      'unpack-subscript.py': `def collect(items=[0]):
+    items[0], count = 1, 0
+    items.append(1)
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'assignment-conditional.py:4:python-mutated-mutable-default',
+      'loop-empty.py:4:python-mutated-mutable-default',
+      'loop-splat.py:4:python-mutated-mutable-default',
+      'loop-unknown.py:4:python-mutated-mutable-default',
+      'unpack-subscript.py:2:python-mutated-mutable-default',
+      'unpack-subscript.py:3:python-mutated-mutable-default',
+    ]);
+  },
+);
+
+test('Python annotations and unpacking target order distinguish actual default writes', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'annotation.py': `def annotate(mapping={}):
+    mapping['key']: int
+    mapping['key']: int = 1
+
+def annotate_parameter(items=[0]):
+    items: list[int]
+    items[0] = 1
+
+def rebind_before_subscript(items=[0]):
+    items = [0]
+    items[0] = 1
+`,
+    'unpack-order.py': `def new_list_first(items=[0]):
+    items, items[0] = [0], 1
+
+def write_first(items=[0]):
+    items[0], items = 1, [0]
+
+def nested_write_to_new_list(items=[0]):
+    items, [count, items[0]] = [0], [0, 1]
+
+def nested_new_list_before_write(items=[0]):
+    [items, count], items[0] = [[0], 0], 1
+
+def nested_write_before_new_list(items=[0]):
+    [items[0], count], items = [1, 0], [0]
+`,
+    'assignment-value.py': `def new_list_in_value(items=[0]):
+    items[0] = (items := [1])[0] + 1
+
+def new_list_in_unpacking_value(items=[0]):
+    items[0], count = (items := [1])[0], 0
+
+def ordinary_write(items=[0]):
+    items[0] = 2
+
+def unrelated_name(items=[0]):
+    items[0] = (count := 2)
+
+def lambda_body_binds_locally(items=[0]):
+    items[0] = lambda: (items := [1])
+
+def lambda_default_rebinds_eagerly(items=[0]):
+    items[0] = lambda value=(items := [1]): value
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'annotation.py:3:python-mutated-mutable-default',
+    'annotation.py:7:python-mutated-mutable-default',
+    'assignment-value.py:8:python-mutated-mutable-default',
+    'assignment-value.py:11:python-mutated-mutable-default',
+    'assignment-value.py:14:python-mutated-mutable-default',
+    'unpack-order.py:5:python-mutated-mutable-default',
+    'unpack-order.py:14:python-mutated-mutable-default',
+  ]);
+});
+
 test('Go rules flag discarded errors and early defers, not tests or defers', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'main.go': `package demo

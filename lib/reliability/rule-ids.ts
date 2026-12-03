@@ -109,6 +109,7 @@ const polyglotRules = [
   'java-shared-date-format',
   'kotlin-run-blocking-in-suspend',
   'python-bare-except',
+  'python-mutated-mutable-default',
   'python-swallowed-exception',
   'rust-blocking-std-in-async',
   'rust-mutex-guard-across-await',
@@ -191,6 +192,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'prisma-transaction-client-escape': 'critical',
   'promise-return-escapes-catch': 'high',
   'python-bare-except': 'medium',
+  'python-mutated-mutable-default': 'medium',
   'python-swallowed-exception': 'medium',
   'query-runner-not-released': 'critical',
   'react-async-effect-callback': 'medium',
@@ -319,6 +321,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'promise-return-escapes-catch':
     'Returning a promise directly from a protected try block can bypass its catch on rejection.',
   'python-bare-except': 'A bare except also catches SystemExit and KeyboardInterrupt, hiding shutdowns and bugs.',
+  'python-mutated-mutable-default': 'A function directly mutates an object shared as a default argument between calls.',
   'python-swallowed-exception': 'A Python except block only passes, so the failure is dropped silently.',
   'query-runner-not-released':
     'A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.',
