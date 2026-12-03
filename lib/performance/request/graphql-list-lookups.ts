@@ -171,6 +171,35 @@ function memberReadDependsOnSymbols(
   return member !== undefined && dependsOnSymbols(member, symbols, checker, depth + 1);
 }
 
+// A project function's result carries the key only when a return expression reads a parameter fed by it.
+function callResultDependsOnSymbols(
+  call: CallExpression,
+  symbols: ReadonlySet<SymbolAdapter>,
+  checker: CheckerAdapter,
+  depth: number,
+): boolean | undefined {
+  const declaration = signatureDeclaration(call, checker);
+  if (!isProjectFunction(declaration) || depth >= MAX_SOURCE_DEPTH) return;
+  if (call.arguments.some(ts.isSpreadElement)) return;
+  const fed = new Set<SymbolAdapter>();
+  for (const [index, parameter] of declaration.parameters.entries()) {
+    const argument = call.arguments[index];
+    if (!argument || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) continue;
+    const symbol = valueSymbol(parameter.name, checker);
+    if (symbol && dependsOnSymbols(argument, symbols, checker, depth + 1)) fed.add(symbol);
+  }
+  if (!fed.size) return false;
+  const { body } = declaration;
+  if (!ts.isBlock(body)) return dependsOnSymbols(body, fed, checker, depth + 1);
+  return containsMatchingNode(
+    body,
+    (node) =>
+      ts.isReturnStatement(node) &&
+      node.expression !== undefined &&
+      dependsOnSymbols(node.expression, fed, checker, depth + 1),
+  );
+}
+
 function dependsOnSymbols(
   root: Node,
   symbols: ReadonlySet<SymbolAdapter>,
@@ -188,6 +217,10 @@ function dependsOnSymbols(
   if (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root)) {
     const member = memberReadDependsOnSymbols(root, symbols, checker, depth);
     if (member !== undefined) return member;
+  }
+  if (ts.isCallExpression(root)) {
+    const result = callResultDependsOnSymbols(root, symbols, checker, depth);
+    if (result !== undefined) return result;
   }
   return ts.forEachChild(root, (child) => dependsOnSymbols(child, symbols, checker, depth) || undefined) === true;
 }

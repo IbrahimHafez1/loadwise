@@ -654,6 +654,14 @@ test('graphql-n-plus-one-resolver resolves element-access keys as expressions', 
         const request = { target: \`https://example.test/\${id}\`, shared: 'https://example.test/shared' };
         return fetch(request[key]);
       }
+      constantCallResult(id: string) {
+        return fetch(this.sharedUrl(id));
+      }
+      sharedUrl(_id: string) { return 'https://example.test/shared'; }
+      identityCallResult(id: string) {
+        return fetch(this.echo(id));
+      }
+      echo(value: string) { return value; }
     }
     @Resolver(() => Team)
     export class TeamResolver {
@@ -663,10 +671,18 @@ test('graphql-n-plus-one-resolver resolves element-access keys as expressions', 
       @ResolveField()
       safe(@Parent() team: Team) { return this.lookups.constantKeySelectsSafeMember(team.id); }
       @ResolveField()
-      unsafe(@Parent() team: Team) { return this.lookups.constantKeySelectsParentMember(team.id); }
+      unsafe(@Parent() team: Team) { return this.lookups.constantKeySelectsParentMember(team.id); } // report
+      @ResolveField()
+      safeCall(@Parent() team: Team) { return this.lookups.constantCallResult(team.id); }
+      @ResolveField()
+      unsafeCall(@Parent() team: Team) { return this.lookups.identityCallResult(team.id); } // report
     }`;
+  const expected = resolver.split('\n').flatMap((line, index) => (line.includes('// report') ? [index + 1] : []));
   const found = findingsFor(resolver, 'graphql-n-plus-one-resolver');
-  assert.equal(found.length, 1);
+  assert.deepEqual(
+    found.map(({ line }) => line),
+    expected,
+  );
 });
 
 test('graphql-n-plus-one-resolver distinguishes collection deletes from delegated I/O', () => {
