@@ -9,7 +9,7 @@ import { valid as validVersion } from 'semver';
 import { noteOnce, noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { isRecord } from '../../shared/system/is-record.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
-import type { Lockfile, LockfilePackage, ManifestDeclaration } from '../types/lockfile.js';
+import type { DependencyPathTrace, Lockfile, LockfilePackage, ManifestDeclaration } from '../types/lockfile.js';
 import type * as TypeScript from 'typescript';
 import { yarnPackages } from './yarn-lock.js';
 import { parseCargoLock } from './cargo-lock.js';
@@ -155,6 +155,10 @@ function addPackage(packages: Map<string, LockfilePackage>, entry: LockfilePacka
   }
   known.dev = known.dev && dev;
   if (known.patched || entry.patched) known.patched = Boolean(known.patched && entry.patched);
+  if (entry.dependencyPathTraces) {
+    known.dependencyPathTraces ??= [];
+    known.dependencyPathTraces.push(...entry.dependencyPathTraces);
+  }
   // Peer variants in a pnpm lockfile share one importer declaration list.
   if (known.declarations !== entry.declarations) known.declarations = known.declarations.concat(entry.declarations);
   known.direct = known.direct || direct;
@@ -200,6 +204,48 @@ function npmManifestOwners(entries: Record<string, PackageLockEntry>, root: stri
   return owners;
 }
 
+const npmInstalledPackage = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/;
+const npmDependencyName = /^(?:@[^/]+\/)?[^/]+$/;
+const relativePathSegment = /(?:^|\/)\.{1,2}$/;
+
+function npmDependencyTraces(
+  entries: Record<string, PackageLockEntry>,
+  owners: ReadonlyMap<string, string[]>,
+  root: string,
+): ReadonlyMap<string, DependencyPathTrace> {
+  const traces = new Map<string, DependencyPathTrace>();
+  const pending: DependencyPathTrace[] = [];
+  const record = (location: string, project: string, previous?: DependencyPathTrace) => {
+    if (traces.has(location)) return;
+    const entry = entries[location];
+    const installedName = npmInstalledPackage.exec(location)?.[1];
+    if (!installedName || entry.link || !entry.version) return;
+    const trace = { project, location, identity: `${entry.name ?? installedName}@${entry.version}`, previous };
+    traces.set(location, trace);
+    pending.push(trace);
+  };
+  const recordDependencies = (parent: DependencyPathTrace, directory: string, names: ReadonlySet<string>) => {
+    for (const name of names) {
+      if (!npmDependencyName.test(name) || relativePathSegment.test(name)) continue;
+      const location = npmDependencyLocation(entries, directory, name);
+      if (location) record(location, parent.project, parent);
+    }
+  };
+  for (const [location, [directory]] of owners) {
+    const project = path.relative(root, directory).split(path.sep).join('/') || '.';
+    record(location, project);
+  }
+  // Visit each installed location once. Retain predecessors so only findings need to expand a path.
+  for (let index = 0; index < pending.length; index++) {
+    const parent = pending[index];
+    const entry = entries[parent.location];
+    const peerDirectory = parent.location.replace(npmInstalledPackage, '');
+    recordDependencies(parent, parent.location, manifestNames(entry, ['dependencies', 'optionalDependencies']));
+    recordDependencies(parent, peerDirectory, manifestNames(entry, ['peerDependencies']));
+  }
+  return traces;
+}
+
 function parsePackageLock(text: string, { root, filename }: ParseContext): LockfilePackage[] {
   const lock: PackageLockFile = JSON.parse(text);
   if (!lock.packages || ![2, 3].includes(lock.lockfileVersion ?? 0))
@@ -208,19 +254,22 @@ function parsePackageLock(text: string, { root, filename }: ParseContext): Lockf
     );
   const lines = lineIndex(text, /^\s*"((?:[^"]+\/)?node_modules\/[^"]+)":\s*\{/);
   const owners = npmManifestOwners(lock.packages, root);
+  const traces = npmDependencyTraces(lock.packages, owners, root);
   const packages = new Map<string, LockfilePackage>();
   for (const [location, entry] of Object.entries(lock.packages)) {
-    const installed = /(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(location);
+    const installed = npmInstalledPackage.exec(location)?.[1];
     if (!installed || entry.link || !entry.version) continue;
-    const name = entry.name ?? installed[1];
+    const name = entry.name ?? installed;
     const manifestDirectories = owners.get(location) ?? [];
+    const trace = traces.get(location);
     addPackage(packages, {
       name,
       version: entry.version,
       direct: manifestDirectories.length > 0,
       dev: entry.dev === true,
       line: lines.get(location) ?? 1,
-      declarations: manifestDirectories.map((directory) => ({ directory, name: installed[1] })),
+      declarations: manifestDirectories.map((directory) => ({ directory, name: installed })),
+      ...(trace?.previous && { dependencyPathTraces: [trace] }),
     });
   }
   return [...packages.values()];

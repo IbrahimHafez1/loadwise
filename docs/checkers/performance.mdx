@@ -131,6 +131,7 @@ Put the policy in the `performance` section of `loadwise.config.json` beside the
 - [`count-then-page-serial`](/rules/performance/count-then-page-serial) (low): A count and a page query with the same filter run one after the other.
 - [`drizzle-last-insert-id`](/rules/performance/drizzle-last-insert-id) (medium): A MySQL insert is followed by an extra query for its generated ID.
 - [`known-reads-awaited-serially`](/rules/performance/known-reads-awaited-serially) (medium): Two independent reads from a configured parallelReads group are awaited one after the other.
+- [`next-server-fetch-waterfall`](/rules/performance/next-server-fetch-waterfall) (medium): A Next.js Server Component page awaits independent GET requests in sequence.
 - [`numeric-sort-for-extreme`](/rules/performance/numeric-sort-for-extreme) (low): A numeric sort is used only to read the smallest or largest value.
 - [`prisma-count-for-existence`](/rules/performance/prisma-count-for-existence) (medium): A Prisma query counts all matches only to check whether any row exists.
 - [`promise-combinator-serial-await`](/rules/performance/promise-combinator-serial-await) (medium): Promise.all receives calls that were already awaited one by one.
@@ -156,7 +157,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 ## Polyglot source checks
 
-`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs` and `.rs` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs the reliability patterns on the same files. Language-specific aliases and wrappers can fall outside a pattern.
+`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs`, `.rs`, `.rb` and `.php` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs its reliability patterns for Python, Go, Java, C# and Rust. Language-specific aliases and wrappers can fall outside a pattern.
 
 {/* loadwise:rules:start checker=performance group=polyglot-source-checks */}
 
@@ -170,12 +171,14 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 - [`java-fixed-regex-in-loop`](/rules/performance/java-fixed-regex-in-loop) (medium): A Java Pattern with a fixed pattern is compiled inside a loop.
 - [`java-jdbc-query-in-loop`](/rules/performance/java-jdbc-query-in-loop) (high): A JDBC query executes inside a Java loop instead of batching.
 - [`java-string-concat-in-loop`](/rules/performance/java-string-concat-in-loop) (medium): String concatenation in a Java loop allocates repeatedly; use StringBuilder.
+- [`php-eloquent-query-in-loop`](/rules/performance/php-eloquent-query-in-loop) (medium): An Eloquent key lookup runs for each PHP foreach item.
 - [`python-blocking-sleep-in-async`](/rules/performance/python-blocking-sleep-in-async) (high): A blocking time.sleep call runs inside a Python async def function.
 - [`python-copy-growing-list`](/rules/performance/python-copy-growing-list) (medium): A Python loop rebuilds a growing list with items = items + \[value\].
-- [`python-fixed-regex-in-loop`](/rules/performance/python-fixed-regex-in-loop) (low): A Python loop compiles a fixed pattern with re.compile on every iteration.
+- [`python-fixed-regex-in-loop`](/rules/performance/python-fixed-regex-in-loop) (low): A Python loop repeatedly looks up a fixed pattern in the re.compile cache.
 - [`python-n-plus-one-orm-loop`](/rules/performance/python-n-plus-one-orm-loop) (high): An ORM query executes inside a Python loop instead of using eager loading or batching.
 - [`python-sync-requests-in-async`](/rules/performance/python-sync-requests-in-async) (high): A blocking requests HTTP call runs inside a Python async def function.
 - [`python-unbounded-comprehension`](/rules/performance/python-unbounded-comprehension) (medium): A Python list comprehension materializes an unbounded collection in memory.
+- [`ruby-active-record-query-in-loop`](/rules/performance/ruby-active-record-query-in-loop) (medium): A Ruby loop performs one Active Record lookup per item.
 - [`rust-clone-in-loop`](/rules/performance/rust-clone-in-loop) (low): Cloning values inside a Rust loop adds avoidable heap allocations.
 - [`rust-fixed-regex-in-loop`](/rules/performance/rust-fixed-regex-in-loop) (medium): A Rust Regex with a fixed pattern is compiled inside a loop.
 - [`rust-format-in-loop`](/rules/performance/rust-format-in-loop) (low): Calling format! inside a Rust loop allocates a new String on every iteration.
@@ -233,12 +236,15 @@ npx loadwise perf --schema snapshot.json
 
 `--include-contextual`, `--ignore RULE` and `--json` work as in the other commands.
 
+For a local SQLite file, use `loadwise perf db --engine sqlite --sqlite-file app.sqlite --queries queries.sql`. Loadwise opens the file read-only with Node's SQLite module and returns `EXPLAIN QUERY PLAN` details for SELECT statements. It skips other statements, leaves the SELECTs unevaluated, and uses no project driver.
+
 {/* loadwise:rules:start checker=performance group=database-inspection-optional */}
 
 - [`db-duplicate-index`](/rules/performance/db-duplicate-index) (low): A database index is covered by another index on the same table.
 - [`db-missing-index`](/rules/performance/db-missing-index) (high): A query plan scans a table that a suggested index would let it seek.
 - [`db-seq-scan-heavy-table`](/rules/performance/db-seq-scan-heavy-table) (high): A large table is read by many sequential scans on the live database.
 - [`db-slow-query-plan`](/rules/performance/db-slow-query-plan) (high): A plan uses full scans or large MySQL filesorts or temporary tables.
+- [`db-sqlite-large-scan`](/rules/performance/db-sqlite-large-scan) (medium): A filtered SQLite query plans an unindexed scan of a large table.
 - [`db-unindexed-foreign-key`](/rules/performance/db-unindexed-foreign-key) (high): A foreign key on the live database has no index that leads with its columns.
 - [`db-unused-index`](/rules/performance/db-unused-index) (low): A database index has not been scanned since statistics were last reset.
 - [`mongo-collection-scan-observed`](/rules/performance/mongo-collection-scan-observed) (high): Profiled MongoDB operations scanned a whole collection.

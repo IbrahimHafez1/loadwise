@@ -54,7 +54,7 @@ export interface StyleRegion {
 export interface FormatFile {
   file: string;
   text: string;
-  ranges: readonly (readonly [number, number])[];
+  ranges: readonly { start: number; end: number }[];
 }
 
 export interface FormatRequest {
@@ -62,9 +62,16 @@ export interface FormatRequest {
   files: FormatFile[];
 }
 
+export interface FileFormatResult {
+  file: string;
+  steps: string[];
+  /** Whole-file formatting provides the change in row count for each owned range, in source order. */
+  rowDeltas?: number[];
+}
+
 export interface FormatOutput {
   missing?: boolean;
-  results?: { file: string; steps: string[] }[];
+  results?: FileFormatResult[];
 }
 
 /** The parts of Prettier's API this file calls. */

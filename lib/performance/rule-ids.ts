@@ -30,6 +30,7 @@ const sourceRules = [
   'loop-copy-accumulator',
   'mongoose-hydrate-for-to-object',
   'mongoose-missing-lean',
+  'next-server-fetch-waterfall',
   'node-event-listener-leak',
   'node-sync-compression-in-async',
   'node-sync-crypto-in-async',
@@ -104,6 +105,7 @@ const databaseRules = [
   'db-missing-index',
   'db-seq-scan-heavy-table',
   'db-slow-query-plan',
+  'db-sqlite-large-scan',
   'db-unindexed-foreign-key',
   'db-unused-index',
   'mongo-collection-scan-observed',
@@ -112,6 +114,30 @@ const databaseRules = [
 // One --ignore list is shared by every command, so a CI script can pass the same flags to each of
 // them.
 const knownRules = new Set([...sourceRules, ...indexRules, ...databaseRules]);
+
+const polyglotRules = [
+  'csharp-ef-count-materialized',
+  'csharp-ef-query-in-loop',
+  'csharp-fixed-regex-in-loop',
+  'csharp-string-concat-in-loop',
+  'go-fixed-regexp-in-loop',
+  'go-sql-query-in-loop',
+  'go-string-concat-in-loop',
+  'java-fixed-regex-in-loop',
+  'java-jdbc-query-in-loop',
+  'java-string-concat-in-loop',
+  'php-eloquent-query-in-loop',
+  'python-blocking-sleep-in-async',
+  'python-copy-growing-list',
+  'python-fixed-regex-in-loop',
+  'python-n-plus-one-orm-loop',
+  'python-sync-requests-in-async',
+  'python-unbounded-comprehension',
+  'ruby-active-record-query-in-loop',
+  'rust-clone-in-loop',
+  'rust-fixed-regex-in-loop',
+  'rust-format-in-loop',
+];
 
 // Impact levels (see lib/shared/reporting/impact-levels.ts) for every rule id a performance finding can
 // carry, including the trace, plan and polyglot rules that are not --ignore targets. README
@@ -134,6 +160,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'db-missing-index': 'high',
   'db-seq-scan-heavy-table': 'high',
   'db-slow-query-plan': 'high',
+  'db-sqlite-large-scan': 'medium',
   'db-unindexed-foreign-key': 'high',
   'db-unused-index': 'low',
   'dom-layout-thrashing': 'medium',
@@ -174,6 +201,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'mongo-disk-sort': 'medium',
   'mongoose-hydrate-for-to-object': 'medium',
   'mongoose-missing-lean': 'medium',
+  'next-server-fetch-waterfall': 'medium',
   'node-event-listener-leak': 'high',
   'node-sync-compression-in-async': 'medium',
   'node-sync-crypto-in-async': 'high',
@@ -196,6 +224,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'pg-sequential-scan': 'high',
   'pg-top-k-materialization': 'medium',
   'pg-unreleased-checkout': 'critical',
+  'php-eloquent-query-in-loop': 'medium',
   'pool-created-per-request-or-item': 'critical',
   'prisma-count-for-existence': 'medium',
   'prisma-count-materialization': 'medium',
@@ -227,6 +256,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'reduce-copy-accumulator': 'medium',
   'repeated-db-span': 'high',
   'repeated-workbook-decode': 'medium',
+  'ruby-active-record-query-in-loop': 'medium',
   'rust-clone-in-loop': 'low',
   'rust-fixed-regex-in-loop': 'medium',
   'rust-format-in-loop': 'low',
@@ -270,6 +300,7 @@ const descriptionByRule = {
   'db-missing-index': 'A query plan scans a table that a suggested index would let it seek.',
   'db-seq-scan-heavy-table': 'A large table is read by many sequential scans on the live database.',
   'db-slow-query-plan': 'A plan uses full scans or large MySQL filesorts or temporary tables.',
+  'db-sqlite-large-scan': 'A filtered SQLite query plans an unindexed scan of a large table.',
   'db-unindexed-foreign-key': 'A foreign key on the live database has no index that leads with its columns.',
   'db-unused-index': 'A database index has not been scanned since statistics were last reset.',
   'dom-layout-thrashing':
@@ -321,6 +352,7 @@ const descriptionByRule = {
     'A Mongoose query hydrates full Documents only to convert them immediately via .toObject() or .toJSON().',
   'mongoose-missing-lean':
     'A Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.',
+  'next-server-fetch-waterfall': 'A Next.js Server Component page awaits independent GET requests in sequence.',
   'node-event-listener-leak':
     'An event listener is registered inside a repeated or per-request context without matching cleanup.',
   'node-sync-compression-in-async': 'A synchronous zlib call blocks the event loop inside an async function.',
@@ -346,6 +378,7 @@ const descriptionByRule = {
   'pg-sequential-scan': 'A PostgreSQL plan scans many rows for each one it returns.',
   'pg-top-k-materialization': 'A pg query loads an unbounded result that JavaScript sorts to keep the top rows.',
   'pg-unreleased-checkout': 'A chained pool checkout loses the client, so it is never released.',
+  'php-eloquent-query-in-loop': 'An Eloquent key lookup runs for each PHP foreach item.',
   'pool-created-per-request-or-item':
     'A database, Redis, S3, OpenAI, Anthropic or Stripe client or pool is created on a per-request or per-item path.',
   'prisma-count-for-existence': 'A Prisma query counts all matches only to check whether any row exists.',
@@ -361,7 +394,7 @@ const descriptionByRule = {
   'promise-combinator-serial-await': 'Promise.all receives calls that were already awaited one by one.',
   'python-blocking-sleep-in-async': 'A blocking time.sleep call runs inside a Python async def function.',
   'python-copy-growing-list': 'A Python loop rebuilds a growing list with items = items + [value].',
-  'python-fixed-regex-in-loop': 'A Python loop compiles a fixed pattern with re.compile on every iteration.',
+  'python-fixed-regex-in-loop': 'A Python loop repeatedly looks up a fixed pattern in the re.compile cache.',
   'python-n-plus-one-orm-loop':
     'An ORM query executes inside a Python loop instead of using eager loading or batching.',
   'python-sync-requests-in-async': 'A blocking requests HTTP call runs inside a Python async def function.',
@@ -387,6 +420,7 @@ const descriptionByRule = {
   'reduce-copy-accumulator': 'A reduce callback copies its growing accumulator on every step.',
   'repeated-db-span': 'A trace shows many similar sibling database calls under one parent.',
   'repeated-workbook-decode': 'A workflow decodes the same input with ExcelJS more than once.',
+  'ruby-active-record-query-in-loop': 'A Ruby loop performs one Active Record lookup per item.',
   'rust-clone-in-loop': 'Cloning values inside a Rust loop adds avoidable heap allocations.',
   'rust-fixed-regex-in-loop': 'A Rust Regex with a fixed pattern is compiled inside a loop.',
   'rust-format-in-loop': 'Calling format! inside a Rust loop allocates a new String on every iteration.',
@@ -407,4 +441,4 @@ const descriptionByRule = {
   'whole-payload-in-memory': 'An operation loads an entire file, stream, or response into memory.',
 };
 
-export { sourceRules, indexRules, databaseRules, knownRules, impactByRule, descriptionByRule };
+export { sourceRules, indexRules, databaseRules, polyglotRules, knownRules, impactByRule, descriptionByRule };

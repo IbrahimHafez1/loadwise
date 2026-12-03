@@ -161,6 +161,85 @@ test(
   },
 );
 
+test(
+  'CSharp Process.Start rule distinguishes literal direct argv from shell or unknown execution',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'Commands.cs': `using System.Diagnostics;
+class Commands {
+  void Check(string input) {
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { "status" } });
+    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("report-tool") { ArgumentList = { "status", "summary" }, UseShellExecute = false });
+    Process.Start(new ProcessStartInfo("cmd.exe") { UseShellExecute = false, ArgumentList = { "/c", "status" } });
+    Process.Start(new ProcessStartInfo(input) { UseShellExecute = false, ArgumentList = { "status" } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { input } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = true, ArgumentList = { "status" } });
+    Process.Start(new ProcessStartInfo("report-tool") { UseShellExecute = false, ArgumentList = { "status" }, FileName = input });
+  }
+}
+`,
+      'Local.cs': `using System.Diagnostics;
+class Process {
+  public static void Start(string message) { }
+  void Print() { Process.Start("status"); }
+}
+`,
+      'GlobalUsings.cs': 'global using System.Diagnostics;',
+      'GlobalCommands.cs': `class GlobalCommands {
+  void Check() { Process.Start("report-tool"); }
+}
+`,
+      'GenericCommands.cs': `using System.Diagnostics;
+class Process<T> { }
+class GenericCommands {
+  void Check() { Process.Start("report-tool"); }
+}
+`,
+      'ScopedCommands.cs': `namespace Framework {
+  using System.Diagnostics;
+  class ScopedCommands {
+    void Check() { Process.Start("report-tool"); }
+  }
+}
+namespace Local {
+  class Process {
+    public static void Start(string message) { }
+  }
+  class LocalCommands {
+    void Print() { Process.Start("status"); }
+  }
+}
+`,
+      'NestedCommands.cs': `namespace Outer {
+  class Process { }
+  namespace Inner {
+    using Process = System.Diagnostics.Process;
+    class Commands {
+      void Check() { Process.Start("report-tool"); }
+    }
+  }
+}
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    const locations = result.findings
+      .filter(({ ruleId }) => ruleId === 'csharp-process-start')
+      .map(({ file, line }) => `${path.basename(file)}:${line}`);
+    assert.deepEqual(locations, [
+      'Commands.cs:6',
+      'Commands.cs:7',
+      'Commands.cs:8',
+      'Commands.cs:9',
+      'Commands.cs:10',
+      'GenericCommands.cs:4',
+      'GlobalCommands.cs:2',
+      'NestedCommands.cs:6',
+      'ScopedCommands.cs:4',
+    ]);
+  },
+);
+
 test('loadwise sec polyglot CLI dispatches and outputs JSON findings', nativeOnly, (context) => {
   const directory = fixture(context, {
     'vuln.py': `import pickle
@@ -311,6 +390,182 @@ fn fixture() {
       'client.rs:38:11:rust-reqwest-danger-accept-invalid-certs',
       'client.rs:3:11:rust-reqwest-danger-accept-invalid-certs',
     ]);
+  },
+);
+
+test(
+  'Python SQLite review identifies a composed value position and keeps bound parameters quiet',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'catalog.py': `import sqlite3
+def catalogue(category_id, field):
+    connection = sqlite3.connect(":memory:")
+    cursor = connection.cursor()
+    cursor.execute(f"SELECT id FROM articles WHERE category_id = {category_id}")
+    connection.execute(f"SELECT id FROM articles WHERE category_id = {category_id}")
+    cursor.execute("SELECT id FROM articles WHERE category_id = ?", (category_id,))
+    cursor.execute("SELECT id FROM articles")
+    label_column = {"title": "title", "short": "short_title"}[field]
+    cursor.execute(f"SELECT {label_column} FROM articles WHERE category_id = ?", (category_id,))
+def unrelated(search):
+    def prepare_preview():
+        search = sqlite3.connect(":memory:")
+        return search
+    preview_category = 7
+    search.execute(f"SELECT id FROM articles WHERE category_id = {preview_category}")
+def later_setup(connection):
+    preview_category = 7
+    connection.execute(f"SELECT id FROM articles WHERE category_id = {preview_category}")
+    connection = sqlite3.connect(":memory:")
+    return connection
+def redirected_preview(preview_client):
+    preview_category = 7
+    connection = sqlite3.connect(":memory:")
+    connection = preview_client
+    cursor = connection.cursor()
+    cursor.execute(f"SELECT id FROM articles WHERE category_id = {preview_category}")
+def replaced_cursor(preview_client):
+    preview_category = 7
+    connection = sqlite3.connect(":memory:")
+    connection = preview_client.cursor()
+    connection.execute(f"SELECT id FROM articles WHERE category_id = {preview_category}")
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    const findings = result.findings.filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value');
+    assert.deepEqual(
+      findings.map(({ line }) => line),
+      [5, 6],
+    );
+  },
+);
+
+test(
+  'Python SQLite review requires the imported binding, a stable receiver, and value interpolation',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'labels.py': `import sqlite3
+def label_lookup(schema: sqlite3.Connection, label, field):
+    connection = sqlite3.connect(":memory:")
+    label_column = {"title": "title", "short": "short_title"}[field]
+    connection.execute(f"SELECT id FROM labels WHERE payload = '{{}}' ORDER BY {label_column}")
+    connection.execute(f"SELECT id FROM labels WHERE payload = {label}")
+    connection.execute(f"UPDATE labels SET active = 1 WHERE id = {label}")
+def preview_with_parameter(sqlite3: object, label):
+    connection = sqlite3.connect()
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_with_local(preview, label):
+    sqlite3 = preview
+    connection = sqlite3.connect()
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_loop(preview, label):
+    connection = sqlite3.connect(":memory:")
+    for connection in [preview]:
+        pass
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_cursor(preview, label):
+    connection = sqlite3.connect(":memory:")
+    for connection in [preview]:
+        pass
+    cursor = connection.cursor()
+    cursor.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_with_connection(manager, label):
+    connection = sqlite3.connect(":memory:")
+    with manager as connection:
+        pass
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_with_cursor(manager, label):
+    connection = sqlite3.connect(":memory:")
+    cursor = connection.cursor()
+    with manager as connection:
+        pass
+    cursor.execute(f"SELECT id FROM labels WHERE id = {label}")
+def preview_with_module(manager, label):
+    with manager as sqlite3:
+        pass
+    connection = sqlite3.connect()
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+def keep_connection(manager, label):
+    connection = sqlite3.connect(":memory:")
+    with manager as preview:
+        pass
+    connection.execute(f"SELECT id FROM labels WHERE id = {label}")
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings
+        .filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value')
+        .map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+      [
+        ['labels.py', 6, 'python-sqlite-unbound-value'],
+        ['labels.py', 7, 'python-sqlite-unbound-value'],
+        ['labels.py', 46, 'python-sqlite-unbound-value'],
+      ],
+    );
+  },
+);
+
+test(
+  'Python SQLite review distinguishes direct write values from identifiers and bound values',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'writes.py': `import sqlite3
+def record(label, field, table, transform):
+    connection = sqlite3.connect(":memory:")
+    connection.execute(f"UPDATE catalogue SET label = {label}")
+    connection.execute(f"UPDATE catalogue SET label = '{label}' WHERE id = ?", (1,))
+    connection.execute(f"UPDATE catalogue SET {field} = ?", (label,))
+    connection.execute(f"UPDATE {table} SET label = ?", (label,))
+    connection.execute(f"UPDATE catalogue SET label = {transform}(?)", (label,))
+    connection.execute("UPDATE catalogue SET label = ?", (label,))
+    connection.execute(f"INSERT INTO catalogue (label) VALUES ({label})")
+    connection.execute("INSERT INTO catalogue (label) VALUES (?)", (label,))
+    connection.execute(f"DELETE FROM catalogue WHERE label = {label}")
+    connection.execute(f"UPDATE catalogue SET label = ? -- WHERE label = {label}", (label,))
+    connection.execute(f"UPDATE catalogue SET label = ? /* WHERE label = {label} */", (label,))
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings
+        .filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value')
+        .map(({ line, ruleId }) => [line, ruleId]),
+      [4, 5, 10, 12].map((line) => [line, 'python-sqlite-unbound-value']),
+    );
+  },
+);
+
+test(
+  'Python SQLite review requires a function body and distinguishes SELECT values from function names',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'selects.py': `import sqlite3
+connection = sqlite3.connect(":memory:")
+label = "draft"
+connection.execute(f"SELECT id FROM catalogue WHERE label = {label}")
+
+def lookup(mode, label):
+    connection = sqlite3.connect(":memory:")
+    transform = {"lower": "lower", "upper": "upper"}[mode]
+    connection.execute(f"SELECT id FROM catalogue WHERE label = {transform}(?)", (label,))
+    connection.execute(f"SELECT id FROM catalogue WHERE label = {label} ORDER BY id")
+    field = {"short": "short_label", "full": "label"}[mode]
+    connection.execute(f'SELECT id FROM catalogue WHERE label = "{field}"')
+    connection.execute(f"SELECT id FROM catalogue WHERE label = '{label}'")
+`,
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings
+        .filter(({ ruleId }) => ruleId === 'python-sqlite-unbound-value')
+        .map(({ line, ruleId }) => [line, ruleId]),
+      [10, 13].map((line) => [line, 'python-sqlite-unbound-value']),
+    );
   },
 );
 

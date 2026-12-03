@@ -93,6 +93,7 @@ function functionOperations(fn: FunctionLike, context: UnitContext, scope: Scope
     const transaction = transactionCallbackScope(node, fn, context.framework) ?? {
       transactionScope: scope.transactionScope,
       transactionConnectionScope: scope.transactionConnectionScope,
+      transactionAncestorScopes: scope.transactionAncestorScopes,
     };
     if (parts) {
       const receiverText = receiverName(parts.receiver, context.sourceFile);

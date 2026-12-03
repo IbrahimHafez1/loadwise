@@ -1,14 +1,26 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
-import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
+import { packagePath } from '../../lib/shared/package-root.js';
+import { registerTestHooks } from '../shared/register-test-hooks.js';
 
 interface MockState {
   isTrusted: boolean;
   workspaceFolders: Array<{ uri: { scheme: string; fsPath: string } }>;
   folderListeners: Array<() => void>;
   trustListeners: Array<() => void>;
+  openListeners: Array<(document: { uri: { scheme: string; fsPath: string } }) => void>;
+  createListeners: Array<() => void>;
+  configurationListeners: Array<
+    (event: { affectsConfiguration: (section: string, scope: { scheme: string; fsPath: string }) => boolean }) => void
+  >;
+  filesByFolder: Map<string, string[]>;
+  checkedFolders: string[];
+  warnings: string[];
+  project?: string;
+  beforeFind: () => Promise<void>;
+  commands: Map<string, () => Promise<void>>;
+  requests: Array<{ method: string; params: unknown }>;
   startCalls: number;
   stopCalls: number;
   nextStart: () => Promise<void>;
@@ -20,80 +32,56 @@ const state: MockState = {
   workspaceFolders: [],
   folderListeners: [],
   trustListeners: [],
+  openListeners: [],
+  createListeners: [],
+  configurationListeners: [],
+  filesByFolder: new Map(),
+  checkedFolders: [],
+  warnings: [],
+  beforeFind: async () => {},
+  commands: new Map(),
+  requests: [],
   startCalls: 0,
   stopCalls: 0,
   nextStart: async () => {},
 };
 Reflect.set(globalThis, stateKey, state);
 
-let registered = false;
-function ensureMockHooks() {
-  if (registered) return;
-  registered = true;
-  registerHooks({
-    resolve(specifier, context, nextResolve) {
-      if (specifier === 'vscode' || specifier === 'vscode-languageclient/node') {
-        return { shortCircuit: true, url: `mock:${specifier}` };
-      }
-      return nextResolve(specifier, context);
-    },
-    load(url, context, nextLoad) {
-      if (url === 'mock:vscode') {
-        return {
-          shortCircuit: true,
-          format: 'module',
-          source: `
-            const state = globalThis[Symbol.for('loadwise.test.vscodeMockState')];
-            export const workspace = {
-              get isTrusted() { return state.isTrusted; },
-              get workspaceFolders() { return state.workspaceFolders; },
-              onDidChangeWorkspaceFolders(fn) { state.folderListeners.push(fn); return { dispose() {} }; },
-              onDidGrantWorkspaceTrust(fn) { state.trustListeners.push(fn); return { dispose() {} }; },
-            };
-          `,
-        };
-      }
-      if (url === 'mock:vscode-languageclient/node') {
-        return {
-          shortCircuit: true,
-          format: 'module',
-          source: `
-            const state = globalThis[Symbol.for('loadwise.test.vscodeMockState')];
-            export default {
-              TransportKind: { stdio: 1 },
-              LanguageClient: class {
-                start() { state.startCalls += 1; return state.nextStart(); }
-                stop() { state.stopCalls += 1; return Promise.resolve(); }
-              },
-            };
-          `,
-        };
-      }
-      return nextLoad(url, context);
-    },
-  });
-}
-
-test('extension retries startup after initial rejection, deduplicates pending starts, and cleans up on deactivate', async () => {
-  ensureMockHooks();
-  const extUrl = pathToFileURL(path.resolve(import.meta.dirname, '../../../editor/extension.js')).href;
-  const mod: {
+async function loadExtension() {
+  await registerTestHooks('./extension-mock-hooks.js', import.meta.url);
+  const extUrl = pathToFileURL(packagePath('editor/extension.js')).href;
+  const extension: {
     activate: (context: {
       asAbsolutePath: (p: string) => string;
       subscriptions: unknown[];
     }) => Promise<void> | undefined;
     deactivate: () => Promise<void>;
   } = await import(extUrl);
+  return extension;
+}
 
-  const reset = () => {
-    state.isTrusted = true;
-    state.workspaceFolders = [];
-    state.folderListeners = [];
-    state.trustListeners = [];
-    state.startCalls = 0;
-    state.stopCalls = 0;
-    state.nextStart = async () => {};
-  };
+function reset() {
+  state.isTrusted = true;
+  state.workspaceFolders = [];
+  state.folderListeners = [];
+  state.trustListeners = [];
+  state.openListeners = [];
+  state.createListeners = [];
+  state.configurationListeners = [];
+  state.filesByFolder = new Map([['/repo', ['src/app.ts']]]);
+  state.checkedFolders = [];
+  state.warnings = [];
+  state.project = undefined;
+  state.beforeFind = async () => {};
+  state.commands.clear();
+  state.requests = [];
+  state.startCalls = 0;
+  state.stopCalls = 0;
+  state.nextStart = async () => {};
+}
+
+test('extension retries startup after initial rejection, deduplicates pending starts, and cleans up on deactivate', async () => {
+  const mod = await loadExtension();
 
   // Empty workspace does not start; granting trust or adding a folder later does.
   reset();
@@ -117,6 +105,14 @@ test('extension retries startup after initial rejection, deduplicates pending st
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(state.startCalls, 2);
 
+  assert.deepEqual([...state.commands.keys()], ['loadwise.rescanWorkspace', 'loadwise.manageDismissed']);
+  for (const run of state.commands.values()) await run();
+  assert.deepEqual(state.requests, [
+    { method: 'workspace/executeCommand', params: { command: 'loadwise.scan' } },
+    { method: 'workspace/executeCommand', params: { command: 'loadwise.showDismissed' } },
+  ]);
+  assert.equal(state.startCalls, 2);
+
   // The failed first candidate is stopped too, so a restarting client cannot leak.
   await mod.deactivate();
   assert.equal(state.stopCalls, 2);
@@ -131,6 +127,7 @@ test('extension retries startup after initial rejection, deduplicates pending st
     });
   const pendingActivate = mod.activate({ asAbsolutePath: (p: string) => p, subscriptions: [] });
   for (const listener of state.folderListeners) listener();
+  await new Promise<void>((resolve) => setImmediate(resolve));
   assert.equal(state.startCalls, 1);
   const deactivating = mod.deactivate();
   releasePending();
@@ -160,6 +157,152 @@ test('extension retries startup after initial rejection, deduplicates pending st
   state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/repo' } }];
   state.nextStart = () => new Promise<void>(() => {});
   void mod.activate({ asAbsolutePath: (p: string) => p, subscriptions: [] });
+  await new Promise<void>((resolve) => setImmediate(resolve));
   await mod.deactivate();
   assert.equal(state.stopCalls, 1);
+});
+
+test('extension waits for an analyzable workspace and starts once when a supported file is created or opened', async () => {
+  const extension = await loadExtension();
+  const context = { asAbsolutePath: (file: string) => file, subscriptions: [] };
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+  reset();
+  const notes = { uri: { scheme: 'file', fsPath: '/notes' } };
+  state.workspaceFolders = [notes];
+  state.filesByFolder.set('/notes', ['README.md', 'node_modules/example/app.ts', 'decompose.yaml']);
+  await extension.activate(context);
+  assert.equal(state.startCalls, 0, 'unrelated trusted folder');
+  state.filesByFolder.get('/notes')?.push('src/New.TS');
+  for (const listener of state.createListeners) listener();
+  for (const listener of state.openListeners) listener({ uri: { scheme: 'file', fsPath: '/notes/src/New.TS' } });
+  await settle();
+  assert.equal(state.startCalls, 1, 'overlapping create and open events');
+  assert.equal(state.createListeners.length, 0, 'release startup watcher once the client starts');
+  await extension.deactivate();
+
+  reset();
+  state.workspaceFolders = [notes];
+  await extension.activate(context);
+  assert.equal(state.startCalls, 0);
+  state.filesByFolder.set('/notes', ['component.HTML']);
+  for (const listener of state.openListeners) listener({ uri: { scheme: 'file', fsPath: '/notes/component.HTML' } });
+  await settle();
+  assert.equal(state.startCalls, 1, 'supported file opened without a creation notification');
+  await extension.deactivate();
+});
+
+test('extension finds unopened inputs in other local roots and defers probing until workspace trust', async () => {
+  const extension = await loadExtension();
+  reset();
+  state.workspaceFolders = [
+    { uri: { scheme: 'vscode-remote', fsPath: '/remote' } },
+    { uri: { scheme: 'file', fsPath: '/notes' } },
+    { uri: { scheme: 'file', fsPath: '/infra' } },
+  ];
+  state.filesByFolder.set('/remote', ['server.ts']);
+  state.filesByFolder.set('/notes', ['guide.md']);
+  state.filesByFolder.set('/infra', ['configs/docker-compose.dev.yml']);
+  state.isTrusted = false;
+  await extension.activate({ asAbsolutePath: (file) => file, subscriptions: [] });
+  assert.deepEqual(state.checkedFolders, []);
+  assert.equal(state.startCalls, 0, 'untrusted workspace');
+  state.isTrusted = true;
+  for (const listener of state.trustListeners) listener();
+  await new Promise<void>((resolve) => setImmediate(resolve));
+  assert.deepEqual(state.checkedFolders, ['/notes', '/infra']);
+  assert.equal(state.startCalls, 1, 'unopened project in the second local folder');
+  await extension.deactivate();
+});
+
+test('a dormant extension starts when its local workspace gains a custom project setting', async () => {
+  const extension = await loadExtension();
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/notes' } }];
+  await extension.activate({ asAbsolutePath: (file) => file, subscriptions: [] });
+  const changed = async (section: string, root: string) => {
+    for (const listener of state.configurationListeners) {
+      listener({ affectsConfiguration: (key, scope) => key === section && scope.fsPath === root });
+    }
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  state.project = 'config/custom.json';
+  await changed('loadwise.enabled', '/notes');
+  await changed('loadwise.project', '/other-workspace');
+  assert.equal(state.startCalls, 0);
+  state.project = '';
+  await changed('loadwise.project', '/notes');
+  assert.equal(state.startCalls, 0, 'removing the project remains dormant');
+  state.project = 'config/custom.json';
+  await changed('loadwise.project', '/notes');
+  assert.equal(state.startCalls, 1, 'setting a project triggers startup without a file event');
+  await extension.deactivate();
+});
+
+test('a failed workspace search reports a single warning and a later event can recover', async () => {
+  const extension = await loadExtension();
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/repo' } }];
+  state.beforeFind = async () => {
+    throw new Error('file search unavailable');
+  };
+  await extension.activate({ asAbsolutePath: (file) => file, subscriptions: [] });
+  assert.equal(state.startCalls, 0);
+  assert.equal(state.warnings.length, 1);
+  assert.match(state.warnings[0], /Loadwise: Rescan Workspace/);
+  const folderChanged = async () => {
+    for (const listener of state.folderListeners) listener();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+  };
+  await folderChanged();
+  assert.equal(state.startCalls, 0);
+  assert.equal(state.warnings.length, 1, 'repeated failures do not repeat the warning');
+  state.beforeFind = async () => {};
+  await folderChanged();
+  assert.equal(state.startCalls, 1);
+  await extension.deactivate();
+});
+
+test('a failed root search does not block a supported local root', async () => {
+  const extension = await loadExtension();
+  reset();
+  state.workspaceFolders = [
+    { uri: { scheme: 'file', fsPath: '/unavailable' } },
+    { uri: { scheme: 'file', fsPath: '/repo' } },
+  ];
+  state.beforeFind = async () => {
+    if (state.checkedFolders.at(-1) === '/unavailable') throw new Error('file search unavailable');
+  };
+  await extension.activate({ asAbsolutePath: (file) => file, subscriptions: [] });
+  assert.deepEqual(state.checkedFolders, ['/unavailable', '/repo']);
+  assert.equal(state.startCalls, 1);
+  assert.deepEqual(state.warnings, []);
+  await extension.deactivate();
+});
+
+test('extension cancelling discovery does not start a client, and manual commands keep their trusted-workspace behavior', async () => {
+  const extension = await loadExtension();
+  const context = { asAbsolutePath: (file: string) => file, subscriptions: [] };
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/repo' } }];
+  let release = () => {};
+  state.beforeFind = () =>
+    new Promise<void>((resolve) => {
+      release = resolve;
+    });
+  const activation = extension.activate(context);
+  await extension.deactivate();
+  release();
+  await activation;
+  assert.equal(state.startCalls, 0);
+
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/notes' } }];
+  await extension.activate(context);
+  assert.equal(state.startCalls, 0);
+  const rescan = state.commands.get('loadwise.rescanWorkspace');
+  assert.ok(rescan);
+  await rescan();
+  assert.equal(state.startCalls, 1);
+  assert.deepEqual(state.requests, [{ method: 'workspace/executeCommand', params: { command: 'loadwise.scan' } }]);
+  await extension.deactivate();
 });
