@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import ts from 'typescript';
 import { checkCrlfLineSplit } from '../../lib/reliability/crlf-line-split.js';
 import { withProgram } from '../performance/helpers.js';
 import type { Finding } from '../../lib/shared/types.js';
@@ -25,6 +26,31 @@ function assertReported(sources: readonly string[]): void {
 function assertQuiet(sources: readonly string[]): void {
   for (const source of sources) assert.deepEqual(scan(source), [], source);
 }
+
+test('CRLF checking resolves repeated aliases near-linearly even when functions reuse names', (context) => {
+  const functionCount = 48;
+  const source =
+    "import { readFileSync } from 'node:fs';\n" +
+    Array.from(
+      { length: functionCount },
+      (_, index) =>
+        `export function read${index}(file: string) {
+          const text = readFileSync(file, 'utf8');
+          const lines = text.split('\\n');
+          return lines.includes('ready');
+        }`,
+    ).join('\n');
+  withProgram(source, {}, (program, sourceFile) => {
+    const checker = program.getTypeChecker();
+    const resolution = context.mock.method(checker, 'getSymbolAtLocation');
+    const findings = checkCrlfLineSplit(sourceFile, 'main.ts', checker);
+    assert.equal(findings.length, functionCount);
+    const aliasLookups = resolution.mock.calls.filter(
+      ({ arguments: [node] }) => ts.isIdentifier(node) && (node.text === 'lines' || node.text === 'text'),
+    );
+    assert.ok(aliasLookups.length < functionCount * 10, `${aliasLookups.length} alias resolutions`);
+  });
+});
 
 test('crlf-unsafe-line-split reports file lines split on a bare newline and compared exactly', () => {
   assertReported([
@@ -140,6 +166,74 @@ test('crlf-unsafe-line-split follows the text and lines through functions in the
   assertReported([
     "import { readFileSync } from 'fs';\nfunction parse(text: string) {\n  return text.split('\\n').find((line) => line === 'x');\n}\nexport const found = parse(readFileSync('a.txt', 'utf8'));",
     "import { readFileSync } from 'fs';\nfunction readLines(path: string): string[] {\n  return readFileSync(path, 'utf8').split('\\n');\n}\nexport const has = readLines('a.txt').includes('x');",
+  ]);
+});
+
+test('CRLF comparisons follow deferred file promises and typed fs callbacks', () => {
+  const fixtures = [
+    {
+      lines: [
+        "import { readFile } from 'node:fs/promises';",
+        'export async function check(file: string) {',
+        "  const pending = readFile(file, 'utf8');",
+        '  const text = await pending;',
+        "  return text.split('\\n').includes('ready');",
+        '}',
+      ],
+      position: [5, 10],
+    },
+    {
+      lines: [
+        "import { readFile } from 'node:fs';",
+        'export function check(file: string, report: (value: boolean) => void) {',
+        "  readFile(file, { encoding: 'utf8' }, (error: Error | null, text: string) => {",
+        '    if (error) return;',
+        "    report(text.split('\\n').includes('ready'));",
+        '  });',
+        '}',
+      ],
+      position: [5, 12],
+    },
+    {
+      lines: [
+        "import * as fs from 'node:fs';",
+        'function onRead(error: Error | null, text: string) {',
+        '  if (error) return;',
+        "  console.log(text.split('\\n').includes('ready'));",
+        '}',
+        "fs.readFile('fixture.txt', 'utf8', onRead);",
+      ],
+      position: [4, 15],
+    },
+  ];
+  for (const { lines, position } of fixtures) {
+    const source = lines.join('\n');
+    const { line, column } = reportedFinding(source);
+    assert.deepEqual([line, column], position, source);
+  }
+  assertQuiet([
+    "import { readFile } from 'node:fs/promises'; export async function check(file: string) { const pending = readFile(file, 'utf8'); const text = await pending; return text.split(/\\r?\\n/).includes('ready'); }",
+    "import { readFile } from 'node:fs'; export function check(file: string) { readFile(file, (error: Error | null, buffer: Buffer) => { if (!error) console.log(buffer.includes('ready')); }); }",
+    "import { readFile } from 'node:fs'; export function check(readFile: Function, file: string) { readFile(file, 'utf8', (error: Error | null, text: string) => { if (!error) console.log(text.split('\\n').includes('ready')); }); }",
+    "import { readFile } from 'node:fs'; readFile('fixture.txt', 'utf8', (error, text) => { if (error) return; text = 'ready'; console.log(text.split('\\n').includes('ready')); });",
+    "import { execFile } from 'node:child_process'; execFile('helper', { encoding: 'utf8' }, (error, text) => { if (!error) console.log(text.split('\\n').includes('ready')); });",
+  ]);
+});
+
+test('CRLF file callback data stays within the originating invocation', () => {
+  const read = "import { readFile } from 'node:fs';\n";
+  const registration = "\nreadFile('fixture.txt', 'utf8', onRead);";
+  const callback = 'function onRead(error: Error | null, text: string) {';
+  assertQuiet([
+    read + callback + ' return text; }' + registration + "\nonRead(null, 'ready').split('\\n').includes('ready');",
+    read + callback + " return text.split('\\n'); }" + registration + "\nonRead(null, 'ready').includes('ready');",
+  ]);
+  assertReported([
+    read +
+      'function passthrough(text: string) { return text; }\n' +
+      callback +
+      " if (!error) console.log(passthrough(text).split('\\n').includes('ready')); }" +
+      registration,
   ]);
 });
 
@@ -309,5 +403,29 @@ test('crlf-unsafe-line-split accepts a direct immutable alias for a guaranteed i
   assertReported([
     `${read}let alias = lines;\nalias = ['OTHER'];\nalias[0] = 'END';\nexport const found = lines.includes('END');`,
     `${read}const alias = lines.slice();\nalias[0] = 'END';\nexport const found = lines.includes('END');`,
+  ]);
+});
+
+test('crlf-unsafe-line-split skips explicit this, reassigned/generator callbacks, finally-overridden returns, and respects outer overwrites before catch/finally', () => {
+  const cbRead = "import { readFile } from 'node:fs';\n";
+  const promiseRead = "import { readFile } from 'node:fs/promises';\n";
+  const syncRead = "import { readFileSync } from 'node:fs';\n";
+  assertQuiet([
+    `${cbRead}readFile('fixture.txt', 'utf8', function (this: void, error: Error | null, text: string) { if (error) console.log(String(error).split('\\n').includes('ready')); });`,
+    `${cbRead}function onRead(error: Error | null, text: string) { console.log(text.split('\\n').includes('ready')); }\nonRead = () => {};\nreadFile('fixture.txt', 'utf8', onRead);`,
+    `${cbRead}readFile('fixture.txt', 'utf8', function* (error: Error | null, text: string) { if (!error) console.log(text.split('\\n').includes('ready')); });`,
+    `${cbRead}readFile('fixture.txt', 'utf8', (error: Error | null, text: string = 'ready') => { if (error) console.log(text.split('\\n').includes('ready')); });`,
+    `${promiseRead}function* load() { return readFile('fixture.txt', 'utf8'); }\nexport async function check() { const value = await load(); return value.toString().split('\\n').includes('[object Generator]'); }`,
+    `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines.fill('END');\ntry {} finally { const [first] = lines; console.log(first === 'END'); }`,
+    `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines.fill('END');\ntry {} catch { const [first] = lines; console.log(first === 'END'); }`,
+    `${promiseRead}async function load() { try { return readFile('fixture.txt', 'utf8'); } finally { return 'ready'; } }\nexport async function check() { const text = await load(); return text.split('\\n').includes('ready'); }`,
+  ]);
+  assertReported([
+    `${cbRead}readFile('fixture.txt', 'utf8', function (this: void, error: Error | null, text: string) { if (!error) console.log(text.split('\\n').includes('ready')); });`,
+    `${cbRead}function onRead(error: Error | null, text: string) { console.log(text.split('\\n').includes('ready')); }\nreadFile('fixture.txt', 'utf8', onRead);`,
+    `${cbRead}readFile('fixture.txt', 'utf8', function (error: Error | null, text: string) { if (!error) console.log(text.split('\\n').includes('ready')); });`,
+    `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\ntry { lines.fill('END'); } finally { const [first] = lines; console.log(first === 'END'); }`,
+    `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\ntry { lines.fill('END'); } catch { const [first] = lines; console.log(first === 'END'); }`,
+    `${promiseRead}async function load() { try { return readFile('fixture.txt', 'utf8'); } finally { console.log('done'); } }\nexport async function check() { const text = await load(); return text.split('\\n').includes('ready'); }`,
   ]);
 });

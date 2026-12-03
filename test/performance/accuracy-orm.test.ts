@@ -146,7 +146,7 @@ test('closed value domains, failure paths, memoised loads and first-miss probes 
     }
     async function run() {
       try { await cleanup(ids); } catch { await undo(ids); }
-      for (const channel of channels) await repo.findOne({ where: { channel } });
+      for (const channel of channels) await repo.findOne({ where: { channel } }); // loop
       for (const channel of channels) if (channel === Channel.Push) await repo.find({ where: { channel } });
       for (const id of ids) if (id === 7) await repo.findOne({ where: { id } });
       for (const id of ids) {

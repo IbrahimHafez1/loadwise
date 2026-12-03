@@ -5,7 +5,7 @@ description: "A video or audio element plays on its own with sound, so it talks 
 checker: accessibility
 group: "Rules"
 impact: medium
-fixable: manual
+fixable: inline
 ---
 
 ## What it flags
@@ -15,6 +15,8 @@ A video or audio element plays on its own with sound, so it talks over screen re
 ## How to review or fix
 
 Review whether the media needs to start itself. Remove `autoplay`, or add `muted` or visible `controls`.
+
+For static HTML media with usable controls, `loadwise a11y --include-contextual --json` can show a review edit that removes only the `autoplay` attribute. Apply after review with `loadwise a11y --fix --only <id>`.
 
 ## Configuration
 

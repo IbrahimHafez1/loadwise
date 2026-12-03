@@ -89,6 +89,23 @@ test('existence-only TypeORM reads require direct truthiness, compatible reposit
   );
 });
 
+test('a finite type describes item values, while a literal collection bounds query count', () => {
+  const source = `import { Repository } from 'typeorm';
+    declare const repo: Repository<{ locale: string }>;
+    export async function lookup(locales: ('en' | 'fr')[]) {
+      for (const locale of locales) { await repo.findOneBy({ locale }); }
+      for (const locale of ['en', 'fr'] as const) { await repo.findOneBy({ locale }); }
+      const fallbackNames = { en: 'English', fr: 'French' } as const;
+      for (const locale of Object.keys(fallbackNames)) { await repo.findOneBy({ locale }); }
+    }`;
+  assert.deepEqual(
+    lint(source, files)
+      .filter(({ ruleId }) => ruleId === 'orm-query-in-loop')
+      .map(({ line }) => line),
+    [4],
+  );
+});
+
 test('TypeORM recognizes In on the current batch while preserving per-record and custom predicates', () => {
   const source = `import {Repository, In as among} from 'typeorm';
     declare const repo: Repository<{id: number}>, groups: number[][];
@@ -303,5 +320,93 @@ test('skips per-item queries over the keys of an enum or a small const object', 
   assert.deepEqual(
     findings.map((finding: Finding) => finding.line),
     [9],
+  );
+});
+
+test('declared Knex and Strapi connections report only executed per-row operations', () => {
+  const source = `import type { Knex as SqlClient } from 'knex';
+import type { Database as StrapiDatabase } from '@strapi/database';
+class Catalog {
+  constructor(private readonly database: SqlClient) {}
+  async update(table: string, rows: { id: number }[], chunks: number[][]) {
+    for (const row of rows) {
+      await this.database(table)
+        .update({ position: row.id })
+        .where({ id: row.id });
+      this.database(table).update({ position: row.id }).where({ id: row.id });
+    }
+    for (const chunk of chunks) {
+      await this.database(table).update({ position: 1 }).whereIn('id', chunk);
+    }
+    await Promise.all(chunks.map((chunk) => this.database(table).update({ position: 1 }).whereIn('id', chunk)));
+  }
+  async optimisticUpdate(table: string, id: number, loadVersion: (target: number) => Promise<number>) {
+    while (true) {
+      const current = await loadVersion(id);
+      const changed = await this.database(table)
+        .update({ version: current + 1 })
+        .where({ id, version: current });
+      if (changed) break;
+    }
+  }
+}
+async function read(db: StrapiDatabase, table: string, rows: { id: number }[], chunks: number[][]) {
+  await db.connection(table).select('id').whereIn('id', rows.map(row => row.id));
+  for (const row of rows) {
+    await db
+      .connection(table)
+      .select('id')
+      .where('id', row.id)
+      .first();
+    db.connection(table).select('id').where('id', row.id).first();
+  }
+  for (const chunk of chunks) {
+    await db.connection(table).select('id').whereIn('id', chunk);
+  }
+  await Promise.all(chunks.map((chunk) => db.connection(table).select('id').whereIn('id', chunk)));
+  const singletons = rows.map((row) => [row.id]);
+  await Promise.all(singletons.map((chunk) => db.connection(table).select('id').whereIn('id', chunk)));
+}
+async function local(db: { connection(table: string): { first(id: number): Promise<number> } }, ids: number[]) {
+  for (const id of ids) await db.connection('local').first(id);
+}`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'orm-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [
+      [7, 13],
+      [30, 11],
+      [42, 47],
+    ],
+  );
+  assert.match(findings[0].message, /Knex\.update\(\).*one write per item/);
+  assert.match(findings[1].message, /Knex\.first\(\).*one database operation per item/);
+  assert.match(findings[2].message, /Knex\.whereIn\(\).*one database operation per item/);
+});
+
+test('Knex del retries and singleton chunks that grow stay quiet while unchanged singletons are reported', () => {
+  const source = `import type { Knex as SqlClient } from 'knex';
+import type { Database as StrapiDatabase } from '@strapi/database';
+async function remove(db: SqlClient, table: string, id: number, loadVersion: (target: number) => Promise<number>) {
+  while (true) {
+    const current = await loadVersion(id);
+    const removed = await db(table).where({ id, version: current }).del();
+    if (removed) break;
+  }
+}
+async function grown(db: StrapiDatabase, table: string, ids: number[]) {
+  const chunks = ids.map(id => [id]);
+  chunks.forEach(chunk => chunk.push(1000));
+  await Promise.all(chunks.map(chunk => db.connection(table).select('id').whereIn('id', chunk)));
+}
+async function unchanged(db: StrapiDatabase, table: string, ids: number[]) {
+  const chunks = ids.map(id => [id]);
+  await Promise.all(chunks.map(chunk => db.connection(table).select('id').whereIn('id', chunk)));
+}`;
+  assert.deepEqual(
+    lint(source)
+      .filter((finding: Finding) => finding.ruleId === 'orm-query-in-loop')
+      .map((finding: Finding) => finding.line),
+    [17],
   );
 });

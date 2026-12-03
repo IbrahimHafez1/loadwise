@@ -1,5 +1,6 @@
 // `--fix`: shows each available site fix as a diff and applies the ones the user accepts.
 import path from 'node:path';
+import { isControlledAutoplayReview } from '../../accessibility/media-rules.js';
 import { askChoice, labelledLines } from '../../shared/fix/fix-terminal.js';
 import { applyFix } from '../../editor/apply-fix.js';
 import { diffLines, findingLabel } from './finding-text.js';
@@ -10,7 +11,7 @@ import { findRepositoryRoot } from '../../shared/formats/finding-location.js';
 import { findProjectRoot } from '../schema/context.js';
 import type { checkerHistory } from '../../shared/fix/fix-history.js';
 import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-presentation.js';
-import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
+import type { Finding, FindingFix, FixChange, SkippedFile } from '../../shared/types.js';
 import { checkerHistory as checkerHistoryFixHistory } from '../../shared/fix/fix-history.js';
 import { attachSiteFixes, loadBuilders } from '../site-fix.js';
 import { printTerminalLine } from '../../shared/system/terminal-safe.js';
@@ -37,6 +38,7 @@ interface FixRunOptions {
 
 interface ChosenFixOptions extends FixRunOptions {
   json?: boolean;
+  skippedFiles?: readonly SkippedFile[];
 }
 
 interface AllFixOptions extends FixRunOptions {
@@ -152,6 +154,7 @@ async function applyChosenFixes(
   ids: readonly string[],
   {
     json = false,
+    skippedFiles,
     checker = 'perf',
     project = process.cwd(),
     roots = [project ?? '.'],
@@ -190,7 +193,10 @@ async function applyChosenFixes(
   }
   if (format !== false && applied.length) tracker.format(project ?? process.cwd());
   history?.finish(alreadyApplied, failed);
-  if (json) console.log(JSON.stringify({ applied, alreadyApplied, failed }, null, 2));
+  if (json)
+    console.log(
+      JSON.stringify({ applied, alreadyApplied, failed, ...(skippedFiles?.length && { skippedFiles }) }, null, 2),
+    );
   else {
     const shared = alreadyApplied.length ? `, ${alreadyApplied.length} already applied by another` : '';
     console.log(`\nApplied ${applied.length} of ${ids.length} chosen fix(es)${shared}.`);
@@ -207,10 +213,11 @@ interface AutomaticSummary {
   readonly fixable: number;
   readonly findings: readonly Finding[];
   readonly all: boolean;
+  readonly deferredReview: number;
 }
 
-function printAutomaticSummary({ applied, failed, fixable, findings, all }: AutomaticSummary): void {
-  const review = all ? findings.filter((finding: Finding) => finding.fix?.requiresReview).length : 0;
+function printAutomaticSummary({ applied, failed, fixable, findings, all, deferredReview }: AutomaticSummary): void {
+  const review = all ? deferredReview + findings.filter((finding: Finding) => finding.fix?.requiresReview).length : 0;
   const manual = findings.length - fixable - review;
   console.log(
     `\nApplied ${applied} of ${fixable} automatic fix(es)` +
@@ -220,31 +227,14 @@ function printAutomaticSummary({ applied, failed, fixable, findings, all }: Auto
   );
 }
 
-async function applyFixes(
-  findings: Finding[],
-  {
-    all = false,
-    project = process.cwd(),
-    roots = [project ?? '.'],
-    checker = 'perf',
-    withheld = [],
-    comments,
-    format,
-  }: AllFixOptions = {},
-): Promise<number> {
-  if ((findings.length || withheld.length) && !(await loadBuilders())) return 2;
-  attachSiteFixes(findings);
-  withoutComments(findings, comments);
-  const tracker = createWriteTracker();
-  const fixable = findings.filter(
-    (finding): finding is FixableFinding => hasFix(finding) && (!all || !finding.fix.requiresReview),
-  );
-  if (!all && !process.stdin.isTTY)
-    throw new Error('--fix asks before each change; use --fix --yes without a terminal.');
-  const history = checkerHistoryFixHistory(project, process.cwd(), checker);
-  if (history && withheld.length) attachSiteFixes(withheld);
+async function applyInteractiveFixLoop(
+  fixable: readonly FixableFinding[],
+  all: boolean,
+  tracker: WriteTracker,
+  history: FixHistory,
+  files: ReturnType<typeof fileAccessFor>,
+): Promise<{ applied: Finding[]; failed: FixFailure[] }> {
   let applyRest = all;
-  const files = fileAccessFor(roots);
   const applied: Finding[] = [];
   const failed: FixFailure[] = [];
   for (const [index, finding] of fixable.entries()) {
@@ -267,9 +257,49 @@ async function applyFixes(
       console.log('  Applied.');
     }
   }
+  return { applied, failed };
+}
+
+async function applyFixes(
+  findings: Finding[],
+  {
+    all = false,
+    project = process.cwd(),
+    roots = [project ?? '.'],
+    checker = 'perf',
+    withheld = [],
+    comments,
+    format,
+  }: AllFixOptions = {},
+): Promise<number> {
+  // The scan already identified these contextual findings. An unattended run never applies their edits.
+  const deferredReview = new Set(
+    all && checker === 'a11y' ? findings.filter((finding) => !finding.fix && isControlledAutoplayReview(finding)) : [],
+  );
+  const candidates = deferredReview.size ? findings.filter((finding) => !deferredReview.has(finding)) : findings;
+  if ((candidates.length || withheld.length) && !(await loadBuilders())) return 2;
+  attachSiteFixes(candidates);
+  withoutComments(findings, comments);
+  const tracker = createWriteTracker();
+  const fixable = findings.filter(
+    (finding): finding is FixableFinding => hasFix(finding) && (!all || !finding.fix.requiresReview),
+  );
+  if (!all && !process.stdin.isTTY)
+    throw new Error('--fix asks before each change; use --fix --yes without a terminal.');
+  const history = checkerHistoryFixHistory(project, process.cwd(), checker);
+  if (history && withheld.length) attachSiteFixes(withheld);
+  const files = fileAccessFor(roots);
+  const { applied, failed } = await applyInteractiveFixLoop(fixable, all, tracker, history, files);
   if (format !== false && applied.length) tracker.format(project ?? process.cwd());
-  history?.finish([], failed, findings.concat(withheld));
-  printAutomaticSummary({ applied: applied.length, failed: failed.length, fixable: fixable.length, findings, all });
+  history?.finish([], failed, findings.concat(withheld), deferredReview);
+  printAutomaticSummary({
+    applied: applied.length,
+    failed: failed.length,
+    fixable: fixable.length,
+    findings,
+    all,
+    deferredReview: deferredReview.size,
+  });
   if (applied.length) console.log('Review the changes and run your tests; rerun the check to confirm.');
   if (failed.length) console.log('Rescan the project to review the remaining fixes.');
   return failed.length ? 2 : 0;
