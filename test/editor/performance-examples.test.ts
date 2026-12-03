@@ -172,3 +172,14 @@ test('Node file I/O rules have distinct before and after examples with review no
     }
   }
 });
+
+test('native array operations have valid examples and review notes', () => {
+  for (const id of ['array-shift-in-fifo-drain', 'numeric-array-default-sort']) {
+    for (const language of ['javascript', 'typescript']) {
+      const example = exampleOf(id, language);
+      assert.equal(example.language, language, id);
+      assert.ok(example.note, id);
+      assert.deepEqual(parseDiagnostics(example.code, language), [], id);
+    }
+  }
+});

@@ -94,7 +94,10 @@ function disambiguateFindingIds(
 
 function assignFindingIds(findings: Finding[], root: string): Finding[] {
   const lineText = createLineReader();
-  const bases = findings.map((finding: Finding) => baseFindingId(finding, root, lineText));
+  const bases = findings.map((finding: Finding) => {
+    const base = baseFindingId(finding, root, lineText);
+    return finding.fixSelectionKey === undefined ? base : hashParts([base, finding.fixSelectionKey]);
+  });
   return disambiguateFindingIds(findings, bases, ({ file }: Finding) =>
     typeof file === 'string' ? path.resolve(file) : undefined,
   );

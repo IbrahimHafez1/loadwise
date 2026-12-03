@@ -174,10 +174,11 @@ function readChanges(root: string, values: ScanValues): ChangedRanges | undefine
 // was chosen.
 async function selectedWorkspaceFolders(root: string, selectors: readonly string[]): Promise<string[] | undefined> {
   if (!selectors.length) return undefined;
-  const { discoverWorkspaces, selectWorkspaces } = await import('../shared/workspaces.js');
-  const { packages, withoutConfig } = discoverWorkspaces(root);
-  const chosen = selectWorkspaces([...packages, ...withoutConfig], root, selectors);
-  return chosen.map(({ directory }) => path.relative(root, directory).split(path.sep).join('/'));
+  const { discoverWorkspaces } = await import('../shared/workspaces.js');
+  const { packages, withoutConfig } = discoverWorkspaces(root, selectors);
+  return [...packages, ...withoutConfig].map(({ directory }) =>
+    path.relative(root, directory).split(path.sep).join('/'),
+  );
 }
 
 function parseScanOptions(args: string[]): HelpRequest | ParsedScanOptions {
@@ -265,7 +266,7 @@ async function scanProject(
   if (settings.filename) policy.limitsFor = configuredLimits(settings, root, policy.limits);
   // Ignored files leave file discovery, so duplicates, cycles and boundaries never see them.
   const { isIgnored } = settings;
-  if (isIgnored) policy.isIgnored = (file) => isIgnored(root, file);
+  if (isIgnored) policy.isIgnored = (file, subtree) => isIgnored(root, file, subtree);
   const scanResult: SourceScan | GraphScan = changes
     ? await (await import('./scan-changed.js')).scanChangedFiles(root, policy, [...changes.keys()], { inScope })
     : values.graph !== undefined
