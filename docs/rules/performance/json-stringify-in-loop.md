@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`JSON.stringify()` runs on repeated loop paths, such as a loop body or a `.map` callback. The rule skips recognized per-item output that depends on the current item or index, such as a mapped return value or a value pushed to an array or written to a stream.
+`JSON.stringify()` runs on repeated loop paths, such as a loop body or a `.map` callback. The rule skips recognized per-item output that depends on the current item or index, such as a mapped return value or a value passed to a console method, pushed to an array or written to a stream. Serialization of a loop-invariant value can still be reported.
 
 ## Configuration
 

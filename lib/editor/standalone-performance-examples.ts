@@ -132,6 +132,11 @@ const standaloneExamples: Record<string, FixExample> = {
     foreignKeyIndex,
     'Add the index the plan lacks, or rewrite the query, then compare the plan.',
   ),
+  'db-sqlite-large-scan': sqlExample(
+    'EXPLAIN QUERY PLAN SELECT * FROM orders WHERE customer_id = 42;',
+    'CREATE INDEX orders_customer_id_idx ON orders (customer_id);',
+    'Compare the filtered query plan before and after adding an index.',
+  ),
   'db-unindexed-foreign-key': sqlExample(foreignKeyBefore, foreignKeyIndex, foreignKeyNote),
   'db-unused-index': sqlExample(
     'SELECT indexrelname FROM pg_stat_user_indexes WHERE idx_scan = 0;',
@@ -342,6 +347,11 @@ const standaloneExamples: Record<string, FixExample> = {
     'ALTER TABLE users ALTER COLUMN email SET NOT NULL;',
     'ALTER TABLE users ADD CONSTRAINT users_email_nn CHECK (email IS NOT NULL) NOT VALID;\nALTER TABLE users VALIDATE CONSTRAINT users_email_nn;\nALTER TABLE users ALTER COLUMN email SET NOT NULL;',
     'On PostgreSQL 12 and later the validated CHECK lets SET NOT NULL skip its scan. Drop the CHECK afterwards.',
+  ),
+  'migration-sqlserver-offline-index': sqlExample(
+    'CREATE INDEX orders_customer_id_idx ON dbo.orders (customer_id);',
+    'CREATE INDEX orders_customer_id_idx ON dbo.orders (customer_id) WITH (ONLINE = ON);',
+    'Check that the SQL Server edition, version, and index type support online builds before changing the migration.',
   ),
   'migration-table-access-exclusive-lock': sqlExample(
     'LOCK TABLE orders;',

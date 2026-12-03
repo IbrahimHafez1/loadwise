@@ -155,7 +155,7 @@ test('tracked components without other file checks are admitted only when the te
     const run = spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', windowsHide: true });
     assert.equal(run.status, 0, run.stderr);
   }
-  const disabled = scanProjectFiles([root], undefined, undefined, () => false);
+  const disabled = scanProjectFiles([root], { shouldCheckMarkup: () => false });
   assert.equal(disabled.scannedFiles, 0);
   assert.deepEqual(disabled.skippedFiles ?? [], []);
   const enabled = scanProjectFiles([root, root]);
@@ -181,7 +181,7 @@ test('oversized components are reported only where raw HTML analysis is enabled'
   assert.deepEqual(enabled.skippedFiles?.map(({ file }) => path.basename(file)).sort(), ['Large.svelte', 'Large.vue']);
   assert.ok(enabled.skippedFiles?.every(({ reason }) => reason.includes('1 MiB')));
 
-  const disabled = scanProjectFiles([root], undefined, undefined, () => false);
+  const disabled = scanProjectFiles([root], { shouldCheckMarkup: () => false });
   assert.deepEqual(disabled.skippedFiles ?? [], []);
 });
 

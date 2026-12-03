@@ -79,6 +79,22 @@ test('reducers over a constant lookup table or a const-asserted short list are c
   ]);
 });
 
+test('a configuration-like name alone does not cap an accumulator reducer', () => {
+  const source = [
+    'export function copy(filters: string[], input: { options: string[] }, fixed: readonly [string, string]) {',
+    '  const exact = fixed.reduce<string[]>((result, entry) => [...result, entry], []);',
+    '  const named = filters.reduce<string[]>((result, entry) => [...result, entry], []);',
+    '  const property = input.options.reduce<string[]>((result, entry) => [...result, entry], []);',
+    '  return { exact, named, property };',
+    '}',
+  ].join('\n');
+  assert.deepEqual(reducerContexts(source), [
+    [2, true],
+    [3, false],
+    [4, false],
+  ]);
+});
+
 test('reducers over a growing list stay reported at default level beside the bounded shapes', () => {
   const files = { 'constants.ts': 'export const HEADER_CONFIG: Record<string, number> = { a: 1 };' };
   const source = [

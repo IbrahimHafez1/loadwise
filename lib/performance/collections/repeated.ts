@@ -1,4 +1,5 @@
 import { ts, isDefaultLibrary } from '../engine/compiler.js';
+import { outermostExpression as outerExpression } from '../../shared/analysis/ast-semantics.js';
 import type { BindingName, CallExpression, Expression, Node } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
@@ -21,14 +22,6 @@ const arrayCallbacks = new Set([
 ]);
 const arrayInterfaces = new Set(['Array', 'ReadonlyArray']);
 const keyedInterfaces = new Set(['Map', 'ReadonlyMap', 'Set', 'ReadonlySet']);
-
-function outerExpression(node: Node): Node {
-  let expression = node;
-  while (ts.isOuterExpression(expression.parent) && expression.parent.expression === expression) {
-    expression = expression.parent;
-  }
-  return expression;
-}
 
 const standardInterfaceCache = new WeakMap<CheckerAdapter, WeakMap<CallExpression, string | null>>();
 const repeatOwnerCache = new WeakMap<CheckerAdapter, WeakMap<Node, RepeatOwner | null>>();

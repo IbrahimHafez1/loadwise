@@ -19,12 +19,25 @@ const voidElements: ReadonlySet<string> = new Set([
   'col',
   'embed',
   'hr',
+  'param',
   'source',
   'track',
   'wbr',
 ]);
 // Their content is text or code, never markup.
 const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'title']);
+const foreignContentRoots: ReadonlySet<string> = new Set(['svg', 'math']);
+const buttonScopeBoundaries = new Set([
+  'applet',
+  'caption',
+  'html',
+  'marquee',
+  'object',
+  'table',
+  'td',
+  'template',
+  'th',
+]);
 const linkTextClosingTag = /([^<{}]*)<\/a(?=[\s>])/iy;
 const captionTextClosingTag = /([^<{}]*)<\/caption(?=[\s>])/iy;
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
@@ -382,6 +395,18 @@ class TemplateParser {
     return tagName === 'ng-template' || tagName === 'ng-container' || tagName === 'svelte:fragment';
   }
 
+  private notifyRawHtml(
+    frame: OpenElement,
+    rawHtml: readonly { expression: string | undefined; offset: number }[] | undefined,
+  ): void {
+    const observer = this.observers?.rawHtml;
+    if (frame.vueLiteral || !observer || !rawHtml?.length) return;
+    const scopes = [...this.stack.map((ancestor) => ancestor.scopedNames), frame.scopedNames];
+    for (const binding of rawHtml) {
+      observer({ expression: binding.expression, ...this.lineAndColumn(binding.offset), scopes });
+    }
+  }
+
   private readStartTag(at: number, sfcWrapper: boolean): number {
     let nameEnd = at + 1;
     while (nameEnd < this.end && !isWhitespace(this.text[nameEnd]) && !'/>'.includes(this.text[nameEnd])) nameEnd++;
@@ -404,24 +429,23 @@ class TemplateParser {
     // The SFC block itself is outside the compiled content.
     if (this.top().vuePre || (!sfcWrapper && parsed.vuePre)) frame.vuePre = true;
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
-    const hasNoChildren = parsed.isSelfClosing || (isIntrinsicLower && voidElements.has(tagName));
+    // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
+    const selfCloses =
+      parsed.isSelfClosing &&
+      (this.dialect !== 'html' ||
+        foreignContentRoots.has(tagName) ||
+        this.stack.some((ancestor) => foreignContentRoots.has(ancestor.tagName)));
+    const hasNoChildren = selfCloses || (isIntrinsicLower && voidElements.has(tagName));
     const isTooDeep = this.stack.length > maxOpenElements;
     if (isTooDeep && !hasNoChildren && this.observers?.rawHtml) throw new TemplateNestingLimitError();
-    if (!frame.vueLiteral && this.observers?.rawHtml) {
-      for (const binding of parsed.rawHtml ?? []) {
-        this.observers.rawHtml({
-          expression: binding.expression,
-          ...this.lineAndColumn(binding.offset),
-          scopes: [...this.stack.map((ancestor) => ancestor.scopedNames), frame.scopedNames],
-        });
-      }
-    }
-    if (!parsed.isSelfClosing) {
+    this.notifyRawHtml(frame, parsed.rawHtml);
+    if (!selfCloses) {
       if (tagName === 'a') frame.staticText = this.literalText(parsed.next, linkTextClosingTag);
       else if (tagName === 'caption') frame.staticText = this.literalText(parsed.next, captionTextClosingTag);
     }
     if (hasNoChildren || isTooDeep) {
       this.stack.push(frame);
+      if (tagName === 'title' && parsed.isSelfClosing) frame.staticText = '';
       this.closeTop();
       return parsed.next;
     }
@@ -439,6 +463,14 @@ class TemplateParser {
   }
 
   private applyImpliedClosures(tagName: string): void {
+    if (tagName === 'button') {
+      const boundary = this.stack.findLastIndex(
+        ({ matchKey }) =>
+          matchKey === 'button' || buttonScopeBoundaries.has(matchKey) || foreignContentRoots.has(matchKey),
+      );
+      if (this.stack[boundary]?.matchKey === 'button') this.closeDownTo(boundary);
+      return;
+    }
     const closable = impliedClosures.get(tagName);
     if (!closable) return;
     while (this.stack.length > 1 && closable.has(this.top().matchKey)) this.closeTop();
@@ -453,6 +485,10 @@ class TemplateParser {
     if (frame.tagName === 'script' && this.stack.length === 1 && match)
       this.observers?.script?.(this.text.slice(bodyStart, bodyEnd), frame.attributes);
     this.stack.push(frame);
+    if (frame.tagName === 'title') {
+      const text = this.text.slice(bodyStart, bodyEnd);
+      if (!/[<{]/.test(text)) frame.staticText = text;
+    }
     this.closeTop();
     const close = this.indexWithin('>', bodyEnd);
     return close === -1 ? this.end : close + 1;
@@ -592,7 +628,7 @@ function templateDocument(
   { start = 0, end = text.length, observers }: { start?: number; end?: number; observers?: TemplateObservers } = {},
 ): MarkupDocument {
   const roots = new TemplateParser(text, dialect, start, Math.min(end, text.length), undefined, observers).parse();
-  return { file, roots, text };
+  return { file, roots, text, standaloneHtml: dialect === 'html' };
 }
 
 /** Parse the selected SFC block until its matching end tag, using the markup parser's normal token boundaries. */
