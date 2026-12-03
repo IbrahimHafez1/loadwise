@@ -745,6 +745,48 @@ console.log(JSON.stringify({ findings }));
   assert.doesNotMatch(text, /issue\(s\) in src[\\/]a\.ts/);
 });
 
+test('the Codex adapter ignores header-like context lines and accepts CRLF patches', (context) => {
+  const root = makeProject(
+    context,
+    `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf' && file
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'id' + file.length, message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src/other.ts'), 'export const other = 1;\n');
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File: src/a.ts',
+    '@@',
+    ' *** Update File: src/other.ts',
+    '-export const a = 1;',
+    '+export const a = 2;',
+    '*** End Patch',
+  ].join('\r\n');
+  const input = JSON.stringify({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const text = String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext);
+  assert.match(text, /issue\(s\) in src[\\/]a\.ts/);
+  assert.doesNotMatch(text, /issue\(s\) in src[\\/]other\.ts/);
+});
+
+test('a Codex session started in a subdirectory still finds the installed loadwise at the project root', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  fs.writeFileSync(path.join(root, 'package.json'), '{}\n');
+  const input = JSON.stringify({
+    cwd: path.join(root, 'src'),
+    tool_name: 'apply_patch',
+    tool_input: { command: '*** Begin Patch\n*** Update File: a.ts\n*** End Patch' },
+  });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext), /issue\(s\) in src[\\/]a\.ts/);
+});
+
 test('the Copilot adapter reads object arguments, truncates to 10 KB and stays silent for a clean file', (context) => {
   const longMessage = 'x'.repeat(30_000);
   const root = makeProject(

@@ -79,6 +79,18 @@ function readStdin() {
   }
 }
 
+// The session can start in a subdirectory, so look upward for the project the way the launcher does.
+function findProjectBoundary(startDirectory) {
+  let directory = startDirectory;
+  for (;;) {
+    const markers = [['package.json'], ['node_modules', 'loadwise'], ['.git']];
+    if (markers.some((marker) => fs.existsSync(path.join(directory, ...marker)))) return directory;
+    const parent = path.dirname(directory);
+    if (parent === directory) return startDirectory;
+    directory = parent;
+  }
+}
+
 function findLocalBinary(startDirectory, stopRoot) {
   let directory = path.resolve(startDirectory);
   const boundary = path.resolve(stopRoot);
@@ -296,11 +308,12 @@ function isSqlMigration(filename, workspaceRoot) {
 
 // Codex edits files through apply_patch; its hook input carries the patch text. The file headers follow the
 // apply-patch grammar: "*** Add File: ", "*** Update File: " and an optional "*** Move to: " destination.
+// Headers start at column 0; an indented or +/- prefixed line is patch content, not a header.
 function patchedFiles(patch) {
   if (typeof patch !== 'string') return [];
   const files = [];
   for (const line of patch.split(/\r?\n/)) {
-    const header = /^\s*\*\*\* (Add File|Update File|Move to): (.+)$/.exec(line);
+    const header = /^\*\*\* (Add File|Update File|Move to): (.+)$/.exec(line);
     if (!header) continue;
     if (header[1] === 'Move to') files.pop();
     files.push(header[2].trim());
@@ -549,7 +562,7 @@ async function checkEditedFile(filePath, cwd, deadline) {
   const workspaceRoot = fs.realpathSync.native(suppliedRoot);
   const absoluteFile = fs.realpathSync.native(suppliedFile);
   if (path.relative(workspaceRoot, absoluteFile).split(path.sep).includes('node_modules')) return;
-  const local = findLocalBinary(path.dirname(absoluteFile), workspaceRoot);
+  const local = findLocalBinary(path.dirname(absoluteFile), findProjectBoundary(workspaceRoot));
   if (!local) {
     diagnostic('no local launcher');
     return;
