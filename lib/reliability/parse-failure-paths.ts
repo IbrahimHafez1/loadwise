@@ -7,6 +7,7 @@ import {
   resolveImportedBinding,
   staticMemberName,
   staticPropertyName,
+  symbolOf,
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
 import { moduleName } from '../security/bindings.js';
@@ -19,6 +20,7 @@ import type {
   Identifier,
   Node,
   ParameterDeclaration,
+  SourceFile,
   VariableDeclaration,
 } from 'typescript';
 import type { Scan } from './types/parse-failure.js';
@@ -402,11 +404,31 @@ function thisClass(node: Node): ClassLikeDeclaration | undefined {
   }
 }
 
+const parameterWritesByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, WeakSet<ParameterDeclaration>>>();
+
+function assignedParameters(sourceFile: SourceFile, checker: CheckerAdapter): WeakSet<ParameterDeclaration> {
+  let byFile = parameterWritesByChecker.get(checker);
+  if (!byFile) parameterWritesByChecker.set(checker, (byFile = new WeakMap()));
+  const cached = byFile.get(sourceFile);
+  if (cached) return cached;
+  // Several stream pairs can use different parameters from the same file. Index only assignment
+  // targets once, using binding identity to distinguish shadowed and destructured parameters.
+  const written = new WeakSet<ParameterDeclaration>();
+  walkNodes(sourceFile, (node) => {
+    if (!ts.isIdentifier(node) || !ts.isAssignmentTarget(node)) return;
+    for (const declaration of symbolOf(node, checker)?.declarations ?? []) {
+      if (ts.isParameter(declaration) && declaration.name !== node) written.add(declaration);
+    }
+  });
+  byFile.set(sourceFile, written);
+  return written;
+}
+
 function stableParameter(parameter: ParameterDeclaration, scan: Scan): boolean {
   return (
     ts.isIdentifier(parameter.name) &&
     !parameter.dotDotDotToken &&
-    !referencesOf(parameter, parameter.name, scan, parameter.getSourceFile()).some((use) => ts.isAssignmentTarget(use))
+    !assignedParameters(parameter.getSourceFile(), scan.checker).has(parameter)
   );
 }
 

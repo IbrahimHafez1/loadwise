@@ -25,6 +25,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`csharp-sync-task-wait-in-async`](/rules/reliability/csharp-sync-task-wait-in-async) (medium): A C# async method uses Result or Wait() on a recognized Task parameter.
 - [`db-pool-client-not-released`](/rules/reliability/db-pool-client-not-released) (high): A locally checked-out database connection can leave its scope without being released.
 - [`discarded-error-result`](/rules/reliability/discarded-error-result) (high): A call discards a typed Either or Result that can carry a failure as a value.
+- [`discarded-file-write-count`](/rules/reliability/discarded-file-write-count) (high): A chunk-writing loop discards the byte count returned by a low-level Node write.
 - [`drizzle-unfiltered-write`](/rules/reliability/drizzle-unfiltered-write) (critical): A Drizzle update or delete executes without an effective where clause.
 - [`drizzle-write-preflight`](/rules/reliability/drizzle-write-preflight) (medium): A separate existence check before a Drizzle write can race with another request.
 - [`error-logged-without-stack`](/rules/reliability/error-logged-without-stack) (low): A catch block logs only error.message and carries on, so the stack trace is lost.
@@ -78,6 +79,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`rust-blocking-std-in-async`](/rules/reliability/rust-blocking-std-in-async) (medium): An async Rust function directly executes a synchronous standard-library call.
 - [`rust-mutex-guard-across-await`](/rules/reliability/rust-mutex-guard-across-await) (medium): A standard Rust MutexGuard remains live across an await.
 - [`rust-unwrap-in-production`](/rules/reliability/rust-unwrap-in-production) (medium): Rust code outside tests calls unwrap(), turning an Err or None into a panic.
+- [`same-file-stream-truncation`](/rules/reliability/same-file-stream-truncation) (high): Connected Node read and write streams use the same file with truncating flags.
 - [`sql-insert-truncated-at-semicolon`](/rules/reliability/sql-insert-truncated-at-semicolon) (high): A SQL dump parser ends INSERT values at a semicolon inside quoted text.
 - [`stream-pipe-unhandled-error`](/rules/reliability/stream-pipe-unhandled-error) (high): A stream is piped with .pipe() and no error handling, so a stream error can crash the process or leak the file.
 - [`swallowed-error`](/rules/reliability/swallowed-error) (medium): A catch block drops the error and the code after the try carries on as if it succeeded.
