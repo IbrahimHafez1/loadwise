@@ -116,6 +116,23 @@ test('an enforced exact host allowlist and SSRF-filtering agents keep the reques
   assert.equal(findings(expressRoute(literalApproved, "import ssrfFilter from 'ssrf-req-filter';")).length, 0);
 });
 
+test('an options object that is mutated or aliased no longer proves the SSRF-filtering agents', () => {
+  const filterImport = "import ssrfFilter from 'ssrf-req-filter';";
+  const agents = '{ httpAgent: ssrfFilter(req.body.url), httpsAgent: ssrfFilter(req.body.url) }';
+  const unchanged = `const options = ${agents}; await axios.get(req.body.url, options);`;
+  assert.equal(findings(expressRoute(unchanged, filterImport)).length, 0);
+  const mutatedOrEscaped = [
+    `const options = ${agents}; Object.assign(options, { httpsAgent: undefined }); await axios.get(req.body.url, options);`,
+    `const options: Record<string, unknown> = ${agents}; options.httpsAgent = undefined; await axios.get(req.body.url, options);`,
+    `const options = ${agents}; const alias = options; await axios.get(req.body.url, options);`,
+  ];
+  for (const body of mutatedOrEscaped) {
+    const result = findings(expressRoute(body, filterImport));
+    assert.equal(result.length, 1, body);
+    assert.equal(result[0].ruleId, ruleId);
+  }
+});
+
 test('a host check must govern the same parsed URL used by the client', () => {
   const setup = 'const target = new URL(req.query.url as string);';
   const guard = 'if (!ALLOWED.has(target.hostname)) return;';

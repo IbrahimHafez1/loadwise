@@ -10,14 +10,18 @@ import {
   isAllowedHost,
   isAllowedOriginPrefix,
   isHostHeader,
+  scopeOf,
 } from './shared.js';
 import type {
   Block,
   CallExpression,
   Expression,
+  Identifier,
   NewExpression,
+  Node,
   ObjectLiteralExpression,
   PropertyAccessExpression,
+  VariableDeclaration,
 } from 'typescript';
 import type { SecurityRuleContext, UrlControl } from '../../shared/types.js';
 
@@ -129,9 +133,69 @@ function urlArguments(call: CallExpression, client: ClientCall): UrlArgument[] {
   return found;
 }
 
+function isMutatedPropertyAccess(access: Node): boolean {
+  const parent = access.parent;
+  if (ts.isDeleteExpression(parent)) return true;
+  if (
+    (ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+    (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)
+  )
+    return true;
+  return (
+    ts.isBinaryExpression(parent) &&
+    parent.left === access &&
+    parent.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+    parent.operatorToken.kind <= ts.SyntaxKind.LastAssignment
+  );
+}
+
+// True when the options object may change, or be reached through another name, before `use` reads it.
+function optionsMutatedOrEscaped(
+  use: Identifier,
+  declaration: VariableDeclaration,
+  checker: SecurityRuleContext['checker'],
+): boolean {
+  const symbol = checker.getSymbolAtLocation(declaration.name);
+  if (!symbol) return true;
+  if (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) return true;
+  const declarationScope = scopeOf(declaration);
+  const sameScope = declarationScope === scopeOf(use);
+  const useStart = use.getStart();
+  const referencesOptions = (identifier: Identifier) => {
+    const parent = identifier.parent;
+    const referenced =
+      ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
+        ? checker.getShorthandAssignmentValueSymbol(parent)
+        : checker.getSymbolAtLocation(identifier);
+    return referenced === symbol;
+  };
+  return Boolean(
+    (function visit(node: Node): boolean | undefined {
+      if (sameScope && node.getStart() >= useStart) return false;
+      if (ts.isIdentifier(node) && node !== declaration.name && node !== use && referencesOptions(node)) {
+        const parent = node.parent;
+        if (
+          (ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) &&
+          parent.expression === node
+        )
+          return isMutatedPropertyAccess(parent);
+        return true;
+      }
+      return ts.forEachChild(node, visit);
+    })(declarationScope),
+  );
+}
+
 function optionsObject(expression: Expression, context: SecurityRuleContext): ObjectLiteralExpression | undefined {
   let current = unwrapExpression(expression);
   for (let depth = 0; depth < 4 && ts.isIdentifier(current); depth++) {
+    const declaration = context.checker.getSymbolAtLocation(current)?.valueDeclaration;
+    if (
+      declaration &&
+      ts.isVariableDeclaration(declaration) &&
+      optionsMutatedOrEscaped(current, declaration, context.checker)
+    )
+      return;
     const initializer = constInitializer(current, context.checker);
     if (!initializer) return;
     current = initializer;
