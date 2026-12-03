@@ -10,6 +10,7 @@ import { checkComponentMarkup } from './component-markup.js';
 import { checkKubernetes, isKubernetesCandidate, kubernetesRule } from './kubernetes.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
+import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import * as examplesModule from '../examples/files.js';
 const examples: Record<string, readonly [string, string]> = examplesModule.default;
 import type { ScanResult, SkippedFile } from '../../shared/types.js';
@@ -82,7 +83,7 @@ function includesMarkupCheck(file: string, shouldCheckMarkup: PathPredicate | un
 
 interface ProjectFileScan {
   isChangedFile?: PathPredicate;
-  isIgnored?: PathPredicate;
+  isIgnored?: (file: string, subtree?: boolean) => boolean;
   includeUntracked?: boolean;
   shouldCheckMarkup?: PathPredicate;
   shouldCheckKubernetes?: PathPredicate;
@@ -98,17 +99,40 @@ function filesToRead(
     shouldCheckMarkup,
     shouldCheckKubernetes = kubernetesScanFilter(),
   }: ProjectFileScan,
+  unverifiedPaths: Set<string>,
 ) {
-  const { files, tracked, topLevelFiles, exclusions } = listProjectFiles(root, isIgnored, includeUntracked);
+  const {
+    files,
+    tracked,
+    topLevelFiles,
+    exclusions,
+    trackedDirectories,
+    unsafeTrackedDirectories,
+    unverifiedTrackedFiles,
+  } = listProjectFiles(root, isIgnored, includeUntracked);
+  for (const file of unverifiedTrackedFiles ?? []) {
+    if (isSkippedFile(file) || isChangedFile?.(file) === false) continue;
+    unverifiedPaths.add(reportPath(file));
+  }
   const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
+  function readable(selected: readonly string[]) {
+    return selected
+      .filter((file) => !isSkippedFile(file))
+      .map((file) => {
+        const parent = trackedDirectories?.get(path.dirname(file));
+        return [file, parent ? path.join(parent, path.basename(file)) : file] as const;
+      });
+  }
   if (isChangedFile) {
     // A changed-file scan already has a small candidate set and needs no repository-wide token
     // search.
-    return [...files, ...topLevelConfig].filter((file) => isChangedFile(file) && !isSkippedFile(file));
+    return readable([...files, ...topLevelConfig].filter((file) => isChangedFile(file)));
   }
-  if (!tracked) return files.filter((absolute) => !isSkippedFile(absolute));
-  if (!files.length) return topLevelConfig.filter((file) => !isSkippedFile(file));
-  const withTokens = searchTrackedText(root, tokenSearchPattern, exclusions);
+  if (!tracked) return readable(files);
+  if (!files.length) return readable(topLevelConfig);
+  // The grep prefilter can inspect other index paths. Use only the validated candidates instead
+  // when any tracked parent could resolve outside this workspace.
+  const withTokens = unsafeTrackedDirectories ? undefined : searchTrackedText(root, tokenSearchPattern, exclusions);
   // A failed prefilter gives no information about the files it would have matched.
   const projectFiles = withTokens
     ? files.filter(
@@ -119,13 +143,17 @@ function filesToRead(
           includesMarkupCheck(absolute, shouldCheckMarkup),
       )
     : files;
-  return [...new Set([...projectFiles, ...topLevelConfig])].filter((absolute) => !isSkippedFile(absolute));
+  return readable([...projectFiles, ...topLevelConfig]);
+}
+
+function reportPath(absolute: string): string {
+  return path.relative(process.cwd(), absolute).split(path.sep).join('/');
 }
 
 function recordFileSkip(skippedFiles: Map<string, SkippedFile>, file: string, reason: string): void {
   if (skippedFiles.has(file)) return;
   skippedFiles.set(file, { file, reason });
-  console.error(`Note: ${file}: ${reason}`);
+  console.error(terminalSafe(`Note: ${file}: ${reason}`));
 }
 
 function readScannedFile(absolute: string, noteComponentSkip?: (reason: string) => void) {
@@ -147,8 +175,8 @@ function readScannedFile(absolute: string, noteComponentSkip?: (reason: string) 
 }
 
 function hasInfrastructureFiles(root: string) {
-  const { files, topLevelFiles } = listProjectFiles(root);
-  return [...files, ...topLevelFiles].some(
+  const { files, topLevelFiles, unverifiedTrackedFiles = [] } = listProjectFiles(root);
+  return [...files, ...topLevelFiles, ...unverifiedTrackedFiles].some(
     (file) =>
       !isSkippedFile(file) &&
       (isNamedConfigFile(file) ||
@@ -159,10 +187,12 @@ function hasInfrastructureFiles(root: string) {
 
 // Selected workspaces can share repository-level configuration files.
 function scanProjectFiles(roots: readonly string[], scope: ProjectFileScan = {}): ScanResult {
+  const unverifiedPaths = new Set<string>();
   return scanFiles(
-    roots.flatMap((root) => filesToRead(root, scope)),
+    roots.flatMap((root) => filesToRead(root, scope, unverifiedPaths)),
     scope.shouldCheckMarkup,
     scope.shouldCheckKubernetes ?? kubernetesScanFilter(),
+    unverifiedPaths,
   );
 }
 
@@ -173,26 +203,28 @@ function scanDockerfiles(paths: readonly string[], isIgnored?: PathPredicate): S
       throw new Error('Expected an existing Dockerfile: ' + file);
   }
   return scanFiles(
-    files.filter((file) => !isIgnored?.(file) && !isSkippedFile(file)),
+    files.filter((file) => !isIgnored?.(file) && !isSkippedFile(file)).map((file) => [file, file] as const),
     () => false,
     () => false,
   );
 }
 
 function scanFiles(
-  files: readonly string[],
+  entries: readonly (readonly [string, string])[],
   shouldCheckMarkup?: PathPredicate,
   shouldCheckKubernetes = kubernetesScanFilter(),
+  unverifiedPaths = new Set<string>(),
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
   const skippedFiles = new Map<string, SkippedFile>();
   let scannedFiles = 0;
-  for (const absolute of new Set(files)) {
-    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
+  for (const [absolute, readPath] of new Map(entries)) {
+    const file = reportPath(absolute);
     const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
     const noteComponentSkip = checkMarkup ? (reason: string) => recordFileSkip(skippedFiles, file, reason) : undefined;
-    const text = readScannedFile(absolute, noteComponentSkip);
+    const text = readScannedFile(readPath, noteComponentSkip);
     if (text === undefined) continue;
+    unverifiedPaths.delete(file);
     scannedFiles++;
     const fileFindings = findingsFor(file, text);
     const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
@@ -208,6 +240,14 @@ function scanFiles(
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);
     for (const finding of fileFindings) findings.push(completeFinding(file, finding, review?.(finding)));
+  }
+  // Another selected root may have safely read the same path. Keep read and parser skips when present.
+  for (const file of unverifiedPaths) {
+    recordFileSkip(
+      skippedFiles,
+      file,
+      'Tracked file parent could not be verified inside the workspace. Check directory permissions and links.',
+    );
   }
   findings.sort((first, second) => first.file.localeCompare(second.file) || first.line - second.line);
   return { scannedFiles, findings, ...(skippedFiles.size && { skippedFiles: [...skippedFiles.values()] }) };
