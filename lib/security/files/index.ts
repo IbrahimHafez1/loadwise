@@ -7,6 +7,7 @@ import { checkSecrets, tokenSearchPattern } from './secrets.js';
 import { checkDockerfile, isDockerfile } from './dockerfile.js';
 import { checkCompose, isComposeFile } from './compose.js';
 import { checkComponentMarkup } from './component-markup.js';
+import { checkKubernetes, isKubernetesCandidate, kubernetesRule } from './kubernetes.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
@@ -15,6 +16,7 @@ const examples: Record<string, readonly [string, string]> = examplesModule.defau
 import type { ScanResult, SkippedFile } from '../../shared/types.js';
 import type { FileFinding } from '../types/file-finding.js';
 import type { PathPredicate } from '../types/project-files.js';
+import type { LoadwiseSettings } from '../../shared/types/settings.js';
 
 const maxFileBytes = 1 << 20;
 const binarySniffBytes = 8000;
@@ -28,9 +30,17 @@ const skippedNames = new Set(['npm-shrinkwrap.json', 'package-lock.json', 'pnpm-
 const exampleLanguages: Record<string, string> = {
   'committed-secret': 'dotenv',
   'compose-hardcoded-secret': 'yaml',
+  'kubernetes-privileged-container': 'yaml',
   'template-raw-html-binding': 'html',
 };
 const componentFile = /\.(vue|svelte)$/i;
+const yamlFile = /\.ya?ml$/i;
+
+function kubernetesScanFilter(settings?: LoadwiseSettings, ignoredRules: readonly string[] = []): PathPredicate {
+  const ignored = ignoredRules.includes(kubernetesRule);
+  return (file) =>
+    !ignored && yamlFile.test(file) && settings?.isRuleEnabled(kubernetesRule, process.cwd(), file) !== false;
+}
 
 function findingsFor(file: string, text: string): FileFinding[] {
   return [
@@ -76,12 +86,19 @@ interface ProjectFileScan {
   isIgnored?: (file: string, subtree?: boolean) => boolean;
   includeUntracked?: boolean;
   shouldCheckMarkup?: PathPredicate;
+  shouldCheckKubernetes?: PathPredicate;
 }
 
 // In git, candidate files come from the file checks and the token search. Outside git every file is eligible.
 function filesToRead(
   root: string,
-  { isChangedFile, isIgnored, includeUntracked, shouldCheckMarkup }: ProjectFileScan,
+  {
+    isChangedFile,
+    isIgnored,
+    includeUntracked,
+    shouldCheckMarkup,
+    shouldCheckKubernetes = kubernetesScanFilter(),
+  }: ProjectFileScan,
   unverifiedPaths: Set<string>,
 ) {
   const {
@@ -120,7 +137,10 @@ function filesToRead(
   const projectFiles = withTokens
     ? files.filter(
         (absolute) =>
-          isNamedConfigFile(absolute) || withTokens.has(absolute) || includesMarkupCheck(absolute, shouldCheckMarkup),
+          isNamedConfigFile(absolute) ||
+          shouldCheckKubernetes(absolute) ||
+          withTokens.has(absolute) ||
+          includesMarkupCheck(absolute, shouldCheckMarkup),
       )
     : files;
   return readable([...projectFiles, ...topLevelConfig]);
@@ -136,20 +156,20 @@ function recordFileSkip(skippedFiles: Map<string, SkippedFile>, file: string, re
   console.error(terminalSafe(`Note: ${file}: ${reason}`));
 }
 
-function readScannedFile(absolute: string, markupFile: string | undefined, skippedFiles: Map<string, SkippedFile>) {
+function readScannedFile(absolute: string, noteComponentSkip?: (reason: string) => void) {
   try {
     const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
     if (!stat?.isFile()) return undefined;
     if (stat.size > maxFileBytes) {
-      if (markupFile) recordFileSkip(skippedFiles, markupFile, 'Component exceeds the 1 MiB analysis limit.');
+      noteComponentSkip?.('Component exceeds the 1 MiB analysis limit.');
       return undefined;
     }
     const buffer = fs.readFileSync(absolute);
     return buffer.subarray(0, binarySniffBytes).includes(0) ? undefined : buffer.toString('utf8');
   } catch (error) {
-    if (!markupFile) throw error;
+    if (!noteComponentSkip) throw error;
     const reason = 'Component could not be read during raw HTML template analysis.';
-    recordFileSkip(skippedFiles, markupFile, reason);
+    noteComponentSkip(reason);
     return undefined;
   }
 }
@@ -157,7 +177,11 @@ function readScannedFile(absolute: string, markupFile: string | undefined, skipp
 function hasInfrastructureFiles(root: string) {
   const { files, topLevelFiles, unverifiedTrackedFiles = [] } = listProjectFiles(root);
   return [...files, ...topLevelFiles, ...unverifiedTrackedFiles].some(
-    (file) => !isSkippedFile(file) && (isNamedConfigFile(file) || componentFile.test(file)),
+    (file) =>
+      !isSkippedFile(file) &&
+      (isNamedConfigFile(file) ||
+        componentFile.test(file) ||
+        (yamlFile.test(file) && isKubernetesCandidate(readScannedFile(file) ?? ''))),
   );
 }
 
@@ -167,6 +191,7 @@ function scanProjectFiles(roots: readonly string[], scope: ProjectFileScan = {})
   return scanFiles(
     roots.flatMap((root) => filesToRead(root, scope, unverifiedPaths)),
     scope.shouldCheckMarkup,
+    scope.shouldCheckKubernetes ?? kubernetesScanFilter(),
     unverifiedPaths,
   );
 }
@@ -180,12 +205,14 @@ function scanDockerfiles(paths: readonly string[], isIgnored?: PathPredicate): S
   return scanFiles(
     files.filter((file) => !isIgnored?.(file) && !isSkippedFile(file)).map((file) => [file, file] as const),
     () => false,
+    () => false,
   );
 }
 
 function scanFiles(
   entries: readonly (readonly [string, string])[],
   shouldCheckMarkup?: PathPredicate,
+  shouldCheckKubernetes = kubernetesScanFilter(),
   unverifiedPaths = new Set<string>(),
 ): ScanResult {
   const findings: ReturnType<typeof completeFinding>[] = [];
@@ -194,7 +221,8 @@ function scanFiles(
   for (const [absolute, readPath] of new Map(entries)) {
     const file = reportPath(absolute);
     const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
-    const text = readScannedFile(readPath, checkMarkup ? file : undefined, skippedFiles);
+    const noteComponentSkip = checkMarkup ? (reason: string) => recordFileSkip(skippedFiles, file, reason) : undefined;
+    const text = readScannedFile(readPath, noteComponentSkip);
     if (text === undefined) continue;
     unverifiedPaths.delete(file);
     scannedFiles++;
@@ -203,6 +231,11 @@ function scanFiles(
     if (configuration) {
       fileFindings.push(...configuration.findings);
       if (configuration.skipReason) recordFileSkip(skippedFiles, file, configuration.skipReason);
+    }
+    const kubernetes = shouldCheckKubernetes(absolute) ? checkKubernetes(text) : undefined;
+    if (kubernetes) {
+      fileFindings.push(...kubernetes.findings);
+      if (kubernetes.skipReason) recordFileSkip(skippedFiles, file, kubernetes.skipReason);
     }
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);
@@ -220,4 +253,4 @@ function scanFiles(
   return { scannedFiles, findings, ...(skippedFiles.size && { skippedFiles: [...skippedFiles.values()] }) };
 }
 
-export { hasInfrastructureFiles, isNamedConfigFile, scanDockerfiles, scanProjectFiles };
+export { hasInfrastructureFiles, isNamedConfigFile, kubernetesScanFilter, scanDockerfiles, scanProjectFiles };

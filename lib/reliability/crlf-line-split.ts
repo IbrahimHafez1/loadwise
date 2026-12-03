@@ -3,6 +3,8 @@
 // with CRLF endings. LF-only files behave as intended.
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
+import { hasAbruptFinallyOverride, identifierBinding, references, runtimeParameters } from './crlf-references.js';
+import type { LocalFunction, Scan } from './crlf-references.js';
 import { isAccess, isEqualityOperator, isIgnoredSource } from './source-helpers.js';
 import {
   effectiveProperty,
@@ -19,7 +21,6 @@ import type {
   CallExpression,
   ElementAccessExpression,
   Expression,
-  FunctionDeclaration,
   FunctionExpression,
   Identifier,
   Node,
@@ -29,12 +30,6 @@ import type {
 } from 'typescript';
 
 type FsModule = 'fs' | 'fs/promises';
-type LocalFunction = ArrowFunction | FunctionDeclaration | FunctionExpression;
-
-interface Scan {
-  readonly sourceFile: SourceFile;
-  readonly checker: CheckerAdapter;
-}
 
 const maxFollowDepth = 4;
 const maxDerivedArrays = 8;
@@ -76,13 +71,6 @@ function isConstDeclaration(declaration: VariableDeclaration): boolean {
     ts.isVariableDeclarationList(declaration.parent) &&
     (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
   );
-}
-
-function identifierBinding(identifier: Identifier, checker: CheckerAdapter) {
-  const parent = identifier.parent;
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-    ? checker.getShorthandAssignmentValueSymbol(parent)
-    : checker.getSymbolAtLocation(identifier);
 }
 
 function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
@@ -145,7 +133,7 @@ function fsModuleOf(expression: Expression, checker: CheckerAdapter): FsModule |
     return 'fs/promises';
 }
 
-function readKind(call: CallExpression, checker: CheckerAdapter): 'sync' | 'promise' | undefined {
+function readKind(call: CallExpression, checker: CheckerAdapter): 'sync' | 'promise' | 'callback' | undefined {
   const callee = unwrapExpression(call.expression);
   let module: FsModule | undefined;
   let name: string | undefined;
@@ -158,6 +146,7 @@ function readKind(call: CallExpression, checker: CheckerAdapter): 'sync' | 'prom
     name = staticMemberName(callee);
   }
   if (module === 'fs' && name === 'readFileSync') return 'sync';
+  if (module === 'fs' && name === 'readFile') return 'callback';
   if (module === 'fs/promises' && name === 'readFile') return 'promise';
 }
 
@@ -200,20 +189,7 @@ function methodName(call: CallExpression): string | undefined {
   return staticMemberName(call.expression);
 }
 
-// The string a file read evaluates to: the read itself with an encoding, its `await` for fs/promises, or a
-// `.toString()` of the buffer.
-function readText(call: CallExpression, checker: CheckerAdapter): Expression | undefined {
-  const kind = readKind(call, checker);
-  if (!kind) return;
-  let value: Expression = call;
-  if (kind === 'promise') {
-    const awaited = outermost(call).parent;
-    if (!ts.isAwaitExpression(awaited)) return;
-    value = awaited;
-  }
-  const encoding = readEncoding(call, checker);
-  if (encoding === 'text') return value;
-  if (encoding !== 'buffer') return;
+function decodedRead(value: Expression, checker: CheckerAdapter): Expression | undefined {
   const conversion = methodCall(value, (name) => name === 'toString');
   if (!conversion || conversion.arguments.length > 1) return;
   const [codec] = conversion.arguments;
@@ -226,18 +202,33 @@ function readText(call: CallExpression, checker: CheckerAdapter): Expression | u
     return conversion;
 }
 
-function references(name: Identifier, declaration: Node, scope: Node, checker: CheckerAdapter): Identifier[] {
-  const found: Identifier[] = [];
-  walkNodes(scope, (node) => {
-    if (
-      ts.isIdentifier(node) &&
-      node !== name &&
-      node.text === name.text &&
-      identifierBinding(node, checker)?.declarations?.includes(declaration)
-    )
-      found.push(node);
+// Text comes from a synchronous read, the awaited promise (including const aliases), or a successful read callback.
+function readText(call: CallExpression, scan: Scan): Expression[] {
+  const { checker } = scan;
+  const kind = readKind(call, checker);
+  if (!kind) return [];
+  const encoding = readEncoding(call, checker);
+  if (kind === 'callback') {
+    if (encoding !== 'text' || call.arguments.length !== 3 || call.arguments.some(ts.isSpreadElement)) return [];
+    const callback = localFunction(call.arguments[2], scan);
+    if (!callback || (!ts.isArrowFunction(callback) && callback.asteriskToken)) return [];
+    // A default initializer supplies text on failure, when Node omits the data argument.
+    if (runtimeParameters(callback).at(1)?.initializer) return [];
+    return parameterReferences(callback, 1, scan);
+  }
+  const values =
+    kind === 'promise'
+      ? sameValues(call, scan).flatMap((value) => {
+          const awaited = outermost(value).parent;
+          return ts.isAwaitExpression(awaited) ? [awaited] : [];
+        })
+      : [call];
+  if (encoding === 'text') return values;
+  if (encoding !== 'buffer') return [];
+  return values.flatMap((value) => {
+    const text = decodedRead(value, checker);
+    return text ? [text] : [];
   });
-  return found;
 }
 
 function isWritten(reference: Node): boolean {
@@ -257,7 +248,10 @@ function localFunction(expression: Expression | undefined, scan: Scan): LocalFun
   const declarations = scan.checker.getSymbolAtLocation(value)?.declarations ?? [];
   for (const declaration of declarations) {
     if (declaration.getSourceFile().fileName !== scan.sourceFile.fileName) return;
-    if (ts.isFunctionDeclaration(declaration) && declaration.body) return declaration;
+    if (ts.isFunctionDeclaration(declaration) && declaration.body) {
+      if (declaration.name && references(declaration.name, declaration, scan.sourceFile, scan).some(isWritten)) return;
+      return declaration;
+    }
     if (ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)) {
       const initializer = unwrapExpression(declaration.initializer);
       return isFunctionValue(initializer) ? initializer : undefined;
@@ -267,9 +261,9 @@ function localFunction(expression: Expression | undefined, scan: Scan): LocalFun
 
 // The references of a simple, never reassigned parameter.
 function parameterReferences(fn: LocalFunction, index: number, scan: Scan): Identifier[] {
-  const parameter = fn.parameters.at(index);
+  const parameter = runtimeParameters(fn).at(index);
   if (!parameter || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) return [];
-  const found = references(parameter.name, parameter, fn, scan.checker);
+  const found = references(parameter.name, parameter, fn, scan);
   return found.some(isWritten) ? [] : found;
 }
 
@@ -277,12 +271,16 @@ function returningFunction(outer: Node): LocalFunction | undefined {
   const parent = outer.parent;
   if (ts.isArrowFunction(parent) && parent.body === outer) return parent;
   if (!ts.isReturnStatement(parent)) return;
-  const fn = ts.findAncestor(parent, ts.isFunctionLike);
-  return fn && (ts.isFunctionDeclaration(fn) || isFunctionValue(fn)) ? fn : undefined;
+  const candidate = ts.findAncestor(parent, ts.isFunctionLike);
+  const fn = candidate && (ts.isFunctionDeclaration(candidate) || isFunctionValue(candidate)) ? candidate : undefined;
+  // A generator call returns the suspended generator, never the value in its return statement.
+  if (fn && !ts.isArrowFunction(fn) && fn.asteriskToken) return;
+  return fn && !hasAbruptFinallyOverride(parent, fn) ? fn : undefined;
 }
 
-// The calls of a function declared in this file under a name.
-function callsOf(fn: LocalFunction, scan: Scan): CallExpression[] {
+// A returned value can only be tied to a single direct call. Passing the function as a value
+// permits another invocation, such as a file-read callback whose return value is discarded.
+function soleDirectCall(fn: LocalFunction, scan: Scan): CallExpression | undefined {
   let name: Identifier | undefined;
   let declaration: Node = fn;
   if (ts.isFunctionDeclaration(fn)) name = fn.name;
@@ -293,13 +291,14 @@ function callsOf(fn: LocalFunction, scan: Scan): CallExpression[] {
       declaration = holder;
     }
   }
-  if (!name) return [];
-  const calls: CallExpression[] = [];
-  for (const reference of references(name, declaration, scan.sourceFile, scan.checker)) {
+  if (!name) return;
+  let call: CallExpression | undefined;
+  for (const reference of references(name, declaration, scan.sourceFile, scan)) {
     const outer = outermost(reference);
-    if (ts.isCallExpression(outer.parent) && outer.parent.expression === outer) calls.push(outer.parent);
+    if (call || !ts.isCallExpression(outer.parent) || outer.parent.expression !== outer) return;
+    call = outer.parent;
   }
-  return calls;
+  return call;
 }
 
 // Where the same value shows up next: the references of a `const` it initializes, the parameter of a function in
@@ -311,23 +310,23 @@ function nextValues(value: Expression, scan: Scan, seen: Set<Node>): Expression[
     if (parent.initializer !== outer || !ts.isIdentifier(parent.name) || !isConstDeclaration(parent)) return [];
     if (seen.has(parent)) return [];
     seen.add(parent);
-    return references(parent.name, parent, scan.sourceFile, scan.checker);
+    return references(parent.name, parent, scan.sourceFile, scan);
   }
   if (ts.isCallExpression(parent) && parent.expression !== outer) {
     const fn = localFunction(parent.expression, scan);
     const index = parent.arguments.findIndex((argument) => argument === outer);
     if (index < 0 || parent.arguments.slice(0, index).some(ts.isSpreadElement)) return [];
-    const parameter = fn?.parameters[index];
+    const params = fn ? runtimeParameters(fn) : undefined;
+    const parameter = params?.[index];
     if (!fn || !parameter || seen.has(parameter)) return [];
     seen.add(parameter);
-    return parameterReferences(fn, fn.parameters.indexOf(parameter), scan);
+    return parameterReferences(fn, index, scan);
   }
   const fn = returningFunction(outer);
   if (!fn || seen.has(fn)) return [];
   seen.add(fn);
-  // With multiple call sites, a returned value may come from a different argument.
-  const calls = callsOf(fn, scan);
-  return calls.length === 1 ? calls : [];
+  const call = soleDirectCall(fn, scan);
+  return call ? [call] : [];
 }
 
 function sameValues(root: Expression, scan: Scan): Expression[] {
@@ -392,7 +391,7 @@ function forOfLineReferences(outer: Node, scan: Scan): Identifier[] {
   if (!ts.isVariableDeclarationList(list)) return [];
   const [declaration] = list.declarations;
   if (!declaration || !ts.isIdentifier(declaration.name)) return [];
-  const found = references(declaration.name, declaration, loop, scan.checker);
+  const found = references(declaration.name, declaration, loop, scan);
   return found.some(isWritten) ? [] : found;
 }
 
@@ -427,7 +426,8 @@ function enclosingCaptureStatement(capture: Statement): Statement | undefined {
   if (!ts.isBlock(parent)) return;
   const container = parent.parent;
   if (ts.isIfStatement(container)) return container;
-  if (ts.isTryStatement(container) && container.tryBlock === parent) return container;
+  if (ts.isTryStatement(container)) return container;
+  if (ts.isCatchClause(container) && ts.isTryStatement(container.parent)) return container.parent;
   if (ts.isBlock(container) || ts.isSourceFile(container)) return parent;
 }
 
@@ -452,7 +452,7 @@ function collectDestructuredLines(declaration: VariableDeclaration, scan: Scan, 
       element.initializer
     )
       continue;
-    for (const line of references(element.name, element, scan.sourceFile, scan.checker)) {
+    for (const line of references(element.name, element, scan.sourceFile, scan)) {
       sources.indexed.push({ line, index: String(index), use: declaration });
     }
   }
@@ -616,15 +616,15 @@ function firstExactMatch(split: CallExpression, scan: Scan): Node | undefined {
 function checkCrlfLineSplit(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
   const text = sourceFile.text;
   if (!text.includes('readFile') || !text.includes('split') || isIgnoredSource(sourceFile, file)) return [];
-  const scan: Scan = { sourceFile, checker };
+  const scan: Scan = { sourceFile, checker, referencesByName: new Map() };
   const splits = new Set<CallExpression>();
   walkNodes(sourceFile, (node) => {
     if (!ts.isCallExpression(node)) return;
-    const read = readText(node, checker);
-    if (!read) return;
-    for (const value of sameValues(read, scan)) {
-      const split = newlineSplit(value, scan);
-      if (split) splits.add(split);
+    for (const read of readText(node, scan)) {
+      for (const value of sameValues(read, scan)) {
+        const split = newlineSplit(value, scan);
+        if (split) splits.add(split);
+      }
     }
   });
   const findings: Finding[] = [];

@@ -122,6 +122,188 @@ fn run(ptr: *const i32) -> i32 {
   ]);
 });
 
+test('Python YAML rule requires a provably safe loader in the loader argument', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'loaders.py': [
+      'import yaml',
+      'from yaml import BaseLoader, SafeLoader, CSafeLoader as AcceleratedSafeLoader',
+      'yaml.load(doc, yaml.SafeLoader)',
+      'yaml.load(doc, Loader=yaml.BaseLoader)',
+      'yaml.load(doc, CSafeLoaderShadow)',
+      'yaml.load(doc, Loader=BaseLoader)',
+      'yaml.load(doc, AcceleratedSafeLoader)',
+      'yaml.load(doc, Loader=DynamicSafeLoader)',
+      'yaml.load(doc, Loader=unknown.SafeLoader)',
+      'yaml.load(yaml.SafeLoader, yaml.FullLoader)',
+      'def other_loader(SafeLoader):',
+      '    return yaml.load(doc, SafeLoader)',
+      'def other_module(yaml):',
+      '    return yaml.load(doc, yaml.SafeLoader)',
+      'import yaml as yaml_api',
+      'yaml.load(doc, Loader=yaml_api.CBaseLoader)',
+      'def reassigned_loader(loader):',
+      '    BaseLoader = loader',
+      '    return yaml.load(doc, BaseLoader)',
+    ].join('\n'),
+  });
+  const result = await checkSecurityPolyglot([directory]);
+  assert.deepEqual(
+    result.findings.filter(({ ruleId }) => ruleId === 'python-unsafe-yaml-load').map(({ line }) => line),
+    [5, 8, 9, 10, 12, 14, 19],
+  );
+});
+
+test('Python YAML loader evidence follows the exact attribute and binding scope', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'attributes.py': [
+      'import yaml',
+      'yaml.Dumper = yaml.SafeDumper',
+      'yaml.BaseLoader = alternate',
+      'yaml.load("a: 1", Loader=yaml.SafeLoader)',
+      'yaml.load("a: 1", Loader=yaml.BaseLoader)',
+    ].join('\n'),
+    'replaced.py': ['import yaml', 'yaml.SafeLoader = alternate', 'yaml.load("a: 1", Loader=yaml.SafeLoader)'].join(
+      '\n',
+    ),
+    'parameters.py': [
+      'import yaml',
+      'def read(doc=yaml.safe_dump({}), schema: yaml.SafeLoader = None):',
+      '    return yaml.load(doc, Loader=yaml.SafeLoader)',
+      'def local_module(yaml: object, doc):',
+      '    return yaml.load(doc, Loader=yaml.SafeLoader)',
+      'def initialized_default(yaml=yaml.load("a: 1", Loader=yaml.SafeLoader)):',
+      '    return yaml.load("a: 1", Loader=yaml.SafeLoader)',
+      'def reassigned_default(value=yaml.load("a: 1", Loader=yaml.SafeLoader)):',
+      '    yaml = alternate',
+      '    return yaml.load("a: 1", Loader=yaml.SafeLoader)',
+      'def enclosing_parameter(yaml):',
+      '    def inner(value=yaml.load("a: 1", Loader=yaml.SafeLoader)):',
+      '        return value',
+      '    return inner',
+    ].join('\n'),
+    'classes.py': [
+      'import yaml',
+      'class Options:',
+      '    yaml = alternate',
+      '    data = yaml.load("a: 1", Loader=yaml.SafeLoader)',
+      '    def parse(self, doc):',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      'yaml.load("a: 1", Loader=yaml.SafeLoader)',
+    ].join('\n'),
+    'nested.py': [
+      'def local_import(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        import os',
+      '        import formatter.yaml',
+      '        from pathlib import Path',
+      '        note = "settings"',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+      'def enclosing_parameter(yaml):',
+      '    def parse(doc):',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+      'def replaced_attribute(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        yaml.SafeLoader = alternate',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+      'def replaced_module(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        import formatter as yaml',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+      'def lambda_parameter(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        return (lambda yaml: yaml.load(doc, Loader=yaml.SafeLoader))(alternate)',
+      '    return parse',
+    ].join('\n'),
+    'from-import.py': [
+      'def outer(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        from formatter import yaml',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+    ].join('\n'),
+    'submodule.py': [
+      'def outer(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        import yaml.tokens',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+      'def alias_submodule(yaml):',
+      '    def parse(doc):',
+      '        import yaml',
+      '        import yaml.tokens as yaml',
+      '        return yaml.load(doc, Loader=yaml.SafeLoader)',
+      '    return parse',
+    ].join('\n'),
+  });
+  const result = await checkSecurityPolyglot([directory]);
+  assert.deepEqual(
+    result.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['attributes.py', 5, 'python-unsafe-yaml-load'],
+      ['classes.py', 4, 'python-unsafe-yaml-load'],
+      ['from-import.py', 5, 'python-unsafe-yaml-load'],
+      ['nested.py', 12, 'python-unsafe-yaml-load'],
+      ['nested.py', 18, 'python-unsafe-yaml-load'],
+      ['nested.py', 24, 'python-unsafe-yaml-load'],
+      ['nested.py', 29, 'python-unsafe-yaml-load'],
+      ['parameters.py', 5, 'python-unsafe-yaml-load'],
+      ['parameters.py', 7, 'python-unsafe-yaml-load'],
+      ['parameters.py', 10, 'python-unsafe-yaml-load'],
+      ['parameters.py', 12, 'python-unsafe-yaml-load'],
+      ['replaced.py', 3, 'python-unsafe-yaml-load'],
+      ['submodule.py', 11, 'python-unsafe-yaml-load'],
+    ],
+  );
+});
+
+test('Python YAML safe loader evidence uses the latest import of its local name', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'direct-order.py': [
+      'import yaml',
+      'from formats import Loader as Reader',
+      'from yaml import SafeLoader as Reader',
+      'from pathlib import Path',
+      'yaml.load("title: Preview", Reader)',
+      'from formats import Loader as Reader',
+      'yaml.load("title: Preview", Reader)',
+      'from yaml import BaseLoader as Reader',
+      'from pathlib import PurePath',
+      'yaml.load("title: Preview", Reader)',
+    ].join('\n'),
+    'module-order.py': [
+      'def outer(yaml):',
+      '    def parse(doc):',
+      '        import json as yaml',
+      '        import yaml',
+      '        from pathlib import Path',
+      '        yaml.load(doc, yaml.SafeLoader)',
+      '        import json as yaml',
+      '        yaml.load(doc, yaml.SafeLoader)',
+      '        import yaml.tokens',
+      '        yaml.load(doc, yaml.SafeLoader)',
+      '    return parse',
+    ].join('\n'),
+  });
+  const result = await checkSecurityPolyglot([directory]);
+  assert.deepEqual(
+    result.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['direct-order.py', 7, 'python-unsafe-yaml-load'],
+      ['module-order.py', 8, 'python-unsafe-yaml-load'],
+    ],
+  );
+});
+
 test(
   'regression: Python rules catch unsafe yaml multi-document loaders and allow safe variants',
   nativeOnly,

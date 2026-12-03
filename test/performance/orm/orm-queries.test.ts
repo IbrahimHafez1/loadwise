@@ -89,6 +89,23 @@ test('existence-only TypeORM reads require direct truthiness, compatible reposit
   );
 });
 
+test('a finite type describes item values, while a literal collection bounds query count', () => {
+  const source = `import { Repository } from 'typeorm';
+    declare const repo: Repository<{ locale: string }>;
+    export async function lookup(locales: ('en' | 'fr')[]) {
+      for (const locale of locales) { await repo.findOneBy({ locale }); }
+      for (const locale of ['en', 'fr'] as const) { await repo.findOneBy({ locale }); }
+      const fallbackNames = { en: 'English', fr: 'French' } as const;
+      for (const locale of Object.keys(fallbackNames)) { await repo.findOneBy({ locale }); }
+    }`;
+  assert.deepEqual(
+    lint(source, files)
+      .filter(({ ruleId }) => ruleId === 'orm-query-in-loop')
+      .map(({ line }) => line),
+    [4],
+  );
+});
+
 test('TypeORM recognizes In on the current batch while preserving per-record and custom predicates', () => {
   const source = `import {Repository, In as among} from 'typeorm';
     declare const repo: Repository<{id: number}>, groups: number[][];
