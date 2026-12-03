@@ -36,7 +36,7 @@ import { createScanSession, explicitProject } from './scan-session.js';
 import { createProjectWatches } from './project-watches.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
-import { fileKey, filenameOf, isInside, isRealPathInside } from './workspace-paths.js';
+import { fileKey, filenameOf, isInside, isRealPathInside, readEditorSnapshotText } from './workspace-paths.js';
 import type { PublishedFinding } from './diagnostics.js';
 import type { EditorDocument } from './editor-document.js';
 import type { FixWorkspace } from './fix-edits.js';
@@ -216,11 +216,18 @@ function startServer(connection: Connection): void {
       deepestFirst().flatMap((folder) => folder.entries.filter((entry) => fileKey(entry.filename) === key)),
     );
   }
+  function snapshotText(filename: string, maximumBytes: number): string | undefined {
+    const uri = openUris.get(fileKey(filename))?.at(-1);
+    const open = uri === undefined ? undefined : documents.get(uri);
+    return readEditorSnapshotText(open?.getText(), filename, maximumBytes);
+  }
+
   function fixWorkspace(): FixWorkspace {
     const workspaceEdit = capabilities.workspace?.workspaceEdit;
     const supportsDocumentChanges = workspaceEdit?.documentChanges === true;
     return {
       documentFor,
+      snapshotText,
       uriFor,
       keyOf: fileKey,
       supportsDocumentChanges,
