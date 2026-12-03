@@ -102,3 +102,41 @@ test('complete flags, other cookie names, non-literal options and script-readabl
     "import session from 'express-session';\ndeclare const app: any;\napp.use(session({ secret: 'x' }));";
   assert.equal(findingsOf(ruleId, noCookieOptions).length, 0);
 });
+
+test('intentionally script-readable noncredential metadata cookies omit httpOnly while keeping secure and sameSite independent', () => {
+  const metadataCookie = `
+    declare const ctx: any;
+    declare const remembered: Record<string, { name: string; url: string }>;
+    declare const expires: Date | undefined;
+    const value = expires ? encodeURIComponent(JSON.stringify(remembered)) : undefined;
+    ctx.cookies.set('sessions', value, { path: '/', httpOnly: false, expires });
+  `;
+  assert.equal(defaultFindingsOf(ruleId, metadataCookie).length, 0);
+  const contextual = findingsOf(ruleId, metadataCookie);
+  assert.equal(contextual.length, 1);
+  assert.ok(contextual[0].contextualReason);
+  assert.match(contextual[0].message, /without secure, sameSite\./);
+
+  const missingSecure = `
+    declare const ctx: any;
+    declare const remembered: Record<string, { name: string }>;
+    ctx.cookies.set('sessions', encodeURIComponent(JSON.stringify(remembered)), { httpOnly: false, secure: false, sameSite: 'lax' });
+  `;
+  const [secureFinding] = defaultFindingsOf(ruleId, missingSecure);
+  assert.ok(secureFinding);
+  assert.match(secureFinding.message, /without secure\./);
+
+  const realSessionCookie = `
+    declare const ctx: any;
+    declare const token: string;
+    ctx.cookies.set('session', token, { path: '/', httpOnly: false });
+  `;
+  assert.equal(defaultFindingsOf(ruleId, realSessionCookie).length, 1);
+
+  const credentialJsonCookie = `
+    declare const ctx: any;
+    declare const token: string;
+    ctx.cookies.set('sessions', JSON.stringify({ token }), { path: '/', httpOnly: false });
+  `;
+  assert.equal(defaultFindingsOf(ruleId, credentialJsonCookie).length, 1);
+});
