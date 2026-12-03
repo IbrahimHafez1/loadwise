@@ -27,60 +27,79 @@ function tagEnd(text: string, start: number, closer: string): number {
   return -1;
 }
 
+interface MaskState {
+  readonly text: string;
+  readonly pieces: string[];
+  readonly blocks: string[];
+  cursor: number;
+  blockStart: number;
+}
+
+function appendMasked(state: MaskState, start: number, end: number, opening: string, closing: string): void {
+  state.pieces.push(
+    state.text.slice(state.cursor, start),
+    opening,
+    state.text.slice(start + 2, end - 2).replaceAll(/[^\r\n]/g, ' '),
+    closing,
+  );
+  state.cursor = end;
+}
+
+function handleJinjaStatement(state: MaskState, start: number, end: number): number | undefined {
+  const directive = state.text
+    .slice(start + 2, end - 2)
+    .replace(/^[+-]/, '')
+    .trimStart();
+  const name = /^[a-z][a-z0-9_]*/.exec(directive)?.[0];
+  if (name === 'raw') {
+    const rawEnd = /\{%[+-]?\s*endraw\s*[+-]?%\}/g;
+    rawEnd.lastIndex = end;
+    if (!rawEnd.exec(state.text)) return undefined;
+    const rawEndIndex = rawEnd.lastIndex;
+    if (!state.blocks.length) appendMasked(state, start, rawEndIndex, '{%', '%}');
+    return rawEndIndex;
+  }
+  if (name && (blockStarts.has(name) || (name === 'set' && !directive.includes('=')))) {
+    if (!state.blocks.length) state.blockStart = start;
+    state.blocks.push(name);
+    return end;
+  }
+  if (name?.startsWith('end')) {
+    if (state.blocks.pop() !== name.slice(3)) return undefined;
+    if (!state.blocks.length) appendMasked(state, state.blockStart, end, '{%', '%}');
+    return end;
+  }
+  if (name && (simpleTags.has(name) || name === 'set')) {
+    if (!state.blocks.length) appendMasked(state, start, end, '{%', '%}');
+    return end;
+  }
+  return (name === 'else' || name === 'elif') && state.blocks.length ? end : undefined;
+}
+
 /** Preserves UTF-16 offsets and line breaks while removing template-only text from the HTML tokenizer's input. */
 function maskJinja(text: string): string | undefined {
   const tag = /\{([{%#])/g;
-  const rawEnd = /\{%[+-]?\s*endraw\s*[+-]?%\}/g;
-  const pieces: string[] = [];
-  const blocks: string[] = [];
-  let cursor = 0;
-  let blockStart = 0;
-  function appendMasked(start: number, end: number, opening: string, closing: string): void {
-    pieces.push(
-      text.slice(cursor, start),
-      opening,
-      text.slice(start + 2, end - 2).replaceAll(/[^\r\n]/g, ' '),
-      closing,
-    );
-    cursor = end;
-  }
+  const state: MaskState = { text, pieces: [], blocks: [], cursor: 0, blockStart: 0 };
   for (let match = tag.exec(text); match; match = tag.exec(text)) {
     const start = match.index;
     const kind = match[1];
     const closing = kind === '{' ? '}}' : kind + '}';
-    const commentEnd = kind === '#' ? text.indexOf(closing, tag.lastIndex) : -1;
-    let end = kind === '#' ? (commentEnd < 0 ? -1 : commentEnd + closing.length) : tagEnd(text, tag.lastIndex, closing);
+    const end =
+      kind === '#'
+        ? ((i) => (i < 0 ? -1 : i + closing.length))(text.indexOf(closing, tag.lastIndex))
+        : tagEnd(text, tag.lastIndex, closing);
     if (end < 0) return;
     if (kind !== '%') {
-      if (!blocks.length) appendMasked(start, end, match[0], closing);
+      if (!state.blocks.length) appendMasked(state, start, end, match[0], closing);
       tag.lastIndex = end;
       continue;
     }
-    const directive = text
-      .slice(start + 2, end - 2)
-      .replace(/^[+-]/, '')
-      .trimStart();
-    const name = /^[a-z][a-z0-9_]*/.exec(directive)?.[0];
-    if (name === 'raw') {
-      rawEnd.lastIndex = end;
-      if (!rawEnd.exec(text)) return;
-      end = rawEnd.lastIndex;
-      if (!blocks.length) appendMasked(start, end, '{%', '%}');
-    } else if (name && (blockStarts.has(name) || (name === 'set' && !directive.includes('=')))) {
-      if (!blocks.length) blockStart = start;
-      blocks.push(name);
-    } else if (name?.startsWith('end')) {
-      if (blocks.pop() !== name.slice(3)) return;
-      if (!blocks.length) appendMasked(blockStart, end, '{%', '%}');
-    } else if (name && (simpleTags.has(name) || name === 'set')) {
-      if (!blocks.length) appendMasked(start, end, '{%', '%}');
-    } else if ((name !== 'else' && name !== 'elif') || !blocks.length) {
-      return;
-    }
-    tag.lastIndex = end;
+    const next = handleJinjaStatement(state, start, end);
+    if (next === undefined) return;
+    tag.lastIndex = next;
   }
-  if (blocks.length) return;
-  return pieces.join('') + text.slice(cursor);
+  if (state.blocks.length) return;
+  return state.pieces.join('') + text.slice(state.cursor);
 }
 
 export { jinjaHtmlFile, maskJinja };
