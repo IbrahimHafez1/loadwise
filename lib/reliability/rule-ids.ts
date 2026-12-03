@@ -80,6 +80,7 @@ const migrationRules = [
   'migration-mysql-table-copy',
   'migration-not-null-without-default',
   'migration-set-not-null-scan',
+  'migration-sqlserver-offline-index',
   'migration-table-access-exclusive-lock',
   'migration-table-rewrite-command',
   'migration-unparsed',
@@ -103,12 +104,15 @@ const polyglotRules = [
   'csharp-sync-task-wait-in-async',
   'go-defer-before-error-check',
   'go-error-discarded',
+  'go-http-call-without-deadline',
   'go-sql-rows-leaked',
   'go-sql-rows-unchecked-err',
   'java-resource-without-try',
   'java-shared-date-format',
   'kotlin-run-blocking-in-suspend',
   'python-bare-except',
+  'python-mutated-mutable-default',
+  'python-requests-without-timeout',
   'python-swallowed-exception',
   'rust-blocking-std-in-async',
   'rust-mutex-guard-across-await',
@@ -116,7 +120,13 @@ const polyglotRules = [
 ];
 
 // One --ignore list is shared by every command, so a CI script can pass the same flags to each of them.
-const knownRules = new Set([...sourceRules, ...migrationRules, ...contractRules]);
+const knownRules = new Set([
+  ...sourceRules,
+  ...migrationRules,
+  ...contractRules,
+  'go-http-call-without-deadline',
+  'python-requests-without-timeout',
+]);
 
 // Impact levels (see lib/shared/reporting/impact-levels.ts) for every rule id a reliability finding can carry. README criteria:
 // critical is data loss, an outage or a lock risk in production; high a crash, lost failure or race that a normal
@@ -151,6 +161,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'floating-promise': 'high',
   'go-defer-before-error-check': 'high',
   'go-error-discarded': 'high',
+  'go-http-call-without-deadline': 'low',
   'go-sql-rows-leaked': 'high',
   'go-sql-rows-unchecked-err': 'high',
   'http-call-without-timeout': 'high',
@@ -173,6 +184,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'migration-mysql-table-copy': 'critical',
   'migration-not-null-without-default': 'high',
   'migration-set-not-null-scan': 'high',
+  'migration-sqlserver-offline-index': 'high',
   'migration-table-access-exclusive-lock': 'high',
   'migration-table-rewrite-command': 'critical',
   'migration-unparsed': 'low',
@@ -191,6 +203,8 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'prisma-transaction-client-escape': 'critical',
   'promise-return-escapes-catch': 'high',
   'python-bare-except': 'medium',
+  'python-mutated-mutable-default': 'medium',
+  'python-requests-without-timeout': 'low',
   'python-swallowed-exception': 'medium',
   'query-runner-not-released': 'critical',
   'react-async-effect-callback': 'medium',
@@ -266,6 +280,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'go-defer-before-error-check':
     'A Go defer closes a resource before its error is checked, so a failed open dereferences nil.',
   'go-error-discarded': 'A Go error result is assigned to the blank identifier and never checked.',
+  'go-http-call-without-deadline': 'A Go HTTP handler calls net/http without a local request timeout or deadline.',
   'go-sql-rows-leaked': 'A Go database/sql Rows iterator exits successfully before exhaustion without closing.',
   'go-sql-rows-unchecked-err': 'A Go database/sql Rows loop returns success without checking an iteration error.',
   'http-call-without-timeout': 'A fetch or axios call has no timeout or abort signal.',
@@ -292,6 +307,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'migration-mysql-table-copy': 'A MySQL ALTER copies the whole table.',
   'migration-not-null-without-default': 'A NOT NULL column is added without a default, which fails once rows exist.',
   'migration-set-not-null-scan': 'SET NOT NULL scans the whole table while holding a lock.',
+  'migration-sqlserver-offline-index': 'A SQL Server rowstore index may be built offline on an existing table.',
   'migration-table-access-exclusive-lock': 'LOCK TABLE takes an ACCESS EXCLUSIVE lock on an existing PostgreSQL table.',
   'migration-table-rewrite-command':
     'A migration runs VACUUM FULL, CLUSTER or REINDEX, which rewrites or locks the table.',
@@ -319,6 +335,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'promise-return-escapes-catch':
     'Returning a promise directly from a protected try block can bypass its catch on rejection.',
   'python-bare-except': 'A bare except also catches SystemExit and KeyboardInterrupt, hiding shutdowns and bugs.',
+  'python-mutated-mutable-default': 'A function directly mutates an object shared as a default argument between calls.',
+  'python-requests-without-timeout': 'A direct Python requests call has no visible timeout or streaming policy.',
   'python-swallowed-exception': 'A Python except block only passes, so the failure is dropped silently.',
   'query-runner-not-released':
     'A TypeORM QueryRunner is not released in a finally block, so an error leaks its pooled connection.',

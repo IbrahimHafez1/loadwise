@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { collectChangedLines, fileKey } from '../../performance/cli/changed-lines.js';
-import { discoverWorkspaces, isWithin, selectWorkspaces } from '../workspaces.js';
+import { discoverWorkspaces, isWithin } from '../workspaces.js';
 import { realTarget } from '../system/real-target.js';
 import type { FixChange } from '../types.js';
 import type { FileUpdate } from '../types/fix-run.js';
@@ -21,10 +21,8 @@ export interface FixScopeGuard {
 
 function scopedWorkspaceRoots({ directory, workspace }: FixScope): string[] | undefined {
   if (!workspace.length) return;
-  const { packages, withoutConfig } = discoverWorkspaces(directory);
-  return selectWorkspaces([...packages, ...withoutConfig], directory, workspace).map((entry) =>
-    realTarget(entry.directory),
-  );
+  const { packages, withoutConfig } = discoverWorkspaces(directory, workspace);
+  return [...packages, ...withoutConfig].map(({ directory }) => realTarget(directory));
 }
 
 // Every contiguous block of untouched original lines must survive in order. Anchor the first

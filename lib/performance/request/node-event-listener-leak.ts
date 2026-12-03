@@ -8,10 +8,19 @@ import {
   ARRAY_LOOP_METHODS,
   containsMatchingNode,
   enclosingLoop,
+  identifiersByName,
   isGlobalMethodCall,
   valueSymbol,
 } from './phase5-ast.js';
-import type { CallExpression, Expression, Identifier, Node, PropertyAccessExpression, SourceFile } from 'typescript';
+import type {
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  PropertyAccessExpression,
+  SourceFile,
+  VariableDeclaration,
+} from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
@@ -216,11 +225,100 @@ function repeatingLoop(node: Node, checker: CheckerAdapter): Node | undefined {
   return loop;
 }
 
+const READ_STREAM_LOCAL_METHODS = new Set(['on', 'addListener', 'once', 'destroy', 'pipe']);
+
+function directMemberCall(node: Node | undefined): CallExpression | undefined {
+  return node && ts.isExpressionStatement(node) && ts.isCallExpression(node.expression) ? node.expression : undefined;
+}
+
+function requestTeardownDestination(
+  statement: Node,
+  handler: NonNullable<ReturnType<typeof enclosingRequestHandler>>,
+  checker: CheckerAdapter,
+): Identifier | undefined {
+  const cleanup = directMemberCall(statement);
+  const callee = cleanup?.expression;
+  if (
+    !cleanup ||
+    cleanup.questionDotToken ||
+    !callee ||
+    !ts.isPropertyAccessExpression(callee) ||
+    callee.questionDotToken ||
+    callee.name.text !== 'once'
+  )
+    return;
+  const [event, callback] = cleanup.arguments;
+  if (!event || !ts.isStringLiteralLike(event) || !callback || !ts.isIdentifier(callee.expression)) return;
+  const owner = valueSymbol(callee.expression, checker)?.valueDeclaration;
+  if (!owner || (owner !== handler.parameters[0] && owner !== handler.parameters[1])) return;
+  if (event.text !== 'close' && (event.text !== 'aborted' || owner !== handler.parameters[0])) return;
+  if (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback)) return;
+  const body = callback.body;
+  const destroy = ts.isBlock(body)
+    ? body.statements.length === 1 && directMemberCall(body.statements[0])
+    : ts.isCallExpression(body) && body;
+  if (
+    !destroy ||
+    destroy.questionDotToken ||
+    destroy.arguments.length ||
+    !ts.isPropertyAccessExpression(destroy.expression)
+  )
+    return;
+  const target = destroy.expression;
+  if (!target.questionDotToken && target.name.text === 'destroy' && ts.isIdentifier(target.expression))
+    return target.expression;
+}
+
+function isRequestOwnedReadStream(
+  call: CallExpression,
+  declaration: VariableDeclaration,
+  receiver: Identifier,
+  handler: NonNullable<ReturnType<typeof enclosingRequestHandler>>,
+  checker: CheckerAdapter,
+): boolean {
+  const body = handler.body;
+  const statement = declaration.parent.parent;
+  const registrationStatement = call.parent;
+  if (
+    !ts.isBlock(body) ||
+    !ts.isVariableStatement(statement) ||
+    statement.parent !== body ||
+    !ts.isExpressionStatement(registrationStatement) ||
+    registrationStatement.parent !== body
+  )
+    return false;
+  const start = body.statements.indexOf(statement);
+  const registration = body.statements.indexOf(registrationStatement);
+  if (start < 0 || registration <= start) return false;
+  const symbol = valueSymbol(receiver, checker);
+  const hasTeardown = body.statements.slice(start + 1, registration).some((candidate) => {
+    const target = requestTeardownDestination(candidate, handler, checker);
+    return target !== undefined && valueSymbol(target, checker) === symbol;
+  });
+  if (!hasTeardown) return false;
+  return (identifiersByName(body).get(receiver.text) ?? []).every((reference) => {
+    if (reference === declaration.name || valueSymbol(reference, checker) !== symbol) return true;
+    const member = reference.parent;
+    if (
+      !ts.isPropertyAccessExpression(member) ||
+      member.expression !== reference ||
+      !READ_STREAM_LOCAL_METHODS.has(member.name.text)
+    )
+      return false;
+    const use = member.parent;
+    return (
+      ts.isCallExpression(use) &&
+      use.expression === member &&
+      (ts.isExpressionStatement(use.parent) || (ts.isArrowFunction(use.parent) && use.parent.body === use))
+    );
+  });
+}
+
 function isFreshReceiver(
   callee: PropertyAccessExpression,
   call: CallExpression,
   hook: Node | undefined,
-  handler: Node | undefined,
+  handler: ReturnType<typeof enclosingRequestHandler>,
   checker: CheckerAdapter,
 ): boolean {
   const receiver = callee.expression;
@@ -243,6 +341,11 @@ function isFreshReceiver(
   const binding = resolveImportedBinding(unwrapExpression(allocation.expression), checker, {
     includeNamespaceImports: false,
   });
+  if (binding?.module === 'fs' && binding.exported === 'createReadStream') {
+    return (
+      !loop && !hook && handler !== undefined && isRequestOwnedReadStream(call, declaration, receiver, handler, checker)
+    );
+  }
   // Watch mode creates each watcher for the matching configuration's lifetime.
   if (binding?.module === 'rollup' && binding.exported === 'watch') {
     return !hook && !handler && loop !== undefined && enclosingLoop(declaration) === loop;
