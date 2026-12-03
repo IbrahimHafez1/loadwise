@@ -140,6 +140,7 @@ function startServer(connection: Connection): void {
   const folders = new Map<string, FolderState>();
   // The latest workspace/configuration request per folder; an older answer arriving later is dropped.
   const settingsRequests = new Map<FolderState, { promise: Promise<void>; resolve(): void }>();
+  const inheritedPolicyWatches = new Map<FolderState, Map<string, object>>();
   const watchMethod = DidChangeWatchedFilesNotification.type.method;
   const projectWatches = createProjectWatches({
     register: (id, globPattern) =>
@@ -397,6 +398,39 @@ function startServer(connection: Connection): void {
         : undefined;
     projectWatches.update(folder, choice, () => folder.session.schedule({ restart: true }));
   }
+  function updateInheritedPolicyWatches(folder: FolderState, filenames: readonly string[]): void {
+    if (!hasFolder(folder)) return;
+    const next = new Map(filenames.map((filename) => [fileKey(filename), filename]));
+    const owners = inheritedPolicyWatches.get(folder) ?? new Map<string, object>();
+    for (const [key, owner] of owners) {
+      if (next.has(key)) continue;
+      projectWatches.remove(owner);
+      owners.delete(key);
+    }
+    const watch = capabilities.workspace?.didChangeWatchedFiles;
+    for (const [key, filename] of next) {
+      if (owners.has(key)) continue;
+      const owner = {};
+      owners.set(key, owner);
+      if (!watch?.dynamicRegistration) continue;
+      const pattern = (watch.relativePatternSupport ? path.basename(filename) : filename)
+        .split(path.sep)
+        .join('/')
+        .replaceAll(/[?*[\]{}]/g, '[$&]');
+      projectWatches.update(
+        owner,
+        {
+          project: filename,
+          pattern: watch.relativePatternSupport
+            ? { baseUri: pathToFileURL(path.dirname(filename)).href, pattern }
+            : pattern,
+        },
+        () => folder.session.schedule({ restart: true }),
+      );
+    }
+    if (owners.size) inheritedPolicyWatches.set(folder, owners);
+    else inheritedPolicyWatches.delete(folder);
+  }
   async function addFolder({ uri, name }: WorkspaceFolder): Promise<void> {
     const root = filenameOf(uri);
     if (root === undefined || folders.has(fileKey(root)) || disposed) return;
@@ -414,6 +448,7 @@ function startServer(connection: Connection): void {
         settings: () => settingsFor(folder),
         log: (text) => connection.console.info(text),
         logError: (text) => connection.console.error(text),
+        onPolicyFiles: (filenames) => updateInheritedPolicyWatches(folder, filenames),
         onReports: () => {
           openSnapshots = new WeakMap();
           republish(folder);
@@ -436,6 +471,7 @@ function startServer(connection: Connection): void {
     if (!folder || root === undefined) return;
     folder.session.dispose();
     projectWatches.remove(folder);
+    updateInheritedPolicyWatches(folder, []);
     folders.delete(fileKey(root));
     settingsRequests.get(folder)?.resolve();
     settingsRequests.delete(folder);
@@ -447,6 +483,7 @@ function startServer(connection: Connection): void {
     disposed = true;
     for (const folder of folders.values()) folder.session.dispose();
     folders.clear();
+    inheritedPolicyWatches.clear();
     for (const pending of settingsRequests.values()) pending.resolve();
     settingsRequests.clear();
   }
@@ -464,13 +501,15 @@ function startServer(connection: Connection): void {
     >();
     let dismissalsChanged = false;
     for (const { filename, type } of changes) {
-      for (const folder of foldersFor(filename)) {
-        const kind = classifyChange(
-          folder.root,
-          filename,
-          settingsFor(folder).project,
-          type === FileChangeType.Deleted,
-        );
+      const key = fileKey(filename);
+      const affected = new Set(foldersFor(filename));
+      for (const [folder, watches] of inheritedPolicyWatches) {
+        if (watches.has(key)) affected.add(folder);
+      }
+      for (const folder of affected) {
+        const kind = inheritedPolicyWatches.get(folder)?.has(key)
+          ? 'config'
+          : classifyChange(folder.root, filename, settingsFor(folder).project, type === FileChangeType.Deleted);
         if (kind === 'ignored') continue;
         if (kind === 'dismissals') {
           folder.dismissals.reload();

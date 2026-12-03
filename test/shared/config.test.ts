@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { loadSettings } from '../../lib/shared/config.js';
+import { loadConfig, loadSettings } from '../../lib/shared/config.js';
+import { createProjectCheckerReader } from '../../lib/editor/project-policy.js';
 import { javaDesModeEvidenceRule } from '../../lib/security/polyglot.js';
 import { configuredRuleIds, pillarNames } from '../../lib/shared/reporting/pillar-rules.js';
 import type { Finding } from '../../lib/shared/types.js';
@@ -17,6 +18,8 @@ const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 const tsconfig = JSON.stringify({ compilerOptions: { strict: true }, include: ['**/*.ts'] });
 const perfRules = ['array-repeated-membership', 'array-repeated-find', 'reduce-copy-accumulator'];
 const placement = { placement: [{ suffix: '.ts', under: ['lib'] }] };
+const localRuleId = 'project-example--no-legacy';
+const rulePackName = 'config/team.loadwise-rules.json';
 
 function project(context: TestContext, files: JsonFileMap) {
   const root = tempDirectory(context, 'loadwise-config-');
@@ -31,6 +34,233 @@ function loadwise(root: string, ...args: string[]) {
   const run = spawnSync(process.execPath, [cli, ...args], { cwd: root, encoding: 'utf8', windowsHide: true });
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
+
+test('explicit config inheritance preserves each policy base and selects the nearest settings', async (context) => {
+  const root = project(context, {
+    '.git/HEAD': 'ref: refs/heads/main\n',
+    'policy/shared.jsonc': `{ // Shared by packages
+      "checkers": ["maint"],
+      "ignore": ["../apps/web/ignored/**"],
+      "rules": { "large-class": { "level": "warn", "options": { "maxMethods": 3 } } },
+      "overrides": [{ "files": ["../apps/web/src/**"], "rules": { "array-repeated-find": "off" } }],
+      "rulePacks": ["team.loadwise-rules.json"]
+    }`,
+    'policy/team.loadwise-rules.json': {
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    },
+    'apps/web/loadwise.config.json': {
+      extends: '../../policy/shared.jsonc',
+      ignore: ['private/**'],
+      rules: {
+        'large-class': { level: 'error', options: { maxLines: 50 } },
+        'array-repeated-find': 'warn',
+        [localRuleId]: 'error',
+      },
+      overrides: [{ files: ['legacy/**'], rules: { [localRuleId]: 'off' } }],
+    },
+  });
+  const web = path.join(root, 'apps', 'web');
+  const settings = loadSettings({ directory: web });
+  assert.deepEqual(settings.checkers, ['maint']);
+  assert.deepEqual(settings.ruleOptions('large-class'), { maxMethods: 3, maxLines: 50 });
+  assert.equal(settings.isIgnored?.(web, 'ignored/generated.ts'), true);
+  assert.equal(settings.isIgnored?.(web, 'private/generated.ts'), true);
+  assert.equal(settings.isIgnored?.(web, 'src/generated.ts'), false);
+  assert.equal(settings.isRuleEnabled('array-repeated-find', web, 'src/index.ts'), true);
+  assert.equal(settings.isRuleEnabled(localRuleId, web, 'legacy/index.ts'), false);
+  assert.equal(settings.declarativeRules?.[0].ruleId, localRuleId);
+  assert.deepEqual(await createProjectCheckerReader(web)(new AbortController().signal), ['maint']);
+
+  fs.copyFileSync(path.join(root, 'policy/team.loadwise-rules.json'), path.join(web, 'duplicate.loadwise-rules.json'));
+  fs.writeFileSync(
+    path.join(web, 'loadwise.config.json'),
+    JSON.stringify({
+      extends: '../../policy/shared.jsonc',
+      rulePacks: ['duplicate.loadwise-rules.json'],
+    }),
+  );
+  assert.throws(() => loadSettings({ directory: web }), /duplicate inherited rule ID/);
+});
+
+test('explicit config inheritance refuses destinations it cannot safely resolve', async (context) => {
+  const root = project(context, {
+    'policy/one.json': { extends: 'two.json' },
+    'policy/two.json': { extends: './one.json' },
+    'policy/remote.json': { extends: 'https://example.invalid/policy.json' },
+    'policy/missing.json': { extends: './not-present.json' },
+    'app/loadwise.config.json': { extends: '../policy/simple.json' },
+    'policy/simple.json': { checkers: ['sec'] },
+  });
+  const settings = (filename: string) =>
+    loadSettings({ directory: root, explicit: path.join(root, 'policy', filename) });
+  assert.throws(() => settings('one.json'), /Circular config inheritance/);
+  assert.throws(() => settings('remote.json'), /relative local configuration file/);
+  assert.throws(() => settings('missing.json'), /Cannot find config file .*not-present/);
+  const workspace = path.join(root, 'app');
+  const read = createProjectCheckerReader(workspace);
+  assert.deepEqual(loadConfig({ directory: workspace })?.config.checkers, ['sec']);
+  assert.throws(() => loadConfig({ directory: workspace, editorDirectory: workspace }), /outside the editor project/);
+  await assert.rejects(read(new AbortController().signal), /outside the editor project/);
+  fs.mkdirSync(path.join(root, '.git'));
+  assert.deepEqual(loadConfig({ directory: workspace, editorDirectory: workspace })?.config.checkers, ['sec']);
+  const parent = path.join(root, 'policy', 'simple.json');
+  fs.writeFileSync(parent, ' '.repeat(256 * 1024) + '{"checkers":["sec"]}');
+  assert.throws(() => loadConfig({ directory: workspace, editorDirectory: workspace }), /exceeds the limit of 256 KiB/);
+  await assert.rejects(read(new AbortController().signal), /exceeds the limit of 256 KiB/);
+});
+
+test('project rule packs produce stable unified, SARIF and baseline findings', (context) => {
+  const root = project(context, {
+    'package.json': {},
+    'loadwise.config.json': { rulePacks: [rulePackName] },
+    [rulePackName]: {
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    },
+    'main.ts': "import 'legacy';\nimport 'ordinary';\nexport {};",
+  });
+  const args = ['check', '--only', 'maint'];
+  const initial = loadwise(root, ...args, '--json');
+  assert.equal(initial.code, 0, initial.stderr);
+  const findings: Finding[] = JSON.parse(initial.stdout).maintainability.findings;
+  const custom = findings.filter(({ ruleId }) => ruleId === localRuleId);
+  assert.equal(custom.length, 1);
+  assert.equal(custom[0].file, 'main.ts');
+  assert.equal(custom[0].line, 1);
+  assert.equal(custom[0].level, 'warn');
+  assert.equal(custom[0].impactLevel, 'low');
+  assert.ok(custom[0].id);
+
+  const sarif = loadwise(root, ...args, '--format', 'sarif');
+  assert.equal(sarif.code, 0, sarif.stderr);
+  const sarifResults = JSON.parse(sarif.stdout).runs[0].results;
+  assert.ok(sarifResults.some((result: { ruleId: string }) => result.ruleId === localRuleId));
+
+  const written = loadwise(root, ...args, '--write-baseline', '--json');
+  assert.equal(written.code, 0, written.stderr);
+  const repeated = loadwise(root, ...args, '--baseline', '--json');
+  assert.equal(repeated.code, 0, repeated.stderr);
+  assert.deepEqual(JSON.parse(repeated.stdout).maintainability.findings, []);
+});
+
+test('explicit JSONC loads project rule packs alongside nested policy', (context) => {
+  const maintainability = { boundaries: [{ from: 'src', disallow: ['legacy'] }] };
+  const root = project(context, {
+    'loadwise.config.json': { checkers: ['perf'] },
+    'selected.jsonc':
+      '/* Project policy */\n' +
+      JSON.stringify({
+        checkers: ['maint'],
+        rulePacks: [rulePackName],
+        rules: { [localRuleId]: 'warn' },
+        maintainability,
+      }),
+    [rulePackName]: {
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    },
+  });
+  const settings = loadSettings({ directory: root, explicit: path.join(root, 'selected.jsonc') });
+  assert.deepEqual(settings.checkers, ['maint']);
+  assert.deepEqual(settings.maintainability, maintainability);
+  assert.deepEqual(
+    settings.declarativeRules?.map(({ ruleId }) => ruleId),
+    [localRuleId],
+  );
+});
+
+test('unified checks apply project rule levels, file overrides and CLI ignores', (context) => {
+  const settings = {
+    rulePacks: [rulePackName],
+    rules: { [localRuleId]: 'error' },
+    overrides: [{ files: ['migration/**'], rules: { [localRuleId]: 'off' } }],
+  };
+  const root = project(context, {
+    'package.json': {},
+    'loadwise.config.json': settings,
+    [rulePackName]: {
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    },
+    'migration/old.ts': "import 'legacy';",
+    'src/active.ts': "import 'legacy';",
+  });
+  const args = ['check', '--only', 'maint', '--json', '--ignore', 'unreferenced-file'];
+  const checked = loadwise(root, ...args);
+  assert.equal(checked.code, 1, checked.stderr);
+  const report: { maintainability: { findings: Finding[] } } = JSON.parse(checked.stdout);
+  const custom = report.maintainability.findings.filter(({ ruleId }) => ruleId === localRuleId);
+  assert.deepEqual(
+    custom.map(({ file, level }) => [file, level]),
+    [['src/active.ts', 'error']],
+  );
+
+  const ignored = loadwise(root, ...args, '--ignore', localRuleId);
+  assert.equal(ignored.code, 0, ignored.stderr);
+  const ignoredReport: typeof report = JSON.parse(ignored.stdout);
+  assert.ok(ignoredReport.maintainability.findings.every(({ ruleId }) => ruleId !== localRuleId));
+
+  const unknownId = 'project-example--typo';
+  const unknown = loadwise(root, ...args, '--ignore', unknownId);
+  assert.equal(unknown.code, 2);
+  assert.match(unknown.stderr, /Unknown rule id: project-example--typo/);
+  fs.writeFileSync(
+    path.join(root, 'loadwise.config.json'),
+    JSON.stringify({ ...settings, overrides: [{ files: ['migration/**'], rules: { [unknownId]: 'off' } }] }),
+  );
+  assert.throws(() => loadSettings({ directory: root }), /unknown rule id "project-example--typo" in overrides/);
+});
+
+test('project rule packs reject invalid syntax, colliding IDs, and paths outside the config', (context) => {
+  const rule = { id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' };
+  const root = project(context, {
+    'loadwise.config.json': { rulePacks: [rulePackName] },
+    [rulePackName]: { version: 1, namespace: 'example', rules: [{ ...rule, kind: 'executable-plugin' }] },
+  });
+  assert.throws(() => loadSettings({ directory: root }), /unsupported rule kind/i);
+  fs.writeFileSync(path.join(root, rulePackName), '{"version": 1,');
+  assert.throws(() => loadSettings({ directory: root }), /invalid JSON rule pack/i);
+  fs.writeFileSync(
+    path.join(root, rulePackName),
+    JSON.stringify({ version: 1, namespace: 'example', rules: [rule, rule] }),
+  );
+  assert.throws(() => loadSettings({ directory: root }), /duplicate rule id/i);
+  fs.writeFileSync(
+    path.join(root, 'loadwise.config.json'),
+    JSON.stringify({ rulePacks: ['../outside.loadwise-rules.json'] }),
+  );
+  assert.throws(() => loadSettings({ directory: root }), /within the config directory/i);
+  const outside = tempDirectory(context, 'loadwise-outside-rule-pack-');
+  const basename = 'team.loadwise-rules.json';
+  fs.writeFileSync(path.join(outside, basename), JSON.stringify({ version: 1, namespace: 'example', rules: [rule] }));
+  fs.symlinkSync(outside, path.join(root, 'linked'), 'junction');
+  fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify({ rulePacks: ['linked/' + basename] }));
+  assert.throws(() => loadSettings({ directory: root }), /within the config directory/i);
+});
+
+test('CLI project policy rejects a file that differs from the checked pack', (context) => {
+  const pack = {
+    version: 1,
+    namespace: 'example',
+    rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+  };
+  const root = project(context, {
+    'loadwise.config.json': { rulePacks: [rulePackName] },
+    [rulePackName]: pack,
+    'other.json': pack,
+  });
+  const filename = fs.realpathSync(path.join(root, rulePackName));
+  const open = fs.openSync;
+  context.mock.method(fs, 'openSync', (...[file, ...options]: Parameters<typeof open>) =>
+    open(file === filename ? path.join(root, 'other.json') : file, ...options),
+  );
+  assert.throws(() => loadSettings({ directory: root }), /rule pack changed while opening/i);
+});
 
 function perfRun(root: string, ...args: string[]) {
   const run = loadwise(root, 'perf', '-p', 'tsconfig.json', '--json', ...args);
@@ -280,16 +510,23 @@ test('the shipped schema lists exactly the configurable rule ids and config keys
   const schemaFile = packagePath('schema/loadwise.config.schema.json');
   const schema = JSON.parse(fs.readFileSync(schemaFile, 'utf8'));
   const ruleIds = [...configuredRuleIds()].sort();
-  assert.deepEqual([...schema.properties.rules.propertyNames.enum].sort(), ruleIds);
-  assert.deepEqual([...schema.properties.overrides.items.properties.rules.propertyNames.enum].sort(), ruleIds);
+  for (const rules of [schema.properties.rules, schema.properties.overrides.items.properties.rules]) {
+    const [builtIn, projectRule] = rules.propertyNames.anyOf;
+    assert.deepEqual([...builtIn.enum].sort(), ruleIds);
+    const projectPattern = new RegExp(projectRule.pattern);
+    assert.match(localRuleId, projectPattern);
+    assert.doesNotMatch('made-up-rule', projectPattern);
+  }
   assert.deepEqual(schema.properties.checkers.items.enum, [...pillarNames]);
   assert.deepEqual(Object.keys(schema.properties).sort(), [
     '$schema',
     'checkers',
+    'extends',
     'ignore',
     'maintainability',
     'overrides',
     'performance',
+    'rulePacks',
     'rules',
     'security',
   ]);
