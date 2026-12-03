@@ -4,7 +4,9 @@ import path from 'node:path';
 import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
+import { jinjaHtmlFile } from './jinja-template.js';
 import { attributeNamed, isOpaqueWrapper, serverTemplateMarker, staticAttributeText } from './markup.js';
+import { skippedHeadingFindings } from './heading-order.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
@@ -17,7 +19,6 @@ import { dataTableMissingHeaders } from './table-headers.js';
 import {
   finding,
   hasAttribute,
-  isCertainlyHidden,
   isHiddenFromAssistiveTechnology,
   isPossiblyHidden,
   isStaticValue,
@@ -28,6 +29,7 @@ import {
 interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  isJinja: boolean;
   staticMediaDocument: boolean;
   isStaticHtml: boolean;
   hiddenLinkAncestors: WeakMap<MarkupElement, boolean>;
@@ -100,8 +102,6 @@ const personalDataNames: ReadonlySet<string> = new Set([
 const creditCardName = /^cc-/;
 const personalDataInputTypes: ReadonlySet<string> = new Set(['email', 'tel']);
 const textLikeInputTypes: ReadonlySet<string> = new Set(['', 'text', 'email', 'tel']);
-const headingTag = /^h([1-6])$/;
-const headingAriaLevel = /^[1-6]$/;
 // A link needs a destination to be a link; an `<a id>` or `<a name>` is an anchor target, not something users browse.
 const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'];
 // Text after the last word that does not change what the link says: "Read more?" and "click here!" are generic too.
@@ -532,8 +532,13 @@ const elementRules: readonly ElementRule[] = [
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {
-  for (const rule of elementRules) {
-    for (const finding of rule(element, context)) findings.push(finding);
+  if (
+    !context.isJinja ||
+    (!element.hasSpreadAttributes && !element.attributes.some(({ name }) => serverTemplateMarker.test(name)))
+  ) {
+    for (const rule of elementRules) {
+      for (const finding of rule(element, context)) findings.push(finding);
+    }
   }
   stack.push(element);
   for (const child of element.children) checkElement(child, context, stack, findings);
@@ -541,79 +546,9 @@ function checkElement(element: MarkupElement, context: RuleContext, stack: Marku
 }
 
 function includesOtherTemplates(document: MarkupDocument): boolean {
-  return plainHtmlFile.test(document.file) && serverTemplateMarker.test(document.text);
-}
-
-type HeadingLevel = number | 'unknown' | undefined;
-
-// An element with `role="heading"` is a heading at its `aria-level`. A computed role or level could make a heading of
-// any level, and a native heading with another role is not a heading at all.
-function headingLevel(element: MarkupElement): HeadingLevel {
-  const role = attributeNamed(element, 'role');
-  if (role?.value.kind === 'dynamic') return 'unknown';
-  if (!role) return Number(headingTag.exec(element.tagName)?.[1]) || undefined;
-  if (role.value.text.trim().toLowerCase().split(/\s+/)[0] !== 'heading') return undefined;
-  const level = attributeNamed(element, 'aria-level');
-  const levelText = level?.value.kind === 'static' ? level.value.text.trim() : undefined;
-  return levelText !== undefined && headingAriaLevel.test(levelText) ? Number(levelText) : 'unknown';
-}
-
-function describeHeading(element: MarkupElement): string {
-  return headingTag.test(element.tagName) ? `<${element.tagName}>` : `<${element.tagName} role="heading">`;
-}
-
-function skippedLevelFinding(document: MarkupDocument, element: MarkupElement, previousLevel: number): Finding {
-  return finding(
-    document,
-    element,
-    'a11y-heading-level-skipped',
-    `${describeHeading(element)} follows a level ${previousLevel} heading and skips a level, so the outline screen reader users navigate by has a gap. Use level ${previousLevel + 1} and style it as needed.`,
+  return (
+    (plainHtmlFile.test(document.file) || jinjaHtmlFile.test(document.file)) && serverTemplateMarker.test(document.text)
   );
-}
-
-interface HeadingWalk {
-  document: MarkupDocument;
-  findings: Finding[];
-  previousLevel: number | undefined;
-}
-
-// A heading that may not render, or that sits beside its exclusive alternative, cannot be compared with its neighbours,
-// so tracking starts over at it.
-function trackHeading(
-  walk: HeadingWalk,
-  element: MarkupElement,
-  level: number | 'unknown',
-  isUncertain: boolean,
-): void {
-  if (level === 'unknown' || isUncertain) {
-    walk.previousLevel = undefined;
-    return;
-  }
-  if (walk.previousLevel !== undefined && level > walk.previousLevel + 1) {
-    walk.findings.push(skippedLevelFinding(walk.document, element, walk.previousLevel));
-  }
-  walk.previousLevel = level;
-}
-
-// A certainly hidden element and everything in it are outside the outline, so they are skipped altogether.
-function walkHeadings(walk: HeadingWalk, element: MarkupElement, isUncertain: boolean): void {
-  // Components decide whether to render their children. A spread can change an element's role or hide its subtree.
-  if (isOpaqueWrapper(element) || element.hasSpreadAttributes) {
-    walk.previousLevel = undefined;
-    return;
-  }
-  if (isCertainlyHidden(element)) return;
-  const isUncertainHere = isUncertain || element.isConditional === true || isPossiblyHidden(element);
-  const level = headingLevel(element);
-  if (level !== undefined) trackHeading(walk, element, level, isUncertainHere);
-  for (const child of element.children) walkHeadings(walk, child, isUncertainHere);
-}
-
-// Each root is its own page or component; headings in different roots are not ordered against each other.
-function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): Finding[] {
-  const walk: HeadingWalk = { document, findings: [], previousLevel: undefined };
-  walkHeadings(walk, root, false);
-  return walk.findings;
 }
 
 function checkMarkup(document: MarkupDocument): Finding[] {
@@ -624,6 +559,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     ancestors: stack,
     ...formAndLabelTargets(document),
     includesOtherTemplates: hasIncludedTemplates,
+    isJinja: jinjaHtmlFile.test(document.file),
     svgVisibility: new WeakMap(),
     documentIds: plainHtmlFile.test(document.file)
       ? indexCompleteDocumentIds(document, hasIncludedTemplates)
