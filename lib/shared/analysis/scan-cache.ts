@@ -243,6 +243,28 @@ function gitFileListing(topLevel: string): { names: Set<string>; tracked: Set<st
   return { names: new Set(paths.sort()), tracked };
 }
 
+// Git already compares its index with the working tree by stat data (and by content when timestamps are racy),
+// so an ordinary tracked file it reports as unmodified is identified by its blob id without reading it again.
+// Configs resolved by TypeScript, special modes and entries with assume-unchanged or skip-worktree flags still
+// take the full path, because Git is not authoritative for them.
+const indexedBlobEntry = /^H (100644|100755) ([0-9a-f]{40,64}) 0\t(.+)$/s;
+
+function unmodifiedBlobIds(topLevel: string): Map<string, string> {
+  const blobIds = new Map<string, string>();
+  const indexed = git(topLevel, ['ls-files', '-s', '-v', '-z', '--cached']);
+  const modified = git(topLevel, ['diff-files', '--name-only', '-z']);
+  if (indexed === undefined || modified === undefined) return blobIds;
+  const modifiedNames = new Set(modified.split('\0'));
+  for (const entry of indexed.split('\0')) {
+    const match = indexedBlobEntry.exec(entry);
+    if (!match || /^0+$/.test(match[2])) continue;
+    const name = match[3];
+    if (modifiedNames.has(name) || /^[jt]sconfig(?:\..+)?\.json$/i.test(path.posix.basename(name))) continue;
+    blobIds.set(name, match[2]);
+  }
+  return blobIds;
+}
+
 function hashUnindexedDirectoryInputs(hash: crypto.Hash, directories: Iterable<string>): void {
   const unindexedConfigs = new Set<string>();
   for (const directory of directories) {
@@ -276,8 +298,10 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
     return undefined;
   }
   const readProjectConfig = projectConfigReader();
+  const blobIds = unmodifiedBlobIds(topLevel);
   for (const name of names) {
-    const digest = fileHash(path.join(topLevel, name), undefined, false, readProjectConfig);
+    const blobId = blobIds.get(name);
+    const digest = blobId ? `blob:${blobId}` : fileHash(path.join(topLevel, name), undefined, false, readProjectConfig);
     // Git lists embedded repositories as a single path, while checkers can read files inside them.
     if (digest === undefined) return undefined;
     hash.update(`\0${name}\0${tracked.has(name) ? 'tracked' : 'untracked'}\0${digest}`);

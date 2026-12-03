@@ -795,3 +795,28 @@ test('a writable shared custom root bypasses the cache on ownership-aware platfo
   assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
   assert.deepEqual(fs.readdirSync(cacheRoot), []);
 });
+
+test('replaying an unchanged scan does not reread staged text files and a dirty file still invalidates', async (context) => {
+  isolateCache(context);
+  const root = fs.realpathSync.native(project(context));
+  const notes = path.join(root, 'notes');
+  fs.mkdirSync(notes);
+  for (let index = 0; index < 20; index++) fs.writeFileSync(path.join(notes, `note-${index}.txt`), `note ${index}\n`);
+  const stage = spawnSync('git', ['add', '--', '.'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(stage.status, 0, stage.stderr);
+  let executions = 0;
+  const run = () =>
+    cachedRun(['sec', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run()).stdout, '1');
+  const reads = context.mock.method(fs, 'readFileSync');
+  const noteReads = () =>
+    reads.mock.calls.filter(
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.dirname(path.resolve(filename)) === notes,
+    ).length;
+  assert.equal((await run()).stdout, '1');
+  assert.equal(noteReads(), 0);
+  const target = path.join(notes, 'note-3.txt');
+  fs.writeFileSync(target, 'note changed\n');
+  assert.equal((await run()).stdout, '2');
+  assert.equal(noteReads(), 1);
+});
