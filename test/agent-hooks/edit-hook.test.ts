@@ -890,7 +890,17 @@ test('the Claude mode steps aside at once for another host payload and still ans
     environment,
   );
   assert.equal(foreign, '');
-  const own = await runHookAsync('claude', { cwd: root, tool_name: 'Edit', tool_input: { file_path: file } }, root, {
+  // Claude Code's own payload carries these common fields, so none of them may mark it as another host.
+  const claudeCodePayload = {
+    cwd: root,
+    session_id: 'session-1',
+    prompt_id: 'prompt-1',
+    tool_use_id: 'tool-use-1',
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Edit',
+    tool_input: { file_path: file },
+  };
+  const own = await runHookAsync('claude', claudeCodePayload, root, {
     ...environment,
     LOADWISE_HOOK_MARKER_DIR: path.join(root, 'other-markers'),
   });

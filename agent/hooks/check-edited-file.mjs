@@ -44,7 +44,7 @@ const CLINE_EDIT_TOOL = /edit|write|replace|patch|create/i;
 const NATIVE_HOOK_FILES = ['.github/hooks/loadwise.json', '.cursor/hooks.json', '.devin/hooks.v1.json'];
 const YIELD_TO_NATIVE_MS = 400;
 // Fields only other hosts put in the payload; Claude Code's own payload has none of them.
-const FOREIGN_HOST_FIELDS = ['toolName', 'toolArgs', 'workspace_roots', 'cursor_version', 'prompt_id'];
+const FOREIGN_HOST_FIELDS = ['toolName', 'toolArgs', 'workspace_roots', 'cursor_version'];
 const interruptionSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const activeCheckers = new Set();
 let interrupted = false;
