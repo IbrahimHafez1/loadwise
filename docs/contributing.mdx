@@ -187,6 +187,10 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 
    When npm has no `gitHead`, run **release** manually from the default branch with `release-tag` and the original `source-run-id`. The resume verifies the public npm version against the original tarball and passes the verified commit and integrity to Sentry. It requires the original tarball and editor artifacts. Uploading symbols for releases with source maps requires the original tag run's map artifact.
 
+### Signing an older release
+
+A release published before signing existed has no `loadwise-<version>.sigstore.json` asset. Once per such release, run the **sign published release** workflow manually with `release-tag`. It checks every VSIX against the digest GitHub recorded and the npm tarball against the registry integrity, signs them with a custom predicate (not build provenance, since this workflow did not build them), and uploads the bundle. It stops without changes when the bundle already exists. [Verifying release signatures](https://github.com/IbrahimHafez1/loadwise/blob/main/docs/release-signatures.md)
+
 ### Editor registry preflight
 
 The desktop extension is not published to the Visual Studio Marketplace or Open VSX. GitHub Releases is the only distribution channel, and `loadwise editor setup` installs from it. The preflight below is for a maintainer who later decides to publish to a registry. Before publishing, confirm access to the `IbrahimHafez1` publisher or namespace and the `IbrahimHafez1.loadwise` listing on each registry. Keep the same extension ID, license, description and repository link as the packaged extension. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX publishing](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions) · [Open VSX namespace access](https://github.com/eclipse-openvsx/openvsx/wiki/Namespace-Access)

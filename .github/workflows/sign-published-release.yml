@@ -1,0 +1,122 @@
+name: sign published release
+
+# One-time maintainer action for a release that was published before releases were signed. It signs the files that are
+# already public, after checking each against the digest GitHub or npm recorded. It does not claim this workflow built
+# them, so it uses a custom predicate instead of build provenance.
+on:
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: Tag of an already published release, for example v0.6.2.
+        required: true
+        type: string
+
+permissions: {}
+
+env:
+  RELEASE_TAG: ${{ inputs.release-tag }}
+  PREDICATE_TYPE: https://github.com/IbrahimHafez1/loadwise/blob/main/docs/release-signatures.md#v1
+
+jobs:
+  sign:
+    name: sign published release
+    runs-on: ubuntu-latest
+    concurrency:
+      group: sign-published-release-${{ inputs.release-tag }}
+      cancel-in-progress: false
+    permissions:
+      attestations: write
+      contents: write
+      id-token: write
+    timeout-minutes: 15
+    steps:
+      - name: Validate the release tag
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "release-tag must look like v1.2.3 or v1.2.3-rc.1." >&2
+            exit 1
+          fi
+      - name: Stop when the release already has a bundle
+        id: existing
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bundle_name="loadwise-${RELEASE_TAG#v}.sigstore.json"
+          if ! assets=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
+            --jq 'if .isDraft then error("draft release") else .assets[].name end'); then
+            echo "$RELEASE_TAG is not a published release." >&2
+            exit 1
+          fi
+          if grep -Fxq "$bundle_name" <<< "$assets"; then
+            echo "::notice::$RELEASE_TAG already has $bundle_name. Nothing was changed."
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Collect and verify the published files
+        if: steps.existing.outputs.present != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          subjects="$RUNNER_TEMP/subjects"
+          mkdir "$subjects" "$RUNNER_TEMP/npm-pack"
+          verified='[]'
+
+          # Every editor package must match the digest GitHub recorded when it was uploaded.
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq '.assets[] | select(.name | endswith(".vsix")) | [.name, (.digest // "")] | @tsv' > "$RUNNER_TEMP/vsix-digests.tsv"
+          while IFS=$'\t' read -r name recorded; do
+            gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --pattern "$name" --dir "$subjects"
+            actual="sha256:$(sha256sum < "$subjects/$name" | cut -d ' ' -f 1)"
+            if [[ "$recorded" != "$actual" ]]; then
+              echo "$name has digest $actual but GitHub recorded '$recorded'." >&2
+              exit 1
+            fi
+            verified=$(jq -c --arg name "$name" '. + [{name: $name, verifiedAgainst: "github-release-asset-digest"}]' <<< "$verified")
+          done < "$RUNNER_TEMP/vsix-digests.tsv"
+
+          # The npm package must match the integrity the registry reports for that version.
+          registry_integrity=$(npm view "loadwise@$version" dist.integrity)
+          test -n "$registry_integrity"
+          npm pack "loadwise@$version" --pack-destination "$RUNNER_TEMP/npm-pack" --silent > /dev/null
+          tarball="loadwise-$version.tgz"
+          actual="sha512-$(openssl dgst -sha512 -binary < "$RUNNER_TEMP/npm-pack/$tarball" | base64 -w 0)"
+          if [[ "$registry_integrity" != "$actual" ]]; then
+            echo "$tarball has integrity $actual but npm reports $registry_integrity." >&2
+            exit 1
+          fi
+          mv "$RUNNER_TEMP/npm-pack/$tarball" "$subjects/$tarball"
+          verified=$(jq -c --arg name "$tarball" '. + [{name: $name, verifiedAgainst: "npm-registry-integrity"}]' <<< "$verified")
+
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/commits/refs/tags/$RELEASE_TAG" --jq .sha)
+          jq -n --arg tag "$RELEASE_TAG" --arg commit "$commit" --argjson subjects "$verified" '{
+            publishedBefore: true,
+            note: "These files were published before this signature existed. They were not built by the signing workflow.",
+            releaseTag: $tag,
+            tagCommit: $commit,
+            subjects: $subjects
+          }' > "$RUNNER_TEMP/predicate.json"
+      - name: Attest the verified files
+        id: attest
+        if: steps.existing.outputs.present != 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/subjects/*
+          predicate-type: ${{ env.PREDICATE_TYPE }}
+          predicate-path: ${{ runner.temp }}/predicate.json
+      - name: Attach the bundle to the release
+        if: steps.existing.outputs.present != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          bundle_name="loadwise-${RELEASE_TAG#v}.sigstore.json"
+          bundle="$RUNNER_TEMP/$bundle_name"
+          cp "$ATTESTATION_BUNDLE" "$bundle"
+          # No --clobber: an asset that appeared since the check above makes the upload fail and is left alone.
+          gh release upload "$RELEASE_TAG" "$bundle" --repo "$GITHUB_REPOSITORY"
+          state=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+            --jq ".assets[] | select(.name == \"$bundle_name\") | .state")
+          if [[ "$state" != uploaded ]]; then
+            echo "Could not verify the uploaded bundle $bundle_name." >&2
+            exit 1
+          fi
