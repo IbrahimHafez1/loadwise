@@ -172,6 +172,16 @@ function isRootWithSeparator(prefixText: string, root: Expression): boolean {
   return directory !== '' && prefixText === `${directory}/`;
 }
 
+// `left + right` or the template `${left}${right}`.
+function prefixOperands(prefix: Expression): [Expression, Expression] | undefined {
+  if (ts.isBinaryExpression(prefix)) {
+    return prefix.operatorToken.kind === ts.SyntaxKind.PlusToken ? [prefix.left, prefix.right] : undefined;
+  }
+  if (!ts.isTemplateExpression(prefix) || prefix.head.text !== '' || prefix.templateSpans.length !== 2) return;
+  const [first, second] = prefix.templateSpans;
+  return first.literal.text === '' && second.literal.text === '' ? [first.expression, second.expression] : undefined;
+}
+
 // A path starts inside the resolved root only after the directory boundary, or when its relative
 // path is neither an upward traversal nor an absolute path (which can happen across Windows
 // drives).
@@ -208,20 +218,35 @@ function isContainedPath(sink: Node, expression: Expression, context: SecurityRu
   const boundedPrefix = (condition: Expression, truth: boolean) => {
     const found = methodCall(condition, 'startsWith');
     if (!truth || !found || !sameValue(found.receiver, target, checker)) return false;
-    const prefix = strip(found.call.arguments[0]);
+    const prefix = prefixValue(found.call.arguments[0]);
     if (prefix && ts.isStringLiteralLike(prefix)) return isRootWithSeparator(prefix.text, root);
-    const resolvedLeft = prefix !== undefined && ts.isBinaryExpression(prefix) ? strip(prefix.left) : undefined;
+    const operands = prefix && prefixOperands(prefix);
+    if (!operands) return false;
+    const [left, right] = operands;
+    const resolvedLeft = strip(left);
     return (
-      prefix !== undefined &&
-      ts.isBinaryExpression(prefix) &&
-      prefix.operatorToken.kind === ts.SyntaxKind.PlusToken &&
-      (sameValue(prefix.left, root, checker) ||
+      (sameValue(left, root, checker) ||
         (pathCall(resolvedLeft, 'resolve', context) &&
           resolvedLeft.arguments.length === 1 &&
           sameValue(resolvedLeft.arguments[0], root, checker))) &&
-      isPathSeparator(prefix.right, checker)
+      isPathSeparator(right, checker)
     );
   };
+
+  // The prefix expression, followed through a const name and through
+  // `root.endsWith(sep) ? root : <root + sep>`, whose true branch already ends in the separator.
+  function prefixValue(node: Expression | undefined): Expression | undefined {
+    let value = strip(node);
+    const alias = value && ts.isIdentifier(value) && constantDeclaration(value, checker);
+    if (alias) value = strip(alias.initializer);
+    if (!value || !ts.isConditionalExpression(value)) return value;
+    const endsWithSeparator = methodCall(strip(value.condition), 'endsWith');
+    const separatorChecked =
+      endsWithSeparator !== undefined &&
+      sameValue(endsWithSeparator.receiver, root, checker) &&
+      isPathSeparator(endsWithSeparator.call.arguments[0], checker);
+    return separatorChecked && sameValue(value.whenTrue, root, checker) ? strip(value.whenFalse) : undefined;
+  }
   const rejectsParent = (condition: Expression, truth: boolean) => {
     const found = methodCall(condition, 'startsWith');
     if (truth || !found) return false;

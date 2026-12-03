@@ -21,6 +21,22 @@ function findings(source: string, files = stubs.express) {
   return lintBothWays(source, files).typed.filter((finding: LocatedFinding) => finding.ruleId === ruleId);
 }
 
+// The finding points at the readFile call; derive its 1-based line and column from the fixture.
+function readFileCallLocation(source: string, argument: string) {
+  const callText = `readFile(${argument}`;
+  const offset = source.indexOf(callText);
+  const lines = source.slice(0, offset).split('\n');
+  return { line: lines.length, column: lines[lines.length - 1].length + 1 };
+}
+
+function assertSingleFindingAt(source: string, argument: string, message?: string) {
+  assert.deepEqual(
+    findings(source).map(({ ruleId: foundRule, line, column }) => ({ ruleId: foundRule, line, column })),
+    [{ ruleId, ...readFileCallLocation(source, argument) }],
+    message,
+  );
+}
+
 test('a checked match for an anchored filename format validates the original filename', () => {
   const body = [
     'const filename = req.params.name;',
@@ -330,4 +346,74 @@ test('an uploaded file name is contextual and the multer path is clean', () => {
     [[4, true]],
   );
   assert.match(result[0].contextualReason ?? '', /multer/);
+});
+
+const separatorPrefix = 'basePath.endsWith(sep) ? basePath : `${basePath}${sep}`';
+
+function helperRoute(helperReturns: string, caller: string, prefix = separatorPrefix) {
+  const helper = `import { resolve, sep } from 'path';
+const root = '/srv/files';
+function resolveStoragePath(assetKey: string): string | null {
+  const segments = assetKey.split('/').filter(Boolean);
+  if (segments.includes('..')) return null;
+  const basePath = resolve(root);
+  const safePath = resolve(basePath, ...segments);
+  const basePrefix = ${prefix};
+  if (!safePath.startsWith(basePrefix)) return null;
+  ${helperReturns}
+}`;
+  return expressRoute(`const filePath = resolveStoragePath(String(req.query.assetKey));\n${caller}`, helper);
+}
+
+test('a helper that returns null outside the base directory guards a caller that checks the result', () => {
+  const guarded = helperRoute('return safePath;', 'if (!filePath) return;\nawait readFile(filePath);');
+  assert.equal(findings(guarded).length, 0);
+});
+
+test('a helper with an unguarded return or a caller without the null check is still reported', () => {
+  const unguardedReturn = helperRoute(
+    'if (segments.length > 3) return resolve(basePath, ...segments.slice(1));\n  return safePath;',
+    'if (!filePath) return;\nawait readFile(filePath);',
+  );
+  assertSingleFindingAt(unguardedReturn, 'filePath');
+  const noCheck = helperRoute('return safePath;', 'await readFile(filePath as string);');
+  assertSingleFindingAt(noCheck, 'filePath as string');
+});
+
+test('a prefix that does not end in the separator keeps the helper and direct sinks reported', () => {
+  const caller = 'if (!filePath) return;\nawait readFile(filePath);';
+  for (const prefix of [
+    'basePath.endsWith(`x`) ? basePath : `${basePath}${sep}`',
+    'basePath.endsWith(sep) ? other : `${basePath}${sep}`',
+    'basePath.endsWith(sep) ? basePath : basePath',
+    '`${basePath}${sep}x`',
+    "basePath + '/x'",
+  ]) {
+    assertSingleFindingAt(helperRoute('return safePath;', caller, prefix), 'filePath', prefix);
+  }
+  assert.equal(findings(helperRoute('return safePath;', caller)).length, 0);
+});
+
+test('a null check on a different variable does not guard the helper result', () => {
+  const otherCheck = helperRoute(
+    'return safePath;',
+    'const other = 1;\nif (!other) return;\nawait readFile(filePath);',
+  );
+  assertSingleFindingAt(otherCheck, 'filePath');
+});
+
+test('a direct prefix check is contained only when the prefix ends in the separator', () => {
+  const direct = (prefix: string) =>
+    expressRoute(
+      [
+        "const base = path.resolve('/srv/files');",
+        'const full = path.resolve(base, String(req.query.name));',
+        `const prefix = ${prefix};`,
+        'if (!full.startsWith(prefix)) return;',
+        'await readFile(full);',
+      ].join('\n'),
+    );
+  assert.equal(findings(direct('base.endsWith(path.sep) ? base : `${base}${path.sep}`')).length, 0);
+  assertSingleFindingAt(direct('base.endsWith(path.sep) ? other : `${base}${path.sep}`'), 'full');
+  assertSingleFindingAt(direct("base + '/x'"), 'full');
 });

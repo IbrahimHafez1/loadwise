@@ -9,6 +9,7 @@ import {
 } from '../../shared/analysis/ast-semantics.js';
 import { isReassigned } from '../taint/guards.js';
 import { strip, isResponseReceiver, hopReason, isContainedPath, isProjectValidated } from './shared.js';
+import { isContainedByHelper } from './contained-helper.js';
 import type { CallExpression, Expression, ObjectLiteralExpression } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
 
@@ -209,6 +210,7 @@ function checkFilePath(call: CallExpression, context: SecurityRuleContext) {
     const containmentTarget = localPathCopySource(argument, call, context.checker);
     if (
       isContainedPath(call, containmentTarget, context) ||
+      isContainedByHelper(call, argument, context) ||
       isProjectValidated(call, argument, validatedKinds, context)
     )
       continue;
