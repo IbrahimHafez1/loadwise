@@ -78,6 +78,8 @@ Loadwise checks TypeScript and JavaScript projects—deepest on backend and data
 
 See the **[corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md)** for measured precision and recall across 17 pinned open-source repositories, and **[docs/rules](https://github.com/IbrahimHafez1/loadwise/tree/main/docs/rules)** for per-rule documentation.
 
+A [Playwright case study](docs/case-studies/playwright-launch-server.mdx) follows a Loadwise finding through reproducible CLI behavior and upstream verification.
+
 > **Pre-1.0.** Loadwise is under active development. Rule IDs, CLI flags, the JSON report, and config schema can change in a minor release (see [CHANGELOG.md](https://github.com/IbrahimHafez1/loadwise/blob/main/CHANGELOG.md)). False-positive reports are the most useful feedback: [open one](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml).
 
 ## Install & Quick Start

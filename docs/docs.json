@@ -21,6 +21,10 @@
             "pages": ["github-action", "ai-agents", "editor"]
           },
           {
+            "group": "Case studies",
+            "pages": ["case-studies/playwright-launch-server"]
+          },
+          {
             "group": "Checkers",
             "pages": [
               "checkers/performance",
