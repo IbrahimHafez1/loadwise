@@ -141,6 +141,10 @@ function hasStrongPlaceholder(value: string) {
   return strongPlaceholderFragments.some((fragment) => lowered.includes(fragment));
 }
 
+// Self-describing test text such as 'ci-test-app-secrets-key-32-chars-min': an explicit label
+// prefix followed by at least three lowercase words, which random credentials do not form.
+const selfLabelledPlaceholder = /^(?:ci-test|test|dummy|fake|mock)-(?:[a-z]{2,}-){2,}[a-z0-9]+(?:-[a-z0-9]+)*$/;
+
 function isPlaceholder(value: string, name: string) {
   if (hasStrongPlaceholder(value)) return true;
   const normalized = value.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
@@ -294,7 +298,7 @@ function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleConte
   if (!name) return;
   if (isEnvironmentVariableName(value) || isUrlOrPath(value) || isIdentifierLike(value)) return;
   if (publicKeyShape.test(value)) return;
-  if (hasStrongPlaceholder(value)) return;
+  if (hasStrongPlaceholder(value) || selfLabelledPlaceholder.test(value)) return;
   const deployableFallback = runtimeConfigFile.test(context.sourceFile.fileName) || isEnvFallback(literal);
   if (!deployableFallback && isPlaceholder(value, name)) return;
   if (characterClasses(value) < 2) return;

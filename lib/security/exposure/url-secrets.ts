@@ -26,6 +26,9 @@ const credentialNames = new Set([
   'token',
 ]);
 const linkTokenHandlerPattern = /reset|verif|confirm|invit|unsubscribe|activat|magic|redeem/i;
+// Presigned URLs (S3/GCS style) carry their token in the query by design.
+const signedLinkHandlerPattern = /presign|signed|signature|download|upload/i;
+const expiryReadPattern = /['"](?:expires|expiry|exp)['"]|\.(?:expires|expiry|exp)\b/i;
 const requestFunctions = new Set([
   'fetch',
   'axios',
@@ -56,6 +59,9 @@ function isCredentialName(name: string) {
 function handlerPurposeText(handler: Node) {
   const parts = [(ts.isFunctionLike(handler) ? handler.name?.getText() : undefined) ?? ''];
   if (ts.isMethodDeclaration(handler)) for (const modifier of handler.modifiers ?? []) parts.push(modifier.getText());
+  // A Nest controller's route lives on the class decorator.
+  if (ts.isMethodDeclaration(handler) && ts.isClassDeclaration(handler.parent))
+    for (const modifier of handler.parent.modifiers ?? []) parts.push(modifier.getText());
   const route = ts.isCallExpression(handler.parent) ? handler.parent.arguments[0] : undefined;
   if (route && ts.isStringLiteralLike(route)) parts.push(route.text);
   return parts.join(' ');
@@ -63,7 +69,10 @@ function handlerPurposeText(handler: Node) {
 
 function incomingReason(handler: Node, credentialName: string) {
   if (normalize(credentialName) !== 'token') return;
-  return linkTokenHandlerPattern.test(handlerPurposeText(handler)) ? linkTokenReason : undefined;
+  const purposeText = handlerPurposeText(handler);
+  if (linkTokenHandlerPattern.test(purposeText) || signedLinkHandlerPattern.test(purposeText)) return linkTokenReason;
+  // A token read beside an expiry is a signed link, not a long-lived credential.
+  return expiryReadPattern.test(handler.getText()) ? linkTokenReason : undefined;
 }
 
 function reportIncoming(node: Node, credentialName: string, context: SecurityRuleContext) {

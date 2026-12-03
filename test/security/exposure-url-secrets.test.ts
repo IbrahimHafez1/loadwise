@@ -45,6 +45,31 @@ test('link tokens are contextual, other query reads are quiet', () => {
   assert.ok(findings[0].contextualReason);
 });
 
+test('signed-URL tokens beside an expiry or on download routes are link tokens, other credentials still report', () => {
+  const nest = (route: string, params: string) =>
+    [
+      "import { Controller, Get, Query } from '@nestjs/common';",
+      `@Controller('${route}')`,
+      'class C {',
+      `  @Get(':id') deliver(${params}) { return 1; }`,
+      '}',
+    ].join('\n');
+  const signed = findingsOf(
+    ruleId,
+    nest('dev/local-thing', "@Query('expires') expires: string, @Query('token') token: string"),
+  );
+  assert.ok(signed[0].contextualReason);
+  const byRoute = findingsOf(ruleId, nest('dev/local-download', "@Query('token') token: string"));
+  assert.ok(byRoute[0].contextualReason);
+  const noContext = findingsOf(ruleId, nest('accounts', "@Query('token') token: string"));
+  assert.equal(noContext[0].contextualReason, undefined);
+  const apiKey = findingsOf(
+    ruleId,
+    nest('files/download', "@Query('expires') e: string, @Query('apiKey') key: string"),
+  );
+  assert.equal(apiKey[0].contextualReason, undefined);
+});
+
 test('outgoing URLs and axios params with credentials are reported', () => {
   const source = [
     header,

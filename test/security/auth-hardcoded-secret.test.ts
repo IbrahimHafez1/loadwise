@@ -278,3 +278,14 @@ test('runtime config and env fallbacks with placeholder words are reported while
   );
   assert.deepEqual(sampleFile, []);
 });
+
+test('self-labelled test placeholders are quiet, random values in the same position still report', () => {
+  const placeholders = [
+    "const env = { ...process.env, NODE_ENV: 'test', APP_SECRETS_KEY: process.env.APP_SECRETS_KEY ?? 'ci-test-app-secrets-key-32-chars-min' };",
+    "const SMOKE_ENV = { FILE_SIGNING_SECRET: 'ci-test-file-signing-secret-32-chars-min', DB_PASSWORD: 'ci' };",
+  ].join('\n');
+  assert.deepEqual(secretFindings(placeholders), []);
+  const randomFallback =
+    "const env = { APP_SECRETS_KEY: process.env.APP_SECRETS_KEY ?? 'sk_live_9f8aB3dEf6hIj9kLm2nOp5q' };";
+  assert.equal(secretFindings(randomFallback).length, 1);
+});
