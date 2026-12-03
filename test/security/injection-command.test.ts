@@ -85,6 +85,52 @@ test('fixed commands, argument arrays without a shell and environment values are
   assert.deepEqual(commandFindings(source), []);
 });
 
+test('finite whole-token guards protect proven primitive strings in a fixed command', () => {
+  for (const [declaration, guard] of [
+    ['const first = String(req.body.choice);', 'if (!/^short$/.test(first)) return;'],
+    ['const first = `${req.body.choice}`;', 'if (!/^(short|long)$/.test(String(first))) return;'],
+    [
+      "const first = String(req.body.choice).split(',').join('');",
+      'if (!/^(?:short|long)$/.test(String(first))) return;',
+    ],
+    ["const [first] = String(req.body.choice).split(',');", 'if (!/^(short|long)$/.test(String(first))) return;'],
+  ]) {
+    const source = route(
+      declaration,
+      guard,
+      'const choice = first;',
+      "exec('echo ' + choice);",
+      'spawn(`printf ${choice}`, [], { shell: true });',
+    );
+    assert.deepEqual(commandFindings(source), [], declaration);
+  }
+});
+
+test('shell token proof requires a stable primitive, a dominant exact guard and a complete token', () => {
+  const declaration = 'const choice = String(req.body.choice);';
+  const guard = 'if (!/^(short|long)$/.test(String(choice))) return;';
+  const call = "exec('echo ' + choice);";
+  const cases = [
+    [declaration, 'if (!/(short|long)/.test(String(choice))) return;', call],
+    [declaration, 'if (!/^(short|long)$/m.test(String(choice))) return;', call],
+    [declaration, 'if (req.body.enabled && !/^(short|long)$/.test(String(choice))) return;', call],
+    [declaration, 'if (!/^(short|long)$/.test(String(req.body.other))) return;', call],
+    ['const choice = req.body.choice as string;', guard, call],
+    ['function readChoice(value) { return value; }', 'const choice = readChoice(req.body.choice);', guard, call],
+    ['const String = (value) => value;', declaration, guard, call],
+    [declaration, guard, 'let copy = choice; copy = req.body.other;', "exec('echo ' + copy);"],
+    [declaration, guard, "exec('echo' + choice);"],
+    [declaration, guard, "exec('echo ' + choice + req.body.other);"],
+    [declaration, guard, 'exec(choice);'],
+    [declaration, guard, "exec('other-tool ' + choice);"],
+    [declaration, guard, "exec('echo ' + choice, { shell: 'custom-shell' });"],
+  ];
+  for (const body of cases) {
+    const commandLine = 8 + body.length; // The last line follows the eight-line route prelude.
+    assert.deepEqual(commandFindings(route(...body)), [[commandLine, 'D']], body.join('\n'));
+  }
+});
+
 test('an interpolated wrapper parameter with no traced caller is contextual; a bare one is silent', () => {
   const source = [
     "import { exec } from 'child_process';",

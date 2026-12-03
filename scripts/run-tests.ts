@@ -21,14 +21,71 @@ function currentTests(glob: string, expand: boolean): string[] {
   return !expand && compiled.size === expected.length ? [glob] : expected.sort();
 }
 
-const options = process.argv.slice(2);
-const shardOption = options.find((option) => option.startsWith('--ci-shard='));
-// A linked runner can also run against a compiled-only tree.
-const selectedTests = fs.existsSync('test/manual-session.ts')
-  ? testFiles.flatMap((glob) => currentTests(glob, Boolean(shardOption)))
-  : shardOption
-    ? fs.globSync(testFiles)
-    : testFiles;
+// Options used to configure or load tests may take a separate value before the test paths.
+const nodeOptionsWithValues = new Set([
+  '--experimental-test-isolation',
+  '--experimental-test-tag-filter',
+  '--test-concurrency',
+  '--test-coverage-branches',
+  '--test-coverage-exclude',
+  '--test-coverage-functions',
+  '--test-coverage-include',
+  '--test-coverage-lines',
+  '--test-global-setup',
+  '--test-isolation',
+  '--test-name-pattern',
+  '--test-random-seed',
+  '--test-reporter',
+  '--test-reporter-destination',
+  '--test-rerun-failures',
+  '--test-shard',
+  '--test-skip-pattern',
+  '--test-timeout',
+  '--conditions',
+  '-C',
+  '--env-file',
+  '--env-file-if-exists',
+  '--experimental-loader',
+  '--import',
+  '--loader',
+  '--redirect-warnings',
+  '--require',
+  '-r',
+  '--unhandled-rejections',
+  '--watch-path',
+]);
+
+function runnerArguments(args: readonly string[]) {
+  const options: string[] = [];
+  const files: string[] = [];
+  let shardOption: string | undefined;
+  for (let index = 0; index < args.length; index += 1) {
+    const argument = args[index];
+    if (argument === '--') {
+      files.push(...args.slice(index + 1));
+      break;
+    }
+    if (argument.startsWith('--ci-shard=')) {
+      if (shardOption) throw new Error('Pass --ci-shard once.');
+      shardOption = argument;
+    } else if (argument.startsWith('-')) {
+      options.push(argument);
+      if (nodeOptionsWithValues.has(argument) && index + 1 < args.length) {
+        index += 1;
+        options.push(args[index]);
+      }
+    } else {
+      files.push(argument);
+    }
+  }
+  return { options, files, shardOption };
+}
+
+function discoverTests(expand: boolean): string[] {
+  if (fs.existsSync('test/manual-session.ts')) return testFiles.flatMap((glob) => currentTests(glob, expand));
+  // A linked runner can also run against a compiled-only tree.
+  return expand ? fs.globSync(testFiles) : testFiles;
+}
 
 function ciShard(files: readonly string[], option: string): string[] {
   const match = /^--ci-shard=([1-9]\d*)\/([1-9]\d*)$/.exec(option);
@@ -46,20 +103,17 @@ function ciShard(files: readonly string[], option: string): string[] {
   });
 }
 
+const { options, files: explicitFiles, shardOption } = runnerArguments(process.argv.slice(2));
+const selectedTests = explicitFiles.length ? explicitFiles : discoverTests(Boolean(shardOption));
 const files = shardOption ? ciShard(selectedTests, shardOption) : selectedTests;
 // Node treats an empty file list as automatic discovery.
 if (files.length) {
   const run = spawnSync(
     process.execPath,
-    [
-      '--import',
-      './dist/test/manual-session.js',
-      '--test',
-      '--test-concurrency=8',
-      ...options.filter((option) => option !== shardOption),
-      ...files,
-    ],
+    ['--import', './dist/test/manual-session.js', '--test', '--test-concurrency=8', ...options, '--', ...files],
     { stdio: 'inherit' },
   );
+  if (run.error) console.error(`Could not start the Node test runner: ${run.error.message}`);
+  if (run.signal) console.error(`The Node test runner terminated with signal ${run.signal}.`);
   process.exitCode = run.status ?? 1;
 }

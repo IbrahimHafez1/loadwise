@@ -2,6 +2,7 @@
 // with `import type`.
 import type * as ts from 'typescript';
 import type { PillarName } from './types/pillar-name.js';
+import type { SecurityPolicy } from './types/settings.js';
 
 export type ImpactLevel = 'low' | 'medium' | 'high' | 'critical';
 export type Pillar = 'perf' | 'rel' | 'maint' | 'sec' | 'a11y';
@@ -233,6 +234,7 @@ export interface RuleContext {
 
 /** The project policy rules read; each checker uses the members it knows. */
 export interface RulePolicy {
+  security?: SecurityPolicy;
   fireAndForget?: readonly string[];
   parallelReads?: unknown;
   prismaScopes?: Readonly<Record<string, ScopePolicy>>;
@@ -304,6 +306,7 @@ export type SinkKind =
   | 'nosql'
   | 'ldap'
   | 'shell'
+  | 'executable'
   | 'code'
   | 'regex'
   | 'regex-subject'

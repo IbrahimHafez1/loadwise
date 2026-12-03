@@ -159,7 +159,7 @@ function markupScan({ values, workspace, scope, markupFiles, hasNamedSources }: 
 function appendMarkupFindings(result: PerformanceScanResult, input: MarkupScanInput): void {
   const markup = markupScan(input);
   result.scannedFiles += markup.scannedFiles;
-  result.findings.push(...markup.findings);
+  for (const finding of markup.findings) result.findings.push(finding);
   if (markup.skippedFiles) result.skippedFiles = [...(result.skippedFiles ?? []), ...markup.skippedFiles];
 }
 
@@ -232,6 +232,7 @@ export async function checkCode(
           ...base,
           ruleOptions: settings.ruleOptions,
           projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
+          security: settings.security,
         }
       : base;
   const policySource: PolicySource = {
@@ -500,9 +501,9 @@ async function checkWithPillars({
     ? markupScan({ values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 })
     : { scannedFiles: 0, findings: [] };
   const withSecurity = commands.includes('sec');
-  const fileFindings = withSecurity
-    ? security.scanFiles(values, positionals, workspace, scope?.isChangedFile).findings
-    : [];
+  const securityFiles = withSecurity
+    ? security.scanFiles(values, positionals, workspace, scope?.isChangedFile)
+    : undefined;
   let dependencies: Awaited<ReturnType<typeof scanDependencies>> | undefined;
   let dependencyError: unknown;
   if (withSecurity && values.online) {
@@ -522,9 +523,14 @@ async function checkWithPillars({
       return { code: 2, stdout: '' };
     }
     const findings = takePillar(result.findings, jsonKey);
-    if (isSecurity) findings.push(...fileFindings, ...(dependencies?.findings ?? []));
-    if (command === 'a11y') findings.push(...markup.findings);
+    if (isSecurity) findings.push(...(securityFiles?.findings ?? []), ...(dependencies?.findings ?? []));
+    if (command === 'a11y') {
+      for (const finding of markup.findings) findings.push(finding);
+    }
     const reportResult: PerformanceScanResult = { ...result, findings };
+    if (isSecurity && securityFiles?.skippedFiles?.length) {
+      reportResult.skippedFiles = [...(reportResult.skippedFiles ?? []), ...securityFiles.skippedFiles];
+    }
     if (command === 'a11y') {
       reportResult.scannedFiles += markup.scannedFiles;
       if (markup.skippedFiles)

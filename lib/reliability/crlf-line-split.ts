@@ -3,6 +3,8 @@
 // with CRLF endings. LF-only files behave as intended.
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
+import { identifierBinding, references } from './crlf-references.js';
+import type { Scan } from './crlf-references.js';
 import { isAccess, isEqualityOperator, isIgnoredSource } from './source-helpers.js';
 import {
   effectiveProperty,
@@ -30,13 +32,6 @@ import type {
 
 type FsModule = 'fs' | 'fs/promises';
 type LocalFunction = ArrowFunction | FunctionDeclaration | FunctionExpression;
-
-interface Scan {
-  readonly sourceFile: SourceFile;
-  readonly checker: CheckerAdapter;
-  readonly referencesByName: Map<string, Map<Node, Identifier[]>>;
-  identifiersByName?: Map<string, Identifier[]>;
-}
 
 const maxFollowDepth = 4;
 const maxDerivedArrays = 8;
@@ -78,13 +73,6 @@ function isConstDeclaration(declaration: VariableDeclaration): boolean {
     ts.isVariableDeclarationList(declaration.parent) &&
     (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
   );
-}
-
-function identifierBinding(identifier: Identifier, checker: CheckerAdapter) {
-  const parent = identifier.parent;
-  return ts.isShorthandPropertyAssignment(parent) && parent.name === identifier
-    ? checker.getShorthandAssignmentValueSymbol(parent)
-    : checker.getSymbolAtLocation(identifier);
 }
 
 function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
@@ -240,37 +228,6 @@ function readText(call: CallExpression, scan: Scan): Expression[] {
     const text = decodedRead(value, checker);
     return text ? [text] : [];
   });
-}
-
-function identifiersByName(sourceFile: SourceFile): Map<string, Identifier[]> {
-  const identifiers = new Map<string, Identifier[]>();
-  walkNodes(sourceFile, (node) => {
-    if (!ts.isIdentifier(node)) return;
-    const sameName = identifiers.get(node.text);
-    if (sameName) sameName.push(node);
-    else identifiers.set(node.text, [node]);
-  });
-  return identifiers;
-}
-
-function references(name: Identifier, declaration: Node, scope: Node, scan: Scan): Identifier[] {
-  let referencesByDeclaration = scan.referencesByName.get(name.text);
-  if (!referencesByDeclaration) {
-    referencesByDeclaration = new Map();
-    scan.referencesByName.set(name.text, referencesByDeclaration);
-    const identifiers = (scan.identifiersByName ??= identifiersByName(scan.sourceFile));
-    // Resolve each spelling only on demand. Separate declarations keep shadowed names apart.
-    for (const node of identifiers.get(name.text) ?? []) {
-      for (const binding of identifierBinding(node, scan.checker)?.declarations ?? []) {
-        const matches = referencesByDeclaration.get(binding);
-        if (matches) matches.push(node);
-        else referencesByDeclaration.set(binding, [node]);
-      }
-    }
-  }
-  return (referencesByDeclaration.get(declaration) ?? []).filter(
-    (node) => node !== name && node.pos >= scope.pos && node.end <= scope.end,
-  );
 }
 
 function isWritten(reference: Node): boolean {

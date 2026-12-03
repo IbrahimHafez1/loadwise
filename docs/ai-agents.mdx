@@ -9,6 +9,8 @@ Loadwise recognizes agent shell markers from Codex, Claude Code, Cursor, Gemini 
 
 For persistent project instructions, or to have a future agent review fixes you run manually in a terminal, run `npx loadwise agent init`. It updates the managed section of `AGENTS.md`, imports it from `CLAUDE.md` and enables history for manual CLI fixes too.
 
+To start a shared rule policy, run `npx loadwise agent init --print-config` to preview a minimal configuration. Run `npx loadwise agent init --write-config` to save it when the project has no existing configuration. Both options leave instruction files and Git hooks alone. Loadwise also scans projects without a configuration file.
+
 Agent-run CLI fixes save their actual edited hunks locally from the first fix. For earlier fixes and saved review decisions, run `loadwise agent history` from the checked project, optionally with a checker name such as `maintainability`. History stays under the user's local state directory and can include excerpts of project source. For unrecorded edits, including edits made on another machine, use an earlier report or a known diff.
 
 Agents check that every finding has a disposition with the original scan, the relevant history and the rescan. The outcomes file is an object with an `outcomes` array whose entries supply `checker`, `id`, `status` (`fixed`, `verified`, `intentional`, `false-positive` or `deferred`) and specific `evidence`. For a narrower request, provide only the authorized findings in those reports; put report files in a local scratch directory.
@@ -29,6 +31,17 @@ Ask the agent you are already working with to check the project with Loadwise. A
 For an agent that uses Model Context Protocol (MCP), install Loadwise in the project, run `npx loadwise agent mcp --print-config`, and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
 
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
+Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
+
+## Generate a review prompt
+
+Copy the output of this command into your coding agent. The prompt asks the agent to review changes since `origin/main` with the performance and reliability checkers by default.
+
+```sh
+npx loadwise agent prompt --pr --report-fp
+```
+
+The prompt's `--report-fp` flag adds an instruction to ask for permission before preparing an anonymized false-positive report. To generate a GitHub issue link yourself, run `npx loadwise report-fp --rule <rule-id>`. Add `--open` to open the prefilled form in your browser. You submit the issue yourself.
 
 ## Claude Code plugin
 
@@ -50,3 +63,31 @@ npx loadwise agent init --hook off     # removes only this block
 ```
 
 The hook runs `loadwise check --staged` from the project folder, so every tool that commits through git sees findings from the selected checkers on the staged lines. It writes a marked block into the hooks folder (honouring `core.hooksPath`) or into `.husky/pre-commit` when `.husky/` exists, appends to a hook you already have, and rerunning it replaces only its own block, including blocks written by earlier releases. With lefthook it edits nothing and prints the command to add. `git commit --no-verify` skips the hook.
+
+### Linked Git worktrees
+
+Git's default hooks directory is shared between linked worktrees. To change the hook for every checkout that inherits it, run the installer in the corresponding project in the primary checkout if its hooks directory is inside that checkout. A primary checkout created with an external `--separate-git-dir` can also refuse this operation.
+
+Keep the hook manager's existing routing in managed checkouts. For installation with a detected Lefthook configuration, Loadwise prints the command to add to that configuration. Otherwise, when `.husky/` exists, the installer updates `.husky/pre-commit` even if a command temporarily overrides `core.hooksPath`.
+
+For unmanaged Git hooks, prepare the replacement before changing Git's persistent settings.
+
+1. From the linked checkout root, use `git rev-parse --git-path hooks` to identify the active hooks directory. Add `/.loadwise-hooks/` to your local Git excludes. Check that `git ls-files -- .loadwise-hooks` prints no paths and `git check-ignore -- .loadwise-hooks/` shows the directory is ignored. Prepare an operator-owned `.loadwise-hooks` directory there with trusted copies of every active hook and helper. Preserve executable permissions and keep the copies under your control. Changing `core.hooksPath` redirects every Git hook in that checkout.
+2. From the project directory, run the installer with a temporary override. For example, in Git Bash or a POSIX shell with Loadwise installed locally:
+
+   ```sh
+   GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.hooksPath GIT_CONFIG_VALUE_0=.loadwise-hooks npx --no loadwise agent init --hook block
+   ```
+
+   To remove Loadwise only from this checkout when it inherits a shared hook, use `--hook off` with the same temporary override on the copied hook set. A removal from the shared hook affects every checkout that inherits it.
+
+3. Coordinate with the owners of the shared hooks to pause updates to hooks and helpers through verification and activation. Compare the final copies with the paused shared files, including executable permissions, and bring over changes while retaining your intended Loadwise block or removal. From the checkout root, run `git -c core.hooksPath=.loadwise-hooks hook run pre-commit` and verify the expected checks. Exercise the other active hooks with their normal checks. If you cannot coordinate the pause, keep inherited routing.
+4. Check and record the repository setting with `git config --local --get extensions.worktreeConfig` before changing it. If the extension is off or absent, ask the repository owner to enable it following [Git's worktree configuration instructions](https://git-scm.com/docs/git-worktree#_configuration_file), and record any settings moved out of the common config. Use `git config --worktree` only after the extension is enabled. Before changing the linked checkout's routing, record its current `core.hooksPath` using `git config --worktree --get core.hooksPath`, including when no value is set. Then run `git config --worktree core.hooksPath .loadwise-hooks` in the linked checkout. Confirm the active directory with `git rev-parse --git-path hooks` and verify the active checks before shared updates resume.
+
+The local copies are a snapshot. Bring over later changes to shared checks and their helpers, retain your intended Loadwise setting, and retest the hooks. Keep the directory ignored and untracked. Before checking out a different commit, require `git ls-tree -r --name-only --full-tree <commit> -- .loadwise-hooks` to succeed and print no paths for the exact commit you will check out. The check covers the checkout-root directory even from a nested project. If the command fails or lists a path, restore the prior hook routing before checkout.
+
+Cleanup that removes ignored files can delete `.loadwise-hooks` while Git still points to it. Preview Git cleanup from the checkout root with `git clean -ndx`. If Git or another cleanup tool would remove the local hook copies, restore and verify the previous routing before cleanup. If the copies were already removed, restore and verify routing before committing.
+
+To restore the linked checkout's previous hook routing, first confirm worktree-specific configuration is still enabled. If there was no prior local override, run `git config --worktree --unset core.hooksPath`. Otherwise restore the recorded value with `git config --worktree core.hooksPath <previous-path>`. Verify the resolved directory and rerun its checks before relying on the restored routing.
+
+Restoring hook routing leaves the repository-wide `extensions.worktreeConfig` setting in place, including after an interruption. If you enabled it and need to undo that separately, have the repository owner check for `worktree` entries in `git config --show-scope --name-only --list` in every checkout while the extension is enabled. Coordinate with every affected worktree and use Git's worktree configuration instructions to restore any moved settings. Restore the original shared setting only when no checkout still depends on the extension. If it was absent, remove it with `git config --local --unset extensions.worktreeConfig`. If it was explicitly off, restore that value.

@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { loadSettings } from '../../lib/shared/config.js';
-import { pillarNames, registeredRuleIds } from '../../lib/shared/reporting/pillars.js';
+import { configuredRuleIds, pillarNames } from '../../lib/shared/reporting/pillar-rules.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { JsonFileMap } from '../types/project-files.js';
@@ -275,10 +275,10 @@ test('invalid configuration exits 2 and names every bad key', (context) => {
   assert.match(unknownIgnore.stderr, /Unknown rule id: no-such-rule/);
 });
 
-test('the shipped schema lists exactly the registered rule ids and config keys', () => {
+test('the shipped schema lists exactly the configurable rule ids and config keys', () => {
   const schemaFile = packagePath('schema/loadwise.config.schema.json');
   const schema = JSON.parse(fs.readFileSync(schemaFile, 'utf8'));
-  const ruleIds = [...registeredRuleIds()].sort();
+  const ruleIds = [...configuredRuleIds()].sort();
   assert.deepEqual([...schema.properties.rules.propertyNames.enum].sort(), ruleIds);
   assert.deepEqual([...schema.properties.overrides.items.properties.rules.propertyNames.enum].sort(), ruleIds);
   assert.deepEqual(schema.properties.checkers.items.enum, [...pillarNames]);
@@ -290,7 +290,21 @@ test('the shipped schema lists exactly the registered rule ids and config keys',
     'overrides',
     'performance',
     'rules',
+    'security',
   ]);
+});
+
+test('the bundled standalone polyglot rules are configurable', () => {
+  const configurable = configuredRuleIds();
+  for (const pillar of ['performance', 'reliability', 'security']) {
+    const directory = packagePath('polyglot', pillar, 'rules');
+    for (const name of fs.readdirSync(directory).filter((entry) => entry.endsWith('.yml'))) {
+      const rules = fs.readFileSync(path.join(directory, name), 'utf8');
+      for (const [, id] of rules.matchAll(/^id:[ \t]+([\w-]+)[ \t]*\r?$/gm)) {
+        assert.ok(configurable.has(id), `${pillar}/${name} rule ${id} is missing from config`);
+      }
+    }
+  }
 });
 
 test('the config schema enforces per-rule option keys matching ruleOptionSchemas', async () => {

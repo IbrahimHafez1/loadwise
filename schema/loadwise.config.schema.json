@@ -2,6 +2,24 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "loadwise.config.json",
   "type": "object",
+  "definitions": {
+    "projectRelativeFolder": {
+      "type": "string",
+      "description": "A project-relative folder, or . for the project root.",
+      "anyOf": [
+        {
+          "pattern": "^\\.(?:[/\\\\]\\.[/\\\\]?)?$"
+        },
+        {
+          "pattern": "^(?:\\.[/\\\\])?[^/\\\\\\u0000]+(?:[/\\\\][^/\\\\\\u0000]+)*[/\\\\]?$",
+          "not": {
+            "$comment": "The runtime trims a trailing separator only when it follows a character matched by JavaScript's dot.",
+            "pattern": "^(?:(?:\\.[/\\\\])?[A-Za-z]:|\\.\\.(?:[/\\\\]|$)|\\.[/\\\\]?$)|[/\\\\]\\.{1,2}(?:[/\\\\]|$)|[\\r\\n\\u2028\\u2029][/\\\\]$"
+          }
+        }
+      ]
+    }
+  },
   "properties": {
     "$schema": {
       "type": "string"
@@ -29,16 +47,19 @@
           "a11y-aria-hidden-focus",
           "a11y-button-missing-type",
           "a11y-clickable-non-interactive",
+          "a11y-data-table-missing-headers",
           "a11y-heading-level-skipped",
           "a11y-html-missing-lang",
           "a11y-iframe-missing-title",
           "a11y-img-missing-alt",
           "a11y-input-missing-autocomplete",
           "a11y-invalid-aria",
+          "a11y-invalid-id-reference",
           "a11y-link-text-not-descriptive",
           "a11y-media-autoplay",
           "a11y-missing-form-label",
           "a11y-positive-tabindex",
+          "a11y-svg-image-missing-name",
           "a11y-viewport-zoom-disabled",
           "angular-bypass-security-trust",
           "angular-default-change-detection",
@@ -52,7 +73,9 @@
           "array-repeated-find",
           "array-repeated-membership",
           "assignment-in-condition",
+          "async-array-predicate",
           "async-callback-unhandled-rejection",
+          "async-promise-executor",
           "async-route-unhandled-rejection",
           "auth-route-without-rate-limit",
           "await-before-early-exit",
@@ -70,7 +93,15 @@
           "cors-origin-regex-unanchored",
           "count-then-page-serial",
           "crlf-unsafe-line-split",
+          "csharp-async-void",
           "csharp-binaryformatter-request-deserialization",
+          "csharp-disposable-without-using",
+          "csharp-ef-count-materialized",
+          "csharp-ef-from-sql-raw",
+          "csharp-ef-query-in-loop",
+          "csharp-fixed-regex-in-loop",
+          "csharp-process-start",
+          "csharp-string-concat-in-loop",
           "data-access-boundary",
           "database-error-in-response",
           "db-duplicate-index",
@@ -85,6 +116,7 @@
           "dependency-known-vulnerability",
           "deprecated-node-api",
           "discarded-error-result",
+          "discarded-signature-verification-result",
           "dockerfile-add-remote-url",
           "dockerfile-runs-as-root",
           "dockerfile-secret-in-build",
@@ -118,6 +150,16 @@
           "folder-boundary",
           "frontend-barrel-heavy-import",
           "frontend-storage-secret-token",
+          "go-defer-before-error-check",
+          "go-error-discarded",
+          "go-exec-command-shell",
+          "go-fixed-regexp-in-loop",
+          "go-sql-query-in-loop",
+          "go-sql-rows-leaked",
+          "go-sql-rows-unchecked-err",
+          "go-sql-sprintf-injection",
+          "go-string-concat-in-loop",
+          "go-tls-insecure-skip-verify",
           "graphql-batching-unbounded",
           "graphql-introspection-enabled",
           "graphql-n-plus-one-resolver",
@@ -137,7 +179,14 @@
           "insecure-random-for-secret",
           "interval-not-cleared",
           "invalid-typeof-comparison",
+          "java-fixed-regex-in-loop",
+          "java-jdbc-query-in-loop",
           "java-objectinputstream-request-deserialization",
+          "java-resource-without-try",
+          "java-runtime-exec",
+          "java-shared-date-format",
+          "java-sql-string-concat",
+          "java-string-concat-in-loop",
           "json-parse-unguarded",
           "json-roundtrip-clone",
           "json-stringify-in-loop",
@@ -171,6 +220,7 @@
           "migration-mysql-table-copy",
           "migration-not-null-without-default",
           "migration-set-not-null-scan",
+          "migration-table-access-exclusive-lock",
           "migration-table-rewrite-command",
           "migration-unparsed",
           "migration-volatile-default",
@@ -183,6 +233,7 @@
           "nest-validation-without-whitelist",
           "next-image-any-remote-host",
           "next-server-env-in-client",
+          "next-server-fetch-waterfall",
           "node-event-listener-leak",
           "node-sync-compression-in-async",
           "node-sync-crypto-in-async",
@@ -212,6 +263,7 @@
           "pg-top-k-materialization",
           "pg-transaction-on-pool",
           "pg-unreleased-checkout",
+          "php-eloquent-query-in-loop",
           "plaintext-password-storage",
           "pool-created-per-request-or-item",
           "pool-without-connection-timeout",
@@ -232,6 +284,20 @@
           "promise-combinator-serial-await",
           "promise-return-escapes-catch",
           "prototype-pollution",
+          "python-bare-except",
+          "python-blocking-sleep-in-async",
+          "python-copy-growing-list",
+          "python-fixed-regex-in-loop",
+          "python-insecure-deserialization",
+          "python-interactive-debugger",
+          "python-n-plus-one-orm-loop",
+          "python-requests-tls-verify-disabled",
+          "python-sqlite-unbound-value",
+          "python-subprocess-shell-true",
+          "python-swallowed-exception",
+          "python-sync-requests-in-async",
+          "python-unbounded-comprehension",
+          "python-unsafe-yaml-load",
           "query-mutates-state",
           "query-runner-not-released",
           "queue-add-in-loop",
@@ -257,9 +323,18 @@
           "regex-from-input",
           "repeated-workbook-decode",
           "request-number-unvalidated",
+          "request-selected-executable",
           "retry-without-backoff",
           "return-in-finally",
           "return-newline",
+          "ruby-active-record-query-in-loop",
+          "rust-clone-in-loop",
+          "rust-command-shell",
+          "rust-fixed-regex-in-loop",
+          "rust-format-in-loop",
+          "rust-reqwest-danger-accept-invalid-certs",
+          "rust-unsafe-raw-pointer-deref",
+          "rust-unwrap-in-production",
           "secret-compared-non-constant-time",
           "secret-in-log",
           "secret-in-url-query",
@@ -280,6 +355,7 @@
           "switch-not-exhaustive",
           "template-autoescape-disabled",
           "template-injection",
+          "template-raw-html-binding",
           "test-cleanup-after-await",
           "throw-non-error",
           "tls-verification-disabled",
@@ -606,16 +682,19 @@
                 "a11y-aria-hidden-focus",
                 "a11y-button-missing-type",
                 "a11y-clickable-non-interactive",
+                "a11y-data-table-missing-headers",
                 "a11y-heading-level-skipped",
                 "a11y-html-missing-lang",
                 "a11y-iframe-missing-title",
                 "a11y-img-missing-alt",
                 "a11y-input-missing-autocomplete",
                 "a11y-invalid-aria",
+                "a11y-invalid-id-reference",
                 "a11y-link-text-not-descriptive",
                 "a11y-media-autoplay",
                 "a11y-missing-form-label",
                 "a11y-positive-tabindex",
+                "a11y-svg-image-missing-name",
                 "a11y-viewport-zoom-disabled",
                 "angular-bypass-security-trust",
                 "angular-default-change-detection",
@@ -629,7 +708,9 @@
                 "array-repeated-find",
                 "array-repeated-membership",
                 "assignment-in-condition",
+                "async-array-predicate",
                 "async-callback-unhandled-rejection",
+                "async-promise-executor",
                 "async-route-unhandled-rejection",
                 "auth-route-without-rate-limit",
                 "await-before-early-exit",
@@ -647,7 +728,15 @@
                 "cors-origin-regex-unanchored",
                 "count-then-page-serial",
                 "crlf-unsafe-line-split",
+                "csharp-async-void",
                 "csharp-binaryformatter-request-deserialization",
+                "csharp-disposable-without-using",
+                "csharp-ef-count-materialized",
+                "csharp-ef-from-sql-raw",
+                "csharp-ef-query-in-loop",
+                "csharp-fixed-regex-in-loop",
+                "csharp-process-start",
+                "csharp-string-concat-in-loop",
                 "data-access-boundary",
                 "database-error-in-response",
                 "db-duplicate-index",
@@ -662,6 +751,7 @@
                 "dependency-known-vulnerability",
                 "deprecated-node-api",
                 "discarded-error-result",
+                "discarded-signature-verification-result",
                 "dockerfile-add-remote-url",
                 "dockerfile-runs-as-root",
                 "dockerfile-secret-in-build",
@@ -695,6 +785,16 @@
                 "folder-boundary",
                 "frontend-barrel-heavy-import",
                 "frontend-storage-secret-token",
+                "go-defer-before-error-check",
+                "go-error-discarded",
+                "go-exec-command-shell",
+                "go-fixed-regexp-in-loop",
+                "go-sql-query-in-loop",
+                "go-sql-rows-leaked",
+                "go-sql-rows-unchecked-err",
+                "go-sql-sprintf-injection",
+                "go-string-concat-in-loop",
+                "go-tls-insecure-skip-verify",
                 "graphql-batching-unbounded",
                 "graphql-introspection-enabled",
                 "graphql-n-plus-one-resolver",
@@ -714,7 +814,14 @@
                 "insecure-random-for-secret",
                 "interval-not-cleared",
                 "invalid-typeof-comparison",
+                "java-fixed-regex-in-loop",
+                "java-jdbc-query-in-loop",
                 "java-objectinputstream-request-deserialization",
+                "java-resource-without-try",
+                "java-runtime-exec",
+                "java-shared-date-format",
+                "java-sql-string-concat",
+                "java-string-concat-in-loop",
                 "json-parse-unguarded",
                 "json-roundtrip-clone",
                 "json-stringify-in-loop",
@@ -748,6 +855,7 @@
                 "migration-mysql-table-copy",
                 "migration-not-null-without-default",
                 "migration-set-not-null-scan",
+                "migration-table-access-exclusive-lock",
                 "migration-table-rewrite-command",
                 "migration-unparsed",
                 "migration-volatile-default",
@@ -760,6 +868,7 @@
                 "nest-validation-without-whitelist",
                 "next-image-any-remote-host",
                 "next-server-env-in-client",
+                "next-server-fetch-waterfall",
                 "node-event-listener-leak",
                 "node-sync-compression-in-async",
                 "node-sync-crypto-in-async",
@@ -789,6 +898,7 @@
                 "pg-top-k-materialization",
                 "pg-transaction-on-pool",
                 "pg-unreleased-checkout",
+                "php-eloquent-query-in-loop",
                 "plaintext-password-storage",
                 "pool-created-per-request-or-item",
                 "pool-without-connection-timeout",
@@ -809,6 +919,20 @@
                 "promise-combinator-serial-await",
                 "promise-return-escapes-catch",
                 "prototype-pollution",
+                "python-bare-except",
+                "python-blocking-sleep-in-async",
+                "python-copy-growing-list",
+                "python-fixed-regex-in-loop",
+                "python-insecure-deserialization",
+                "python-interactive-debugger",
+                "python-n-plus-one-orm-loop",
+                "python-requests-tls-verify-disabled",
+                "python-sqlite-unbound-value",
+                "python-subprocess-shell-true",
+                "python-swallowed-exception",
+                "python-sync-requests-in-async",
+                "python-unbounded-comprehension",
+                "python-unsafe-yaml-load",
                 "query-mutates-state",
                 "query-runner-not-released",
                 "queue-add-in-loop",
@@ -834,9 +958,18 @@
                 "regex-from-input",
                 "repeated-workbook-decode",
                 "request-number-unvalidated",
+                "request-selected-executable",
                 "retry-without-backoff",
                 "return-in-finally",
                 "return-newline",
+                "ruby-active-record-query-in-loop",
+                "rust-clone-in-loop",
+                "rust-command-shell",
+                "rust-fixed-regex-in-loop",
+                "rust-format-in-loop",
+                "rust-reqwest-danger-accept-invalid-certs",
+                "rust-unsafe-raw-pointer-deref",
+                "rust-unwrap-in-production",
                 "secret-compared-non-constant-time",
                 "secret-in-log",
                 "secret-in-url-query",
@@ -857,6 +990,7 @@
                 "switch-not-exhaustive",
                 "template-autoescape-disabled",
                 "template-injection",
+                "template-raw-html-binding",
                 "test-cleanup-after-await",
                 "throw-non-error",
                 "tls-verification-disabled",
@@ -1179,7 +1313,30 @@
           "type": "object"
         },
         "parallelReads": {
-          "type": "array"
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "type": "string",
+                "description": "A stable module specifier for the read functions.",
+                "pattern": "^(?:#|@(?:[\\w-][\\w.-]*)?/)?[\\w-][\\w.-]*(?:/[\\w-][\\w.-]*)*$"
+              },
+              "exports": {
+                "type": "array",
+                "description": "Distinct named exports that can be read independently.",
+                "minItems": 2,
+                "uniqueItems": true,
+                "items": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z_$][\\w$]*$"
+                }
+              }
+            },
+            "required": ["from", "exports"],
+            "additionalProperties": false
+          }
         },
         "fireAndForget": {
           "type": "array",
@@ -1193,6 +1350,27 @@
       "minProperties": 1,
       "additionalProperties": false
     },
+    "security": {
+      "type": "object",
+      "description": "Optional trusted imports for review guidance on security findings.",
+      "properties": {
+        "trustedBindings": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "type": "object",
+            "properties": {
+              "module": { "type": "string", "pattern": "^[A-Za-z0-9_@./:#-]+$" },
+              "export": { "type": "string", "pattern": "^[A-Za-z_$][A-Za-z0-9_$]*$" },
+              "use": { "enum": ["auth-route-middleware", "redirect-target-predicate"] }
+            },
+            "required": ["module", "export", "use"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "additionalProperties": false
+    },
     "maintainability": {
       "type": "object",
       "description": "The content of the maintainability policy file.",
@@ -1204,7 +1382,25 @@
           }
         },
         "boundaries": {
-          "type": "array"
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "$ref": "#/definitions/projectRelativeFolder"
+              },
+              "disallow": {
+                "type": "array",
+                "description": "Folders that source files under from may not import.",
+                "minItems": 1,
+                "items": {
+                  "$ref": "#/definitions/projectRelativeFolder"
+                }
+              }
+            },
+            "required": ["from", "disallow"],
+            "additionalProperties": false
+          }
         },
         "placement": {
           "type": "array"
