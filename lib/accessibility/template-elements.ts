@@ -118,6 +118,30 @@ function isWhitespace(character: string | undefined): boolean {
   return character === ' ' || character === '\n' || character === '\t' || character === '\r' || character === '\f';
 }
 
+function selfClosesTag(
+  dialect: TemplateDialect,
+  stack: readonly OpenElement[],
+  tagName: string,
+  isSelfClosing: boolean,
+): boolean {
+  if (!isSelfClosing) return false;
+  // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
+  if (dialect !== 'html' || foreignContentRoots.has(tagName)) return true;
+  // foreignObject and MathML text integration points parse their content as HTML, so the slash is ignored.
+  const rootIndex = stack.findLastIndex((ancestor) => foreignContentRoots.has(ancestor.tagName));
+  if (rootIndex < 0) return false;
+  const integrationPoints = htmlIntegrationPointsByRoot[stack[rootIndex].tagName];
+  return !stack.slice(rootIndex + 1).some((ancestor) => integrationPoints?.has(ancestor.tagName));
+}
+
+function endsAttributeName(text: string, index: number): boolean {
+  const character = text[index];
+  if (isWhitespace(character) || character === '=' || character === '>') return true;
+  return character === '/' && text[index + 1] === '>';
+}
+
+const rawTextClosers = ['</script', '</style', '</textarea', '</title'];
+
 type PositionAt = (offset: number) => { line: number; column: number };
 
 class TemplateParser {
@@ -236,9 +260,47 @@ class TemplateParser {
     if (this.text.startsWith('<!--', at)) return this.skipUntil('-->', at + 4);
     if (this.text.startsWith('<![CDATA[', at)) return this.skipUntil(']]>', at + 9);
     if (following === '!') return this.skipUntil('>', at + 2);
+    if (isServerHtml && following === '/' && this.text[at + 2] === '{') return this.skipUntil('>', at + 3);
+    if (isServerHtml && following === '{') return this.skipDynamicTag(at);
     if (following === '/' && /[A-Za-z]/.test(this.text[at + 2] ?? '')) return this.readEndTag(at);
     if (/[A-Za-z]/.test(following ?? '')) return this.readStartTag(at, sfcWrapper);
     return -1;
+  }
+
+  /**
+   * Skips `<{...}>` and its uncertain body. The body ends at the dynamic closing tag that balances the opening one; without it,
+   * at the first literal raw-text closer, because the dynamic name may be `script` or `style` and a `/` does not
+   * self-close those.
+   */
+  private skipDynamicTag(at: number): number {
+    const parsed = this.parseAttributes(at + 1);
+    const closeStart = this.matchingDynamicCloser(parsed.next);
+    if (closeStart !== -1) return this.skipUntil('>', closeStart + 3);
+    if (parsed.isSelfClosing) return parsed.next;
+    const rawTextCloser = rawTextClosers
+      .map((closer) => this.indexWithin(closer, parsed.next))
+      .filter((index) => index !== -1)
+      .sort((first, second) => first - second)[0];
+    return rawTextCloser === undefined ? parsed.next : this.skipUntil('>', rawTextCloser);
+  }
+
+  /** The `</{` that closes the dynamic tag opened just before `from`, stepping over balanced dynamic tags inside. */
+  private matchingDynamicCloser(from: number): number {
+    let depth = 1;
+    for (let cursor = from; ;) {
+      const opener = this.indexWithin('<{', cursor);
+      const closer = this.indexWithin('</{', cursor);
+      if (closer === -1) return -1;
+      if (opener === -1 || closer < opener) {
+        depth--;
+        if (depth === 0) return closer;
+        cursor = closer + 3;
+        continue;
+      }
+      const nested = this.parseAttributes(opener + 1);
+      if (!nested.isSelfClosing) depth++;
+      cursor = nested.next;
+    }
   }
 
   private readBrace(at: number): number {
@@ -388,7 +450,7 @@ class TemplateParser {
     // The SFC block itself is outside the compiled content.
     if (this.top().vuePre || (!sfcWrapper && parsed.vuePre)) frame.vuePre = true;
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
-    const selfCloses = this.selfClosesTag(tagName, parsed.isSelfClosing);
+    const selfCloses = selfClosesTag(this.dialect, this.stack, tagName, parsed.isSelfClosing);
     const hasNoChildren = selfCloses || (isIntrinsicLower && voidElements.has(tagName));
     const isTooDeep = this.stack.length > maxOpenElements;
     if (isTooDeep && !hasNoChildren && this.observers?.rawHtml) throw new TemplateNestingLimitError();
@@ -406,17 +468,6 @@ class TemplateParser {
     }
     this.stack.push(frame);
     return parsed.next;
-  }
-
-  private selfClosesTag(tagName: string, isSelfClosing: boolean): boolean {
-    if (!isSelfClosing) return false;
-    // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
-    if (this.dialect !== 'html' || foreignContentRoots.has(tagName)) return true;
-    // foreignObject and MathML text integration points parse their content as HTML, so the slash is ignored.
-    const rootIndex = this.stack.findLastIndex((ancestor) => foreignContentRoots.has(ancestor.tagName));
-    if (rootIndex < 0) return false;
-    const integrationPoints = htmlIntegrationPointsByRoot[this.stack[rootIndex].tagName];
-    return !this.stack.slice(rootIndex + 1).some((ancestor) => integrationPoints?.has(ancestor.tagName));
   }
 
   private setFrameStaticText(
@@ -503,7 +554,7 @@ class TemplateParser {
     }
     if (this.dialect === 'svelte' && this.text[index] === '{') return this.readSvelteTagBrace(index, parsed);
     let nameEnd = index;
-    while (nameEnd < this.end && !this.endsAttributeName(nameEnd)) nameEnd++;
+    while (nameEnd < this.end && !endsAttributeName(this.text, nameEnd)) nameEnd++;
     if (nameEnd === index) return index + 1;
     const rawName = this.text.slice(index, nameEnd);
     if (this.dialect === 'vue' && rawName === 'v-pre') parsed.vuePre = true;
@@ -520,12 +571,6 @@ class TemplateParser {
     }
     this.record(parsed, index, normalizeAttribute(this.dialect, rawName, value, isBraced));
     return next;
-  }
-
-  private endsAttributeName(index: number): boolean {
-    const character = this.text[index];
-    if (isWhitespace(character) || character === '=' || character === '>') return true;
-    return character === '/' && this.text[index + 1] === '>';
   }
 
   private skipServerMarkerInTag(index: number): number {

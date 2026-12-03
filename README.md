@@ -165,12 +165,15 @@ Set `LOADWISE_SCAN_CACHE_DEBUG=1` to see per-checker hits, misses, bypasses and 
 ```bash
 npx loadwise fix                                  # preview automatic edits
 npx loadwise fix --apply                          # apply automatic edits
+npx loadwise fix --interactive                    # approve fixes one finding at a time
 npx loadwise fix --all                            # generated edits eligible for bulk application
 npx loadwise fix --all performance security       # only the named checkers
 npx loadwise fix --all --dry-run                  # preview all edits eligible for bulk application
 ```
 
 A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
+
+Run `loadwise fix --interactive` in a terminal to preview all hunks for each finding. Enter `y` to approve, `n` to skip, or `a` to approve the remaining automatic edits. Review-marked edits each need their own `y`. Enter `q` or end input to stop prompting and apply the approved edits. Scope, source and type checks still apply before writing.
 
 Use the same directory, project configuration, workspace, and changed-line selection when going from a scan to a fix:
 

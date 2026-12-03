@@ -22,6 +22,21 @@ function initAgent(root: string, ...args: string[]) {
   return spawnSync(process.execPath, [bin, 'agent', 'init', ...args], { cwd: root, encoding: 'utf8' });
 }
 
+test('agent history accepts --json and reports usage errors without crash text', (context) => {
+  const root = tempRoot(context);
+  const history = (...args: string[]) =>
+    spawnSync(process.execPath, [bin, 'agent', 'history', ...args], { cwd: root, encoding: 'utf8' });
+  const accepted = history('--json');
+  assert.equal(accepted.status, 0, accepted.stderr);
+  assert.deepEqual(Object.keys(JSON.parse(accepted.stdout)).sort(), ['enabled', 'reviews', 'runs']);
+  for (const args of [['--bogus'], ['nonsense']]) {
+    const invalid = history(...args);
+    assert.equal(invalid.status, 2);
+    assert.match(invalid.stderr, /agent history/);
+    assert.doesNotMatch(invalid.stderr, /Unexpected Loadwise error|report-crashes/);
+  }
+});
+
 test('MCP configuration pins the executable and project even when the client starts elsewhere', (context) => {
   const root = tempRoot(context);
   const project = path.join(root, 'project with spaces');
