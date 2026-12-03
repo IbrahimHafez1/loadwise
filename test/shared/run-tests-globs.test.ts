@@ -16,7 +16,12 @@ const notRunByTestScript = new Set([
 ]);
 
 // Folders the tsconfig excludes hold fixture sources, not tests; fixture projects may install node_modules.
-const skippedFolders = new Set(['node_modules', 'test/performance/fixtures', 'test/performance/integration/orms']);
+const skippedFolders = new Set([
+  'node_modules',
+  'bench/recall/cases',
+  'test/performance/fixtures',
+  'test/performance/integration/orms',
+]);
 
 function testSources(folder: string): string[] {
   const sources: string[] = [];
@@ -30,7 +35,7 @@ function testSources(folder: string): string[] {
 }
 
 const runnerGlobs = testFiles.map((glob) => ({ glob, expression: globExpression(glob) }));
-const compiledTests = testSources('test').map((source) => ({
+const compiledTests = ['test', 'bench'].flatMap(testSources).map((source) => ({
   source,
   compiled: `dist/${source.replace(/\.ts$/, '.js')}`,
 }));
@@ -48,6 +53,13 @@ test('every test file is run by a runner glob unless deliberately left out', () 
     [...notRunByTestScript].filter((source) => !unmatched.includes(source)),
     [],
   );
+});
+
+test('a discovered test is assigned to just one runner glob', () => {
+  const duplicate = compiledTests
+    .filter(({ compiled }) => runnerGlobs.filter(({ expression }) => expression.test(compiled)).length > 1)
+    .map(({ source }) => source);
+  assert.deepEqual(duplicate, []);
 });
 
 test('every runner glob matches an existing test file', () => {
@@ -112,13 +124,14 @@ test('Node unhandled-rejection mode accepts separate and inline values before te
   const { fixtures, runTests } = runnerFixture(context);
   const selected = fixtures[0];
   for (const args of [
-    ['--unhandled-rejections', 'strict'],
+    ['--unhandled-rejections', 'strict', selected.file],
     ['--unhandled-rejections=strict', '--', selected.file],
   ]) {
     const run = runTests('--test-concurrency', '1', '--test-name-pattern', selected.name + '$', ...args);
     assert.ifError(run.error);
     assert.equal(run.status, 0, run.stderr);
     assert.match(run.stdout, new RegExp(`^ok \\d+ - ${selected.name}$`, 'm'));
+    assert.match(run.stdout, /^# tests 1$/m);
   }
 });
 

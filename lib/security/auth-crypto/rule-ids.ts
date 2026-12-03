@@ -4,6 +4,7 @@
 export default {
   'auth-route-without-rate-limit': { needs: 'syntax' },
   'bcrypt-low-cost': { needs: 'import' },
+  'discarded-signature-verification-result': { needs: 'import' },
   'hardcoded-secret': { needs: 'syntax' },
   'insecure-cipher': { needs: 'import' },
   'insecure-random-for-secret': { needs: 'syntax' },

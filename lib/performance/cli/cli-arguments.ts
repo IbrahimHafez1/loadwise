@@ -28,7 +28,7 @@ In a monorepo root without one, every workspace package (package.json "workspace
 A loadwise.config.json beside the selected config (or in the working directory for explicit files) supplies the query policy in its "performance" section; --policy names a policy file instead. Its ignore, rules and overrides filter the findings; --loadwise-config names another file.
 --fix shows each available code fix and asks before applying it; --fix --yes applies eligible fixes without asking.
 --fix --only id1,id2 applies exactly those findings' fixes without asking; with --json it prints { applied, alreadyApplied, failed }.
---fix adds a "// Loadwise <rule-id>: <why>" comment above each fixed statement and formats the changed lines with the project's Prettier; --no-comments and --no-format turn these off.
+--fix adds a "// Loadwise <rule-id>: <why>" comment above each fixed statement and formats the changed lines with the project's formatter; --no-comments and --no-format turn these off.
 Every finding has a stable id (shown as #id); a failed --only id exits 2.
 --write-baseline records the current findings in loadwise-baseline.json (or the given file); --baseline hides them so only new findings are reported and reports how many were hidden.
 The baseline file has one section per checker, shared with loadwise maint and loadwise check; entries are matched by rule, file and flagged code, not line number.

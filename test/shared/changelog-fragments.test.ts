@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { foldFragments, parseFragment, readFragments } from '../../scripts/changelog.js';
+import { foldFragments, parseFragment, readFragments, releaseLinks } from '../../scripts/changelog.js';
 import type { TestContext } from 'node:test';
 import { packageRoot } from '../../lib/shared/package-root.js';
 import { tempDirectory } from './temp-project.js';
@@ -37,6 +37,31 @@ const sampleChangelog = [
 function fragmentText(section: string, body: string): string {
   return `---\nsection: ${section}\n---\n\n${body}\n`;
 }
+
+test('release references use existing tags and preserve notes on repeated generation', () => {
+  const original = sampleChangelog.replace('## [1.0.0]', '## [1.1.0]\n\n- Another release.\n\n## [1.0.0]');
+  const tags = new Set(['v1.1.0', 'v1.0.0']);
+  const generated = releaseLinks(original, tags);
+  assert.match(generated, /\[Unreleased\]: .*\/compare\/v1\.1\.0\.\.\.main/);
+  assert.match(generated, /\[1\.1\.0\]: .*\/compare\/v1\.0\.0\.\.\.v1\.1\.0/);
+  assert.match(generated, /\[1\.0\.0\]: .*\/releases\/tag\/v1\.0\.0/);
+  assert.match(generated, /<!-- loadwise:release-links:start -->\n\n\[Unreleased\]/);
+  assert.match(generated, /\/releases\/tag\/v1\.0\.0\n\n<!-- loadwise:release-links:end -->/);
+  const futureRelease = original.replace('## [Unreleased]', '## [Unreleased]\n\n## [1.2.0]');
+  assert.doesNotMatch(releaseLinks(futureRelease, tags), /\[1\.2\.0\]:/);
+  assert.ok(generated.includes('- Another release.'));
+  const withHandwrittenTail = generated + '\nHandwritten footer.\n';
+  assert.equal(releaseLinks(withHandwrittenTail, tags), withHandwrittenTail);
+});
+
+test('release references survive a checkout with only the latest tag', () => {
+  const original = sampleChangelog.replace('## [1.0.0]', '## [1.2.0]\n\n## [1.1.0]\n\n## [1.0.0]');
+  const generated = releaseLinks(original, new Set(['v1.2.0', 'v1.1.0', 'v1.0.0']));
+  assert.match(generated, /\[1\.2\.0\]: .*\/compare\/v1\.1\.0\.\.\.v1\.2\.0/);
+  assert.match(generated, /\[1\.1\.0\]: .*\/compare\/v1\.0\.0\.\.\.v1\.1\.0/);
+  assert.match(generated, /\[1\.0\.0\]: .*\/releases\/tag\/v1\.0\.0/);
+  assert.equal(releaseLinks(generated, new Set(['v1.2.0'])), generated);
+});
 
 function project(context: TestContext, fragments: Record<string, string>): string {
   const root = tempDirectory(context, 'loadwise-changelog-');
