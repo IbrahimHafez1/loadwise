@@ -99,6 +99,20 @@ test('listener leak skips one listener per emitter in a top-level loop over a fi
       for (const child of [first, second]) {
         child.on('error', () => {}); // report
       }
+    }
+    const grown = [first, second];
+    grown.push(first);
+    for (const child of grown) {
+      child.on('error', () => {}); // report
+    }
+    for (let child of [first, second]) {
+      child = first;
+      child.on('error', () => {}); // report
+    }
+    const wrapped = { bus: first };
+    const alias = { bus: first };
+    for (const child of [wrapped, alias]) {
+      child.bus.on('error', () => {}); // report
     }`;
   const expected = source.split('\n').flatMap((line, index) => (line.includes('// report') ? [index + 1] : []));
   assert.deepEqual(
