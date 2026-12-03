@@ -521,6 +521,19 @@ function isKnexFactory(created: CallExpression | NewExpression, context: Securit
   return ts.isCallExpression(created) && context.libraryCall(created)?.module === 'knex';
 }
 
+// `<base>.knex.raw(...)` where nothing types `<base>`: an untyped (implicit `any`) dependency such as
+// a destructured plain-JS constructor parameter. An explicit annotation, even `any`, keeps it quiet.
+function isUntypedKnexMember(receiver: Expression | undefined, context: SecurityRuleContext): boolean {
+  const member = receiver && ts.skipOuterExpressions(receiver);
+  if (!member || !ts.isPropertyAccessExpression(member) || ts.isOptionalChain(member) || member.name.text !== 'knex')
+    return false;
+  const base = member.expression;
+  if (!(context.checker.getTypeAtLocation(base).flags & ts.TypeFlags.Any)) return false;
+  const baseName = ts.isPropertyAccessExpression(base) ? base.name : base;
+  const declarations = context.checker.getSymbolAtLocation(baseName)?.declarations ?? [];
+  return declarations.every((declaration) => !('type' in declaration && declaration.type));
+}
+
 function knexText(
   call: CallExpression,
   method: string,
@@ -535,6 +548,7 @@ function knexText(
   if (library?.module) return;
   const declared = declaredPropertyTypeImport(receiver, context.checker);
   if (declared?.module === 'knex' && declared.exported === 'Knex') return call.arguments[0];
+  if (isUntypedKnexMember(receiver, context)) return call.arguments[0];
 }
 
 function isMysqlModule(module: string | undefined) {

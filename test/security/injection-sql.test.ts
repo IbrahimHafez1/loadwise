@@ -242,6 +242,26 @@ test('an unresolved formatter does not become Knex through a same-shaped builder
   assert.deepEqual(sqlFindings(source), []);
 });
 
+test('an untyped dependency member named knex identifies composed text', () => {
+  const source = [
+    'export class Storage {',
+    '  #db;',
+    '  constructor({ db }) { this.#db = db; }',
+    '  save(rows) {',
+    '    const changes = rows.map(row => `WHEN TRUE THEN ${row.label}`).join(" ");',
+    '    const sql = `SELECT CASE ${changes} END WHERE id = ?`;',
+    '    this.#db.knex.raw(sql, rows.map(row => row.id));',
+    '    this.#db.knex.raw("select ?", [rows[0].id]);',
+    '    this.#db.other.raw(`select ${rows[0].label}`);',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    sqlFindings(source).map(([ruleId, line]) => [ruleId, line]),
+    [['knex-raw-dynamic-text', 7]],
+  );
+});
+
 test('mysql pool queries with request text are reported; placeholders are not', () => {
   const source = route(
     [
