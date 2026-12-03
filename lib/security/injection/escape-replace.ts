@@ -13,6 +13,7 @@ import type {
   FunctionExpression,
   Identifier,
   Node,
+  ParameterDeclaration,
   SourceFile,
 } from 'typescript';
 import type { SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
@@ -259,21 +260,46 @@ function singleReturnedExpression(
   return value ? { mapper, returned: value } : undefined;
 }
 
+// The first parameter of a map callback, when nothing can rebind it or change what it holds. Extra plain
+// parameters (index, array) cannot change the returned element.
+function plainMapElement(mapper: ArrowFunction | FunctionExpression): ParameterDeclaration | undefined {
+  const [element] = mapper.parameters;
+  const isPlain = (parameter: ParameterDeclaration) =>
+    ts.isIdentifier(parameter.name) && !parameter.dotDotDotToken && !parameter.initializer;
+  return element && mapper.parameters.every(isPlain) ? element : undefined;
+}
+
+function isElementReference(node: Expression, element: ParameterDeclaration, context: SecurityRuleContext) {
+  return ts.isIdentifier(node) && context.checker.getSymbolAtLocation(node)?.declarations?.includes(element) === true;
+}
+
 function returnsUnchangedElement(callback: Expression | undefined, context: SecurityRuleContext): boolean {
   const result = singleReturnedExpression(callback);
-  if (!result) return false;
-  const { mapper, returned } = result;
-  const [element] = mapper.parameters;
-  if (
-    !element ||
-    mapper.parameters.length !== 1 ||
-    !ts.isIdentifier(element.name) ||
-    element.dotDotDotToken ||
-    element.initializer
-  )
-    return false;
+  const element = result && plainMapElement(result.mapper);
+  return !!element && isElementReference(result.returned, element, context);
+}
+
+// Whether a call chain starts from the callback element, such as `line.trim().replaceAll('\', ...)`.
+function startsFromElement(expression: Expression, element: ParameterDeclaration, context: SecurityRuleContext) {
+  let current = unwrap(expression);
+  while (ts.isCallExpression(current)) {
+    const receiver = methodName(current)?.receiver;
+    const input = receiver ?? (ts.isIdentifier(unwrap(current.expression)) ? current.arguments[0] : undefined);
+    if (!input) return false;
+    current = unwrap(input);
+  }
+  return isElementReference(current, element, context);
+}
+
+// A map callback that returns a call chain on its element escapes backslashes when that chain does.
+function mapperEscapes(callback: Expression | undefined, walk: ChainWalk, next: (part: Expression) => EscapeEvidence) {
+  const result = singleReturnedExpression(callback);
+  const element = result && plainMapElement(result.mapper);
   return (
-    ts.isIdentifier(returned) && context.checker.getSymbolAtLocation(returned)?.declarations?.includes(element) === true
+    !!element &&
+    ts.isCallExpression(result.returned) &&
+    startsFromElement(result.returned, element, walk.context) &&
+    next(result.returned) === true
   );
 }
 
@@ -303,6 +329,7 @@ function escapedByCall(
   if (!nameNode || !declaredInDefaultLibrary(nameNode, walk.context)) return true;
   if (method?.name === 'map' && isStandardArrayCall(call, walk.context.checker)) {
     if (returnsBackslashFreeLiteral(call.arguments[0], walk.context)) return true;
+    if (mapperEscapes(call.arguments[0], walk, next)) return true;
     if (!returnsUnchangedElement(call.arguments[0], walk.context)) return false;
   }
   if (ts.isIdentifier(callee) && BACKSLASH_FREE_RESULTS.has(callee.text)) return true;

@@ -310,7 +310,12 @@ test('escape-replace-incomplete only carries escape evidence through value-prese
       const output = lines.map(${callback}).join('\n');
       return output.replaceAll('|', '\\|');
     }`;
-  assertQuiet([source('(line) => line'), source('function (line) { return (line); }'), source("() => 'plain'")]);
+  assertQuiet([
+    source('(line) => line'),
+    source('function (line) { return (line); }'),
+    source("() => 'plain'"),
+    source('(line, index) => line'),
+  ]);
   assertReported(
     [
       [source('() => raw'), 4, 21],
@@ -321,4 +326,16 @@ test('escape-replace-incomplete only carries escape evidence through value-prese
     ],
     'leaves backslashes unescaped',
   );
+});
+
+test('escape-replace-incomplete accepts array map callbacks that escape backslashes on each element', () => {
+  const source = (callback: string) =>
+    String.raw`export function format(raw: string) {
+      return raw.split(',').map(${callback}).join(',').replaceAll('|', '\\|');
+    }`;
+  assertQuiet([
+    source("(line) => line.replaceAll('\\\\', '\\\\\\\\')"),
+    source("(line) => line.trim().replaceAll('\\\\', '\\\\\\\\')"),
+  ]);
+  assertReported([[source('(line) => line.trim()'), 2, 66]], 'leaves backslashes unescaped');
 });
