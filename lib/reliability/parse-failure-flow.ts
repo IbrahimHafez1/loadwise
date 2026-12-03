@@ -19,7 +19,7 @@ import {
 import { isConstDeclaration, stableParameter } from './parse-failure-paths.js';
 import type { Scan, Site, Write } from './types/parse-failure.js';
 
-type CanUseCall = (call: CallExpression) => boolean;
+type CanUseCall = (call: CallExpression, readCall?: CallExpression) => boolean;
 
 function guardedWrite(site: Site, write: CallExpression, checker: CheckerAdapter): boolean {
   if (site.guards.size === 0 || executedOwner(write) !== site.owner || write.getStart() < site.fallback.end)
@@ -110,8 +110,9 @@ function feeds(
   canUseCall: CanUseCall,
   depth = 0,
 ): boolean {
-  if (!canUseCall(write) || argumentsMayExit(write, scan.checker)) return false;
-  if (reads.some((read) => readBeforeWrite(read, write, scan.checker))) return true;
+  if (argumentsMayExit(write, scan.checker)) return false;
+  if (reads.some((read) => readBeforeWrite(read, write, scan.checker) && canUseCall(write, read))) return true;
+  if (!canUseCall(write)) return false;
   const owner = executedOwner(write);
   return (
     owner !== undefined &&
@@ -228,6 +229,7 @@ function followsFailure(site: Site, write: Write, scan: Scan, canUseCall: CanUse
   return (
     site.returnsDefault &&
     !site.asyncFallback &&
+    canUseCall(call) &&
     !argumentsMayExit(call, scan.checker) &&
     isPublic(owner, scan) &&
     enclosingFunctions(call).some((enclosing) => isPublic(enclosing, scan))

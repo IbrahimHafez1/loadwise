@@ -10,12 +10,13 @@ function scan(source: string, files: Record<string, string> = {}, file = 'main.t
   );
 }
 
-function assertReported(sources: readonly string[]): void {
+function assertReported(sources: readonly string[], at?: { line: number; column: number }): void {
   for (const source of sources) {
     const findings = scan(source);
     assert.equal(findings.length, 1, source);
     assert.equal(findings[0].ruleId, 'parse-failure-resets-file', source);
     assert.ok(findings[0].contextualReason, source);
+    if (at) assert.deepEqual({ line: findings[0].line, column: findings[0].column }, at, source);
   }
 }
 
@@ -552,6 +553,65 @@ export function updateInventory() {
     directory('inventory.json', ''),
     directory('/incoming/inventory.json', "process.chdir('/export');"),
   ]);
+});
+
+test('relative recovery keeps completed directory changes before the read or after the write', () => {
+  const move = "move('/export');";
+  const fixture = (setup: string, before: string, between: string, after: string) =>
+    `${fsImport}
+import { chdir as move } from 'node:process';
+${setup}
+export function updateInventory() {
+  ${before}
+  let entries: string[] = [];
+  try { entries = JSON.parse(fs.readFileSync('inventory.json', 'utf8')); } catch {}
+  ${between}
+  fs.writeFileSync('inventory.json', JSON.stringify(entries));
+  ${after}
+}`;
+  assertReported(
+    [
+      fixture(move, '', '', ''),
+      fixture('', move, '', ''),
+      fixture('', `if(process.env.INIT) { ${move} }`, '', ''),
+      fixture('', '', '', move),
+    ],
+    { line: 8, column: 19 },
+  );
+  assertQuiet([fixture('', '', move, '')]);
+});
+
+test('relative recovery compares executed changes in the reader, writer and their caller', () => {
+  const move = "move('/export');";
+  const fixture = (before: string, between: string, writer = '') =>
+    `${fsImport}
+import { chdir as move } from 'node:process';
+const file = 'inventory.json';
+export function updateInventory() {
+  function save(entries: unknown) { ${writer} fs.writeFileSync(file, JSON.stringify(entries)); }
+  ${before}
+  let entries: unknown = [];
+  try { entries = JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  ${between}
+  save(entries);
+}`;
+  const unused = `function changeLater() { ${move} }`;
+  assertReported([fixture(move, ''), fixture('', unused)], { line: 9, column: 19 });
+  assertQuiet([fixture('', move), fixture('', unused + ' changeLater();'), fixture('', '', move)]);
+  const returned = (beforeRead: string, afterRead: string, caller: string) =>
+    `${fsImport}
+import { chdir as move } from 'node:process';
+function load() {
+  ${beforeRead}
+  try { return JSON.parse(fs.readFileSync('inventory.json', 'utf8')); } catch { ${afterRead} return []; }
+}
+export function updateInventory() {
+  const entries = load();
+  ${caller}
+  fs.writeFileSync('inventory.json', JSON.stringify(entries));
+}`;
+  assertReported([returned(move, '', ''), returned('', '', unused)], { line: 6, column: 16 });
+  assertQuiet([returned('', move, ''), returned('', '', move)]);
 });
 
 test('parse-failure-resets-file resolves this calls to their own reader method', () => {

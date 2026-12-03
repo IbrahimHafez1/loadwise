@@ -33,6 +33,80 @@ test('the other entry points are reported too', () => {
   for (const source of sources) assert.equal(defaultFindingsOf(ruleId, source).length, 1, source);
 });
 
+test('credentials are quiet only inside a proven development branch', () => {
+  const guarded = [
+    "if (process.env.NODE_ENV === 'development') {",
+    '  app.use(cors({ origin: true, credentials: true }));',
+    '} else {',
+    "  app.use(cors({ origin: 'https://app.example.com', credentials: true }));",
+    '}',
+  ].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, corsImport + guarded).length, 0);
+  const deployed = guarded.replace("'https://app.example.com'", 'true');
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, corsImport + deployed).map(({ line }) => line),
+    [6],
+  );
+  const unknownModes = [
+    "process.env.NODE_ENV !== 'production'",
+    "!process.env.NODE_ENV || process.env.NODE_ENV === 'development'",
+    'isDev',
+  ];
+  for (const condition of unknownModes) {
+    const source = corsImport + guarded.replace("process.env.NODE_ENV === 'development'", condition);
+    assert.deepEqual(
+      defaultFindingsOf(ruleId, source).map(({ line }) => line),
+      [4],
+      condition,
+    );
+  }
+});
+
+test('options declared inside a development branch stay quiet when used through a callback', () => {
+  const declaration = [
+    '  const options = { origin: true, credentials: true };',
+    '  app.use((req: any, res: any, next: any) => cors(options)(req, res, next));',
+  ];
+  const guarded = ["if (process.env.NODE_ENV === 'development') {", ...declaration, '}'].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, corsImport + guarded).length, 0);
+  const unguarded = ['{', ...declaration, '}'].join('\n');
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, corsImport + unguarded).map(({ line }) => line),
+    [4],
+  );
+});
+
+test('a loose-equality development guard stays quiet while other environments are reported', () => {
+  const guarded = (condition: string) =>
+    corsImport + [`if (${condition}) {`, '  app.use(cors({ origin: true, credentials: true }));', '}'].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV == 'development'")).length, 0);
+  assert.equal(defaultFindingsOf(ruleId, guarded("'development' == process.env.NODE_ENV")).length, 0);
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV != 'development'")).map(({ line }) => line),
+    [4],
+  );
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV == 'production'")).map(({ line }) => line),
+    [4],
+  );
+});
+
+test('a manual response policy is quiet only after an explicit development guard', () => {
+  const source = [
+    'export function setup(req: any, res: any) {',
+    "  if (process.env.NODE_ENV !== 'development') return;",
+    "  res.header('Access-Control-Allow-Origin', req.headers.origin);",
+    "  res.header('Access-Control-Allow-Credentials', 'true');",
+    '}',
+  ].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, source).length, 0);
+  const shadowed = source.replace('res: any', 'res: any, process: { env: { NODE_ENV: string } }');
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, shadowed).map(({ line }) => line),
+    [3],
+  );
+});
+
 test('a manual origin echo with credentials in the same function is reported', () => {
   const source = [
     'export function allow(req: any, res: any) {',

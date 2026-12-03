@@ -85,7 +85,7 @@ function isAngularTemplate(file: string): boolean {
 }
 
 /** Offset just after the `>` ending the tag opened at `tagStart`, skipping quoted attribute values; -1 if unterminated. */
-function openingTagEnd(text: string, tagStart: number): number {
+export function openingTagEnd(text: string, tagStart: number): number {
   let quote = '';
   for (let index = tagStart; index < text.length; index++) {
     const character = text[index];
@@ -284,4 +284,4 @@ function readComponentBindings(
   }
 }
 
-export { analyzeTemplateFile, readComponentBindings, readVueTemplate, withReviewedReasons };
+export { analyzeTemplateFile, isAngularTemplate, readComponentBindings, readVueTemplate, withReviewedReasons };
