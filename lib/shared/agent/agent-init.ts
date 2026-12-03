@@ -17,7 +17,7 @@ import { installHook } from './git-hook.js';
 import { runReviewMcp } from './review-mcp.js';
 import { pendingReviews } from './pending-review.js';
 import { runAgentPrompt } from './agent-prompt.js';
-import { mcpServerConfig, setUpIntegrations } from './agent-integrations.js';
+import { mcpServerConfig, setUpIntegrations, validateTools } from './agent-integrations.js';
 import type { IntegrationAction } from './agent-integrations.js';
 
 const toolName = 'loadwise';
@@ -276,13 +276,15 @@ function runAgentInit(args: string[]): number {
   }
   const editHooks = integrationAction('edit-hooks', values['edit-hooks'], values['no-edit-hooks']);
   const mcp = integrationAction('mcp', values.mcp, values['no-mcp']);
+  const tools = values.tools?.split(',').map((tool) => tool.trim());
+  validateTools(tools);
   const written = initAgent(process.cwd(), values.mode);
   for (const filename of written) console.log('Wrote ' + filename);
   if (!written.length) console.log('AGENTS.md and CLAUDE.md are already up to date.');
   const integrations = setUpIntegrations(findProjectRoot(process.cwd()), {
     hooks: editHooks,
     mcp,
-    tools: values.tools?.split(',').map((tool) => tool.trim()),
+    tools,
     global: values.global,
   });
   for (const line of integrations) console.log(line);

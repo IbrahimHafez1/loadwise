@@ -82,7 +82,7 @@ if (!['js', 'native'].includes(engine) || !['js', 'ts', 'mixed'].includes(worklo
 
 const paths = execFileSync(
   'git',
-  ['ls-files', '.github/scripts', 'lib', 'bin', 'plugin', 'editor', 'hooks', 'scripts'],
+  ['ls-files', '.github/scripts', 'lib', 'bin', 'agent', 'editor', 'hooks', 'scripts'],
   { encoding: 'utf8', windowsHide: true },
 )
   .trim()

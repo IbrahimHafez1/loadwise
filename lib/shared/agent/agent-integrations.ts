@@ -2,11 +2,13 @@
 // that tool documents, from the project's installed loadwise package. Every tool runs the same hook script and the
 // same MCP command; only the file location and its JSON or TOML shape differ.
 import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
 import { packagePath } from '../package-root.js';
 import { realTarget } from '../system/real-target.js';
 import { unlinkWithRetry, writeFileAtomic } from '../system/atomic-write.js';
+import { ownTomlTable, tomlBlock, tomlLines, withTomlTable } from './agent-toml.js';
 
 type JsonObject = Record<string, unknown>;
 type IntegrationAction = 'on' | 'off';
@@ -66,6 +68,9 @@ interface McpTarget {
   global?: boolean;
   // Cursor expands this variable in `command` and `args`, so the entry does not depend on where the tool starts.
   projectVariable?: string;
+  // Codex starts servers from the session folder, which can be below the project root, so its entry finds the install
+  // by walking up from there. The server then resolves the project root from that folder.
+  walkUp?: boolean;
 }
 
 interface AgentTool {
@@ -137,7 +142,7 @@ const agentTools: AgentTool[] = [
       matcher: 'Edit|Write',
       handler: { type: 'command', command: hookCommand('codex'), timeout: 30 },
     },
-    mcp: { file: '.codex/config.toml', format: 'toml', withType: false },
+    mcp: { file: '.codex/config.toml', format: 'toml', withType: false, walkUp: true },
   },
   {
     name: 'Cursor',
@@ -202,7 +207,24 @@ function portableServerConfig(root: string, target: McpTarget): JsonObject {
   return { type: 'stdio', command: 'node', args: target.projectVariable ? [...args, target.projectVariable] : args };
 }
 
+// Walks up from the session folder to the installed CLI, like `hookCommand`, and runs `agent mcp` from it.
+function walkUpServerConfig(): JsonObject {
+  const script = [
+    "const p=require('path'),f=require('fs');",
+    'let d=process.cwd();',
+    'for(;;){',
+    `const s=p.join(d,'node_modules/loadwise/${installedCliScript}');`,
+    "if(f.existsSync(s)){process.argv=[process.argv[0],s,'agent','mcp'];import(require('url').pathToFileURL(s).href);break}",
+    'const u=p.dirname(d);if(u===d)break;d=u}',
+  ].join('');
+  return { type: 'stdio', command: 'node', args: ['-e', script] };
+}
+
 function serverEntry(root: string, target: McpTarget): JsonObject {
+  if (target.walkUp) {
+    const { type, ...launch } = walkUpServerConfig();
+    return target.withType ? { type, ...launch } : launch;
+  }
   const { type, ...launch } = target.global ? mcpServerConfig(root) : portableServerConfig(root, target);
   return target.withType ? { type, ...launch } : launch;
 }
@@ -233,9 +255,24 @@ function targetFile(root: string, target: { file: string; global?: boolean }): s
   return filename;
 }
 
+// A parent of the file can be a plain file (Cline allows a single `.clinerules` file); skip such a target.
+function resolveTarget(
+  root: string,
+  target: { file: string; global?: boolean },
+  action: IntegrationAction,
+): string | undefined {
+  try {
+    return targetFile(root, target);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOTDIR')) throw error;
+    if (action === 'on') console.warn(`Skipped ${target.file}: a folder it needs exists as a file.`);
+    return undefined;
+  }
+}
+
 function readJsonObject(filename: string): JsonObject | undefined {
   try {
-    const value: unknown = JSON.parse(fs.readFileSync(filename, 'utf8'));
+    const value: unknown = JSON.parse(fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, ''));
     return isObject(value) ? value : undefined;
   } catch {
     return undefined;
@@ -350,94 +387,11 @@ function withOurHook(settings: JsonObject, target: HookTarget): void {
   hooks[target.event] = [...(Array.isArray(groups) ? groups : []), ourGroup];
 }
 
-// JSON string escapes are valid in TOML basic strings.
-function tomlValue(value: unknown): string {
-  return Array.isArray(value) ? `[${value.map((item) => JSON.stringify(item)).join(', ')}]` : JSON.stringify(value);
-}
-
-function tomlBlock(entry: JsonObject): string {
-  const lines = Object.entries(entry).map(([key, value]) => `${key} = ${tomlValue(value)}`);
-  return [`[mcp_servers.${serverName}]`, ...lines].join('\n') + '\n';
-}
-
-interface TextRange {
-  start: number;
-  end: number;
-}
-
-// The delimiter of a multi-line string still open at the end of `line`, given the one open at its start.
-function openMultilineString(line: string, openDelimiter: string | undefined): string | undefined {
-  let delimiter = openDelimiter;
-  let index = 0;
-  while (index < line.length) {
-    if (delimiter) {
-      if (delimiter === '"""' && line[index] === '\\') index += 2;
-      else if (line.startsWith(delimiter, index)) {
-        delimiter = undefined;
-        index += 3;
-      } else index += 1;
-      continue;
-    }
-    const character = line[index];
-    if (character === '#') break;
-    if (line.startsWith('"""', index) || line.startsWith("'''", index)) {
-      delimiter = line.slice(index, index + 3);
-      index += 3;
-    } else if (character === '"' || character === "'") {
-      index += 1;
-      while (index < line.length && line[index] !== character)
-        index += character === '"' && line[index] === '\\' ? 2 : 1;
-      index += 1;
-    } else index += 1;
-  }
-  return delimiter;
-}
-
-interface TomlLine {
-  text: string;
-  start: number;
-  end: number;
-  // False for a line that begins inside a multi-line string, which is never a table header or a key.
-  startsOutsideString: boolean;
-}
-
-function tomlLines(text: string): TomlLine[] {
-  const lines: TomlLine[] = [];
-  let openDelimiter: string | undefined;
-  for (let start = 0; start < text.length;) {
-    const newline = text.indexOf('\n', start);
-    const end = newline < 0 ? text.length : newline + 1;
-    const lineText = text.slice(start, end);
-    lines.push({ text: lineText, start, end, startsOutsideString: openDelimiter === undefined });
-    openDelimiter = openMultilineString(lineText, openDelimiter);
-    start = end;
-  }
-  return lines;
-}
-
-// The `[mcp_servers.loadwise]` table runs from its header to the next table header, ignoring bracket lines that are
-// part of a multi-line string.
-function ownTomlTable(lines: TomlLine[]): TextRange | undefined {
-  const header = new RegExp(`^\\[mcp_servers\\.${serverName}\\][ \\t]*\\r?\\n?$`);
-  const headerIndex = lines.findIndex((line) => line.startsOutsideString && header.test(line.text));
-  if (headerIndex < 0) return undefined;
-  const next = lines.slice(headerIndex + 1).find((line) => line.startsOutsideString && /^[ \t]*\[/.test(line.text));
-  return { start: lines[headerIndex].start, end: next ? next.start : lines[lines.length - 1].end };
-}
-
-function withTomlTable(text: string, table: TextRange | undefined, block: string): string {
-  if (!table) return text.replace(/\n*$/, text.trim() ? '\n\n' : '') + block;
-  const rest = text.slice(table.end);
-  // Removal also drops the blank line that separated the table from the one before it.
-  const before = block ? text.slice(0, table.start) : text.slice(0, table.start).replace(/\n\n+$/, '\n');
-  return before + block + (block && rest ? '\n' : '') + rest;
-}
-
 // Codex keeps MCP servers in TOML. Loadwise owns one `[mcp_servers.loadwise]` table and edits only that table's text.
 function updateTomlFile(filename: string, action: IntegrationAction, entry: JsonObject): string | undefined {
   const text = readText(filename) ?? '';
   const lines = tomlLines(text);
-  const table = ownTomlTable(lines);
+  const table = ownTomlTable(lines, serverName);
   const outside = lines
     .filter((line) => line.startsOutsideString && !(table && line.start >= table.start && line.start < table.end))
     .map((line) => line.text)
@@ -446,7 +400,7 @@ function updateTomlFile(filename: string, action: IntegrationAction, entry: Json
     console.warn(`Skipped ${filename}: it defines ${serverName} in a form agent init does not edit.`);
     return undefined;
   }
-  const block = action === 'on' ? tomlBlock(entry) : '';
+  const block = action === 'on' ? tomlBlock(entry, serverName) : '';
   const current = table ? text.slice(table.start, table.end) : '';
   if (current.trimEnd() === block.trimEnd()) return undefined;
   writeOrRemove(filename, withTomlTable(text, table, block));
@@ -467,7 +421,8 @@ function legacyPluginEnabled(root: string): boolean {
 }
 
 function removeLegacyClaudeCommand(root: string, written: string[]): void {
-  const filename = targetFile(root, { file: legacyCommandFile });
+  const filename = resolveTarget(root, { file: legacyCommandFile }, 'off');
+  if (!filename) return;
   const existing = readText(filename);
   if (existing === undefined) return;
   if (!existing.includes(legacyCommandMarker) && !existing.includes(legacyCommandDescription)) {
@@ -502,7 +457,8 @@ function setUpScriptHook(
   action: IntegrationAction,
   written: string[],
 ): void {
-  const filename = targetFile(root, script);
+  const filename = resolveTarget(root, script, action);
+  if (!filename) return;
   const existing = readText(filename);
   if (existing === undefined && action === 'off') return;
   if (existing !== undefined && !existing.includes(scriptMarker)) {
@@ -516,13 +472,43 @@ function setUpScriptHook(
   }
   const content = scriptContent(script);
   if (existing === content) return;
-  fs.mkdirSync(path.dirname(filename), { recursive: true });
-  writeFileAtomic(filename, content);
+  try {
+    fs.mkdirSync(path.dirname(filename), { recursive: true });
+    writeFileAtomic(filename, content);
+  } catch (error) {
+    // `.clinerules` can be Cline's single-file form, which has no `hooks` folder to hold a script.
+    if (!(error instanceof Error && 'code' in error && (error.code === 'ENOTDIR' || error.code === 'EEXIST')))
+      throw error;
+    console.warn(`Skipped ${script.file}: a folder it needs exists as a file.`);
+    return;
+  }
   fs.chmodSync(filename, 0o755);
   written.push(`Wrote ${filename}: ${tool.name} PostToolUse hook script`);
+  recordExecutableBit(root, script.file, written);
 }
 
-function setUpHook(root: string, tool: AgentTool, action: IntegrationAction, written: string[]): void {
+function git(root: string, args: string[]) {
+  return spawnSync('git', ['-C', root, ...args], { encoding: 'utf8', windowsHide: true });
+}
+
+// chmod does nothing on Windows, and git would record the script as 100644. A tracked script gets its mode fixed in the
+// index; a new one gets the command to run once it is added.
+function recordExecutableBit(root: string, file: string, written: string[]): void {
+  if (process.platform !== 'win32') return;
+  if (git(root, ['ls-files', '--error-unmatch', '--', file]).status === 0) {
+    git(root, ['update-index', '--chmod=+x', '--', file]);
+    return;
+  }
+  written.push(`Run once the file is committed so it stays executable: git add --chmod=+x ${file}`);
+}
+
+function setUpHook(
+  root: string,
+  tool: AgentTool,
+  action: IntegrationAction,
+  written: string[],
+  skippedHooks: Set<string>,
+): void {
   for (const script of tool.scripts ?? []) setUpScriptHook(root, tool, script, action, written);
   if (tool.id === 'claude' && action === 'off') removeLegacyClaudeCommand(root, written);
   const target = tool.hook;
@@ -531,9 +517,12 @@ function setUpHook(root: string, tool: AgentTool, action: IntegrationAction, wri
     console.warn(
       `The ${legacyPluginId} Claude Code plugin is still enabled and runs the same hook. Run /plugin uninstall loadwise in Claude Code, then rerun npx loadwise agent init.`,
     );
+    skippedHooks.add(tool.id);
     return;
   }
-  const filename = updateJsonFile(targetFile(root, target), action, (file) => {
+  const hookFile = resolveTarget(root, target, action);
+  if (!hookFile) return;
+  const filename = updateJsonFile(hookFile, action, (file) => {
     const settings = target.shape === 'root' ? { hooks: file } : file;
     if (target.shape === 'flat') {
       if (action === 'on') withOurFlatHook(settings, target);
@@ -549,10 +538,17 @@ function setUpHook(root: string, tool: AgentTool, action: IntegrationAction, wri
     );
 }
 
+function pointsAtProject(entry: unknown, root: string): boolean {
+  if (!isObject(entry) || !Array.isArray(entry.args)) return false;
+  const directory: unknown = entry.args.at(-1);
+  return typeof directory === 'string' && path.resolve(directory) === path.resolve(root);
+}
+
 function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, written: string[]): void {
   const target = tool.mcp;
   if (!target) return;
-  const filename = targetFile(root, target);
+  const filename = resolveTarget(root, target, action);
+  if (!filename) return;
   const entry = serverEntry(root, target);
   const changed =
     target.format === 'toml'
@@ -564,6 +560,12 @@ function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, writ
           }
           const servers = value.mcpServers;
           if (!isObject(servers)) return;
+          // A user-level file serves every project; leave the entry another project wrote.
+          if (target.global && !pointsAtProject(servers[serverName], root)) {
+            if (servers[serverName] !== undefined)
+              console.warn(`Left ${serverName} in ${filename}: it points at another project.`);
+            return;
+          }
           delete servers[serverName];
           dropIfEmpty(value, 'mcpServers');
         });
@@ -603,11 +605,15 @@ function isSelected(
   return action === 'off' || isDetected(root, tool, options);
 }
 
-function coverageSummary(root: string, options: IntegrationOptions): string[] {
+function coverageSummary(root: string, options: IntegrationOptions, skippedHooks: Set<string>): string[] {
   const covered: string[] = [];
   const skipped: string[] = [];
   for (const tool of agentTools) {
-    const hookOn = Boolean(tool.hook ?? tool.scripts) && options.hooks === 'on' && isDetected(root, tool, options);
+    const hookOn =
+      Boolean(tool.hook ?? tool.scripts) &&
+      options.hooks === 'on' &&
+      isDetected(root, tool, options) &&
+      !skippedHooks.has(tool.id);
     const mcpOn = Boolean(tool.mcp) && options.mcp === 'on' && isSelected(root, tool, options, 'on', 'mcp');
     if (!isDetected(root, tool, options) && !mcpOn) {
       skipped.push(`${tool.name} (--tools ${tool.id})`);
@@ -623,10 +629,14 @@ function coverageSummary(root: string, options: IntegrationOptions): string[] {
   return lines;
 }
 
+function validateTools(tools: string[] | undefined): void {
+  const unknown = tools?.filter((id) => !toolIds.includes(id) || id === 'claude');
+  if (unknown?.length) throw new Error('--tools accepts copilot, gemini, codex, cursor, devin and cline.');
+}
+
 // Returns one line per file it wrote or removed, then which tools were covered. A missing action skips that part.
 function setUpIntegrations(root: string, options: IntegrationOptions): string[] {
-  const unknown = options.tools?.filter((id) => !toolIds.includes(id) || id === 'claude');
-  if (unknown?.length) throw new Error('--tools accepts copilot, gemini, codex, cursor, devin and cline.');
+  validateTools(options.tools);
   // Only setting up needs the install; removal works without it.
   if ((options.hooks === 'on' || options.mcp === 'on') && !findInstalledPackage(root)) {
     console.warn(installHint);
@@ -637,14 +647,15 @@ function setUpIntegrations(root: string, options: IntegrationOptions): string[] 
     });
   }
   const written: string[] = [];
+  const skippedHooks = new Set<string>();
   for (const tool of agentTools) {
     if (options.hooks && isSelected(root, tool, options, options.hooks, 'hook'))
-      setUpHook(root, tool, options.hooks, written);
+      setUpHook(root, tool, options.hooks, written, skippedHooks);
     if (options.mcp && isSelected(root, tool, options, options.mcp, 'mcp')) setUpMcp(root, tool, options.mcp, written);
   }
-  if (options.hooks === 'on' || options.mcp === 'on') written.push(...coverageSummary(root, options));
+  if (options.hooks === 'on' || options.mcp === 'on') written.push(...coverageSummary(root, options, skippedHooks));
   return written;
 }
 
-export { mcpServerConfig, setUpIntegrations };
+export { mcpServerConfig, setUpIntegrations, validateTools };
 export type { IntegrationAction };

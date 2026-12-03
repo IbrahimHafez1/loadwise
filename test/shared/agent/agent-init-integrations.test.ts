@@ -15,6 +15,14 @@ const cursorServer = {
   command: 'node',
   args: [`\${workspaceFolder}/${portableCli}`, 'agent', 'mcp', '${workspaceFolder}'],
 };
+// The launcher string every JSON hook runs, written out so a change to it has to change this test too.
+function expectedLauncher(tool: string): string {
+  return (
+    `node -e "const p=require('path'),f=require('fs');let d=process.env.CLAUDE_PROJECT_DIR||process.cwd();` +
+    `for(;;){const s=p.join(d,'${hookScript}');if(f.existsSync(s)){process.argv=[process.argv[0],s,'${tool}'];` +
+    `import(require('url').pathToFileURL(s).href);break}const u=p.dirname(d);if(u===d)break;d=u}"`
+  );
+}
 const legacyMarker = '<!-- loadwise:agent-command -->';
 isolateHistory();
 
@@ -84,7 +92,7 @@ function tomlServer(text: string) {
 
 const allTools = ['.gemini', '.codex', '.cursor', '.devin'];
 
-test('agent init registers the Claude Code hook, command and MCP server, idempotently', (context) => {
+test('agent init registers the Claude Code hook and MCP server, idempotently', (context) => {
   const project = installedProject(context);
   const { root } = project;
   const first = init(project);
@@ -101,7 +109,7 @@ test('agent init registers the Claude Code hook, command and MCP server, idempot
           hooks: [
             {
               type: 'command',
-              command: readJson(root, '.claude/settings.json').hooks.PostToolUse[0].hooks[0].command,
+              command: expectedLauncher('claude'),
               timeout: 30,
             },
           ],
@@ -158,11 +166,14 @@ test('detected tools get the same hook script and an identical MCP command in th
     readJson(root, '.mcp.json').mcpServers.loadwise,
     gemini.mcpServers.loadwise,
     readJson(root, '.devin/mcp_config.json').mcpServers.loadwise,
-    tomlServer(read(root, '.codex/config.toml')),
   ];
   for (const launch of launches) assert.deepEqual({ command: launch.command, args: launch.args }, portableServer);
   const cursor = readJson(root, '.cursor/mcp.json').mcpServers.loadwise;
   assert.deepEqual({ command: cursor.command, args: cursor.args }, cursorServer);
+  // Codex starts servers from its session folder, so its entry walks up to the install instead of using a path.
+  const codex = tomlServer(read(root, '.codex/config.toml'));
+  assert.equal(codex.command, 'node');
+  assert.equal(codex.args[0], '-e');
   assert.doesNotMatch(read(root, '.mcp.json') + read(root, '.codex/config.toml'), /[A-Za-z]:[/\\]/);
 
   const files = ['.gemini/settings.json', '.codex/hooks.json', '.codex/config.toml', '.cursor/mcp.json'];
@@ -261,6 +272,7 @@ test('agent init skips the Claude Code hook while the removed plugin is still en
   assert.match(result.stderr, /\/plugin uninstall loadwise/);
   assert.equal(fs.existsSync(path.join(project.root, '.claude')), false);
   assert.ok(fs.existsSync(path.join(project.root, '.mcp.json')));
+  assert.match(result.stdout, /Configured: Claude Code \(MCP\)\./);
 });
 
 test('agent init without a local install explains how to enable the integrations', (context) => {
@@ -489,4 +501,83 @@ test('removal keeps other Copilot and Devin hooks and a user-written Cline scrip
   });
   assert.deepEqual(readJson(root, '.devin/hooks.v1.json'), { PostToolUse: [otherDevin] });
   assert.equal(read(root, '.clinerules/hooks/PostToolUse'), '#!/bin/sh\necho mine\n');
+});
+
+test('the Codex MCP entry finds the installed CLI from a session folder below the project root', (context) => {
+  const project = installedProject(context, { folders: ['.codex'] });
+  const { root } = project;
+  const cli = path.join(root, portableCli);
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, 'console.log(JSON.stringify(process.argv.slice(2)));\n');
+  assert.equal(init(project).status, 0);
+  const { args } = tomlServer(read(root, '.codex/config.toml'));
+  const subfolder = path.join(root, 'packages', 'app');
+  fs.mkdirSync(subfolder, { recursive: true });
+  const run = spawnSync(process.execPath, args, { cwd: subfolder, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout.trim(), JSON.stringify(['agent', 'mcp']));
+});
+
+test('a single-file .clinerules is skipped with a warning instead of crashing init or removal', (context) => {
+  const project = installedProject(context);
+  const { root } = project;
+  fs.writeFileSync(path.join(root, '.clinerules'), 'my rules\n');
+  const result = init(project);
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /Skipped \.clinerules[/\\]hooks[/\\]PostToolUse/);
+  assert.equal(read(root, '.clinerules'), 'my rules\n');
+  assert.ok(fs.existsSync(path.join(root, '.cline/hooks/PostToolUse.sh')));
+  const removal = init(project, '--edit-hooks', 'off', '--mcp', 'off');
+  assert.equal(removal.status, 0, removal.stderr);
+  assert.equal(read(root, '.clinerules'), 'my rules\n');
+});
+
+test('a Cline hook script keeps its executable bit in git on every platform', (context) => {
+  const project = installedProject(context, { folders: ['.cline'] });
+  const { root } = project;
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  const first = init(project);
+  assert.equal(first.status, 0, first.stderr);
+  const script = '.cline/hooks/PostToolUse.sh';
+  if (process.platform !== 'win32') {
+    assert.equal(fs.statSync(path.join(root, script)).mode & 0o111, 0o111);
+    return;
+  }
+  // Not tracked yet: the exact command to run is printed.
+  assert.match(first.stdout, /git add --chmod=\+x \.cline\/hooks\/PostToolUse\.sh/);
+  spawnSync('git', ['add', '--', script], { cwd: root });
+  fs.rmSync(path.join(root, script));
+  assert.equal(init(project).status, 0);
+  const staged = spawnSync('git', ['ls-files', '-s', '--', script], { cwd: root, encoding: 'utf8' });
+  assert.match(staged.stdout, /^100755 /);
+});
+
+test('--mcp off --global removes the Cline entry only when it points at this project', (context) => {
+  const first = installedProject(context, { folders: ['.clinerules'] });
+  const second = installedProject(context, { folders: ['.clinerules'] });
+  const sharedHome = { ...second, home: first.home };
+  const settings = '.cline/data/settings/cline_mcp_settings.json';
+  assert.equal(init(first, '--global').status, 0);
+  assert.equal(init(sharedHome, '--global').status, 0);
+  assert.equal(readJson(first.home, settings).mcpServers.loadwise.args.at(-1), second.root);
+
+  const other = init(first, '--mcp', 'off', '--global');
+  assert.match(other.stderr, /points at another project/);
+  assert.ok(fs.existsSync(path.join(first.home, settings)));
+  assert.equal(init(sharedHome, '--mcp', 'off', '--global').status, 0);
+  assert.equal(fs.existsSync(path.join(first.home, settings)), false);
+});
+
+test('--tools is validated before any file is written, and a BOM does not make JSON invalid', (context) => {
+  const project = installedProject(context);
+  const { root } = project;
+  assert.equal(init(project, '--tools', 'vim').status, 2);
+  assert.equal(fs.existsSync(path.join(root, 'AGENTS.md')), false);
+
+  fs.writeFileSync(path.join(root, '.mcp.json'), '﻿' + JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
+  const result = init(project);
+  assert.equal(result.status, 0, result.stderr);
+  assert.doesNotMatch(result.stderr, /not a valid JSON object/);
+  assert.deepEqual(readJson(root, '.mcp.json').mcpServers.other, { command: 'x' });
+  assert.ok(readJson(root, '.mcp.json').mcpServers.loadwise);
 });
