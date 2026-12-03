@@ -2,42 +2,19 @@
 // throws, ignores end tags that match nothing and closes elements left open at the end of the region.
 import { intrinsicTagPattern } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
+import {
+  impliedClosures,
+  rawTextElements,
+  buttonScopeBoundaries,
+  foreignContentRoots,
+  voidElements,
+} from './html-element-sets.js';
 import { normalizeAttribute } from './template-attributes.js';
 import type { TemplateDialect } from './template-attributes.js';
 import { bindingNames, decodeVueExpression, svelteScopeNames, vueScopeNames } from './template-binding-scope.js';
 
 export type { TemplateDialect };
 
-const voidElements: ReadonlySet<string> = new Set([
-  'img',
-  'input',
-  'br',
-  'meta',
-  'link',
-  'area',
-  'base',
-  'col',
-  'embed',
-  'hr',
-  'param',
-  'source',
-  'track',
-  'wbr',
-]);
-// Their content is text or code, never markup.
-const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'title']);
-const foreignContentRoots: ReadonlySet<string> = new Set(['svg', 'math']);
-const buttonScopeBoundaries = new Set([
-  'applet',
-  'caption',
-  'html',
-  'marquee',
-  'object',
-  'table',
-  'td',
-  'template',
-  'th',
-]);
 const linkTextClosingTag = /([^<{}]*)<\/a(?=[\s>])/iy;
 const captionTextClosingTag = /([^<{}]*)<\/caption(?=[\s>])/iy;
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
@@ -56,53 +33,6 @@ class TemplateNestingLimitError extends Error {
     super('Raw HTML template analysis exceeded its element nesting limit.');
   }
 }
-
-const paragraphClosers = [
-  'address',
-  'article',
-  'aside',
-  'blockquote',
-  'details',
-  'div',
-  'dl',
-  'fieldset',
-  'figure',
-  'footer',
-  'form',
-  'h1',
-  'h2',
-  'h3',
-  'h4',
-  'h5',
-  'h6',
-  'header',
-  'hr',
-  'main',
-  'menu',
-  'nav',
-  'ol',
-  'p',
-  'pre',
-  'section',
-  'table',
-  'ul',
-];
-const sectionGroup = ['td', 'th', 'tr', 'thead', 'tbody', 'tfoot'];
-// Opening the key tag closes an open element named in the value, for the HTML omitted-end-tag cases.
-const impliedClosures: ReadonlyMap<string, ReadonlySet<string>> = new Map([
-  ['li', new Set(['li'])],
-  ['dt', new Set(['dt', 'dd'])],
-  ['dd', new Set(['dt', 'dd'])],
-  ['td', new Set(['td', 'th'])],
-  ['th', new Set(['td', 'th'])],
-  ['tr', new Set(['td', 'th', 'tr'])],
-  ['thead', new Set(sectionGroup)],
-  ['tbody', new Set(sectionGroup)],
-  ['tfoot', new Set(sectionGroup)],
-  ['option', new Set(['option'])],
-  ['optgroup', new Set(['option', 'optgroup'])],
-  ...paragraphClosers.map((tag): [string, ReadonlySet<string>] => [tag, new Set(['p'])]),
-]);
 
 // Server-side markers that can sit between attributes inside a tag, with the closer that ends each.
 const serverTagMarkers: readonly (readonly [string, string])[] = [

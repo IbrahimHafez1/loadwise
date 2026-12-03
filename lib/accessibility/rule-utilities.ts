@@ -34,4 +34,18 @@ function maySupplyName(element: MarkupElement, name: string): boolean {
   return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
-export { finding, hasAttribute, isHiddenFromAssistiveTechnology, isPossiblyHidden, isStaticValue, maySupplyName };
+// The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
+// so it does not count here; isPossiblyHidden is the cautious reading.
+function isCertainlyHidden(element: MarkupElement): boolean {
+  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
+}
+
+export {
+  finding,
+  hasAttribute,
+  isCertainlyHidden,
+  isHiddenFromAssistiveTechnology,
+  isPossiblyHidden,
+  isStaticValue,
+  maySupplyName,
+};
