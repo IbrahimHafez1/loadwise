@@ -45,15 +45,17 @@ export interface MarkupElement {
    * markup, an expression or an interpolation.
    */
   staticText?: string;
+  /** True if the parser saw no direct text or expression that could name this button. */
+  hasOnlyElementChildren?: true;
   /**
    * True when the element may not render, such as inside a template directive, JSX branch, or runtime callback.
    * Rules that compare elements in order cannot compare two that may exclude each other.
    */
   isConditional?: boolean;
-  /** A local JSX wrapper proven to render its children once, unchanged, in a native container. */
-  passesChildrenThrough?: true;
   /** An enclosing Vue element or this element has v-pre, so Vue does not compile its directives. */
   vuePre?: boolean;
+  /** A local JSX wrapper proven to render its children once, unchanged, in a native container. */
+  passesChildrenThrough?: true;
   /** The subtree can render a label whose target is not statically known. */
   mayContainLabels?: boolean;
   /** The direct and nested children, in source order. */
