@@ -273,8 +273,9 @@ test('a captured root keeps its containment proof only when no reassignment can 
       'const prepare = (root: string) => {',
       ...before,
       'const full = path.resolve(root, req.params.name);',
-      `return async () => { ${guarded.join(' ')} };`,
+      `const run = async () => { ${guarded.join(' ')} };`,
       ...after,
+      'return run;',
       '};',
       "await prepare('/srv/files')();",
     ].join(' ');
