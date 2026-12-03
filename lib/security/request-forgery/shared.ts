@@ -113,7 +113,7 @@ function stableIdentifier(
   if (
     !isReassigned(sinkScope, symbol, checker, properties) &&
     (readScope === sinkScope ||
-      (!reassignedAfter(readScope, sinkScope) &&
+      (!reassignedAfter(readScope, value) &&
         (declarationScope === readScope ||
           declarationScope === sinkScope ||
           !reassignedAfter(declarationScope, readScope))))
