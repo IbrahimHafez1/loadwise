@@ -489,7 +489,7 @@ function isReportedElsewhere(
   const { checker } = context;
   const { owner, declaration } = loopCall;
   if (shouldSkipLoop(node, owner, checker) || passesCollection(node, declaration, owner, checker)) return true;
-  if (isThrowOnMissValidation(node, owner, declaration)) return true;
+  if (isThrowOnMissValidation(node, owner, declaration, checker)) return true;
   // typeorm-transaction-in-loop already reports a per-item call to a transaction wrapper.
   if (transactionLoopTarget(node, checker)) return true;
   // queue-add-in-loop already reports a per-item call to a wrapper that only enqueues.

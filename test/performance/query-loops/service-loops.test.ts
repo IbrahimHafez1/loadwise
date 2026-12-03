@@ -585,3 +585,70 @@ test('a not-found validation loop after a batched read that throws on the first 
     reportedLines(source),
   );
 });
+
+test('a throw-on-miss helper that throws through a never-returning call after another awaited call is not per item', () => {
+  const source = `import { Repository } from 'typeorm';
+    class NotFoundException extends Error {}
+    declare function throwNotFound(text: string): never;
+    declare function noteMissing(text: string): void;
+    class YearService {
+      constructor(private repo: Repository<{ id: string }>, private schools: Repository<{ id: string }>) {}
+      async validate(ids: string[]) {
+        const years = await this.repo.find({ where: { id: ids } });
+        const byId = new Map(years.map((year) => [year.id, year] as const));
+        for (const id of ids) {
+          if (!byId.has(id)) {
+            await this.findYearOrThrow(id);
+          }
+        }
+      }
+      async neverCallsBeforeNormalExit(ids: string[]) {
+        for (const id of ids) {
+          const year = await this.repo.findOne({ where: { id } });
+          if (!year) {
+            throwNotFound('missing');
+          }
+          await this.ensureCopy(year); // report
+        }
+      }
+      async plainLoopOverCatalogs(years: { id: string }[]) {
+        for (const year of years) {
+          await this.ensureCopy(year); // report
+        }
+      }
+      private async ensureCopy(year: { id: string }) {
+        await this.schools.findOne({ where: { id: year.id } });
+      }
+      async validateQuietly(ids: string[]) {
+        const years = await this.repo.find({ where: { id: ids } });
+        const byId = new Map(years.map((year) => [year.id, year] as const));
+        for (const id of ids) {
+          if (!byId.has(id)) {
+            await this.findYearVoidHelper(id); // report
+          }
+        }
+      }
+      private async findYearOrThrow(id: string) {
+        await this.schools.findOne({ where: { id } });
+        const year = await this.repo.findOne({ where: { id } });
+        if (!year) {
+          throwNotFound('missing');
+        }
+        return year;
+      }
+      private async findYearVoidHelper(id: string) {
+        await this.schools.findOne({ where: { id } });
+        const year = await this.repo.findOne({ where: { id } });
+        if (!year) {
+          noteMissing('missing');
+        }
+        return year;
+      }
+    }`;
+  assert.deepEqual(
+    lint(source, packages)
+      .filter(({ ruleId }) => ruleId === RULE_ID)
+      .map(({ line }) => line),
+    reportedLines(source),
+  );
+});
