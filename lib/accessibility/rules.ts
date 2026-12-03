@@ -14,9 +14,11 @@ import { placeholderLinkAction, roleMissingChecked } from './interaction-semanti
 import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
 import type { DocumentReferenceContext } from './document-reference-rules.js';
 import { dataTableMissingHeaders } from './table-headers.js';
+import { skippedHeadingFindings } from './heading-rules.js';
 import {
   finding,
   hasAttribute,
+  isCertainlyHidden,
   isHiddenFromAssistiveTechnology,
   isPossiblyHidden,
   isStaticValue,
@@ -97,8 +99,6 @@ const personalDataNames: ReadonlySet<string> = new Set([
 const creditCardName = /^cc-/;
 const personalDataInputTypes: ReadonlySet<string> = new Set(['email', 'tel']);
 const textLikeInputTypes: ReadonlySet<string> = new Set(['', 'text', 'email', 'tel']);
-const headingTag = /^h([1-6])$/;
-const headingAriaLevel = /^[1-6]$/;
 // A link needs a destination to be a link; an `<a id>` or `<a name>` is an anchor target, not something users browse.
 const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'];
 // Text after the last word that does not change what the link says: "Read more?" and "click here!" are generic too.
@@ -107,12 +107,6 @@ const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
 // model does not show, so headings in such a file are not compared.
 const htmlScript = /<script(?=[\s/>])/i;
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
-
-// The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
-// so it does not count here; isPossiblyHidden is the cautious reading.
-function isCertainlyHidden(element: MarkupElement): boolean {
-  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
-}
 
 const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
 
@@ -602,78 +596,6 @@ function checkElement(element: MarkupElement, context: RuleContext, stack: Marku
 
 function includesOtherTemplates(document: MarkupDocument): boolean {
   return plainHtmlFile.test(document.file) && serverTemplateMarker.test(document.text);
-}
-
-type HeadingLevel = number | 'unknown' | undefined;
-
-// An element with `role="heading"` is a heading at its `aria-level`. A computed role or level could make a heading of
-// any level, and a native heading with another role is not a heading at all.
-function headingLevel(element: MarkupElement): HeadingLevel {
-  const role = attributeNamed(element, 'role');
-  if (role?.value.kind === 'dynamic') return 'unknown';
-  if (!role) return Number(headingTag.exec(element.tagName)?.[1]) || undefined;
-  if (role.value.text.trim().toLowerCase().split(/\s+/)[0] !== 'heading') return undefined;
-  const level = attributeNamed(element, 'aria-level');
-  const levelText = level?.value.kind === 'static' ? level.value.text.trim() : undefined;
-  return levelText !== undefined && headingAriaLevel.test(levelText) ? Number(levelText) : 'unknown';
-}
-
-function describeHeading(element: MarkupElement): string {
-  return headingTag.test(element.tagName) ? `<${element.tagName}>` : `<${element.tagName} role="heading">`;
-}
-
-function skippedLevelFinding(document: MarkupDocument, element: MarkupElement, previousLevel: number): Finding {
-  return finding(
-    document,
-    element,
-    'a11y-heading-level-skipped',
-    `${describeHeading(element)} follows a level ${previousLevel} heading and skips a level, so the outline screen reader users navigate by has a gap. Use level ${previousLevel + 1} and style it as needed.`,
-  );
-}
-
-interface HeadingWalk {
-  document: MarkupDocument;
-  findings: Finding[];
-  previousLevel: number | undefined;
-}
-
-// A heading that may not render, or that sits beside its exclusive alternative, cannot be compared with its neighbours,
-// so tracking starts over at it.
-function trackHeading(
-  walk: HeadingWalk,
-  element: MarkupElement,
-  level: number | 'unknown',
-  isUncertain: boolean,
-): void {
-  if (level === 'unknown' || isUncertain) {
-    walk.previousLevel = undefined;
-    return;
-  }
-  if (walk.previousLevel !== undefined && level > walk.previousLevel + 1) {
-    walk.findings.push(skippedLevelFinding(walk.document, element, walk.previousLevel));
-  }
-  walk.previousLevel = level;
-}
-
-// A certainly hidden element and everything in it are outside the outline, so they are skipped altogether.
-function walkHeadings(walk: HeadingWalk, element: MarkupElement, isUncertain: boolean): void {
-  // Components decide whether to render their children. A spread can change an element's role or hide its subtree.
-  if (isOpaqueWrapper(element) || element.hasSpreadAttributes) {
-    walk.previousLevel = undefined;
-    return;
-  }
-  if (isCertainlyHidden(element)) return;
-  const isUncertainHere = isUncertain || element.isConditional === true || isPossiblyHidden(element);
-  const level = headingLevel(element);
-  if (level !== undefined) trackHeading(walk, element, level, isUncertainHere);
-  for (const child of element.children) walkHeadings(walk, child, isUncertainHere);
-}
-
-// Each root is its own page or component; headings in different roots are not ordered against each other.
-function skippedHeadingFindings(document: MarkupDocument, root: MarkupElement): Finding[] {
-  const walk: HeadingWalk = { document, findings: [], previousLevel: undefined };
-  walkHeadings(walk, root, false);
-  return walk.findings;
 }
 
 function checkMarkup(document: MarkupDocument): Finding[] {

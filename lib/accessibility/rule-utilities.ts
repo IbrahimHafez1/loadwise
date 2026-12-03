@@ -29,9 +29,23 @@ function isPossiblyHidden(element: MarkupElement): boolean {
   return hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element);
 }
 
+// The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
+// so it does not count here; isPossiblyHidden is the cautious reading.
+function isCertainlyHidden(element: MarkupElement): boolean {
+  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
+}
+
 function maySupplyName(element: MarkupElement, name: string): boolean {
   const attribute = attributeNamed(element, name);
   return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
-export { finding, hasAttribute, isHiddenFromAssistiveTechnology, isPossiblyHidden, isStaticValue, maySupplyName };
+export {
+  finding,
+  hasAttribute,
+  isCertainlyHidden,
+  isHiddenFromAssistiveTechnology,
+  isPossiblyHidden,
+  isStaticValue,
+  maySupplyName,
+};
