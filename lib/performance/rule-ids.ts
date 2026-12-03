@@ -30,6 +30,7 @@ const sourceRules = [
   'loop-copy-accumulator',
   'mongoose-hydrate-for-to-object',
   'mongoose-missing-lean',
+  'next-server-fetch-waterfall',
   'node-event-listener-leak',
   'node-sync-compression-in-async',
   'node-sync-crypto-in-async',
@@ -176,6 +177,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'mongo-disk-sort': 'medium',
   'mongoose-hydrate-for-to-object': 'medium',
   'mongoose-missing-lean': 'medium',
+  'next-server-fetch-waterfall': 'medium',
   'node-event-listener-leak': 'high',
   'node-sync-compression-in-async': 'medium',
   'node-sync-crypto-in-async': 'high',
@@ -326,6 +328,7 @@ const descriptionByRule = {
     'A Mongoose query hydrates full Documents only to convert them immediately via .toObject() or .toJSON().',
   'mongoose-missing-lean':
     'A Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.',
+  'next-server-fetch-waterfall': 'A Next.js Server Component page awaits independent GET requests in sequence.',
   'node-event-listener-leak':
     'An event listener is registered inside a repeated or per-request context without matching cleanup.',
   'node-sync-compression-in-async': 'A synchronous zlib call blocks the event loop inside an async function.',

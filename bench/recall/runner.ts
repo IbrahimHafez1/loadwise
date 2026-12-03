@@ -1,6 +1,6 @@
 // Runs Loadwise against the recall benchmark in bench/recall/ (public pre-fix advisories +
 // deliberately vulnerable app) and verifies that every expected rule fires at its target line.
-// Usage: node dist/bench/recall/runner.js [--case <id>] [--json]
+// Usage: node dist/bench/recall/runner.js [--case <id> ...] [--json]
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -9,7 +9,7 @@ import type { Finding, Pillar } from '../../lib/shared/types.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
 interface RecallOptions {
-  caseId?: string;
+  caseIds: string[];
   json?: boolean;
 }
 
@@ -20,96 +20,244 @@ interface RecallCase {
   ruleId: string;
   file: string;
   line: number;
+  controlFile?: string;
+  mode?: 'polyglot';
 }
 
 interface RecallManifest {
   cases: RecallCase[];
+  projectSources?: Record<string, readonly string[]>;
 }
 
 interface CaseResult extends RecallCase {
   matched: boolean;
 }
 
+interface ControlResult {
+  id: string;
+  pillar: Pillar;
+  ruleId: string;
+  file: string;
+  lines: (number | undefined)[];
+}
+
 const RECALL_DIR = packagePath('bench/recall');
 const MANIFEST_PATH = path.join(RECALL_DIR, 'manifest.json');
 const CLI_PATH = packagePath('dist/bin/loadwise.js');
-const PILLAR_KEYS: Record<Pillar, string> = {
+const PILLAR_KEYS = {
   perf: 'performance',
   rel: 'reliability',
   maint: 'maintainability',
   sec: 'security',
   a11y: 'accessibility',
-};
+} as const satisfies Record<Pillar, string>;
 
 function parseArgs(argv: readonly string[]): RecallOptions {
-  const options: RecallOptions = {};
+  const options: RecallOptions = { caseIds: [] };
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i] === '--case') options.caseId = argv[++i];
-    else if (argv[i] === '--json') options.json = true;
+    if (argv[i] === '--case') {
+      const caseId = argv[++i];
+      if (!caseId || caseId.startsWith('-')) throw new Error('--case requires a case ID.');
+      options.caseIds.push(caseId);
+    } else if (argv[i] === '--json') options.json = true;
   }
   return options;
 }
 
-function scanProject(projectDir: string, pillar: Pillar): Finding[] {
+interface CheckerReport {
+  findings?: Finding[];
+  scannedFiles?: number;
+  sourceScannedFiles?: number;
+  skippedFiles?: 0 | unknown[];
+}
+
+type CombinedReport = Partial<Record<(typeof PILLAR_KEYS)[Pillar], CheckerReport | null>>;
+
+function scanProject(
+  projectDir: string,
+  pillar: Pillar,
+  expectedProjectFiles: number | undefined,
+  polyglotFiles?: readonly string[],
+): Finding[] {
+  if (polyglotFiles && pillar !== 'perf' && pillar !== 'rel')
+    throw new Error(`Unsupported polyglot recall checker: ${pillar}.`);
+  const args = polyglotFiles
+    ? [pillar, 'polyglot', ...polyglotFiles, '--json']
+    : ['check', projectDir, '--only', pillar, '--json', '--include-contextual'];
   const result = spawnSync(
     process.execPath,
-    [CLI_PATH, 'check', projectDir, '--only', pillar, '--json', '--include-contextual'],
-    { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
+    [CLI_PATH, ...args],
+    // Source checkers report relative to their working directory. Use the fixture
+    // so every checker reports relative to the same project.
+    { cwd: projectDir, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 },
   );
-  if (result.error) throw result.error;
-  const parsed = result.stdout.trim() ? JSON.parse(result.stdout) : null;
-  return parsed?.[PILLAR_KEYS[pillar]]?.findings ?? [];
+  const incomplete = `Incomplete scan for ${path.basename(projectDir)} (${pillar})`;
+  if (result.error) throw new Error(`${incomplete}: ${result.error.message}`);
+  if (result.status !== 0 && result.status !== 1) {
+    const reason = result.signal ? `signal ${result.signal}` : `exit status ${result.status}`;
+    const details = result.stderr.trim();
+    throw new Error(`${incomplete}: ${reason}${details ? `\n${details}` : ''}`);
+  }
+  const parsed: (CheckerReport & CombinedReport) | null = result.stdout.trim() ? JSON.parse(result.stdout) : null;
+  const report = polyglotFiles ? parsed : parsed?.[PILLAR_KEYS[pillar]];
+  if (!report || !Array.isArray(report.findings)) throw new Error(`${incomplete}: missing checker findings.`);
+  const expectedFiles = polyglotFiles?.length ?? expectedProjectFiles;
+  const mode = polyglotFiles ? 'polyglot' : 'project';
+  const scannedFiles =
+    !polyglotFiles && pillar === 'sec' ? (report.sourceScannedFiles ?? report.scannedFiles) : report.scannedFiles;
+  if (expectedFiles !== undefined && scannedFiles !== expectedFiles) {
+    throw new Error(
+      `${incomplete}: expected ${expectedFiles} ${mode} source files; scanned ${scannedFiles ?? 'unknown'}.`,
+    );
+  }
+  if (expectedFiles !== undefined && report.skippedFiles && report.skippedFiles.length) {
+    throw new Error(`${incomplete}: checker reported skipped ${mode} files.`);
+  }
+  return report.findings;
 }
 
-function normalizePath(file: string): string {
-  return file.replaceAll('\\', '/');
+function caseProjectDir(entry: RecallCase): string {
+  return path.join(RECALL_DIR, 'cases', entry.project);
 }
 
-function evaluateCase(entry: RecallCase, findings: Finding[]): CaseResult {
-  const expectedFile = normalizePath(entry.file);
-  const matched = findings.some(
+function verifyProjectInventory(projectDir: string, expected: readonly string[]): void {
+  const expectedFiles = new Set(expected);
+  if (expectedFiles.size !== expected.length)
+    throw new Error(`Duplicate project source inventory paths for recall fixture ${path.basename(projectDir)}.`);
+  // A count proves coverage only when the fixture has no other inputs to substitute for an excluded source.
+  for (const file of fs.readdirSync(projectDir, { recursive: true, withFileTypes: true })) {
+    const relative = path.relative(projectDir, path.join(file.parentPath, file.name)).split(path.sep).join('/');
+    if (file.isDirectory() || (relative === 'package.json' && file.isFile())) continue;
+    if (!file.isFile() || !expectedFiles.delete(relative))
+      throw new Error(`Unexpected project recall input ${path.basename(projectDir)}/${relative}.`);
+  }
+  if (expectedFiles.size)
+    throw new Error(`Project source inventory does not match recall fixture ${path.basename(projectDir)}.`);
+}
+
+function projectCoverage(cases: readonly RecallCase[], manifest: RecallManifest): Map<string, number> {
+  const verifiedCounts = new Map<string, number>();
+  for (const entry of cases) {
+    if (entry.mode === 'polyglot' || !entry.controlFile) continue;
+    const sources = manifest.projectSources?.[entry.project];
+    if (!sources?.includes(entry.file) || !sources.includes(entry.controlFile))
+      throw new Error(`Missing project source inventory for positive and control files of ${entry.id}.`);
+    if (verifiedCounts.has(entry.project)) continue;
+    verifyProjectInventory(caseProjectDir(entry), sources);
+    verifiedCounts.set(entry.project, sources.length);
+  }
+  return verifiedCounts;
+}
+
+function polyglotTargets(projectDir: string, entry: RecallCase): string[] | undefined {
+  if (entry.mode !== 'polyglot') return;
+  // With no other fixture inputs, the reported total proves that both files were scanned.
+  const files = entry.controlFile ? [entry.file, entry.controlFile] : [entry.file];
+  return files.map((file) => {
+    const target = path.resolve(projectDir, file.replaceAll('\\', '/'));
+    if (!fs.statSync(target, { throwIfNoEntry: false })?.isFile()) {
+      throw new Error(`Missing polyglot recall file ${entry.project}/${file}.`);
+    }
+    return target;
+  });
+}
+
+function findingsAtFile(entry: RecallCase, file: string, findings: Finding[]): Finding[] {
+  const projectDir = caseProjectDir(entry);
+  const expectedFile = path.resolve(projectDir, file.replaceAll('\\', '/'));
+  return findings.filter(
     (finding: Finding) =>
       finding.ruleId === entry.ruleId &&
       finding.file !== undefined &&
-      normalizePath(finding.file).endsWith(expectedFile) &&
-      finding.line !== undefined &&
-      Math.abs(finding.line - entry.line) <= 1,
+      path.relative(expectedFile, path.resolve(projectDir, finding.file.replaceAll('\\', '/'))) === '',
+  );
+}
+
+function evaluateCase(entry: RecallCase, findings: Finding[]): CaseResult {
+  const matched = findingsAtFile(entry, entry.file, findings).some(
+    (finding) => finding.line !== undefined && Math.abs(finding.line - entry.line) <= 1,
   );
   return { ...entry, matched };
+}
+
+function evaluateControl(entry: RecallCase, file: string, findings: Finding[]): ControlResult {
+  if (!fs.existsSync(path.join(caseProjectDir(entry), file)))
+    throw new Error(`Missing control file ${entry.project}/${file}`);
+  return {
+    id: entry.id,
+    pillar: entry.pillar,
+    ruleId: entry.ruleId,
+    file,
+    lines: findingsAtFile(entry, file, findings).map((finding) => finding.line),
+  };
 }
 
 function main(argv: readonly string[]): number {
   const options = parseArgs(argv);
   const manifest: RecallManifest = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
-  const cases = options.caseId
-    ? manifest.cases.filter((recallCase) => recallCase.id === options.caseId)
+  for (const id of options.caseIds) {
+    if (!manifest.cases.some((entry) => entry.id === id)) throw new Error(`Unknown recall case: ${id}.`);
+  }
+  const cases = options.caseIds.length
+    ? manifest.cases.filter((entry) => options.caseIds.includes(entry.id))
     : manifest.cases;
+  if (!cases.length) throw new Error('No recall cases in the manifest.');
+  const projectFiles = projectCoverage(cases, manifest);
   const findingsCache = new Map<string, Finding[]>();
   const results: CaseResult[] = [];
+  const controls: ControlResult[] = [];
 
   for (const entry of cases) {
-    const projectDir = path.join(RECALL_DIR, 'cases', entry.project);
-    const cacheKey = `${projectDir}::${entry.pillar}`;
-    if (!findingsCache.has(cacheKey)) findingsCache.set(cacheKey, scanProject(projectDir, entry.pillar));
-    results.push(evaluateCase(entry, findingsCache.get(cacheKey) ?? []));
+    const projectDir = caseProjectDir(entry);
+    const polyglotFiles = polyglotTargets(projectDir, entry);
+    const cacheKey = JSON.stringify([projectDir, entry.pillar, polyglotFiles]);
+    const findings =
+      findingsCache.get(cacheKey) ??
+      scanProject(projectDir, entry.pillar, projectFiles.get(entry.project), polyglotFiles);
+    findingsCache.set(cacheKey, findings);
+    results.push(evaluateCase(entry, findings));
+    if (entry.controlFile) controls.push(evaluateControl(entry, entry.controlFile, findings));
   }
 
   const hits = results.filter((r) => r.matched).length;
-  const recall = results.length ? Number((hits / results.length).toFixed(4)) : 1;
+  const recall = Number((hits / results.length).toFixed(4));
+  const failedControls = controls.filter(({ lines }) => lines.length > 0);
 
   if (options.json) {
     console.log(
-      JSON.stringify({ total: results.length, hits, missed: results.length - hits, recall, results }, null, 2),
+      JSON.stringify(
+        {
+          total: results.length,
+          hits,
+          missed: results.length - hits,
+          recall,
+          results,
+          controls,
+          controlFailures: failedControls.length,
+        },
+        null,
+        2,
+      ),
     );
   } else {
     for (const r of results) {
       console.log(`${r.matched ? 'PASS' : 'MISS'} [${r.pillar}/${r.ruleId}] ${r.id} (${r.file}:${r.line})`);
     }
     console.log(`\nRecall: ${hits}/${results.length} (${(recall * 100).toFixed(1)}%)`);
+    for (const control of failedControls) {
+      console.log(`CONTROL FAIL [${control.pillar}/${control.ruleId}] ${control.id} (${control.file})`);
+    }
+    if (controls.length) console.log(`Clean controls: ${controls.length - failedControls.length}/${controls.length}`);
   }
-  return hits === results.length ? 0 : 1;
+  return hits === results.length && !failedControls.length ? 0 : 1;
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
-  process.exitCode = main(process.argv.slice(2));
+if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (error) {
+    console.error(error instanceof Error ? error.message : String(error));
+    process.exitCode = 2;
+  }
+}
 export { evaluateCase, main };
