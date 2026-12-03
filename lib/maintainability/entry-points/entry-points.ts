@@ -177,6 +177,9 @@ function sequelizePaths(sourceFile: SourceFile): string[] {
   return paths;
 }
 
+// Tools such as mocha expand `[abc]` classes in the paths they read, unlike loadwise's own config.
+const toolGlobOptions = { characterClasses: true };
+
 // Folders from the scan root up to the first one holding package.json or .git, where tool configs
 // usually live.
 function configFolders(root: string): string[] {
@@ -255,7 +258,7 @@ function siblingWorkspaces(packageFolder: string): string[] {
     }
     const included = globs
       .filter((glob) => !glob.startsWith('!'))
-      .map((glob) => globExpression(glob.replace(/\/$/, '')));
+      .map((glob) => globExpression(glob.replace(/\/$/, ''), toolGlobOptions));
     const members = matchingMemberFolders(folder, included);
     const scanned = path.resolve(packageFolder);
     return members.includes(scanned) ? members.filter((member) => member !== scanned) : [];
@@ -441,7 +444,7 @@ function createEntryPoints(
       // Mocha also expands the brackets as a glob, so a bracketed name keeps its glob matches too.
       if (!bracketed) return;
     }
-    const pattern = globExpression(path.posix.normalize(path.posix.join(directory, normalized)));
+    const pattern = globExpression(path.posix.normalize(path.posix.join(directory, normalized)), toolGlobOptions);
     for (const file of known)
       if (pattern.test(file) && !excluded.some((excludedPattern) => excludedPattern.test(file))) explicit.add(file);
   }
@@ -450,7 +453,9 @@ function createEntryPoints(
     const excluded = entries
       .map((entry) => entry.replaceAll('\\', '/'))
       .filter((entry) => entry.startsWith('!') && entry.length > 1)
-      .map((entry) => globExpression(path.posix.normalize(path.posix.join(directory, entry.slice(1)))));
+      .map((entry) =>
+        globExpression(path.posix.normalize(path.posix.join(directory, entry.slice(1))), toolGlobOptions),
+      );
     for (const entry of entries) addConfigPath(directory, entry, loadsFolder, excluded);
   }
 
@@ -507,7 +512,7 @@ function createEntryPoints(
     const relative = path.relative(root, path.resolve(configFolder, entry)).replaceAll('\\', '/');
     if (!relative || relative.startsWith('..')) return;
     if (/[*?{]/.test(entry)) {
-      const pattern = globExpression(relative);
+      const pattern = globExpression(relative, toolGlobOptions);
       for (const file of known) if (pattern.test(file)) explicit.add(file);
       return;
     }

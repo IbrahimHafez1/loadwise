@@ -1,17 +1,16 @@
 // One glob dialect for every loadwise pattern (config ignore and overrides, workspace package lists, entry-point
-// paths named by tool configs): `*` matches within a folder, `**` any depth, `?` one character, `{a,b}`
-// alternatives and `[abc]`, `[a-z]` or `[!abc]` character classes.
+// paths named by tool configs): `*` matches within a folder, `**` any depth, `?` one character and `{a,b}`
+// alternatives. Tool configs such as mocha also expand `[abc]`, `[a-z]` and `[!abc]` classes, so their callers
+// opt in; loadwise's own config keeps brackets literal for folder names such as Next.js `[id]`.
 const MAX_BRACE_DEPTH = 8;
 
-function escapeLiteral(text: string) {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
+type GlobOptions = { characterClasses?: boolean };
 
 type CharacterClass = { end: number; source: string };
 
-// A class never matches a slash. It also matches its bracketed text literally, so folder names such as
-// Next.js `[id]` keep matching. Empty, slash-holding or invalid classes such as `[!]` or `[z-a]` stay literal.
-function characterClassAt(pattern: string, start: number): CharacterClass | undefined {
+// A class never matches a slash. Empty, slash-holding or invalid classes such as `[!]` or `[z-a]` stay literal.
+function characterClassAt(pattern: string, start: number, options: GlobOptions): CharacterClass | undefined {
+  if (!options.characterClasses || pattern[start] !== '[') return;
   const end = pattern.indexOf(']', start + 1);
   if (end <= start + 1) return;
   const body = pattern.slice(start + 1, end);
@@ -26,17 +25,17 @@ function characterClassAt(pattern: string, start: number): CharacterClass | unde
   } catch {
     return;
   }
-  return { end, source: `(?:${classSource}|${escapeLiteral(pattern.slice(start, end + 1))})` };
+  return { end, source: classSource };
 }
 
 // Maps each opening brace that has a closing brace to whether it is a real alternation group. Braces nested
 // deeper than MAX_BRACE_DEPTH stay paired but literal, so their commas and closers never alter an outer group.
 // Braces inside a character class are class members, not groups.
-function pairBraces(pattern: string): Map<number, boolean> {
+function pairBraces(pattern: string, options: GlobOptions = {}): Map<number, boolean> {
   const closeOfOpen = new Map<number, number>();
   const openIndexes: number[] = [];
   for (let index = 0; index < pattern.length; index++) {
-    const characterClass = pattern[index] === '[' ? characterClassAt(pattern, index) : undefined;
+    const characterClass = characterClassAt(pattern, index, options);
     if (characterClass) index = characterClass.end;
     else if (pattern[index] === '{') openIndexes.push(index);
     else if (pattern[index] === '}' && openIndexes.length) closeOfOpen.set(openIndexes.pop() ?? index, index);
@@ -53,14 +52,14 @@ function pairBraces(pattern: string): Map<number, boolean> {
   return pairs;
 }
 
-function globSource(rawPattern: string) {
+function globSource(rawPattern: string, options: GlobOptions = {}) {
   const pattern = rawPattern.replaceAll(/(?:\*\*\/)+/g, '**/').replaceAll(/\*{3,}/g, '**');
   let source = '';
-  const bracePairs = pairBraces(pattern);
+  const bracePairs = pairBraces(pattern, options);
   const openBraceIsGroup: boolean[] = [];
   for (let index = 0; index < pattern.length; index++) {
     const character = pattern[index];
-    const characterClass = character === '[' ? characterClassAt(pattern, index) : undefined;
+    const characterClass = characterClassAt(pattern, index, options);
     if (characterClass) {
       source += characterClass.source;
       index = characterClass.end;
@@ -82,8 +81,8 @@ function globSource(rawPattern: string) {
   return source;
 }
 
-function globExpression(pattern: string) {
-  return new RegExp(`^${globSource(pattern)}$`);
+function globExpression(pattern: string, options: GlobOptions = {}) {
+  return new RegExp(`^${globSource(pattern, options)}$`);
 }
 
 function normalizeGlob(pattern: string) {
