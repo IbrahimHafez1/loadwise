@@ -521,17 +521,25 @@ function isKnexFactory(created: CallExpression | NewExpression, context: Securit
   return ts.isCallExpression(created) && context.libraryCall(created)?.module === 'knex';
 }
 
+// A destructured binding takes its type from the annotation on the enclosing parameter or variable.
+function isAnnotated(declaration: Node): boolean {
+  let owner: Node = declaration;
+  while (ts.isBindingElement(owner) || ts.isObjectBindingPattern(owner) || ts.isArrayBindingPattern(owner))
+    owner = owner.parent;
+  return 'type' in owner && !!owner.type;
+}
+
 // `<base>.knex.raw(...)` where nothing types `<base>`: an untyped (implicit `any`) dependency such as
 // a destructured plain-JS constructor parameter. An explicit annotation, even `any`, keeps it quiet.
 function isUntypedKnexMember(receiver: Expression | undefined, context: SecurityRuleContext): boolean {
   const member = receiver && ts.skipOuterExpressions(receiver);
   if (!member || !ts.isPropertyAccessExpression(member) || ts.isOptionalChain(member) || member.name.text !== 'knex')
     return false;
-  const base = member.expression;
+  const base = ts.skipOuterExpressions(member.expression);
   if (!(context.checker.getTypeAtLocation(base).flags & ts.TypeFlags.Any)) return false;
   const baseName = ts.isPropertyAccessExpression(base) ? base.name : base;
   const declarations = context.checker.getSymbolAtLocation(baseName)?.declarations ?? [];
-  return declarations.every((declaration) => !('type' in declaration && declaration.type));
+  return declarations.every((declaration) => !isAnnotated(declaration));
 }
 
 function knexText(

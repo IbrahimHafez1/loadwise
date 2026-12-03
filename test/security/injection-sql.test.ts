@@ -262,6 +262,22 @@ test('an untyped dependency member named knex identifies composed text', () => {
   );
 });
 
+test('untyped knex member detection looks through parentheses and enclosing annotations', () => {
+  const source = [
+    'function open(db, value: string) { (db).knex.raw("select " + value); }',
+    'function annotated(db: any, value: string) { (db).knex.raw("select " + value); }',
+    'function destructured({ db }: any, value: string) { db.knex.raw("select " + value); }',
+    'function bare({ db }, value: string) { db.knex.raw("select " + value); }',
+  ].join('\n');
+  assert.deepEqual(
+    sqlFindings(source).map(([ruleId, line]) => [ruleId, line]),
+    [
+      ['knex-raw-dynamic-text', 1],
+      ['knex-raw-dynamic-text', 4],
+    ],
+  );
+});
+
 test('mysql pool queries with request text are reported; placeholders are not', () => {
   const source = route(
     [
