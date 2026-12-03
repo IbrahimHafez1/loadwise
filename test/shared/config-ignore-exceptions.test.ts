@@ -190,7 +190,7 @@ test('a tracked parent already excluded from Git prefiltering needs no verificat
   assert.deepEqual(inventory.exclusions, new Set([':(exclude,literal).next', ':(exclude,literal)ignored']));
   assert.equal(inventory.unsafeTrackedDirectories, false);
   assert.equal(searchTrackedText(directory, 'neutral', inventory.exclusions)?.size, 1);
-  const result = scanProjectFiles([directory], undefined, ignored);
+  const result = scanProjectFiles([directory], { isIgnored: ignored });
   assert.equal(result.scannedFiles, 1);
   assert.equal(result.skippedFiles, undefined);
   assert.equal(lookups, 0);
@@ -223,7 +223,7 @@ test('tracked security reads require contained canonical parents and retain shar
   assert.equal(inventory.unsafeTrackedDirectories, true);
   assert.deepEqual(inventory.files, [path.join(root, 'Healthy.vue'), path.join(root, 'Neutral.txt')]);
   assert.ok(inventory.topLevelFiles.includes(path.join(directory, 'Dockerfile')));
-  const scan = scanProjectFiles([root], undefined, ignored);
+  const scan = scanProjectFiles([root], { isIgnored: ignored });
   // The neutral text is read only when the native prefilter is bypassed.
   assert.equal(scan.scannedFiles, 3);
   assert.equal(scan.skippedFiles?.length, 1);
@@ -253,13 +253,13 @@ test('unverified tracked infrastructure activates Security and reports only in-s
   });
   assert.equal(hasInfrastructureFiles(directory), true);
   const scope = (file: string) => file === tracked;
-  const scan = scanProjectFiles([directory], scope);
+  const scan = scanProjectFiles([directory], { isChangedFile: scope });
   assert.equal(scan.scannedFiles, 0);
   assert.equal(scan.skippedFiles?.length, 1);
   assert.match(scan.skippedFiles[0].file, /configs\/Dockerfile$/);
   assert.match(scan.skippedFiles[0].reason, /parent could not be verified/);
-  assert.equal(scanProjectFiles([directory], () => false).skippedFiles, undefined);
-  assert.equal(scanProjectFiles([directory], undefined, scope).skippedFiles, undefined);
+  assert.equal(scanProjectFiles([directory], { isChangedFile: () => false }).skippedFiles, undefined);
+  assert.equal(scanProjectFiles([directory], { isIgnored: scope }).skippedFiles, undefined);
 
   for (const missing of ['ENOENT', 'ENOTDIR']) {
     code = missing;
@@ -296,25 +296,25 @@ test('overlapping roots clear a parent omission only when one actually reads tha
     [nested, directory],
     [directory, nested],
   ]) {
-    const result = scanProjectFiles(roots, inScope);
+    const result = scanProjectFiles(roots, { isChangedFile: inScope });
     assert.equal(result.scannedFiles, 1);
     assert.equal(result.skippedFiles, undefined);
   }
   assert.equal(note.mock.callCount(), 0);
 
   fs.writeFileSync(readable, Buffer.from([0]));
-  const binary = scanProjectFiles([nested, directory], inScope);
+  const binary = scanProjectFiles([nested, directory], { isChangedFile: inScope });
   assert.equal(binary.scannedFiles, 0);
   assert.match(binary.skippedFiles?.[0]?.reason ?? '', /parent could not be verified/);
 
   fs.writeFileSync(readable, ' '.repeat((1 << 20) + 1));
-  const oversized = scanProjectFiles([nested, directory], inScope);
+  const oversized = scanProjectFiles([nested, directory], { isChangedFile: inScope });
   assert.equal(oversized.scannedFiles, 0);
   assert.equal(oversized.skippedFiles?.length, 1);
   assert.match(oversized.skippedFiles?.[0]?.reason ?? '', /exceeds the 1 MiB analysis limit/);
 
   fs.writeFileSync(readable, '<template lang="pug">p Preview</template>');
-  const unsupported = scanProjectFiles([nested, directory], inScope);
+  const unsupported = scanProjectFiles([nested, directory], { isChangedFile: inScope });
   assert.equal(unsupported.scannedFiles, 1);
   assert.equal(unsupported.skippedFiles?.length, 1);
   assert.match(unsupported.skippedFiles?.[0]?.reason ?? '', /unsupported preprocessor/);

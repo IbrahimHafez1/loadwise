@@ -20,8 +20,11 @@ export interface WorkspacePackage extends WorkspaceDirectory {
 }
 
 const projectConfigs = ['tsconfig.json', 'jsconfig.json'];
+type WorkspacePath = (filename: string) => string | undefined;
+const declaredPath: WorkspacePath = (filename) => filename;
 
-function readText(filename: string): string | undefined {
+function readText(filename: string | undefined): string | undefined {
+  if (filename === undefined) return undefined;
   try {
     return fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, '');
   } catch (error) {
@@ -32,7 +35,8 @@ function readText(filename: string): string | undefined {
 
 // A JSON file that is not an object has none of the manifest fields read here, so it reads as
 // absent fields.
-function readJson(filename: string): Record<string, unknown> | undefined {
+function readJson(filename: string | undefined): Record<string, unknown> | undefined {
+  if (filename === undefined) return undefined;
   const text = readText(filename);
   if (text === undefined) return undefined;
   try {
@@ -43,8 +47,12 @@ function readJson(filename: string): Record<string, unknown> | undefined {
   }
 }
 
-function isFile(filename: string): boolean {
-  return fs.statSync(filename, { throwIfNoEntry: false })?.isFile() === true;
+function statIfPresent(filename: string | undefined): fs.Stats | undefined {
+  return filename === undefined ? undefined : fs.statSync(filename, { throwIfNoEntry: false });
+}
+
+function isFile(filename: string | undefined): boolean {
+  return statIfPresent(filename)?.isFile() === true;
 }
 
 async function isProjectDirectory(filename: string): Promise<boolean> {
@@ -57,12 +65,51 @@ async function isProjectDirectory(filename: string): Promise<boolean> {
   }
 }
 
-function projectConfig(directory: string): string | undefined {
-  return projectConfigs.map((name) => path.join(directory, name)).find(isFile);
+function projectConfig(directory: string, resolvePath = declaredPath): string | undefined {
+  return projectConfigs.map((name) => path.join(directory, name)).find((candidate) => isFile(resolvePath(candidate)));
 }
 
-// Only the `packages:` list of the file: a block of `- glob` lines, optionally quoted.
+function isPlainWorkspaceGlob(pattern: string): boolean {
+  // YAML permits compact mappings as flow entries and resolves unquoted base-prefixed integers.
+  if (/(?:^\?(?:[ \t]|$)|:(?:[ \t]|$))/.test(pattern) || /^(?:0o[0-7]+|0x[0-9a-fA-F]+)$/.test(pattern)) return false;
+  return !/^(?:[!&*]|[-+]?(?:\.\d+|\d+(?:\.\d*)?)(?:e[-+]?\d+)?$|true$|false$|null$|~$)/i.test(pattern);
+}
+
+function pnpmFlowPatterns(text: string, filename: string): string[] {
+  const patterns: string[] = [];
+  const separator = /(?:\s|#[^\r\n]*(?:\r?\n|$))*/y;
+  const value = /"((?:[^"\\\r\n]|\\.)*)"|'((?:[^'\r\n]|'')*)'|([^\n\r,[\]{}"'#]+?)(?=\s*[,\]])/y;
+  let offset = 1;
+  while (offset < text.length) {
+    separator.lastIndex = offset;
+    separator.exec(text);
+    offset = separator.lastIndex;
+    if (/^\][ \t]*(?:#[^\r\n]*)?(?:\r?\n|$)/.test(text.slice(offset))) return patterns;
+    value.lastIndex = offset;
+    const match = value.exec(text);
+    if (!match) break;
+    const [quoted, singleQuoted, plain] = match.slice(1);
+    let pattern: string;
+    try {
+      pattern = quoted !== undefined ? JSON.parse(match[0]) : (singleQuoted?.replaceAll("''", "'") ?? plain.trim());
+    } catch {
+      break;
+    }
+    if (!pattern.trim() || (plain !== undefined && !isPlainWorkspaceGlob(pattern))) break;
+    patterns.push(pattern);
+    separator.lastIndex = value.lastIndex;
+    separator.exec(text);
+    offset = separator.lastIndex;
+    if (text[offset] === ',') offset++;
+    else if (text[offset] !== ']') break;
+  }
+  throw new Error(`Invalid packages flow sequence in ${filename}. Use a list of non-empty workspace globs.`);
+}
+
+// Read only the top-level packages list, which may use either sequence layout.
 function pnpmPatterns(text: string, filename: string): string[] {
+  const flow = /^packages[ \t]*:[ \t]*(?=\[)/m.exec(text);
+  if (flow) return pnpmFlowPatterns(text.slice(flow.index + flow[0].length), filename);
   const patterns: string[] = [];
   let inPackages = false;
   for (const line of text.split(/\r?\n/)) {
@@ -73,7 +120,7 @@ function pnpmPatterns(text: string, filename: string): string[] {
       patterns.push(item[1].trim().replace(/^(['"])(.*)\1$/, '$2'));
     } else if (/^\S/.test(content)) {
       inPackages = /^packages\s*:\s*$/.test(content);
-      if (!inPackages && /^packages\s*:/.test(content) && !/^packages\s*:\s*\[\s*\]$/.test(content)) {
+      if (!inPackages && /^packages\s*:/.test(content)) {
         throw new Error(
           `Unsupported packages list in ${filename}. Put each workspace glob on its own "- pattern" line under "packages:".`,
         );
@@ -94,21 +141,22 @@ function patternList(patterns: unknown, field: string, filename: string): string
   return patterns;
 }
 
-function workspacePatterns(root: string): string[] {
+function workspacePatterns(root: string, resolvePath = declaredPath): string[] {
   const manifestFile = path.join(root, 'package.json');
-  const manifest = readJson(manifestFile);
+  const manifest = readJson(resolvePath(manifestFile));
   const declared = manifest?.workspaces;
   const fromManifest = Array.isArray(declared) ? declared : isRecord(declared) ? declared.packages : undefined;
   if (declared !== undefined) return patternList(fromManifest, 'workspaces', manifestFile);
   const pnpmFile = path.join(root, 'pnpm-workspace.yaml');
-  const pnpmText = readText(pnpmFile);
+  const pnpmText = readText(resolvePath(pnpmFile));
   if (pnpmText !== undefined) return pnpmPatterns(pnpmText, pnpmFile);
   const lernaFile = path.join(root, 'lerna.json');
-  const lerna = readJson(lernaFile);
+  const lerna = readJson(resolvePath(lernaFile));
   return lerna?.packages === undefined ? [] : patternList(lerna.packages, 'packages', lernaFile);
 }
 
-function subdirectories(directory: string): string[] {
+function subdirectories(directory: string | undefined): string[] {
+  if (directory === undefined) return [];
   return fs
     .readdirSync(directory, { withFileTypes: true })
     .filter((entry) => entry.isDirectory() && entry.name !== 'node_modules' && !entry.name.startsWith('.'))
@@ -117,7 +165,13 @@ function subdirectories(directory: string): string[] {
 
 // Directories under `directory` matching the remaining glob segments; `**` spans zero or more
 // levels. A membership query visits only directories on the path to its target.
-function matchSegments(directory: string, segments: readonly string[], matches: Set<string>, target?: string): void {
+function matchSegments(
+  directory: string,
+  segments: readonly string[],
+  matches: Set<string>,
+  target: string | undefined,
+  resolvePath: WorkspacePath,
+): void {
   if (target && !isWithin(directory, target)) return;
   if (!segments.length) {
     if (!target || path.relative(directory, target) === '') matches.add(directory);
@@ -125,22 +179,28 @@ function matchSegments(directory: string, segments: readonly string[], matches: 
   }
   const [segment, ...rest] = segments;
   if (segment === '**') {
-    matchSegments(directory, rest, matches, target);
+    matchSegments(directory, rest, matches, target, resolvePath);
     if (target && path.relative(directory, target) === '') return;
-    for (const name of subdirectories(directory)) matchSegments(path.join(directory, name), segments, matches, target);
+    for (const name of subdirectories(resolvePath(directory)))
+      matchSegments(path.join(directory, name), segments, matches, target, resolvePath);
     return;
   }
   if (!/[*?{]/.test(segment)) {
     const next = path.join(directory, segment);
-    if (fs.statSync(next, { throwIfNoEntry: false })?.isDirectory()) matchSegments(next, rest, matches, target);
+    if (statIfPresent(resolvePath(next))?.isDirectory()) matchSegments(next, rest, matches, target, resolvePath);
     return;
   }
   const matcher = globExpression(segment);
-  for (const name of subdirectories(directory))
-    if (matcher.test(name)) matchSegments(path.join(directory, name), rest, matches, target);
+  for (const name of subdirectories(resolvePath(directory)))
+    if (matcher.test(name)) matchSegments(path.join(directory, name), rest, matches, target, resolvePath);
 }
 
-function expandPattern(root: string, pattern: string, target?: string): Set<string> {
+function expandPattern(
+  root: string,
+  pattern: string,
+  target: string | undefined,
+  resolvePath: WorkspacePath,
+): Set<string> {
   const segments = pattern
     .replaceAll('\\', '/')
     .replace(/^\.\//, '')
@@ -149,24 +209,29 @@ function expandPattern(root: string, pattern: string, target?: string): Set<stri
     .filter((segment) => segment && segment !== '.');
   const matches = new Set<string>();
   if (segments.some((segment) => segment === '..' || segment.includes('\0'))) return matches;
-  matchSegments(root, segments, matches, target);
+  matchSegments(root, segments, matches, target, resolvePath);
   return matches;
 }
 
-function packageDirectories(root: string, patterns: readonly string[], target?: string): string[] {
+function packageDirectories(
+  root: string,
+  patterns: readonly string[],
+  target?: string,
+  resolvePath = declaredPath,
+): string[] {
   const included = new Set<string>();
   for (const pattern of patterns.filter((entry) => !entry.startsWith('!'))) {
-    for (const directory of expandPattern(root, pattern, target)) included.add(directory);
+    for (const directory of expandPattern(root, pattern, target, resolvePath)) included.add(directory);
   }
   for (const pattern of patterns.filter((entry) => entry.startsWith('!'))) {
-    for (const directory of expandPattern(root, pattern.slice(1), target)) included.delete(directory);
+    for (const directory of expandPattern(root, pattern.slice(1), target, resolvePath)) included.delete(directory);
   }
   included.delete(root);
-  return [...included].filter((directory) => isFile(path.join(directory, 'package.json'))).sort();
+  return [...included].filter((directory) => isFile(resolvePath(path.join(directory, 'package.json')))).sort();
 }
 
-function declaredWorkspaceDirectories(root: string): string[] {
-  return packageDirectories(root, workspacePatterns(root));
+function declaredWorkspaceDirectories(root: string, resolvePath = declaredPath): string[] {
+  return packageDirectories(root, workspacePatterns(root, resolvePath), undefined, resolvePath);
 }
 
 function isWorkspaceMember(root: string, directory: string): boolean {
@@ -177,17 +242,44 @@ function isWorkspaceMember(root: string, directory: string): boolean {
 
 // { packages: [{ name, directory, config }], withoutConfig: [{ name, directory }] } for a monorepo root;
 // both lists are empty when the root declares no workspaces.
-function discoverWorkspaces(root: string): { packages: WorkspacePackage[]; withoutConfig: WorkspaceDirectory[] } {
+// The doctor uses canonical paths for filesystem access and keeps declared paths for selectors and display.
+function discoverWorkspaces(
+  root: string,
+  resolvePath = declaredPath,
+  onUnreadableWorkspace?: () => void,
+): { packages: WorkspacePackage[]; withoutConfig: WorkspaceDirectory[] } {
   const packages: WorkspacePackage[] = [];
   const withoutConfig: WorkspaceDirectory[] = [];
-  for (const directory of declaredWorkspaceDirectories(root)) {
-    const manifestName = readJson(path.join(directory, 'package.json'))?.name;
-    const name = typeof manifestName === 'string' ? manifestName : path.relative(root, directory);
-    const config = projectConfig(directory);
-    if (config) packages.push({ name, directory, config });
-    else withoutConfig.push({ name, directory });
+  for (const directory of declaredWorkspaceDirectories(root, resolvePath)) {
+    try {
+      const manifest = resolvePath(path.join(directory, 'package.json'));
+      if (manifest === undefined) continue;
+      const manifestName = readJson(manifest)?.name;
+      const name = typeof manifestName === 'string' ? manifestName : path.relative(root, directory);
+      const config = projectConfig(directory, resolvePath);
+      if (config) packages.push({ name, directory, config });
+      else withoutConfig.push({ name, directory });
+    } catch (error) {
+      if (!onUnreadableWorkspace) throw error;
+      onUnreadableWorkspace();
+    }
   }
   return { packages, withoutConfig };
+}
+
+function projectPathWithin(root: string): WorkspacePath {
+  // This checks the current path. Subsequent filesystem operations are separate from resolution.
+  const resolvedRoot = fs.realpathSync.native(root);
+  return (filename) => {
+    try {
+      const resolved = fs.realpathSync.native(filename);
+      return isWithin(resolvedRoot, resolved) ? resolved : undefined;
+    } catch (error) {
+      const code = errorCode(error);
+      if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+      throw error;
+    }
+  };
 }
 
 function isWithin(directory: string, filename: string): boolean {
@@ -505,6 +597,7 @@ export {
   isWithin,
   missingPackageBase,
   projectConfig,
+  projectPathWithin,
   selectWorkspaces,
   configlessSources,
   configlessCoverage,

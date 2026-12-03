@@ -1,10 +1,10 @@
 # Pinned upstream holdout checks
 
-The manifest records the full Git commit, source file, SHA-256 digest and expected outcome for each reviewed location. The runner scans a fresh snapshot of the verified bytes with the JavaScript engine without installing the projects' dependencies or executing their code.
+The manifest records the full Git commit, source file, SHA-256 digest and expected outcome for each reviewed location. The runner scans a fresh snapshot of verified bytes without installing the projects' dependencies or executing their code. Existing checks default to the performance checker and JavaScript engine. A reviewed check can choose `"checker": "rel"` or request `"engines": ["js", "native"]` explicitly. These choices describe which comparisons have independent expected outcomes.
 
 | Repository   | Reviewed example                                                 |
 | ------------ | ---------------------------------------------------------------- |
-| Next.js      | Response drain listener removed when the response closes         |
+| Next.js      | Response drain cleanup and a write failure propagated by a catch |
 | Playwright   | Event waiter cleanup paired with the promise lifetime            |
 | ESLint       | Instance-owned listener registry in a standalone JavaScript file |
 | Node.js      | Close listener on a new socket in each stdio iteration           |
@@ -26,7 +26,7 @@ npm run bench:holdout -- --fetch --ci
 
 Run `npm run bench:holdout` to replay using the local cache. The runner only makes network requests with `--fetch`, validates cached bytes on every run and exits 2 when evidence is missing, invalid or unscannable.
 
-Ordinary mode reports all outcomes. `--ci` exits 1 for new mismatches. The manifest allows only the exact documented existing diagnostic counts at their pinned locations, and a repaired location passes immediately. `--strict` also exits 1 for those known accuracy gaps. Add `--json` to obtain the observed outcomes and finding IDs.
+Ordinary mode reports all outcomes. `--ci` exits 1 for new mismatches. The manifest allows only the exact documented existing diagnostic counts at their pinned locations, and a repaired location passes immediately. `--strict` also exits 1 for those known accuracy gaps. An unavailable engine or partial scan exits 2 and records incomplete coverage for the checker and engine. Add `--json` to obtain the observed outcomes and finding IDs.
 
 When a location informs a rule change, mark its check with `"purpose": "regression"`, remove any repaired baseline allowance and add a small regression test to the ordinary suite. JSON results expose each check's purpose so accuracy estimates can use only untouched holdouts. The Node.js socket location and the two Sequelize hook registrations informed this work. Sequelize remains a known gap because the checker cannot prove the supplied mutable list visits each event name once.
 
