@@ -7,6 +7,10 @@ on:
         description: Build the macOS targets. Hosted macOS runners are scarce, so pull requests leave them to main.
         type: boolean
         default: true
+      arm64:
+        description: Build the arm64 targets. Pull requests that cannot change native packaging leave them to main.
+        type: boolean
+        default: true
 
 permissions:
   contents: read
@@ -25,9 +29,10 @@ jobs:
       fail-fast: false
       matrix:
         include: >-
-          ${{ fromJSON(format('[{0}{1}]',
-          '{"os":"ubuntu-latest","target":"linux-x64"},{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"windows-latest","target":"win32-x64"},{"os":"windows-11-arm","target":"win32-arm64"}',
-          inputs.macos && ',{"os":"macos-15-intel","target":"darwin-x64"},{"os":"macos-latest","target":"darwin-arm64"}' || '')) }}
+          ${{ fromJSON(format('[{0}{1}{2}]',
+          '{"os":"ubuntu-latest","target":"linux-x64"},{"os":"windows-latest","target":"win32-x64"}',
+          inputs.arm64 && ',{"os":"ubuntu-24.04-arm","target":"linux-arm64"},{"os":"windows-11-arm","target":"win32-arm64"}' || '',
+          inputs.macos && format(',{0}{1}', '{"os":"macos-15-intel","target":"darwin-x64"}', inputs.arm64 && ',{"os":"macos-latest","target":"darwin-arm64"}' || '') || '')) }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
