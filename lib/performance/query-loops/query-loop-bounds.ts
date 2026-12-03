@@ -192,16 +192,6 @@ function isSmallLiteralCollection(expression: Expression | undefined, checker: C
   );
 }
 
-// Items typed as a small literal union, such as the members of an enum, can take only a few
-// distinct values.
-function hasSmallLiteralDomain(owner: RepeatOwner, checker: CheckerAdapter) {
-  const binding = elementBinding(owner);
-  if (!binding || !ts.isIdentifier(binding)) return false;
-  const type = checker.getTypeAtLocation(binding);
-  const members = type.isUnion() ? (type.types ?? []) : [type];
-  return members.length <= MAX_LITERAL_DOMAIN && members.every((member) => member.flags & literalFlags);
-}
-
 function isConstantValue(expression: Expression, checker: CheckerAdapter) {
   const value = ts.skipOuterExpressions(expression);
   if (ts.isStringLiteralLike(value) || ts.isNumericLiteral(value)) return true;
@@ -239,11 +229,7 @@ function matchesOneItemValue(call: QueryCall, owner: RepeatOwner, checker: Check
 // improve.
 function isBoundedLoop(owner: RepeatOwner, checker: CheckerAdapter) {
   if (findRepeatOwner(owner, checker)) return false;
-  return (
-    hasSmallConstantBound(owner, checker) ||
-    isSmallLiteralCollection(iteratedCollection(owner), checker) ||
-    hasSmallLiteralDomain(owner, checker)
-  );
+  return hasSmallConstantBound(owner, checker) || isSmallLiteralCollection(iteratedCollection(owner), checker);
 }
 
 export { isBoundedLoop, isGrownLater, matchesOneItemValue };
