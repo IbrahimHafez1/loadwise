@@ -604,6 +604,20 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     isRuleEnabled(ruleId: string, fileBaseOrFilename: string, file?: string): boolean {
       return levelFor(ruleId, path.resolve(fileBaseOrFilename, file ?? '')) !== 'off';
     },
+    isRuleOffEverywhere(ruleId: string): boolean {
+      if (cliOff.has(ruleId)) return true;
+      let baseLevel: string | undefined;
+      for (const layer of layers) {
+        const rules = layer.config.rules;
+        if (rules && Object.hasOwn(rules, ruleId)) baseLevel = levelOf(rules[ruleId]);
+      }
+      return (
+        baseLevel === 'off' &&
+        !layers.some((layer) =>
+          layer.overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off'),
+        )
+      );
+    },
     // Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level.
     // fileBase is the folder the findings' file paths are relative to.
     apply(findings: Finding[], fileBase: string): Finding[] {
