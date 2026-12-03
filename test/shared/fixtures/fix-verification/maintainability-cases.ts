@@ -156,6 +156,9 @@ const maintainabilityCases: MaintainabilityVerificationCase[] = [
   sample('unused-local-variable', { 'total.ts': unusedLocal }),
   sample('stray-console', { 'load.ts': strayConsole, ...nodeModules }),
   sample('deprecated-node-api', { 'buffer.ts': deprecatedBuffer, ...nodeModules }),
+  sample('focused-test-committed', {
+    'suite.test.cjs': "const { test } = require('node:test');\ntest.only('focused', () => {});\n",
+  }),
 ];
 
 export { maintainabilityCases };

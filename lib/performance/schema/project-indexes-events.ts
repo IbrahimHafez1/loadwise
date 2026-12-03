@@ -332,13 +332,20 @@ function builderTables(text: string): { at: number; table: string }[] {
   return tables;
 }
 
+// A name quoted with double quotes inside a template literal is followed by the literal's closing
+// backtick, which the identifier pattern also accepts.
+function withoutTemplateEnd(identifier: string): string {
+  const name = identifier.trim();
+  return name.endsWith('`') && !name.startsWith('`') ? name.slice(0, -1) : name;
+}
+
 function dropEvents(text: string): MigrationEvent[] {
   const events: MigrationEvent[] = [];
   for (const match of text.matchAll(dropIndexPattern)) {
-    events.push({ at: match.index, drop: match[1].split(',').map(indexName) });
+    events.push({ at: match.index, drop: match[1].split(',').map((name) => indexName(withoutTemplateEnd(name))) });
   }
   for (const match of text.matchAll(dropConstraintPattern)) {
-    events.push({ at: match.index, drop: [indexName(match[1])] });
+    events.push({ at: match.index, drop: [indexName(withoutTemplateEnd(match[1]))] });
   }
   // The variable's values are unknown, so every identifier-like string literal in the file counts
   // as dropped.

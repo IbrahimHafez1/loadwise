@@ -12,6 +12,8 @@ import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
 import { scanProjectFiles } from '../../../lib/security/files/index.js';
 import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { loadConfig } from '../../../lib/shared/config.js';
+import { rulePackFingerprint } from '../../../lib/shared/reporting/rule-pack-fingerprint.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -81,6 +83,46 @@ test('an identical rerun replays the stored report byte for byte', async (contex
   assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
   assert.ok([0, 1].includes(first.code), first.stderr);
   assert.deepEqual(second, first);
+});
+
+test('maintainability caches only reports that used the selected rule pack snapshot', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const selected = path.join(root, 'selected');
+  fs.mkdirSync(selected);
+  const pack = 'app.loadwise-rules.json';
+  fs.writeFileSync(path.join(root, '.gitignore'), pack + '\n');
+  fs.writeFileSync(path.join(selected, 'loadwise.config.json'), JSON.stringify({ rulePacks: [pack] }));
+  function writePack(module: string) {
+    fs.writeFileSync(
+      path.join(selected, pack),
+      JSON.stringify({
+        version: 1,
+        namespace: 'test',
+        rules: [{ id: 'avoid-module', kind: 'forbid-static-import', module, message: 'Use a different module.' }],
+      }),
+    );
+  }
+  let calls = 0;
+  const scan = (transientModule?: string, sendFingerprint = true) =>
+    cachedRun(['maint', '--json', '--ignore', 'unreferenced-file', 'selected'], root, async (recordFingerprint) => {
+      if (transientModule) writePack(transientModule);
+      const rules = loadConfig({ directory: selected })?.declarativeRules;
+      if (sendFingerprint) {
+        recordFingerprint?.(rulePackFingerprint(rules));
+      }
+      if (transientModule) writePack('first');
+      return { code: 0, stderr: '', stdout: String(++calls) };
+    });
+  writePack('first');
+  // The child observed a transient pack edit. The old contents are back before the result arrives.
+  assert.equal((await scan('transient')).stdout, '1');
+  assert.equal((await scan()).stdout, '2');
+  assert.equal((await scan()).stdout, '2');
+  writePack('other');
+  assert.equal((await scan(undefined, false)).stdout, '3');
+  assert.equal((await scan()).stdout, '4');
+  assert.equal((await scan()).stdout, '4');
 });
 
 test('an unchanged working-tree file becomes a new Security input when staged', async (context) => {
@@ -202,6 +244,52 @@ test('an install that rewrites node_modules misses even though git ignores it', 
   assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
 });
 
+test('package-local installs refresh workspace findings that depend on installed types', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const packageDirectory = path.join(root, 'packages', 'web');
+  const installDirectory = path.join(packageDirectory, 'node_modules');
+  const dependencyDirectory = path.join(installDirectory, 'lookup');
+  const dependencyTypes = path.join(dependencyDirectory, 'index.d.ts');
+  const installMarker = path.join(installDirectory, '.package-lock.json');
+  fs.mkdirSync(dependencyDirectory, { recursive: true });
+  fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules\n');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"workspaces":["packages/*"]}');
+  fs.writeFileSync(path.join(packageDirectory, 'package.json'), '{"name":"web"}');
+  fs.writeFileSync(
+    path.join(packageDirectory, 'index.ts'),
+    [
+      "import type { Lookup } from 'lookup';",
+      'export function select(rows: number[], ids: Lookup) { return rows.filter(row => ids.includes(row)); }',
+    ].join('\n'),
+  );
+  fs.writeFileSync(path.join(dependencyDirectory, 'package.json'), '{"name":"lookup","types":"index.d.ts"}');
+  fs.writeFileSync(dependencyTypes, 'export type Lookup = { includes(value: number): boolean };');
+  fs.writeFileSync(installMarker, '{}');
+
+  const scans = ['.', 'packages/web'].map(
+    (target) => () => runChecker(['perf', '-p', target, '--json', '--engine', 'js', '--include-contextual'], root),
+  );
+  const before = counts();
+  for (const scan of scans) {
+    const first = await scan();
+    assert.equal(first.code, 0, first.stdout + first.stderr);
+    assert.equal(JSON.parse(first.stdout).scannedFiles, 1);
+    assert.deepEqual(await scan(), first);
+  }
+
+  fs.writeFileSync(dependencyTypes, 'export type Lookup = readonly number[];');
+  fs.writeFileSync(installMarker, '{"packages":{"node_modules/lookup":{"version":"2.0.0"}}}');
+
+  for (const scan of scans) {
+    const updated = await scan();
+    assert.equal(updated.code, 1, updated.stdout + updated.stderr);
+    assert.match(updated.stdout, /"ruleId":\s*"array-repeated-membership"/);
+    assert.deepEqual(await scan(), updated);
+  }
+  assert.deepEqual(delta(before), { hits: 4, misses: 4, bypasses: 0 });
+});
+
 test('editing a source file or changing the args misses', async (context) => {
   isolateCache(context);
   const root = project(context);
@@ -267,6 +355,30 @@ test('editing a gitignored loadwise.config.json misses the cache', async (contex
   assert.deepEqual(delta(before), { hits: 0, misses: 1, bypasses: 0 });
 });
 
+test('changing an external inherited policy invalidates implicit and explicit config cache entries', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const policyRoot = createTempDirectory('loadwise-parent-policy-', path.dirname(root));
+  context.after(() => removeTempDirectory(policyRoot));
+  const parent = path.join(policyRoot, 'shared.json');
+  const child = JSON.stringify({ extends: path.relative(root, parent) });
+  fs.writeFileSync(path.join(root, 'loadwise.config.json'), child);
+  fs.writeFileSync(path.join(root, 'selected.json'), child);
+  fs.writeFileSync(parent, '{"checkers":["perf"]}');
+  let executions = 0;
+  const implicit = ['perf', '--json'];
+  const explicit = ['perf', '--json', '--loadwise-config', 'selected.json'];
+  const run = (args: string[]) =>
+    cachedRun(args, root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run(implicit)).stdout, '1');
+  assert.equal((await run(explicit)).stdout, '2');
+  assert.equal((await run(implicit)).stdout, '1');
+  assert.equal((await run(explicit)).stdout, '2');
+  fs.writeFileSync(parent, '{"checkers":["rel"]}');
+  assert.equal((await run(implicit)).stdout, '3');
+  assert.equal((await run(explicit)).stdout, '4');
+});
+
 test('an explicitly named config outside the repository still invalidates the scan', async (context) => {
   isolateCache(context);
   const root = project(context);
@@ -310,8 +422,15 @@ test('an explicitly selected linked config tracks its target contents and remova
   fs.writeFileSync(config, '{"ignore":["math.ts"]}');
   assert.equal(JSON.parse((await scan()).stdout).findings.length, 0);
   fs.unlinkSync(config);
-  assert.equal((await scan()).code, 2);
-  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
+  const missing = await scan();
+  assert.equal(missing.code, 2);
+  assert.match(missing.stderr, /Cannot find config file .*selected\.json/);
+  assert.deepEqual(await scan(), missing);
+  assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 2 });
+
+  fs.writeFileSync(config, '{}');
+  assert.deepEqual(await scan(), initial);
+  assert.deepEqual(delta(before), { hits: 2, misses: 1, bypasses: 2 });
 });
 
 test('parent invocations refresh a selected subproject when its ignored Loadwise config changes', async (context) => {

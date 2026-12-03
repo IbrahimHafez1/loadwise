@@ -213,3 +213,27 @@ test('Vue fix previews omit a file that has grown past the scan limit', async (c
   attachSiteFixes([oversized]);
   assert.equal(Boolean(oversized.fix), false);
 });
+
+test('a combined run gives the perf fix command only the Vue templates among its markup files', async (context) => {
+  const root = tempProject(context, {
+    'Component.vue': '<template>\n<div v-for="(row, index) in rows" :id="row.uid">{{ row.text }}</div>\n</template>\n',
+    'page.html': '<button></button>',
+  });
+  const print = context.mock.method(console, 'log', () => undefined);
+  context.mock.method(console, 'error', () => undefined);
+  const cwd = process.cwd();
+  try {
+    process.chdir(root);
+    await checkCode(
+      ['Component.vue', 'page.html', '--with', 'perf', '--include-contextual'],
+      undefined,
+      {},
+      accessibilityCommand,
+    );
+  } finally {
+    process.chdir(cwd);
+  }
+  const { performance } = JSON.parse(String(print.mock.calls.at(-1)?.arguments[0]));
+  assert.match(performance.stdout, /npx loadwise perf --engine js Component\.vue --fix --only/);
+  assert.doesNotMatch(performance.stdout, /page\.html/);
+});

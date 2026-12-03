@@ -9,6 +9,7 @@ import { isProjectSource } from '../taint/summaries.js';
 import type {
   CallExpression,
   Decorator,
+  MethodDeclaration,
   Expression,
   Node,
   ObjectLiteralElementLike,
@@ -42,6 +43,7 @@ const limiterName = /rate-?limit|limiter|slow-?down|throttl/i;
 // that imports a limiter.
 const globalUse =
   /\.(?:use|register)\(\s*(?:['"`][^'"`]*['"`]\s*,\s*)?(?:await\s+)?[\w.]*(?:ratelimit|limiter|slowdown|throttl)/i;
+const nestApplicationType = /Nest\w*Application/;
 const nestGlobalGuard = /APP_GUARD[\s\S]{0,120}Throttler|Throttler[\s\S]{0,120}APP_GUARD/;
 const middlewareCall = /\.(?:use|register)\s*\(/;
 const middlewareMethods = new Set(['use', 'register']);
@@ -50,6 +52,9 @@ const maxMountDepth = 4;
 
 const credentialPath =
   /(?<![a-z])(?:login|sign-?in|auth\/token|token|register|sign-?up|forgot-?password|reset-?password|password\/reset|verify-otp|otp|2fa|mfa)(?![a-z])/i;
+// A Nest handler on a compound `...-token` segment (`queue-token`) is a credential exchange only
+// when it takes input; `/token` and `/auth/token` always are.
+const standaloneTokenPath = /(?<![a-z-])token(?![a-z])/i;
 const registrationMethods = new Set(['post', 'put', 'all']);
 const nestMethodDecorators = new Set(['Post', 'Put', 'All']);
 // Receivers that send requests rather than register routes.
@@ -73,6 +78,7 @@ interface MiddlewareUses {
 }
 
 interface ProgramSummary extends MiddlewareUses {
+  nestAppLimited: boolean;
   limiterFiles: Set<string>;
   appliedFiles: Set<string>;
   graph: ImportGraph | undefined;
@@ -149,10 +155,12 @@ function summarizeProgram(program: ProgramAdapter): ProgramSummary {
   const appliedSources = limiterSources.filter(
     (source) => globalUse.test(source.text) || nestGlobalGuard.test(source.text),
   );
+  const uses = middlewareUses(program, sources);
   const summary: ProgramSummary = {
+    nestAppLimited: nestApplicationsLimited(uses, sources),
     limiterFiles: new Set(limiterSources.map((source) => source.fileName)),
     appliedFiles: new Set(appliedSources.map((source) => source.fileName)),
-    ...middlewareUses(program, sources),
+    ...uses,
     graph: limiterSources.length ? buildImportGraph(program, sources) : undefined,
   };
   programSummaries.set(program, summary);
@@ -187,6 +195,8 @@ function middlewareUses(program: ProgramAdapter, sources: readonly SourceFile[])
   return { limited, mounts };
 }
 
+const wholeApplicationPaths = new Set(['/', '*', '/*']);
+
 function recordUse(
   call: CallExpression,
   target: Node,
@@ -196,6 +206,7 @@ function recordUse(
 ) {
   for (const argument of call.arguments) {
     if (isLimiter(argument, context)) {
+      if (isNestApplication(target) && isPathScoped(call)) continue;
       setFor(limited, target).add(call.getSourceFile().fileName);
       continue;
     }
@@ -203,6 +214,12 @@ function recordUse(
     if (!mounted) continue;
     setFor(mounts, mounted).add(target);
   }
+}
+
+// `app.use('/health', limiter)` limits only that path, so it cannot stand in for the whole Nest app.
+function isPathScoped(call: CallExpression) {
+  const [first] = call.arguments;
+  return Boolean(first && ts.isStringLiteralLike(first) && !wholeApplicationPaths.has(first.text));
 }
 
 function isReference(argument: Expression) {
@@ -218,6 +235,48 @@ function receiverDeclaration(expression: Expression, checker: CheckerAdapter): N
   let symbol = name && checker.getSymbolAtLocation(name);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
   return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+}
+
+// A Nest application: a parameter typed `INestApplication` or a value from `NestFactory.create`. A
+// Nest route has no receiver, so a limiter applied to the application covers its controllers.
+function isNestApplication(declaration: Node) {
+  if (ts.isParameter(declaration))
+    return Boolean(declaration.type && nestApplicationType.test(declaration.type.getText()));
+  return isNestRoot(declaration);
+}
+
+function isNestRoot(declaration: Node) {
+  if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return false;
+  let initializer = unwrap(declaration.initializer);
+  if (ts.isAwaitExpression(initializer)) initializer = unwrap(initializer.expression);
+  const callee = ts.isCallExpression(initializer) ? unwrap(initializer.expression) : undefined;
+  return Boolean(
+    callee &&
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === 'NestFactory' &&
+    callee.name.text === 'create',
+  );
+}
+
+function nestRoots(sources: readonly SourceFile[]) {
+  const roots: Node[] = [];
+  for (const source of sources) {
+    if (!source.text.includes('NestFactory')) continue;
+    (function visit(node: Node): void {
+      if (isNestRoot(node)) roots.push(node);
+      ts.forEachChild(node, visit);
+    })(source);
+  }
+  return roots;
+}
+
+// Controllers carry no link to an application, so a limiter on a Nest application covers them only
+// when it is unambiguous: every `NestFactory.create` application is limited, or there is at most one.
+function nestApplicationsLimited(uses: MiddlewareUses, sources: readonly SourceFile[]) {
+  if (![...uses.limited.keys()].some(isNestApplication)) return false;
+  const roots = nestRoots(sources);
+  return roots.length <= 1 || roots.every((root) => uses.limited.has(root));
 }
 
 // The route's app or router applies a limiter, or an app or router it is mounted on does.
@@ -347,6 +406,7 @@ function checkRoute(call: CallExpression, context: SecurityRuleContext) {
 function reportUnlimited(node: Node, context: SecurityRuleContext, receiver?: Node, routeMessage = message) {
   const summary = summarizeProgram(context.program);
   if (receiver && limitedReceiver(summary, receiver)) return;
+  if (!receiver && summary.nestAppLimited) return;
   const fileName = node.getSourceFile().fileName;
   if ([...summary.appliedFiles].some((file) => !receiver || file !== fileName)) return;
   if (summary.appliedFiles.has(fileName) || appliedInFile(summary, fileName))
@@ -380,9 +440,13 @@ const bodyLimiterCall = /\b\w*(?:rateLimit|throttl)\w*\s*\(/i;
 const nestPermissionDecorator = /^@(?:RequirePermissions|Permissions|Roles)\b/;
 const directAuthPath =
   /(?<![a-z])(?:login|sign-?in|register|sign-?up|forgot-?password|reset-?password|password\/reset|verify-otp|otp|2fa|mfa)(?![a-z])/i;
-
 function hasPermissionDecorator(node: Node) {
   return decoratorsOf(node).some((decorator: Decorator) => nestPermissionDecorator.test(decorator.getText()));
+}
+
+function isNestCredentialPath(fullPath: string, method: MethodDeclaration) {
+  if (!credentialPath.test(fullPath)) return false;
+  return directAuthPath.test(fullPath) || standaloneTokenPath.test(fullPath) || method.parameters.length > 0;
 }
 
 // `@Post('login')` on a controller method.
@@ -394,7 +458,7 @@ function checkNestRoute(call: CallExpression, context: SecurityRuleContext) {
   if (importedFrom(callee, context.checker)?.module !== '@nestjs/common' || !ts.isMethodDeclaration(method)) return;
   const classNode = method.parent;
   const fullPath = `${controllerPath(classNode)}/${pathOf(call.arguments[0]) ?? ''}`;
-  if (!credentialPath.test(fullPath) || hasNestLimiter(method) || hasNestLimiter(classNode)) return;
+  if (!isNestCredentialPath(fullPath, method) || hasNestLimiter(method) || hasNestLimiter(classNode)) return;
   if (method.body && bodyLimiterCall.test(method.body.getText())) return;
   if (!directAuthPath.test(fullPath) && (hasPermissionDecorator(method) || hasPermissionDecorator(classNode))) {
     return context.report(

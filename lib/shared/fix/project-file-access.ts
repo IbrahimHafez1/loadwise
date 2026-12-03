@@ -6,7 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { renameWithRetry, unlinkWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
-import { currentText, readFixText } from './read-fix-text.js';
+import { currentText, readBoundedFixText, readFixText } from './read-fix-text.js';
 import { realTarget } from '../system/real-target.js';
 import type { ProjectEdit } from '../types/fix-run.js';
 
@@ -17,6 +17,8 @@ const unavailableLinkErrors = new Set(['EACCES', 'EISDIR', 'ENOSYS', 'ENOTSUP', 
 
 interface ProjectFileAccess {
   assertCanFix(file: string): void;
+  resolveDirectory(directory: string): string;
+  readSnapshotText(file: string, maximumBytes: number): string | undefined;
   readFile(file: string): string;
   writeFile(file: string, text: string): void;
 }
@@ -31,14 +33,16 @@ function isInside(root: string, file: string): boolean {
 function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFileAccess {
   const limits = roots.map((root) => ({ root: path.resolve(root), realRoot: realTarget(path.resolve(root)) }));
   const marked = new Set<string>();
-  function resolveSafe(file: string): { absolute: string; real: string } {
+  function resolveSafe(file: string, directory = false): { absolute: string; real: string } {
     if (file.includes('\0')) throw new Error('Invalid file path outside project root: ' + file);
     const absolute = path.resolve(base, file);
     // A file that does not exist yet resolves through its nearest existing folder.
     const real = realTarget(absolute);
     // The working directory can use the canonical spelling of a root supplied through an alias.
+    const inside = (root: string, candidate: string) =>
+      isInside(root, candidate) || (directory && path.relative(root, candidate) === '');
     const allowed = limits.some(
-      ({ root, realRoot }) => (isInside(root, absolute) || isInside(realRoot, absolute)) && isInside(realRoot, real),
+      ({ root, realRoot }) => (inside(root, absolute) || inside(realRoot, absolute)) && inside(realRoot, real),
     );
     if (!allowed) {
       throw new Error('Refusing to access file outside project root: ' + file);
@@ -53,6 +57,15 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
   }
   return {
     assertCanFix: resolveSafe,
+    resolveDirectory(directory) {
+      const { real } = resolveSafe(directory, true);
+      if (!fs.statSync(real).isDirectory()) throw new Error('Expected project directory: ' + directory);
+      return real;
+    },
+    readSnapshotText(file, maximumBytes) {
+      const { real } = resolveSafe(file);
+      return readBoundedFixText(real, maximumBytes)?.replace(/^\uFEFF/, '');
+    },
     readFile(file) {
       const { absolute, real } = resolveSafe(file);
       const text = readFixText(real);
@@ -113,7 +126,7 @@ function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpd
 }
 
 // Stage the unified run's writes before replacing any file so a later failure can roll back earlier replacements.
-function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void): void {
+function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void, beforeWrite?: () => void): void {
   const staged: StagedUpdate[] = [];
   const written: StagedUpdate[] = [];
   try {
@@ -132,6 +145,7 @@ function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void)
         fs.closeSync(descriptor);
       }
     }
+    beforeWrite?.();
     commitStagedUpdates(staged, written);
     onCommit?.();
   } catch (error) {

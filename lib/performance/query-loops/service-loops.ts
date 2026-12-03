@@ -18,6 +18,7 @@ import {
 import { isMemoised, shouldReportLoopQuery } from './query-loops.js';
 import { transactionLoopTarget } from '../orm/typeorm-transaction-loops.js';
 import { wrappedQueueAdd } from './queue-loops.js';
+import { isThrowOnMissValidation } from './throw-on-miss-loops.js';
 import { provenSourcePrismaRead } from './service-loop-source.js';
 import { functionSummaries } from '../../shared/analysis/function-summaries.js';
 import {
@@ -488,6 +489,7 @@ function isReportedElsewhere(
   const { checker } = context;
   const { owner, declaration } = loopCall;
   if (shouldSkipLoop(node, owner, checker) || passesCollection(node, declaration, owner, checker)) return true;
+  if (isThrowOnMissValidation(node, owner, declaration)) return true;
   // typeorm-transaction-in-loop already reports a per-item call to a transaction wrapper.
   if (transactionLoopTarget(node, checker)) return true;
   // queue-add-in-loop already reports a per-item call to a wrapper that only enqueues.
