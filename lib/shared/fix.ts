@@ -436,6 +436,10 @@ async function applyInteractiveFixes(
           needsReview ? 'Apply this review-marked fix? [y/N/q] ' : 'Apply this fix? [y/N/a/q] ',
           !needsReview,
         );
+        if (prompt.interrupted) {
+          approved.length = 0;
+          break;
+        }
         if (answer === 'q') break;
         if (answer === 'a') approveAutomatic = true;
         if (answer === 'a' || answer === 'y') approved.push(finding);

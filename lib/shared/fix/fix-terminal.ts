@@ -6,7 +6,16 @@ type DiffRow = [marker: string, line: string];
 function openChoicePrompt() {
   const reader = readline.createInterface({ input: process.stdin, output: process.stdout });
   const lines = reader[Symbol.asyncIterator]();
+  let interrupted = false;
+  // Ctrl+C closes the prompt like end-of-input, so the caller needs this flag to tell the two apart.
+  reader.on('SIGINT', () => {
+    interrupted = true;
+    reader.close();
+  });
   return {
+    get interrupted() {
+      return interrupted;
+    },
     async ask(prompt: string, allowAll = true): Promise<string> {
       for (;;) {
         process.stdout.write(prompt);
