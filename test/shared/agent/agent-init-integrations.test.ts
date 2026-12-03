@@ -558,6 +558,7 @@ test('--mcp off --global removes the Cline entry only when it points at this pro
   const sharedHome = { ...second, home: first.home };
   const settings = '.cline/data/settings/cline_mcp_settings.json';
   assert.equal(init(first, '--global').status, 0);
+  assert.equal(init(first, '--mcp', 'off', '--global').status, 0);
   assert.equal(init(sharedHome, '--global').status, 0);
   assert.equal(readJson(first.home, settings).mcpServers.loadwise.args.at(-1), second.root);
 
@@ -581,3 +582,48 @@ test('--tools is validated before any file is written, and a BOM does not make J
   assert.deepEqual(readJson(root, '.mcp.json').mcpServers.other, { command: 'x' });
   assert.ok(readJson(root, '.mcp.json').mcpServers.loadwise);
 });
+
+test('an outdated Devin hook group is replaced instead of deleting the file', (context) => {
+  const project = installedProject(context, { folders: ['.devin'] });
+  const { root } = project;
+  const outdated = { matcher: 'write', hooks: [{ type: 'command', command: `node old/${hookScript}` }] };
+  fs.writeFileSync(path.join(root, '.devin/hooks.v1.json'), JSON.stringify({ PostToolUse: [outdated] }));
+  assert.equal(init(project).status, 0);
+  const groups = readJson(root, '.devin/hooks.v1.json').PostToolUse;
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].matcher, 'write|edit|apply_patch');
+  assert.ok(groups[0].hooks[0].command.includes(hookScript));
+  assert.notEqual(groups[0].hooks[0].command, outdated.hooks[0].command);
+});
+
+test('setup keeps a Cline entry that points at another project and warns', (context) => {
+  const first = installedProject(context, { folders: ['.clinerules'] });
+  const second = installedProject(context, { folders: ['.clinerules'] });
+  const sharedHome = { ...second, home: first.home };
+  const settings = '.cline/data/settings/cline_mcp_settings.json';
+  assert.equal(init(first, '--global').status, 0);
+  const before = read(first.home, settings);
+  const result = init(sharedHome, '--global');
+  assert.equal(result.status, 0, result.stderr);
+  assert.match(result.stderr, /points at another project/);
+  assert.equal(read(first.home, settings), before);
+  assert.equal(readJson(first.home, settings).mcpServers.loadwise.args.at(-1), first.root);
+  assert.equal(init(first, '--global').status, 0);
+  assert.equal(read(first.home, settings), before);
+});
+
+for (const [name, config] of [
+  ['an escaped quoted key', '[mcp_servers."load\\u0077ise"]\ncommand = "mine"\n'],
+  ['an inline mcp_servers assignment', 'mcp_servers = { other = { command = "x" } }\n'],
+  ['a dotted mcp_servers key', 'mcp_servers.other.command = "x"\n'],
+]) {
+  test(`the Codex TOML edit leaves a file with ${name} unchanged`, (context) => {
+    const project = installedProject(context, { folders: ['.codex'] });
+    const { root } = project;
+    fs.writeFileSync(path.join(root, '.codex/config.toml'), config);
+    const result = init(project);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /Skipped .*config\.toml/);
+    assert.equal(read(root, '.codex/config.toml'), config);
+  });
+}

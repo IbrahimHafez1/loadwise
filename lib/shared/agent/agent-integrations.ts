@@ -8,7 +8,7 @@ import path from 'node:path';
 import { packagePath } from '../package-root.js';
 import { realTarget } from '../system/real-target.js';
 import { unlinkWithRetry, writeFileAtomic } from '../system/atomic-write.js';
-import { ownTomlTable, tomlBlock, tomlLines, withTomlTable } from './agent-toml.js';
+import { hasUneditableServers, ownTomlTable, tomlBlock, tomlLines, withTomlTable } from './agent-toml.js';
 
 type JsonObject = Record<string, unknown>;
 type IntegrationAction = 'on' | 'off';
@@ -94,8 +94,8 @@ const agentTools: AgentTool[] = [
       matcher: 'Edit|Write|MultiEdit',
       handler: { type: 'command', command: hookCommand('claude'), timeout: 30 },
     },
-    // GitHub Copilot (CLI, VS Code and cloud agent) reads this workspace-root file too, resolving relative paths from
-    // the folder that holds it. `.vscode/mcp.json` is VS Code's deprecated format, so it is not written.
+    // GitHub Copilot CLI and VS Code read this workspace-root file too, resolving relative paths from the folder that
+    // holds it. The cloud agent takes MCP servers from repository settings instead. `.vscode/mcp.json` is VS Code's deprecated format, so it is not written.
     mcp: { file: '.mcp.json', format: 'json', withType: true },
   },
   {
@@ -103,7 +103,8 @@ const agentTools: AgentTool[] = [
     id: 'copilot',
     detect: ['.github/copilot-instructions.md', '.github/hooks', '.github/copilot'],
     // Copilot CLI, the VS Code agent and the cloud agent read every `.github/hooks/*.json`. The cloud agent runs only
-    // `bash`, and the same launcher string is valid in bash and PowerShell. Its MCP server is the shared `.mcp.json`.
+    // `bash`, and the same launcher string is valid in bash and PowerShell. Its MCP server is the shared `.mcp.json`
+    // for the CLI and VS Code.
     hook: {
       file: '.github/hooks/loadwise.json',
       event: 'postToolUse',
@@ -358,15 +359,19 @@ function withOurFlatHook(settings: JsonObject, target: HookTarget): void {
   hooks[target.event] = [...existing.filter((hook: unknown) => !isOurHook(hook)), target.handler];
 }
 
-function withoutOurHook(settings: JsonObject, event: string): void {
-  const hooks = settings.hooks;
-  if (!isObject(hooks) || !Array.isArray(hooks[event])) return;
-  hooks[event] = hooks[event].flatMap((group: unknown) => {
+// Ours is written in a group of its own; keep anything a user added beside it.
+function groupsWithoutOurHook(groups: unknown[]): unknown[] {
+  return groups.flatMap((group: unknown) => {
     if (!isObject(group) || !Array.isArray(group.hooks) || !group.hooks.some(isOurHook)) return [group];
-    // Ours is written in a group of its own; keep anything a user added beside it.
     const remaining = group.hooks.filter((hook: unknown) => !isOurHook(hook));
     return remaining.length ? [{ ...group, hooks: remaining }] : [];
   });
+}
+
+function withoutOurHook(settings: JsonObject, event: string): void {
+  const hooks = settings.hooks;
+  if (!isObject(hooks) || !Array.isArray(hooks[event])) return;
+  hooks[event] = groupsWithoutOurHook(hooks[event]);
   dropIfEmpty(hooks, event);
   dropIfEmpty(settings, 'hooks');
 }
@@ -374,23 +379,25 @@ function withoutOurHook(settings: JsonObject, event: string): void {
 // Every supported format nests handlers as `hooks.<event>[{ matcher, hooks: [handler] }]`.
 function withOurHook(settings: JsonObject, target: HookTarget): void {
   const ourGroup = { matcher: target.matcher, hooks: [target.handler] };
-  const existingGroups = isObject(settings.hooks) ? settings.hooks[target.event] : undefined;
-  const ourGroups = Array.isArray(existingGroups)
-    ? existingGroups.filter(
-        (group: unknown) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurHook),
-      )
-    : [];
-  if (ourGroups.length === 1 && JSON.stringify(ourGroups[0]) === JSON.stringify(ourGroup)) return;
-  withoutOurHook(settings, target.event);
   const hooks = childObject(settings, 'hooks');
-  const groups = hooks[target.event];
-  hooks[target.event] = [...(Array.isArray(groups) ? groups : []), ourGroup];
+  const current = hooks[target.event];
+  const existingGroups: unknown[] = Array.isArray(current) ? current : [];
+  const ourGroups = existingGroups.filter(
+    (group: unknown) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurHook),
+  );
+  if (ourGroups.length === 1 && JSON.stringify(ourGroups[0]) === JSON.stringify(ourGroup)) return;
+  // Edited in place: the root-shaped Devin file passes the event map itself as `hooks`, so it must stay attached.
+  hooks[target.event] = [...groupsWithoutOurHook(existingGroups), ourGroup];
 }
 
 // Codex keeps MCP servers in TOML. Loadwise owns one `[mcp_servers.loadwise]` table and edits only that table's text.
 function updateTomlFile(filename: string, action: IntegrationAction, entry: JsonObject): string | undefined {
   const text = readText(filename) ?? '';
   const lines = tomlLines(text);
+  if (hasUneditableServers(lines)) {
+    console.warn(`Skipped ${filename}: it defines mcp_servers in a form agent init does not edit.`);
+    return undefined;
+  }
   const table = ownTomlTable(lines, serverName);
   const outside = lines
     .filter((line) => line.startsOutsideString && !(table && line.start >= table.start && line.start < table.end))
@@ -554,16 +561,19 @@ function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, writ
     target.format === 'toml'
       ? updateTomlFile(filename, action, entry)
       : updateJsonFile(filename, action, (value) => {
-          if (action === 'on') {
-            childObject(value, 'mcpServers')[serverName] = entry;
-            return;
-          }
-          const servers = value.mcpServers;
+          const servers = action === 'on' ? childObject(value, 'mcpServers') : value.mcpServers;
           if (!isObject(servers)) return;
           // A user-level file serves every project; leave the entry another project wrote.
-          if (target.global && !pointsAtProject(servers[serverName], root)) {
-            if (servers[serverName] !== undefined)
-              console.warn(`Left ${serverName} in ${filename}: it points at another project.`);
+          if (target.global && servers[serverName] !== undefined && !pointsAtProject(servers[serverName], root)) {
+            console.warn(
+              action === 'on'
+                ? `Left ${serverName} in ${filename}: it points at another project. Remove that entry and rerun npx loadwise agent init to use this project.`
+                : `Left ${serverName} in ${filename}: it points at another project.`,
+            );
+            return;
+          }
+          if (action === 'on') {
+            servers[serverName] = entry;
             return;
           }
           delete servers[serverName];

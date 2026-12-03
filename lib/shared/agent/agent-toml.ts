@@ -76,6 +76,27 @@ function ownTomlTable(lines: TomlLine[], serverName: string): TextRange | undefi
   return { start: lines[headerIndex].start, end: next ? next.start : lines[lines.length - 1].end };
 }
 
+const tableHeader = /^[ \t]*\[\[?/;
+// `mcp_servers = { ... }` or `mcp_servers.other = ...` before the first table: a `[mcp_servers.*]` header would clash.
+const topLevelServersKey = /^[ \t]*(?:mcp_servers|"mcp_servers"|'mcp_servers')[ \t]*[.=]/;
+// A header whose first key, or the key under `mcp_servers`, is a quoted string with an escape such as `"load\u0077ise"`.
+const escapedHeaderKey =
+  /^[ \t]*\[\[?[ \t]*(?:"[^"\n]*\\[^"\n]*"[ \t]*\.|(?:mcp_servers|"mcp_servers"|'mcp_servers')[ \t]*\.[ \t]*"[^"\n]*\\)/;
+
+// True when the file defines `mcp_servers` in a way a plain `[mcp_servers.<name>]` table cannot safely be added to or
+// found in, so the caller leaves the file unchanged.
+function hasUneditableServers(lines: TomlLine[]): boolean {
+  let inTable = false;
+  for (const line of lines) {
+    if (!line.startsOutsideString) continue;
+    if (tableHeader.test(line.text)) {
+      inTable = true;
+      if (escapedHeaderKey.test(line.text)) return true;
+    } else if (!inTable && topLevelServersKey.test(line.text)) return true;
+  }
+  return false;
+}
+
 function withTomlTable(text: string, table: TextRange | undefined, block: string): string {
   if (!table) return text.replace(/\n*$/, text.trim() ? '\n\n' : '') + block;
   const rest = text.slice(table.end);
@@ -84,4 +105,4 @@ function withTomlTable(text: string, table: TextRange | undefined, block: string
   return before + block + (block && rest ? '\n' : '') + rest;
 }
 
-export { ownTomlTable, tomlBlock, tomlLines, withTomlTable };
+export { hasUneditableServers, ownTomlTable, tomlBlock, tomlLines, withTomlTable };
