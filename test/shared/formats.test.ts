@@ -109,7 +109,7 @@ test('SARIF registers every security rule and formats security findings at warni
   for (const { id, shortDescription, helpUri } of run.tool.driver.rules) {
     assert.match(shortDescription.text, /^[^\n]{10,140}\.$/);
     assert.equal(shortDescription.text, descriptionBySecurityRule[id]);
-    assert.equal(helpUri, `https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/security/${id}.md`);
+    assert.equal(helpUri, `https://loadwise.mintlify.app/rules/security/${id}`);
   }
   assert.deepEqual(
     run.tool.driver.rules.map(({ id }: SarifRule) => id),
@@ -154,6 +154,23 @@ test('github annotations escape paths and messages', () => {
   );
 });
 
+test('SARIF leaves unknown rules and syntax errors without a rule help link', () => {
+  const findings = ['unknown-rule', 'syntax-error'].map((ruleId) => ({
+    ruleId,
+    file: 'fixture.ts',
+    line: 1,
+    column: 1,
+    message: 'Fixture message.',
+  }));
+  const sarif: SarifLog = JSON.parse(formatSarif([{ pillar: 'performance', root, report: { findings } }]));
+  const rules = sarif.runs[0].tool.driver.rules;
+  assert.deepEqual(
+    rules.map(({ id }) => id),
+    ['unknown-rule', 'syntax-error'],
+  );
+  assert.ok(rules.every((rule) => !Object.hasOwn(rule, 'helpUri')));
+});
+
 test('sarif has one run per reported pillar with rules, levels, locations and fingerprints', () => {
   const sarif: SarifLog = JSON.parse(formatSarif(entries));
   assert.equal(sarif.version, '2.1.0');
@@ -167,7 +184,7 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   );
   assert.equal(
     performance.tool.driver.rules[0].helpUri,
-    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/performance/pg-query-in-loop.md',
+    'https://loadwise.mintlify.app/rules/performance/pg-query-in-loop',
   );
   assert.equal(performance.tool.driver.rules[0].shortDescription.text, descriptionByRule['pg-query-in-loop']);
   assert.deepEqual(
@@ -185,7 +202,7 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   );
   assert.equal(
     reliability.tool.driver.rules[0].helpUri,
-    'https://github.com/IbrahimHafez1/loadwise/blob/main/docs/rules/reliability/pg-transaction-on-pool.md',
+    'https://loadwise.mintlify.app/rules/reliability/pg-transaction-on-pool',
   );
   assert.equal(reliability.results[0].level, 'error');
   assert.deepEqual(performance.results[0].partialFingerprints, { 'loadwise/findingId/v1': 'aaa111' });

@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { checkOptions } from './check-options.js';
 import { loadSettings } from './config.js';
 import { isRecord } from './system/is-record.js';
 import { realTarget } from './system/real-target.js';
@@ -67,24 +68,7 @@ function parseCheckArgs(args: readonly string[]) {
   const { values, positionals } = parseArgs({
     args: checkArgs,
     allowPositionals: true,
-    options: {
-      help: { type: 'boolean', short: 'h' },
-      json: { type: 'boolean' },
-      review: { type: 'boolean' },
-      format: { type: 'string' },
-      online: { type: 'boolean' },
-      'include-contextual': { type: 'boolean' },
-      staged: { type: 'boolean' },
-      uncommitted: { type: 'boolean' },
-      'changed-since': { type: 'string' },
-      'fail-on': { type: 'string' },
-      'min-impact': { type: 'string' },
-      only: { type: 'string' },
-      skip: { type: 'string' },
-      config: { type: 'string' },
-      ignore: { type: 'string', multiple: true, default: [] },
-      workspace: { type: 'string', multiple: true, default: [] },
-    },
+    options: checkOptions,
   });
   if (positionals.length > 1) throw new Error('check accepts at most one directory.');
   if (values['fail-on'] !== undefined && !['all', 'contract'].includes(values['fail-on'])) {
@@ -453,7 +437,7 @@ async function runCheck(
       format === 'text'
         ? ((run && { code: run.code, stdout: run.stdout, stderr: run.stderr }) ?? null)
         : parsedReports[index];
-    if (run && run.code === invalidInputCode && parsedReports[index])
+    if (format !== 'text' && run && run.code >= invalidInputCode)
       coverage[jsonKey] = { status: 'incomplete', exitCode: run.code };
   });
   const report = Object.keys(coverage).length ? { ...reports, _coverage: coverage } : reports;
@@ -465,17 +449,13 @@ async function runCheck(
     if (format === 'json') {
       console.log(JSON.stringify(report, null, 2));
     } else {
-      const entries = selected.map((pillar, index): ReportEntry => {
-        const code = runs[index]?.code;
-        const failed = code !== undefined && code >= invalidInputCode;
-        return {
-          pillar: pillar.jsonKey,
-          root: pillar.findingRoot(directory),
-          repositoryDirectory: directory,
-          report: parsedReports[index],
-          coverage: coverage[pillar.jsonKey] ?? (failed ? { status: 'incomplete', exitCode: code } : undefined),
-        };
-      });
+      const entries = selected.map((pillar, index): ReportEntry => ({
+        pillar: pillar.jsonKey,
+        root: pillar.findingRoot(directory),
+        repositoryDirectory: directory,
+        report: parsedReports[index],
+        coverage: coverage[pillar.jsonKey],
+      }));
       const output = formatReports(format, entries);
       if (output) console.log(output);
     }

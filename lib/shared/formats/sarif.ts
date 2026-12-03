@@ -31,7 +31,7 @@ function shortDescription(pillar: FormatPillar, ruleId: string, message: string)
 interface SarifRule {
   id: string;
   shortDescription: { text: string };
-  helpUri: string;
+  helpUri?: string;
   defaultConfiguration?: { level: string };
   properties?: { impact: string; tags?: string[] };
 }
@@ -43,10 +43,11 @@ function rulesFor(pillar: FormatPillar, findings: Finding[]): SarifRule[] {
     const registry = rulesByPillar[pillar].impactByRule;
     const impact = Object.hasOwn(registry, ruleId) ? registry[ruleId] : undefined;
     const cwe = pillar === 'security' ? securityCwe.get(ruleId) : undefined;
+    const helpUri = ruleDocUrl(ruleId);
     rules.set(ruleId, {
       id: ruleId,
       shortDescription: { text: shortDescription(pillar, ruleId, message) },
-      helpUri: ruleDocUrl(ruleId) ?? repositoryUrl,
+      ...(helpUri && { helpUri }),
       ...(impact && {
         defaultConfiguration: { level: findingLevel(pillar, { ruleId, message }) },
         properties: { impact, ...(cwe && { tags: ['security', `external/cwe/cwe-${cwe}`] }) },

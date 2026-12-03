@@ -178,6 +178,11 @@ const polyglot: Record<string, ExampleEntry> = {
     'pattern := regexp.MustCompile(`^[0-9]+$`)\nfor _, value := range values {\n    if pattern.MatchString(value) { collect(value) }\n}',
     'For a known valid constant pattern. Keep error handling if the original used regexp.Compile.',
   ],
+  'go-string-concat-in-loop': [
+    'go',
+    'var result strings.Builder\nfor _, part := range parts {\n    result.WriteString(part)\n}\ntext := result.String()',
+    'Use a builder when only the final concatenated string is needed. Keep the original order and separators.',
+  ],
   'java-fixed-regex-in-loop': [
     'java',
     'Pattern digits = Pattern.compile("^[0-9]+$");\nfor (String value : values) {\n    if (digits.matcher(value).matches()) collect(value);\n}',
