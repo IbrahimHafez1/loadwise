@@ -469,7 +469,10 @@ test('postmessage-missing-origin-check: unknown operations remain in the default
     'onMessage = (event) => recordOperation(event.data);',
     "window.addEventListener('message', onMessage);",
   ].join('\n');
-  const sensitiveEffect = listener.replace('recordOperation(event.data)', "localStorage.setItem('token', event.data.token)");
+  const sensitiveEffect = listener.replace(
+    'recordOperation(event.data)',
+    "localStorage.setItem('token', event.data.token)",
+  );
   for (const source of [listener, diagnosticCall, customLogger, mutableHandler, sensitiveEffect]) {
     const findings = defaultFindingsOf(rule, source);
     assert.equal(findings.length, 1, source);
