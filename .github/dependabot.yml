@@ -11,8 +11,6 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
-      native-typescript:
-        patterns: ['@typescript/typescript-*']
     ignore:
       # TypeScript 7 removed the JavaScript compiler API the checkers are built on.
       - dependency-name: typescript

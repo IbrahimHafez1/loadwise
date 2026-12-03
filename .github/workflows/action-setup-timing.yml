@@ -9,7 +9,7 @@ permissions:
 jobs:
   measure:
     name: Action timing sample ${{ matrix.sample }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 10
     strategy:
       fail-fast: false
