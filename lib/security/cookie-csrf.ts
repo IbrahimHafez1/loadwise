@@ -103,6 +103,8 @@ type MiddlewareKind = 'cookie' | 'csrf' | 'strict';
 interface Mount {
   prefix: string;
   kind: MiddlewareKind | 'csrf-plugin' | 'terminal';
+  /** A route handler answers only its own path, not the paths below it. */
+  exact?: boolean;
 }
 
 interface ApplicationMiddleware {
@@ -155,15 +157,26 @@ function parentMountIndex(context: SecurityRuleContext) {
       if (binding?.module !== 'express' || binding.method || !['*', 'default'].includes(binding.exported ?? '')) return;
       const application = apps.get(app) ?? { middleware: [], unorderedProtection: false };
       apps.set(app, application);
+      const isOrdered = ts.isExpressionStatement(call.parent) && app.parent.parent.parent === call.parent.parent;
       if (method !== 'use') {
         // A route-level check can run before a mounted router's matching handler, so its order is unknown.
         application.unorderedProtection ||= call.arguments
           .slice(1)
           .some((argument) => middlewareKinds(argument, context).some((kind) => kind !== 'cookie'));
+        if (call.arguments.slice(1).some(endsChain)) {
+          // A terminal handler answers its path before any router mounted after it. Its method is not compared, so a
+          // different method keeps the contextual note instead of a default-level finding.
+          const [routePath] = call.arguments;
+          if (isOrdered && routePath && ts.isStringLiteralLike(routePath)) {
+            application.middleware.push({ prefix: routePath.text, kind: 'terminal', exact: true });
+          } else {
+            application.unorderedProtection = true;
+          }
+        }
         return;
       }
       const additions = mountedMiddleware(call, 'use', app, context);
-      if (!ts.isExpressionStatement(call.parent) || app.parent.parent.parent !== call.parent.parent) {
+      if (!isOrdered) {
         application.unorderedProtection ||= additions.some((mount) => mount.kind !== 'cookie');
         return;
       }
@@ -289,15 +302,30 @@ function factoryCookieScope(childRouter: VariableDeclaration, context: SecurityR
       if (
         !ts.isCallExpression(node) ||
         !ts.isPropertyAccessExpression(node.expression) ||
-        node.expression.name.text !== 'use' ||
         routerBinding(node, context) !== router
       )
         return;
+      const method = node.expression.name.text;
+      // A route-level check on this router runs before a factory router mounted after it, at a path not compared here.
+      if (method !== 'use') {
+        if (
+          routes.has(method) &&
+          node.arguments
+            .slice(1)
+            .some((argument) => middlewareKinds(argument, context).some((kind) => kind !== 'cookie'))
+        )
+          protectedRouter = true;
+        return;
+      }
       if (mountedMiddleware(node, 'use', router, context).some((entry) => entry.kind !== 'cookie'))
         protectedRouter = true;
       // A terminal handler registered earlier can end the request before a later mounted factory runs.
       if (!terminated) nested.push(...mountedFactories(node, context.checker));
-      if (node.arguments.some(endsChain)) terminated = true;
+      if (node.arguments.some(endsChain)) {
+        // Inside a helper the call may run before a mount that appears earlier in the file, so the order is unknown.
+        if (ts.isExpressionStatement(node.parent) && node.parent.parent === router.getSourceFile()) terminated = true;
+        else protectedRouter = true;
+      }
     });
     if (!protectedRouter) for (const child of nested) factories.add(child);
   }
@@ -333,7 +361,12 @@ function parentCookieScope(router: VariableDeclaration, route: string, context: 
     for (let index = 0; index < preceding; index++) {
       const mount = application.middleware[index];
       if (mount.kind === 'cookie') cookie ||= matchesPrefix(fullPath, mount.prefix);
-      else if (!plainPath.test(mount.prefix) || matchesPrefix(fullPath.toLowerCase(), mount.prefix.toLowerCase()))
+      else if (
+        !plainPath.test(mount.prefix) ||
+        (mount.exact
+          ? fullPath.toLowerCase() === mount.prefix.toLowerCase()
+          : matchesPrefix(fullPath.toLowerCase(), mount.prefix.toLowerCase()))
+      )
         return false;
     }
     return cookie;

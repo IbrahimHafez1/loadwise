@@ -473,17 +473,16 @@ test('CSRF credential consumers use only ordered middleware on the application m
   );
   assert.ok(!unfilteredLines.includes(5) && !unfilteredLines.includes(7), 'cookie-only issuers produce no warning');
   assert.deepEqual(
-    check([
-      'app.use(cookies());',
-      "app.post('/api/refresh', csrf({ cookie: true }));",
-      "app.use('/api', mounted);",
-    ]),
+    check(['app.use(cookies());', "app.post('/api/refresh', csrf({ cookie: true }));", "app.use('/api', mounted);"]),
     [],
   );
   assert.deepEqual(
     check(["app.use('/api', (_req, res) => res.sendStatus(410));", 'app.use(cookies());', "app.use('/api', mounted);"]),
     [],
   );
+  const terminalRoute = "app.post('/api/refresh', (_req, res) => res.sendStatus(410));";
+  assert.deepEqual(check(['app.use(cookies());', terminalRoute, "app.use('/api', mounted);"]), [6]);
+  assert.deepEqual(check(['app.use(cookies());', "app.use('/api', mounted);", terminalRoute]), [4, 6]);
   assert.deepEqual(check(["app.use('/api', mounted);", 'app.use(cookies());']), []);
   assert.deepEqual(check(['anotherApp.use(cookies());', "app.use('/api', mounted);"]), []);
   assert.deepEqual(check(['app.use(cookies());', "app.use('/api', other);"]), []);
@@ -537,6 +536,9 @@ test('cookie credential consumers inherit an ordered parser through a mounted ro
   assert.deepEqual(check(direct), [5]);
   assert.deepEqual(check("parent.use('/provider', (_req, res) => res.sendStatus(410));\n" + direct), []);
   assert.deepEqual(check(chosen), [5]);
+  assert.deepEqual(check("parent.post('/provider/refresh', csrf({ cookie: true }));\n" + direct), []);
+  const stopHelper = "function installStop() { parent.use('/provider', (_req, res) => res.sendStatus(410)); }";
+  assert.deepEqual(check('installStop();\n' + direct + '\n' + stopHelper), []);
   assert.deepEqual(check(chosen, [...app].reverse()), []);
   assert.deepEqual(check(chosen, [app[0], "app.use('/api/private', csrf());", app[1]]), []);
   assert.deepEqual(check('function protect() { parent.use(csrf()); } protect(); ' + chosen), []);
