@@ -445,7 +445,7 @@ const descriptionByRule = {
   'typeorm-wide-projection': 'A TypeORM DTO projection loads wide columns it never uses.',
   'unbounded-list-query': 'A request handler returns query results without an apparent row limit.',
   'unbounded-module-cache': 'A long-lived cache accepts dynamic keys without an apparent bound or eviction.',
-  'vue-v-for-missing-key': 'A list rendered with h() has no key prop, forcing inefficient patching.',
+  'vue-v-for-missing-key': 'A list rendered with h() or v-for has no key, so Vue cannot reliably reuse matching nodes.',
   'vue-watch-missing-cleanup': 'onMounted registers a global listener, timer or observer with no unmount cleanup.',
   'whole-payload-in-memory': 'An operation loads an entire file, stream, or response into memory.',
 };
