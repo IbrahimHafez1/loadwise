@@ -1,7 +1,15 @@
 import { ts } from '../performance/engine/compiler.js';
 import { constInitializer, forEachExecutedNode, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type { CheckerAdapter } from '../shared/types.js';
-import type { CallExpression, Expression, FunctionDeclaration, VariableDeclaration } from 'typescript';
+import type {
+  Block,
+  CallExpression,
+  Expression,
+  ExpressionStatement,
+  FunctionDeclaration,
+  SwitchStatement,
+  VariableDeclaration,
+} from 'typescript';
 
 // Only a synchronous factory whose sole return is this router can link a mount to its route declarations.
 export function returnedRouter(factory: FunctionDeclaration, checker: CheckerAdapter): VariableDeclaration | undefined {
@@ -42,31 +50,43 @@ function importedFactory(value: Expression, checker: CheckerAdapter): FunctionDe
   return factory && ts.isFunctionDeclaration(factory) ? factory : undefined;
 }
 
-// Link the factory selected at this mount. Require a fresh binding, one assignment per case
-// and a guard that skips unassigned iterations.
-export function mountedFactories(call: CallExpression, checker: CheckerAdapter): FunctionDeclaration[] {
-  const [prefix, value] = call.arguments;
-  if (
-    call.arguments.length !== 2 ||
-    !ts.isExpressionStatement(call.parent) ||
-    !(
-      ts.isStringLiteralLike(prefix) ? prefix.text : ts.isTemplateExpression(prefix) ? prefix.head.text : ''
-    ).startsWith('/')
-  )
-    return [];
-  const block = call.parent.parent;
-  if (ts.isSourceFile(block)) {
-    const factory = importedFactory(value, checker);
-    return factory ? [factory] : [];
+function switchCaseFactories(
+  choose: SwitchStatement,
+  matches: (expression: Expression) => boolean,
+  checker: CheckerAdapter,
+): FunctionDeclaration[] {
+  const factories: FunctionDeclaration[] = [];
+  const cases = new Set<string>();
+  for (const clause of choose.caseBlock.clauses) {
+    if (!ts.isCaseClause(clause) || !ts.isStringLiteralLike(clause.expression) || cases.has(clause.expression.text))
+      return [];
+    cases.add(clause.expression.text);
+    const [set, stop] = clause.statements;
+    if (
+      clause.statements.length !== 2 ||
+      !ts.isExpressionStatement(set) ||
+      !ts.isBreakStatement(stop) ||
+      stop.label ||
+      !ts.isBinaryExpression(set.expression) ||
+      set.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+      !matches(set.expression.left)
+    )
+      return [];
+    const factory = importedFactory(set.expression.right, checker);
+    if (!factory) return [];
+    factories.push(factory);
   }
-  if (
-    !ts.isBlock(block) ||
-    !ts.isForOfStatement(block.parent) ||
-    !ts.isSourceFile(block.parent.parent) ||
-    !ts.isIdentifier(value)
-  )
-    return [];
-  const position = block.statements.indexOf(call.parent);
+  return factories;
+}
+
+function selectedLoopFactories(
+  statement: ExpressionStatement,
+  block: Block,
+  value: Expression,
+  checker: CheckerAdapter,
+): FunctionDeclaration[] {
+  if (!ts.isForOfStatement(block.parent) || !ts.isSourceFile(block.parent.parent) || !ts.isIdentifier(value)) return [];
+  const position = block.statements.indexOf(statement);
   if (position < 3) return [];
   const [declare, choose, guard] = block.statements.slice(position - 3, position);
   if (
@@ -107,26 +127,25 @@ export function mountedFactories(call: CallExpression, checker: CheckerAdapter):
     exit.label
   )
     return [];
-  const factories: FunctionDeclaration[] = [];
-  const cases = new Set<string>();
-  for (const clause of choose.caseBlock.clauses) {
-    if (!ts.isCaseClause(clause) || !ts.isStringLiteralLike(clause.expression) || cases.has(clause.expression.text))
-      return [];
-    cases.add(clause.expression.text);
-    const [set, stop] = clause.statements;
-    if (
-      clause.statements.length !== 2 ||
-      !ts.isExpressionStatement(set) ||
-      !ts.isBreakStatement(stop) ||
-      stop.label ||
-      !ts.isBinaryExpression(set.expression) ||
-      set.expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
-      !matches(set.expression.left)
-    )
-      return [];
-    const factory = importedFactory(set.expression.right, checker);
-    if (!factory) return [];
-    factories.push(factory);
+  return switchCaseFactories(choose, matches, checker);
+}
+
+// Link the factory selected at this mount. Require a fresh binding, one assignment per case
+// and a guard that skips unassigned iterations.
+export function mountedFactories(call: CallExpression, checker: CheckerAdapter): FunctionDeclaration[] {
+  const [prefix, value] = call.arguments;
+  if (
+    call.arguments.length !== 2 ||
+    !ts.isExpressionStatement(call.parent) ||
+    !(
+      ts.isStringLiteralLike(prefix) ? prefix.text : ts.isTemplateExpression(prefix) ? prefix.head.text : ''
+    ).startsWith('/')
+  )
+    return [];
+  const block = call.parent.parent;
+  if (ts.isSourceFile(block)) {
+    const factory = importedFactory(value, checker);
+    return factory ? [factory] : [];
   }
-  return factories;
+  return ts.isBlock(block) ? selectedLoopFactories(call.parent, block, value, checker) : [];
 }

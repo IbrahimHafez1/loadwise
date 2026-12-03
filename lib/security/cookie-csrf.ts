@@ -102,7 +102,7 @@ type MiddlewareKind = 'cookie' | 'csrf' | 'strict';
 
 interface Mount {
   prefix: string;
-  kind: MiddlewareKind | 'csrf-plugin';
+  kind: MiddlewareKind | 'csrf-plugin' | 'terminal';
 }
 
 interface ApplicationMiddleware {
@@ -168,8 +168,13 @@ function parentMountIndex(context: SecurityRuleContext) {
           index.set(router, parents);
         }
       }
-      const oneHandler = call.arguments.length === (prefix && ts.isStringLiteralLike(prefix) ? 2 : 1);
+      const scoped = Boolean(prefix && ts.isStringLiteralLike(prefix));
+      const oneHandler = call.arguments.length === (scoped ? 2 : 1);
       middleware.push(...additions.filter((mount) => mount.kind !== 'cookie' || oneHandler));
+      if (call.arguments.slice(scoped ? 1 : 0).some(endsChain)) {
+        const mountPrefix = scoped && ts.isStringLiteralLike(prefix) ? prefix.text.replace(/\/$/, '') || '/' : '/';
+        middleware.push({ prefix: mountPrefix, kind: 'terminal' });
+      }
     }
     function visit(node: Node): void {
       if (ts.isCallExpression(node)) register(node);
@@ -187,13 +192,63 @@ function matchesPrefix(path: string, prefix: string): boolean {
 
 const factoryRouterScopes = new WeakMap<ProgramAdapter, Set<VariableDeclaration>>();
 
-function useOn(node: Node, router: VariableDeclaration, context: SecurityRuleContext): node is CallExpression {
-  return (
-    ts.isCallExpression(node) &&
-    ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.name.text === 'use' &&
-    routerBinding(node, context) === router
-  );
+function usesInjectedMiddleware(argument: Expression, parameters: Set<Node>, context: SecurityRuleContext): boolean {
+  const value = unwrapExpression(argument);
+  if (ts.isArrayLiteralExpression(value)) {
+    return value.elements.some((element) => usesInjectedMiddleware(element, parameters, context));
+  }
+  const declaration = ts.isIdentifier(value) ? context.checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
+  return Boolean(declaration && parameters.has(declaration));
+}
+
+function factoryRouterProtected(
+  factory: FunctionDeclaration,
+  child: VariableDeclaration,
+  context: SecurityRuleContext,
+): boolean {
+  if (!factory.body) return false;
+  const parameters = new Set<Node>(factory.parameters);
+  const protectedRoutes = new Set<string>();
+  let protectedRouter = false;
+  walkNodes(factory.body, (node) => {
+    if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return;
+    if (routerBinding(node, context) !== child) return;
+    const method = node.expression.name.text;
+    if (method === 'use') {
+      const middlewareArgs = node.arguments.slice(
+        node.arguments[0] && ts.isStringLiteralLike(node.arguments[0]) ? 1 : 0,
+      );
+      if (
+        mountedMiddleware(node, 'use', child, context).some((entry) => entry.kind !== 'cookie') ||
+        (parameters.size > 0 && middlewareArgs.some((arg) => usesInjectedMiddleware(arg, parameters, context)))
+      ) {
+        protectedRouter = true;
+        return true;
+      }
+      return;
+    }
+    if (!routes.has(method)) return;
+    const pathArg = node.arguments[0];
+    if (!pathArg || !ts.isStringLiteralLike(pathArg)) return;
+    const key = `${method}:${pathArg.text}`;
+    let hasProtection = false;
+    for (const arg of node.arguments.slice(1)) {
+      if (
+        middlewareKinds(arg, context).some((kind) => kind !== 'cookie') ||
+        (parameters.size > 0 && usesInjectedMiddleware(arg, parameters, context))
+      ) {
+        hasProtection = true;
+      }
+      if (endsChain(arg)) break;
+    }
+    if (hasProtection) {
+      protectedRoutes.add(key);
+    } else if (protectedRoutes.has(key)) {
+      protectedRouter = true;
+      return true;
+    }
+  });
+  return protectedRouter;
 }
 
 function factoryCookieScope(childRouter: VariableDeclaration, context: SecurityRuleContext): boolean {
@@ -221,7 +276,13 @@ function factoryCookieScope(childRouter: VariableDeclaration, context: SecurityR
     const nested: FunctionDeclaration[] = [];
     let protectedRouter = false;
     walkNodes(router.getSourceFile(), (node) => {
-      if (!useOn(node, router, context)) return;
+      if (
+        !ts.isCallExpression(node) ||
+        !ts.isPropertyAccessExpression(node.expression) ||
+        node.expression.name.text !== 'use' ||
+        routerBinding(node, context) !== router
+      )
+        return;
       if (mountedMiddleware(node, 'use', router, context).some((entry) => entry.kind !== 'cookie'))
         protectedRouter = true;
       nested.push(...mountedFactories(node, context.checker));
@@ -232,17 +293,7 @@ function factoryCookieScope(childRouter: VariableDeclaration, context: SecurityR
   for (const factory of factories) {
     const child = returnedRouter(factory, context.checker);
     if (!child || !factory.body) continue;
-    let protectedRouter = false;
-    walkNodes(factory.body, (node) => {
-      if (
-        useOn(node, child, context) &&
-        mountedMiddleware(node, 'use', child, context).some((entry) => entry.kind !== 'cookie')
-      ) {
-        protectedRouter = true;
-        return true;
-      }
-    });
-    if (!protectedRouter) routers.add(child);
+    if (!factoryRouterProtected(factory, child, context)) routers.add(child);
   }
   factoryRouterScopes.set(context.program, routers);
   return routers.has(childRouter);

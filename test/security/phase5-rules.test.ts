@@ -463,6 +463,10 @@ test('CSRF credential consumers use only ordered middleware on the application m
     check(["app.use('/api', cookies());", "app.use('/api/protected', csrf());", "app.use('/api', mounted);"]),
     [4],
   );
+  assert.deepEqual(
+    check(["app.use('/api', (_req, res) => res.sendStatus(410));", 'app.use(cookies());', "app.use('/api', mounted);"]),
+    [],
+  );
   assert.deepEqual(check(["app.use('/api', mounted);", 'app.use(cookies());']), []);
   assert.deepEqual(check(['anotherApp.use(cookies());', "app.use('/api', mounted);"]), []);
   assert.deepEqual(check(['app.use(cookies());', "app.use('/api', other);"]), []);
@@ -524,6 +528,16 @@ test('cookie credential consumers inherit an ordered parser through a mounted ro
   assert.deepEqual(check(chosen.replace('readConfig()', '[]')), []);
   assert.deepEqual(check(chosen.replace('if (!selected)', 'selected = other(); if (!selected)')), []);
   assert.deepEqual(check(chosen.replace('aliased()', 'unrelated()')), []);
+  assert.deepEqual(check(direct, app, source("router.post('/refresh', csrf({ cookie: true }));")), []);
+  const injectedFactory = [
+    "import { Router } from 'express'; import csrf from 'csurf';",
+    'export function make(protection) {',
+    '  const router = Router();',
+    '  router.use(protection);',
+    "  router.post('/refresh', (req, res) => { const service = new AuthenticationService(); service.refresh(req.cookies.session); });",
+    '  return router; }',
+  ].join('\n');
+  assert.deepEqual(check("parent.use('/provider', aliased(csrf({ cookie: true })));", app, injectedFactory), []);
 });
 
 test('CSRF cookie middleware after a handler that cannot call next is ignored', () => {
