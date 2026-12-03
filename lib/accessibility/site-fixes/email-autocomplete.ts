@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { jsxDocument } from '../jsx-elements.js';
 import { serverTemplateMarker, staticAttributeText, walkElements } from '../markup.js';
 import { templateDocument } from '../template-elements.js';
@@ -25,7 +26,7 @@ function unclearJsx(node: Node): boolean {
 // A preview is deliberately limited to a single, static email control. The broad diagnostic still covers other forms.
 function insertionOffset(entry: LoadedFile): number | null {
   if (
-    ambiguousPurpose.test(entry.filename) ||
+    ambiguousPurpose.test(path.basename(entry.filename)) ||
     ambiguousPurpose.test(entry.text) ||
     serverTemplateMarker.test(entry.text)
   )
