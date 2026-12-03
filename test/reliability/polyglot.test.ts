@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
+import childProcess, { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { checkPolyglot } from '../../lib/performance/polyglot.js';
+import { runPolyglot } from '../../lib/performance/cli.js';
 import { polyglotRules } from '../../lib/reliability/rule-ids.js';
 import type { FileMap } from '../types/project-files.js';
 import { tempProject } from '../shared/temp-project.js';
@@ -317,6 +320,339 @@ func helper(file *os.File) {
     'main.go:46:go-error-discarded',
   ]);
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
+});
+
+test(
+  'direct Python requests and Go HTTP handlers report missing request timeout policy',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'outbound.py': `import requests as req
+import requests
+
+def raw(url):
+    first = req.get(url)
+    second = requests.post(url, timeout=2)
+    streaming = req.get(url, stream=True)
+    return first, second, streaming
+
+def wrapped(url, **options):
+    return req.get(url, **options)
+
+def shadowed(req, url):
+    return req.get(url)
+`,
+      'outbound.go': `package example
+import outbound "net/http"
+func handler(w outbound.ResponseWriter, r *outbound.Request) {
+    response, err := outbound.Get("https://example.test/")
+    if err == nil { response.Body.Close() }
+    request, _ := outbound.NewRequestWithContext(r.Context(), "GET", "https://example.test/", nil)
+    outbound.DefaultClient.Do(request)
+}
+func unrelated(url string) {
+    outbound.Get(url)
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'outbound.go:4:go-http-call-without-deadline',
+      'outbound.py:5:python-requests-without-timeout',
+    ]);
+
+    const args = [packagePath('dist/bin/loadwise.js'), 'rel', 'polyglot', directory, '--json'];
+    const defaultReport = spawnSync(process.execPath, args, { encoding: 'utf8' });
+    assert.equal(defaultReport.status, 0, defaultReport.stderr);
+    assert.deepEqual(JSON.parse(defaultReport.stdout).findings, []);
+    assert.equal(JSON.parse(defaultReport.stdout).contextualFindingCount, undefined);
+
+    const contextualReport = spawnSync(process.execPath, [...args, '--include-contextual'], { encoding: 'utf8' });
+    assert.equal(contextualReport.status, 1, contextualReport.stderr);
+    const { findings } = JSON.parse(contextualReport.stdout);
+    assert.deepEqual(
+      findings.map((finding: { ruleId: string }) => finding.ruleId),
+      ['go-http-call-without-deadline', 'python-requests-without-timeout'],
+    );
+    assert.ok(findings.every((finding: { contextualReason?: string }) => Boolean(finding.contextualReason)));
+  },
+);
+
+test('request timeout advisories ignore locally shadowed import bindings', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'module-shadowed.py': `import requests
+requests = {"cached": "value"}
+requests.get("cached")
+`,
+    'module-import.py': `import requests
+requests.get("https://example.test/")
+`,
+    'shadowed.py': `import requests as req
+
+def annotated(req: object, url: str):
+    return req.get(url)
+
+def defaulted(url: str, req=default_client):
+    return req.get(url)
+`,
+    'shadowed.go': `package example
+import outbound "net/http"
+func handler(w outbound.ResponseWriter, r *outbound.Request) {
+    var outbound interface { Get(string) }
+    outbound.Get("https://example.test/")
+}
+func parameterHandler(r *outbound.Request, outbound interface { Get(string) }) {
+    outbound.Get("https://example.test/")
+}
+func rangeHandler(r *outbound.Request, clients []interface { Get(string) }) {
+    for _, outbound := range clients {
+        outbound.Get("https://example.test/")
+    }
+}
+func ifHandler(r *outbound.Request, client interface { Get(string) }) {
+    if outbound := client; outbound != nil {
+        outbound.Get("cached")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), ['module-import.py:2:python-requests-without-timeout']);
+});
+
+test('Go request advisories follow result and for-clause bindings', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'handler.go': `package example
+import outbound "net/http"
+type cache struct{}
+func (cache) Get(string) bool { return true }
+func resultHandler(r *outbound.Request) (outbound cache) {
+    outbound.Get("cached")
+    return
+}
+func loopHandler(r *outbound.Request, client *cache) {
+    for outbound := client; outbound != nil && outbound.Get("cached"); {
+        outbound.Get("cached")
+        break
+    }
+    outbound.Get("https://example.test/")
+}
+func initializerHandler(r *outbound.Request) {
+    for outbound, err := outbound.Get("https://example.test/"); err == nil; _ = outbound {
+        break
+    }
+}
+func postHandler(r *outbound.Request, client *cache) {
+    for outbound := client; outbound != nil; outbound.Get("cached") {
+        break
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'handler.go:14:go-http-call-without-deadline',
+    'handler.go:17:go-http-call-without-deadline',
+  ]);
+});
+
+test('Python request advisories follow class and loop-local bindings', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'class.py': `import requests
+
+class Cache:
+    requests = {}
+    cached = requests.get("cached")
+
+    def refresh(self, url):
+        return requests.get(url)
+
+class Remote:
+    fetched = requests.get("https://example.test/")
+`,
+    'function-loop.py': `import requests as req
+def lookup(caches):
+    for _, req in caches:
+        req.get("cached")
+
+def remote(url):
+    def local_lookup(caches):
+        for req in caches:
+            req.get("cached")
+    return req.get(url)
+`,
+    'module-loop.py': `import requests as req
+caches = []
+for req in caches:
+    req.get("cached")
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'class.py:8:python-requests-without-timeout',
+    'class.py:11:python-requests-without-timeout',
+    'function-loop.py:10:python-requests-without-timeout',
+  ]);
+});
+
+test('Go request advisories preserve package resolution around switch initializers', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'switch.go': `package example
+import outbound "net/http"
+type cache struct{}
+func (cache) Get(string) bool { return true }
+func lookup(r *outbound.Request, cached cache) {
+    switch outbound := cached; outbound.Get("current") {
+    case outbound.Get("expired"):
+        outbound.Get("cached")
+    default:
+        outbound.Get("default")
+    }
+    outbound.Get("https://example.test/")
+}
+func initializer(r *outbound.Request) {
+    switch outbound, err := outbound.Get("https://example.test/"); err == nil {
+    default:
+        _ = outbound
+    }
+}
+func typed(r *outbound.Request, cached cache, item any) {
+    switch outbound := cached; item.(type) {
+    case bool:
+        outbound.Get("cached")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'switch.go:12:go-http-call-without-deadline',
+    'switch.go:15:go-http-call-without-deadline',
+  ]);
+});
+
+test('Go request advisories treat type-switch aliases as case-local', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'type-switch.go': `package example
+import outbound "net/http"
+type cache struct{}
+func (cache) Get(string) bool { return true }
+func itemFrom(*outbound.Response, error) interface { Get(string) bool } { return cache{} }
+func lookup(r *outbound.Request) {
+    switch outbound := itemFrom(outbound.Get("https://example.test/")).(type) {
+    case cache:
+        outbound.Get("cached")
+    default:
+        outbound.Get("default")
+    }
+    outbound.Get("https://example.test/")
+}
+func unshadowed(r *outbound.Request, item any) {
+    switch cached := item.(type) {
+    case cache:
+        _ = cached
+        outbound.Get("https://example.test/")
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'type-switch.go:7:go-http-call-without-deadline',
+    'type-switch.go:13:go-http-call-without-deadline',
+    'type-switch.go:19:go-http-call-without-deadline',
+  ]);
+});
+
+test(
+  'Python request advisories distinguish unpacked bindings and lambda parameter names',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'bindings.py': `import requests
+
+def local_lookup():
+    requests, unused = ({}, None)
+    return requests.get("cached")
+
+def remote_lookup(url, handlers):
+    handlers[requests], unused = ({}, None)
+    return requests.get(url)
+
+local = lambda requests: requests.get("cached")
+local_default = lambda requests={}: requests.get("cached")
+local_keywords = lambda **requests: requests.get("cached")
+remote = lambda url: requests.get(url)
+remote_default = lambda url=requests: requests.get(url)
+default_value = lambda requests=requests.get("https://example.test/"): (
+    requests.get("cached")
+)
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'bindings.py:9:python-requests-without-timeout',
+      'bindings.py:14:python-requests-without-timeout',
+      'bindings.py:15:python-requests-without-timeout',
+      'bindings.py:16:python-requests-without-timeout',
+    ]);
+  },
+);
+
+test('request advisories are disabled in the native scanner until enabled', nativeOnly, async (context) => {
+  const requestsPerLine = 24;
+  const pythonRule = 'python-requests-without-timeout';
+  const goRule = 'go-http-call-without-deadline';
+  const directory = fixture(context, {
+    'outbound.py': `import requests\n${'requests.get(url); '.repeat(requestsPerLine)}\n`,
+    'suppressed.py': 'import requests\nrequests.get(url)\n',
+    'disabled.py': 'import requests\nrequests.get(url)\n',
+    'policy.json': JSON.stringify({
+      ignore: ['suppressed.py'],
+      overrides: [{ files: ['disabled.py'], rules: { [pythonRule]: 'off' } }],
+    }),
+  });
+  const file = path.join(directory, 'outbound.py');
+  const policy = path.join(directory, 'policy.json');
+  const output = context.mock.method(console, 'log', () => {});
+  const reads = context.mock.method(fs, 'readFileSync');
+  const spawn = context.mock.method(childProcess, 'spawn');
+  syncBuiltinESMExports();
+  context.after(() => {
+    context.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  const nativeOffFlags = (scan: number) =>
+    spawn.mock.calls[scan]?.arguments[1]?.filter((argument) => argument.startsWith('--off='));
+  const args = [directory, file, '--json', '--loadwise-config', policy];
+
+  assert.equal(await runPolyglot(args, 'reliability'), 0);
+  const summary = JSON.parse(String(output.mock.calls[0]?.arguments[0]));
+  assert.deepEqual(summary.findings, []);
+  assert.equal(summary.scannedFiles, 2);
+  assert.equal(summary.contextualFindingCount, undefined);
+  assert.deepEqual(nativeOffFlags(0), [`--off=${goRule}`, `--off=${pythonRule}`]);
+  assert.ok(!reads.mock.calls.some(({ arguments: [filename] }) => filename === file));
+
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 1);
+  const report = JSON.parse(String(output.mock.calls[1]?.arguments[0]));
+  assert.equal(report.contextualFindingCount, requestsPerLine);
+  assert.equal(report.findings.length, requestsPerLine);
+  assert.equal(new Set(report.findings.map(({ id }: { id: string }) => id)).size, requestsPerLine);
+  assert.deepEqual(nativeOffFlags(1), []);
+
+  fs.writeFileSync(policy, JSON.stringify({ rules: { [pythonRule]: 'off' } }));
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 0);
+  const disabled = JSON.parse(String(output.mock.calls[2]?.arguments[0]));
+  assert.equal(disabled.contextualFindingCount, undefined);
+  assert.deepEqual(disabled.findings, []);
+  assert.deepEqual(nativeOffFlags(2), [`--off=${pythonRule}`]);
+
+  fs.writeFileSync(
+    policy,
+    JSON.stringify({
+      rules: { [pythonRule]: 'off' },
+      overrides: [{ files: ['outbound.py'], rules: { [pythonRule]: 'warn' } }],
+    }),
+  );
+  assert.equal(await runPolyglot([...args, '--include-contextual'], 'reliability'), 0);
+  const enabledByOverride = JSON.parse(String(output.mock.calls[3]?.arguments[0]));
+  assert.equal(enabledByOverride.contextualFindingCount, requestsPerLine);
+  assert.ok(enabledByOverride.findings.every((finding: { level: string }) => finding.level === 'warn'));
+  assert.deepEqual(nativeOffFlags(3), []);
 });
 
 test('Java rule flags resources outside try-with-resources only', nativeOnly, async (context) => {
