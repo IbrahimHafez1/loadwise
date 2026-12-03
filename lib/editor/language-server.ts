@@ -2,7 +2,7 @@
 // folder, publishes their findings as diagnostics, and offers hovers, fixes, dismissals and code
 // lenses over the Language Server Protocol on stdin and stdout.
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import { packageManifest, packagePath } from '../shared/package-root.js';
 import type { Finding } from '../shared/types.js';
 import {
@@ -36,7 +36,7 @@ import { createScanSession, explicitProject } from './scan-session.js';
 import { createProjectWatches } from './project-watches.js';
 import { classifyChange, watchedGlobs } from './workspace-files.js';
 import { runCommand } from './server-commands.js';
-import { isInside, isRealPathInside } from './workspace-paths.js';
+import { fileKey, filenameOf, isInside, isRealPathInside } from './workspace-paths.js';
 import type { PublishedFinding } from './diagnostics.js';
 import type { EditorDocument } from './editor-document.js';
 import type { FixWorkspace } from './fix-edits.js';
@@ -93,21 +93,6 @@ function settingsFrom(value: unknown): Partial<LoadwiseSettings> {
   if (typeof section.codeLens === 'boolean') settings.codeLens = section.codeLens;
   if (typeof section.useProjectCheckers === 'boolean') settings.useProjectCheckers = section.useProjectCheckers;
   return settings;
-}
-
-// Windows paths compare case-insensitively, and editors spell drive letters differently.
-function fileKey(filename: string): string {
-  const resolved = path.resolve(filename);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-}
-
-function filenameOf(uri: string): string | undefined {
-  if (!uri.startsWith('file:')) return;
-  try {
-    return fileURLToPath(uri);
-  } catch {
-    return undefined;
-  }
 }
 
 function scanSettingsKey(settings: LoadwiseSettings): string {
