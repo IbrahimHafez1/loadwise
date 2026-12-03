@@ -1,5 +1,6 @@
 import { ts } from '../engine/compiler.js';
-import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
+import { effectiveProperty, isEffectivelySet } from '../../shared/analysis/ast-semantics.js';
+import { importedFrom } from '../../security/bindings.js';
 import type { CallExpression, Expression, Node, ObjectLiteralExpression } from 'typescript';
 import type { PerformanceRuleContext } from '../../shared/types.js';
 
@@ -7,7 +8,7 @@ const RULE_ID = 'session-memory-store';
 const EXPRESS_SESSION = 'express-session';
 const FASTIFY_SESSION = '@fastify/session';
 const MESSAGE =
-  'This session middleware has no `store`, so sessions live in process memory: the default store leaks memory, loses every session on restart and cannot share sessions across instances. Pass a shared store such as connect-redis or connect-pg-simple.';
+  'This session middleware uses an in-process store, so sessions live in process memory: the default store leaks memory, loses every session on restart and cannot share sessions across instances. Pass a shared store such as connect-redis or connect-pg-simple.';
 
 function stringLiteralText(specifier: Expression): string | undefined {
   return ts.isStringLiteral(specifier) ? specifier.text : undefined;
@@ -53,17 +54,28 @@ function resolveObjectLiteral(
   return ts.isObjectLiteralExpression(initializer) ? initializer : undefined;
 }
 
-// A spread may carry a `store`, so only an object with no spread and no `store` key is certain to
-// use memory.
-function lacksStore(options: ObjectLiteralExpression): boolean {
-  return options.properties.every(
-    (property) => !ts.isSpreadAssignment(property) && staticPropertyName(property.name) !== 'store',
-  );
+// An explicit `new MemoryStore()` from express-session is the default in-process store.
+function isExpressMemoryStore(value: Expression, context: PerformanceRuleContext): boolean {
+  const created = ts.skipOuterExpressions(value);
+  if (!ts.isNewExpression(created)) return false;
+  const constructor = ts.skipOuterExpressions(created.expression);
+  const isMember = ts.isPropertyAccessExpression(constructor);
+  const binding = importedFrom(isMember ? constructor.expression : constructor, context.checker);
+  if (binding?.module !== EXPRESS_SESSION) return false;
+  return isMember
+    ? constructor.name.text === 'MemoryStore' && (binding.exported === '*' || binding.exported === 'default')
+    : binding.exported === 'MemoryStore';
 }
 
+// Only a store that is statically absent, or an explicit MemoryStore, is certain to use memory; a
+// spread whose source cannot be resolved may carry a store.
 function hasNoStore(optionsArgument: Expression, context: PerformanceRuleContext): boolean {
   const options = resolveObjectLiteral(optionsArgument, context);
-  return options !== undefined && lacksStore(options);
+  if (!options) return false;
+  if (isEffectivelySet(options, 'store', context.checker) === false) return true;
+  const store = effectiveProperty(options, 'store');
+  if (!store || store === 'unknown' || !ts.isPropertyAssignment(store)) return false;
+  return isExpressMemoryStore(store.initializer, context);
 }
 
 function isExpressSession(node: CallExpression, context: PerformanceRuleContext): boolean {

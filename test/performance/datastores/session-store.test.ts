@@ -77,3 +77,21 @@ test('skips spread, unknown options and cookie-session', () => {
   );
   assert.equal(findings.length, 0);
 });
+
+test('reports an explicit express-session MemoryStore and keeps shared stores safe', () => {
+  const source = [
+    "import session, {MemoryStore as InMemory} from 'express-session';",
+    'declare const shared: object; declare const unknown: object;',
+    'session({"store": shared});',
+    "session({...unknown, 'store':new session.MemoryStore()});",
+    "session({store:new InMemory(), ...{'store':shared}});",
+    "session({store:shared, ...{'store':undefined}});",
+    'class MemoryStore {} session({store:new MemoryStore()});',
+    'session({store:new InMemory()});',
+    'session({...{other: 1}});',
+  ].join('\n');
+  assert.deepEqual(
+    check(source).map(({ line }) => line),
+    [4, 6, 8, 9],
+  );
+});
