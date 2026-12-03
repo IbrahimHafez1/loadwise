@@ -3,7 +3,10 @@
 // identifiers are silent.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { lintBothWays, lintWithoutTypes, stubs } from './helpers.js';
+import { lintBothWays, lintWithoutTypes, sourceFileNamed, stubs } from './helpers.js';
+import { withProgram } from '../performance/helpers.js';
+import type { ProgramAdapter } from '../../lib/shared/types.js';
+import { analyzeFile } from '../../lib/security/analyze.js';
 import type { LocatedFinding } from '../types/security.js';
 
 const sqlRules = new Set([
@@ -275,6 +278,40 @@ test('untyped knex member detection looks through parentheses and enclosing anno
       ['knex-raw-dynamic-text', 1],
       ['knex-raw-dynamic-text', 4],
     ],
+  );
+});
+
+test('a type assertion on the knex member base keeps it quiet', () => {
+  const source = [
+    'function asserted(db, value: string) { (db as { knex: { raw(text: string): void } }).knex.raw("select " + value); }',
+    'function anyAsserted(db, value: string) { (db as any).knex.raw("select " + value); }',
+    'function bare(db, value: string) { (db).knex.raw("select " + value); }',
+  ].join('\n');
+  assert.deepEqual(
+    sqlFindings(source).map(([ruleId, line]) => [ruleId, line]),
+    [['knex-raw-dynamic-text', 3]],
+  );
+});
+
+test('JSDoc annotated receivers in JavaScript stay quiet like TypeScript annotations', () => {
+  const source = [
+    '/** @param {any} db */',
+    'function typedParam(db, value) { db.knex.raw("select " + value); }',
+    '/** @param {string} value */',
+    'function otherParam(db, value) { db.knex.raw("select " + value); }',
+    'function untyped(db, value) { db.knex.raw("select " + value); }',
+    'function typedVariable(value) {',
+    '  /** @type {any} */',
+    '  const db = globalThis.db;',
+    '  db.knex.raw("select " + value);',
+    '}',
+  ].join('\n');
+  const findings = withProgram('', { 'store.js': source }, (program: ProgramAdapter) =>
+    analyzeFile(program, sourceFileNamed(program, 'store.js')),
+  );
+  assert.deepEqual(
+    findings.filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text').map(({ line }) => line),
+    [4, 5],
   );
 });
 

@@ -526,7 +526,12 @@ function isAnnotated(declaration: Node): boolean {
   let owner: Node = declaration;
   while (ts.isBindingElement(owner) || ts.isObjectBindingPattern(owner) || ts.isArrayBindingPattern(owner))
     owner = owner.parent;
-  return 'type' in owner && !!owner.type;
+  if ('type' in owner && owner.type) return true;
+  // In JavaScript the annotation is a JSDoc `@type` or `@param {T}` tag, which `owner.type` never holds.
+  return (
+    !!ts.getJSDocType(owner) ||
+    (ts.isParameter(owner) && ts.getJSDocParameterTags(owner).some((tag) => tag.typeExpression))
+  );
 }
 
 // `<base>.knex.raw(...)` where nothing types `<base>`: an untyped (implicit `any`) dependency such as
@@ -535,9 +540,10 @@ function isUntypedKnexMember(receiver: Expression | undefined, context: Security
   const member = receiver && ts.skipOuterExpressions(receiver);
   if (!member || !ts.isPropertyAccessExpression(member) || ts.isOptionalChain(member) || member.name.text !== 'knex')
     return false;
-  const base = ts.skipOuterExpressions(member.expression);
+  // Only parentheses are peeled: a type assertion on the base types it explicitly.
+  const base = ts.skipParentheses(member.expression);
   if (!(context.checker.getTypeAtLocation(base).flags & ts.TypeFlags.Any)) return false;
-  if (ts.isElementAccessExpression(base)) return false; // no symbol: its annotation cannot be checked
+  if (!ts.isIdentifier(base) && !ts.isPropertyAccessExpression(base)) return false; // no symbol: its annotation cannot be checked
   const baseName = ts.isPropertyAccessExpression(base) ? base.name : base;
   const declarations = context.checker.getSymbolAtLocation(baseName)?.declarations ?? [];
   return declarations.every((declaration) => !isAnnotated(declaration));
