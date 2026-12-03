@@ -16,7 +16,7 @@ function findingsOf(files: FileMap) {
       fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
       fs.writeFileSync(path.join(root, name), contents);
     }
-    return checkRedundantSchemaIndexes(root).map(({ file, line }) => [path.basename(file ?? ''), line]);
+    return checkRedundantSchemaIndexes(root).map(({ file, line, ruleId }) => [path.basename(file ?? ''), line, ruleId]);
   } finally {
     removeTempDirectory(root);
   }
@@ -105,7 +105,7 @@ test('migrations: a real prefix index is still reported', () => {
   const findings = findingsOf({
     'migrations/001.sql': 'CREATE INDEX a_idx ON items (owner_id);\nCREATE INDEX b_idx ON items (owner_id, kind);\n',
   });
-  assert.deepEqual(findings, [['001.sql', 1]]);
+  assert.deepEqual(findings, [['001.sql', 1, 'index-redundant-prefix']]);
 });
 
 const favoritesInit = [
@@ -148,5 +148,5 @@ test('migrations: a drop that only appears in down() keeps the prefix index repo
       '',
     ].join('\n'),
   });
-  assert.deepEqual(findings, [['1700000000021-InitFavorites.ts', 3]]);
+  assert.deepEqual(findings, [['1700000000021-InitFavorites.ts', 3, 'index-redundant-prefix']]);
 });
