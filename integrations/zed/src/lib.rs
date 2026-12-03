@@ -5,6 +5,10 @@ const PROJECT_MANIFEST: &str = "package.json";
 const DEPENDENCY_FIELDS: [&str; 3] = ["dependencies", "devDependencies", "optionalDependencies"];
 const LOCAL_CLI: &str = "node_modules/loadwise/dist/bin/loadwise.js";
 const REGISTERED_SERVER_FILE: &str = "server.json";
+// Zed cannot see whether an unindexed `node_modules` holds the CLI, so Node checks at launch and
+// starts the setup-recorded server instead when the declared dependency is not installed.
+// Arguments: local CLI, server argument count, server arguments, fallback command and arguments.
+const LOCAL_OR_REGISTERED_LAUNCHER: &str = "const fs=require('fs'),{spawn}=require('child_process'),{pathToFileURL}=require('url');const [cli,count,...rest]=process.argv.slice(1);const serverArgs=rest.slice(0,Number(count));const [command,...args]=rest.slice(Number(count));if(fs.existsSync(cli)){process.argv=[process.argv[0],cli,...serverArgs];import(pathToFileURL(cli).href)}else{spawn(command,args,{stdio:'inherit',windowsHide:true}).on('exit',(code)=>process.exit(code??1))}";
 const SETUP_HINT: &str = "Loadwise language server not found. Run `npx loadwise editor setup --editor zed`, add loadwise to the project's devDependencies or set lsp.loadwise.binary.path in Zed settings.";
 
 struct Loadwise;
@@ -32,10 +36,12 @@ fn declares_loadwise(worktree: &zed::Worktree) -> bool {
 }
 
 /// Runs the project's own Loadwise CLI through Node so the same launch works on every
-/// platform, including Windows where `node_modules/.bin/loadwise` is a shell shim.
+/// platform, including Windows where `node_modules/.bin/loadwise` is a shell shim. With a
+/// registered server, the launch falls back to it when the local CLI is missing.
 fn project_local_command(
     worktree: &zed::Worktree,
     server_args: Vec<String>,
+    registered: Option<(String, Vec<String>)>,
 ) -> Option<(String, Vec<String>)> {
     if !declares_loadwise(worktree) {
         return None;
@@ -48,7 +54,19 @@ fn project_local_command(
         worktree.root_path().trim_end_matches(['/', '\\']),
         LOCAL_CLI
     );
-    Some((node, std::iter::once(cli).chain(server_args).collect()))
+    let Some((fallback_command, fallback_args)) = registered else {
+        return Some((node, std::iter::once(cli).chain(server_args).collect()));
+    };
+    let mut args = vec![
+        "-e".to_owned(),
+        LOCAL_OR_REGISTERED_LAUNCHER.to_owned(),
+        cli,
+        server_args.len().to_string(),
+    ];
+    args.extend(server_args);
+    args.push(fallback_command);
+    args.extend(fallback_args);
+    Some((node, args))
 }
 
 /// Reads the user-level server that `loadwise editor setup --editor zed` records in this
@@ -92,10 +110,13 @@ impl zed::Extension for Loadwise {
         // Each launch path is passed as one argument, so paths with spaces never need shell quoting.
         let (command, args) = match configured_path {
             Some(path) => (path, server_args),
-            None => project_local_command(worktree, server_args.clone())
-                .or_else(registered_command)
-                .or_else(|| worktree.which(SERVER_ID).map(|path| (path, server_args)))
-                .ok_or_else(|| SETUP_HINT.to_owned())?,
+            None => {
+                let registered = registered_command();
+                project_local_command(worktree, server_args.clone(), registered.clone())
+                    .or(registered)
+                    .or_else(|| worktree.which(SERVER_ID).map(|path| (path, server_args)))
+                    .ok_or_else(|| SETUP_HINT.to_owned())?
+            }
         };
         Ok(zed::Command { command, args, env })
     }
