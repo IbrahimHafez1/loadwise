@@ -120,7 +120,7 @@ const OBJECT_WRITERS = new Set(['assign', 'defineProperty', 'defineProperties'])
 // `Object.assign(session, ...)` or `Object.defineProperty(session, ...)` can replace a member in bulk.
 function isBulkWriteTo(
   node: CallExpression,
-  target: SymbolAdapter | undefined,
+  targets: ReadonlySet<SymbolAdapter | undefined>,
   context: PerformanceRuleContext,
 ): boolean {
   const callee = ts.skipOuterExpressions(node.expression);
@@ -128,30 +128,90 @@ function isBulkWriteTo(
   const [destination] = node.arguments;
   if (!destination) return false;
   const written = ts.skipOuterExpressions(destination);
-  return ts.isIdentifier(written) && context.checker.getSymbolAtLocation(written) === target;
+  return ts.isIdentifier(written) && targets.has(context.checker.getSymbolAtLocation(written));
 }
 
-// A write to `session.MemoryStore` anywhere in the file, including inside a function that may run
-// first, means the constructor no longer has to be the in-process store.
+// `const alias = session` makes `alias.MemoryStore = ...` rewrite the same export.
+function withAliases(
+  target: SymbolAdapter | undefined,
+  sourceFile: Node,
+  context: PerformanceRuleContext,
+): Set<SymbolAdapter | undefined> {
+  const targets = new Set<SymbolAdapter | undefined>([target]);
+  const declarations: Array<{ name: Identifier; source: Expression }> = [];
+  walkNodes(sourceFile, (node) => {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      declarations.push({ name: node.name, source: ts.skipOuterExpressions(node.initializer) });
+    }
+    return false;
+  });
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const { name, source } of declarations) {
+      const alias = context.checker.getSymbolAtLocation(name);
+      if (!ts.isIdentifier(source) || targets.has(alias)) continue;
+      if (!targets.has(context.checker.getSymbolAtLocation(source))) continue;
+      targets.add(alias);
+      grew = true;
+    }
+  }
+  return targets;
+}
+
+// A write to `session.MemoryStore`, or to an alias of `session`, anywhere in the file, including
+// inside a function that may run first, means the constructor no longer has to be the in-process
+// store.
 function isMemoryStoreRewritten(receiver: Expression, context: PerformanceRuleContext): boolean {
   if (!ts.isIdentifier(receiver)) return false;
-  const target = context.checker.getSymbolAtLocation(receiver);
+  const targets = withAliases(context.checker.getSymbolAtLocation(receiver), receiver.getSourceFile(), context);
   let rewritten = false;
   walkNodes(receiver.getSourceFile(), (node) => {
     if (ts.isCallExpression(node)) {
-      rewritten = isBulkWriteTo(node, target, context);
+      rewritten = isBulkWriteTo(node, targets, context);
     } else if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
       const member = staticMemberName(node);
       const base = ts.skipOuterExpressions(node.expression);
       rewritten =
         (member === undefined || member === 'MemoryStore') &&
         ts.isIdentifier(base) &&
-        context.checker.getSymbolAtLocation(base) === target &&
+        targets.has(context.checker.getSymbolAtLocation(base)) &&
         ts.isAssignmentTarget(node);
     }
     return rewritten;
   });
   return rewritten;
+}
+
+// `(binding as any) = value` writes the binding through a type-only wrapper.
+function outsideTypeWrappers(node: Node): Node {
+  let outer = node;
+  while (
+    outer.parent &&
+    (ts.isAsExpression(outer.parent) ||
+      ts.isSatisfiesExpression(outer.parent) ||
+      ts.isTypeAssertionExpression(outer.parent))
+  ) {
+    outer = outer.parent;
+  }
+  return outer;
+}
+
+// An imported or destructured `MemoryStore` binding that the file assigns to anywhere, including
+// inside a function, may no longer be the express-session class.
+function isBindingReassigned(identifier: Expression, context: PerformanceRuleContext): boolean {
+  if (!ts.isIdentifier(identifier)) return false;
+  const target = referencedSymbol(identifier, context);
+  let reassigned = false;
+  walkNodes(identifier.getSourceFile(), (node) => {
+    reassigned =
+      ts.isIdentifier(node) &&
+      node.text === identifier.text &&
+      ts.isAssignmentTarget(outsideTypeWrappers(node)) &&
+      referencedSymbol(node, context) === target;
+    return reassigned;
+  });
+  return reassigned;
 }
 
 // An explicit `new MemoryStore()` from express-session is the default in-process store.
@@ -162,7 +222,7 @@ function isExpressMemoryStore(value: Expression, context: PerformanceRuleContext
   const isMember = ts.isPropertyAccessExpression(constructor);
   const binding = importedFrom(isMember ? constructor.expression : constructor, context.checker);
   if (binding?.module !== EXPRESS_SESSION) return false;
-  if (!isMember) return binding.exported === 'MemoryStore';
+  if (!isMember) return binding.exported === 'MemoryStore' && !isBindingReassigned(constructor, context);
   return (
     constructor.name.text === 'MemoryStore' &&
     (binding.exported === '*' || binding.exported === 'default') &&

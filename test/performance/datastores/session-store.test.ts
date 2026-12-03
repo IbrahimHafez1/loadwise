@@ -141,6 +141,38 @@ test('skips a MemoryStore constructor that the file reassigns, keeps the untouch
   assert.equal(findings[0].line, 2);
 });
 
+test('skips a MemoryStore binding or session alias the file rewrites, keeps the untouched ones', () => {
+  const reassignedRequire = [
+    "const session = require('express-session');",
+    "let { MemoryStore } = require('express-session');",
+    'MemoryStore = function () { return sharedStore; };',
+    "session({ secret: 's', store: new MemoryStore() });",
+  ].join('\n');
+  assert.equal(check(reassignedRequire).length, 0);
+  const reassignedInFunction = [
+    "import session, { MemoryStore as Memory } from 'express-session';",
+    "session({ secret: 's', store: new Memory() });",
+    'export function patch() { (Memory as any) = class {}; }',
+  ].join('\n');
+  assert.equal(check(reassignedInFunction).length, 0);
+  const aliasWrite = [
+    "import session from 'express-session';",
+    'const alias = session;',
+    '(alias as any).MemoryStore = function () { return sharedStore; };',
+    "session({ secret: 's', store: new session.MemoryStore() });",
+  ].join('\n');
+  assert.equal(check(aliasWrite).length, 0);
+  const unchanged = [
+    "const session = require('express-session');",
+    "const { MemoryStore } = require('express-session');",
+    "session({ secret: 's', store: new MemoryStore() });",
+  ].join('\n');
+  const findings = check(unchanged);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].ruleId, 'session-memory-store');
+  assert.equal(findings[0].line, 3);
+});
+
 test('skips an unresolved spread after an explicit MemoryStore', () => {
   const source = [
     "import session from 'express-session';",
