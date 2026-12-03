@@ -30,6 +30,7 @@ const configByPillar = {
 };
 const extensions = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const performanceExtensions = new Set([...extensions, '.php', '.rb']);
+const reliabilityExtensions = new Set([...extensions, '.kt', '.kts']);
 const excludedDirectories =
   '!**/{node_modules,dist,build,coverage,.next,.nuxt,.venv,venv,__pycache__,.cache,.turbo,target,vendor,.worktrees}';
 const excludedDirectoryNames = new Set([
@@ -144,9 +145,22 @@ async function retryRules(configPath: string, language: string) {
   return rule + '\n---\n' + JSON.stringify(error);
 }
 
+const requestBudgetReviewReasons = new Map([
+  ['go-http-call-without-deadline', 'The caller or transport may provide its own timeout policy.'],
+  ['python-requests-without-timeout', 'The caller may provide a timeout or streaming policy.'],
+]);
+
 function finding(file: string, match: AstGrepMatch): PolyglotFinding {
   const { line: row, column } = match.range.start;
-  return { file, line: row + 1, column: column + 1, ruleId: match.ruleId, message: match.message };
+  const contextualReason = requestBudgetReviewReasons.get(match.ruleId);
+  return {
+    file,
+    line: row + 1,
+    column: column + 1,
+    ruleId: match.ruleId,
+    message: match.message,
+    ...(contextualReason && { contextualReason }),
+  };
 }
 
 export async function resolveAstGrepBinary(): Promise<string | undefined> {
@@ -190,11 +204,8 @@ async function resolveInputs(
     });
     if (!stat) throw new Error('Polyglot input does not exist: ' + input);
     if (!stat.isDirectory() && !(stat.isFile() && sourceExtensions.has(path.extname(input).toLowerCase()))) {
-      const suffixes =
-        sourceExtensions === performanceExtensions
-          ? '.py, .go, .java, .cs, .rs, .php or .rb'
-          : '.py, .go, .java, .cs or .rs';
-      throw new Error(`Expected a directory or a ${suffixes} file: ${input}`);
+      const suffixes = new Intl.ListFormat('en-GB', { type: 'disjunction' }).format(sourceExtensions);
+      throw new Error(`Expected a directory${suffixes ? ` or a ${suffixes} file` : ''}: ${input}`);
     }
     if (process.platform === 'darwin') {
       // The default macOS volume ignores case, so a differently cased spelling of the same file
@@ -217,12 +228,20 @@ async function finalizePolyglotFindings(
   configPath: string,
   findings: PolyglotFinding[],
   evidence: ReadonlyMap<string, AstGrepMatch[]>,
-): Promise<PolyglotFinding[]> {
-  const retriedFiles = new Set<string>();
+): Promise<{ findings: PolyglotFinding[]; skippedFiles: SkippedFile[] }> {
+  const replacedFiles = new Set<string>();
   const recoveredFindings: PolyglotFinding[] = [];
+  const skippedFiles: SkippedFile[] = [];
   for (const [file, matches] of evidence) {
     const error = matches.find(syntaxError);
     if (!error) continue;
+    replacedFiles.add(file);
+    // Kotlin has no compatibility retry. Its syntax error only invalidates evidence from this file.
+    if (error.ruleId === 'polyglot-parse-error-kotlin') {
+      const { line, column, message } = finding(file, error);
+      skippedFiles.push({ file, reason: `Line ${line}, column ${column}: ${message}` });
+      continue;
+    }
     const retry = await retryCompatibility(
       binary,
       configPath,
@@ -234,11 +253,10 @@ async function finalizePolyglotFindings(
       const { line, column, message } = finding(file, error);
       throw new Error(`${file}:${line}:${column}: ${message}`);
     }
-    retriedFiles.add(file);
     for (const match of retry) recoveredFindings.push(finding(file, match));
   }
-  const completeFindings = retriedFiles.size
-    ? findings.filter((match) => !retriedFiles.has(match.file)).concat(recoveredFindings)
+  const completeFindings = replacedFiles.size
+    ? findings.filter((match) => !replacedFiles.has(match.file)).concat(recoveredFindings)
     : findings;
   completeFindings.sort(
     (left, right) =>
@@ -248,7 +266,7 @@ async function finalizePolyglotFindings(
       left.ruleId.localeCompare(right.ruleId),
   );
   // Explicit files can overlap with a directory passed on the same command line.
-  return completeFindings.filter((entry, index) => {
+  const unique = completeFindings.filter((entry, index) => {
     const previous = completeFindings[index - 1];
     return (
       !previous ||
@@ -258,6 +276,7 @@ async function finalizePolyglotFindings(
       previous.ruleId !== entry.ruleId
     );
   });
+  return { findings: unique, skippedFiles };
 }
 
 async function scanPolyglot(
@@ -265,6 +284,7 @@ async function scanPolyglot(
   paths: readonly string[],
   isIgnored?: IgnoreCheck,
   sourceExtensions: ReadonlySet<string> = extensions,
+  disabledRules: readonly string[] = [],
 ): Promise<PolyglotScan> {
   if (!paths.length) throw new Error('Pass at least one source file or directory to polyglot.');
   const resolved = await resolveInputs(paths, sourceExtensions);
@@ -295,6 +315,7 @@ async function scanPolyglot(
       '--inspect=entity',
       '--globs',
       excludedDirectories,
+      ...disabledRules.map((ruleId) => `--off=${ruleId}`),
       '--',
       ...inputs,
     ],
@@ -352,8 +373,16 @@ async function scanPolyglot(
     if (child.exitCode === null && child.signalCode === null) child.kill();
     throw error;
   }
-  const unique = await finalizePolyglotFindings(binary, configPath, findings, evidence);
-  return { scannedFiles: scanned.size, skippedFiles: skippedFiles.length ? skippedFiles : 0, findings: unique };
+  const finalized = await finalizePolyglotFindings(binary, configPath, findings, evidence);
+  for (const skipped of finalized.skippedFiles) {
+    scanned.delete(path.resolve(skipped.file));
+    skippedFiles.push(skipped);
+  }
+  return {
+    scannedFiles: scanned.size,
+    skippedFiles: skippedFiles.length ? skippedFiles : 0,
+    findings: finalized.findings,
+  };
 }
 
 /** Run the ast-grep polyglot performance or reliability checks on the given files or directories. */
@@ -361,12 +390,18 @@ async function checkPolyglot(
   paths: readonly string[],
   pillar: keyof typeof configByPillar = 'performance',
   isIgnored?: IgnoreCheck,
+  advisoryEnabled?: (ruleId: string) => boolean,
 ): Promise<PolyglotScan> {
+  const disabledRules =
+    pillar === 'reliability' && advisoryEnabled
+      ? [...requestBudgetReviewReasons.keys()].filter((ruleId) => !advisoryEnabled(ruleId))
+      : [];
   return scanPolyglot(
     configByPillar[pillar],
     paths,
     isIgnored,
-    pillar === 'performance' ? performanceExtensions : extensions,
+    pillar === 'performance' ? performanceExtensions : reliabilityExtensions,
+    disabledRules,
   );
 }
 

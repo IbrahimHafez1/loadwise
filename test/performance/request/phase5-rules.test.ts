@@ -91,6 +91,83 @@ test('unbounded-promise-all flags Promise.all over mapped array or dynamic itera
   assert.equal(findingsFor(dynamicList, 'unbounded-promise-all').length, 1);
 });
 
+test('unbounded-promise-all distinguishes resolved batches from promises returned in a collection', () => {
+  const source = `
+    async function readBatches(read: (id: string) => Promise<{ link: string }>, ids: string[]) {
+      const links: unknown[] = [];
+      for (let index = 0; index < ids.length; index += 5) {
+        links.push(...await Promise.all(ids.slice(index, index + 5).map(read)));
+      }
+      return links;
+    }
+    async function finish(read: (id: string) => Promise<{ link: string }>, ids: string[],
+      pending: () => Promise<Promise<{ link: string }>[]>, unknown: () => Promise<unknown[]>) {
+      const links = await readBatches(read, ids);
+      await Promise.all(links);
+      const outstanding = await pending();
+      await Promise.all(outstanding);
+      const unknownItems = await unknown();
+      await Promise.all(unknownItems);
+    }
+  `;
+  assert.deepEqual(
+    findingsFor(source, 'unbounded-promise-all').map(({ line }) => line),
+    [14, 16],
+  );
+});
+
+test('unbounded-promise-all keeps unproven or subsequently mutated await results visible', () => {
+  const source = `
+    async function readBatches(ids: string[]) {
+      const values: unknown[] = [];
+      for (let index = 0; index < ids.length; index += 5) {
+        values.push(...await Promise.all(ids.slice(index, index + 5).map(async (id) => id)));
+      }
+      return values;
+    }
+    async function finish(ids: string[], loadNumbers: () => Promise<number[]>, loadOpaque: () => Promise<{}[]>) {
+      const values = await readBatches(ids);
+      const alias = values;
+      alias.push(...ids.map(async (id) => id));
+      await Promise.all(values);
+      const numbers = await loadNumbers();
+      await Promise.all(numbers);
+      const opaque = await loadOpaque();
+      await Promise.all(opaque);
+    }
+  `;
+  assert.deepEqual(
+    findingsFor(source, 'unbounded-promise-all').map(({ line }) => line),
+    [13, 17],
+  );
+});
+
+test('unbounded-promise-all keeps accumulators shared outside the helper visible', () => {
+  const source = `
+    const shared: unknown[] = [];
+    async function readBatches(ids: string[], read: (id: string) => Promise<unknown>) {
+      for (let index = 0; index < ids.length; index += 5) {
+        shared.push(...await Promise.all(ids.slice(index, index + 5).map(read)));
+      }
+      return shared;
+    }
+    async function finish(ids: string[], read: (id: string) => Promise<unknown>) {
+      const values = await readBatches(ids, read);
+      shared.push(...ids.map(read));
+      await Promise.all(values);
+    }
+  `;
+  const closure = `function makeHandler() {${source}\nreturn finish;\n}`;
+  for (const candidate of [source, closure]) {
+    assert.deepEqual(
+      lint(candidate)
+        .filter(({ ruleId }) => ruleId === 'unbounded-promise-all')
+        .map(({ ruleId, line, column }) => [ruleId, line, column]),
+      [['unbounded-promise-all', 12, 13]],
+    );
+  }
+});
+
 test('unbounded-promise-all stays quiet for small array literals, p-limit, and chunking loops', () => {
   const smallLiteral = `async function loadPair(a: () => Promise<number>, b: () => Promise<string>) {
     return Promise.all([a(), b()]);
@@ -963,6 +1040,27 @@ test('json-stringify-in-loop ignores per-item mapping, push and write output', (
     return lines;
   }`;
   assert.equal(lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop keeps console serialization that produces each distinct line', () => {
+  const source = `
+    async function summarize(items: { value: number }[], extra: object, verify: (item: object) => Promise<string>) {
+      for (const item of items) {
+        console.log(\`item: \${JSON.stringify(item)}\`);
+        const verified = await verify(item);
+        const encoded = JSON.stringify(verified);
+        console.info(encoded);
+        console.log(\`context: \${JSON.stringify(extra)}\`);
+      }
+    }
+    function custom(console: { log(value: string): void }, items: number[]) {
+      for (const item of items) console.log(JSON.stringify(item));
+    }
+  `;
+  assert.deepEqual(
+    findingsFor(source, 'json-stringify-in-loop').map(({ line }) => line),
+    [8, 12],
+  );
 });
 
 test('json-stringify-in-loop ignores per-item object/conditional mapping while flagging invariant fields', () => {
