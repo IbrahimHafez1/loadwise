@@ -20,6 +20,7 @@ import cycles from '../site-fixes/cycles.js';
 import unusedBindings from '../site-fixes/unused-bindings.js';
 import strayConsole from '../site-fixes/stray-console.js';
 import deprecatedApis from '../site-fixes/deprecated-apis.js';
+import focusedTest from '../site-fixes/focused-test.js';
 import { strictnessPreview } from '../quality/tsconfig-strict.js';
 import type { Finding, FindingFix, FixChange, LoadedFile, SiteFixBuilder } from '../../shared/types.js';
 import type { ModuleCreatingFix } from '../types/created-module.js';
@@ -48,6 +49,7 @@ const builderRegistries: readonly Record<string, SiteFixBuilder>[] = [
   unusedBindings,
   strayConsole,
   deprecatedApis,
+  focusedTest,
 ];
 // Hunks longer than this stop being a readable inline fix; the rule example is shown instead.
 const maxHunkLines = 14;
@@ -239,6 +241,7 @@ function buildFix(
     changes,
     ...(result.note && { note: result.note }),
     ...(result.requiresReview && { requiresReview: true }),
+    ...(result.sourceSnapshot && { sourceSnapshot: result.sourceSnapshot }),
   };
   if (commentRow !== undefined) rememberCommentRow(fix, finding.file, commentRow);
   if (result.createdModule) load.createdModules?.add(result.createdModule.file);

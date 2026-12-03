@@ -617,6 +617,7 @@ export {
   isSequentialByDesign,
   isolatesEachItem,
   loopReviewReason,
+  mentions,
   passesTransactionClient,
   stopsOnLostLease,
   sortedBeforeLoop,

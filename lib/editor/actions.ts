@@ -47,6 +47,8 @@ function applyFixAction(entry: PublishedFinding, fix: WorkspaceFix, workspace: F
     diagnostics: [entry.diagnostic],
     isPreferred: !fix.requiresReview,
   };
+  // Snapshot-bearing fixes read the project only when the user invokes the command.
+  if (fix.sourceSnapshot) return { ...action, command: command(title, commands.applyFix, fix) };
   const shiftedLine = entry.diagnostic.range.start.line;
   if (shiftedLine !== entry.anchor.line - 1) {
     const [change] = fix.changes;
