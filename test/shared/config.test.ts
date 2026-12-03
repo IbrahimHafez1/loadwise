@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { loadSettings } from '../../lib/shared/config.js';
-import { pillarNames, registeredRuleIds } from '../../lib/shared/reporting/pillars.js';
+import { configuredRuleIds, pillarNames } from '../../lib/shared/reporting/pillar-rules.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { TestContext } from 'node:test';
 import type { JsonFileMap } from '../types/project-files.js';
@@ -275,10 +275,10 @@ test('invalid configuration exits 2 and names every bad key', (context) => {
   assert.match(unknownIgnore.stderr, /Unknown rule id: no-such-rule/);
 });
 
-test('the shipped schema lists exactly the registered rule ids and config keys', () => {
+test('the shipped schema lists exactly the configurable rule ids and config keys', () => {
   const schemaFile = packagePath('schema/loadwise.config.schema.json');
   const schema = JSON.parse(fs.readFileSync(schemaFile, 'utf8'));
-  const ruleIds = [...registeredRuleIds()].sort();
+  const ruleIds = [...configuredRuleIds()].sort();
   assert.deepEqual([...schema.properties.rules.propertyNames.enum].sort(), ruleIds);
   assert.deepEqual([...schema.properties.overrides.items.properties.rules.propertyNames.enum].sort(), ruleIds);
   assert.deepEqual(schema.properties.checkers.items.enum, [...pillarNames]);
@@ -294,6 +294,20 @@ test('the shipped schema lists exactly the registered rule ids and config keys',
   ]);
 });
 
+test('the bundled standalone polyglot rules are configurable', () => {
+  const configurable = configuredRuleIds();
+  for (const pillar of ['performance', 'reliability', 'security']) {
+    const directory = packagePath('polyglot', pillar, 'rules');
+    for (const name of fs.readdirSync(directory).filter((entry) => entry.endsWith('.yml'))) {
+      const rules = fs.readFileSync(path.join(directory, name), 'utf8');
+      for (const [, id] of rules.matchAll(/^id:[ \t]+([\w-]+)[ \t]*\r?$/gm)) {
+        if (id.startsWith('polyglot-parse-error-')) continue;
+        assert.ok(configurable.has(id), `${pillar}/${name} rule ${id} is missing from config`);
+      }
+    }
+  }
+});
+
 test('the config schema enforces per-rule option keys matching ruleOptionSchemas', async () => {
   const { ruleOptionSchemas } = await import('../../lib/shared/config.js');
   const schemaFile = packagePath('schema/loadwise.config.schema.json');
@@ -306,12 +320,68 @@ test('the config schema enforces per-rule option keys matching ruleOptionSchemas
       const objBranch = ruleSchema.oneOf[1];
       assert.deepEqual(Object.keys(objBranch.properties.options.properties).sort(), Object.keys(spec).sort());
       assert.equal(objBranch.properties.options.additionalProperties, false);
+      if (ruleId === 'stray-console') {
+        const allowed = objBranch.properties.options.properties.allowedMethods;
+        assert.equal(allowed.type, 'array');
+        assert.equal(allowed.items.type, 'string');
+        assert.deepEqual(allowed.items.enum, spec.allowedMethods.values);
+      }
     }
     // Optionless rules use additionalProperties, which must reject `options`.
     const optionlessObj = target.additionalProperties.oneOf[1];
     assert.equal('options' in optionlessObj.properties, false);
     assert.equal(optionlessObj.additionalProperties, false);
   }
+});
+
+test('console method allowances are deduplicated before resolving file policies', (context) => {
+  const repeatedErrors = Array.from({ length: 4096 }, () => 'error');
+  const directory = project(context, {
+    'loadwise.config.json': {
+      rules: { 'stray-console': { level: 'warn', options: { allowedMethods: [...repeatedErrors, 'warn'] } } },
+      overrides: [
+        {
+          files: ['debug/**'],
+          rules: { 'stray-console': { level: 'warn', options: { allowedMethods: ['debug', 'debug'] } } },
+        },
+        { files: ['strict/**'], rules: { 'stray-console': { level: 'warn', options: { allowedMethods: [] } } } },
+      ],
+    },
+  });
+  const settings = loadSettings({ directory });
+  const methods = (file: string) => settings.ruleOptions('stray-console', file)?.allowedMethods;
+  assert.deepEqual(methods('src/worker.ts'), ['error', 'warn']);
+  assert.deepEqual(methods('debug/worker.ts'), ['debug']);
+  assert.deepEqual(methods('strict/worker.ts'), []);
+});
+
+test('rule option lookup skips override globs for unrelated or optionless settings', (context) => {
+  const directory = project(context, {
+    'loadwise.config.json': {
+      rules: { 'large-module': { level: 'warn', options: { maxLines: 200 } } },
+      overrides: [
+        { files: ['src/**'], rules: { 'stray-console': 'warn' } },
+        { files: ['src/**'], rules: { 'long-parameter-list': { level: 'warn', options: { maxParams: 3 } } } },
+        { files: ['src/**'], rules: { 'large-module': { level: 'warn', options: { maxLines: 100 } } } },
+        { files: ['src/service.ts'], rules: { 'large-module': { level: 'warn', options: { maxLines: 80 } } } },
+      ],
+    },
+  });
+  const settings = loadSettings({ directory });
+  const file = 'src/service.ts';
+  const matches = context.mock.method(RegExp.prototype, 'test');
+  const consoleOptions = settings.ruleOptions('stray-console', file);
+  const consoleGlobs = matches.mock.callCount();
+  const moduleOptions = settings.ruleOptions('large-module', file);
+  const moduleGlobs = matches.mock.callCount() - consoleGlobs;
+  matches.mock.restore();
+
+  assert.equal(consoleOptions, undefined);
+  assert.equal(consoleGlobs, 0);
+  assert.deepEqual(moduleOptions, { maxLines: 80 });
+  assert.equal(moduleGlobs, 2);
+  const [finding] = settings.apply([{ ruleId: 'stray-console', file, message: 'Fixture' }], directory);
+  assert.equal(finding.level, 'warn');
 });
 
 const duplicatedBody = `{
