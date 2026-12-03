@@ -2,10 +2,9 @@
 // Every checker calls loadSettings once and filters its findings through the result, so a new pillar gets the
 // whole configuration by making that one call.
 import fs from 'node:fs';
-import { strayConsoleMethods } from './reporting/stray-console-methods.js';
 import path from 'node:path';
 import { relativeToBase } from './project-root.js';
-import { configuredRuleIds, pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
+import { configuredRuleIds, pillarNames } from './reporting/pillar-rules.js';
 import { createGlobMatcher, createIgnoreMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
@@ -20,46 +19,29 @@ import type {
   RuleSetting,
 } from './types/settings.js';
 import { rejectDuplicateKeys } from '../performance/query-loops/query-policy.js';
+import { loadEditorRulePacks, loadRulePacks } from './declarative-rule-packs.js';
+import type { DeclarativeImportRule } from './declarative-rule-packs.js';
+import {
+  checkOverrides,
+  checkRuleLevels,
+  isIgnorePattern,
+  ruleOptionSchemas,
+  stringList,
+} from './config-rule-validation.js';
 
 const configFileName = 'loadwise.config.json';
 const topLevelKeys = [
   '$schema',
+  'extends',
   'checkers',
   'ignore',
   'rules',
   'overrides',
   'performance',
   'maintainability',
+  'rulePacks',
   'security',
 ];
-const overrideKeys = ['files', 'rules'];
-const levels = ['off', 'warn', 'error'];
-
-type RuleOptionType = 'integer' | 'number' | 'boolean' | 'string' | 'string-array';
-
-interface RuleOptionSpec {
-  type: RuleOptionType;
-  min?: number;
-  max?: number;
-  values?: readonly string[];
-}
-
-type RuleOptionsSchema = Record<string, RuleOptionSpec>;
-
-const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
-  'stray-console': { allowedMethods: { type: 'string-array', values: strayConsoleMethods } },
-  'deep-control-flow': { maxDepth: { type: 'integer', min: 1 } },
-  'high-branch-complexity': { maxComplexity: { type: 'integer', min: 1 } },
-  'duplicate-implementation': { minNodes: { type: 'integer', min: 1, max: 8192 } },
-  'long-parameter-list': { maxParams: { type: 'integer', min: 1 } },
-  'large-module': { maxLines: { type: 'integer', min: 1 } },
-  'large-class': { maxMethods: { type: 'integer', min: 1 }, maxLines: { type: 'integer', min: 1 } },
-  'bcrypt-low-cost': { minCost: { type: 'integer', min: 1, max: 31 } },
-  'orm-deep-offset': { maxOffset: { type: 'integer', min: 1 } },
-  'upload-without-size-limit': { maxBytes: { type: 'integer', min: 1 } },
-  'pool-without-connection-timeout': { connectionTimeoutMillis: { type: 'integer', min: 1, max: 2 ** 31 - 1 } },
-  'llm-call-without-max-tokens': { maxOutputTokens: { type: 'integer', min: 1, max: Number.MAX_SAFE_INTEGER } },
-};
 
 function readConfigFile(filename: string): string {
   try {
@@ -70,7 +52,7 @@ function readConfigFile(filename: string): string {
   }
 }
 
-function parseConfigFile(filename: string, source: string): LoadedConfig {
+function parseConfigSource(filename: string, source: string) {
   const text = source.replace(/^\uFEFF/, '');
   const jsonc = path.extname(filename).toLowerCase() === '.jsonc';
   const contents = jsonc ? maskJsonComments(filename, text) : text;
@@ -88,130 +70,182 @@ function parseConfigFile(filename: string, source: string): LoadedConfig {
     }
     throw error;
   }
-  validateConfig(config, filename);
-  return { filename, directory: path.dirname(filename), config };
-}
-
-function stringList(value: unknown, label: string, problems: string[]): value is string[] {
-  if (!Array.isArray(value) || value.some((entry) => typeof entry !== 'string' || !entry)) {
-    problems.push(`${label} must be an array of non-empty strings.`);
-    return false;
+  if (!isRecord(config)) throw new Error(`Invalid ${filename}: expected a JSON object.`);
+  const packPaths = Object.hasOwn(config, 'rulePacks') ? config.rulePacks : [];
+  const problems: string[] = [];
+  if (!stringList(packPaths, 'rulePacks', problems)) throw new Error(`Invalid ${filename}: ${problems[0]}`);
+  const directory = path.dirname(filename);
+  const requested = config.extends;
+  if (
+    Object.hasOwn(config, 'extends') &&
+    (typeof requested !== 'string' ||
+      !requested ||
+      requested !== requested.trim() ||
+      /^(?:[\w+.-]+:|[/\\])|\0/.test(requested))
+  ) {
+    throw new Error(`Invalid ${filename}: extends must name a relative local configuration file.`);
   }
-  return true;
+  const parentPath =
+    typeof requested === 'string' ? path.resolve(directory, requested.replaceAll('\\', '/')) : undefined;
+  return { filename, directory, config, packPaths, parentPath };
 }
 
-function isIgnorePattern(value: unknown): boolean {
-  if (typeof value === 'string') return value.length > 0;
-  return (
-    isRecord(value) && Object.keys(value).length === 1 && typeof value.include === 'string' && value.include.length > 0
+type ConfigSource = ReturnType<typeof parseConfigSource>;
+
+function validatedConfig(
+  { filename, directory, config }: ConfigSource,
+  knownRules: Set<string>,
+  declarativeRules: readonly DeclarativeImportRule[] | undefined,
+  parent?: LoadedConfig,
+): LoadedConfig {
+  for (const { ruleId } of parent?.declarativeRules ?? []) knownRules.add(ruleId);
+  for (const { ruleId } of declarativeRules ?? []) {
+    if (knownRules.has(ruleId)) throw new Error(`${filename}: duplicate inherited rule ID ${ruleId}.`);
+    knownRules.add(ruleId);
+  }
+  validateConfig(config, filename, knownRules);
+  if (!parent) return { filename, directory, config, ...(declarativeRules && { declarativeRules }) };
+  const inherited = parent.config;
+  return {
+    filename,
+    directory,
+    parent,
+    config: {
+      ...config,
+      checkers: config.checkers ?? inherited.checkers,
+      performance: config.performance ?? inherited.performance,
+      maintainability: config.maintainability ?? inherited.maintainability,
+      security: config.security ?? inherited.security,
+    },
+    ...(parent.declarativeRules || declarativeRules
+      ? { declarativeRules: [...(parent.declarativeRules ?? []), ...(declarativeRules ?? [])] }
+      : {}),
+  };
+}
+
+function parseLocalConfig(parsed: ConfigSource, parent?: LoadedConfig): LoadedConfig {
+  const knownRules = configuredRuleIds();
+  const declarativeRules = parsed.packPaths.length
+    ? loadRulePacks(parsed.directory, parsed.packPaths, knownRules)
+    : undefined;
+  return validatedConfig(parsed, knownRules, declarativeRules, parent);
+}
+
+function parseConfigFile(filename: string, source: string): LoadedConfig {
+  return parseLocalConfig(parseConfigSource(filename, source));
+}
+
+const maxInheritanceFiles = 32;
+
+function recordConfig(visited: Set<string>, identity: string, filename: string): void {
+  if (visited.has(identity)) throw new Error(`Circular config inheritance at ${filename}.`);
+  if (visited.size >= maxInheritanceFiles)
+    throw new Error(`Config inheritance exceeds ${maxInheritanceFiles} files at ${filename}.`);
+  visited.add(identity);
+}
+
+function isWithinPolicyRoot(root: string, filename: string): boolean {
+  const relative = path.relative(root, filename);
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
+}
+
+function editorPolicyRoot(directory: string): string {
+  const canonicalRoot = fs.realpathSync.native(directory);
+  for (let candidate = canonicalRoot; ; candidate = path.dirname(candidate)) {
+    const git = fs.lstatSync(path.join(candidate, '.git'), { throwIfNoEntry: false });
+    if (git?.isDirectory() || git?.isFile()) return candidate;
+    if (candidate === path.dirname(candidate)) return canonicalRoot;
+  }
+}
+
+const maxEditorPolicyBytes = 256 * 1024;
+
+function readInheritedEditorConfig(identity: string): string {
+  const before = fs.lstatSync(identity, { bigint: true });
+  if (!before.isFile()) throw new Error('Cannot read inherited config file ' + identity);
+  const file = fs.openSync(identity, fs.constants.O_RDONLY | fs.constants.O_NONBLOCK | (fs.constants.O_NOFOLLOW ?? 0));
+  try {
+    const opened = fs.fstatSync(file, { bigint: true });
+    if (!opened.isFile() || before.dev !== opened.dev || before.ino !== opened.ino)
+      throw new Error('Inherited config changed before it could be read: ' + identity);
+    const tooLarge = 'Inherited editor config exceeds the limit of 256 KiB: ' + identity;
+    if (opened.size > BigInt(maxEditorPolicyBytes)) throw new Error(tooLarge);
+    const buffer = Buffer.alloc(maxEditorPolicyBytes + 1);
+    let used = 0;
+    while (used < buffer.length) {
+      const bytes = fs.readSync(file, buffer, used, buffer.length - used, null);
+      if (!bytes) break;
+      used += bytes;
+    }
+    if (used > maxEditorPolicyBytes) throw new Error(tooLarge);
+    return buffer.toString('utf8', 0, used);
+  } finally {
+    fs.closeSync(file);
+  }
+}
+
+function loadConfigChain(
+  filename: string,
+  visited: Set<string>,
+  getEditorRoot?: () => string,
+  source?: string,
+): LoadedConfig {
+  let identity: string | undefined;
+  if (visited.size && getEditorRoot) {
+    try {
+      identity = fs.realpathSync.native(filename);
+    } catch (error) {
+      if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR')
+        throw new Error('Cannot find config file ' + filename, { cause: error });
+      throw error;
+    }
+    if (!isWithinPolicyRoot(getEditorRoot(), identity))
+      throw new Error('Inherited config is outside the editor project: ' + filename);
+  }
+  const parsed = parseConfigSource(
+    filename,
+    source ?? (identity ? readInheritedEditorConfig(identity) : readConfigFile(filename)),
   );
+  if (parsed.parentPath || visited.size) recordConfig(visited, identity ?? fs.realpathSync.native(filename), filename);
+  const parent = parsed.parentPath ? loadConfigChain(parsed.parentPath, visited, getEditorRoot) : undefined;
+  return parseLocalConfig(parsed, parent);
 }
 
-function isLevel(value: unknown): boolean {
-  return levels.some((level) => level === value);
+function loadEditorConfigFile(filename: string, source: string, directory: string): LoadedConfig {
+  let root: string | undefined;
+  return loadConfigChain(filename, new Set(), () => (root ??= editorPolicyRoot(directory)), source);
 }
 
-function matchesOptionType(value: unknown, type: RuleOptionType): boolean {
-  if (type === 'integer') return typeof value === 'number' && Number.isInteger(value);
-  if (type === 'number') return typeof value === 'number' && Number.isFinite(value);
-  if (type === 'string-array') return Array.isArray(value) && value.every((item) => typeof item === 'string');
-  return typeof value === type;
-}
+type ReadEditorParent = (filename: string) => Promise<{ identity: string; source: string }>;
 
-function normalizeAllowedOptionValues(
-  options: Record<string, unknown>,
-  option: string,
-  allowed: readonly string[] | undefined,
-  label: string,
-  problems: string[],
-): void {
-  const value = options[option];
-  if (!allowed || !Array.isArray(value)) return;
-  if (value.some((item) => !allowed.includes(item))) {
-    problems.push(`option "${option}" for ${label} can contain only: ${allowed.join(', ')}.`);
-    return;
+async function parseEditorConfigFile(
+  filename: string,
+  source: string,
+  signal: AbortSignal,
+  readParent: ReadEditorParent,
+): Promise<LoadedConfig> {
+  const visited = new Set<string>();
+  async function load(parsed: ConfigSource): Promise<LoadedConfig> {
+    signal.throwIfAborted();
+    let parent: LoadedConfig | undefined;
+    if (parsed.parentPath) {
+      if (!visited.size) recordConfig(visited, await fs.promises.realpath(parsed.filename), parsed.filename);
+      signal.throwIfAborted();
+      const inherited = await readParent(parsed.parentPath);
+      signal.throwIfAborted();
+      recordConfig(visited, inherited.identity, parsed.parentPath);
+      parent = await load(parseConfigSource(parsed.parentPath, inherited.source));
+    }
+    const knownRules = configuredRuleIds();
+    const declarativeRules = parsed.packPaths.length
+      ? await loadEditorRulePacks(parsed.directory, parsed.packPaths, knownRules, signal)
+      : undefined;
+    signal.throwIfAborted();
+    return validatedConfig(parsed, knownRules, declarativeRules, parent);
   }
-  options[option] = [...new Set(value)];
-}
 
-function checkRuleOptions(ruleId: string, options: unknown, label: string, problems: string[]): void {
-  if (!isRecord(options)) {
-    problems.push(`${label}.${ruleId}.options must be an object.`);
-    return;
-  }
-  const schema = Object.hasOwn(ruleOptionSchemas, ruleId) ? ruleOptionSchemas[ruleId] : undefined;
-  if (!schema) {
-    const keys = Object.keys(options);
-    if (!keys.length) {
-      problems.push(`rule "${ruleId}" in ${label} does not accept options.`);
-      return;
-    }
-    for (const option of keys) {
-      problems.push(`unknown option "${option}" for rule "${ruleId}" in ${label}.`);
-    }
-    return;
-  }
-  for (const [option, value] of Object.entries(options)) {
-    const spec = Object.hasOwn(schema, option) ? schema[option] : undefined;
-    if (!spec) {
-      problems.push(`unknown option "${option}" for rule "${ruleId}" in ${label}.`);
-      continue;
-    }
-    if (!matchesOptionType(value, spec.type)) {
-      const expected = spec.type === 'string-array' ? 'an array of strings' : `a ${spec.type}`;
-      problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be ${expected}.`);
-      continue;
-    }
-    if (typeof value === 'number') {
-      if (spec.min !== undefined && value < spec.min) {
-        problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be >= ${spec.min}.`);
-      }
-      if (spec.max !== undefined && value > spec.max) {
-        problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be <= ${spec.max}.`);
-      }
-    }
-    normalizeAllowedOptionValues(options, option, spec.values, `rule "${ruleId}" in ${label}`, problems);
-  }
-}
-
-function checkRuleLevels(rules: unknown, label: string, knownRules: ReadonlySet<string>, problems: string[]): void {
-  if (!isRecord(rules)) {
-    problems.push(`${label} must be an object of rule ids.`);
-    return;
-  }
-  for (const [ruleId, setting] of Object.entries(rules)) {
-    if (!knownRules.has(ruleId)) problems.push(`unknown rule id "${ruleId}" in ${label}.`);
-    const level = isRecord(setting) ? setting.level : setting;
-    if (!isLevel(level)) problems.push(`${label}.${ruleId} needs a level of ${levels.join(', ')}.`);
-    if (!isRecord(setting)) continue;
-    for (const option of Object.keys(setting).filter((key) => key !== 'level' && key !== 'options')) {
-      problems.push(`unknown option "${option}" for rule "${ruleId}" in ${label}.`);
-    }
-    if (Object.hasOwn(setting, 'options')) {
-      checkRuleOptions(ruleId, setting.options, label, problems);
-    }
-  }
-}
-
-function checkOverrides(overrides: unknown, knownRules: ReadonlySet<string>, problems: string[]): void {
-  if (!Array.isArray(overrides)) {
-    problems.push('overrides must be an array.');
-    return;
-  }
-  overrides.forEach((override: unknown, index: number) => {
-    const label = `overrides[${index}]`;
-    if (!isRecord(override)) {
-      problems.push(`${label} must be an object.`);
-      return;
-    }
-    for (const key of Object.keys(override).filter((name) => !overrideKeys.includes(name))) {
-      problems.push(`unknown key "${key}" in ${label}. Allowed keys: ${overrideKeys.join(', ')}.`);
-    }
-    if (!Array.isArray(override.files) || !override.files.length)
-      problems.push(`${label}.files must be a non-empty array.`);
-    else stringList(override.files, `${label}.files`, problems);
-    checkRuleLevels(override.rules, `${label}.rules`, knownRules, problems);
-  });
+  signal.throwIfAborted();
+  return load(parseConfigSource(filename, source));
 }
 
 const trustedBindingKeys = ['module', 'export', 'use'];
@@ -253,10 +287,13 @@ function validateSecurityPolicy(security: unknown, problems: string[]): void {
   }
 }
 
-function validateConfig(config: unknown, filename: string): asserts config is LoadwiseConfig {
+function validateConfig(
+  config: Record<string, unknown>,
+  filename: string,
+  knownRules: ReadonlySet<string>,
+): asserts config is LoadwiseConfig & Record<string, unknown> {
   const problems: string[] = [];
   if (!isRecord(config)) throw new Error(`Invalid ${filename}: expected a JSON object.`);
-  const knownRules = configuredRuleIds();
   for (const key of Object.keys(config).filter((name) => !topLevelKeys.includes(name))) {
     problems.push(`unknown key "${key}". Allowed keys: ${topLevelKeys.join(', ')}.`);
   }
@@ -292,10 +329,21 @@ function validateConfiguredCheckers(config: Record<string, unknown>, problems: s
 
 // The explicit file wins; otherwise the config sits in the project folder. Returns undefined when
 // there is none.
-function loadConfig({ directory, explicit }: { directory: string; explicit?: string }): LoadedConfig | undefined {
+function loadConfig({
+  directory,
+  explicit,
+  editorDirectory = process.env.LOADWISE_EDITOR_SCAN === '1' ? directory : undefined,
+}: {
+  directory: string;
+  explicit?: string;
+  editorDirectory?: string;
+}): LoadedConfig | undefined {
   const filename = explicit === undefined ? path.join(directory, configFileName) : path.resolve(explicit);
   if (explicit === undefined && !fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) return undefined;
-  return parseConfigFile(filename, readConfigFile(filename));
+  let editorRoot: string | undefined;
+  const getEditorRoot =
+    editorDirectory === undefined ? undefined : () => (editorRoot ??= editorPolicyRoot(editorDirectory));
+  return loadConfigChain(filename, new Set(), getEditorRoot);
 }
 
 function levelOf(setting: RuleSetting | undefined): string | undefined {
@@ -310,48 +358,77 @@ function optionsOf(setting: RuleSetting | undefined): RuleOptions | undefined {
 // findings.
 function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly string[]): LoadwiseSettings {
   const config: LoadwiseConfig = loaded?.config ?? {};
-  const isIgnored = createIgnoreMatcher(config.ignore ?? []);
   const cliOff = new Set(cliIgnore);
-  const overrides = (config.overrides ?? []).map(({ files, rules }: ConfigOverride) => ({
-    matches: createGlobMatcher(files),
-    rules,
-  }));
-  const optionOverrides = new Map<string, { matches: ReturnType<typeof createGlobMatcher>; options: RuleOptions }[]>();
-  for (const { matches, rules } of overrides) {
-    for (const [ruleId, setting] of Object.entries(rules)) {
-      const options = optionsOf(setting);
-      if (!options) continue;
-      const entries = optionOverrides.get(ruleId) ?? [];
-      entries.push({ matches, options });
-      optionOverrides.set(ruleId, entries);
+  const sources: LoadedConfig[] = [];
+  for (let source = loaded; source; source = source.parent) sources.unshift(source);
+  const layers = sources.map(({ directory, config }) => {
+    const overrides = (config.overrides ?? []).map(({ files, rules }: ConfigOverride) => ({
+      matches: createGlobMatcher(files),
+      rules,
+    }));
+    const optionOverrides = new Map<
+      string,
+      { matches: ReturnType<typeof createGlobMatcher>; options: RuleOptions }[]
+    >();
+    for (const { matches, rules } of overrides) {
+      for (const [ruleId, setting] of Object.entries(rules)) {
+        const options = optionsOf(setting);
+        if (!options) continue;
+        const entries = optionOverrides.get(ruleId) ?? [];
+        entries.push({ matches, options });
+        optionOverrides.set(ruleId, entries);
+      }
+    }
+    return {
+      directory,
+      config,
+      isIgnored: createIgnoreMatcher(config.ignore ?? []),
+      overrides,
+      optionOverrides,
+    };
+  });
+
+  function* ruleSettings(ruleId: string, file?: string): Generator<RuleSetting> {
+    for (const layer of layers) {
+      const rules = layer.config.rules;
+      if (rules && Object.hasOwn(rules, ruleId)) yield rules[ruleId];
+      if (file === undefined || !layer.overrides.length) continue;
+      const relative = relativeToBase(layer.directory, file);
+      for (const override of layer.overrides) {
+        if (override.matches(relative) && Object.hasOwn(override.rules, ruleId)) yield override.rules[ruleId];
+      }
     }
   }
 
-  function levelFor(ruleId: string, relativeFile: string): string | undefined {
+  function levelFor(ruleId: string, file: string): string | undefined {
     if (cliOff.has(ruleId)) return 'off';
-    let level = levelOf(config.rules?.[ruleId]);
-    for (const override of overrides) {
-      if (override.matches(relativeFile) && Object.hasOwn(override.rules, ruleId))
-        level = levelOf(override.rules[ruleId]);
-    }
+    let level: string | undefined;
+    for (const setting of ruleSettings(ruleId, file)) level = levelOf(setting);
     return level;
   }
 
   function ruleOptions(ruleId: string, relativeFile = ''): RuleOptions | undefined {
     let merged: RuleOptions | undefined;
-    const baseOptions = optionsOf(config.rules?.[ruleId]);
-    if (baseOptions) merged = { ...baseOptions };
-    if (!relativeFile) return merged;
-    for (const { matches, options } of optionOverrides.get(ruleId) ?? []) {
-      if (matches(relativeFile)) merged = { ...merged, ...options };
+    const file = loaded && relativeFile ? path.resolve(loaded.directory, relativeFile) : undefined;
+    for (const layer of layers) {
+      const baseOptions = optionsOf(layer.config.rules?.[ruleId]);
+      if (baseOptions) merged = { ...merged, ...baseOptions };
+      if (file === undefined) continue;
+      const entries = layer.optionOverrides.get(ruleId);
+      if (!entries) continue;
+      const relative = relativeToBase(layer.directory, file);
+      for (const { matches, options } of entries) {
+        if (matches(relative)) merged = { ...merged, ...options };
+      }
     }
     return merged;
   }
 
   function isIgnoredIn(fileBase: string, file: string, subtree?: boolean): boolean {
-    // The config directory and the scanned file can reach the same place through different
-    // spellings (a symlinked temp root such as macOS /var), so compare their real locations.
-    return isIgnored(relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file)), subtree);
+    const absolute = path.resolve(fileBase, file);
+    return layers.some(
+      (layer) => layer.config.ignore?.length && layer.isIgnored(relativeToBase(layer.directory, absolute), subtree),
+    );
   }
 
   return {
@@ -359,43 +436,51 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     directory: loaded?.directory,
     // Lets a checker leave ignored files out of its scan; undefined when the config ignores
     // nothing.
-    isIgnored: config.ignore?.length ? isIgnoredIn : undefined,
+    isIgnored: layers.some((layer) => layer.config.ignore?.length) ? isIgnoredIn : undefined,
     performance: config.performance,
     maintainability: config.maintainability,
     security: config.security,
     checkers: config.checkers,
+    ...(loaded?.declarativeRules && { declarativeRules: loaded.declarativeRules }),
     ruleOptions,
     mayEnableRule(ruleId: string): boolean {
       if (cliOff.has(ruleId)) return false;
+      let baseLevel: string | undefined;
+      for (const layer of layers) {
+        const rules = layer.config.rules;
+        if (rules && Object.hasOwn(rules, ruleId)) baseLevel = levelOf(rules[ruleId]);
+      }
       return (
-        levelOf(config.rules?.[ruleId]) !== 'off' ||
-        overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off')
+        baseLevel !== 'off' ||
+        layers.some((layer) =>
+          layer.overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off'),
+        )
       );
     },
     isRuleEnabled(ruleId: string, fileBaseOrFilename: string, file?: string): boolean {
-      const relativeFile =
-        file !== undefined
-          ? relativeToBase(loaded?.directory ?? fileBaseOrFilename, path.resolve(fileBaseOrFilename, file))
-          : loaded && overrides.some(({ rules }) => Object.hasOwn(rules, ruleId))
-            ? relativeToBase(loaded.directory, fileBaseOrFilename)
-            : '';
-      return levelFor(ruleId, relativeFile) !== 'off';
+      return levelFor(ruleId, path.resolve(fileBaseOrFilename, file ?? '')) !== 'off';
     },
     isRuleOffEverywhere(ruleId: string): boolean {
+      if (cliOff.has(ruleId)) return true;
+      let baseLevel: string | undefined;
+      for (const layer of layers) {
+        const rules = layer.config.rules;
+        if (rules && Object.hasOwn(rules, ruleId)) baseLevel = levelOf(rules[ruleId]);
+      }
       return (
-        cliOff.has(ruleId) ||
-        (levelOf(config.rules?.[ruleId]) === 'off' &&
-          !overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off'))
+        baseLevel === 'off' &&
+        !layers.some((layer) =>
+          layer.overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off'),
+        )
       );
     },
     // Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level.
     // fileBase is the folder the findings' file paths are relative to.
     apply(findings: Finding[], fileBase: string): Finding[] {
-      const base = loaded?.directory ?? fileBase;
       return findings.filter((finding: Finding) => {
-        const relativeFile = relativeToBase(base, path.resolve(fileBase, finding.file ?? ''));
-        if (isIgnored(relativeFile)) return false;
-        const level = levelFor(finding.ruleId, relativeFile);
+        const file = finding.file ?? '';
+        if (isIgnoredIn(fileBase, file)) return false;
+        const level = levelFor(finding.ruleId, path.resolve(fileBase, file));
         if (level === 'off') return false;
         if (level) finding.level = level;
         return true;
@@ -426,11 +511,14 @@ function loadSettings({
   ignore?: readonly string[];
 }): LoadwiseSettings {
   const loaded = loadConfig({ directory, explicit });
-  const known = ignore.length ? registeredRuleIds() : undefined;
-  const unknown = known ? ignore.filter((ruleId) => !known.has(ruleId)) : [];
-  if (unknown.length) throw new Error('Unknown rule id: ' + unknown.join(', '));
+  if (ignore.length) {
+    const known = configuredRuleIds();
+    for (const { ruleId } of loaded?.declarativeRules ?? []) known.add(ruleId);
+    const unknown = ignore.filter((ruleId) => !known.has(ruleId));
+    if (unknown.length) throw new Error('Unknown rule id: ' + unknown.join(', '));
+  }
   return createSettings(loaded, ignore);
 }
 
 export { loadConfig, loadSettings, ruleOptionSchemas };
-export { configFileName, parseConfigFile };
+export { configFileName, isWithinPolicyRoot, loadEditorConfigFile, parseConfigFile, parseEditorConfigFile };
