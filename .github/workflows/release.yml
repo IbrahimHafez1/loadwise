@@ -273,7 +273,9 @@ jobs:
       cancel-in-progress: false
     permissions:
       actions: read
+      attestations: write
       contents: write
+      id-token: write
     timeout-minutes: 15
     outputs:
       commit: ${{ steps.tag.outputs.commit }}
@@ -302,9 +304,17 @@ jobs:
           skip-decompress: true
           github-token: ${{ github.token }}
           run-id: ${{ inputs.source-run-id || github.run_id }}
+      # Signs SLSA build provenance for the editor packages with Sigstore through this workflow's OIDC identity. The
+      # bundle is attached to the release so `gh attestation verify <vsix> --bundle <bundle> -R <repo>` works offline.
+      - name: Attest the editor packages
+        id: attest
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: ${{ runner.temp }}/editor-assets/loadwise-*.vsix
       - name: Create GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          ATTESTATION_BUNDLE: ${{ steps.attest.outputs.bundle-path }}
         run: |
           assets=()
           for platform in linux darwin win32; do
@@ -347,6 +357,21 @@ jobs:
             fi
             upload+=("$file")
           done
+          # Every run signs a fresh bundle, so its digest cannot match an earlier upload. The assets it covers were
+          # verified above, so a complete bundle already on the release is kept.
+          bundle="$RUNNER_TEMP/loadwise-${RELEASE_TAG#v}.sigstore.json"
+          bundle_name=$(basename "$bundle")
+          cp "$ATTESTATION_BUNDLE" "$bundle"
+          remote=$(awk -F '\t' -v name="$bundle_name" '$1 == name { print $2 }' <<< "$existing")
+          if [[ "$remote" == incomplete && "$state" == draft ]]; then
+            replace+=("$bundle_name")
+            upload+=("$bundle")
+          elif [[ "$remote" == incomplete ]]; then
+            echo "Existing release asset $bundle_name is incomplete." >&2
+            exit 1
+          elif [[ -z "$remote" ]]; then
+            upload+=("$bundle")
+          fi
           for name in "${replace[@]}"; do
             gh release delete-asset "$RELEASE_TAG" "$name" --yes
           done
@@ -360,6 +385,10 @@ jobs:
               exit 1
             fi
           done
+          if ! awk -F '\t' -v name="$bundle_name" '$1 == name && $2 != "incomplete" { found = 1 } END { exit !found }' <<< "$verified"; then
+            echo "Could not verify the uploaded attestation bundle $bundle_name." >&2
+            exit 1
+          fi
           draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')
           if [[ "$state" == draft && "$draft" == true ]]; then
             gh release edit "$RELEASE_TAG" --draft=false
