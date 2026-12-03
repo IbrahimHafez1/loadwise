@@ -81,8 +81,14 @@ test('a loose-equality development guard stays quiet while other environments ar
     corsImport + [`if (${condition}) {`, '  app.use(cors({ origin: true, credentials: true }));', '}'].join('\n');
   assert.equal(defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV == 'development'")).length, 0);
   assert.equal(defaultFindingsOf(ruleId, guarded("'development' == process.env.NODE_ENV")).length, 0);
-  assert.equal(defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV != 'development'")).length, 1);
-  assert.equal(defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV == 'production'")).length, 1);
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV != 'development'")).map(({ line }) => line),
+    [4],
+  );
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV == 'production'")).map(({ line }) => line),
+    [4],
+  );
 });
 
 test('a manual response policy is quiet only after an explicit development guard', () => {
