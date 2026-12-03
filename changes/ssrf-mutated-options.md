@@ -2,4 +2,4 @@
 section: Fixed
 ---
 
-`ssrf-request-url` no longer trusts an SSRF-filtering agent set on a `const` options object that is mutated (`Object.assign(options, ...)`, `options.httpsAgent = undefined`) or aliased before the request, so the finding is no longer hidden.
+`ssrf-request-url` no longer trusts an SSRF-filtering agent set on a `const` options object that is mutated (`Object.assign(options, ...)`, `options.httpsAgent = undefined`, including from a hoisted function or later in the same loop) or aliased (`const alias = options`, passed to an unknown call) before the request, so the finding is no longer hidden. Read-only reuse of the options, logging them and destructuring them keep the suppression.
