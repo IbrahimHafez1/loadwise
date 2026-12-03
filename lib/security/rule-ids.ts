@@ -99,6 +99,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'jwt-verify-without-algorithms': 'high',
   'jwt-weak-secret-literal': 'high',
   'knex-raw-dynamic-text': 'critical',
+  'kubernetes-privileged-container': 'high',
   'kysely-scope-unverified': 'high',
   'ldap-filter-injection': 'high',
   'mass-assignment': 'high',

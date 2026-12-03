@@ -32,7 +32,7 @@ import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
-import { scanDockerfiles, scanProjectFiles } from './files/index.js';
+import { kubernetesScanFilter, scanDockerfiles, scanProjectFiles } from './files/index.js';
 import { templateRawHtmlRule } from './files/component-markup.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
 import * as report from '../shared/reporting/source-report.js';
@@ -225,6 +225,7 @@ function scanFiles(
     includeUntracked: values['changed-since'] !== undefined,
     shouldCheckMarkup: (file) =>
       !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, base, file) !== false,
+    shouldCheckKubernetes: kubernetesScanFilter(values.settings, values.ignore),
   });
 }
 
@@ -353,6 +354,7 @@ function runFixMode(
   if (values.onlyIds.length) {
     return applyChosenFixes(result.findings, values.onlyIds, {
       json: format === 'json',
+      skippedFiles: result.skippedFiles,
       checker: 'sec',
       project: historyProject,
       roots,
@@ -458,7 +460,9 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
     result.skippedFiles = [...(result.skippedFiles ?? []), ...fileReport.skippedFiles];
   }
   if (values.fix) {
-    const incomplete = incompleteDependencyCoverage(result);
+    // Named IDs explicitly authorize independent edits. Keep the coverage loss in their receipt.
+    const skipped = values.onlyIds.length ? undefined : fileReport.skippedFiles?.[0];
+    const incomplete = incompleteDependencyCoverage(result) ?? (skipped && `the scan skipped ${skipped.file}`);
     if (incomplete) {
       console.error(terminalSafe(`Cannot apply security fixes because ${incomplete}. No fixes applied.`));
       return 2;
