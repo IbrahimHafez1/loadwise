@@ -2,4 +2,4 @@
 section: Changed
 ---
 
-cubic reviews pull requests once when they open, at low sensitivity, and comments only on behavior, safety and contributing-rule problems. It skips Dependabot branches, generated files and deliberately vulnerable examples, and no longer writes pull request descriptions or adds fix buttons.
+cubic and Greptile review pull requests once when they open and comment only on behavior, safety and contributing-rule problems. They skip Dependabot pull requests, generated files and deliberately vulnerable examples, and they don't write pull request descriptions, diagrams or fix buttons.
