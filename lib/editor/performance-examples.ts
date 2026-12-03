@@ -16,6 +16,10 @@ const examples: Record<string, ExampleEntry> = {
     'const allowed = new Set(allowedIds);\nconst visible = rows.filter(row => allowed.has(row.id));',
     'Build the set once while allowedIds is stable.',
   ],
+  'array-shift-in-fifo-drain': [
+    'for (let head = 0; head < queue.length; head += 1) {\n  processJob(queue[head]);\n}\nqueue.length = 0;',
+    'Use a head index for a private queue when processing cannot fail or mutate the queue. Use a queue with explicit dequeue behavior when callers observe removals.',
+  ],
   'drizzle-last-insert-id': [
     'const [result] = await db.insert(orders).values(order);\nconst id = result.insertId;',
     'For one row with an auto-increment key, verify that the mysql2 result has the ID type expected by the caller.',
@@ -39,6 +43,10 @@ const examples: Record<string, ExampleEntry> = {
   'graphql-n-plus-one-resolver': [
     'const resolvers = {\n  Order: {\n    items: (order, _args, ctx) => ctx.itemsLoader.load(order.id),\n  },\n};',
     'Batch per-parent field queries through a request-scoped DataLoader.',
+  ],
+  'js-fixed-regexp-in-loop': [
+    "const pattern = new RegExp('^[a-z]+$', 'i');\nfor (const value of values) {\n  if (pattern.test(value)) collect(value);\n}",
+    'Measure allocation overhead before reusing a fixed expression. A global or sticky expression changes lastIndex.',
   ],
   'json-stringify-in-loop': [
     'const serialized = JSON.stringify(items);\nlogger.info(serialized);',
@@ -79,6 +87,10 @@ const examples: Record<string, ExampleEntry> = {
   'node-sync-process-in-async': [
     "const { promisify } = require('node:util');\nconst execFile = promisify(require('node:child_process').execFile);\nconst { stdout } = await execFile(executable, args, options);",
     'Use a trusted executable and pass arguments separately. For streaming output use spawn and handle completion and errors.',
+  ],
+  'numeric-array-default-sort': [
+    'values.sort((left, right) => left - right);',
+    'This sorts numbers in ascending order. Keep toSorted if the original leaves the array unchanged, and define how to order NaN when it can occur.',
   ],
   'pg-count-materialization': [
     "const { rows } = await client.query(\n  'SELECT count(*) AS total FROM orders WHERE status = $1', [status]\n);\nconst total = BigInt(rows[0].total);",
