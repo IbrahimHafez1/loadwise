@@ -43,14 +43,21 @@ jobs:
         run: |
           bundle_name="loadwise-${RELEASE_TAG#v}.sigstore.json"
           if ! assets=$(gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" --json isDraft,assets \
-            --jq 'if .isDraft then error("draft release") else .assets[].name end'); then
+            --jq 'if .isDraft then error("draft release") else .assets[] | [.name, .state, .size] | @tsv end'); then
             echo "$RELEASE_TAG is not a published release." >&2
             exit 1
           fi
-          if grep -Fxq "$bundle_name" <<< "$assets"; then
-            echo "::notice::$RELEASE_TAG already has $bundle_name. Nothing was changed."
-            echo "present=true" >> "$GITHUB_OUTPUT"
+          existing=$(awk -F '\t' -v name="$bundle_name" '$1 == name { print $2 " " $3 }' <<< "$assets")
+          if [[ -z "$existing" ]]; then exit 0; fi
+          # A failed upload can leave an empty asset that is not in the uploaded state. It is not a usable bundle, and
+          # this workflow never deletes release assets, so a maintainer removes it before retrying.
+          read -r state size <<< "$existing"
+          if [[ "$state" != uploaded || "$size" == 0 ]]; then
+            echo "$RELEASE_TAG has an incomplete $bundle_name. Delete it with 'gh release delete-asset $RELEASE_TAG $bundle_name', then rerun." >&2
+            exit 1
           fi
+          echo "::notice::$RELEASE_TAG already has $bundle_name. Nothing was changed."
+          echo "present=true" >> "$GITHUB_OUTPUT"
       - name: Collect and verify the published files
         if: steps.existing.outputs.present != 'true'
         env:

@@ -1,6 +1,6 @@
 # Release signatures
 
-Releases of Loadwise carry a Sigstore attestation bundle named `loadwise-<version>.sigstore.json`. Verify a download with the [GitHub CLI](https://cli.github.com/) 2.49.0 or later. Download the bundle from the release page, or with `gh release download <tag> --repo IbrahimHafez1/loadwise --pattern '*.sigstore.json'`.
+Releases of Loadwise carry a Sigstore attestation bundle named `loadwise-<version>.sigstore.json`. Verify a download with the [GitHub CLI](https://cli.github.com/) 2.67.0 or later; earlier versions can exit with status 0 when no attestation matches the predicate type. Download the bundle from the release page, or with `gh release download <tag> --repo IbrahimHafez1/loadwise --pattern '*.sigstore.json'`.
 
 ## Releases published with signing
 
