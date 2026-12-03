@@ -316,7 +316,7 @@ jobs:
 | `upload-sarif` | `true`          | Uploads the SARIF report with `github/codeql-action/upload-sarif@v4`; needs `security-events: write`. |
 | `annotations`  | `true`          | Prints findings as workflow annotations.                                                              |
 
-The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.
+The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. Later jobs reuse the built runtime from `actions/cache` after verifying it; pull requests from forks never save that cache. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.
 
 ## Use with AI coding agents
 

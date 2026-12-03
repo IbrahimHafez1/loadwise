@@ -322,6 +322,7 @@ test('the action installs locked dependencies for its own source in a fresh runn
   assert.ok(!fs.existsSync(path.join(runtime, 'node_modules')));
   const metadata = fs.readFileSync(action, 'utf8');
   assert.match(metadata, /npm --prefix "\$runtime" ci --omit=dev/);
+  assert.match(metadata, /--restore-cache "\$runtime"[^\n]*; then/);
   assert.match(metadata, /sarif_file: \$\{\{ steps\.loadwise\.outputs\.sarif-file \}\}/);
   assert.doesNotMatch(metadata, /npx|hashFiles/);
 });
@@ -627,4 +628,50 @@ test('runtime cleanup only removes a staged directory and leaves SARIF available
   const metadata = fs.readFileSync(action, 'utf8');
   assert.match(metadata, /trap '.*--cleanup "\$runtime".*' EXIT/);
   assert.match(metadata, /Loadwise runtime setup took [^\n]+\n\s*scan_started=\$SECONDS/);
+  const cacheCleanup = metadata.indexOf('--cleanup-cache');
+  assert.ok(cacheCleanup > metadata.indexOf('actions/cache/save@'));
+  assert.ok(cacheCleanup < metadata.indexOf('upload-sarif@'));
+});
+
+test('the runtime cache restores only a verified build for the same key', (context) => {
+  const runnerTemp = tempDirectory(context);
+  const env = { ...process.env, RUNNER_TEMP: runnerTemp, GITHUB_EVENT_NAME: 'push' };
+  const outputs = (extra: Record<string, string> = {}): Record<string, string> =>
+    Object.fromEntries(
+      runNode(stage, ['--prepare-cache'], { env: { ...env, ...extra } })
+        .stdout.trim()
+        .split('\n')
+        .map((line) => line.split(/=(.*)/s).slice(0, 2)),
+    );
+  const { key = '', directory = '', save } = outputs();
+  assert.equal(directory, path.join(fs.realpathSync.native(runnerTemp), 'loadwise-runtime-cache'));
+  assert.equal(save, 'true');
+  assert.match(key, new RegExp(`-node${process.versions.node}-[0-9a-f]{64}$`));
+  assert.equal(outputs().key, key);
+
+  const coldRuntime = runNode(stage, [], { env }).stdout.trim();
+  const dependency = path.join('node_modules', 'example', 'index.js');
+  fs.mkdirSync(path.dirname(path.join(coldRuntime, dependency)), { recursive: true });
+  fs.writeFileSync(path.join(coldRuntime, dependency), 'export {};\n');
+  const restore = (runtime: string, cacheKey: string) =>
+    spawnSync(process.execPath, [stage, '--restore-cache', runtime, cacheKey], { env, encoding: 'utf8' }).status;
+
+  const missRuntime = runNode(stage, [], { env }).stdout.trim();
+  assert.equal(restore(missRuntime, key), 1);
+  runNode(stage, ['--store-cache', coldRuntime, key], { env });
+  assert.equal(restore(missRuntime, `${key}-other`), 1);
+  fs.appendFileSync(path.join(directory, dependency), '// tampered\n');
+  assert.equal(restore(missRuntime, key), 1);
+  assert.ok(!fs.existsSync(path.join(missRuntime, 'node_modules')));
+
+  runNode(stage, ['--store-cache', coldRuntime, key], { env });
+  const warmRuntime = runNode(stage, [], { env }).stdout.trim();
+  assert.equal(restore(warmRuntime, key), 0);
+  assert.equal(fs.readFileSync(path.join(warmRuntime, dependency), 'utf8'), 'export {};\n');
+
+  runNode(stage, ['--cleanup-cache'], { env });
+  assert.ok(!fs.existsSync(directory));
+  const pullRequest = { GITHUB_EVENT_NAME: 'pull_request', GITHUB_REPOSITORY: 'owner/repo' };
+  assert.equal(outputs({ ...pullRequest, LOADWISE_PR_HEAD_REPOSITORY: 'fork/repo' }).save, 'false');
+  assert.equal(outputs({ ...pullRequest, LOADWISE_PR_HEAD_REPOSITORY: 'owner/repo' }).save, 'true');
 });
