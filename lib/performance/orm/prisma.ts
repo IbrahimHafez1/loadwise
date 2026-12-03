@@ -13,6 +13,7 @@ import {
 } from '../query-loops/query-results.js';
 import { findRepeatOwner } from '../collections/repeated.js';
 import { shouldReportLoopQuery } from '../query-loops/query-loops.js';
+import { awaitedWriteConstraint } from '../query-loops/query-write-context.js';
 import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import type {
   ArrowFunction,
@@ -367,11 +368,12 @@ function checkPrismaCall(call: CallExpression, context: PerformanceRuleContext) 
     !isSequentialByDesign(call, repeatOwner) &&
     shouldReportLoopQuery(call, context.checker, { family: 'Prisma', method: operation, owner: repeatOwner })
   ) {
+    const constraint = SINGLE_ROW_WRITES.has(operation) ? awaitedWriteConstraint(call, context.checker) : undefined;
     context.report(
       access.name,
       'prisma-query-in-loop',
-      `Prisma ${operation}() runs once per iteration, adding a round trip per item. ${repeatedOperationAdvice(operation)}`,
-      untypedOwner ? UNTYPED_COLLECTION_REASON : undefined,
+      `Prisma ${operation}() runs once per iteration, adding a round trip per item. ${constraint ?? repeatedOperationAdvice(operation)}`,
+      constraint ?? (untypedOwner ? UNTYPED_COLLECTION_REASON : undefined),
     );
   }
 }
