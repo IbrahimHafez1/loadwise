@@ -15,6 +15,8 @@ function expressRoute(body: string, preamble = '') {
   ].join('\n');
 }
 
+const routePrefixLength = "app.get('/proxy', async (req, res) => { ".length;
+
 function findings(source: string, files = stubs.express) {
   return lintBothWays(source, files).typed.filter((finding: LocatedFinding) => finding.ruleId === ruleId);
 }
@@ -121,7 +123,24 @@ test('an options object that is mutated or aliased no longer proves the SSRF-fil
   const agents = '{ httpAgent: ssrfFilter(req.body.url), httpsAgent: ssrfFilter(req.body.url) }';
   const unchanged = `const options = ${agents}; await axios.get(req.body.url, options);`;
   assert.equal(findings(expressRoute(unchanged, filterImport)).length, 0);
+  const typeQuery = `const options = ${agents}; type Options = typeof options; await axios.get(req.body.url, options);`;
+  assert.equal(findings(expressRoute(typeQuery, filterImport)).length, 0);
+  const readOnlyReuse = [
+    `const options = ${agents}; await axios.get(req.body.url, options); await axios.post(req.body.url, {}, options);`,
+    `const options = ${agents}; if (req.body.flag) { await axios.get(req.body.url, options); } else { await axios.post(req.body.url, {}, options); }`,
+    `const options = ${agents}; console.log(options); await axios.get(req.body.url, options);`,
+    `const options = ${agents}; const { httpAgent } = options; await axios.get(req.body.url, options);`,
+  ];
+  for (const body of readOnlyReuse) assert.equal(findings(expressRoute(body, filterImport)).length, 0, body);
+  const sharedModuleOptions = `const options = ${agents};`;
+  assert.equal(
+    findings(expressRoute('await axios.get(req.body.url, options);', `${filterImport} ${sharedModuleOptions}`)).length,
+    0,
+  );
   const mutatedOrEscaped = [
+    `const options = ${agents}; mutate(); await axios.get(req.body.url, options); function mutate() { (options as Record<string, unknown>).httpsAgent = undefined; }`,
+    `const options: Record<string, unknown> = ${agents}; for (let i = 0; i < 2; i++) { await axios.get(req.body.url, options); options.httpsAgent = undefined; }`,
+    `const options = ${agents}; String(options); await axios.get(req.body.url, options);`,
     `const options = ${agents}; Object.assign(options, { httpsAgent: undefined }); await axios.get(req.body.url, options);`,
     `const options: Record<string, unknown> = ${agents}; options.httpsAgent = undefined; await axios.get(req.body.url, options);`,
     `const options = ${agents}; const alias = options; await axios.get(req.body.url, options);`,
@@ -130,6 +149,8 @@ test('an options object that is mutated or aliased no longer proves the SSRF-fil
     const result = findings(expressRoute(body, filterImport));
     assert.equal(result.length, 1, body);
     assert.equal(result[0].ruleId, ruleId);
+    assert.equal(result[0].line, 5, body);
+    assert.equal(result[0].column, body.indexOf('axios.get') + routePrefixLength + 1, body);
   }
 });
 
