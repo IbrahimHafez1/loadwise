@@ -278,6 +278,18 @@ test('untyped knex member detection looks through parentheses and enclosing anno
   );
 });
 
+test('an indexed property annotated any stays quiet like its dotted form', () => {
+  const source = [
+    'function dotted(deps: { db: any }, value: string) { deps.db.knex.raw("select " + value); }',
+    'function indexed(deps: { db: any }, value: string) { deps["db"].knex.raw("select " + value); }',
+    'function ghost({ db }, value: string) { db.knex.raw("select " + value); }',
+  ].join('\n');
+  assert.deepEqual(
+    sqlFindings(source).map(([ruleId, line]) => [ruleId, line]),
+    [['knex-raw-dynamic-text', 3]],
+  );
+});
+
 test('mysql pool queries with request text are reported; placeholders are not', () => {
   const source = route(
     [

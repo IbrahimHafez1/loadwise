@@ -537,6 +537,7 @@ function isUntypedKnexMember(receiver: Expression | undefined, context: Security
     return false;
   const base = ts.skipOuterExpressions(member.expression);
   if (!(context.checker.getTypeAtLocation(base).flags & ts.TypeFlags.Any)) return false;
+  if (ts.isElementAccessExpression(base)) return false; // no symbol: its annotation cannot be checked
   const baseName = ts.isPropertyAccessExpression(base) ? base.name : base;
   const declarations = context.checker.getSymbolAtLocation(baseName)?.declarations ?? [];
   return declarations.every((declaration) => !isAnnotated(declaration));
