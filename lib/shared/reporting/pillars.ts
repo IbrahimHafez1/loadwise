@@ -16,6 +16,7 @@ import type { ChildRun, PillarDefinition, PillarRunOptions } from '../types/chec
 import { cachedRun, withSharedInputFingerprint } from '../analysis/scan-cache.js';
 import { isRecord } from '../system/is-record.js';
 import { automaticFixSignal, collectFixSignals } from './automatic-fix-signal.js';
+import { collectRulePackFingerprint, readRulePackFingerprint } from './rule-pack-fingerprint.js';
 import { rulesByPillar } from '../rule-registry.js';
 import { hasInfrastructureFiles } from '../../security/files/index.js';
 import { hasFrontendSourcesInWorkspaces, mayHaveVueTemplates } from '../../accessibility/frontend-detect.js';
@@ -64,7 +65,7 @@ const invalidInputCode = 2;
 
 // An unchanged project replays the stored report; see scan-cache.cjs for what invalidates it.
 function runChecker(args: readonly string[], cwd = process.cwd()): Promise<ChildRun> {
-  return cachedRun(args, cwd, () => spawnChecker(args, cwd));
+  return cachedRun(args, cwd, (receiveFingerprint) => spawnChecker(args, cwd, receiveFingerprint));
 }
 
 // Names the checker a child ran, for messages about it.
@@ -82,7 +83,11 @@ function heapExhaustionMessage(args: readonly string[], heapFlags: readonly stri
   );
 }
 
-function spawnChecker(args: readonly string[], cwd: string): Promise<ChildRun> {
+function spawnChecker(
+  args: readonly string[],
+  cwd: string,
+  receiveFingerprint?: (fingerprint: string) => void,
+): Promise<ChildRun> {
   return new Promise<ChildRun>((resolve) => {
     // The parent owns the review and its scope, including when several checkers run in child
     // processes.
@@ -91,13 +96,14 @@ function spawnChecker(args: readonly string[], cwd: string): Promise<ChildRun> {
     const child = spawn(process.execPath, [...heapFlags, cli, ...args], {
       cwd,
       windowsHide: true,
-      stdio: ['pipe', 'pipe', 'pipe', collect ? 'ipc' : 'ignore'],
+      stdio: ['pipe', 'pipe', 'pipe', collect || receiveFingerprint ? 'ipc' : 'ignore'],
       env: {
         ...process.env,
         LOADWISE_AGENT: '0',
         NO_COLOR: '1',
         FORCE_COLOR: '0',
         [collectFixSignals]: collect ? '1' : '0',
+        [collectRulePackFingerprint]: receiveFingerprint ? '1' : '0',
       },
     });
     const maxOutputBytes = 64 * 1024 * 1024;
@@ -107,6 +113,8 @@ function spawnChecker(args: readonly string[], cwd: string): Promise<ChildRun> {
     let hasAutomaticFixes = false;
     child.on('message', (message) => {
       if (message === automaticFixSignal) hasAutomaticFixes = true;
+      const fingerprint = readRulePackFingerprint(message);
+      if (fingerprint !== undefined) receiveFingerprint?.(fingerprint);
     });
     child.stdout?.setEncoding('utf8').on('data', (text: string) => {
       if (stdout.length + text.length > maxOutputBytes) {
