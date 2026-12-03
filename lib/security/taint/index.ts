@@ -10,6 +10,7 @@ import {
   declarationOf,
   promiseOfThenCallback,
   partOf,
+  callerHopLimit,
 } from './trace-nodes.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { parameterSource, h3SourceCall } from './sources.js';
@@ -100,8 +101,6 @@ const sanitizedKinds = new Map<string, string[]>([
   ['url', ['url']],
   ['path', ['path', 'id']],
 ]);
-// Caller-direction hops tracked; a fourth is not followed.
-const maxHops = 3;
 const maxLabelLength = 60;
 
 const summariesByProgram = new WeakMap<ProgramAdapter, TaintSummaries>();
@@ -126,11 +125,12 @@ function isTraced(result: TaintResult | undefined): result is TracedResult {
 // Internal results: { taint } for a tainted value, { container } for a request object whose listed
 // fields are tainted, or { parameter: index } for the symbolic parameter of a return summary. Each
 // carries steps and hops.
-const taintByProgram = new WeakMap<ProgramAdapter, TaintApi>();
+const taintByProgram = new WeakMap<ProgramAdapter, { api: TaintApi; maxHops: number }>();
 
 function createTaint(program: ProgramAdapter): TaintApi {
+  const maxHops = callerHopLimit();
   const cached = taintByProgram.get(program);
-  if (cached) return cached;
+  if (cached?.maxHops === maxHops) return cached.api;
   const checker = program.getTypeChecker();
   const summaries = summariesOf(program);
   const resolveCached = createResolutionCache((expression, state) =>
@@ -665,7 +665,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
   }
 
   const api: TaintApi = { trace, isUntracedParameter, urlControl: createUrlControl(checker, trace, strip) };
-  taintByProgram.set(program, api);
+  taintByProgram.set(program, { api, maxHops });
   return api;
 }
 

@@ -201,9 +201,16 @@ test('disabled raw HTML rule leaves unsupported template coverage out of direct 
       encoding: 'utf8',
       windowsHide: true,
     });
-    assert.equal(run.status, 0, run.stderr);
+    const combined = args[0] === 'perf';
+    assert.equal(run.status, combined ? 2 : 0, run.stderr);
     const output = JSON.parse(run.stdout);
-    const report = output.security ? JSON.parse(output.security.stdout) : output;
+    const report = combined ? JSON.parse(output.security.stdout) : output;
     assert.deepEqual(report.skippedFiles ?? [], []);
+    if (combined) {
+      assert.equal(output.security.code, 0);
+      assert.equal(output.performance.code, 2);
+      const performance = JSON.parse(output.performance.stdout);
+      assert.match(performance.skippedFiles[0].reason, /lang="pug"/);
+    }
   }
 });

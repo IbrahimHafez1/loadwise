@@ -1,12 +1,26 @@
 // Detect incomplete literal string replacements used for escaping.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
+import { isStandardArrayCall } from '../../performance/collections/repeated.js';
+import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
+import { referencesOf } from '../auth-crypto/shared.js';
 import { declarationsOf, declaredInDefaultLibrary, unwrap } from '../exposure/frontend-security.js';
 import { isReassigned } from '../taint/guards.js';
-import type { Block, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
+import type {
+  ArrowFunction,
+  Block,
+  CallExpression,
+  Expression,
+  FunctionExpression,
+  Identifier,
+  Node,
+  ParameterDeclaration,
+  SourceFile,
+} from 'typescript';
 import type { SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
 
 const ruleId = 'escape-replace-incomplete';
 const REPLACE_METHODS = new Set(['replace', 'replaceAll']);
+const STRING_COMPARISONS = new Set(['includes', 'indexOf', 'lastIndexOf', 'startsWith', 'endsWith']);
 const BACKSLASH = '\\';
 // Characters that markup, string literals, shells, Markdown tables and URLs give a meaning.
 const ESCAPE_RELEVANT = new Set(['<', '>', '&', '"', "'", '`', BACKSLASH, '|', '%', '\n']);
@@ -142,6 +156,69 @@ function isStringMethod(nameNode: Node, context: SecurityRuleContext) {
   );
 }
 
+function outerExpression(node: Node): Node {
+  let expression = node;
+  while (ts.isOuterExpression(expression.parent)) expression = expression.parent;
+  return expression;
+}
+
+function isJsonStringify(call: CallExpression, context: SecurityRuleContext) {
+  const method = methodName(call);
+  return (
+    method?.name === 'stringify' &&
+    isUnshadowedGlobal(unwrap(method.receiver), 'JSON', context.checker) &&
+    declaredInDefaultLibrary(method.nameNode, context)
+  );
+}
+
+function isLocalJsonReplacer(call: CallExpression, context: SecurityRuleContext): boolean {
+  const owner = ts.findAncestor(call, ts.isFunctionLike);
+  if (!owner || !ts.isFunctionDeclaration(owner) || !owner.name) return false;
+  const name = owner.name;
+  if (ts.isSourceFile(owner.parent) && !ts.isExternalModule(owner.parent)) return false;
+  if (ts.getModifiers(owner)?.some(({ kind }) => kind === ts.SyntaxKind.ExportKeyword)) return false;
+  // Export specifiers have their own alias symbols, so a symbol-based reference walk may miss them.
+  if (
+    context.sourceFile.statements.some(
+      (statement) =>
+        ts.isExportDeclaration(statement) &&
+        !statement.moduleSpecifier &&
+        statement.exportClause &&
+        ts.isNamedExports(statement.exportClause) &&
+        statement.exportClause.elements.some((entry) => (entry.propertyName ?? entry.name).text === name.text),
+    )
+  )
+    return false;
+  const uses = referencesOf(name, context.sourceFile, context.checker);
+  return (
+    uses.length > 0 &&
+    uses.every((use) => {
+      const argument = outerExpression(use);
+      const consumer = argument.parent;
+      return ts.isCallExpression(consumer) && consumer.arguments[1] === argument && isJsonStringify(consumer, context);
+    })
+  );
+}
+
+function consumedByComparisonOrJson(call: CallExpression, context: SecurityRuleContext): boolean {
+  const expression = outerExpression(call);
+  const consumer = expression.parent;
+  if (ts.isBinaryExpression(consumer)) {
+    const operator = consumer.operatorToken.kind;
+    return (
+      operator === ts.SyntaxKind.EqualsEqualsToken ||
+      operator === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      operator === ts.SyntaxKind.ExclamationEqualsToken ||
+      operator === ts.SyntaxKind.ExclamationEqualsEqualsToken
+    );
+  }
+  if (ts.isReturnStatement(consumer)) return isLocalJsonReplacer(call, context);
+  if (!ts.isCallExpression(consumer) || consumer.arguments[0] !== expression) return false;
+  if (consumer.arguments.length === 1 && isJsonStringify(consumer, context)) return true;
+  const method = methodName(consumer);
+  return !!method && STRING_COMPARISONS.has(method.name) && isStringMethod(method.nameNode, context);
+}
+
 // A pattern that is not a literal may match backslashes.
 function matchesBackslash(argument: Expression | undefined, context: SecurityRuleContext) {
   if (!argument) return false;
@@ -168,6 +245,77 @@ interface ChainWalk {
   seen: Set<Node>;
 }
 
+function singleReturnedExpression(
+  callback: Expression | undefined,
+): { mapper: ArrowFunction | FunctionExpression; returned: Expression } | undefined {
+  const mapper = unwrap(callback);
+  if (!mapper || (!ts.isArrowFunction(mapper) && !ts.isFunctionExpression(mapper))) return;
+  if (mapper.modifiers?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword)) return;
+  if (ts.isFunctionExpression(mapper) && mapper.asteriskToken) return;
+  const body = mapper.body;
+  const returned = ts.isBlock(body)
+    ? body.statements.length === 1 && ts.isReturnStatement(body.statements[0]) && body.statements[0].expression
+    : body;
+  const value = returned && unwrap(returned);
+  return value ? { mapper, returned: value } : undefined;
+}
+
+// The first parameter of a map callback, when nothing can rebind it or change what it holds. Extra plain
+// parameters (index, array) cannot change the returned element.
+function plainMapElement(mapper: ArrowFunction | FunctionExpression): ParameterDeclaration | undefined {
+  const [element] = mapper.parameters;
+  const isPlain = (parameter: ParameterDeclaration) =>
+    ts.isIdentifier(parameter.name) && !parameter.dotDotDotToken && !parameter.initializer;
+  return element && mapper.parameters.every(isPlain) ? element : undefined;
+}
+
+function isElementReference(node: Expression, element: ParameterDeclaration, context: SecurityRuleContext) {
+  return ts.isIdentifier(node) && context.checker.getSymbolAtLocation(node)?.declarations?.includes(element) === true;
+}
+
+function returnsUnchangedElement(callback: Expression | undefined, context: SecurityRuleContext): boolean {
+  const result = singleReturnedExpression(callback);
+  const element = result && plainMapElement(result.mapper);
+  return !!element && isElementReference(result.returned, element, context);
+}
+
+// Whether a call chain starts from the callback element, such as `line.trim().replaceAll('\', ...)`.
+function startsFromElement(expression: Expression, element: ParameterDeclaration, context: SecurityRuleContext) {
+  let current = unwrap(expression);
+  while (ts.isCallExpression(current)) {
+    const receiver = methodName(current)?.receiver;
+    const input = receiver ?? (ts.isIdentifier(unwrap(current.expression)) ? current.arguments[0] : undefined);
+    if (!input) return false;
+    current = unwrap(input);
+  }
+  return isElementReference(current, element, context);
+}
+
+// A map callback that returns a call chain on its element escapes backslashes when that chain does.
+function mapperEscapes(callback: Expression | undefined, walk: ChainWalk, next: (part: Expression) => EscapeEvidence) {
+  const result = singleReturnedExpression(callback);
+  const element = result && plainMapElement(result.mapper);
+  return (
+    !!element &&
+    ts.isCallExpression(result.returned) &&
+    startsFromElement(result.returned, element, walk.context) &&
+    next(result.returned) === true
+  );
+}
+
+function returnsBackslashFreeLiteral(callback: Expression | undefined, context: SecurityRuleContext): boolean {
+  const result = singleReturnedExpression(callback);
+  if (!result) return false;
+  const value = constantValue(result.returned, context);
+  return (
+    (ts.isStringLiteralLike(value) && !value.text.includes(BACKSLASH)) ||
+    ts.isNumericLiteral(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
 // A call into project code is opaque and counts as escaped; a library call passes on its input.
 function escapedByCall(
   call: CallExpression,
@@ -176,10 +324,16 @@ function escapedByCall(
 ): EscapeEvidence {
   if (escapesBackslash(call, walk.context)) return true;
   const callee = unwrap(call.expression);
-  const nameNode = ts.isIdentifier(callee) ? callee : methodName(call)?.nameNode;
+  const method = methodName(call);
+  const nameNode = ts.isIdentifier(callee) ? callee : method?.nameNode;
   if (!nameNode || !declaredInDefaultLibrary(nameNode, walk.context)) return true;
+  if (method?.name === 'map' && isStandardArrayCall(call, walk.context.checker)) {
+    if (returnsBackslashFreeLiteral(call.arguments[0], walk.context)) return true;
+    if (mapperEscapes(call.arguments[0], walk, next)) return true;
+    if (!returnsUnchangedElement(call.arguments[0], walk.context)) return false;
+  }
   if (ts.isIdentifier(callee) && BACKSLASH_FREE_RESULTS.has(callee.text)) return true;
-  const input = ts.isIdentifier(callee) ? call.arguments[0] : methodName(call)?.receiver;
+  const input = ts.isIdentifier(callee) ? call.arguments[0] : method?.receiver;
   return input !== undefined && next(input);
 }
 
@@ -345,6 +499,7 @@ function checkEscapeReplace(call: CallExpression, context: SecurityRuleContext) 
   }
   const character = backslashEscapedCharacter(pattern, replacement);
   if (character === undefined || !ESCAPE_RELEVANT.has(character)) return;
+  if (consumedByComparisonOrJson(call, context)) return;
   const walk: ChainWalk = { context, seen: new Set() };
   if (escapedInChain(method.receiver, walk, 0) !== false) return;
   context.report(method.nameNode, ruleId, unescapedBackslashMessage(character));

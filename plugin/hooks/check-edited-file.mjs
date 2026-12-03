@@ -1,5 +1,5 @@
 // PostToolUse hook: runs the project's local loadwise on the file Claude just edited.
-// It must never break a session, so every failure path ends in a silent exit 0.
+// The hook exits 0 on checker failures and emits diagnostics only when enabled.
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
@@ -29,6 +29,23 @@ const WINDOWS_TREE_KILL_TIMEOUT_MS = 500;
 const interruptionSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const activeCheckers = new Set();
 let interrupted = false;
+const SHOW_DIAGNOSTICS = process.env.LOADWISE_HOOK_DEBUG === '1';
+const diagnosticLines = [];
+
+function diagnostic(status, checker) {
+  if (!SHOW_DIAGNOSTICS) return;
+  const label = checker ? `${checker} ` : '';
+  diagnosticLines.push(`Loadwise edit hook: ${label}${status}.\n`);
+}
+
+function flushDiagnostics() {
+  if (diagnosticLines.length === 0) return;
+  try {
+    fs.writeSync(process.stderr.fd, diagnosticLines.join(''));
+  } catch {
+    // Diagnostic output must never interfere with the hook result.
+  }
+}
 
 function interruptCheckers() {
   interrupted = true;
@@ -111,9 +128,20 @@ function parseCheckerReport(chunks) {
   }
 }
 
+function provesCleanFile(checker, report) {
+  // Maintainability scans changed files as a group, so its count cannot identify the edited file.
+  if (checker === 'maint' || report.findings.length !== 0 || report.scannedFiles !== 1) return false;
+  const skipped = report.skippedFiles;
+  return skipped === undefined || skipped === 0 || (Array.isArray(skipped) && skipped.length === 0);
+}
+
 async function runLoadwise(binary, args, cwd, { deadline, wavesRemaining, hasPendingChecks }) {
   const remaining = deadline - Date.now();
-  if (remaining <= 0) return { report: null, canReuseWorker: false };
+  const [checker] = args;
+  if (remaining <= 0) {
+    diagnostic('did not start before the deadline', checker);
+    return { report: null, canReuseWorker: false };
+  }
   const launcher = launcherFor(binary, args);
   const checkerBudget = Math.ceil(remaining / wavesRemaining);
   const cleanupTimeout =
@@ -128,30 +156,38 @@ async function runLoadwise(binary, args, cwd, { deadline, wavesRemaining, hasPen
     const chunks = [];
     let size = 0;
     let cleanup;
-    const cancel = () => {
+    const cancel = (status = 'was interrupted') => {
       if (cleanup) return;
+      diagnostic(status, checker);
       clearTimeout(timer);
       child.stdout.destroy();
       cleanup = stopChecker(child, cleanupTimeout).catch(() => false);
     };
     // Reserve time while other checks are waiting. Once they have started, finish using the shared deadline.
+    const timeout = () => cancel('timed out');
     let timer = setTimeout(() => {
       const rest = deadline - Date.now() - cleanupTimeout;
-      if (!hasPendingChecks() && rest > 0) timer = setTimeout(cancel, rest);
-      else cancel();
+      if (!hasPendingChecks() && rest > 0) timer = setTimeout(timeout, rest);
+      else timeout();
     }, checkerBudget - cleanupTimeout);
     activeCheckers.add(cancel);
     child.stdout.on('data', (chunk) => {
       size += chunk.length;
-      if (size > MAX_OUTPUT_BYTES) cancel();
+      if (size > MAX_OUTPUT_BYTES) cancel('returned invalid output (size limit)');
       else chunks.push(chunk);
     });
-    child.on('error', cancel);
+    child.on('error', () => cancel('could not start'));
     child.once('close', async (code, signal) => {
       clearTimeout(timer);
       const canReuseWorker = (await cleanup) ?? true;
       activeCheckers.delete(cancel);
       const report = cleanup || code === null || signal ? null : parseCheckerReport(chunks);
+      if (!cleanup) {
+        if (code === null || signal) diagnostic('could not finish', checker);
+        else if (!report) diagnostic('returned invalid output', checker);
+        else if (code !== 0 && code !== 1) diagnostic('returned incomplete coverage', checker);
+        else if (code === 0 && provesCleanFile(checker, report)) diagnostic('completed clean scan', checker);
+      }
       resolve({ report, canReuseWorker });
     });
   });
@@ -209,7 +245,10 @@ async function checkFindings(local, relativeFile, deadline, checks) {
           deadline,
           wavesRemaining,
           hasPendingChecks,
-        }).catch(() => ({ report: null, canReuseWorker: true }));
+        }).catch(() => {
+          diagnostic('could not start', args[0]);
+          return { report: null, canReuseWorker: true };
+        });
         reports[index] = findingsFor(report, local.projectRoot, relativeFile, fixCommand);
         // An unconfirmed polyglot stop can leave its native scanner active.
         if (!canReuseWorker && args[1] === 'polyglot') break;
@@ -254,7 +293,10 @@ async function main() {
   const absoluteFile = fs.realpathSync.native(suppliedFile);
   if (path.relative(workspaceRoot, absoluteFile).split(path.sep).includes('node_modules')) return;
   const local = findLocalBinary(path.dirname(absoluteFile), workspaceRoot);
-  if (!local) return;
+  if (!local) {
+    diagnostic('no local launcher');
+    return;
+  }
   const isMigration = isSql && isSqlMigration(absoluteFile, workspaceRoot);
   if (isSql && !isMigration && !isDockerfile) return;
   const relativeFile = path.relative(local.projectRoot, absoluteFile);
@@ -291,9 +333,12 @@ async function main() {
   if (isDockerfile) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
   const findings = await checkFindings(local, relativeFile, deadline, checks);
   if (findings.length === 0) return;
-  process.stdout.write(
-    JSON.stringify({ decision: 'block', reason: formatFeedback(local.projectRoot, relativeFile, findings) }),
-  );
+  const feedback = JSON.stringify({
+    decision: 'block',
+    reason: formatFeedback(local.projectRoot, relativeFile, findings),
+  });
+  // Finish delivering findings before optional diagnostics can write to stderr.
+  await new Promise((resolve) => process.stdout.write(feedback, resolve));
 }
 
 for (const signal of interruptionSignals) process.on(signal, interruptCheckers);
@@ -305,3 +350,4 @@ try {
   for (const signal of interruptionSignals) process.off(signal, interruptCheckers);
 }
 process.exitCode = 0;
+flushDiagnostics();
