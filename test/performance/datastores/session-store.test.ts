@@ -109,3 +109,28 @@ test('skips options with an inherited store or later writes, keeps untouched opt
     [5],
   );
 });
+
+test('skips an unresolved spread after an explicit MemoryStore', () => {
+  const source = [
+    "import session from 'express-session';",
+    'declare const unknown: object;',
+    'session({ store: new session.MemoryStore(), ...unknown });',
+  ].join('\n');
+  assert.equal(check(source).length, 0);
+});
+
+test('skips options that escape through shorthand, export specifiers or export modifiers', () => {
+  const source = [
+    "import session from 'express-session';",
+    'declare function configure(value: object): void;',
+    'const shorthand = { store: new session.MemoryStore() }; configure({ shorthand }); session(shorthand);',
+    'const listed = { store: new session.MemoryStore() }; session(listed); export { listed };',
+    'const renamed = { store: new session.MemoryStore() }; session(renamed); export { renamed as publicOptions };',
+    'export const exported = { store: new session.MemoryStore() }; session(exported);',
+    'const untouched = { store: new session.MemoryStore() }; session(untouched);',
+  ].join('\n');
+  assert.deepEqual(
+    check(source).map(({ line }) => line),
+    [7],
+  );
+});

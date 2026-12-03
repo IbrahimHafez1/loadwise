@@ -47,13 +47,29 @@ function importedModuleOf(identifier: Expression, context: PerformanceRuleContex
   return declaration && moduleOfDeclaration(declaration);
 }
 
-// Any reference besides the middleware argument could write `options.store` or hand the object to
-// code that does, so the initializer no longer proves what the middleware receives.
+function isExportedDeclaration(declaration: VariableDeclaration): boolean {
+  const statement = declaration.parent.parent;
+  return (
+    ts.isVariableStatement(statement) && (ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Export) !== 0
+  );
+}
+
+// A shorthand property `{ opts }` resolves to the property symbol, so look up the value it reads.
+function referencedSymbol(identifier: Identifier, context: PerformanceRuleContext) {
+  return ts.isShorthandPropertyAssignment(identifier.parent) && identifier.parent.name === identifier
+    ? context.checker.getShorthandAssignmentValueSymbol(identifier.parent)
+    : context.checker.getSymbolAtLocation(identifier);
+}
+
+// Any reference besides the middleware argument, or exporting the object, could write
+// `options.store` or hand the object to code that does, so the initializer no longer proves what
+// the middleware receives.
 function hasOtherReferences(
   reference: Identifier,
   declaration: VariableDeclaration,
   context: PerformanceRuleContext,
 ): boolean {
+  if (isExportedDeclaration(declaration)) return true;
   const symbol = context.checker.getSymbolAtLocation(reference);
   let found = false;
   const visit = (node: Node): void => {
@@ -63,7 +79,7 @@ function hasOtherReferences(
       node !== reference &&
       node !== declaration.name &&
       node.text === reference.text &&
-      context.checker.getSymbolAtLocation(node) === symbol
+      (ts.isExportSpecifier(node.parent) || referencedSymbol(node, context) === symbol)
     ) {
       found = true;
       return;
