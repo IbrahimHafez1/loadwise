@@ -15,11 +15,11 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  # Formatting and lint run once; they do not depend on the Node version.
-  lint:
-    name: format and lint
+  # Decides what this run covers. It installs nothing, so the test jobs start without waiting for formatting and lint.
+  scope:
+    name: scope
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 5
     permissions:
       actions: read
       contents: read
@@ -41,8 +41,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-          # This run counts as one. Four pull requests fill the hosted runners with their parallel jobs.
-          BUSY_ACTIVE_RUNS: 5
+          # Queue delay of this run's first job above which hosted runners are treated as busy.
+          BUSY_QUEUE_SECONDS: 120
         run: |
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
@@ -56,15 +56,15 @@ jobs:
 
           # GitHub starts jobs in the order they were queued. When many pull requests arrive together, parallel jobs
           # leave each one waiting behind all the others for its last job. A busy queue therefore runs the tests
-          # inside the job that reports the result, so pull requests finish one after another.
-          active_runs=0
-          for status in queued in_progress; do
-            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs?status=$status&per_page=1" --jq .total_count) || count=0
-            active_runs=$((active_runs + count))
-          done
-          if ((active_runs > BUSY_ACTIVE_RUNS)); then
+          # in one job, so pull requests finish one after another. The signal is how long this run's own first job
+          # waited for a runner, not how many runs are active: serial runs stay active longer and would sustain the mode.
+          queue_seconds=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" \
+            --jq '.jobs[] | select(.name == "scope") | "\(.created_at) \(.started_at)"' |
+            { read -r created_at started_at && echo $(($(date -d "$started_at" +%s) - $(date -d "$created_at" +%s))); }) || queue_seconds=0
+          queue_seconds=${queue_seconds:-0}
+          if ((queue_seconds > BUSY_QUEUE_SECONDS)); then
             echo "serial=true" >> "$GITHUB_OUTPUT"
-            echo "::notice::$active_runs check runs are active; running this pull request's tests in one job."
+            echo "::notice::The first job waited ${queue_seconds}s for a runner; running this pull request's tests in one job."
           else
             echo "serial=false" >> "$GITHUB_OUTPUT"
           fi
@@ -116,6 +116,19 @@ jobs:
             echo "full-matrix=false" >> "$GITHUB_OUTPUT"
             echo "::notice::Scoped PR run; skipping Windows and Node 22 matrices (add the 'full-ci' label and re-run all jobs to force)."
           fi
+
+  # Formatting and lint run once; they do not depend on the Node version.
+  lint:
+    name: format and lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -128,8 +141,8 @@ jobs:
   # Ubuntu + Node 24 shards run on every push and pull request, unless a busy queue moves them into `passed`.
   check:
     name: tests (ubuntu-latest, node 24, shard ${{ matrix.shard }}/3)
-    needs: lint
-    if: needs.lint.outputs.serial != 'true'
+    needs: scope
+    if: needs.scope.outputs.serial != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
@@ -149,12 +162,12 @@ jobs:
       - id: build
         run: npm run build
       - name: Smoke-test the installed tarball
-        if: matrix.shard == 1 && needs.lint.outputs.package-smoke == 'true'
+        if: matrix.shard == 1 && needs.scope.outputs.package-smoke == 'true'
         run: node dist/scripts/pack-smoke.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
       - name: Run representative recall cases
-        if: ${{ github.event_name == 'pull_request' && needs.lint.outputs.docs-only != 'true' && matrix.shard == 1 && !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.docs-only != 'true' && matrix.shard == 1 && !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ./node_modules/.bin/ast-grep --version
           npm run bench:recall:smoke
@@ -162,8 +175,8 @@ jobs:
   # Node 22 and Windows run on main pushes and on OS/packaging/CI-sensitive PRs (or with the `full-ci` label).
   check-compat:
     name: tests (${{ matrix.os }}, node ${{ matrix.node }}, shard ${{ matrix.shard }}/3)
-    needs: lint
-    if: needs.lint.outputs.full-matrix != 'false'
+    needs: scope
+    if: needs.scope.outputs.full-matrix != 'false'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     strategy:
@@ -189,7 +202,7 @@ jobs:
       - id: build
         run: npm run build
       - name: Smoke-test the installed tarball
-        if: matrix.os == 'windows-latest' && matrix.shard == 1 && needs.lint.outputs.package-smoke == 'true'
+        if: matrix.os == 'windows-latest' && matrix.shard == 1 && needs.scope.outputs.package-smoke == 'true'
         run: node dist/scripts/pack-smoke.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/3
@@ -198,8 +211,8 @@ jobs:
   # with the `full-ci` label.
   macos:
     name: tests (macos-latest, node 24, shard ${{ matrix.shard }}/2)
-    needs: lint
-    if: needs.lint.outputs.macos != 'false'
+    needs: scope
+    if: needs.scope.outputs.macos != 'false'
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
@@ -230,8 +243,8 @@ jobs:
 
   native-engine:
     name: performance tests on the native engine
-    needs: lint
-    if: needs.lint.outputs.docs-only != 'true' && needs.lint.outputs.serial != 'true'
+    needs: scope
+    if: needs.scope.outputs.docs-only != 'true' && needs.scope.outputs.serial != 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -254,19 +267,59 @@ jobs:
           PERF_CHECK_TEST_NATIVE: '1'
 
   editor-package:
-    needs: lint
-    if: needs.lint.outputs.build-vsix != 'false'
+    needs: scope
+    if: needs.scope.outputs.build-vsix != 'false'
     uses: ./.github/workflows/editor-package.yml
     with:
-      macos: ${{ needs.lint.outputs.macos != 'false' }}
+      macos: ${{ needs.scope.outputs.macos != 'false' }}
+
+  # While the hosted runners are busy the tests run in this one job instead of the `check` and `native-engine` jobs, so
+  # pull requests finish one after another.
+  check-serial:
+    name: tests (serial)
+    needs: scope
+    if: needs.scope.outputs.serial == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --include=optional
+      - id: build
+        run: npm run build
+      - name: Smoke-test the installed tarball
+        if: needs.scope.outputs.package-smoke == 'true'
+        run: node dist/scripts/pack-smoke.js
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: node dist/scripts/run-tests.js
+      - name: Run representative recall cases
+        if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.docs-only != 'true' && !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          ./node_modules/.bin/ast-grep --version
+          npm run bench:recall:smoke
+      - if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.scope.outputs.docs-only != 'true' }}
+        run: >-
+          node --import ./dist/test/manual-session.js --test --test-concurrency=2
+          dist/test/performance/*.test.js dist/test/performance/*/*.test.js
+          dist/test/shared/analysis/ast-semantics.test.js
+          dist/test/reliability/switch-exhaustive.test.js
+          dist/test/reliability/cli.test.js
+        env:
+          PERF_CHECK_TEST_NATIVE: '1'
 
   # The one check the main branch requires, so jobs can be added, split or renamed without editing the ruleset.
   passed:
     name: CI passed
     if: always()
-    needs: [lint, check, check-compat, macos, native-engine, editor-package]
+    needs: [scope, lint, check, check-serial, check-compat, macos, native-engine, editor-package]
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 5
     steps:
       - name: Verify required job results
         env:
@@ -274,13 +327,14 @@ jobs:
         run: |
           node <<'NODE'
           const results = JSON.parse(process.env.RESULTS);
-          const outputs = results.lint.outputs ?? {};
+          const outputs = results.scope.outputs ?? {};
           const skipEditor = outputs['build-vsix'] === 'false';
           const skipFullMatrix = outputs['full-matrix'] === 'false';
           const serial = outputs.serial === 'true';
           const skipNative = outputs['docs-only'] === 'true' || serial;
           const skippedWhen = {
             check: serial,
+            'check-serial': !serial,
             'editor-package': skipEditor,
             'check-compat': skipFullMatrix,
             macos: outputs.macos === 'false',
@@ -291,38 +345,3 @@ jobs:
             if (result !== expected) throw new Error(`${job}: expected ${expected}, received ${result}`);
           }
           NODE
-      # The remaining steps are the `check` and `native-engine` jobs, run here while the queue is busy.
-      - if: needs.lint.outputs.serial == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 2
-      - if: needs.lint.outputs.serial == 'true'
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version: 24
-          cache: npm
-      - if: needs.lint.outputs.serial == 'true'
-        run: npm ci --include=optional
-      - id: build
-        if: needs.lint.outputs.serial == 'true'
-        run: npm run build
-      - name: Smoke-test the installed tarball
-        if: needs.lint.outputs.serial == 'true' && needs.lint.outputs.package-smoke == 'true'
-        run: node dist/scripts/pack-smoke.js
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node dist/scripts/run-tests.js
-      - name: Run representative recall cases
-        if: ${{ github.event_name == 'pull_request' && needs.lint.outputs.docs-only != 'true' && !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          ./node_modules/.bin/ast-grep --version
-          npm run bench:recall:smoke
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.lint.outputs.docs-only != 'true' }}
-        run: >-
-          node --import ./dist/test/manual-session.js --test --test-concurrency=2
-          dist/test/performance/*.test.js dist/test/performance/*/*.test.js
-          dist/test/shared/analysis/ast-semantics.test.js
-          dist/test/reliability/switch-exhaustive.test.js
-          dist/test/reliability/cli.test.js
-        env:
-          PERF_CHECK_TEST_NATIVE: '1'
