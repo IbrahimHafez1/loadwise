@@ -261,6 +261,27 @@ test('unproven copies and guards stay reportable', () => {
   }
 });
 
+test('a captured root keeps its containment proof only when no reassignment can run after the capture', () => {
+  const guarded = [
+    'const read = async () => {',
+    'if (!full.startsWith(root + path.sep)) return;',
+    'await readFile(full);',
+    '};',
+  ];
+  const build = (before: string[], after: string[]) =>
+    [
+      'const prepare = (root: string) => {',
+      ...before,
+      'const full = path.resolve(root, req.params.name);',
+      `return async () => { ${guarded.join(' ')} };`,
+      ...after,
+      '};',
+      "await prepare('/srv/files')();",
+    ].join(' ');
+  assert.deepEqual(findings(expressRoute(build(['root = root.trim();'], []))), []);
+  assert.equal(findings(expressRoute(build([], ["root = '/srv/other';"]))).length, 1);
+});
+
 test('an uploaded file name is contextual and the multer path is clean', () => {
   const source = [
     "import { Controller, Post, UploadedFile } from '@nestjs/common';",

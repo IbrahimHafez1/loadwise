@@ -104,13 +104,19 @@ function stableIdentifier(
   const sinkScope = scopeOf(sink);
   const readScope = scopeOf(value);
   const declarationScope = scopeOf(declaration);
+  const reassignedAfter = (scope: Node, capture: Node) =>
+    ts.isBlock(scope) || ts.isSourceFile(scope)
+      ? scope.statements.some(
+          (statement) => statement.end > capture.getStart() && isReassigned(statement, symbol, checker, properties),
+        )
+      : isReassigned(scope, symbol, checker, properties);
   if (
     !isReassigned(sinkScope, symbol, checker, properties) &&
     (readScope === sinkScope ||
-      (!isReassigned(readScope, symbol, checker, properties) &&
+      (!reassignedAfter(readScope, sinkScope) &&
         (declarationScope === readScope ||
           declarationScope === sinkScope ||
-          !isReassigned(declarationScope, symbol, checker, properties))))
+          !reassignedAfter(declarationScope, readScope))))
   ) {
     return value;
   }
