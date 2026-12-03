@@ -3,7 +3,8 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { parseChangedRanges, readChangedRanges } from '../../lib/maintainability/cli/changed-lines.js';
+import { readChangedRanges } from '../../lib/maintainability/cli/changed-lines.js';
+import { parseChangedRanges } from '../../lib/shared/changed-lines.js';
 import { tempProject } from '../shared/temp-project.js';
 
 for (const setting of [undefined, 'diff.mnemonicPrefix', 'diff.noprefix'] as const) {

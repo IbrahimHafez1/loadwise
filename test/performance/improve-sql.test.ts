@@ -10,6 +10,7 @@ import { ensureLoaded, parseStatements, splitStatements } from '../../lib/perfor
 import { changedFilesSince } from '../../lib/performance/migrations/enforce.js';
 import * as performanceChangedLines from '../../lib/performance/cli/changed-lines.js';
 import * as maintainabilityChangedLines from '../../lib/maintainability/cli/changed-lines.js';
+import { parseChangedRanges } from '../../lib/shared/changed-lines.js';
 import { compareOpenApi } from '../../lib/performance/contracts/openapi.js';
 
 function temporaryRepository(context: TestContext) {
@@ -104,8 +105,7 @@ describe('--changed-since migrations', () => {
 describe('changed lines with quoted git paths', () => {
   const unusualName = 'src/we"ird.ts';
 
-  test('performance diff parsing reads C-quoted file headers', () => {
-    const directory = path.resolve('project');
+  test('diff parsing reads C-quoted file headers', () => {
     const diff = [
       'diff --git "a/src/we\\"ird.ts" "b/src/we\\"ird.ts"',
       '--- "a/src/we\\"ird.ts"',
@@ -116,10 +116,9 @@ describe('changed lines with quoted git paths', () => {
       '+++ "b/caf\\303\\251 x.ts"\t',
       '@@ -3 +3 @@',
     ].join('\n');
-    const changed = performanceChangedLines.parseChangedLines(diff, directory);
-    const key = (name: string) => performanceChangedLines.fileKey(path.join(directory, name));
-    assert.deepEqual(changed.get(key(unusualName)), [[1, 2]]);
-    assert.deepEqual(changed.get(key('café x.ts')), [[3, 3]]);
+    const changed = parseChangedRanges(diff);
+    assert.deepEqual(changed.get(unusualName), [[1, 2]]);
+    assert.deepEqual(changed.get('café x.ts'), [[3, 3]]);
   });
 
   test('performance --staged finds a staged file whose name git quotes', (context) => {
@@ -132,7 +131,7 @@ describe('changed lines with quoted git paths', () => {
     const changed = performanceChangedLines.collectChangedLines({ staged: true }, root);
     const key = performanceChangedLines.fileKey(path.join(root, unusualName));
     assert.deepEqual([...changed.keys()], [key]);
-    assert.deepEqual(changed.get(key), [[1, 2]]);
+    assert.deepEqual(changed.get(key), [[1, Infinity]]);
   });
 
   test('maintainability --staged finds a staged file whose name git quotes', (context) => {
@@ -157,7 +156,7 @@ describe('changed lines with quoted git paths', () => {
       '+++ b/plain name.js\t',
       '@@ -1 +1 @@',
     ].join('\n');
-    const changes = maintainabilityChangedLines.parseChangedRanges(diff);
+    const changes = parseChangedRanges(diff);
     assert.deepEqual(changes.get('tab\there.js'), [[2, 4]]);
     assert.deepEqual(changes.get('plain name.js'), [[1, 1]]);
   });

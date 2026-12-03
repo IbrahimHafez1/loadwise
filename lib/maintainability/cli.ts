@@ -23,7 +23,7 @@ import type { BaselineFiltered, BaselineWritten } from '../shared/types/baseline
 import type { BaselineFlagOptions } from '../shared/types/baseline.js';
 import type { OutputFormat } from '../shared/types/report-formats.js';
 import type { LoadwiseSettings } from '../shared/types/settings.js';
-import type { ChangedRanges } from './types/changed-lines.js';
+import type { ChangedRanges } from '../shared/types/changed-lines.js';
 import type { SourceLocation } from './types/polyglot-scan.js';
 import type { MaintainabilityPolicy } from './types/policy.js';
 import type { GraphScan, MaintainabilityReport, SourceScan } from './types/scan-report.js';

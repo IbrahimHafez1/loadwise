@@ -110,7 +110,7 @@ jobs:
           if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- \
             .github/ editor/ hooks/ bin/ package.json package-lock.json ':(top,glob)tsconfig*.json' \
             scripts/ agent/ polyglot/ lib/editor/ lib/performance/vendor/ lib/shared/system/ \
-            lib/shared/analysis/scan-cache.ts lib/maintainability/cli/changed-lines.ts; then
+            lib/shared/analysis/scan-cache.ts lib/shared/changed-lines.ts lib/maintainability/cli/changed-lines.ts; then
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
           else
             echo "full-matrix=false" >> "$GITHUB_OUTPUT"
