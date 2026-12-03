@@ -374,6 +374,18 @@ function runFixMode(
   });
 }
 
+function specializedUsage(command: 'polyglot' | 'dockerfile'): string {
+  const description =
+    command === 'dockerfile'
+      ? 'Checks only the named Dockerfiles.'
+      : 'Checks non-JavaScript sources (Python, Go, Java, C#, Rust).';
+  return `Usage:
+  loadwise sec ${command} <paths...> [--format text|json|sarif|github] [--json] [--min-impact low|medium|high|critical] [--include-contextual] [--loadwise-config <file>]
+
+${description}
+Exit codes: 0 passed, 1 findings, 2 invalid input or configuration.`;
+}
+
 async function runSpecializedFiles(command: 'polyglot' | 'dockerfile', args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
@@ -388,7 +400,7 @@ async function runSpecializedFiles(command: 'polyglot' | 'dockerfile', args: rea
     },
   });
   if (values.help) {
-    console.log(usage);
+    console.log(specializedUsage(command));
     return 0;
   }
   resolveFormat(values);
