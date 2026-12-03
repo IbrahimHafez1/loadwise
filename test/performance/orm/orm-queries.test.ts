@@ -321,6 +321,16 @@ class Catalog {
     for (const chunk of chunks) {
       await this.database(table).update({ position: 1 }).whereIn('id', chunk);
     }
+    await Promise.all(chunks.map((chunk) => this.database(table).update({ position: 1 }).whereIn('id', chunk)));
+  }
+  async optimisticUpdate(table: string, id: number, loadVersion: (target: number) => Promise<number>) {
+    while (true) {
+      const current = await loadVersion(id);
+      const changed = await this.database(table)
+        .update({ version: current + 1 })
+        .where({ id, version: current });
+      if (changed) break;
+    }
   }
 }
 async function read(db: StrapiDatabase, table: string, rows: { id: number }[], chunks: number[][]) {
@@ -336,6 +346,9 @@ async function read(db: StrapiDatabase, table: string, rows: { id: number }[], c
   for (const chunk of chunks) {
     await db.connection(table).select('id').whereIn('id', chunk);
   }
+  await Promise.all(chunks.map((chunk) => db.connection(table).select('id').whereIn('id', chunk)));
+  const singletons = rows.map((row) => [row.id]);
+  await Promise.all(singletons.map((chunk) => db.connection(table).select('id').whereIn('id', chunk)));
 }
 async function local(db: { connection(table: string): { first(id: number): Promise<number> } }, ids: number[]) {
   for (const id of ids) await db.connection('local').first(id);
@@ -345,9 +358,11 @@ async function local(db: { connection(table: string): { first(id: number): Promi
     findings.map(({ line, column }) => [line, column]),
     [
       [7, 13],
-      [20, 11],
+      [30, 11],
+      [42, 47],
     ],
   );
   assert.match(findings[0].message, /Knex\.update\(\).*one write per item/);
   assert.match(findings[1].message, /Knex\.first\(\).*one database operation per item/);
+  assert.match(findings[2].message, /Knex\.whereIn\(\).*one database operation per item/);
 });

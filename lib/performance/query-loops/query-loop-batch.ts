@@ -1,7 +1,7 @@
 import { isDefaultLibrary, ts } from '../engine/compiler.js';
 import { fixedBatchSize, localInitializer, readProperty, sameBinding } from './query-loop-helpers.js';
 import { hasShortPageExit, isPageScan } from './query-loop-pagination.js';
-import { isStandardArrayCall } from '../collections/repeated.js';
+import { isStandardArrayCall, outerExpression } from '../collections/repeated.js';
 import type { CallExpression, Expression, Node } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
@@ -65,6 +65,30 @@ function projectsItem(callback: Expression | undefined, checker: CheckerAdapter)
   return !!usesParameter(body);
 }
 
+function iteratedCollection(value: Expression, owner: RepeatOwner, checker: CheckerAdapter): Expression | undefined {
+  if (
+    ts.isForOfStatement(owner) &&
+    ts.isVariableDeclarationList(owner.initializer) &&
+    sameBinding(value, owner.initializer.declarations[0].name, checker)
+  ) {
+    return owner.expression;
+  }
+  if (!ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner)) return;
+  const callback = outerExpression(owner);
+  const call = callback.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== callback || !isStandardArrayCall(call, checker)) return;
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  const method = ts.isPropertyAccessExpression(callee)
+    ? callee.name.text
+    : ts.isStringLiteralLike(callee.argumentExpression)
+      ? callee.argumentExpression.text
+      : undefined;
+  if (!method || method === 'sort' || method === 'toSorted') return;
+  const parameter = owner.parameters[method === 'reduce' || method === 'reduceRight' ? 1 : 0]?.name;
+  if (parameter && sameBinding(value, parameter, checker)) return callee.expression;
+}
+
 function isBatchCollection(
   expression: Expression | undefined,
   owner: RepeatOwner,
@@ -75,17 +99,14 @@ function isBatchCollection(
   const value = ts.skipOuterExpressions(expression);
   const follows = (child: Expression | undefined): boolean => isBatchCollection(child, owner, checker, depth + 1);
   if (ts.isIdentifier(value)) {
-    if (
-      ts.isForOfStatement(owner) &&
-      ts.isVariableDeclarationList(owner.initializer) &&
-      sameBinding(value, owner.initializer.declarations[0].name, checker)
-    ) {
+    const collection = iteratedCollection(value, owner, checker);
+    if (collection) {
       const type = checker.getTypeAtLocation(value).getSymbol();
       return (
         !!type &&
         (type.name === 'Array' || type.name === 'ReadonlyArray') &&
         !!type.declarations?.some((declaration) => isDefaultLibrary(checker, declaration.getSourceFile())) &&
-        !projectsSingletons(owner.expression, checker)
+        !projectsSingletons(collection, checker)
       );
     }
     const initializer = localInitializer(value, owner, checker);

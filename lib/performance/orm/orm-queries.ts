@@ -483,16 +483,17 @@ interface LoopQueryFacts {
   readonly owner: string;
   readonly name: string;
   readonly write: boolean;
+  readonly writeCall?: CallExpression;
   readonly recognisedFromSource: boolean;
   readonly reportAt?: Node;
 }
 
 function reportLoopQuery(call: CallExpression, facts: LoopQueryFacts, context: PerformanceRuleContext): void {
-  const { owner, name, write, recognisedFromSource } = facts;
+  const { owner, name, write, writeCall, recognisedFromSource } = facts;
   const access = call.expression;
   const member = ts.isPropertyAccessExpression(access) ? access.name : undefined;
   if (
-    (write && name !== 'query' && writesList(call, context.checker)) ||
+    (write && name !== 'query' && writesList(writeCall ?? call, context.checker)) ||
     isSequentialByDesign(call, findRepeatOwner(call, context.checker)) ||
     (owner.startsWith('TypeORM') && passesInBatch(call, context.checker)) ||
     !shouldReportLoopQuery(call, context.checker, { family: owner, method: name })

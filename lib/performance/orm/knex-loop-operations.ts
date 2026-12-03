@@ -81,7 +81,8 @@ export function consumedKnexLoopOperation(call: CallExpression, context: Perform
   if (!owner) return;
   const batched = chain.keyLists.some((keys) => isBatchCollection(keys, owner, context.checker));
   return {
-    call: chain.write?.call ?? call,
+    call,
+    writeCall: chain.write?.call,
     name: chain.write?.name ?? access.name.text,
     write: !!chain.write,
     reportAt: connection,
