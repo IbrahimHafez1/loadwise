@@ -1,4 +1,12 @@
-import type { LineHunk, OwnedRange, Owner, RowRegion, RowSegment, StyleRegion } from '../types/fix-presentation.js';
+import type {
+  FileFormatResult,
+  LineHunk,
+  OwnedRange,
+  Owner,
+  RowRegion,
+  RowSegment,
+  StyleRegion,
+} from '../types/fix-presentation.js';
 import type { FormattedHunk, UpdateHunk } from '../types/fix-run.js';
 
 function splitRows(text: string): string[] {
@@ -180,7 +188,17 @@ function ownedHunks(
 
 // The segments after each formatting step, where step `index` formatted range `index` of
 // `bottomFirst` order.
-function followSteps(segments: readonly RowSegment[], text: string, steps: readonly string[]): RowSegment[] {
+function followSteps(
+  segments: readonly RowSegment[],
+  text: string,
+  { steps, rowDeltas }: FileFormatResult,
+): RowSegment[] {
+  if (rowDeltas) {
+    let rangeIndex = 0;
+    return segments.map((segment) =>
+      segment.owners ? { ...segment, length: segment.length + rowDeltas[rangeIndex++] } : segment,
+    );
+  }
   const ranges = bottomFirst(rangesOf(segments));
   let previous = splitRows(text);
   let followed = [...segments];
