@@ -6,6 +6,7 @@ import { describe, test } from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
+import { localStatements } from '../../lib/performance/sql/local-statements.js';
 
 const CLI = path.join(import.meta.dirname, '..', '..', 'lib', 'performance', 'migrations', 'cli.js');
 const RUNNER = `import(require('node:url').pathToFileURL(${JSON.stringify(CLI)}).href).then((m) => m.run(process.argv.slice(1))).then((code) => { process.exitCode = code; });`;
@@ -508,6 +509,351 @@ describe('loadwise rel migrations', () => {
       [[5, 'migration-breaking-drop']],
     );
   });
+
+  test('SQL Server only flags known offline index builds on existing tables', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-migrations-');
+    write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');
+    write(
+      root,
+      'migrations/001.sql',
+      [
+        'CREATE TABLE [dbo].[fresh] ([id] INT NOT NULL);',
+        'GO',
+        'CREATE INDEX [fresh_idx] ON [dbo].[fresh] ([id]);',
+        'CREATE UNIQUE NONCLUSTERED INDEX [old_idx] ON [dbo].[orders] ([id]);',
+        'CREATE INDEX [online_idx] ON [dbo].[orders] ([id]) WITH (ONLINE = ON);',
+        'CREATE INDEX [offline_idx] ON [dbo].[orders] ([id]) WITH (ONLINE = OFF);',
+        'CREATE SPATIAL INDEX [unknown] ON [dbo].[orders] ([location]);',
+      ].join('\n'),
+    );
+    const { code, stdout, stderr } = migrations(root, '--dialect', 'sqlserver', '--json');
+    assert.equal(code, 1, stderr);
+    const findings: Finding[] = JSON.parse(stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId, line }) => [ruleId, line]),
+      [
+        ['migration-sqlserver-offline-index', 4],
+        ['migration-sqlserver-offline-index', 6],
+      ],
+    );
+    assert.ok(findings.every(({ fix }) => fix === undefined));
+    assert.deepEqual(JSON.parse(migrations(root, '--json').stdout).findings, findings);
+  });
+
+  test('inferred SQL Server migrations preserve selected-root containment', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-contained-root-');
+    const separate = tempDirectory(context, 'loadwise-sqlserver-separate-root-');
+    write(separate, '01-example.sql', 'CREATE INDEX example_idx ON dbo.example(id);');
+    fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
+    write(root, 'knexfile.js', "module.exports = { migrations: { directory: './linked-migrations' } };");
+    write(root, 'package.json', '{"dependencies":{"mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}');
+    const automatic = migrations(root, '--json');
+    assert.equal(automatic.code, 0, automatic.stderr);
+    assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 0, findings: [] });
+    assert.match(automatic.stderr, /Skipped 1 SQL Server migration.*inside the selected roots/);
+    const explicit = migrations(root, '--dialect', 'sqlserver', '--json', separate);
+    assert.equal(explicit.code, 1, explicit.stderr);
+    const report = JSON.parse(explicit.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(
+      report.findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+      [['migration-sqlserver-offline-index', 1, 1]],
+    );
+  });
+
+  test('SQL Server checks TypeORM literal index statements without parsing them as PostgreSQL', (context) => {
+    const root = tempDirectory(context, 'loadwise-typeorm-sqlserver-');
+    write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');
+    write(
+      root,
+      'migrations/1712000000000-Index.ts',
+      `
+      import type { MigrationInterface, QueryRunner } from 'typeorm';
+      export class Index1712000000000 implements MigrationInterface {
+        async up(queryRunner: QueryRunner) {
+          await queryRunner.createIndex('orders', new TableIndex({ name: 'builder_idx', columnNames: ['id'] }));
+          await queryRunner.query('CREATE INDEX orders_idx ON [dbo].[orders] ([id]);');
+          await queryRunner.query('CREATE INDEX orders_online ON [dbo].[orders] ([id]) WITH (ONLINE = ON);');
+        }
+        async down(queryRunner: QueryRunner) {}
+      }
+    `,
+    );
+    const result = migrations(root, '--json');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId }) => ruleId),
+      ['migration-sqlserver-offline-index'],
+    );
+    assert.match(findings[0].message, /orders_idx/);
+  });
+
+  test('a SQL Server metadata fallback keeps the previous SQLite read boundary', (context) => {
+    const root = tempDirectory(context, 'loadwise-migration-fallback-root-');
+    const separate = tempDirectory(context, 'loadwise-migration-separate-root-');
+    write(separate, '01-example.sql', 'CREATE INDEX example_idx ON example(id);');
+    fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
+    write(root, 'knexfile.js', "module.exports = { migrations: { directory: './linked-migrations' } };");
+    write(root, 'package.json', '{"dependencies":{"mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}');
+    write(root, 'drizzle.config.ts', "export default { dialect: 'postgresql', out: './drizzle' };");
+    write(root, 'drizzle/01-local.sql', 'SELECT 1;');
+
+    const automatic = migrations(root, '--json');
+    assert.equal(automatic.code, 0, automatic.stderr);
+    assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 1, findings: [] });
+    assert.match(automatic.stderr, /Skipped 1 PostgreSQL migration.*inside the selected roots/);
+
+    const explicit = migrations(root, '--dialect', 'postgres', '--json', separate);
+    assert.equal(explicit.code, 1, explicit.stderr);
+    const report = JSON.parse(explicit.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.equal(report.findings[0].ruleId, 'migration-index-not-concurrent');
+
+    write(root, 'package.json', '{"dependencies":{"pg":"8"}}');
+    const postgres = migrations(root, '--json');
+    assert.equal(postgres.code, 1, postgres.stderr);
+    assert.equal(JSON.parse(postgres.stdout).scannedFiles, 2);
+  });
+
+  test('SQL Server keeps default schema aliases contextual and module batches opaque', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-batches-');
+    write(
+      root,
+      'mixed.sql',
+      [
+        'CREATE TABLE fresh (id INT);',
+        'CREATE INDEX qualified ON dbo.fresh(id);',
+        'CREATE /* outer /* nested comment */ still outer */ TABLE dbo.other (id INT);',
+        'CREATE INDEX unqualified ON other(id);',
+        'CREATE INDEX matching ON dbo.other(id);',
+        'CREATE INDEX separate ON audit.other(id);',
+        'GO',
+        'CREATE OR ALTER /* comment */ PROCEDURE dbo.prepare_indexes AS',
+        'BEGIN',
+        '  CREATE INDEX first_idx ON dbo.orders(id);',
+        '  CREATE INDEX second_idx ON dbo.orders(id);',
+        'END;',
+        'GO 2 -- finish procedure batch',
+        'CREATE INDEX standalone ON dbo.orders(id);',
+      ].join('\n'),
+    );
+    const scan = (...options: string[]) =>
+      migrations(root, '--dialect', 'sqlserver', '--json', ...options, 'mixed.sql');
+    const summarize = ({ stdout }: ReturnType<typeof migrations>) => {
+      const findings: Finding[] = JSON.parse(stdout).findings;
+      return findings.map(({ ruleId, line, column, contextualReason }) => [
+        ruleId,
+        line,
+        column,
+        Boolean(contextualReason),
+      ]);
+    };
+    const { code, stderr } = scan();
+    assert.equal(code, 1, stderr);
+    const ruleId = 'migration-sqlserver-offline-index';
+    assert.deepEqual(summarize(scan()), [
+      [ruleId, 6, 1, false],
+      [ruleId, 14, 1, false],
+    ]);
+    assert.deepEqual(summarize(scan('--include-contextual')), [
+      [ruleId, 2, 1, true],
+      [ruleId, 4, 1, true],
+      [ruleId, 6, 1, false],
+      [ruleId, 14, 1, false],
+    ]);
+  });
+
+  test('SQL Server preserves bare BEGIN evidence and invalidates creation across database changes or rollback', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-context-');
+    write(
+      root,
+      'context.sql',
+      [
+        'BEGIN',
+        '  CREATE TABLE dbo.Fresh (id INT);',
+        '  CREATE INDEX exact_idx ON dbo.Fresh(id);',
+        '  CREATE INDEX folded_idx ON dbo.fresh(id);',
+        '  CREATE INDEX separate_idx ON other.fresh(id);',
+        'END;',
+        'USE OtherDatabase;',
+        'CREATE INDEX existing_idx ON dbo.Fresh(id);',
+        'BEGIN TRANSACTION;',
+        'DROP TABLE dbo.uncommitted;',
+        'CREATE TABLE dbo.uncommitted (id INT);',
+        'ROLLBACK TRANSACTION;',
+        'CREATE INDEX restored_idx ON dbo.uncommitted(id);',
+        'CREATE TABLE dbo.fresh_again (id INT);',
+        'CREATE INDEX after_idx ON dbo.fresh_again(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId, line, column, contextualReason }) => [ruleId, line, column, Boolean(contextualReason)]),
+      [
+        ['migration-sqlserver-offline-index', 4, 3, true],
+        ['migration-sqlserver-offline-index', 5, 3, false],
+        ['migration-sqlserver-offline-index', 8, 1, false],
+        ['migration-sqlserver-offline-index', 13, 1, false],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /collation/);
+  });
+
+  test('SQL Server preserves creations before the active savepoint or outer transaction', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-savepoints-');
+    write(
+      root,
+      'context.sql',
+      [
+        'CREATE TABLE dbo.prior (id INT);',
+        'BEGIN TRANSACTION;',
+        'CREATE TABLE dbo.kept (id INT);',
+        'SAVE TRANSACTION keep_table;',
+        'CREATE TABLE dbo.latest (id INT);',
+        'SAVE TRAN keep_table;',
+        'CREATE TABLE dbo.undone (id INT);',
+        'ROLLBACK TRANSACTION keep_table;',
+        'CREATE INDEX kept_idx ON dbo.kept(id);',
+        'CREATE INDEX latest_idx ON dbo.latest(id);',
+        'CREATE INDEX missing_idx ON dbo.undone(id);',
+        'BEGIN TRAN inner_scope;',
+        'COMMIT TRAN inner_scope;',
+        'ROLLBACK TRANSACTION;',
+        'CREATE INDEX prior_idx ON dbo.prior(id);',
+        'CREATE INDEX restored_idx ON dbo.kept(id);',
+        'BEGIN /* header comment */ TRANSACTION',
+        'CREATE TABLE dbo.fresh (id INT);',
+        'COMMIT;',
+        'BEGIN',
+        '  CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        '  CREATE INDEX orders_idx ON dbo.orders(id);',
+        'END;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, contextualReason]),
+      [
+        [11, undefined],
+        [16, undefined],
+        [22, undefined],
+      ],
+    );
+  });
+
+  test('SQL Server resolves qualified creation against known and unknown database context', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-databases-');
+    write(
+      root,
+      'identity.sql',
+      [
+        'CREATE TABLE AppDb.dbo.unknown (id INT);',
+        'CREATE INDEX maybe_idx ON dbo.unknown(id);',
+        'USE AppDb;',
+        'CREATE TABLE [AppDb].[dbo].[fresh] (id INT);',
+        'CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        'CREATE INDEX other_idx ON OtherDb.dbo.fresh(id);',
+        'CREATE TABLE dbo.local_table (id INT);',
+        'CREATE INDEX exact_idx ON "AppDb".dbo.local_table(id);',
+        'CREATE INDEX schema_idx ON AppDb.other.local_table(id);',
+        'USE OtherDb;',
+        'CREATE INDEX still_fresh_idx ON AppDb.dbo.fresh(id);',
+        'CREATE INDEX other_db_idx ON dbo.fresh(id);',
+        'USE Café;',
+        'CREATE INDEX unicode_db_idx ON dbo.fresh(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'identity.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [2, true],
+        [6, false],
+        [9, false],
+        [12, false],
+        [14, false],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /database/i);
+  });
+
+  test('SQL Server accepts Unicode identifiers and treats accent-only evidence as contextual', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-unicode-');
+    write(
+      root,
+      'names.sql',
+      [
+        'USE CaféDb;',
+        'CREATE TABLE CaféDb.Schéma.Café (id INT);',
+        'CREATE INDEX exact_idx ON [Schéma].[Café](id);',
+        'CREATE INDEX index_accent ON Schéma.Cafe(id);',
+        'CREATE INDEX schema_accent ON Schema.Café(id);',
+        'CREATE INDEX database_accent ON CafeDb.Schéma.Café(id);',
+        'CREATE INDEX different_idx ON dbo.Orders(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'names.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [4, true],
+        [5, true],
+        [6, true],
+        [7, false],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /collation/);
+  });
+
+  test('SQL Server separates TRY and END headers without splitting CASE expressions', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-blocks-');
+    write(
+      root,
+      'blocks.sql',
+      [
+        'BEGIN TRY',
+        '  CREATE TABLE dbo.fresh (id INT);',
+        '  CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        '  CREATE INDEX existing_idx ON dbo.orders(id);',
+        'END TRY',
+        'BEGIN CATCH',
+        '  CREATE INDEX recovered_idx ON dbo.fresh(id);',
+        '  THROW;',
+        'END CATCH',
+        'BEGIN',
+        '  SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END;',
+        'END',
+        'CREATE TABLE dbo.after_block (id INT);',
+        'CREATE INDEX after_idx ON dbo.after_block(id);',
+        'CREATE INDEX another_idx ON dbo.orders(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'blocks.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [4, false],
+        [7, true],
+        [15, false],
+      ],
+    );
+    assert.deepEqual(
+      localStatements('BEGIN SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END; END SELECT 2;', true).map(({ code }) => code),
+      ['BEGIN', 'SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END', 'END', 'SELECT 2'],
+    );
+  });
+
   test('migration text reports sanitize file names and JSON preserves them', (context) => {
     const root = temporaryProject(context);
     const file = 'prisma/migrations/20240102_\u007f/migration.sql';

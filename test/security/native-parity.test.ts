@@ -92,7 +92,8 @@ test('sec --engine native reports the JS engine findings', { skip: nativeSkip },
   const directory = makeProject(context);
   const js = runCli(directory, 'js');
   const native = runCli(directory, 'native');
-  assert.match(native.stderr, /native engine finds less/);
+  assert.match(native.stderr, /native engine coverage can differ/);
+  assert.doesNotMatch(native.stderr, /cross-file taint through JavaScript constructor functions/);
   assert.equal(native.result.skippedFiles, undefined);
   assert.deepEqual(keysOf(native.result), keysOf(js.result));
   const expected = [
@@ -223,7 +224,7 @@ test(
   (context) => {
     const directory = makeProject(context);
     const auto = runCli(directory, 'auto');
-    assert.doesNotMatch(auto.stderr, /native engine finds less/);
+    assert.doesNotMatch(auto.stderr, /native engine coverage can differ/);
     assert.deepEqual(keysOf(auto.result), keysOf(runCli(directory, 'js').result));
   },
 );
