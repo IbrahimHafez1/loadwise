@@ -74,7 +74,7 @@ npx loadwise perf loadwise-demo.ts
 npx loadwise perf loadwise-demo.ts --fix --only FINDING_ID
 ```
 
-Replace `FINDING_ID` with the `#id` printed by the first scan, then delete `loadwise-demo.ts`. The [examples guide](examples/README.md) has an offline exercise and a clean control for each checker, plus a Python scan. In your own application, install dependencies and generate any ORM client (`npx prisma generate`) first, and read the stderr coverage notes for skipped inputs. Start with `--min-impact high` to triage large reports.
+Replace `FINDING_ID` with the id printed after `#` by the first scan, without the `#`, then delete `loadwise-demo.ts`. The [examples guide](examples/README.md) has an offline exercise and a clean control for each checker, plus a Python scan. In your own application, install dependencies and generate any ORM client (`npx prisma generate`) first, and read the stderr coverage notes for skipped inputs. Start with `--min-impact high` to triage large reports.
 
 ## What it checks
 
