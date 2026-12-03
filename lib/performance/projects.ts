@@ -75,6 +75,7 @@ interface SourceScanOptions {
   onlyFiles?: (filename: string) => boolean;
   analyzers?: SourceAnalyzer[];
   preRead?: ReadonlyMap<string, string | undefined>;
+  allowNoSourceFiles?: boolean;
 }
 import { fileURLToPath } from 'node:url';
 const compilerLibDirectory = path.dirname(fileURLToPath(import.meta.resolve('typescript')));
@@ -82,6 +83,7 @@ const bundledLibPattern = /^lib(?:\.[\w.-]+)?\.d\.ts$/;
 const docMode = ts.JSDocParsingMode.ParseForTypeErrors;
 const canonicalFileName = ts.createCompilerHost({}).getCanonicalFileName;
 const noInputsCode = 18003;
+const emptyFilesListCode = 18002;
 
 // Limit filesystem probe reuse to a single one-shot run. Watch uses TypeScript's live host.
 function cachePathTest(test: (filename: string) => boolean) {
@@ -462,6 +464,7 @@ function scanSources({
   onlyFiles,
   analyzers,
   preRead,
+  allowNoSourceFiles,
 }: SourceScanOptions): ScanResult {
   const findings: Finding[] = [];
   const scanned = new Set<string>();
@@ -553,7 +556,9 @@ function scanSources({
     const allowsJs = parsed.options.allowJs ?? parsed.options.checkJs;
     const configErrors = parsed.errors.filter(
       (diagnostic) =>
-        !missingBases.includes(diagnostic) && !(diagnostic.code === noInputsCode && !allowsJs && !explicit),
+        !missingBases.includes(diagnostic) &&
+        !(diagnostic.code === noInputsCode && (allowNoSourceFiles || (!allowsJs && !explicit))) &&
+        !(diagnostic.code === emptyFilesListCode && allowNoSourceFiles),
     );
     if (configErrors.length) throw new Error(configErrors.map(diagnosticText).join('\n'));
     for (const diagnostic of missingBases) {
@@ -645,7 +650,7 @@ function scanSources({
       }),
     );
   noteFlowSkips(skippedFiles);
-  if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length)
+  if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length && !allowNoSourceFiles)
     throw new Error('No JavaScript or TypeScript source files to check.');
   return {
     scannedFiles: scanned.size,

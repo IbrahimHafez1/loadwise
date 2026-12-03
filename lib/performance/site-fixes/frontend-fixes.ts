@@ -11,6 +11,8 @@ import {
 } from './helpers.js';
 import { listenerCapture } from '../frontend/effect-cleanup.js';
 import { defaultSubpathPackages } from '../frontend/barrel-subpaths.js';
+import { vueRule } from '../frontend/template-tracking.js';
+import { angularTrackingFix, vueTrackingFix } from './template-tracking-fixes.js';
 import { isRecord } from '../../shared/system/is-record.js';
 import type {
   CallExpression,
@@ -597,4 +599,6 @@ export default {
     angularSubscribeCleanupFix,
   ),
   'frontend-barrel-heavy-import': barrelHeavyImportFix,
+  'angular-ngfor-missing-trackby': angularTrackingFix,
+  [vueRule]: vueTrackingFix,
 };

@@ -253,6 +253,16 @@ test('an explicitly named Dockerfile is scanned without other project files', (c
   );
 });
 
+test('sec dockerfile and polyglot --help list only supported specialist options', (context) => {
+  const root = repository(context, {});
+  for (const subcommand of ['dockerfile', 'polyglot']) {
+    const result = sec(root, subcommand, '--help');
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, new RegExp(`loadwise sec ${subcommand} <paths\\.\\.\\.>`));
+    assert.doesNotMatch(result.stdout, /--ignore|--fix/);
+  }
+});
+
 test('a tracked source folder named like build output is scanned; build output at the root is not', (context) => {
   const root = repository(context, {
     'src/build/settings.yaml': `token: ${syntheticToken}\n`,

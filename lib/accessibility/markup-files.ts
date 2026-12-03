@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
+import { readComponentSource } from '../shared/system/component-source.js';
 import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
 import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
@@ -11,7 +12,6 @@ import { jinjaHtmlFile } from './jinja-template.js';
 import { analyzeTemplateFile } from './template-file.js';
 
 const markupFilePattern = /\.(?:html?|vue|svelte|astro)$/i;
-const maxTemplateSourceBytes = 1 << 20;
 
 function isMarkupFile(filename: string): boolean {
   return markupFilePattern.test(filename) || jinjaHtmlFile.test(filename);
@@ -24,54 +24,58 @@ interface MarkupScanInput {
   explicitFiles: readonly string[];
   /** Whether a listed file is scanned: the config's ignore paths and the changed files. */
   isScanned?: (absoluteFile: string) => boolean;
+  acceptsFile?: (file: string) => boolean;
+  analyze?: typeof analyzeTemplateFile;
+  checker?: string;
 }
 
-function listedMarkupFiles({ roots, isScanned }: Pick<MarkupScanInput, 'roots' | 'isScanned'>): string[] {
-  const files = roots.flatMap((root) =>
-    listFrontendCandidateFiles(root)
-      .filter((file) => isMarkupFile(file) && !isVendoredMinified(file))
-      .map((file) => path.resolve(root, file)),
-  );
-  return files.filter((absolute) => isScanned?.(absolute) ?? true);
-}
-
-function readBoundedTemplateSource(file: string, dialect: 'Astro' | 'Jinja'): string {
-  const descriptor = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NONBLOCK ?? 0));
+function listedMarkupFiles(
+  root: string,
+  { isScanned, acceptsFile = isMarkupFile, checker = 'accessibility' }: MarkupScanInput,
+  skippedFiles: SkippedFile[],
+): string[] {
+  let files: readonly string[];
   try {
-    const stat = fs.fstatSync(descriptor);
-    if (!stat.isFile()) throw new Error(`${dialect} source is not a regular file`);
-    if (stat.size > maxTemplateSourceBytes) throw new RangeError(`${dialect} source exceeds the 1 MiB size limit`);
-
-    // Read at most one byte past the observed size to detect growth without reading an unbounded file.
-    const bytes = Buffer.alloc(stat.size + 1);
-    let length = 0;
-    while (length < bytes.length) {
-      const read = fs.readSync(descriptor, bytes, length, bytes.length - length, null);
-      if (read === 0) break;
-      length += read;
-    }
-    if (length !== stat.size) throw new Error(`${dialect} source changed size while being read`);
-    return bytes.toString('utf8', 0, length);
-  } finally {
-    fs.closeSync(descriptor);
+    files = listFrontendCandidateFiles(root);
+  } catch (error) {
+    const file = path.relative(process.cwd(), root).split(path.sep).join('/') || '.';
+    const reason = `Could not list markup files: ${error instanceof Error ? error.message : String(error)}`;
+    recordSkippedFile(skippedFiles, { file, reason }, `The ${checker} analysis of ${file} was incomplete (${reason}).`);
+    return [];
   }
+  return files
+    .filter((file) => acceptsFile(file) && !isVendoredMinified(file))
+    .map((file) => path.resolve(root, file))
+    .filter((absolute) => isScanned?.(absolute) ?? true);
 }
 
 /** The findings of one markup file; a file that cannot be read or analyzed is recorded as skipped instead. */
-function findingsOfFile(absolute: string, skippedFiles: SkippedFile[]): Finding[] {
+function findingsOfFile(
+  absolute: string,
+  skippedFiles: SkippedFile[],
+  analyze: typeof analyzeTemplateFile,
+  checker: string,
+): Finding[] {
   const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
   try {
     // The absolute path lets Angular .html templates find their component's sibling .ts file; findings report the path
     // relative to the working directory, as program findings do.
-    const dialect =
-      path.extname(absolute).toLowerCase() === '.astro' ? 'Astro' : jinjaHtmlFile.test(absolute) ? 'Jinja' : undefined;
-    const source = dialect ? readBoundedTemplateSource(absolute, dialect) : fs.readFileSync(absolute, 'utf8');
-    const result = analyzeTemplateFile(absolute, source);
+    const extension = path.extname(absolute).toLowerCase();
+    const framework =
+      extension === '.astro'
+        ? 'Astro'
+        : extension === '.vue'
+          ? 'Vue'
+          : jinjaHtmlFile.test(absolute)
+            ? 'Jinja'
+            : undefined;
+    const source = framework ? readComponentSource(absolute, framework) : fs.readFileSync(absolute, 'utf8');
+    const result = analyze(absolute, source);
     if (result.skipReason) {
       recordSkippedFile(
         skippedFiles,
         { file, reason: result.skipReason },
-        `The accessibility analysis of ${file} was skipped (${result.skipReason}).`,
+        `The ${checker} analysis of ${file} was skipped (${result.skipReason}).`,
       );
       return [];
     }
@@ -81,7 +85,7 @@ function findingsOfFile(absolute: string, skippedFiles: SkippedFile[]): Finding[
     recordSkippedFile(
       skippedFiles,
       { file, reason: message },
-      `The accessibility analysis of ${file} failed (${message}). Skipped that file.`,
+      `The ${checker} analysis of ${file} failed (${message}). Skipped that file.`,
     );
     return [];
   }
@@ -89,10 +93,17 @@ function findingsOfFile(absolute: string, skippedFiles: SkippedFile[]): Finding[
 
 /** The accessibility findings of every markup file the input selects, and how many files were read. */
 function scanMarkupFiles(input: MarkupScanInput): ScanResult {
-  const files = new Set([...input.explicitFiles.map((file) => path.resolve(file)), ...listedMarkupFiles(input)]);
-  const skippedFiles: SkippedFile[] = [];
-  const findings = [...files].flatMap((file) => findingsOfFile(file, skippedFiles));
-  return { scannedFiles: files.size - skippedFiles.length, findings, ...(skippedFiles.length && { skippedFiles }) };
+  const inventorySkips: SkippedFile[] = [];
+  const files = new Set([
+    ...input.explicitFiles.map((file) => path.resolve(file)),
+    ...input.roots.flatMap((root) => listedMarkupFiles(root, input, inventorySkips)),
+  ]);
+  const fileSkips: SkippedFile[] = [];
+  const findings = [...files].flatMap((file) =>
+    findingsOfFile(file, fileSkips, input.analyze ?? analyzeTemplateFile, input.checker ?? 'accessibility'),
+  );
+  const skippedFiles = [...inventorySkips, ...fileSkips];
+  return { scannedFiles: files.size - fileSkips.length, findings, ...(skippedFiles.length && { skippedFiles }) };
 }
 
 export { isMarkupFile, scanMarkupFiles };

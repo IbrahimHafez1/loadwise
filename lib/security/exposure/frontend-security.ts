@@ -11,9 +11,10 @@
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { hasDomPurifyAt, isJsonScript } from './react-html.js';
+import { assessMessageListener } from './message-effects.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
-import { bodyOf, declaredNameOf, typeAnnotationOf } from '../declarations.js';
+import { declaredNameOf, typeAnnotationOf } from '../declarations.js';
 import { assessFirstArgument, unwrapAwaited as unwrap } from './literals.js';
 import type {
   BinaryExpression,
@@ -24,14 +25,11 @@ import type {
   Identifier,
   JsxAttribute,
   Node,
-  ObjectBindingPattern,
   ObjectLiteralElementLike,
   ObjectLiteralExpression,
-  ParameterDeclaration,
   PropertyAccessExpression,
   PropertyAssignment,
   ShorthandPropertyAssignment,
-  SignatureDeclaration,
   SourceFile,
   TemplateExpression,
 } from 'typescript';
@@ -523,61 +521,6 @@ function checkPostMessageSender(call: CallExpression, member: StaticMemberRead, 
   );
 }
 
-function messageHandler(expression: Expression, context: SecurityRuleContext): SignatureDeclaration | undefined {
-  const node = unwrap(expression);
-  if (ts.isFunctionLike(node)) return node;
-  const symbolNode = ts.isPropertyAccessExpression(node) ? node.name : node;
-  const declaration = context.checker.getSymbolAtLocation(symbolNode)?.valueDeclaration;
-  if (!declaration) return;
-  const handler = ts.isVariableDeclaration(declaration) ? unwrap(declaration.initializer) : declaration;
-  return handler && ts.isFunctionLike(handler) ? handler : undefined;
-}
-
-// Members read from the event at one use, or undefined when the event itself escapes (passed on or
-// aliased).
-function membersUsed(use: Node): string[] | undefined {
-  const parent = use.parent;
-  // A computed key may name the sender check, so it falls through and counts as the event escaping.
-  const member = staticMemberRead(parent);
-  if (member?.access.expression === use) return [member.name];
-  if (ts.isVariableDeclaration(parent) && ts.isObjectBindingPattern(parent.name)) return bindingMembers(parent.name);
-}
-
-function bindingMembers(pattern: ObjectBindingPattern) {
-  return pattern.elements.map((element) => (element.propertyName ?? element.name).getText());
-}
-
-function eventUses(handler: SignatureDeclaration, parameter: ParameterDeclaration, context: SecurityRuleContext) {
-  const parameterSymbol = context.checker.getSymbolAtLocation(parameter.name);
-  const uses: Identifier[] = [];
-  const body = bodyOf(handler);
-  if (!body) return uses;
-  (function visit(node: Node): void {
-    if (ts.isIdentifier(node) && context.checker.getSymbolAtLocation(node) === parameterSymbol) uses.push(node);
-    ts.forEachChild(node, visit);
-  })(body);
-  return uses.filter((use) => use !== parameter.name);
-}
-
-function eventMembers(
-  handler: SignatureDeclaration,
-  context: SecurityRuleContext,
-): { members: string[]; escapes: boolean } {
-  const [parameter] = handler.parameters;
-  if (!parameter) return { members: [], escapes: false };
-  if (ts.isObjectBindingPattern(parameter.name)) return { members: bindingMembers(parameter.name), escapes: false };
-  const usedMembers = eventUses(handler, parameter, context).map(membersUsed);
-  return { members: usedMembers.flatMap((members) => members ?? []), escapes: usedMembers.includes(undefined) };
-}
-
-// A handler passes when it checks who sent the message (`origin` or `source`) or hands the event to
-// another function.
-function readsMessageWithoutSenderCheck(handler: SignatureDeclaration, context: SecurityRuleContext) {
-  if (!bodyOf(handler)) return false;
-  const { members, escapes } = eventMembers(handler, context);
-  return members.includes('data') && !escapes && !members.includes('origin') && !members.includes('source');
-}
-
 // `self` is the worker scope in worker files, which have no page to spoof; only a page's own window
 // is checked.
 function listensOnWindow(member: StaticMemberRead, context: SecurityRuleContext) {
@@ -590,12 +533,13 @@ function checkMessageListener(call: CallExpression, member: StaticMemberRead, co
   if (call.arguments.length < 2 || !listensOnWindow(member, context)) return;
   const eventName = unwrap(call.arguments[0]);
   if (!ts.isStringLiteralLike(eventName) || eventName.text !== 'message') return;
-  const handler = messageHandler(call.arguments[1], context);
-  if (!handler || !readsMessageWithoutSenderCheck(handler, context)) return;
+  const finding = assessMessageListener(call.arguments[1], context.checker);
+  if (!finding) return;
   context.report(
     call,
     'postmessage-missing-origin-check',
     'This `message` listener reads `event.data` without checking `event.origin` or `event.source`, so any window or iframe can send it spoofed messages. Compare `event.origin` with the expected origin before using the data.',
+    finding.advisory,
   );
 }
 
