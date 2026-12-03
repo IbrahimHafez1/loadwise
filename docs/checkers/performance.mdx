@@ -174,7 +174,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 - [`php-eloquent-query-in-loop`](/rules/performance/php-eloquent-query-in-loop) (medium): An Eloquent key lookup runs for each PHP foreach item.
 - [`python-blocking-sleep-in-async`](/rules/performance/python-blocking-sleep-in-async) (high): A blocking time.sleep call runs inside a Python async def function.
 - [`python-copy-growing-list`](/rules/performance/python-copy-growing-list) (medium): A Python loop rebuilds a growing list with items = items + \[value\].
-- [`python-fixed-regex-in-loop`](/rules/performance/python-fixed-regex-in-loop) (low): A Python loop compiles a fixed pattern with re.compile on every iteration.
+- [`python-fixed-regex-in-loop`](/rules/performance/python-fixed-regex-in-loop) (low): A Python loop repeatedly looks up a fixed pattern in the re.compile cache.
 - [`python-n-plus-one-orm-loop`](/rules/performance/python-n-plus-one-orm-loop) (high): An ORM query executes inside a Python loop instead of using eager loading or batching.
 - [`python-sync-requests-in-async`](/rules/performance/python-sync-requests-in-async) (high): A blocking requests HTTP call runs inside a Python async def function.
 - [`python-unbounded-comprehension`](/rules/performance/python-unbounded-comprehension) (medium): A Python list comprehension materializes an unbounded collection in memory.

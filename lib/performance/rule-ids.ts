@@ -367,7 +367,7 @@ const descriptionByRule = {
   'promise-combinator-serial-await': 'Promise.all receives calls that were already awaited one by one.',
   'python-blocking-sleep-in-async': 'A blocking time.sleep call runs inside a Python async def function.',
   'python-copy-growing-list': 'A Python loop rebuilds a growing list with items = items + [value].',
-  'python-fixed-regex-in-loop': 'A Python loop compiles a fixed pattern with re.compile on every iteration.',
+  'python-fixed-regex-in-loop': 'A Python loop repeatedly looks up a fixed pattern in the re.compile cache.',
   'python-n-plus-one-orm-loop':
     'An ORM query executes inside a Python loop instead of using eager loading or batching.',
   'python-sync-requests-in-async': 'A blocking requests HTTP call runs inside a Python async def function.',
