@@ -56,6 +56,14 @@ utils:
       - kind: as_pattern
         inside: { kind: with_item }
         has: { field: alias, matches: binds-open }
+      # A bare name in a match pattern, or the alias of `pattern as open`, captures the subject.
+      - kind: case_pattern
+        any:
+          - has: { kind: dotted_name, regex: '^open$', stopBy: end }
+          - has:
+              kind: as_pattern
+              stopBy: end
+              has: { kind: identifier, regex: '^open$' }
 rule:
   all:
     - kind: expression_statement

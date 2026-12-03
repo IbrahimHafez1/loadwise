@@ -1421,6 +1421,12 @@ func namedResult(url string) (io closingBytes, err error) {
     if err != nil { return nil, err }
     return io.ReadAll(response.Body)
 }
+func constShadow(url string) ([]byte, error) {
+    const io closingBytes = nil
+    response, err := http.Get(url)
+    if err != nil { return nil, err }
+    return io.ReadAll(response.Body)
+}
 `,
     'reachable.py': `cached = None
 def global_handle(path):
@@ -1464,6 +1470,20 @@ def read(contents):
     'walrus_binding.py': `def read(path, factory):
     (open := factory)
     handle = open(path)
+    return handle.read()
+`,
+    'capture_binding.py': `def read(factory):
+    match factory:
+        case open:
+            pass
+    handle = open("unused")
+    return handle.read()
+
+def aliased(factory):
+    match factory:
+        case [_] as open:
+            pass
+    handle = open("unused")
     return handle.read()
 `,
     'member_assignment.py': `def read(path, holder):

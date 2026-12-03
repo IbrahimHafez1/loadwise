@@ -217,7 +217,7 @@ rule:
                     has:
                       stopBy: { kind: func_literal }
                       any:
-                        - kind: var_spec
+                        - any: [{ kind: var_spec }, { kind: const_spec }]
                           has: { field: name, regex: '^(http|io)$' }
                         - kind: type_switch_statement
                           has:
