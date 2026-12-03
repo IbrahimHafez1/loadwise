@@ -92,6 +92,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'java-objectinputstream-request-deserialization': 'high',
   'java-runtime-exec': 'medium',
   'java-sql-string-concat': 'high',
+  'js-yaml-unsafe-schema': 'high',
   'jsx-javascript-url': 'high',
   'jwt-decode-for-auth': 'high',
   'jwt-none-algorithm': 'critical',

@@ -63,6 +63,7 @@ export interface PrintValues extends Omit<SourceReportValues, 'projectDirectory'
 }
 
 export interface SourceCodeOptions {
+  allowNoSourceFiles?: boolean;
   project?: string | string[];
   files: string[];
   standaloneFiles?: readonly string[];
@@ -116,4 +117,5 @@ export interface ScanSourceInput {
   analyzers: SourceAnalyzer[];
   /** Accessibility without a program to analyze: only markup files are read. */
   skipProgram: boolean;
+  allowNoSourceFiles: boolean;
 }

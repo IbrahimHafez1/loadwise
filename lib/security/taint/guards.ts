@@ -9,7 +9,6 @@ import { filenameValidation, excludedFilenameParts, excludesFilenamePart } from 
 import type {
   BinaryExpression,
   CaseClause,
-  Declaration,
   Expression,
   Identifier,
   Node,
@@ -259,7 +258,7 @@ const assignmentIndexes = new WeakMap<CheckerAdapter, WeakMap<Node, Map<Node, Bi
 // The `=`, `+=`, `||=`, `??=` and `&&=` writes to `declaration` inside `scope`, in source order. The
 // writes of a scope are indexed once per checker, so resolving each `let` of a long function or
 // module does not walk the whole scope again.
-function assignmentsTo(declaration: Declaration, scope: Node, checker: CheckerAdapter): BinaryExpression[] {
+function assignmentsTo(declaration: Node, scope: Node, checker: CheckerAdapter): BinaryExpression[] {
   let byScope = assignmentIndexes.get(checker);
   if (!byScope) assignmentIndexes.set(checker, (byScope = new WeakMap()));
   let byDeclaration = byScope.get(scope);
@@ -272,7 +271,8 @@ function assignmentsTo(declaration: Declaration, scope: Node, checker: CheckerAd
         valueAssignmentOperators.has(node.operatorToken.kind) &&
         ts.isIdentifier(node.left)
       ) {
-        const written = checker.getSymbolAtLocation(node.left)?.valueDeclaration;
+        const symbol = checker.getSymbolAtLocation(node.left);
+        const written = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
         if (written && !writes.has(written)) writes.set(written, []);
         if (written) writes.get(written)?.push(node);
       }
@@ -302,7 +302,7 @@ function writtenFieldName(target: Expression): string | undefined {
 // to fields of `declaration` inside `scope`, in source order. `const` pins only the binding, so a
 // literal initializer is not the whole value once a field is written. Indexed once per scope, as
 // `assignmentsTo` is.
-function fieldWritesTo(declaration: Declaration, scope: Node, checker: CheckerAdapter): FieldWrite[] {
+function fieldWritesTo(declaration: Node, scope: Node, checker: CheckerAdapter): FieldWrite[] {
   let byScope = fieldWriteIndexes.get(checker);
   if (!byScope) fieldWriteIndexes.set(checker, (byScope = new WeakMap()));
   let byDeclaration = byScope.get(scope);
@@ -321,7 +321,8 @@ function fieldWritesTo(declaration: Declaration, scope: Node, checker: CheckerAd
           path.unshift(writtenFieldName(object));
           object = ts.skipOuterExpressions(object.expression);
         }
-        const written = ts.isIdentifier(object) ? checker.getSymbolAtLocation(object)?.valueDeclaration : undefined;
+        const symbol = ts.isIdentifier(object) ? checker.getSymbolAtLocation(object) : undefined;
+        const written = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
         if (written && !writes.has(written)) writes.set(written, []);
         if (written) writes.get(written)?.push({ path, assignment: node });
       }

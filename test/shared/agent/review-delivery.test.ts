@@ -61,7 +61,8 @@ function terminalFixture(context: TestContext) {
           windowsHide: true,
           timeout: 30000,
         },
-        (error, stdout, stderr) => resolve({ status: error?.code ?? 0, stdout, stderr }),
+        (error, stdout, stderr) =>
+          resolve({ status: error ? (error.code ?? error.signal ?? error.message) : 0, stdout, stderr }),
       );
     });
     assert.equal(result.status, status, result.stderr || result.stdout);
@@ -157,7 +158,7 @@ test('a storage failure keeps the applied-fix report and explains how to share t
     TEMP: directory,
     TMP: directory,
   };
-  const fix = await run(directory, ['fix', '--yes', '--json', '--review'], 0, env);
+  const fix = await run(directory, ['fix', 'performance', '--yes', '--json', '--review'], 0, env);
   assert.equal(JSON.parse(fix.stdout).applied.length, 3);
   assert.match(fix.stderr, /could not save a private handoff/i);
   assert.match(fix.stderr, /fix has already run/);
