@@ -914,3 +914,86 @@ test('a writable shared custom root bypasses the cache on ownership-aware platfo
   assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
   assert.deepEqual(fs.readdirSync(cacheRoot), []);
 });
+
+test('replaying an unchanged scan does not reread staged text files and a dirty file still invalidates', async (context) => {
+  isolateCache(context);
+  const root = fs.realpathSync.native(project(context));
+  const notes = path.join(root, 'notes');
+  fs.mkdirSync(notes);
+  for (let index = 0; index < 20; index++) fs.writeFileSync(path.join(notes, `note-${index}.txt`), `note ${index}\n`);
+  const stage = spawnSync('git', ['add', '--', '.'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(stage.status, 0, stage.stderr);
+  let executions = 0;
+  const run = () =>
+    cachedRun(['sec', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run()).stdout, '1');
+  const reads = context.mock.method(fs, 'readFileSync');
+  const noteReads = () =>
+    reads.mock.calls.filter(
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.dirname(path.resolve(filename)) === notes,
+    ).length;
+  assert.equal((await run()).stdout, '1');
+  assert.equal(noteReads(), 0);
+  const target = path.join(notes, 'note-3.txt');
+  fs.writeFileSync(target, 'note changed\n');
+  assert.equal((await run()).stdout, '2');
+  assert.equal(noteReads(), 1);
+});
+
+test('files with a content-changing Git filter are hashed from disk while plain staged files keep the blob path', async (context) => {
+  isolateCache(context);
+  const root = fs.realpathSync.native(project(context));
+  const runGit = (...gitArgs: string[]) => {
+    const run = spawnSync('git', gitArgs, { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(run.status, 0, run.stderr);
+  };
+  // The clean filter maps every version to one blob, so edits never change the index or diff-files.
+  const filterDirectory = createTempDirectory('loadwise-scan-cache-filter-', os.tmpdir());
+  context.after(() => removeTempDirectory(filterDirectory));
+  const filterScript = path.join(filterDirectory, 'clean.cjs');
+  fs.writeFileSync(filterScript, "process.stdin.resume();process.stdin.on('end',()=>process.stdout.write('stable'));");
+  runGit('config', 'filter.strip.clean', `node "${filterScript.replaceAll('\\', '/')}"`);
+  fs.writeFileSync(path.join(root, '.gitattributes'), 'filtered.txt filter=strip\n');
+  const filtered = path.join(root, 'filtered.txt');
+  const plain = path.join(root, 'plain.txt');
+  fs.writeFileSync(filtered, 'one\n');
+  fs.writeFileSync(plain, 'plain\n');
+  runGit('add', '--', '.');
+  let executions = 0;
+  const run = () =>
+    cachedRun(['sec', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run()).stdout, '1');
+  const reads = context.mock.method(fs, 'readFileSync');
+  const readsOf = (target: string) =>
+    reads.mock.calls.filter(
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.resolve(filename) === target,
+    ).length;
+  assert.equal((await run()).stdout, '1');
+  assert.ok(readsOf(filtered) > 0, 'the filtered file is read from disk');
+  assert.equal(readsOf(plain), 0, 'the plain file keeps the blob id path');
+  fs.writeFileSync(filtered, 'two\n');
+  assert.equal((await run()).stdout, '2');
+});
+
+test('a text-attribute file with a bare CR is hashed from disk so a line-ending-only edit changes the cache key', async (context) => {
+  isolateCache(context);
+  const root = fs.realpathSync.native(project(context));
+  const runGit = (...gitArgs: string[]) => {
+    const run = spawnSync('git', gitArgs, { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(run.status, 0, run.stderr);
+  };
+  runGit('config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(root, '.gitattributes'), 'mixed.txt text\n');
+  const mixed = path.join(root, 'mixed.txt');
+  fs.writeFileSync(mixed, 'a\rb\n');
+  runGit('add', '--', '.');
+  let executions = 0;
+  const run = () =>
+    cachedRun(['sec', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run()).stdout, '1');
+  assert.equal((await run()).stdout, '1');
+  fs.writeFileSync(mixed, 'a\rb\r\n');
+  // Normalization maps the CRLF edit back to the indexed blob, so a refresh leaves diff-files reporting it clean.
+  runGit('status', '--short');
+  assert.equal((await run()).stdout, '2');
+});
