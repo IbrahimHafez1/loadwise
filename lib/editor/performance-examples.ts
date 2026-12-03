@@ -56,6 +56,10 @@ const examples: Record<string, ExampleEntry> = {
     'const users = await UserModel.find({ active: true }).lean();',
     'Add .lean() on read-only queries when Document methods (.save, .markModified) are not needed.',
   ],
+  'next-server-fetch-waterfall': [
+    'const [profile, preferences] = await Promise.all([\n  fetch(profileUrl),\n  fetch(preferencesUrl),\n]);',
+    'Start the GET requests together when they are independent and neither depends on the other request succeeding.',
+  ],
   'node-event-listener-leak': [
     "useEffect(() => {\n  window.addEventListener('resize', onResize);\n  return () => window.removeEventListener('resize', onResize);\n}, []);",
     'Remove listeners on cleanup, or use .once() / { once: true } / AbortSignal.',
