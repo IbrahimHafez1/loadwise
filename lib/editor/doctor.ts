@@ -7,7 +7,7 @@ import { configFileName, parseConfigFile } from '../shared/config.js';
 import { packageManifest } from '../shared/package-root.js';
 import { terminalSafe } from '../shared/system/terminal-safe.js';
 import {
-  discoverWorkspaces,
+  discoverResolvedWorkspaces,
   projectConfig,
   projectPathWithin,
   selectWorkspaces,
@@ -51,7 +51,7 @@ function workspaceStatus(
     unreadableWorkspace = true;
   };
   try {
-    const { packages, withoutConfig } = discoverWorkspaces(
+    const { packages, withoutConfig } = discoverResolvedWorkspaces(
       directory,
       resolvePath,
       selectors.length ? noteUnreadableWorkspace : undefined,
