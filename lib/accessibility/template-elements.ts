@@ -417,6 +417,7 @@ class TemplateParser {
     }
     if (hasNoChildren || isTooDeep) {
       this.stack.push(frame);
+      if (tagName === 'title' && parsed.isSelfClosing) frame.staticText = '';
       this.closeTop();
       return parsed.next;
     }
@@ -448,6 +449,10 @@ class TemplateParser {
     if (frame.tagName === 'script' && this.stack.length === 1 && match)
       this.observers?.script?.(this.text.slice(bodyStart, bodyEnd), frame.attributes);
     this.stack.push(frame);
+    if (frame.tagName === 'title') {
+      const text = this.text.slice(bodyStart, bodyEnd);
+      if (!/[<{]/.test(text)) frame.staticText = text;
+    }
     this.closeTop();
     const close = this.indexWithin('>', bodyEnd);
     return close === -1 ? this.end : close + 1;

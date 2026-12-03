@@ -131,6 +131,7 @@ Put the policy in the `performance` section of `loadwise.config.json` beside the
 - [`count-then-page-serial`](/rules/performance/count-then-page-serial) (low): A count and a page query with the same filter run one after the other.
 - [`drizzle-last-insert-id`](/rules/performance/drizzle-last-insert-id) (medium): A MySQL insert is followed by an extra query for its generated ID.
 - [`known-reads-awaited-serially`](/rules/performance/known-reads-awaited-serially) (medium): Two independent reads from a configured parallelReads group are awaited one after the other.
+- [`next-server-fetch-waterfall`](/rules/performance/next-server-fetch-waterfall) (medium): A Next.js Server Component page awaits independent GET requests in sequence.
 - [`numeric-sort-for-extreme`](/rules/performance/numeric-sort-for-extreme) (low): A numeric sort is used only to read the smallest or largest value.
 - [`prisma-count-for-existence`](/rules/performance/prisma-count-for-existence) (medium): A Prisma query counts all matches only to check whether any row exists.
 - [`promise-combinator-serial-await`](/rules/performance/promise-combinator-serial-await) (medium): Promise.all receives calls that were already awaited one by one.

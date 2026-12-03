@@ -457,6 +457,93 @@ class StoreTests {
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
 });
 
+test('Rust direct blocking std calls are reported on the async execution path', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'worker.rs': `async fn load(path: &str, delay: std::time::Duration) {
+    std::thread::sleep(delay);
+    let _ = std::fs::read(path);
+    let work = move || std::fs::read(path);
+    let _ = tokio::task::spawn_blocking(move || std::thread::sleep(delay)).await;
+    let _ = tokio::fs::read(path).await;
+}
+fn run_sync(delay: std::time::Duration) {
+    std::thread::sleep(delay);
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'worker.rs:2:rust-blocking-std-in-async',
+    'worker.rs:3:rust-blocking-std-in-async',
+  ]);
+});
+
+test(
+  'Rust blocking calls distinguish deferred async blocks from inline polls and executor spawns',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'async-blocks.rs': `async fn do_work(path: &str) {
+    let _future = async { std::fs::read(path) };
+    let _future = async { async { std::fs::read(path) }.await };
+    let _ = async { std::fs::read(path) }.await;
+    let _ = (async move { std::fs::read(path) }).await;
+    let _ = tokio::spawn(async move { std::fs::read(path) }).await;
+    let _ = tokio::task::spawn(async move { std::fs::read(path) });
+    let _ = unknown_executor(async move { std::fs::read(path) });
+    let _ = async { let _future = async { std::fs::read(path) }; }.await;
+    let _ = tokio::task::spawn_blocking(move || async { std::fs::read(path) });
+    let _ = async { async { std::fs::read(path) }.await }.await;
+    let future = async { std::fs::read(path) };
+    let _ = future.await;
+    let scheduled = async { std::fs::read(path) };
+    let _ = tokio::spawn(scheduled);
+    let not_used = async { std::fs::read(path) };
+    let not_used = async { () };
+    not_used.await;
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'async-blocks.rs:4:rust-blocking-std-in-async',
+      'async-blocks.rs:5:rust-blocking-std-in-async',
+      'async-blocks.rs:6:rust-blocking-std-in-async',
+      'async-blocks.rs:7:rust-blocking-std-in-async',
+      'async-blocks.rs:11:rust-blocking-std-in-async',
+      'async-blocks.rs:12:rust-blocking-std-in-async',
+      'async-blocks.rs:14:rust-blocking-std-in-async',
+    ]);
+  },
+);
+
+test('Rust reports a proven standard MutexGuard spanning an adjacent await', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'lock.rs': `async fn held(lock: &std::sync::Mutex<i32>) {
+    let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+    refresh().await;
+    use_value(*guard);
+}
+async fn dropped(lock: &std::sync::Mutex<i32>) {
+    let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+    drop(guard);
+    refresh().await;
+}
+async fn scoped(lock: &std::sync::Mutex<i32>) {
+    {
+        let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+        use_value(*guard);
+    }
+    refresh().await;
+}
+async fn async_lock(lock: &tokio::sync::Mutex<i32>) {
+    let guard: tokio::sync::MutexGuard<'_, i32> = lock.lock().await;
+    refresh().await;
+    use_value(*guard);
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), ['lock.rs:2:rust-mutex-guard-across-await']);
+});
+
 test('Rust rule flags unwrap in production code only', nativeOnly, async (context) => {
   const directory = fixture(context, {
     'lib.rs': `use std::sync::Mutex;

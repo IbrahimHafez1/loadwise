@@ -21,6 +21,10 @@
             "pages": ["github-action", "ai-agents", "editor"]
           },
           {
+            "group": "Case studies",
+            "pages": ["case-studies/playwright-launch-server"]
+          },
+          {
             "group": "Checkers",
             "pages": [
               "checkers/performance",
@@ -134,6 +138,7 @@
                   "rules/performance/count-then-page-serial",
                   "rules/performance/drizzle-last-insert-id",
                   "rules/performance/known-reads-awaited-serially",
+                  "rules/performance/next-server-fetch-waterfall",
                   "rules/performance/numeric-sort-for-extreme",
                   "rules/performance/prisma-count-for-existence",
                   "rules/performance/promise-combinator-serial-await",
@@ -276,6 +281,8 @@
                   "rules/reliability/retry-without-backoff",
                   "rules/reliability/return-in-finally",
                   "rules/reliability/return-newline",
+                  "rules/reliability/rust-blocking-std-in-async",
+                  "rules/reliability/rust-mutex-guard-across-await",
                   "rules/reliability/rust-unwrap-in-production",
                   "rules/reliability/sql-insert-truncated-at-semicolon",
                   "rules/reliability/stream-pipe-unhandled-error",
@@ -481,10 +488,12 @@
               "rules/accessibility/a11y-img-missing-alt",
               "rules/accessibility/a11y-input-missing-autocomplete",
               "rules/accessibility/a11y-invalid-aria",
+              "rules/accessibility/a11y-invalid-id-reference",
               "rules/accessibility/a11y-link-text-not-descriptive",
               "rules/accessibility/a11y-media-autoplay",
               "rules/accessibility/a11y-missing-form-label",
               "rules/accessibility/a11y-positive-tabindex",
+              "rules/accessibility/a11y-svg-image-missing-name",
               "rules/accessibility/a11y-viewport-zoom-disabled"
             ]
           }
@@ -546,6 +555,10 @@
       "destination": "/rules/accessibility/a11y-invalid-aria"
     },
     {
+      "source": "/rules/a11y-invalid-id-reference",
+      "destination": "/rules/accessibility/a11y-invalid-id-reference"
+    },
+    {
       "source": "/rules/a11y-link-text-not-descriptive",
       "destination": "/rules/accessibility/a11y-link-text-not-descriptive"
     },
@@ -560,6 +573,10 @@
     {
       "source": "/rules/a11y-positive-tabindex",
       "destination": "/rules/accessibility/a11y-positive-tabindex"
+    },
+    {
+      "source": "/rules/a11y-svg-image-missing-name",
+      "destination": "/rules/accessibility/a11y-svg-image-missing-name"
     },
     {
       "source": "/rules/a11y-viewport-zoom-disabled",
@@ -1278,6 +1295,10 @@
       "destination": "/rules/reliability/next-server-env-in-client"
     },
     {
+      "source": "/rules/next-server-fetch-waterfall",
+      "destination": "/rules/performance/next-server-fetch-waterfall"
+    },
+    {
       "source": "/rules/node-event-listener-leak",
       "destination": "/rules/performance/node-event-listener-leak"
     },
@@ -1678,6 +1699,10 @@
       "destination": "/rules/performance/ruby-active-record-query-in-loop"
     },
     {
+      "source": "/rules/rust-blocking-std-in-async",
+      "destination": "/rules/reliability/rust-blocking-std-in-async"
+    },
+    {
       "source": "/rules/rust-clone-in-loop",
       "destination": "/rules/performance/rust-clone-in-loop"
     },
@@ -1692,6 +1717,10 @@
     {
       "source": "/rules/rust-format-in-loop",
       "destination": "/rules/performance/rust-format-in-loop"
+    },
+    {
+      "source": "/rules/rust-mutex-guard-across-await",
+      "destination": "/rules/reliability/rust-mutex-guard-across-await"
     },
     {
       "source": "/rules/rust-reqwest-danger-accept-invalid-certs",
