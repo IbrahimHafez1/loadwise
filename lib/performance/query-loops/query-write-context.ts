@@ -51,7 +51,8 @@ function awaitedWriteConstraint(call: CallExpression, checker: CheckerAdapter): 
   if (usesEarlierResult(call, statement, block, checker)) {
     return 'This write uses the result of an earlier awaited operation for the same item. Preserve that dependency and each item’s failure handling when reviewing batching.';
   }
-  if (!ts.isVariableDeclaration(parent) || !ts.isIdentifier(parent.name)) return;
+  if (!ts.isVariableDeclaration(parent) || !(parent.parent.flags & ts.NodeFlags.Const) || !ts.isIdentifier(parent.name))
+    return;
   if (usesReturnedRow(parent.name, block.statements.slice(block.statements.indexOf(statement) + 1), checker)) {
     return 'A later awaited operation needs the returned row for that item. Preserve each item’s returned values and side-effect ordering when reviewing batching.';
   }

@@ -38,6 +38,11 @@ test('Prisma loop advice qualifies per-item effect and result dependencies', () 
         const metadata = await upload(item);
         await db.user.create({ data: { id: item, name: '' as typeof metadata.key } }); // independent at runtime
       }
+      for (const item of items) {
+        let created = await db.user.create({ data: { id: item } });
+        created = { id: item };
+        await enqueue(created.id);
+      }
       for (const locale of ['en', 'fr']) {
         await db.user.create({ data: { locale } });
       }
@@ -45,13 +50,14 @@ test('Prisma loop advice qualifies per-item effect and result dependencies', () 
   const findings = lint(source, legacyFiles).filter(({ ruleId }) => ruleId === 'prisma-query-in-loop');
   assert.deepEqual(
     findings.map(({ line }) => line),
-    [7, 10, 15],
+    [7, 10, 15, 18],
   );
   assert.match(findings[0].contextualReason ?? '', /earlier awaited operation/);
   assert.match(findings[1].contextualReason ?? '', /returned row/);
   assert.doesNotMatch(findings[0].message + findings[1].message, /Use `createMany`/);
   assert.equal(findings[2].contextualReason, undefined);
   assert.match(findings[2].message, /Use `createMany`/);
+  assert.equal(findings[3].contextualReason, undefined);
 });
 
 test('loop queries distinguish a terminating lookup from repeats through retries and outer items', () => {
