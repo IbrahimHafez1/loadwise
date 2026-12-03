@@ -14,6 +14,12 @@
         },
         {
           "ruleId": "large-module",
+          "file": "../../lib/editor/language-server.ts",
+          "fingerprint": "cbe09a29b5d8",
+          "count": 1
+        },
+        {
+          "ruleId": "large-module",
           "file": "../../lib/editor/standalone-performance-examples.ts",
           "fingerprint": "3b890a180539",
           "count": 1
@@ -153,6 +159,12 @@
         {
           "ruleId": "unused-export",
           "file": "../../lib/shared/config.ts",
+          "fingerprint": "788d8ae04b43",
+          "count": 1
+        },
+        {
+          "ruleId": "unused-export",
+          "file": "../../lib/shared/config.ts",
           "fingerprint": "94903f22fa6f",
           "count": 1
         },
@@ -166,12 +178,6 @@
           "ruleId": "unused-export",
           "file": "../../lib/shared/reporting/coverage-notes.ts",
           "fingerprint": "41e31aeae744",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
-          "file": "../../lib/shared/reporting/impact-levels.ts",
-          "fingerprint": "8bbd2b5ce133",
           "count": 1
         },
         {
