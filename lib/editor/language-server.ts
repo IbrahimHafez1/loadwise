@@ -236,9 +236,21 @@ function startServer(connection: Connection): void {
     };
   }
 
-  function refreshCodeLenses(): void {
+  // Folders finish their checkers at different times, so refreshes asked for while any folder is
+  // still scanning wait and go out once, after the last one finishes, for the final combined view.
+  let codeLensRefreshPending = false;
+  function anyFolderScanning(): boolean {
+    return [...folders.values()].some((folder) => folder.session.isScanning());
+  }
+  function flushCodeLensRefresh(): void {
+    if (!codeLensRefreshPending || anyFolderScanning()) return;
+    codeLensRefreshPending = false;
     if (!capabilities.workspace?.codeLens?.refreshSupport) return;
     connection.sendRequest(CodeLensRefreshRequest.type).catch(() => {});
+  }
+  function refreshCodeLenses(): void {
+    codeLensRefreshPending = true;
+    flushCodeLensRefresh();
   }
   // Unchanged files are not resent, and files whose findings are gone get an empty list.
   function sendDiagnostics(): void {
@@ -334,7 +346,8 @@ function startServer(connection: Connection): void {
   }
 
   function updateProgress(): void {
-    const scanning = [...folders.values()].some((folder) => folder.session.isScanning());
+    flushCodeLensRefresh();
+    const scanning = anyFolderScanning();
     if (!scanning && progress) {
       progress.done();
       progress = undefined;
