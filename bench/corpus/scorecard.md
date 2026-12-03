@@ -355,7 +355,7 @@ Manifest repositories: 17
 | a11y-link-text-not-descriptive  | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-media-autoplay             | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | a11y-placeholder-link-action    | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| a11y-positive-tabindex          | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| a11y-positive-tabindex          | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | a11y-svg-image-missing-name     | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-video-captions-review      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-viewport-zoom-disabled     | high   |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
