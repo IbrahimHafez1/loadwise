@@ -101,14 +101,19 @@ test('error-stack-in-response: `instanceof Error ? error.message : error` expose
   );
 });
 
-test('cors-credentials-any-origin: a development-only branch is not reported', () => {
+test('cors-credentials-any-origin: only a proven development branch is not reported', () => {
   const source = [
     'declare const app: any, isProduction: boolean, allowed: string[];',
+    "if (process.env.NODE_ENV === 'development') app.enableCors({ origin: true, credentials: true });",
+    'else app.enableCors({ origin: allowed, credentials: true });',
     'if (isProduction) app.enableCors({ origin: allowed, credentials: true });',
     'else app.enableCors({ origin: true, credentials: true });',
     'app.enableCors({ origin: true, credentials: true });',
   ].join('\n');
-  assert.deepEqual(ruleLines('cors-credentials-any-origin', source), [[4, 'D']]);
+  assert.deepEqual(ruleLines('cors-credentials-any-origin', source), [
+    [5, 'D'],
+    [6, 'D'],
+  ]);
 });
 
 test('cors-credentials-any-origin: an origin echoed only after an allowlist check is not reported', () => {

@@ -418,7 +418,9 @@ async function runSpecializedFiles(command: 'polyglot' | 'dockerfile', args: rea
   const result =
     command === 'dockerfile'
       ? scanDockerfiles(positionals, (file) => settings.isIgnored?.(directory, file) === true)
-      : await (await import('./polyglot.js')).checkSecurityPolyglot(positionals, settings.isIgnored);
+      : await (
+          await import('./polyglot.js')
+        ).checkSecurityPolyglot(positionals, settings.isIgnored, settings.isRuleOffEverywhere);
   const printable: SourceReportResult = {
     scannedFiles: result.scannedFiles,
     findings: result.findings,
