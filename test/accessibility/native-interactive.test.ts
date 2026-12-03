@@ -6,6 +6,7 @@ import ts from 'typescript';
 import { checkTemplateFile } from './check-template-file.js';
 
 const missingName = 'a11y-button-missing-name';
+const nestedInteractive = 'a11y-nested-interactive';
 const nestedControls = 'a11y-nested-interactive';
 
 function templateFindings(file: string, source: string, rule: string) {
@@ -166,6 +167,10 @@ test('standalone HTML ignores a button slash inside MathML text integration poin
     [],
   );
   assert.equal(templateFindings('page.html', '<math><mtext><button></button></mtext></math>', missingName).length, 1);
+  assert.deepEqual(
+    templateFindings('page.html', '<svg><mtext><button/><a href="/help">Help</a></mtext></svg>', nestedInteractive),
+    [],
+  );
 });
 
 test('the name check skips buttons in initially hidden popovers', () => {

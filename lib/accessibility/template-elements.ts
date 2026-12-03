@@ -14,7 +14,11 @@ import {
   voidElements,
 } from './template-tag-tables.js';
 
-const htmlIntegrationPoints = new Set(['foreignobject', 'mi', 'mo', 'mn', 'ms', 'mtext']);
+// Integration points are namespace-specific: SVG's mtext is not a MathML text integration point.
+const htmlIntegrationPointsByRoot: Readonly<Record<string, ReadonlySet<string>>> = {
+  svg: new Set(['foreignobject']),
+  math: new Set(['mi', 'mo', 'mn', 'ms', 'mtext']),
+};
 
 export type { TemplateDialect };
 
@@ -409,10 +413,10 @@ class TemplateParser {
     // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
     if (this.dialect !== 'html' || foreignContentRoots.has(tagName)) return true;
     // foreignObject and MathML text integration points parse their content as HTML, so the slash is ignored.
-    const foreignAncestor = this.stack.findLast(
-      (ancestor) => foreignContentRoots.has(ancestor.tagName) || htmlIntegrationPoints.has(ancestor.tagName),
-    );
-    return foreignAncestor !== undefined && !htmlIntegrationPoints.has(foreignAncestor.tagName);
+    const rootIndex = this.stack.findLastIndex((ancestor) => foreignContentRoots.has(ancestor.tagName));
+    if (rootIndex < 0) return false;
+    const integrationPoints = htmlIntegrationPointsByRoot[this.stack[rootIndex].tagName];
+    return !this.stack.slice(rootIndex + 1).some((ancestor) => integrationPoints?.has(ancestor.tagName));
   }
 
   private setFrameStaticText(
