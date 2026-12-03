@@ -159,10 +159,13 @@ function sharedArgs(
 }
 
 // Each checker validates --ignore against its own rule ids.
-function ignoreArgs(pillar: PillarDefinition, ignored: readonly string[]): string[] {
+function ignoreArgs(pillar: PillarDefinition, ignored: readonly string[], settings: LoadwiseSettings): string[] {
   if (!ignored.length) return [];
   const own = pillar.ruleIds();
-  return ignored.filter((ruleId: string) => own.has(ruleId)).flatMap((ruleId: string) => ['--ignore', ruleId]);
+  const projectRules = pillar.name === 'maint' ? settings.declarativeRules : undefined;
+  return ignored
+    .filter((ruleId) => own.has(ruleId) || projectRules?.some((rule) => rule.ruleId === ruleId))
+    .flatMap((ruleId) => ['--ignore', ruleId]);
 }
 
 function contractArgs(values: CheckValues, format: OutputFormat, settings: LoadwiseSettings): string[] | undefined {
@@ -313,7 +316,7 @@ async function scanCheck({
   const optionsFor = (pillar: PillarDefinition): PillarRunOptions => ({
     directory,
     contractFlags,
-    flags: [...flags, ...ignoreArgs(pillar, values.ignore)],
+    flags: [...flags, ...ignoreArgs(pillar, values.ignore, settings)],
     online: pillar.name === 'sec' && values.online,
     workspaces: values.workspace,
     relative,

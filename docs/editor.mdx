@@ -42,7 +42,9 @@ Open an included source file with a Loadwise finding and look in **View → Prob
 
 Use the command palette's **Loadwise: Rescan Workspace** to scan on demand or **Loadwise: Manage Dismissed Findings** to restore a dismissal.
 
-To use the `checkers` list from each workspace folder's `loadwise.config.json`, enable `loadwise.useProjectCheckers`. The editor reports an error if that policy exceeds 256 KiB. Leave it off to run all applicable editor checks. LSP clients outside the desktop extension can send `{ "loadwise": { "useProjectCheckers": true } }` in their initialization options.
+To use the `checkers` list from each workspace folder's policy, enable `loadwise.useProjectCheckers`. Leave it off to run all applicable editor checks. LSP clients outside the desktop extension can send `{ "loadwise": { "useProjectCheckers": true } }` in their initialization options.
+
+With [shared configuration](/configuration#shared-configuration), the editor also watches inherited policies within the opened folder or its enclosing Git repository. It limits each inherited policy to 256 KiB. When project checker selection is enabled, the same size limit applies to the workspace's own policy. `loadwise editor doctor` reports the effective checker list for the directory it inspects.
 
 ## Set up a custom stdio LSP client
 

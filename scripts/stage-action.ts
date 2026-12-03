@@ -31,6 +31,7 @@ function stageRuntime(): string {
     'package-lock.json',
     'polyglot',
     'schema',
+    'scripts/setup-dev-hooks.mjs',
     ...(prebuilt
       ? ['dist/bin', 'dist/lib', 'dist/polyglot', 'lib/performance/vendor']
       : ['bin', 'lib', 'tsconfig.json', 'tsconfig.action.json']),

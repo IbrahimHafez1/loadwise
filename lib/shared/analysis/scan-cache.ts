@@ -10,6 +10,9 @@ import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories, isWithin } from '../workspaces.js';
+import { configFileName, loadConfig } from '../config.js';
+import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
+import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
 
 // Legacy bare reports must not share a filename with the owned record format.
 const formatVersion = 3;
@@ -53,7 +56,7 @@ let toolFingerprint: string | undefined;
 type ProjectConfigReader = (filename: string) => string | undefined;
 type InputSnapshot = {
   fingerprint: string;
-  coversWorkspaces(directory: string): boolean;
+  workspaceInstallFingerprint(directory: string): string | undefined;
   readProjectConfig: ProjectConfigReader;
 };
 let launchFingerprints: Map<string, InputSnapshot | undefined> | undefined;
@@ -136,7 +139,7 @@ const projectConfigNames = ['tsconfig.json', 'jsconfig.json', 'pnpm-workspace.ya
 const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
 const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
 
-function addConfigDirectories(directories: Set<string>, directory: string): void {
+function addAncestorDirectories(directories: Set<string>, directory: string): void {
   for (let folder = directory; !directories.has(folder); folder = path.posix.dirname(folder)) {
     directories.add(folder);
   }
@@ -160,9 +163,9 @@ function hashIgnoredProjectConfigs(
   readProjectConfig: ProjectConfigReader,
 ): void {
   const directories = new Set(['.']);
-  addConfigDirectories(directories, relativeCwd || '.');
+  addAncestorDirectories(directories, relativeCwd || '.');
   for (const name of names) {
-    if (projectInputs.test(name)) addConfigDirectories(directories, path.posix.dirname(name));
+    if (projectInputs.test(name)) addAncestorDirectories(directories, path.posix.dirname(name));
   }
   for (const directory of directories) {
     for (const configName of projectConfigNames) {
@@ -174,11 +177,27 @@ function hashIgnoredProjectConfigs(
   }
 }
 
-// Declared workspace globs are expanded on disk and can select a separate repository ignored by
-// the outer Git listing. Share these checks across pillars using the same input snapshot.
-function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputSnapshot['coversWorkspaces'] {
+function hashInstallMarkers(topLevel: string, selectedDirectories: readonly string[]): string {
+  const directories = new Set(['.']);
+  for (const directory of selectedDirectories) {
+    const relative = path.relative(topLevel, directory).split(path.sep).join('/');
+    addAncestorDirectories(directories, relative || '.');
+  }
+  const hash = crypto.createHash('sha256');
+  for (const directory of directories) {
+    for (const marker of installMarkers) {
+      const stat = fs.statSync(path.join(topLevel, directory, marker), { throwIfNoEntry: false });
+      if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
+    }
+  }
+  return hash.digest('hex');
+}
+
+// Declared workspace globs can select separate repositories omitted from the outer Git listing.
+// Only fingerprint their installs once source coverage has been established for all selected packages.
+function workspaceInstalls(topLevel: string, names: ReadonlySet<string>): InputSnapshot['workspaceInstallFingerprint'] {
   const checkedAncestors = new Set([path.normalize(topLevel)]);
-  const coveredDirectories = new Map<string, boolean>();
+  const fingerprints = new Map<string, string | undefined>();
   const coveredByRepository = (directory: string): boolean => {
     const canonical = fs.realpathSync.native(directory);
     const relative = path.relative(topLevel, canonical);
@@ -193,22 +212,23 @@ function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputS
     return true;
   };
   return (directory) => {
-    const earlier = coveredDirectories.get(directory);
-    if (earlier !== undefined) return earlier;
-    let covered = false;
+    if (fingerprints.has(directory)) return fingerprints.get(directory);
+    let fingerprint: string | undefined;
     try {
       const canonical = fs.realpathSync.native(directory);
-      covered =
-        coveredByRepository(canonical) &&
-        declaredWorkspaceDirectories(canonical).every((workspace) => {
+      if (coveredByRepository(canonical)) {
+        const workspaces = declaredWorkspaceDirectories(canonical);
+        const covered = workspaces.every((workspace) => {
           const manifest = path.relative(topLevel, path.join(workspace, 'package.json')).split(path.sep).join('/');
           return names.has(manifest) && coveredByRepository(workspace);
         });
+        if (covered) fingerprint = hashInstallMarkers(topLevel, [canonical, ...workspaces]);
+      }
     } catch {
-      // Let the checker handle invalid or unreadable workspace paths and manifests.
+      // Let the checker run without caching if workspace or install coverage cannot be established.
     }
-    coveredDirectories.set(directory, covered);
-    return covered;
+    fingerprints.set(directory, fingerprint);
+    return fingerprint;
   };
 }
 
@@ -250,13 +270,11 @@ function hashUnindexedDirectoryInputs(hash: crypto.Hash, directories: Iterable<s
       const candidate = path.join(directory, configName);
       if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) unindexedConfigs.add(candidate);
     }
-    for (const marker of installMarkers) {
-      const stat = fs.statSync(path.join(directory, marker), { throwIfNoEntry: false });
-      if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
-    }
   }
   for (const filename of [...unindexedConfigs].sort()) {
-    hash.update(`\0config\0${filename}\0${fileHash(filename)}`);
+    const entry = configFileEntry(filename);
+    if (entry.unfingerprintable) return undefined;
+    if (entry.entry) hash.update(`\0config\0${entry.entry}`);
   }
 }
 
@@ -284,7 +302,11 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
   }
   hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names, readProjectConfig);
   hashUnindexedDirectoryInputs(hash, new Set([topLevel, path.resolve(cwd)]));
-  return { fingerprint: hash.digest('hex'), coversWorkspaces: workspaceCoverage(topLevel, names), readProjectConfig };
+  return {
+    fingerprint: hash.digest('hex'),
+    workspaceInstallFingerprint: workspaceInstalls(topLevel, names),
+    readProjectConfig,
+  };
 }
 
 const maxHashedFileBytes = 16 * 1024 * 1024;
@@ -361,7 +383,7 @@ function fileHash(
 
 type ConfigEntry = { entry?: string; unfingerprintable?: true };
 
-function configFileEntry(candidate: string): ConfigEntry {
+function configFileEntry(candidate: string, loadwiseConfig = path.basename(candidate) === configFileName): ConfigEntry {
   let stat: fs.Stats | undefined;
   try {
     stat = fs.statSync(candidate, { throwIfNoEntry: false });
@@ -371,7 +393,16 @@ function configFileEntry(candidate: string): ConfigEntry {
   }
   if (!stat?.isFile()) return {};
   // Pass the statSync result (which follows symlinks) so symlinked configs hash target contents.
-  const hash = fileHash(candidate, stat);
+  let hash: string | undefined;
+  if (loadwiseConfig) {
+    try {
+      hash = sha1(JSON.stringify(loadConfig({ directory: path.dirname(candidate), explicit: candidate })));
+    } catch {
+      return { unfingerprintable: true };
+    }
+  } else {
+    hash = fileHash(candidate, stat);
+  }
   if (!hash || hash === 'missing') return { unfingerprintable: true };
   return { entry: `${candidate} ${hash}` };
 }
@@ -413,15 +444,19 @@ function namedArgumentEntries(
   } catch {
     return undefined;
   }
-  if (stat?.isDirectory() && !inputs.coversWorkspaces(absolute)) return undefined;
   if (stat?.isDirectory()) {
+    const install = inputs.workspaceInstallFingerprint(absolute);
+    if (install === undefined) return undefined;
     const fingerprint = directoryConfigFingerprint(absolute, directory);
-    return fingerprint === undefined ? undefined : [fingerprint];
+    return fingerprint === undefined ? undefined : [fingerprint, install];
   }
   const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
   const namedProject = flag === '-p' || flag === '--project';
   if (!stat?.isFile() && !(namedProject && stat?.isSymbolicLink())) return [''];
-  const entries = [fileHash(absolute, stat, namedProject, inputs.readProjectConfig) ?? ''];
+  const namedLoadwiseConfig = flag === '--loadwise-config' || (flag === '--config' && args[0] === 'check');
+  const config = namedLoadwiseConfig ? configFileEntry(absolute, true) : undefined;
+  if (config?.unfingerprintable) return undefined;
+  const entries = [config?.entry ?? fileHash(absolute, stat, namedProject, inputs.readProjectConfig) ?? ''];
   // A selected subproject may read an ignored config or baseline beside its tsconfig.
   const projectDirectory = path.dirname(absolute);
   if (!stat?.isFile() || projectDirectory === directory) return entries;
@@ -429,14 +464,34 @@ function namedArgumentEntries(
   return fingerprint === undefined ? undefined : [...entries, fingerprint];
 }
 
-function cacheKey(args: readonly string[], cwd: string, cacheDirectory: string): string | undefined {
+function cacheKey(
+  args: readonly string[],
+  cwd: string,
+  cacheDirectory: string,
+): { key: string; packFingerprint: string | undefined } | undefined {
   const directory = path.resolve(cwd);
+  let packFingerprint: string | undefined;
+  if (args[0] === 'maint') {
+    try {
+      const { values, positionals } = parseMaintainabilityArguments(args.slice(1));
+      const configured = values['loadwise-config'];
+      const explicit = configured === undefined ? undefined : path.resolve(directory, configured);
+      const project = path.resolve(directory, positionals[0] ?? '.');
+      const rules = loadConfig({ directory: project, explicit })?.declarativeRules;
+      packFingerprint = rulePackFingerprint(rules);
+    } catch {
+      // Let the checker report invalid config or missing packs. An old report must not hide them.
+      return;
+    }
+  }
   const lookupKey = directory + '\0' + cacheDirectory;
   if (launchFingerprints && !launchFingerprints.has(lookupKey)) {
     launchFingerprints.set(lookupKey, inputFingerprint(directory, cacheDirectory));
   }
   const inputs = launchFingerprints ? launchFingerprints.get(lookupKey) : inputFingerprint(directory, cacheDirectory);
-  if (!inputs?.coversWorkspaces(directory)) return undefined;
+  if (!inputs) return undefined;
+  const cwdInstall = inputs.workspaceInstallFingerprint(directory);
+  if (cwdInstall === undefined) return undefined;
   const environment = Object.keys(process.env)
     .filter((name) => name.startsWith('LOADWISE_') && !cacheEnvironment.has(name))
     .sort()
@@ -448,8 +503,18 @@ function cacheKey(args: readonly string[], cwd: string, cacheDirectory: string):
     if (!entries) return undefined;
     namedFiles.push(...entries);
   }
-  const parts = [formatVersion, loadwiseFingerprint(), directory, args, namedFiles, environment, inputs.fingerprint];
-  return crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex');
+  const parts = [
+    formatVersion,
+    loadwiseFingerprint(),
+    directory,
+    args,
+    namedFiles,
+    packFingerprint,
+    environment,
+    inputs.fingerprint,
+    cwdInstall,
+  ];
+  return { key: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex'), packFingerprint };
 }
 
 function cacheDirectory() {
@@ -502,16 +567,20 @@ function trackedCacheEntries(directory: string): ReadonlySet<string> | undefined
 
 // Replays a stored { code, stdout, stderr } for identical inputs, otherwise runs and stores reports
 // that completed.
-async function cachedRun(args: readonly string[], cwd: string, run: () => Promise<ChildRun>): Promise<ChildRun> {
+async function cachedRun(
+  args: readonly string[],
+  cwd: string,
+  run: (receiveFingerprint?: (fingerprint: string) => void) => Promise<ChildRun>,
+): Promise<ChildRun> {
   const cacheable = isCacheable(args);
   const directory = cacheable ? trustedCacheDirectory(cacheDirectory()) : undefined;
-  const key = directory && cacheKey(args, cwd, directory);
-  if (!directory || !key) {
+  const cache = directory && cacheKey(args, cwd, directory);
+  if (!directory || !cache) {
     stats.bypasses++;
     cacheDiagnostic('bypass', args[0], cacheable && !directory);
     return run();
   }
-  const name = `${key}.json`;
+  const name = `${cache.key}.json`;
   const stored = readCacheEntry(path.join(directory, name), isStoredRun);
   if (stored) {
     stats.hits++;
@@ -520,8 +589,16 @@ async function cachedRun(args: readonly string[], cwd: string, run: () => Promis
   }
   cacheDiagnostic('miss', args[0]);
   stats.misses++;
-  const result = await run();
-  if (cacheableExitCodes.has(result.code))
+  // The child can load different pack contents after the parent builds the cache key.
+  let usedPackFingerprint: string | undefined;
+  const receiveFingerprint =
+    cache.packFingerprint === undefined
+      ? undefined
+      : (fingerprint: string) => {
+          usedPackFingerprint = fingerprint;
+        };
+  const result = await run(receiveFingerprint);
+  if (cacheableExitCodes.has(result.code) && cache.packFingerprint === usedPackFingerprint)
     writeCacheEntry(directory, name, result, maxCacheEntries(), trackedCacheEntries);
   return result;
 }

@@ -58,6 +58,37 @@ test('editor doctor diagnoses a selected workspace without printing machine path
   }
 });
 
+test('editor doctor resolves inherited checkers within the enclosing Git repository', async (context) => {
+  const { runDoctor } = await import('../../lib/editor/doctor.js');
+  const directory = tempDirectory(context, 'loadwise-doctor-inheritance-');
+  const workspace = path.join(directory, 'application');
+  fs.mkdirSync(workspace);
+  const parent = path.join(directory, 'shared-policy.json');
+  fs.writeFileSync(path.join(workspace, 'loadwise.config.json'), '{"extends":"../shared-policy.json"}');
+  fs.writeFileSync(parent, '{"checkers":["maint","rel"]}');
+
+  const log = context.mock.method(console, 'log', () => {});
+  function configuration() {
+    assert.equal(runDoctor([workspace, '--json']), 0);
+    const call = log.mock.calls.at(-1);
+    assert.ok(call);
+    const [output] = call.arguments;
+    assert.doesNotMatch(output, /loadwise-doctor-inheritance-/);
+    return JSON.parse(output).config;
+  }
+  const open = context.mock.method(fs, 'openSync');
+  assert.match(configuration().reason, /configuration could not be read/i);
+  assert.equal(
+    open.mock.calls.some(({ arguments: [filename] }) => filename === parent),
+    false,
+  );
+
+  fs.mkdirSync(path.join(directory, '.git'));
+  assert.deepEqual(configuration(), { file: 'loadwise.config.json', checkers: ['maint', 'rel'] });
+  fs.writeFileSync(parent, '{"extends":"missing-policy.json"}');
+  assert.match(configuration().reason, /configuration could not be read/i);
+});
+
 test('editor doctor reports missing native binaries and stale extension versions without exposing paths', async () => {
   const { extensionStatus, nativeStatus } = await import('../../lib/editor/doctor.js');
   const missing = nativeStatus(() => {

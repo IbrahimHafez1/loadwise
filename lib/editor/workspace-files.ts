@@ -2,6 +2,7 @@
 import fs from 'node:fs/promises';
 import { existsSync, readdirSync } from 'node:fs';
 import path from 'node:path';
+import { jinjaHtmlFile } from '../accessibility/jinja-template.js';
 import { dismissalsPath } from './dismissals.js';
 import { samePathSpelling } from './workspace-paths.js';
 import { isNamedConfigFile } from '../security/files/index.js';
@@ -27,6 +28,7 @@ const configPatterns = [
   /^tsconfig.*\.json$/,
   /^jsconfig.*\.json$/,
   /^loadwise\.config\.json$/,
+  /\.loadwise-rules\.json$/i,
   /^\.(?:gitignore|ignore)$/,
   /\.sql$/,
 ];
@@ -35,12 +37,14 @@ const configPatterns = [
 const watchedGlobs = [
   '**/*.{' + [...sourceSuffixes, ...markupSuffixes].join(',') + '}',
   '**/schema.prisma',
+  '**/*.{html,htm}.{jinja,jinja2,j2}',
   '**/*.sql',
   '**/migrations/**',
   '**/package.json',
   '**/tsconfig*.json',
   '**/jsconfig*.json',
   '**/loadwise.config.json',
+  '**/*.loadwise-rules.json',
   '**/{.gitignore,.ignore}',
   // The files the security checker reads without a source config: env files, Dockerfiles and Compose files.
   '**/.env*',
@@ -116,7 +120,7 @@ function classifyChange(root: string, filename: string, project = '', deleted = 
     return 'config';
   }
   const suffix = suffixOf(filename);
-  if (sourceSuffixes.has(suffix) || markupSuffixes.has(suffix)) return 'source';
+  if (sourceSuffixes.has(suffix) || markupSuffixes.has(suffix) || jinjaHtmlFile.test(name)) return 'source';
   return isNamedConfigFile(filename) ? 'source' : 'ignored';
 }
 
