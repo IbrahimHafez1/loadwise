@@ -77,7 +77,7 @@ jobs:
           # The npm package must match the integrity the registry reports for that version.
           registry_integrity=$(npm view "loadwise@$version" dist.integrity)
           test -n "$registry_integrity"
-          npm pack "loadwise@$version" --pack-destination "$RUNNER_TEMP/npm-pack" --silent > /dev/null
+          npm pack "loadwise@$version" --ignore-scripts --pack-destination "$RUNNER_TEMP/npm-pack" --silent > /dev/null
           tarball="loadwise-$version.tgz"
           actual="sha512-$(openssl dgst -sha512 -binary < "$RUNNER_TEMP/npm-pack/$tarball" | base64 -w 0)"
           if [[ "$registry_integrity" != "$actual" ]]; then
