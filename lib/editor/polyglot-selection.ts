@@ -174,12 +174,12 @@ async function polyglotSelectionStamp(root: string, signal: AbortSignal): Promis
   }
 }
 
-export function createPolyglotSelectionReader(root: string) {
+export function createPolyglotSelectionReader(root: string, timeoutMs = selectionTimeoutMs) {
   let pending: Promise<SelectionStamp | undefined> | undefined;
   return async (signal: AbortSignal): Promise<SelectionStamp | undefined> => {
     // An OS read can outlive its deadline. Limit each folder to one outstanding probe.
     if (pending || signal.aborted) return undefined;
-    const deadline = AbortSignal.any([signal, AbortSignal.timeout(selectionTimeoutMs)]);
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]);
     const read = polyglotSelectionStamp(root, deadline);
     pending = read;
     void read.finally(() => {

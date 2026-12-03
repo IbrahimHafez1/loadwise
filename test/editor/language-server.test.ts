@@ -1218,7 +1218,10 @@ fs.promises.opendir = function(directory, ...args) {
   const ordersUri = fileUri(workspace, 'orders.ts');
   writeReport(workspace, 'maint.json', [finding('orders.ts', 'deep-control-flow')]);
   const client = await startServer(context, workspace, { nodeArgs: ['--require', probe] });
-  await until(() => fs.existsSync(probes), 'the selection verifier to start');
+  await until(
+    () => fs.existsSync(probes) && codes(client.diagnostics.get(ordersUri)).includes('deep-control-flow'),
+    'the selection verifier to start and report deep-control-flow',
+  );
   assert.deepEqual(codes(client.diagnostics.get(ordersUri)), ['deep-control-flow']);
   const runs = () => [...runLog(workspace).matchAll(/^(perf|rel|sec) polyglot /gm)].length;
   await until(() => runs() === 3, 'normal polyglot scans after the verifier deadline');

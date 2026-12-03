@@ -14,7 +14,7 @@ test('polyglot selection changes when Git excludes or the project policy change'
   git('config', 'core.excludesFile', configured);
   const exclude = path.join(root, '.git', 'info', 'exclude');
   const policy = path.join(root, 'loadwise.config.json');
-  const read = createPolyglotSelectionReader(root);
+  const read = createPolyglotSelectionReader(root, 5_000);
   const stamp = async () => (await read(new AbortController().signal))?.content;
   const original = await stamp();
   assert.ok(original);
@@ -42,6 +42,6 @@ test('polyglot selection bounds the total bytes read across files', async (conte
   const root = tempProject(context, {});
   const source = Buffer.alloc(1024 * 1024);
   for (let index = 0; index < 9; index++) fs.writeFileSync(path.join(root, `queue-${index}.py`), source);
-  const read = createPolyglotSelectionReader(root);
+  const read = createPolyglotSelectionReader(root, 5_000);
   assert.equal(await read(new AbortController().signal), undefined);
 });
