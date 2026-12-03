@@ -90,8 +90,11 @@ function impliesDevelopment(expression: Expression, truth: boolean, context: Sec
       ? impliesDevelopment(left, truth, context) || impliesDevelopment(right, truth, context)
       : impliesDevelopment(left, truth, context) && impliesDevelopment(right, truth, context);
   }
-  if (operator !== (truth ? ts.SyntaxKind.EqualsEqualsEqualsToken : ts.SyntaxKind.ExclamationEqualsEqualsToken))
-    return false;
+  // Loose equality between two strings never coerces, so == behaves like === here.
+  const provesDevelopment = truth
+    ? operator === ts.SyntaxKind.EqualsEqualsEqualsToken || operator === ts.SyntaxKind.EqualsEqualsToken
+    : operator === ts.SyntaxKind.ExclamationEqualsEqualsToken || operator === ts.SyntaxKind.ExclamationEqualsToken;
+  if (!provesDevelopment) return false;
   return (
     (isDevelopmentLiteral(right) && isNodeEnvironment(left, context)) ||
     (isDevelopmentLiteral(left) && isNodeEnvironment(right, context))

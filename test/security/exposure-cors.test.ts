@@ -70,7 +70,19 @@ test('options declared inside a development branch stay quiet when used through 
   const guarded = ["if (process.env.NODE_ENV === 'development') {", ...declaration, '}'].join('\n');
   assert.equal(defaultFindingsOf(ruleId, corsImport + guarded).length, 0);
   const unguarded = ['{', ...declaration, '}'].join('\n');
-  assert.equal(defaultFindingsOf(ruleId, corsImport + unguarded).length, 1);
+  assert.deepEqual(
+    defaultFindingsOf(ruleId, corsImport + unguarded).map(({ line }) => line),
+    [4],
+  );
+});
+
+test('a loose-equality development guard stays quiet while other environments are reported', () => {
+  const guarded = (condition: string) =>
+    corsImport + [`if (${condition}) {`, '  app.use(cors({ origin: true, credentials: true }));', '}'].join('\n');
+  assert.equal(defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV == 'development'")).length, 0);
+  assert.equal(defaultFindingsOf(ruleId, guarded("'development' == process.env.NODE_ENV")).length, 0);
+  assert.equal(defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV != 'development'")).length, 1);
+  assert.equal(defaultFindingsOf(ruleId, guarded("process.env.NODE_ENV == 'production'")).length, 1);
 });
 
 test('a manual response policy is quiet only after an explicit development guard', () => {
