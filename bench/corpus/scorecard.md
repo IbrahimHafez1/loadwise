@@ -299,7 +299,6 @@ Manifest repositories: 17
 | ssrf-redirect-bypass                    | high     |   6 |   5 |      0 |     11 |      55% (11) |                 27% |   100% (6) |              61% | no  | measured   |
 | postmessage-missing-origin-check        | medium   |   3 |   2 |      0 |      5 |       60% (5) |                 19% |   100% (3) |              37% | yes | thin       |
 | cookie-missing-security-flags           | high     |   2 |   1 |      0 |      5 |       67% (3) |                 14% |   100% (2) |              22% | yes | thin       |
-| escape-replace-incomplete               | medium   |   7 |   3 |      0 |     10 |      70% (10) |                 39% |   100% (7) |              65% | no  | measured   |
 | insecure-random-for-secret              | high     |   3 |   1 |      0 |      6 |       75% (4) |                 25% |   100% (3) |              37% | yes | thin       |
 | tls-verification-disabled               | high     |   3 |   1 |      0 |     10 |       75% (4) |                 25% |   100% (3) |              37% | yes | measured   |
 | secret-in-url-query                     | medium   |   7 |   2 |      0 |     10 |       78% (9) |                 45% |   100% (7) |              65% | no  | measured   |
@@ -314,6 +313,7 @@ Manifest repositories: 17
 | dockerfile-secret-in-build              | high     |   1 |   0 |      0 |      2 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
 | dockerfile-unpinned-base-image          | low      |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
 | error-stack-in-response                 | medium   |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
+| escape-replace-incomplete               | medium   |   7 |   0 |      0 |     10 |      100% (7) |                 65% |   100% (7) |              65% | no  | measured   |
 | frontend-storage-secret-token           | medium   |   6 |   0 |      0 |      6 |      100% (6) |                 61% |   100% (6) |              61% | no  | thin       |
 | hardcoded-secret                        | critical |   2 |   0 |      1 |     11 |      100% (2) |                 22% |    67% (3) |              14% | no  | measured   |
 | jwt-sign-without-expiry                 | medium   |   2 |   0 |      0 |      7 |      100% (2) |                 22% |   100% (2) |              22% | yes | thin       |
@@ -362,7 +362,7 @@ Manifest repositories: 17
 | a11y-svg-image-missing-name     | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-video-captions-review      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-viewport-zoom-disabled     | high   |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
-| a11y-html-missing-lang          | medium |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | no  | measured   |
+| a11y-html-missing-lang          | medium |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | yes | measured   |
 | a11y-iframe-missing-title       | medium |   7 |   1 |      1 |      9 |       88% (8) |                 53% |    88% (8) |              53% | no  | thin       |
 | a11y-clickable-non-interactive  | high   |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
 | a11y-missing-form-label         | high   |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
