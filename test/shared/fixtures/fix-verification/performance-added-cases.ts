@@ -1,3 +1,5 @@
+import type { FixVerificationCase } from '../../../types/fix-verification.js';
+
 // Performance fix samples for the transaction-escape and json-parse builders.
 const typeormFiles = {
   'node_modules/typeorm/index.d.ts': `export declare class Repository<Entity> {
@@ -14,7 +16,19 @@ export declare class DataSource extends EntityManager {
 }`,
 };
 
-const performanceAddedCases = [
+const performanceAddedCases: FixVerificationCase[] = [
+  {
+    ruleId: 'angular-ngfor-missing-trackby',
+    files: {
+      'package.json': '{}',
+      'src.ts': [
+        "import { Component } from '@angular/core';",
+        `@Component({ template: '<li *ngFor="let row of rows" [id]="row.uid">{{row.text}}</li>' })`,
+        'export class Widget { readonly rows: readonly { readonly uid: string; text: string }[] = []; }',
+      ].join('\n'),
+      'node_modules/@angular/core/index.d.ts': 'export declare function Component(metadata: object): ClassDecorator;',
+    },
+  },
   {
     ruleId: 'typeorm-transaction-client-escape',
     files: {
