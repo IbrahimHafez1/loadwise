@@ -9,6 +9,7 @@ import { isProjectSource } from '../taint/summaries.js';
 import type {
   CallExpression,
   Decorator,
+  MethodDeclaration,
   Expression,
   Node,
   ObjectLiteralElementLike,
@@ -51,6 +52,9 @@ const maxMountDepth = 4;
 
 const credentialPath =
   /(?<![a-z])(?:login|sign-?in|auth\/token|token|register|sign-?up|forgot-?password|reset-?password|password\/reset|verify-otp|otp|2fa|mfa)(?![a-z])/i;
+// A Nest handler on a compound `...-token` segment (`queue-token`) is a credential exchange only
+// when it takes input; `/token` and `/auth/token` always are.
+const standaloneTokenPath = /(?<![a-z-])token(?![a-z])/i;
 const registrationMethods = new Set(['post', 'put', 'all']);
 const nestMethodDecorators = new Set(['Post', 'Put', 'All']);
 // Receivers that send requests rather than register routes.
@@ -427,9 +431,13 @@ const bodyLimiterCall = /\b\w*(?:rateLimit|throttl)\w*\s*\(/i;
 const nestPermissionDecorator = /^@(?:RequirePermissions|Permissions|Roles)\b/;
 const directAuthPath =
   /(?<![a-z])(?:login|sign-?in|register|sign-?up|forgot-?password|reset-?password|password\/reset|verify-otp|otp|2fa|mfa)(?![a-z])/i;
-
 function hasPermissionDecorator(node: Node) {
   return decoratorsOf(node).some((decorator: Decorator) => nestPermissionDecorator.test(decorator.getText()));
+}
+
+function isNestCredentialPath(fullPath: string, method: MethodDeclaration) {
+  if (!credentialPath.test(fullPath)) return false;
+  return directAuthPath.test(fullPath) || standaloneTokenPath.test(fullPath) || method.parameters.length > 0;
 }
 
 // `@Post('login')` on a controller method.
@@ -441,7 +449,7 @@ function checkNestRoute(call: CallExpression, context: SecurityRuleContext) {
   if (importedFrom(callee, context.checker)?.module !== '@nestjs/common' || !ts.isMethodDeclaration(method)) return;
   const classNode = method.parent;
   const fullPath = `${controllerPath(classNode)}/${pathOf(call.arguments[0]) ?? ''}`;
-  if (!credentialPath.test(fullPath) || hasNestLimiter(method) || hasNestLimiter(classNode)) return;
+  if (!isNestCredentialPath(fullPath, method) || hasNestLimiter(method) || hasNestLimiter(classNode)) return;
   if (method.body && bodyLimiterCall.test(method.body.getText())) return;
   if (!directAuthPath.test(fullPath) && (hasPermissionDecorator(method) || hasPermissionDecorator(classNode))) {
     return context.report(
