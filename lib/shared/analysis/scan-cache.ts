@@ -273,23 +273,34 @@ const indexedBlobEntry = /^H (100644|100755) ([0-9a-f]{40,64}) 0\t(.+)$/s;
 // A clean filter, ident or re-encoding can leave the blob id unchanged while the working-tree bytes differ,
 // and a line-ending conversion makes the two differ by design. Those files must be hashed from disk.
 const contentConvertingAttributes = ['filter', 'ident', 'working-tree-encoding'];
+const lineEndingAttributes = ['text', 'eol', 'crlf'];
 
 function convertedNames(topLevel: string, names: readonly string[]): Set<string> | undefined {
   const attributes = git(
     topLevel,
-    ['--literal-pathspecs', 'check-attr', '-z', '--stdin', ...contentConvertingAttributes],
-    names.map((name) => `${name}\0`).join(''),
+    ['--literal-pathspecs', 'check-attr', '-z', '--stdin', ...contentConvertingAttributes, ...lineEndingAttributes],
+    names.map((name) => `${name} `).join(''),
   );
-  const endings = git(topLevel, ['ls-files', '--eol', '-z', '--cached']);
-  if (attributes === undefined || endings === undefined) return undefined;
+  if (attributes === undefined) return undefined;
   const converted = new Set<string>();
-  const fields = attributes.split('\0');
+  let lineEndingsMayConvert = false;
+  const fields = attributes.split(' ');
   for (let index = 0; index + 2 < fields.length; index += 3) {
-    if (fields[index + 2] !== 'unspecified') converted.add(fields[index]);
+    if (fields[index + 2] === 'unspecified') continue;
+    if (contentConvertingAttributes.includes(fields[index + 1])) converted.add(fields[index]);
+    else lineEndingsMayConvert = true;
   }
-  for (const entry of endings.split('\0')) {
+  // Line-ending conversion needs a text, eol or crlf attribute or core.autocrlf, all of which are metadata.
+  // Only then is the per-file line-ending listing, which makes Git read every tracked file, worth running.
+  const autocrlf = git(topLevel, ['config', '--get', 'core.autocrlf']);
+  if (autocrlf === undefined) return undefined;
+  if (!lineEndingsMayConvert && autocrlf.trim() === '') return converted;
+  const endings = git(topLevel, ['ls-files', '--eol', '-z', '--cached']);
+  if (endings === undefined) return undefined;
+  for (const entry of endings.split(' ')) {
     const match = /^i\/(\S*)\s+w\/(\S*)\s+attr\/[^\t]*\t(.+)$/s.exec(entry);
-    if (match && match[1] !== match[2]) converted.add(match[3]);
+    // A -text file keeps equal classes even when only its CR or CRLF endings changed.
+    if (match && (match[1] !== match[2] || match[1] === '-text')) converted.add(match[3]);
   }
   return converted;
 }

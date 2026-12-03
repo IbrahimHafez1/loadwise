@@ -974,3 +974,26 @@ test('files with a content-changing Git filter are hashed from disk while plain 
   fs.writeFileSync(filtered, 'two\n');
   assert.equal((await run()).stdout, '2');
 });
+
+test('a text-attribute file with a bare CR is hashed from disk so a line-ending-only edit changes the cache key', async (context) => {
+  isolateCache(context);
+  const root = fs.realpathSync.native(project(context));
+  const runGit = (...gitArgs: string[]) => {
+    const run = spawnSync('git', gitArgs, { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(run.status, 0, run.stderr);
+  };
+  runGit('config', 'core.autocrlf', 'false');
+  fs.writeFileSync(path.join(root, '.gitattributes'), 'mixed.txt text\n');
+  const mixed = path.join(root, 'mixed.txt');
+  fs.writeFileSync(mixed, 'a\rb\n');
+  runGit('add', '--', '.');
+  let executions = 0;
+  const run = () =>
+    cachedRun(['sec', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run()).stdout, '1');
+  assert.equal((await run()).stdout, '1');
+  fs.writeFileSync(mixed, 'a\rb\r\n');
+  // Normalization maps the CRLF edit back to the indexed blob, so a refresh leaves diff-files reporting it clean.
+  runGit('status', '--short');
+  assert.equal((await run()).stdout, '2');
+});
