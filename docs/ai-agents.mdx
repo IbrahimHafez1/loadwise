@@ -33,7 +33,7 @@ Claude Code is always configured, since `CLAUDE.md` imports the instructions. An
 | Devin, formerly Windsurf (`.devin`, `.windsurf`, `devin`)                                                                       | `.devin/hooks.v1.json` `PostToolUse`, matcher `write\|edit\|apply_patch`                            | `.devin/mcp_config.json`                                                       | The path key in `tool_input` is undocumented; Loadwise accepts `file_path`, `path` and `filePath`, and reads file names from patch text.                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
 | Cline (`.clinerules`, `.cline`, `cline`)                                                                                        | `.cline/hooks/PostToolUse.sh` (CLI and SDK) and `.clinerules/hooks/PostToolUse` (VS Code extension) | `~/.cline/data/settings/cline_mcp_settings.json`, or `CLINE_MCP_SETTINGS_PATH` | Cline has no project-level MCP file, so Loadwise writes its user-level one when Cline is detected. An existing `loadwise` entry that points at another project is kept with a warning; remove it and rerun to switch. The extension needs "Enable Hooks" and does not support Windows. A single-file `.clinerules` has no `hooks` folder, so the extension script is skipped with a warning. Windows cannot set the executable bit: `agent init` fixes it in the git index for a tracked script and otherwise prints `git add --chmod=+x <file>` to run once. Context is capped at 50,000 characters. |
 
-The Copilot cloud agent takes its MCP servers from the repository settings on GitHub, not from a file in the project. A repository administrator opens Settings, then Copilot, then MCP servers, adds a configuration under "MCP configuration" and saves it. GitHub requires `tools` and `type` on each server. This configuration is shared by the cloud agent and Copilot code review, and `agent init` does not write it. The server only starts if Loadwise is installed in the environment the cloud agent runs in:
+The Copilot cloud agent takes its MCP servers from the repository settings on GitHub, not from a file in the project. A repository administrator opens Settings, then Copilot, then MCP servers, adds a configuration under "MCP configuration" and saves it. GitHub requires `tools` and `type` on each server. This configuration is shared by the cloud agent and Copilot code review, and `agent init` does not write it. The server only starts if Loadwise is installed in the environment the cloud agent runs in, for example by an `npm ci` step in `.github/workflows/copilot-setup-steps.yml`. GitHub does not document the folder the server starts in; the relative path below assumes the repository root:
 
 ```json
 {
@@ -42,7 +42,7 @@ The Copilot cloud agent takes its MCP servers from the repository settings on Gi
       "type": "local",
       "command": "node",
       "args": ["node_modules/loadwise/dist/bin/loadwise.js", "agent", "mcp"],
-      "tools": ["loadwise_check", "loadwise_read_report"]
+      "tools": ["loadwise_check", "loadwise_list_reports", "loadwise_read_report"]
     }
   }
 }
