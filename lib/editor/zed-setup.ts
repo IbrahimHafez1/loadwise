@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { renameWithRetry, writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
 import { absoluteSetting, type EditorServerCommand } from './setup-server.js';
+import { autoUpdateSettingLine, disableZedAutoUpdate } from './zed-settings.js';
 
 export const zedExtensionId = 'loadwise';
 // The manifest goes last so Zed never indexes a manifest without its module.
@@ -76,15 +77,22 @@ export interface ZedSetupPaths {
   packaged: string;
   /** Where to write the development extension when the package has no prebuilt module. */
   development: string;
+  /** Zed's user settings file. */
+  settings: string;
 }
 
 export function setupZed(paths: ZedSetupPaths, server: EditorServerCommand): string {
   registerServer(paths.zed, server);
   const launch = `Loadwise server: ${[server.command, ...server.args].join(' ')}`;
   if (fs.statSync(path.join(paths.packaged, 'extension.wasm'), { throwIfNoEntry: false })?.isFile()) {
+    // Opt out before installing: Zed would otherwise replace this copy with any registry extension using the same id.
+    const autoUpdate = disableZedAutoUpdate(paths.settings, zedExtensionId);
     const installed = installPackagedExtension(paths.zed, paths.packaged);
     return [
       `Installed the Loadwise Zed extension in ${installed}.`,
+      autoUpdate.status === 'manual'
+        ? `Warning: ${paths.settings} was left unchanged because ${autoUpdate.reason}. Add this setting so Zed never replaces the extension from its registry:\n${autoUpdateSettingLine(zedExtensionId)}`
+        : `Zed registry auto-updates are off for this extension in ${paths.settings}.`,
       launch,
       'Restart Zed, then open a supported file in a trusted project folder.',
     ].join('\n');

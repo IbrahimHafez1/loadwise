@@ -5,6 +5,7 @@ import { packagePath } from '../shared/package-root.js';
 import { writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
 import { absoluteSetting, editorDataDirectory, ensureEditorServer, type EditorServerCommand } from './setup-server.js';
 import { setupZed, zedDataDirectory } from './zed-setup.js';
+import { zedSettingsFile } from './zed-settings.js';
 
 function copyTemplate(relative: string, destination: string): void {
   const content = fs.readFileSync(packagePath('integrations', relative), 'utf8');
@@ -72,7 +73,12 @@ export async function setupConfiguredEditor(editor: 'zed' | 'sublime'): Promise<
   const root = editorDataDirectory();
   return editor === 'zed'
     ? setupZed(
-        { zed: zedDataDirectory(), packaged: packagePath('integrations', 'zed'), development: path.join(root, 'zed') },
+        {
+          zed: zedDataDirectory(),
+          packaged: packagePath('integrations', 'zed'),
+          development: path.join(root, 'zed'),
+          settings: zedSettingsFile(),
+        },
         server,
       )
     : prepareSublime(path.join(root, 'sublime', sublimePackage), server, sublimePackages());

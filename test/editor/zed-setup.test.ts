@@ -13,7 +13,12 @@ function fixture(context: { after(cleanup: () => void): void }, withModule: bool
   for (const file of ['extension.toml', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'src/lib.rs'])
     fs.writeFileSync(path.join(packaged, file), `packaged ${file}`);
   if (withModule) fs.writeFileSync(path.join(packaged, 'extension.wasm'), Buffer.from([0, 97, 115, 109]));
-  const paths = { zed: path.join(root, 'Zed data'), packaged, development: path.join(root, 'development') };
+  const paths = {
+    zed: path.join(root, 'Zed data'),
+    packaged,
+    development: path.join(root, 'development'),
+    settings: path.join(root, 'Zed config', 'settings.json'),
+  };
   const server = (version: string): EditorServerCommand => ({
     command: path.join(root, 'node dir', 'node'),
     args: [path.join(root, `servers ${version}`, 'loadwise.js'), 'lsp', '--stdio'],
@@ -31,6 +36,9 @@ test('Zed setup installs the prebuilt extension and records the server for runti
   assert.deepEqual([...fs.readFileSync(path.join(installed, 'extension.wasm'))], [0, 97, 115, 109]);
   assert.deepEqual(registered(), server('1'));
   assert.equal(fs.existsSync(paths.development), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(paths.settings, 'utf8')), {
+    auto_update_extensions: { loadwise: false },
+  });
 
   // An upgrade only rewrites the recorded server; the installed extension stays as it was.
   setupZed(paths, server('2'));
@@ -59,5 +67,6 @@ test('Zed setup prepares a development extension when the package has no prebuil
   assert.ok(output.includes(paths.development));
   assert.equal(fs.readFileSync(path.join(paths.development, 'src', 'lib.rs'), 'utf8'), 'packaged src/lib.rs');
   assert.equal(fs.existsSync(installed), false);
+  assert.equal(fs.existsSync(paths.settings), false);
   assert.deepEqual(registered(), server('1'));
 });
