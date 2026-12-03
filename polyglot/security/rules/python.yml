@@ -15,7 +15,198 @@ rule:
 id: python-unsafe-yaml-load
 language: Python
 severity: warning
-message: yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects. Use yaml.safe_load / yaml.safe_load_all or pass Loader=yaml.SafeLoader.
+message: This YAML load has no recognized safe loader. Use yaml.safe_load, yaml.safe_load_all or pass a PyYAML SafeLoader or BaseLoader.
+utils:
+  safe-loader-name:
+    regex: '^(?:C?SafeLoader|C?BaseLoader)$'
+  rebinds-loader:
+    any:
+      - kind: assignment
+      - kind: augmented_assignment
+      - kind: for_statement
+    has:
+      field: left
+      any:
+        - pattern: $BINDING
+        - kind: attribute
+          all:
+            - has:
+                field: object
+                pattern: $BINDING
+            - has:
+                field: attribute
+                pattern: $LOADER
+  loader-binding-scope:
+    any: [{ kind: function_definition }, { kind: class_definition }, { kind: lambda }]
+  bare-loader-parameter:
+    any:
+      - all: [{ kind: identifier }, { pattern: $BINDING }]
+      - all:
+          - any: [{ kind: list_splat_pattern }, { kind: dictionary_splat_pattern }]
+          - has:
+              kind: identifier
+              pattern: $BINDING
+  loader-parameter:
+    any:
+      - matches: bare-loader-parameter
+      - all:
+          - any: [{ kind: default_parameter }, { kind: typed_default_parameter }]
+          - has: { field: name, pattern: $BINDING }
+      - kind: typed_parameter
+        has:
+          matches: bare-loader-parameter
+  shadowed-loader:
+    any:
+      - inside:
+          kind: block
+          stopBy: end
+          inside:
+            kind: function_definition
+            field: body
+            any:
+              - has:
+                  field: parameters
+                  has:
+                    matches: loader-parameter
+              - has:
+                  field: body
+                  has:
+                    matches: rebinds-loader
+                    stopBy:
+                      matches: loader-binding-scope
+      - inside:
+          kind: class_definition
+          stopBy:
+            matches: loader-binding-scope
+          has:
+            field: body
+            has:
+              matches: rebinds-loader
+              stopBy:
+                matches: loader-binding-scope
+      - inside:
+          kind: module
+          stopBy: end
+          has:
+            matches: rebinds-loader
+            stopBy:
+              matches: loader-binding-scope
+  root-import-binding:
+    kind: identifier
+    pattern: $BINDING
+    not:
+      follows: { kind: identifier, stopBy: end }
+  pyyaml-module-import:
+    kind: import_statement
+    has:
+      any:
+        - kind: dotted_name
+          has:
+            matches: root-import-binding
+            regex: '^yaml$'
+        - kind: aliased_import
+          all:
+            - has: { field: name, regex: '^yaml$' }
+            - has: { field: alias, pattern: $BINDING }
+  binds-loader-import:
+    any:
+      - all:
+          - any: [{ kind: import_statement }, { kind: import_from_statement }]
+          - has:
+              not: { inside: { kind: import_from_statement, field: module_name } }
+              any:
+                - kind: aliased_import
+                  has: { field: alias, pattern: $BINDING }
+                - kind: dotted_name
+                  has: { matches: root-import-binding }
+      - kind: import_from_statement
+        has: { kind: wildcard_import }
+  # Capture the effective binding before classifying it so an earlier safe import cannot hide a replacement.
+  nearest-loader-import:
+    inside:
+      stopBy: end
+      follows:
+        stopBy: end
+        all:
+          - matches: binds-loader-import
+          - pattern: $LOADER_IMPORT
+  follows-pyyaml-module-import:
+    follows:
+      stopBy: end
+      all:
+        - pattern: $LOADER_IMPORT
+        - matches: pyyaml-module-import
+  imported-pyyaml-module:
+    kind: identifier
+    pattern: $BINDING
+    all:
+      - matches: nearest-loader-import
+      - any:
+          - all:
+              - inside:
+                  stopBy: end
+                  matches: follows-pyyaml-module-import
+              - not: { matches: shadowed-loader }
+          - inside:
+              stopBy: { matches: loader-binding-scope }
+              all:
+                - not: { matches: loader-binding-scope }
+                - matches: follows-pyyaml-module-import
+                - inside:
+                    kind: block
+                    inside: { kind: function_definition, field: body }
+                    not:
+                      has:
+                        matches: rebinds-loader
+                        stopBy: { matches: loader-binding-scope }
+  pyyaml-loader-import:
+    kind: import_from_statement
+    all:
+      - has: { field: module_name, regex: '^yaml$' }
+      - has:
+          any:
+            - kind: dotted_name
+              all:
+                - matches: safe-loader-name
+                - has: { pattern: $BINDING }
+            - kind: aliased_import
+              all:
+                - has: { field: name, matches: safe-loader-name }
+                - has: { field: alias, pattern: $BINDING }
+  safe-loader-value:
+    any:
+      - kind: attribute
+        all:
+          - has:
+              field: attribute
+              all:
+                - matches: safe-loader-name
+                - pattern: $LOADER
+          - has:
+              field: object
+              matches: imported-pyyaml-module
+      - kind: identifier
+        all:
+          - pattern: $BINDING
+          - matches: nearest-loader-import
+          - inside:
+              stopBy: end
+              follows:
+                stopBy: end
+                all:
+                  - pattern: $LOADER_IMPORT
+                  - matches: pyyaml-loader-import
+          - not:
+              matches: shadowed-loader
+  safe-loader-expression:
+    any:
+      - matches: safe-loader-value
+      - kind: parenthesized_expression
+        has:
+          matches: safe-loader-value
+          stopBy:
+            not:
+              kind: parenthesized_expression
 rule:
   any:
     - pattern: yaml.unsafe_load($$$ARGS)
@@ -25,26 +216,25 @@ rule:
             - pattern: yaml.load($$$ARGS)
             - pattern: yaml.load_all($$$ARGS)
         - not:
-            any:
-              - has:
-                  stopBy: end
-                  kind: keyword_argument
-                  regex: 'SafeLoader'
-              - has:
-                  kind: argument_list
-                  has:
-                    any:
-                      - kind: attribute
-                        regex: '^yaml\.C?SafeLoader$'
-                      - kind: identifier
-                        regex: '^C?SafeLoader$'
-                      - kind: parenthesized_expression
-                        has:
-                          any:
-                            - kind: attribute
-                              regex: '^yaml\.C?SafeLoader$'
-                            - kind: identifier
-                              regex: '^C?SafeLoader$'
+            has:
+              field: arguments
+              has:
+                any:
+                  - all:
+                      - nthChild:
+                          position: 2
+                          ofRule:
+                            not:
+                              kind: comment
+                      - matches: safe-loader-expression
+                  - kind: keyword_argument
+                    all:
+                      - has:
+                          field: name
+                          regex: '^Loader$'
+                      - has:
+                          field: value
+                          matches: safe-loader-expression
 
 ---
 id: python-subprocess-shell-true

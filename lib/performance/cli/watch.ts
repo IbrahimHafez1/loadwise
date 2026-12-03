@@ -55,6 +55,7 @@ function watchProject(configPath: string | undefined, { onResult, onError, polic
           ts.isCallExpression(node) ||
           ts.isNewExpression(node) ||
           ts.isTaggedTemplateExpression(node) ||
+          ts.isClassDeclaration(node) ||
           ts.isImportDeclaration(node) ||
           ts.isReturnStatement(node) ||
           ts.isPrefixUnaryExpression(node) ||
