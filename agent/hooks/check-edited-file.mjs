@@ -39,6 +39,12 @@ const COPILOT_CONTEXT_BYTES = 10_000;
 const CLINE_CONTEXT_CHARACTERS = 50_000;
 // Cline reports every tool; only tools that change files are checked.
 const CLINE_EDIT_TOOL = /edit|write|replace|patch|create/i;
+// Native hooks start with the first marker claim; a Claude-mode run that could be a duplicate waits this long so the
+// native run, which answers in the host's own format, always wins.
+const NATIVE_HOOK_FILES = ['.github/hooks/loadwise.json', '.cursor/hooks.json', '.devin/hooks.v1.json'];
+const YIELD_TO_NATIVE_MS = 400;
+// Fields only other hosts put in the payload; Claude Code's own payload has none of them.
+const FOREIGN_HOST_FIELDS = ['toolName', 'toolArgs', 'workspace_roots', 'cursor_version', 'prompt_id'];
 const interruptionSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const activeCheckers = new Set();
 let interrupted = false;
@@ -319,14 +325,18 @@ function editedPath(toolInput) {
   return toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? toolInput?.target_file;
 }
 
+const TRUNCATION_NOTE = '\n[truncated]';
+
+// The result, notes included, fits in `maxBytes`.
 function truncateUtf8(text, maxBytes) {
   if (Buffer.byteLength(text) <= maxBytes) return text;
-  return (
-    Buffer.from(text)
-      .subarray(0, maxBytes)
-      .toString('utf8')
-      .replace(/\uFFFD+$/, '') + '\n[truncated]'
-  );
+  const kept = Buffer.from(text).subarray(0, maxBytes - Buffer.byteLength(TRUNCATION_NOTE));
+  return kept.toString('utf8').replace(/\uFFFD+$/, '') + TRUNCATION_NOTE;
+}
+
+function truncateCharacters(text, maxCharacters) {
+  if (text.length <= maxCharacters) return text;
+  return text.slice(0, maxCharacters - TRUNCATION_NOTE.length) + TRUNCATION_NOTE;
 }
 
 // Each agent tool sends its own hook payload and reads its own response shape. The checks and the feedback text
@@ -369,7 +379,7 @@ const adapters = {
       CLINE_EDIT_TOOL.test(String(input?.tool_result?.name))
         ? [editedPath(parseToolInput(input?.tool_result?.input))]
         : [],
-    envelope: (feedback) => ({ context: feedback.slice(0, CLINE_CONTEXT_CHARACTERS) }),
+    envelope: (feedback) => ({ context: truncateCharacters(feedback, CLINE_CONTEXT_CHARACTERS) }),
   },
   // Cline VS Code extension: https://github.com/cline/cline (.clinerules/hooks/README.md)
   cline: {
@@ -379,7 +389,10 @@ const adapters = {
         ? [editedPath(parseToolInput(call?.parameters))]
         : [];
     },
-    envelope: (feedback) => ({ cancel: false, contextModification: feedback.slice(0, CLINE_CONTEXT_CHARACTERS) }),
+    envelope: (feedback) => ({
+      cancel: false,
+      contextModification: truncateCharacters(feedback, CLINE_CONTEXT_CHARACTERS),
+    }),
   },
   // https://developers.openai.com/codex/hooks (PostToolUse)
   codex: {
@@ -403,6 +416,32 @@ function dedupeWindowMs() {
   return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_DEDUPE_WINDOW_MS;
 }
 
+// A private folder per user, so another account cannot pre-create it, point it elsewhere or read the markers.
+function markerDirectory() {
+  if (process.env.LOADWISE_HOOK_MARKER_DIR) return process.env.LOADWISE_HOOK_MARKER_DIR;
+  const owner = typeof process.getuid === 'function' ? String(process.getuid()) : os.userInfo().username;
+  return path.join(os.tmpdir(), `loadwise-hook-${owner.replaceAll(/[^\w.-]/g, '_')}`);
+}
+
+function usableMarkerDirectory(directory) {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const info = fs.lstatSync(directory);
+  const ownedByUs = typeof process.getuid !== 'function' || info.uid === process.getuid();
+  return info.isDirectory() && ownedByUs;
+}
+
+function removeStaleMarkers(directory) {
+  for (const name of fs.readdirSync(directory)) {
+    // Another run can remove or replace an entry at any moment; one failure must not stop the sweep.
+    try {
+      const entry = path.join(directory, name);
+      if (Date.now() - fs.lstatSync(entry).mtimeMs > MARKER_RETENTION_MS) fs.rmSync(entry, { force: true });
+    } catch {
+      continue;
+    }
+  }
+}
+
 // True when another run of this script already took this exact edit (same absolute file, same content) recently.
 function isRepeatedEdit(filePath, cwd) {
   const windowMs = dedupeWindowMs();
@@ -410,21 +449,20 @@ function isRepeatedEdit(filePath, cwd) {
   try {
     const absolute = fs.realpathSync.native(path.resolve(cwd ?? process.cwd(), filePath));
     const key = createHash('sha256').update(absolute).update('\0').update(fs.readFileSync(absolute)).digest('hex');
-    const directory = process.env.LOADWISE_HOOK_MARKER_DIR ?? path.join(os.tmpdir(), 'loadwise-hook');
-    fs.mkdirSync(directory, { recursive: true });
-    for (const name of fs.readdirSync(directory)) {
-      const stale = Date.now() - fs.statSync(path.join(directory, name)).mtimeMs > MARKER_RETENTION_MS;
-      if (stale) fs.rmSync(path.join(directory, name), { force: true });
-    }
+    const directory = markerDirectory();
+    if (!usableMarkerDirectory(directory)) return false;
+    removeStaleMarkers(directory);
     const marker = path.join(directory, key.slice(0, 32));
     try {
-      // `wx` makes the claim atomic when two hooks start together.
-      fs.writeFileSync(marker, '', { flag: 'wx' });
+      // `wx` makes the claim atomic when two hooks start together, and it never follows a link at `marker`.
+      fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 });
       return false;
     } catch (error) {
       if (error?.code !== 'EEXIST') return false;
     }
-    if (Date.now() - fs.statSync(marker).mtimeMs >= windowMs) {
+    const existing = fs.lstatSync(marker);
+    if (!existing.isFile()) return false;
+    if (Date.now() - existing.mtimeMs >= windowMs) {
       fs.utimesSync(marker, new Date(), new Date());
       return false;
     }
@@ -434,18 +472,62 @@ function isRepeatedEdit(filePath, cwd) {
   }
 }
 
+function isForeignHostPayload(input) {
+  return typeof input === 'object' && input !== null && FOREIGN_HOST_FIELDS.some((field) => field in input);
+}
+
+function hasNativeHookFile(startDirectory) {
+  for (let directory = path.resolve(startDirectory); ; directory = path.dirname(directory)) {
+    if (NATIVE_HOOK_FILES.some((file) => fs.existsSync(path.join(directory, file)))) return true;
+    if (path.dirname(directory) === directory) return false;
+  }
+}
+
+// Copilot, Cursor and Devin also run Claude Code hook files. The run in the host's own mode answers in the format the
+// host reads, so the Claude-mode run steps aside: at once for another host's payload, after a short wait otherwise.
+async function yieldsToNativeHook(mode, input) {
+  if (mode !== 'claude' || dedupeWindowMs() === 0) return false;
+  if (isForeignHostPayload(input)) return true;
+  let waitNeeded = false;
+  try {
+    waitNeeded = hasNativeHookFile(input?.cwd ?? process.cwd());
+  } catch {
+    waitNeeded = false;
+  }
+  if (waitNeeded) await new Promise((resolve) => setTimeout(resolve, YIELD_TO_NATIVE_MS));
+  return false;
+}
+
+function isCheckedFile(filePath) {
+  const extension = path.extname(filePath).toLowerCase();
+  return (
+    SOURCE_EXTENSIONS.has(extension) ||
+    MARKUP_EXTENSIONS.has(extension) ||
+    POLYGLOT_EXTENSIONS.has(extension) ||
+    extension === '.sql' ||
+    DOCKERFILE_NAME.test(path.basename(filePath))
+  );
+}
+
 async function main() {
-  const adapter = adapters[process.argv[2] ?? 'claude'];
+  const mode = process.argv[2] ?? 'claude';
+  const adapter = adapters[mode];
   if (!adapter) return;
   const input = JSON.parse(readStdin());
+  if (await yieldsToNativeHook(mode, input)) return;
   const files = [...new Set(adapter.editedFiles(input).filter((file) => typeof file === 'string'))];
   const deadline = hookDeadline();
   const feedback = [];
   for (const filePath of files) {
     if (interrupted) return;
-    if (isRepeatedEdit(filePath, input?.cwd)) continue;
-    const result = await checkEditedFile(filePath, input?.cwd, deadline);
-    if (result) feedback.push(formatFeedback(result.projectRoot, result.relativeFile, result.findings));
+    // One unreadable or vanished file must not drop the feedback for the others in a patch.
+    try {
+      if (!isCheckedFile(filePath) || isRepeatedEdit(filePath, input?.cwd)) continue;
+      const result = await checkEditedFile(filePath, input?.cwd, deadline);
+      if (result) feedback.push(formatFeedback(result.projectRoot, result.relativeFile, result.findings));
+    } catch {
+      diagnostic('could not check the edited file');
+    }
   }
   if (feedback.length === 0) return;
   const response = JSON.stringify(adapter.envelope(feedback.join('\n\n')));

@@ -3,7 +3,8 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import os from 'node:os';
 import { setTimeout } from 'node:timers/promises';
 import { tempProject } from '../shared/temp-project.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
@@ -764,7 +765,7 @@ process.exit(1);
   const output = run({ path: 'src/a.ts' });
   assert.equal(output.status, 0, output.stderr);
   const { additionalContext } = JSON.parse(output.stdout);
-  assert.ok(Buffer.byteLength(additionalContext) <= 10 * 1024);
+  assert.ok(Buffer.byteLength(additionalContext) <= 10_000, String(Buffer.byteLength(additionalContext)));
   assert.match(additionalContext, /\[truncated\]$/);
   assert.match(additionalContext, /^loadwise found 1 issue/);
 
@@ -817,4 +818,108 @@ test('Cline modes ignore tools that do not change files, and Cursor accepts targ
     encoding: 'utf8',
   });
   assert.match(JSON.parse(cursor.stdout).additional_context, /#abc123/);
+});
+
+test('the Cline modes cap their context at 50,000 characters', (context) => {
+  const root = makeProject(
+    context,
+    `
+const findings = process.argv[2] === 'perf'
+  ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: ${JSON.stringify('x'.repeat(80_000))} }]
+  : [];
+console.log(JSON.stringify({ findings }));
+process.exit(1);
+`,
+  );
+  const file = path.join(root, 'src/a.ts');
+  const cli = spawnSync(process.execPath, [hookScript, 'cline-cli'], {
+    input: JSON.stringify({ tool_result: { name: 'editor', input: { filePath: file } } }),
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.ok(JSON.parse(cli.stdout).context.length <= 50_000);
+  assert.match(JSON.parse(cli.stdout).context, /\[truncated\]$/);
+  const extension = spawnSync(process.execPath, [hookScript, 'cline'], {
+    input: JSON.stringify({ postToolUse: { tool: 'write_to_file', parameters: { path: file } } }),
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.ok(JSON.parse(extension.stdout).contextModification.length <= 50_000);
+});
+
+function runHookAsync(mode: string, input: unknown, root: string, environment: NodeJS.ProcessEnv) {
+  return new Promise<string>((resolve) => {
+    const child = spawn(process.execPath, [hookScript, mode], {
+      cwd: root,
+      env: { ...process.env, ...environment },
+    });
+    let stdout = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.on('close', () => resolve(stdout));
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+test('when Copilot runs its own hook and the Claude hook together, the Copilot answer is the one produced', async (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  fs.mkdirSync(path.join(root, '.github/hooks'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.github/hooks/loadwise.json'), '{}');
+  const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: path.join(root, 'markers') };
+  const file = path.join(root, 'src/a.ts');
+  // Start the Claude-mode run first, in the shape Claude Code itself sends.
+  const claude = runHookAsync(
+    'claude',
+    { cwd: root, tool_name: 'Edit', tool_input: { file_path: file } },
+    root,
+    environment,
+  );
+  const copilot = runHookAsync('copilot', { cwd: root, toolName: 'edit', toolArgs: { path: file } }, root, environment);
+  const [claudeOutput, copilotOutput] = await Promise.all([claude, copilot]);
+  assert.equal(claudeOutput, '');
+  assert.match(JSON.parse(copilotOutput).additionalContext, /#abc123/);
+});
+
+test('the Claude mode steps aside at once for another host payload and still answers its own', async (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: path.join(root, 'markers') };
+  const file = path.join(root, 'src/a.ts');
+  const foreign = await runHookAsync(
+    'claude',
+    { cwd: root, tool_name: 'Edit', tool_input: { file_path: file }, cursor_version: '2.0' },
+    root,
+    environment,
+  );
+  assert.equal(foreign, '');
+  const own = await runHookAsync('claude', { cwd: root, tool_name: 'Edit', tool_input: { file_path: file } }, root, {
+    ...environment,
+    LOADWISE_HOOK_MARKER_DIR: path.join(root, 'other-markers'),
+  });
+  assert.match(JSON.parse(own).reason, /#abc123/);
+});
+
+test('the repeat guard ignores unchecked files, uses a private per-user folder and keeps one bad file from hiding others', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const temp = path.join(root, 'tmp');
+  fs.mkdirSync(temp);
+  const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', TMPDIR: temp, TEMP: temp, TMP: temp };
+  const run = (input: unknown, mode = 'codex') =>
+    spawnSync(process.execPath, [hookScript, mode], {
+      input: JSON.stringify(input),
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, ...environment },
+    });
+  const owner = typeof process.getuid === 'function' ? String(process.getuid()) : os.userInfo().username;
+  const markerFolder = path.join(fs.realpathSync(temp), `loadwise-hook-${owner.replaceAll(/[^\w.-]/g, '_')}`);
+
+  run({ cwd: root, tool_name: 'Edit', tool_input: { file_path: 'src/notes.md' } }, 'claude');
+  assert.equal(fs.existsSync(markerFolder), false, 'a markdown edit is not checked, so it claims nothing');
+
+  // The first patch entry does not exist; the second still gets its feedback, and its marker is claimed.
+  const patch = '*** Begin Patch\n*** Add File: src/missing.ts\n*** Update File: src/a.ts\n*** End Patch\n';
+  const output = run({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  assert.equal(output.status, 0, output.stderr);
+  assert.match(output.stdout, /#abc123/);
+  assert.equal(fs.readdirSync(markerFolder).length, 1);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(markerFolder).mode & 0o077, 0);
 });
