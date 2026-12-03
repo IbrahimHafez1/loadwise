@@ -66,6 +66,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'csharp-process-start': 'medium',
   'database-error-in-response': 'medium',
   'dependency-known-vulnerability': 'medium',
+  'discarded-signature-verification-result': 'high',
   'dockerfile-add-remote-url': 'medium',
   'dockerfile-runs-as-root': 'medium',
   'dockerfile-secret-in-build': 'high',

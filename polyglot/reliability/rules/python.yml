@@ -82,6 +82,14 @@ rule:
                         matches: unpacked-default-write
                         stopBy:
                           not: { matches: unpacking-target }
+              # Python evaluates the value first. A lambda body has its own scope, but its defaults are eager.
+              - not:
+                  has:
+                    field: right
+                    has:
+                      kind: named_expression
+                      has: { field: name, pattern: $PARAM }
+                      stopBy: { inside: { kind: lambda, field: body } }
     - inside:
         kind: block
         inside:
@@ -124,7 +132,6 @@ constraints:
     {
       regex: '^(append|extend|insert|remove|pop|clear|reverse|sort|update|setdefault|popitem|add|discard|difference_update|intersection_update|symmetric_difference_update)$',
     }
-
 ---
 id: python-requests-without-timeout
 language: Python
