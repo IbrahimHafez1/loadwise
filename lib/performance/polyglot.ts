@@ -126,7 +126,7 @@ async function applyIgnoreFilter(
   return { inputs: filteredInputs, explicitFiles: filteredExplicit };
 }
 
-async function retryRules(configPath: string, language: string) {
+async function retryRules(configPath: string, language: string, disabledRules: readonly string[]) {
   const name = language.toLowerCase();
   // A rule set may cover fewer languages than the scan globs, so a language without rules retries the parse check alone.
   const rule = await fs.promises
@@ -142,7 +142,12 @@ async function retryRules(configPath: string, language: string) {
     rule: { kind: 'ERROR' },
     message: 'The parser encountered invalid or unsupported syntax.',
   };
-  return rule + '\n---\n' + JSON.stringify(error);
+  // ast-grep applies severity flags to project rules, but inline retry rules need to be omitted.
+  if (!disabledRules.length) return rule + '\n---\n' + JSON.stringify(error);
+  const enabled = rule
+    .split(/^---[ \t]*\r?$/m)
+    .filter((document) => !disabledRules.includes(/^id:[ \t]*(\S+)/m.exec(document)?.[1] ?? ''));
+  return [...enabled, JSON.stringify(error)].join('\n---\n');
 }
 
 const requestBudgetReviewReasons = new Map([
@@ -228,6 +233,7 @@ async function finalizePolyglotFindings(
   configPath: string,
   findings: PolyglotFinding[],
   evidence: ReadonlyMap<string, AstGrepMatch[]>,
+  disabledRules: readonly string[],
 ): Promise<{ findings: PolyglotFinding[]; skippedFiles: SkippedFile[] }> {
   const replacedFiles = new Set<string>();
   const recoveredFindings: PolyglotFinding[] = [];
@@ -245,7 +251,7 @@ async function finalizePolyglotFindings(
     const retry = await retryCompatibility(
       binary,
       configPath,
-      (language) => retryRules(configPath, language),
+      (language) => retryRules(configPath, language, disabledRules),
       path.resolve(file),
       matches,
     );
@@ -283,8 +289,8 @@ async function scanPolyglot(
   configPath: string,
   paths: readonly string[],
   isIgnored?: IgnoreCheck,
-  sourceExtensions: ReadonlySet<string> = extensions,
   disabledRules: readonly string[] = [],
+  sourceExtensions: ReadonlySet<string> = extensions,
 ): Promise<PolyglotScan> {
   if (!paths.length) throw new Error('Pass at least one source file or directory to polyglot.');
   const resolved = await resolveInputs(paths, sourceExtensions);
@@ -373,7 +379,7 @@ async function scanPolyglot(
     if (child.exitCode === null && child.signalCode === null) child.kill();
     throw error;
   }
-  const finalized = await finalizePolyglotFindings(binary, configPath, findings, evidence);
+  const finalized = await finalizePolyglotFindings(binary, configPath, findings, evidence, disabledRules);
   for (const skipped of finalized.skippedFiles) {
     scanned.delete(path.resolve(skipped.file));
     skippedFiles.push(skipped);
@@ -400,8 +406,8 @@ async function checkPolyglot(
     configByPillar[pillar],
     paths,
     isIgnored,
-    pillar === 'performance' ? performanceExtensions : reliabilityExtensions,
     disabledRules,
+    pillar === 'performance' ? performanceExtensions : reliabilityExtensions,
   );
 }
 
