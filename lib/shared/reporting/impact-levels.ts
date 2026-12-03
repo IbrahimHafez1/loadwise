@@ -24,7 +24,7 @@ function parseMinImpact(value: unknown): ImpactLevel | undefined {
 }
 
 function annotateImpact(findings: Finding[], impactByRule: Readonly<Record<string, ImpactLevel>>) {
-  for (const finding of findings) finding.impactLevel = impactByRule[finding.ruleId];
+  for (const finding of findings) finding.impactLevel = impactByRule[finding.ruleId] ?? finding.impactLevel;
   return findings;
 }
 

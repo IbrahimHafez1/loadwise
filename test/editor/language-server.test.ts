@@ -169,6 +169,85 @@ function codes(diagnostics: readonly unknown[] | undefined): unknown[] {
   return (diagnostics ?? []).map((diagnostic) => record(diagnostic).code);
 }
 
+test('the editor publishes project rule diagnostics and refreshes after a pack edit', async (context) => {
+  const packFile = 'team.loadwise-rules.json';
+  const ruleId = 'project-example--no-legacy';
+  const pack = (moduleName: string) =>
+    JSON.stringify({
+      version: 1,
+      namespace: 'example',
+      rules: [
+        { id: 'no-legacy', kind: 'forbid-static-import', module: moduleName, message: 'Use the current library.' },
+      ],
+    });
+  const workspace = createWorkspace(temporaryBase(), 'project-pack', {
+    'package.json': '{}',
+    'main.ts': "import 'legacy';\nexport {};",
+    'loadwise.config.json': JSON.stringify({ checkers: ['maint'], rulePacks: [packFile], rules: { [ruleId]: 'warn' } }),
+    [packFile]: pack('legacy'),
+  });
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: packagePath('dist/bin/loadwise.js'), useProjectCheckers: true } },
+  });
+  const file = fileUri(workspace, 'main.ts');
+  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a project rule diagnostic');
+  fs.writeFileSync(path.join(workspace.root, packFile), pack('other'));
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, packFile), type: 2 }] });
+  await until(() => client.diagnostics.get(file)?.length === 0, 'the old project rule diagnostic to clear');
+});
+
+test('a parent policy edit rescans a nested workspace with its default checkers', async (context) => {
+  const base = temporaryBase();
+  const workspace = createWorkspace(base, 'web', {
+    'package.json': '{}',
+    'main.ts': "import 'legacy';\nexport {};",
+    'loadwise.config.json': JSON.stringify({ extends: '../shared-policy.json' }),
+  });
+  const ruleId = 'project-example--no-legacy';
+  const parent = path.join(base, 'shared-policy.json');
+  const policy = (level: string) =>
+    JSON.stringify({ checkers: ['sec'], rulePacks: ['team.loadwise-rules.json'], rules: { [ruleId]: level } });
+  fs.mkdirSync(path.join(base, '.git'));
+  fs.writeFileSync(parent, policy('warn'));
+  fs.writeFileSync(
+    path.join(base, 'team.loadwise-rules.json'),
+    JSON.stringify({
+      version: 1,
+      namespace: 'example',
+      rules: [{ id: 'no-legacy', kind: 'forbid-static-import', module: 'legacy', message: 'Use the current library.' }],
+    }),
+  );
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: packagePath('dist/bin/loadwise.js') } },
+    clientCapabilities: {
+      ...capabilities,
+      workspace: {
+        ...capabilities.workspace,
+        didChangeWatchedFiles: { dynamicRegistration: true, relativePatternSupport: true },
+      },
+    },
+  });
+  const file = fileUri(workspace, 'main.ts');
+  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a diagnostic from default maint');
+  await until(
+    () =>
+      client.serverRequests.some(
+        ({ method, params }) =>
+          method === 'client/registerCapability' &&
+          JSON.stringify(params).includes(
+            JSON.stringify({ baseUri: pathToFileURL(base).href, pattern: path.basename(parent) }),
+          ),
+      ),
+    'the exact parent policy watcher',
+  );
+  fs.writeFileSync(parent, policy('off'));
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: pathToFileURL(parent).href, type: 2 }] });
+  await until(() => client.diagnostics.get(file)?.length === 0, 'the diagnostic to clear after editing the parent');
+  fs.writeFileSync(parent, policy('warn'));
+  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: pathToFileURL(parent).href, type: 2 }] });
+  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'the default maint diagnostic to return');
+});
+
 function startLine(value: unknown): unknown {
   return record(record(record(value).range).start).line;
 }

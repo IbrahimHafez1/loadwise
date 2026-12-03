@@ -1,4 +1,5 @@
 import type { Finding } from '../../shared/types.js';
+import type { DeclarativeImportRule } from '../../shared/declarative-rule-packs.js';
 import type { DataAccessPolicy, AnalysisLimits } from './policy.js';
 import type { ExtractedImplementations } from './duplicates.js';
 import type { ModuleEdge } from './module-graph.js';
@@ -21,6 +22,7 @@ export type SourceRead =
 /** What `analyzeSource` needs besides the file itself. */
 export interface AnalysisOptions {
   dataAccess?: DataAccessPolicy;
+  declarativeRules?: readonly DeclarativeImportRule[];
   limits?: AnalysisLimits;
   indexIdentifiers?: boolean;
   disk?: SourceRead;

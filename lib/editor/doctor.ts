@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { executable } from '../performance/engine/native-runtime.js';
-import { configFileName, parseConfigFile } from '../shared/config.js';
+import { configFileName, loadEditorConfigFile } from '../shared/config.js';
 import { packageManifest } from '../shared/package-root.js';
 import { terminalSafe } from '../shared/system/terminal-safe.js';
 import {
@@ -31,7 +31,7 @@ function configStatus(directory: string, resolvePath: ReturnType<typeof projectP
     if (resolved === undefined || !fs.statSync(resolved, { throwIfNoEntry: false })?.isFile()) {
       return { file: null, checkers: null };
     }
-    const { config } = parseConfigFile(filename, fs.readFileSync(resolved, 'utf8'));
+    const { config } = loadEditorConfigFile(filename, fs.readFileSync(resolved, 'utf8'), directory);
     return {
       file: displayPath(directory, filename),
       checkers: config.checkers ?? null,
