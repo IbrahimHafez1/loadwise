@@ -43,7 +43,7 @@ const cacheableExitCodes = new Set([0, 1]);
 
 const stats = { hits: 0, misses: 0, bypasses: 0 };
 let toolFingerprint: string | undefined;
-type InputSnapshot = { fingerprint: string; coversWorkspaces(directory: string): boolean };
+type InputSnapshot = { fingerprint: string; workspaceInstallFingerprint(directory: string): string | undefined };
 let launchFingerprints: Map<string, InputSnapshot | undefined> | undefined;
 
 export function withSharedInputFingerprint<Result>(launch: () => Result): Result {
@@ -124,7 +124,7 @@ const projectConfigNames = ['tsconfig.json', 'jsconfig.json', 'pnpm-workspace.ya
 const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
 const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
 
-function addConfigDirectories(directories: Set<string>, directory: string): void {
+function addAncestorDirectories(directories: Set<string>, directory: string): void {
   for (let folder = directory; !directories.has(folder); folder = path.posix.dirname(folder)) {
     directories.add(folder);
   }
@@ -147,9 +147,9 @@ function hashIgnoredProjectConfigs(
   names: ReadonlySet<string>,
 ): void {
   const directories = new Set(['.']);
-  addConfigDirectories(directories, relativeCwd || '.');
+  addAncestorDirectories(directories, relativeCwd || '.');
   for (const name of names) {
-    if (projectInputs.test(name)) addConfigDirectories(directories, path.posix.dirname(name));
+    if (projectInputs.test(name)) addAncestorDirectories(directories, path.posix.dirname(name));
   }
   for (const directory of directories) {
     for (const configName of projectConfigNames) {
@@ -161,11 +161,27 @@ function hashIgnoredProjectConfigs(
   }
 }
 
-// Declared workspace globs are expanded on disk and can select a separate repository ignored by
-// the outer Git listing. Share these checks across pillars using the same input snapshot.
-function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputSnapshot['coversWorkspaces'] {
+function hashInstallMarkers(topLevel: string, selectedDirectories: readonly string[]): string {
+  const directories = new Set(['.']);
+  for (const directory of selectedDirectories) {
+    const relative = path.relative(topLevel, directory).split(path.sep).join('/');
+    addAncestorDirectories(directories, relative || '.');
+  }
+  const hash = crypto.createHash('sha256');
+  for (const directory of directories) {
+    for (const marker of installMarkers) {
+      const stat = fs.statSync(path.join(topLevel, directory, marker), { throwIfNoEntry: false });
+      if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
+    }
+  }
+  return hash.digest('hex');
+}
+
+// Declared workspace globs can select separate repositories omitted from the outer Git listing.
+// Only fingerprint their installs once source coverage has been established for all selected packages.
+function workspaceInstalls(topLevel: string, names: ReadonlySet<string>): InputSnapshot['workspaceInstallFingerprint'] {
   const checkedAncestors = new Set([path.normalize(topLevel)]);
-  const coveredDirectories = new Map<string, boolean>();
+  const fingerprints = new Map<string, string | undefined>();
   const coveredByRepository = (directory: string): boolean => {
     const canonical = fs.realpathSync.native(directory);
     const relative = path.relative(topLevel, canonical);
@@ -180,22 +196,23 @@ function workspaceCoverage(topLevel: string, names: ReadonlySet<string>): InputS
     return true;
   };
   return (directory) => {
-    const earlier = coveredDirectories.get(directory);
-    if (earlier !== undefined) return earlier;
-    let covered = false;
+    if (fingerprints.has(directory)) return fingerprints.get(directory);
+    let fingerprint: string | undefined;
     try {
       const canonical = fs.realpathSync.native(directory);
-      covered =
-        coveredByRepository(canonical) &&
-        declaredWorkspaceDirectories(canonical).every((workspace) => {
+      if (coveredByRepository(canonical)) {
+        const workspaces = declaredWorkspaceDirectories(canonical);
+        const covered = workspaces.every((workspace) => {
           const manifest = path.relative(topLevel, path.join(workspace, 'package.json')).split(path.sep).join('/');
           return names.has(manifest) && coveredByRepository(workspace);
         });
+        if (covered) fingerprint = hashInstallMarkers(topLevel, [canonical, ...workspaces]);
+      }
     } catch {
-      // Let the checker handle invalid or unreadable workspace paths and manifests.
+      // Let the checker run without caching if workspace or install coverage cannot be established.
     }
-    coveredDirectories.set(directory, covered);
-    return covered;
+    fingerprints.set(directory, fingerprint);
+    return fingerprint;
   };
 }
 
@@ -228,15 +245,11 @@ function inputFingerprint(cwd: string): InputSnapshot | undefined {
       const candidate = path.join(directory, configName);
       if (fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()) unindexedConfigs.add(candidate);
     }
-    for (const marker of installMarkers) {
-      const stat = fs.statSync(path.join(directory, marker), { throwIfNoEntry: false });
-      if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
-    }
   }
   for (const filename of [...unindexedConfigs].sort()) {
     hash.update(`\0config\0${filename}\0${fileHash(filename)}`);
   }
-  return { fingerprint: hash.digest('hex'), coversWorkspaces: workspaceCoverage(topLevel, names) };
+  return { fingerprint: hash.digest('hex'), workspaceInstallFingerprint: workspaceInstalls(topLevel, names) };
 }
 
 const maxHashedFileBytes = 16 * 1024 * 1024;
@@ -337,10 +350,11 @@ function namedArgumentEntries(
   } catch {
     return undefined;
   }
-  if (stat?.isDirectory() && !inputs.coversWorkspaces(absolute)) return undefined;
   if (stat?.isDirectory()) {
+    const install = inputs.workspaceInstallFingerprint(absolute);
+    if (install === undefined) return undefined;
     const fingerprint = directoryConfigFingerprint(absolute, directory);
-    return fingerprint === undefined ? undefined : [fingerprint];
+    return fingerprint === undefined ? undefined : [fingerprint, install];
   }
   const flag = candidate === arg ? args[index - 1] : arg.split('=')[0];
   const namedProject = flag === '-p' || flag === '--project';
@@ -376,7 +390,9 @@ function cacheKey(
     launchFingerprints.set(directory, inputFingerprint(directory));
   }
   const inputs = launchFingerprints ? launchFingerprints.get(directory) : inputFingerprint(directory);
-  if (!inputs?.coversWorkspaces(directory)) return undefined;
+  if (!inputs) return undefined;
+  const cwdInstall = inputs.workspaceInstallFingerprint(directory);
+  if (cwdInstall === undefined) return undefined;
   const environment = Object.keys(process.env)
     .filter((name) => name.startsWith('LOADWISE_') && name !== 'LOADWISE_NO_CACHE')
     .sort()
@@ -397,6 +413,7 @@ function cacheKey(
     packFingerprint,
     environment,
     inputs.fingerprint,
+    cwdInstall,
   ];
   return { key: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex'), packFingerprint };
 }
