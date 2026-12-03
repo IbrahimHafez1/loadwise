@@ -70,18 +70,22 @@ async function runPolyglot(
     json: { type: 'boolean' },
     'min-impact': { type: 'string' },
     'loadwise-config': { type: 'string' },
+    'include-contextual': { type: 'boolean', default: false },
   });
   if (values.help) {
     const checker = pillar === 'reliability' ? 'rel' : 'perf';
     return showHelp(
-      `Usage: loadwise ${checker} polyglot <paths...> [--json] [--min-impact <level>] [--loadwise-config <file>]\n` +
+      `Usage: loadwise ${checker} polyglot <paths...> [--json] [--include-contextual] [--min-impact <level>] [--loadwise-config <file>]\n` +
         'Check non-JavaScript files or directories. Requires the optional ast-grep binary.',
     );
   }
   parseMinImpact(values['min-impact']);
   if (!positionals.length) throw new Error('Pass at least one file or directory to polyglot.');
   const settings = loadSettings({ directory: process.cwd(), explicit: values['loadwise-config'] });
-  const result = await (await import('./polyglot.js')).checkPolyglot(positionals, pillar, settings.isIgnored);
+  const advisoryEnabled = (ruleId: string) => Boolean(values['include-contextual']) && settings.mayEnableRule(ruleId);
+  const result = await (
+    await import('./polyglot.js')
+  ).checkPolyglot(positionals, pillar, settings.isIgnored, advisoryEnabled);
   // The renderer checks skipped-file arrays for exit status. Successful polyglot JSON retains its numeric zero.
   const printable: Omit<PolyglotScan, 'skippedFiles'> = result;
   if (!values.json) {
