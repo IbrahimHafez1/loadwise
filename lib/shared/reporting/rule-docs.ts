@@ -2,7 +2,7 @@ import { pillarOfRule } from '../rule-registry.js';
 import type { PillarName } from '../types/pillar-name.js';
 
 const repositoryUrl = 'https://github.com/IbrahimHafez1/loadwise';
-const rulePagesUrl = `${repositoryUrl}/blob/main/docs/rules`;
+const rulePagesUrl = 'https://loadwise.mintlify.app/rules';
 const categorizedCheckers: ReadonlySet<PillarName> = new Set([
   'accessibility',
   'maintainability',
@@ -19,7 +19,7 @@ function ruleDocUrl(ruleId: string): string | undefined {
   const checker = pillarOfRule(ruleId);
   if (!checker || undocumentedRules.has(ruleId)) return undefined;
   const directory = categorizedCheckers.has(checker) ? `${checker}/` : '';
-  return `${rulePagesUrl}/${directory}${ruleId}.md`;
+  return `${rulePagesUrl}/${directory}${ruleId}`;
 }
 
 export { repositoryUrl, ruleDocUrl, undocumentedRules };
