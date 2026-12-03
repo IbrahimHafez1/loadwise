@@ -44,6 +44,7 @@ import { checkOrmQuery } from './orm/orm-queries.js';
 import { createTransactionLoopCheck } from './orm/typeorm-transaction-loops.js';
 import { checkPromiseAwait } from './async/awaits.js';
 import { checkSortExtreme } from './collections/sort-extreme.js';
+import { checkRebuiltRegExp, fixedRegExpRuleId } from './collections/regex-allocation.js';
 import { checkNextPageFetches } from './frontend/next-fetch-waterfall.js';
 import { checkNodeBlockingCall, flushBlockingCalls } from './request/node-fs.js';
 import { checkPoolCreation } from './datastores/pooling.js';
@@ -154,6 +155,7 @@ function scanFile(
   if (isVendoredMinified(sourceFile.fileName)) return [];
   const checker = program.getTypeChecker();
   const findings: Finding[] = [];
+  const checkRegExp = policy?.performanceRuleEnabled?.(fixedRegExpRuleId, sourceFile.fileName) !== false;
   const checkDrizzle = includesDrizzle(program);
   const hasLastInsertId = checkDrizzle && /last_insert_id/i.test(sourceFile.text);
   const pendingBlockingCalls: CallExpression[] | undefined = checker.getSymbolsAtLocations ? [] : undefined;
@@ -241,6 +243,7 @@ function scanFile(
     } else if (ts.isNewExpression(node)) {
       checkPoolCreation(node, context);
       checkAwsClient(node, context);
+      if (checkRegExp) checkRebuiltRegExp(node, context);
     } else if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
       checkCollectionAssignment(node, context);
       checkCacheAssignment(node, context);
