@@ -33,16 +33,26 @@ const duplicatedSource = Array.from({ length: 3 }, (_unused, index) =>
 // Each test gets its own cache folder, so it never reads or fills the user's cache.
 function isolateCache(context: TestContext) {
   const cacheRoot = createTempDirectory('loadwise-scan-cache-', os.tmpdir());
-  const saved = { LOCALAPPDATA: process.env.LOCALAPPDATA, XDG_CACHE_HOME: process.env.XDG_CACHE_HOME };
+  const variables = [
+    'LOCALAPPDATA',
+    'XDG_CACHE_HOME',
+    'LOADWISE_NO_CACHE',
+    'LOADWISE_SCAN_CACHE_DEBUG',
+    'LOADWISE_SCAN_CACHE_ROOT',
+    'LOADWISE_SCAN_CACHE_MAX_ENTRIES',
+  ];
+  const saved = variables.map((name) => [name, process.env[name]] as const);
+  for (const name of variables) delete process.env[name];
   process.env.LOCALAPPDATA = cacheRoot;
   process.env.XDG_CACHE_HOME = cacheRoot;
   context.after(() => {
-    for (const [name, value] of Object.entries(saved)) {
+    for (const [name, value] of saved) {
       if (value === undefined) delete process.env[name];
       else process.env[name] = value;
     }
     removeTempDirectory(cacheRoot);
   });
+  return cacheRoot;
 }
 
 function project(context: TestContext, { git = true } = {}) {
@@ -611,4 +621,177 @@ test('an empty cache environment variable uses the user cache directory', (conte
   const override = path.join(directory, 'configured');
   assert.equal(cachePath(override), process.platform === 'darwin' ? fallback : path.join(override, 'loadwise'));
   assert.deepEqual(fs.readdirSync(directory), []);
+});
+
+test('cache diagnostics distinguish a warm replay, fresh execution and bypass without reshaping the report', async (context) => {
+  const cacheRoot = isolateCache(context);
+  const root = project(context);
+  const debug = context.mock.method(console, 'error', () => {});
+  const cachePath = path.join(cacheRoot, 'scan-results');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => {
+      executions++;
+      return { code: 0, stdout: '{"findings":[]}', stderr: '' };
+    });
+  const first = await scan();
+  assert.equal(debug.mock.callCount(), 0);
+
+  process.env.LOADWISE_SCAN_CACHE_DEBUG = '1';
+  assert.deepEqual(await scan(), first);
+  assert.equal(executions, 1);
+  assert.match(String(debug.mock.calls[0].arguments[0]), /scan cache hit for perf/);
+  assert.ok(String(debug.mock.calls[0].arguments[0]).includes(JSON.stringify(cachePath)));
+
+  fs.appendFileSync(path.join(root, 'math.ts'), '\nexport const helper = 2;\n');
+  assert.deepEqual(await scan(), first);
+  assert.equal(executions, 2);
+  assert.match(String(debug.mock.calls[1].arguments[0]), /scan cache miss for perf/);
+
+  process.env.LOADWISE_NO_CACHE = '1';
+  assert.deepEqual(await scan(), first);
+  assert.equal(executions, 3);
+  assert.match(String(debug.mock.calls[2].arguments[0]), /scan cache bypass for perf.*LOADWISE_NO_CACHE/);
+});
+
+test('scan cache retention applies least-recent reuse across projects and isolates separately configured roots', async (context) => {
+  const isolated = isolateCache(context);
+  const firstRoot = path.join(isolated, 'first');
+  const secondRoot = path.join(isolated, 'second');
+  const results = path.join(firstRoot, 'scan-results');
+  fs.mkdirSync(results, { recursive: true, mode: 0o700 });
+  fs.writeFileSync(path.join(firstRoot, 'advisories.json'), 'advisories');
+  fs.writeFileSync(path.join(results, 'notes.json'), 'notes');
+
+  process.env.LOADWISE_SCAN_CACHE_ROOT = firstRoot;
+  process.env.LOADWISE_SCAN_CACHE_MAX_ENTRIES = '2';
+  const projects = [project(context), project(context), project(context)];
+  let executions = 0;
+  const scan = (directory: string) =>
+    cachedRun(['perf', '--json'], directory, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan(projects[0])).stdout, '1');
+  assert.equal((await scan(projects[1])).stdout, '2');
+  const old = new Date(0);
+  for (const entry of fs.readdirSync(results)) fs.utimesSync(path.join(results, entry), old, old);
+  assert.equal((await scan(projects[0])).stdout, '1');
+  assert.equal((await scan(projects[2])).stdout, '3');
+  assert.equal(fs.readdirSync(results).length, 3);
+  assert.equal((await scan(projects[0])).stdout, '1');
+  assert.equal((await scan(projects[1])).stdout, '4');
+  assert.equal(fs.readFileSync(path.join(firstRoot, 'advisories.json'), 'utf8'), 'advisories');
+  assert.equal(fs.readFileSync(path.join(results, 'notes.json'), 'utf8'), 'notes');
+
+  process.env.LOADWISE_SCAN_CACHE_ROOT = secondRoot;
+  assert.equal((await scan(projects[0])).stdout, '5');
+  assert.equal(fs.readdirSync(path.join(secondRoot, 'scan-results')).length, 1);
+});
+
+test('an unignored cache root inside the project stays warm while ordinary project inputs still invalidate it', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const cacheRoot = path.join(root, 'local-cache');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  assert.equal((await scan()).stdout, '1');
+  fs.appendFileSync(path.join(root, 'math.ts'), '\nexport const updated = 2;\n');
+  assert.equal((await scan()).stdout, '2');
+  fs.writeFileSync(path.join(cacheRoot, 'scan-results', 'note.json'), '{}');
+  assert.equal((await scan()).stdout, '3');
+  assert.equal((await scan()).stdout, '3');
+  const tracked = path.join(cacheRoot, 'scan-results', 'a'.repeat(64) + '.json');
+  fs.writeFileSync(tracked, '{}');
+  const stage = spawnSync('git', ['add', '--', tracked], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(stage.status, 0, stage.stderr);
+  assert.equal((await scan()).stdout, '4');
+});
+
+test('a linked scan-results directory bypasses the cache without writing to its target', async (context) => {
+  const isolated = isolateCache(context);
+  const cacheRoot = path.join(isolated, 'cache');
+  const external = path.join(isolated, 'untouched');
+  fs.mkdirSync(cacheRoot);
+  fs.mkdirSync(external);
+  fs.symlinkSync(external, path.join(cacheRoot, 'scan-results'), 'junction');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  const root = project(context);
+  const before = counts();
+  const result = await cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: 'fresh', stderr: '' }));
+  assert.equal(result.stdout, 'fresh');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
+  assert.deepEqual(fs.readdirSync(external), []);
+});
+
+test('a hard-linked cache entry is neither replayed nor changed', async (context) => {
+  const isolated = isolateCache(context);
+  const cacheRoot = path.join(isolated, 'cache');
+  const results = path.join(cacheRoot, 'scan-results');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  const root = project(context);
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  const entry = path.join(results, fs.readdirSync(results)[0]);
+  const retained = path.join(isolated, 'retained.json');
+  const original = fs.readFileSync(entry, 'utf8');
+  fs.renameSync(entry, retained);
+  fs.linkSync(retained, entry);
+  const old = new Date(0);
+  fs.utimesSync(retained, old, old);
+  assert.equal((await scan()).stdout, '2');
+  assert.equal(fs.readFileSync(retained, 'utf8'), original);
+  assert.equal(fs.statSync(retained).mtimeMs, old.getTime());
+});
+
+test('retention leaves tracked cache records and unrelated report-shaped files untouched', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const cacheRoot = path.join(root, 'local-cache');
+  const results = path.join(cacheRoot, 'scan-results');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  process.env.LOADWISE_SCAN_CACHE_MAX_ENTRIES = '1';
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  const tracked = path.join(results, fs.readdirSync(results)[0]);
+  const trackedContents = fs.readFileSync(tracked, 'utf8');
+  const add = spawnSync('git', ['add', '--', tracked], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(add.status, 0, add.stderr);
+
+  const ordinary = path.join(results, 'a'.repeat(64) + '.json');
+  const ordinaryContents = JSON.stringify({ code: 0, stdout: 'notes', stderr: '' });
+  fs.writeFileSync(ordinary, ordinaryContents, { mode: 0o600 });
+  const old = new Date(0);
+  fs.utimesSync(tracked, old, old);
+  fs.utimesSync(ordinary, old, old);
+
+  assert.equal((await scan()).stdout, '2');
+  fs.appendFileSync(path.join(root, 'math.ts'), '\nexport const updated = 2;\n');
+  assert.equal((await scan()).stdout, '3');
+  assert.equal(fs.readFileSync(tracked, 'utf8'), trackedContents);
+  assert.equal(fs.readFileSync(ordinary, 'utf8'), ordinaryContents);
+  assert.equal(fs.readdirSync(results).length, 3);
+  assert.equal((await scan()).stdout, '3');
+
+  fs.writeFileSync(ordinary, ordinaryContents + '\n');
+  assert.equal((await scan()).stdout, '4');
+});
+
+test('a writable shared custom root bypasses the cache on ownership-aware platforms', async (context) => {
+  if (!process.getuid) return context.skip('File ACLs are platform-specific.');
+  const isolated = isolateCache(context);
+  const cacheRoot = path.join(isolated, 'shared');
+  fs.mkdirSync(cacheRoot);
+  fs.chmodSync(cacheRoot, 0o777);
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  const root = project(context);
+  const before = counts();
+  await cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: 'fresh', stderr: '' }));
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
+  assert.deepEqual(fs.readdirSync(cacheRoot), []);
 });
