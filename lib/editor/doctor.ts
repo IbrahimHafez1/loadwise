@@ -13,7 +13,7 @@ import {
   selectWorkspaces,
   type WorkspaceDirectory,
 } from '../shared/workspaces.js';
-import { editorEnvironment, editorLauncher, isProduct } from './editor-launcher.js';
+import { canonicalEditor, editorEnvironment, editorLauncher, isProduct } from './editor-launcher.js';
 
 const usage = 'Usage: loadwise editor doctor [directory] [--workspace <name|path>] [--editor <name>] [--json]';
 const extensionId = 'ibrahimhafez1.loadwise';
@@ -109,8 +109,9 @@ export function extensionStatus(output: string, expected: string) {
     : { status: 'mismatch', version, reason: 'The installed extension and this CLI have different versions.' };
 }
 
-function editorStatus(editor: string | undefined) {
-  if (!editor) return { status: 'not-requested', reason: undefined };
+function editorStatus(requestedEditor: string | undefined) {
+  if (!requestedEditor) return { status: 'not-requested', reason: undefined };
+  const editor = canonicalEditor(requestedEditor);
   if (!isProduct(editor)) throw new Error('Choose one of the VSIX editors listed in loadwise editor --help.');
   try {
     const launcher = editorLauncher(editor);

@@ -2,15 +2,28 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createInterface } from 'node:readline';
+import { CliUsageError } from '../shared/system/sentry.js';
 import { absoluteSetting } from './setup-server.js';
 
+// Windsurf was renamed Devin, so the windsurf product also accepts the new launcher, executable and folder.
 const products = {
-  'antigravity-ide': { folder: 'Antigravity IDE', app: 'Antigravity IDE.app', exe: 'Antigravity IDE.exe' },
-  cursor: { folder: 'cursor', app: 'Cursor.app', exe: 'Cursor.exe' },
-  windsurf: { folder: 'Windsurf', app: 'Windsurf.app', exe: 'Windsurf.exe' },
-  code: { folder: 'Microsoft VS Code', app: 'Visual Studio Code.app', exe: 'Code.exe' },
-  codium: { folder: 'VSCodium', app: 'VSCodium.app', exe: 'VSCodium.exe' },
+  'antigravity-ide': {
+    folders: ['Antigravity IDE'],
+    apps: ['Antigravity IDE.app'],
+    exes: ['Antigravity IDE.exe'],
+    commands: ['antigravity-ide'],
+  },
+  cursor: { folders: ['cursor'], apps: ['Cursor.app'], exes: ['Cursor.exe'], commands: ['cursor'] },
+  windsurf: {
+    folders: ['Devin', 'Windsurf'],
+    apps: ['Devin.app', 'Windsurf.app'],
+    exes: ['Devin.exe', 'Windsurf.exe'],
+    commands: ['devin-desktop', 'windsurf'],
+  },
+  code: { folders: ['Microsoft VS Code'], apps: ['Visual Studio Code.app'], exes: ['Code.exe'], commands: ['code'] },
+  codium: { folders: ['VSCodium'], apps: ['VSCodium.app'], exes: ['VSCodium.exe'], commands: ['codium'] },
 };
+const productAliases: Record<string, string> = { devin: 'windsurf' };
 type Product = keyof typeof products;
 
 export interface EditorLauncher {
@@ -34,35 +47,44 @@ function binDirectories(product: Product): string[] {
     ];
     for (const base of bases) {
       if (!base) continue;
-      const root = path.join(base, products[product].folder);
-      directories.push(path.join(root, 'bin'), path.join(root, 'resources', 'app', 'bin'));
+      for (const folder of products[product].folders) {
+        const root = path.join(base, folder);
+        directories.push(path.join(root, 'bin'), path.join(root, 'resources', 'app', 'bin'));
+      }
     }
   }
   if (process.platform === 'darwin') {
     for (const base of ['/Applications', path.join(os.homedir(), 'Applications')])
-      directories.push(path.join(base, products[product].app, 'Contents', 'Resources', 'app', 'bin'));
+      for (const app of products[product].apps)
+        directories.push(path.join(base, app, 'Contents', 'Resources', 'app', 'bin'));
   }
   return directories;
 }
 
+function launcherFromFile(product: Product, directory: string, file: string): EditorLauncher | undefined {
+  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  if (process.platform !== 'win32')
+    return fs.statSync(file).mode & 0o111 ? { product, executable: file, args: [] } : undefined;
+  // Windows distributions may move the CLI under a build hash. Read the official
+  // launcher's relative path, then execute Electron directly with an argument array.
+  const launch =
+    /^"%~dp0((?:\.\.\\){1,3}[^"\\]+\.exe)"\s+"%~dp0((?:\.\.\\){1,3}(?:[\da-f]+\\)?(?:resources\\app\\)?out\\cli\.js)"(?:\s|$)/im.exec(
+      fs.readFileSync(file, 'utf8'),
+    );
+  if (!launch || !products[product].exes.some((exe) => exe.toLowerCase() === path.basename(launch[1]).toLowerCase()))
+    return;
+  const executable = path.resolve(directory, launch[1]);
+  const script = path.resolve(directory, launch[2]);
+  if (fs.existsSync(executable) && fs.existsSync(script)) return { product, executable, args: [script] };
+}
+
 function locate(product: Product): EditorLauncher | undefined {
   for (const directory of binDirectories(product)) {
-    const file = path.join(directory, process.platform === 'win32' ? product + '.cmd' : product);
-    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) continue;
-    if (process.platform !== 'win32') {
-      if (fs.statSync(file).mode & 0o111) return { product, executable: file, args: [] };
-      continue;
+    for (const command of products[product].commands) {
+      const file = path.join(directory, process.platform === 'win32' ? command + '.cmd' : command);
+      const launcher = launcherFromFile(product, directory, file);
+      if (launcher) return launcher;
     }
-    // Windows distributions may move the CLI under a build hash. Read the official
-    // launcher's relative path, then execute Electron directly with an argument array.
-    const launch =
-      /^"%~dp0((?:\.\.\\){1,3}[^"\\]+\.exe)"\s+"%~dp0((?:\.\.\\){1,3}(?:[\da-f]+\\)?(?:resources\\app\\)?out\\cli\.js)"(?:\s|$)/im.exec(
-        fs.readFileSync(file, 'utf8'),
-      );
-    if (!launch || path.basename(launch[1]).toLowerCase() !== products[product].exe.toLowerCase()) continue;
-    const executable = path.resolve(directory, launch[1]);
-    const script = path.resolve(directory, launch[2]);
-    if (fs.existsSync(executable) && fs.existsSync(script)) return { product, executable, args: [script] };
   }
 }
 
@@ -76,7 +98,8 @@ function terminalProduct(): Product | undefined {
     .filter(Boolean)
     .join('\n');
   if (/antigravity[ -]ide/i.test(evidence)) return 'antigravity-ide';
-  if (/windsurf/i.test(evidence)) return 'windsurf';
+  // Devin is the renamed Windsurf. Match its product files, not a bare "devin" that could be a user name.
+  if (/windsurf|devin-desktop|devin\.(?:exe|app)|programs[/\\]devin[/\\]|^devin$/im.test(evidence)) return 'windsurf';
   if (/cursor/i.test(evidence)) return 'cursor';
   if (/vscodium|com\.vscodium\.codium|[/\\]codium[/\\]/i.test(evidence)) return 'codium';
   if (/visual studio code|microsoft vs code|com\.microsoft\.vscode|[/\\]code(?:\.exe|[/\\]resources)/i.test(evidence))
@@ -86,6 +109,11 @@ function terminalProduct(): Product | undefined {
 
 export function isProduct(value: string): value is Product {
   return Object.hasOwn(products, value);
+}
+
+/** Maps editor names that alias a product, such as `devin` for the renamed Windsurf. */
+export function canonicalEditor(value: string): string {
+  return Object.hasOwn(productAliases, value) ? productAliases[value] : value;
 }
 
 async function chooseEditor(available: string[]): Promise<string> {
@@ -122,8 +150,8 @@ export function editorEnvironment(): NodeJS.ProcessEnv {
 export function editorLauncher(product: Product): EditorLauncher {
   const launcher = locate(product);
   if (launcher) return launcher;
-  throw new Error(
-    `Cannot find the ${product} editor CLI. Add its bin directory to PATH or use Install from VSIX in the editor.`,
+  throw new CliUsageError(
+    `Cannot find the ${product} editor CLI (${products[product].commands.join(' or ')}). Install the editor, add its bin directory to PATH, or choose another editor with --editor.`,
   );
 }
 
