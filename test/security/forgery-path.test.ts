@@ -21,6 +21,22 @@ function findings(source: string, files = stubs.express) {
   return lintBothWays(source, files).typed.filter((finding: LocatedFinding) => finding.ruleId === ruleId);
 }
 
+// The finding points at the readFile call; derive its 1-based line and column from the fixture.
+function readFileCallLocation(source: string, argument: string) {
+  const callText = `readFile(${argument}`;
+  const offset = source.indexOf(callText);
+  const lines = source.slice(0, offset).split('\n');
+  return { line: lines.length, column: lines[lines.length - 1].length + 1 };
+}
+
+function assertSingleFindingAt(source: string, argument: string, message?: string) {
+  assert.deepEqual(
+    findings(source).map(({ ruleId: foundRule, line, column }) => ({ ruleId: foundRule, line, column })),
+    [{ ruleId, ...readFileCallLocation(source, argument) }],
+    message,
+  );
+}
+
 test('a checked match for an anchored filename format validates the original filename', () => {
   const body = [
     'const filename = req.params.name;',
@@ -359,9 +375,9 @@ test('a helper with an unguarded return or a caller without the null check is st
     'if (segments.length > 3) return resolve(basePath, ...segments.slice(1));\n  return safePath;',
     'if (!filePath) return;\nawait readFile(filePath);',
   );
-  assert.equal(findings(unguardedReturn).length, 1);
+  assertSingleFindingAt(unguardedReturn, 'filePath');
   const noCheck = helperRoute('return safePath;', 'await readFile(filePath as string);');
-  assert.equal(findings(noCheck).length, 1);
+  assertSingleFindingAt(noCheck, 'filePath as string');
 });
 
 test('a prefix that does not end in the separator keeps the helper and direct sinks reported', () => {
@@ -373,7 +389,7 @@ test('a prefix that does not end in the separator keeps the helper and direct si
     '`${basePath}${sep}x`',
     "basePath + '/x'",
   ]) {
-    assert.equal(findings(helperRoute('return safePath;', caller, prefix)).length, 1, prefix);
+    assertSingleFindingAt(helperRoute('return safePath;', caller, prefix), 'filePath', prefix);
   }
   assert.equal(findings(helperRoute('return safePath;', caller)).length, 0);
 });
@@ -383,7 +399,7 @@ test('a null check on a different variable does not guard the helper result', ()
     'return safePath;',
     'const other = 1;\nif (!other) return;\nawait readFile(filePath);',
   );
-  assert.equal(findings(otherCheck).length, 1);
+  assertSingleFindingAt(otherCheck, 'filePath');
 });
 
 test('a direct prefix check is contained only when the prefix ends in the separator', () => {
@@ -398,6 +414,6 @@ test('a direct prefix check is contained only when the prefix ends in the separa
       ].join('\n'),
     );
   assert.equal(findings(direct('base.endsWith(path.sep) ? base : `${base}${path.sep}`')).length, 0);
-  assert.equal(findings(direct('base.endsWith(path.sep) ? other : `${base}${path.sep}`')).length, 1);
-  assert.equal(findings(direct("base + '/x'")).length, 1);
+  assertSingleFindingAt(direct('base.endsWith(path.sep) ? other : `${base}${path.sep}`'), 'full');
+  assertSingleFindingAt(direct("base + '/x'"), 'full');
 });
