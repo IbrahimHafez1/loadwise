@@ -412,6 +412,22 @@ function isOutputArgument(value: Node, checker: CheckerAdapter): boolean {
   );
 }
 
+const queryParameterMethods = new Set(['query', 'execute']);
+
+// `manager.query(sql, [row.line, JSON.stringify(outcome)])`: the value is one bound parameter of this
+// row's statement, so it cannot be serialized once for the whole loop.
+function isQueryParameter(value: Node): boolean {
+  const parameters = value.parent;
+  if (!ts.isArrayLiteralExpression(parameters)) return false;
+  const query = parameters.parent;
+  return (
+    ts.isCallExpression(query) &&
+    query.arguments.some((argument) => argument === parameters) &&
+    ts.isPropertyAccessExpression(query.expression) &&
+    queryParameterMethods.has(query.expression.name.text)
+  );
+}
+
 // A `const` whose only use is being pushed or written. Any other use makes the string reusable.
 function isSavedForOutput(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
   const { name, parent: list } = declaration;
@@ -455,6 +471,7 @@ function enclosingMappedValue(node: Node): Node {
 function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapter): boolean {
   const value = enclosingText(call);
   const parent = value.parent;
+  if (isQueryParameter(value)) return true;
   if (ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === value))
     return isOutputArgument(value, checker);
   if (ts.isVariableDeclaration(parent) && parent.initializer === value) return isSavedForOutput(parent, checker);
