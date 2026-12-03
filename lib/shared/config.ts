@@ -2,9 +2,10 @@
 // Every checker calls loadSettings once and filters its findings through the result, so a new pillar gets the
 // whole configuration by making that one call.
 import fs from 'node:fs';
+import { strayConsoleMethods } from './reporting/stray-console-methods.js';
 import path from 'node:path';
 import { relativeToBase } from './project-root.js';
-import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
+import { configuredRuleIds, pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
 import { createGlobMatcher, createIgnoreMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
@@ -34,17 +35,19 @@ const topLevelKeys = [
 const overrideKeys = ['files', 'rules'];
 const levels = ['off', 'warn', 'error'];
 
-type RuleOptionType = 'integer' | 'number' | 'boolean' | 'string';
+type RuleOptionType = 'integer' | 'number' | 'boolean' | 'string' | 'string-array';
 
 interface RuleOptionSpec {
   type: RuleOptionType;
   min?: number;
   max?: number;
+  values?: readonly string[];
 }
 
 type RuleOptionsSchema = Record<string, RuleOptionSpec>;
 
 const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
+  'stray-console': { allowedMethods: { type: 'string-array', values: strayConsoleMethods } },
   'deep-control-flow': { maxDepth: { type: 'integer', min: 1 } },
   'high-branch-complexity': { maxComplexity: { type: 'integer', min: 1 } },
   'duplicate-implementation': { minNodes: { type: 'integer', min: 1, max: 8192 } },
@@ -109,7 +112,24 @@ function isLevel(value: unknown): boolean {
 function matchesOptionType(value: unknown, type: RuleOptionType): boolean {
   if (type === 'integer') return typeof value === 'number' && Number.isInteger(value);
   if (type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (type === 'string-array') return Array.isArray(value) && value.every((item) => typeof item === 'string');
   return typeof value === type;
+}
+
+function normalizeAllowedOptionValues(
+  options: Record<string, unknown>,
+  option: string,
+  allowed: readonly string[] | undefined,
+  label: string,
+  problems: string[],
+): void {
+  const value = options[option];
+  if (!allowed || !Array.isArray(value)) return;
+  if (value.some((item) => !allowed.includes(item))) {
+    problems.push(`option "${option}" for ${label} can contain only: ${allowed.join(', ')}.`);
+    return;
+  }
+  options[option] = [...new Set(value)];
 }
 
 function checkRuleOptions(ruleId: string, options: unknown, label: string, problems: string[]): void {
@@ -136,7 +156,8 @@ function checkRuleOptions(ruleId: string, options: unknown, label: string, probl
       continue;
     }
     if (!matchesOptionType(value, spec.type)) {
-      problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be a ${spec.type}.`);
+      const expected = spec.type === 'string-array' ? 'an array of strings' : `a ${spec.type}`;
+      problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be ${expected}.`);
       continue;
     }
     if (typeof value === 'number') {
@@ -147,6 +168,7 @@ function checkRuleOptions(ruleId: string, options: unknown, label: string, probl
         problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be <= ${spec.max}.`);
       }
     }
+    normalizeAllowedOptionValues(options, option, spec.values, `rule "${ruleId}" in ${label}`, problems);
   }
 }
 
@@ -232,7 +254,7 @@ function validateSecurityPolicy(security: unknown, problems: string[]): void {
 function validateConfig(config: unknown, filename: string): asserts config is LoadwiseConfig {
   const problems: string[] = [];
   if (!isRecord(config)) throw new Error(`Invalid ${filename}: expected a JSON object.`);
-  const knownRules = registeredRuleIds();
+  const knownRules = configuredRuleIds();
   for (const key of Object.keys(config).filter((name) => !topLevelKeys.includes(name))) {
     problems.push(`unknown key "${key}". Allowed keys: ${topLevelKeys.join(', ')}.`);
   }
@@ -292,6 +314,16 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     matches: createGlobMatcher(files),
     rules,
   }));
+  const optionOverrides = new Map<string, { matches: ReturnType<typeof createGlobMatcher>; options: RuleOptions }[]>();
+  for (const { matches, rules } of overrides) {
+    for (const [ruleId, setting] of Object.entries(rules)) {
+      const options = optionsOf(setting);
+      if (!options) continue;
+      const entries = optionOverrides.get(ruleId) ?? [];
+      entries.push({ matches, options });
+      optionOverrides.set(ruleId, entries);
+    }
+  }
 
   function levelFor(ruleId: string, relativeFile: string): string | undefined {
     if (cliOff.has(ruleId)) return 'off';
@@ -308,10 +340,8 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     const baseOptions = optionsOf(config.rules?.[ruleId]);
     if (baseOptions) merged = { ...baseOptions };
     if (!relativeFile) return merged;
-    for (const override of overrides) {
-      if (!override.matches(relativeFile) || !Object.hasOwn(override.rules, ruleId)) continue;
-      const overrideOptions = optionsOf(override.rules[ruleId]);
-      if (overrideOptions) merged = { ...merged, ...overrideOptions };
+    for (const { matches, options } of optionOverrides.get(ruleId) ?? []) {
+      if (matches(relativeFile)) merged = { ...merged, ...options };
     }
     return merged;
   }
@@ -333,6 +363,13 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     security: config.security,
     checkers: config.checkers,
     ruleOptions,
+    mayEnableRule(ruleId: string): boolean {
+      if (cliOff.has(ruleId)) return false;
+      return (
+        levelOf(config.rules?.[ruleId]) !== 'off' ||
+        overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off')
+      );
+    },
     isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean {
       const relativeFile = relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file));
       return levelFor(ruleId, relativeFile) !== 'off';

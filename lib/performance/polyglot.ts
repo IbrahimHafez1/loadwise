@@ -145,9 +145,22 @@ async function retryRules(configPath: string, language: string) {
   return rule + '\n---\n' + JSON.stringify(error);
 }
 
+const requestBudgetReviewReasons = new Map([
+  ['go-http-call-without-deadline', 'The caller or transport may provide its own timeout policy.'],
+  ['python-requests-without-timeout', 'The caller may provide a timeout or streaming policy.'],
+]);
+
 function finding(file: string, match: AstGrepMatch): PolyglotFinding {
   const { line: row, column } = match.range.start;
-  return { file, line: row + 1, column: column + 1, ruleId: match.ruleId, message: match.message };
+  const contextualReason = requestBudgetReviewReasons.get(match.ruleId);
+  return {
+    file,
+    line: row + 1,
+    column: column + 1,
+    ruleId: match.ruleId,
+    message: match.message,
+    ...(contextualReason && { contextualReason }),
+  };
 }
 
 export async function resolveAstGrepBinary(): Promise<string | undefined> {
@@ -271,6 +284,7 @@ async function scanPolyglot(
   paths: readonly string[],
   isIgnored?: IgnoreCheck,
   sourceExtensions: ReadonlySet<string> = extensions,
+  disabledRules: readonly string[] = [],
 ): Promise<PolyglotScan> {
   if (!paths.length) throw new Error('Pass at least one source file or directory to polyglot.');
   const resolved = await resolveInputs(paths, sourceExtensions);
@@ -301,6 +315,7 @@ async function scanPolyglot(
       '--inspect=entity',
       '--globs',
       excludedDirectories,
+      ...disabledRules.map((ruleId) => `--off=${ruleId}`),
       '--',
       ...inputs,
     ],
@@ -375,12 +390,18 @@ async function checkPolyglot(
   paths: readonly string[],
   pillar: keyof typeof configByPillar = 'performance',
   isIgnored?: IgnoreCheck,
+  advisoryEnabled?: (ruleId: string) => boolean,
 ): Promise<PolyglotScan> {
+  const disabledRules =
+    pillar === 'reliability' && advisoryEnabled
+      ? [...requestBudgetReviewReasons.keys()].filter((ruleId) => !advisoryEnabled(ruleId))
+      : [];
   return scanPolyglot(
     configByPillar[pillar],
     paths,
     isIgnored,
     pillar === 'performance' ? performanceExtensions : reliabilityExtensions,
+    disabledRules,
   );
 }
 

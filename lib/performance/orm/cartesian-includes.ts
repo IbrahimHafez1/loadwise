@@ -6,7 +6,7 @@
 // declarations (property type or relation decorator) instead of the type checker, which keeps the
 // rule identical on both compiler engines.
 import { ts } from '../engine/compiler.js';
-import { declaredInPackage, objectProperty, resolvedSymbol, propertyName } from '../schema/ts-helpers.js';
+import { declaredInPackage, decoratorsOf, objectProperty, resolvedSymbol, propertyName } from '../schema/ts-helpers.js';
 import type {
   CallExpression,
   Decorator,
@@ -273,14 +273,57 @@ function relationTree(value: Expression | undefined): RelationTree {
   return tree;
 }
 
-function countCollections(entityClass: SymbolAdapter | undefined, tree: RelationTree, checker: CheckerAdapter): number {
+function plainWhereField(where: Expression | undefined, name: string): Expression | undefined {
+  if (!where || !ts.isObjectLiteralExpression(where)) return;
+  const properties = where.properties;
+  if (!properties.every((property) => ts.isPropertyAssignment(property) && propertyName(property) !== undefined))
+    return;
+  return properties.filter((property) => propertyName(property) === name).length === 1
+    ? objectProperty(where, name)
+    : undefined;
+}
+
+function hasUniqueColumnEquality(
+  target: SymbolAdapter | undefined,
+  where: Expression | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  if (!where || !ts.isObjectLiteralExpression(where)) return false;
+  return classProperties(target).some((member) => {
+    const name = propertyName(member);
+    const equality = name && plainWhereField(where, name);
+    if (!equality || (!ts.isStringLiteralLike(equality) && !ts.isNumericLiteral(equality))) return false;
+    return decoratorsOf(member).some(({ expression }) => {
+      if (!ts.isCallExpression(expression) || !declaredInPackage(expression.expression, checker, TYPEORM)) return false;
+      if (resolvedSymbol(expression.expression, checker)?.name !== 'Column') return false;
+      const [typeOrOptions, explicitOptions] = expression.arguments;
+      const options = typeOrOptions && ts.isStringLiteralLike(typeOrOptions) ? explicitOptions : typeOrOptions;
+      return plainWhereField(options, 'unique')?.kind === ts.SyntaxKind.TrueKeyword;
+    });
+  });
+}
+
+function collectionStats(
+  entityClass: SymbolAdapter | undefined,
+  tree: RelationTree,
+  checker: CheckerAdapter,
+  where?: Expression,
+): { count: number; hasSiblings: boolean } {
   let count = 0;
+  let branches = 0;
+  let hasSiblings = false;
   for (const [name, subtree] of Object.entries(tree)) {
     const target = relationTarget(entityClass, name, checker);
     if (!target) continue;
-    count += (target.isCollection ? 1 : 0) + countCollections(target.targetSymbol, subtree, checker);
+    const relationWhere = plainWhereField(where, name);
+    const descendants = collectionStats(target.targetSymbol, subtree, checker, relationWhere);
+    const unbounded = target.isCollection && !hasUniqueColumnEquality(target.targetSymbol, relationWhere, checker);
+    const branchCount = descendants.count + Number(unbounded);
+    count += branchCount;
+    if (branchCount) branches++;
+    hasSiblings ||= descendants.hasSiblings || branches >= MIN_COLLECTIONS;
   }
-  return count;
+  return { count, hasSiblings };
 }
 
 function findEntityAndOptions(
@@ -293,24 +336,6 @@ function findEntityAndOptions(
   return { entityClass: entity && classSymbolOf(entity, checker), options };
 }
 
-function hasSiblingCollections(
-  entityClass: SymbolAdapter | undefined,
-  tree: RelationTree,
-  checker: CheckerAdapter,
-): boolean {
-  let branchesWithCollections = 0;
-  for (const [name, subtree] of Object.entries(tree)) {
-    const target = relationTarget(entityClass, name, checker);
-    if (!target) continue;
-    if (hasSiblingCollections(target.targetSymbol, subtree, checker)) return true;
-    if (target.isCollection || countCollections(target.targetSymbol, subtree, checker) > 0) {
-      branchesWithCollections++;
-      if (branchesWithCollections >= MIN_COLLECTIONS) return true;
-    }
-  }
-  return false;
-}
-
 function checkFindRelations(call: MethodCall, context: PerformanceRuleContext): void {
   if (!declaredInPackage(call.expression, context.checker, TYPEORM)) return;
   const { entityClass, options } = findEntityAndOptions(call, context.checker);
@@ -318,10 +343,11 @@ function checkFindRelations(call: MethodCall, context: PerformanceRuleContext): 
   if (!entityClass || !literal || !ts.isObjectLiteralExpression(literal)) return;
   if (stringLiteralValue(objectProperty(literal, 'relationLoadStrategy')) === 'query') return;
   const tree = relationTree(objectProperty(literal, 'relations'));
-  if (countCollections(entityClass, tree, context.checker) < MIN_COLLECTIONS) return;
+  const where = plainWhereField(literal, 'where');
+  const stats = collectionStats(entityClass, tree, context.checker, where);
+  if (stats.count < MIN_COLLECTIONS) return;
   const method = call.expression.name.text;
-  const nestedOnlyOnSingle =
-    (method === 'findOne' || method === 'findOneOrFail') && !hasSiblingCollections(entityClass, tree, context.checker);
+  const nestedOnlyOnSingle = (method === 'findOne' || method === 'findOneOrFail') && !stats.hasSiblings;
   context.report(
     call.expression.name,
     RULE_ID,
