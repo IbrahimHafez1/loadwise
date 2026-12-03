@@ -213,6 +213,7 @@
           "knex-raw-dynamic-text",
           "known-reads-awaited-serially",
           "kotlin-run-blocking-in-suspend",
+          "kysely-scope-unverified",
           "large-class",
           "large-module",
           "ldap-filter-injection",
@@ -892,6 +893,7 @@
                 "knex-raw-dynamic-text",
                 "known-reads-awaited-serially",
                 "kotlin-run-blocking-in-suspend",
+                "kysely-scope-unverified",
                 "large-class",
                 "large-module",
                 "ldap-filter-injection",
@@ -1399,12 +1401,15 @@
     },
     "performance": {
       "type": "object",
-      "description": "The query policy: prismaScopes, drizzleScopes, parallelReads and fireAndForget.",
+      "description": "The query policy: prismaScopes, drizzleScopes, kyselyScopes, parallelReads and fireAndForget.",
       "properties": {
         "prismaScopes": {
           "type": "object"
         },
         "drizzleScopes": {
+          "type": "object"
+        },
+        "kyselyScopes": {
           "type": "object"
         },
         "parallelReads": {

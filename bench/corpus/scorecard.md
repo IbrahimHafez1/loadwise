@@ -247,7 +247,7 @@ Manifest repositories: 17
 
 ## sec
 
-80 rules: 17 measured, 26 thin, 37 unmeasured
+81 rules: 17 measured, 26 thin, 38 unmeasured
 
 | Rule                                    | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | --------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -269,6 +269,7 @@ Manifest repositories: 17
 | jsx-javascript-url                      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | jwt-none-algorithm                      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | jwt-weak-secret-literal                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| kysely-scope-unverified                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | ldap-filter-injection                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | mass-assignment                         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | mysql-dynamic-query-text                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |

@@ -239,6 +239,7 @@ export interface RulePolicy {
   parallelReads?: unknown;
   prismaScopes?: Readonly<Record<string, ScopePolicy>>;
   drizzleScopes?: Readonly<Record<string, ScopePolicy>>;
+  kyselyScopes?: Readonly<Record<string, ScopePolicy>>;
   ruleOptions?: (ruleId: string, relativeFile?: string) => Readonly<RuleOptions> | undefined;
   projectDirectory?: string;
   [setting: string]: unknown;
