@@ -45,13 +45,12 @@ function introducedSyntaxError(
   }
 }
 
-function validateSource(file: string, text: string): void {
+function bindingError(file: string, text: string): string | undefined {
   if (!javaScriptFile.test(file)) return;
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true);
   ts.bindSourceFile(source, {});
   const [diagnostic] = source.bindDiagnostics ?? [];
-  if (diagnostic)
-    throw new Error(`${file}: ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')} No fixes applied.`);
+  if (diagnostic) return ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ');
   const hasBody = (declaration: Declaration): boolean =>
     (ts.isFunctionDeclaration(declaration) ||
       ts.isMethodDeclaration(declaration) ||
@@ -69,7 +68,7 @@ function validateSource(file: string, text: string): void {
     return ts.forEachChild(node, duplicateImplementation);
   }
   const duplicate = duplicateImplementation(source);
-  if (duplicate) throw new Error(`${file}: duplicate implementation of ${duplicate}. No fixes applied.`);
+  if (duplicate) return `duplicate implementation of ${duplicate}`;
 }
 
 function refusalReason(file: string, syntaxError: string): string {
@@ -120,4 +119,4 @@ function applyFixSafely<Fix, Options extends unknown[], Result extends { error?:
   return result;
 }
 
-export { applyFixSafely, explainPassLimit, introducedSyntaxError, refusalReason, validateSource };
+export { applyFixSafely, bindingError, explainPassLimit, introducedSyntaxError, refusalReason };

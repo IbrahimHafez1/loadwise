@@ -24,7 +24,7 @@ import { pillarOfRule, rulesByPillar } from '../rule-registry.js';
 import { extractBaselineFlags } from './baseline-flags.js';
 import { normalizedBaselineLines } from './baseline-lines.js';
 import { findingBaseIds } from '../../performance/cli/finding-ids.js';
-import { discoverWorkspaces, selectWorkspaces } from '../workspaces.js';
+import { discoverWorkspaces } from '../workspaces.js';
 
 type FindingKeys = (findings: Finding[]) => FindingKey[];
 type OutsideScan = (entry: { ruleId: string; file: string }) => boolean;
@@ -156,8 +156,8 @@ function selectedWorkspaceDirectories(
   selectors: readonly string[] | undefined,
 ): string[] | undefined {
   if (!selectors?.length) return undefined;
-  const { packages, withoutConfig } = discoverWorkspaces(projectRoot);
-  return selectWorkspaces([...packages, ...withoutConfig], projectRoot, selectors).map(({ directory }) => directory);
+  const { packages, withoutConfig } = discoverWorkspaces(projectRoot, selectors);
+  return [...packages, ...withoutConfig].map(({ directory }) => directory);
 }
 
 function isWithin(directory: string, target: string): boolean {
