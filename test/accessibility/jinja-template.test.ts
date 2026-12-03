@@ -62,6 +62,15 @@ test('Jinja keeps literal HTML locations and skips template-only and dynamically
     ['a11y-img-missing-alt', 11, 1],
     ['a11y-img-missing-alt', 12, 4],
   ]);
+
+  // Dynamic tag wrapping raw-like content must not expose its body as literal markup.
+  const dynamicWrapped = `<{{ tag_name }}>const sample = '<img src="photo.png">';</{{ tag_name }}>\n<img src="literal.png">`;
+  assert.deepEqual(sites(file, dynamicWrapped), [['a11y-img-missing-alt', 2, 1]]);
+
+  // Literal script control has no findings and is not skipped.
+  const literalScript = `<script>\nconst example = "<img src='example.png'>";\n</script>`;
+  assert.deepEqual(analyzeTemplateFile(file, literalScript).findings, []);
+  assert.equal(analyzeTemplateFile(file, literalScript).skipReason, undefined);
 });
 
 test('Jinja leaves malformed or unsupported template syntax as incomplete coverage', (context) => {
@@ -71,6 +80,9 @@ test('Jinja leaves malformed or unsupported template syntax as incomplete covera
     '{% if show %}<img>{% endfor %}',
     '{% raw %}<img>',
     '{% unsupported %}<img>',
+    '{% extends "base.html" %}\n<img src="unused.png">',
+    '{% if module %}<script type="module">{% else %}<script>{% endif %}\nconst example = "<img src=\'example.png\'>";\n</script>',
+    '<scr{# note #}ipt>\nconst example = "<img src=\'example.png\'>";\n</script>',
     `{{ '<img>' `,
   ];
   for (const text of cases) {

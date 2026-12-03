@@ -9,7 +9,29 @@ const blockStarts: ReadonlySet<string> = new Set([
   'with',
   'autoescape',
 ]);
-const simpleTags: ReadonlySet<string> = new Set(['extends', 'include', 'import', 'from', 'do', 'break', 'continue']);
+const simpleTags: ReadonlySet<string> = new Set(['include', 'import', 'from', 'do', 'break', 'continue']);
+const rawTextTagPattern = /<(\/?)(script|style|textarea|title)(?=[\s/>])/gi;
+
+function hasUnbalancedRawTextTag(slice: string): boolean {
+  const depth = new Map<string, number>();
+  for (const match of slice.matchAll(rawTextTagPattern)) {
+    const isClose = match[1] === '/';
+    const name = match[2].toLowerCase();
+    const next = (depth.get(name) ?? 0) + (isClose ? -1 : 1);
+    if (next < 0) return true;
+    depth.set(name, next);
+  }
+  for (const count of depth.values()) {
+    if (count !== 0) return true;
+  }
+  return false;
+}
+
+function insideTagName(text: string, start: number): boolean {
+  let index = start;
+  while (index > 0 && /[\w:-]/.test(text[index - 1])) index--;
+  return index > 0 && (text[index - 1] === '<' || (index > 1 && text[index - 2] === '<' && text[index - 1] === '/'));
+}
 
 function tagEnd(text: string, start: number, closer: string): number {
   let quote = '';
@@ -56,7 +78,10 @@ function handleJinjaStatement(state: MaskState, start: number, end: number): num
     rawEnd.lastIndex = end;
     if (!rawEnd.exec(state.text)) return undefined;
     const rawEndIndex = rawEnd.lastIndex;
-    if (!state.blocks.length) appendMasked(state, start, rawEndIndex, '{%', '%}');
+    if (!state.blocks.length) {
+      if (hasUnbalancedRawTextTag(state.text.slice(start, rawEndIndex))) return undefined;
+      appendMasked(state, start, rawEndIndex, '{%', '%}');
+    }
     return rawEndIndex;
   }
   if (name && (blockStarts.has(name) || (name === 'set' && !directive.includes('=')))) {
@@ -66,7 +91,10 @@ function handleJinjaStatement(state: MaskState, start: number, end: number): num
   }
   if (name?.startsWith('end')) {
     if (state.blocks.pop() !== name.slice(3)) return undefined;
-    if (!state.blocks.length) appendMasked(state, state.blockStart, end, '{%', '%}');
+    if (!state.blocks.length) {
+      if (hasUnbalancedRawTextTag(state.text.slice(state.blockStart, end))) return undefined;
+      appendMasked(state, state.blockStart, end, '{%', '%}');
+    }
     return end;
   }
   if (name && (simpleTags.has(name) || name === 'set')) {
@@ -90,6 +118,7 @@ function maskJinja(text: string): string | undefined {
         : tagEnd(text, tag.lastIndex, closing);
     if (end < 0) return;
     if (kind !== '%') {
+      if (kind === '#' && insideTagName(text, start)) return;
       if (!state.blocks.length) appendMasked(state, start, end, match[0], closing);
       tag.lastIndex = end;
       continue;
