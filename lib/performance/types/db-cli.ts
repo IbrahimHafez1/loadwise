@@ -8,7 +8,8 @@ import type { RoundTrip, SnapshotTables } from './db-snapshot.js';
 export interface DbOptions {
   'url-env'?: string;
   'env-file'?: string;
-  engine?: DbEngine;
+  engine?: DbEngine | 'sqlite';
+  'sqlite-file'?: string;
   'schema-snapshot'?: string;
   top: number;
   queries?: string;

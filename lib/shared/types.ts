@@ -2,7 +2,7 @@
 // with `import type`.
 import type * as ts from 'typescript';
 import type { PillarName } from './types/pillar-name.js';
-import type { SecurityPolicy } from './types/settings.js';
+import type { RuleOptions, RuleOptionValue, SecurityPolicy } from './types/settings.js';
 
 export type ImpactLevel = 'low' | 'medium' | 'high' | 'critical';
 export type Pillar = 'perf' | 'rel' | 'maint' | 'sec' | 'a11y';
@@ -240,10 +240,7 @@ export interface RulePolicy {
   prismaScopes?: Readonly<Record<string, ScopePolicy>>;
   drizzleScopes?: Readonly<Record<string, ScopePolicy>>;
   kyselyScopes?: Readonly<Record<string, ScopePolicy>>;
-  ruleOptions?: (
-    ruleId: string,
-    relativeFile?: string,
-  ) => Readonly<Record<string, number | boolean | string>> | undefined;
+  ruleOptions?: (ruleId: string, relativeFile?: string) => Readonly<RuleOptions> | undefined;
   projectDirectory?: string;
   [setting: string]: unknown;
 }
@@ -258,9 +255,9 @@ export interface ScopePolicy {
 export interface PerformanceRuleContext extends RuleContext {
   verbatimModuleSyntax: boolean;
   fireAndForgetNames: ReadonlySet<string>;
-  ruleOptions?(ruleId: string): Readonly<Record<string, number | boolean | string>> | undefined;
+  ruleOptions?(ruleId: string): Readonly<RuleOptions> | undefined;
   isRepeated(node: ts.Node): boolean;
-  ruleOption?: (ruleId: string, option: string) => number | string | boolean | undefined;
+  ruleOption?: (ruleId: string, option: string) => RuleOptionValue | undefined;
 }
 
 /** What the security analyzer hands each rule. */
