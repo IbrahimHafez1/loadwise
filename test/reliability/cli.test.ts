@@ -51,6 +51,97 @@ function ruleIds(report: SourceReport): string[] {
   return report.findings.map(({ ruleId }) => ruleId);
 }
 
+test('pg acquisition timeout fixes use an explicit project budget and require review', (context) => {
+  const directory = tempProject(context, {
+    'package.json': '{"type":"module"}',
+    'tsconfig.json': tsconfig,
+    'node_modules/pg/package.json': '{"name":"pg","types":"index.d.ts"}',
+    'node_modules/pg/index.d.ts':
+      'export declare class Pool { constructor(config: { max?: number; connectionTimeoutMillis?: number }); }\n' +
+      'export declare class Client { constructor(config: object); }',
+    'node_modules/pg-pool/package.json': '{"name":"pg-pool","types":"index.d.ts"}',
+    'node_modules/pg-pool/index.d.ts':
+      'export declare class Pool { constructor(config: { kind: "other"; connectionTimeoutMillis?: number } | { kind: "fixed"; connectionTimeoutMillis?: 0 }); }',
+    'pool.ts': [
+      "import { Client, Pool as PgPool } from 'pg';",
+      "import { Pool as FixedBudgetPool } from 'pg-pool';",
+      'export const unset = new PgPool({ max: 2 });',
+      'export const zero = new PgPool({ connectionTimeoutMillis: 0 /* fixture comment */ });',
+      'export const bounded = new PgPool({ connectionTimeoutMillis: 5000 });',
+      'const defaults = { max: 2 };',
+      'export const spread = new PgPool({ ...defaults, connectionTimeoutMillis: 0 });',
+      'export const commented = new PgPool({ max: 2 /* keep this with max */ });',
+      'class Pool { constructor(_options: object) {} }',
+      'export const unrelated = new Pool({ max: 2 });',
+      'export const restricted = new PgPool(({ max: 2 } satisfies { max: number }));',
+      'export const missingOption = new Client({ max: 2 });',
+      'export const wrongBudget = new FixedBudgetPool({ kind: "fixed" });',
+      'export const cast = new PgPool({ max: 2 } as { max: number });',
+      'export const wrappedZero = new PgPool({ connectionTimeoutMillis: 0 satisfies 0 });',
+    ].join('\n'),
+  });
+  const engine = process.env.PERF_CHECK_TEST_NATIVE === '1' ? ['--engine', 'native'] : [];
+  const unconfigured = loadwise(directory, 'rel', ...engine, '--json');
+  const plain: SourceReport = JSON.parse(unconfigured.stdout);
+  const rule = 'pool-without-connection-timeout';
+  const warnings = plain.findings.filter(({ ruleId }) => ruleId === rule);
+  assert.deepEqual(
+    warnings.map(({ line, column }) => [line, column]),
+    [
+      [3, 22],
+      [4, 21],
+      [7, 23],
+      [8, 26],
+      [11, 27],
+      [12, 30],
+      [13, 28],
+      [14, 21],
+      [15, 28],
+    ],
+  );
+  assert.ok(warnings.every(({ fix }) => !fix));
+
+  fs.writeFileSync(
+    path.join(directory, 'loadwise.config.json'),
+    JSON.stringify({
+      rules: { [rule]: { level: 'warn', options: { connectionTimeoutMillis: 2500 } } },
+      overrides: [
+        { files: ['pool.ts'], rules: { [rule]: { level: 'warn', options: { connectionTimeoutMillis: 3200 } } } },
+      ],
+    }),
+  );
+  const configured = loadwise(directory, 'rel', ...engine, '--json');
+  assert.equal(configured.code, 0, configured.stderr);
+  const report: SourceReport = JSON.parse(configured.stdout);
+  const configuredWarnings = report.findings.filter(({ ruleId }) => ruleId === rule);
+  assert.deepEqual(
+    configuredWarnings.map(({ line, column }) => [line, column]),
+    warnings.map(({ line, column }) => [line, column]),
+  );
+  const previews = configuredWarnings.filter(({ fix }) => fix);
+  assert.deepEqual(
+    previews.map(({ line, column }) => [line, column]),
+    [
+      [3, 22],
+      [4, 21],
+      [14, 21],
+    ],
+  );
+  const fixes = previews.flatMap(({ fix }) => (fix ? [fix] : []));
+  for (const fix of fixes) {
+    assert.equal(fix.requiresReview, true);
+    assert.match(fix.note ?? '', /connectionTimeoutMillis to 3200 ms/);
+    assert.ok(fix.changes.some(({ after }) => after.includes('connectionTimeoutMillis: 3200')));
+  }
+  assert.ok(fixes.some(({ changes }) => changes.some(({ after }) => after.includes('3200 /* fixture comment */'))));
+
+  const filename = path.join(directory, 'pool.ts');
+  const before = fs.readFileSync(filename, 'utf8');
+  const applied = loadwise(directory, 'rel', ...engine, '--fix', '--yes', '--no-format');
+  assert.equal(applied.code, 0, applied.stderr);
+  assert.equal(fs.readFileSync(filename, 'utf8'), before);
+});
+
 test('rel and perf split one source pass by pillar, and check reports the same findings', (context) => {
   const directory = project(context);
   const reliability = loadwise(directory, 'rel', '--json');

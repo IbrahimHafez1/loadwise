@@ -11,6 +11,7 @@ import { hotPathOf } from '../shared/analysis/hot-path-graph.js';
 import * as pgDynamicQuery from './pg-dynamic-query.js';
 import * as queryPolicy from './scope/query-policy.js';
 import * as drizzlePolicy from './scope/drizzle-policy.js';
+import * as kyselyPolicy from './scope/kysely-policy.js';
 import * as injection from './injection/index.js';
 import * as requestForgery from './request-forgery/index.js';
 import * as authCrypto from './auth-crypto/index.js';
@@ -34,6 +35,7 @@ const registeredModules: readonly SecurityCheckModule[] = [
   pgDynamicQuery,
   queryPolicy,
   drizzlePolicy,
+  kyselyPolicy,
   injection,
   requestForgery,
   authCrypto,

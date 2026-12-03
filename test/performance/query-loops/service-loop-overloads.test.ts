@@ -1,0 +1,53 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { lint } from '../helpers.js';
+import { relatedOf } from '../../types/finding-related.js';
+
+test('a service loop follows the executable body of an overloaded Sequelize model wrapper', () => {
+  const source = `import { Catalog, MemoryCatalog } from './catalog.js';
+async function run(ids: string[]) {
+  await Catalog.readMany(ids);
+  for (const id of ids) {
+    await Catalog.read(id);
+    await MemoryCatalog.read(id);
+  }
+}`;
+  const catalog = `import { Model } from 'sequelize';
+export class Catalog extends Model {
+  static read(id: string): Promise<object | null>;
+  static read(id: string, scope: string): Promise<object | null>;
+  static async read(id: string, scope = 'active') {
+    const scoped = this.scope(scope);
+    return scoped.findOne({ where: { id } });
+  }
+  static async readMany(ids: string[]) {
+    return this.scope('active').findAll({ where: { id: ids } });
+  }
+}
+export class MemoryCatalog {
+  private static rows = new Map<string, object>();
+  static read(id: string): Promise<object | null>;
+  static read(id: string, scope: string): Promise<object | null>;
+  static async read(id: string, scope = 'active') {
+    return this.rows.get(scope + id) ?? null;
+  }
+}`;
+  const declarations = `export class Model {
+  static scope(name: string): typeof Model;
+  static findOne(options: object): Promise<object | null>;
+  static findAll(options: object): Promise<object[]>;
+}`;
+  const findings = lint(source, {
+    'catalog.ts': catalog,
+    'node_modules/sequelize/index.d.ts': declarations,
+  }).filter((finding) => finding.ruleId === 'service-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [[5, 19]],
+  );
+  assert.match(findings[0].message, /scoped\.findOne/);
+  assert.deepEqual(
+    relatedOf(findings[0]).map(({ line, column }) => [line, column]),
+    [[7, 19]],
+  );
+});

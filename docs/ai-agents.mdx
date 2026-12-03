@@ -58,7 +58,17 @@ The prompt's `--report-fp` flag adds an instruction to ask for permission before
 /plugin install loadwise@loadwise
 ```
 
-After every `Edit`, `Write` or `MultiEdit` on a `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` or `.cts` file, or a `.html`, `.htm`, `.vue` or `.svelte` file, a hook runs the project's locally installed `loadwise` on that file (`perf`, `rel` and `sec` on the file, `maint` on the uncommitted changes, keeping that file's findings, and `a11y` on `.tsx`, `.jsx`, `.html`, `.htm`, `.vue` and `.svelte` files) with a 20 second limit. Findings go back to Claude with their ids and `--fix --only <id>` commands; a clean file prints nothing. The hook never downloads anything: without a local install, outside a project, on other file types, on a timeout or on any error it exits silently. The plugin also adds a `/loadwise [args]` command for read-only checks and a `/loadwise fix [checker names]` workflow for agent-reviewed remediation. Use `/loadwise fix --dry-run` for a preview or `/loadwise fix --apply` for automatic edits. Add `--uncommitted` to focus either operation on local changes. To turn the hook off, run `/plugin disable loadwise` (or `/plugin uninstall loadwise`).
+After every `Edit`, `Write` or `MultiEdit`, a hook runs the project's locally installed `loadwise` on the edited file. The checks depend on the file:
+
+- `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` and `.cts` files: `perf`, `rel` and `sec` on the file, and `maint` on the uncommitted changes. `a11y` also runs on `.tsx` and `.jsx` files and on other script files that contain `@Component`.
+- `.html`, `.htm`, `.vue` and `.svelte` files: `a11y` on the file.
+- `.py`, `.go`, `.java`, `.cs` and `.rs` files: `perf polyglot`, `rel polyglot` and `sec polyglot` on the file.
+- Dockerfiles, recognized by file name (`Dockerfile`, `<name>.Dockerfile` or `Dockerfile.<suffix>`, in any letter case): `sec dockerfile` on the file.
+- `.sql` files in a `migrations` directory, or beside a Drizzle `meta/_journal.json`: `rel migrations` on the file. SQL files under `node_modules`, `dist`, `build`, `coverage`, `fixtures`, `__fixtures__`, `test`, `tests`, `__tests__` or a dot-directory are skipped.
+
+The hook keeps only the findings for the edited file. Findings go back to Claude with their ids. Fixable findings from the JavaScript and TypeScript checks include `--fix --only <id>` commands; non-fixable findings and polyglot, migration and Dockerfile findings are listed as manual findings. A clean file prints nothing.
+
+All checks share one deadline of 20 seconds, and up to two checkers run at once. Set `LOADWISE_HOOK_TIMEOUT_MS` to a positive whole number of milliseconds to change the deadline; other values use the default. A checker that runs past its share of the deadline, or prints more than 16 MiB, is stopped along with the processes it started, and the other checkers can still report. The hook never downloads anything: without a local install, outside a project, on other file types, or when a run fails or times out before any checker reports, it exits silently; if a single checker errors or times out, the other checkers can still return partial feedback. The plugin also adds a `/loadwise [args]` command for read-only checks and a `/loadwise fix [checker names]` workflow for agent-reviewed remediation. Use `/loadwise fix --dry-run` for a preview or `/loadwise fix --apply` for automatic edits. Add `--uncommitted` to focus either operation on local changes. To turn the hook off, run `/plugin disable loadwise` (or `/plugin uninstall loadwise`).
 
 ## Git pre-commit hook
 
