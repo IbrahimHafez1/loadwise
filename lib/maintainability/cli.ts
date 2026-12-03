@@ -1,7 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { configuredLimits } from './quality/limits.js';
-import { parseArgs } from 'node:util';
 import { exampleFor } from './examples.js';
 import { impactByRule } from './rule-ids.js';
 import {
@@ -12,9 +11,10 @@ import {
 } from '../shared/reporting/impact-levels.js';
 import { fixLines } from './cli/fix-text.js';
 import { loadSettings } from '../shared/config.js';
-import { extractBaselineFlags } from '../shared/reporting/baseline-flags.js';
+import { parseMaintainabilityArguments } from './cli/scan-arguments.js';
 import { resolveFormat, renderReports } from '../shared/formats/index.js';
 import { reportAutomaticFixes } from '../shared/reporting/automatic-fix-signal.js';
+import { reportRulePackFingerprint } from '../shared/reporting/rule-pack-fingerprint.js';
 import { contractRules } from '../shared/formats/contract-rules.js';
 import { quoteArgument } from '../shared/system/shell-argument.js';
 import { exitCodeWithSkips } from '../performance/cli/scan-outcome.js';
@@ -182,32 +182,7 @@ async function selectedWorkspaceFolders(root: string, selectors: readonly string
 }
 
 function parseScanOptions(args: string[]): HelpRequest | ParsedScanOptions {
-  const { args: checkerArgs, ...baselineOptions } = extractBaselineFlags(args);
-  const { values, positionals } = parseArgs({
-    args: checkerArgs,
-    allowPositionals: true,
-    options: {
-      help: { type: 'boolean', short: 'h' },
-      json: { type: 'boolean' },
-      format: { type: 'string' },
-      config: { type: 'string' },
-      'loadwise-config': { type: 'string' },
-      ignore: { type: 'string', multiple: true, default: [] },
-      graph: { type: 'string' },
-      'include-contextual': { type: 'boolean' },
-      'fail-on': { type: 'string' },
-      'min-impact': { type: 'string' },
-      staged: { type: 'boolean' },
-      'changed-since': { type: 'string' },
-      fix: { type: 'boolean' },
-      yes: { type: 'boolean' },
-      only: { type: 'string', multiple: true, default: [] },
-      comments: { type: 'boolean' },
-      'no-comments': { type: 'boolean' },
-      'no-format': { type: 'boolean' },
-      workspace: { type: 'string', multiple: true, default: [] },
-    },
-  });
+  const { values, positionals, baselineOptions } = parseMaintainabilityArguments(args);
   const onlyIds = values.only
     .flatMap((list: string) => list.split(','))
     .map((id) => id.trim())
@@ -263,6 +238,7 @@ async function scanProject(
   const { loadPolicy, checkImportedGraph } = await import('./project.js');
   const settings = loadSettings({ directory: root, explicit: values['loadwise-config'], ignore: values.ignore });
   const policy = loadPolicy(values.config, settings.maintainability);
+  policy.declarativeRules = settings.declarativeRules;
   if (settings.filename) policy.limitsFor = configuredLimits(settings, root, policy.limits);
   // Ignored files leave file discovery, so duplicates, cycles and boundaries never see them.
   const { isIgnored } = settings;
@@ -520,6 +496,7 @@ async function main(args: string[]): Promise<number> {
     return exitCodeWithSkips(report, fixCode);
   }
   await printScanReport(report, { root, format, directory, values, baseline, settings, policy, changes });
+  reportRulePackFingerprint(settings.declarativeRules);
   if (report.mode === 'source' && !changes) notifyEditor(root);
   const isContract =
     failOn === 'all' ? undefined : (finding: Finding) => contractRules.maintainability.has(finding.ruleId);

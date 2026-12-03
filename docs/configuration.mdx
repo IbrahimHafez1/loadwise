@@ -38,7 +38,41 @@ Select a `.jsonc` file explicitly to use `//` line comments or `/* … */` block
 - `--ignore <rule-id>` (repeatable, on `check` and every checker) adds a rule to `"off"` for one run and beats the config.
 - `--workspace <name|path>` (repeatable) limits every checker to some workspace packages.
 
-An unknown key or rule id, a wrong level or a malformed section exits with code 2 and lists each problem. Rule ids come from the registered checkers, so a rule id that no checker has yet is rejected. The config applies to source checks and the `polyglot` commands. `rel contracts` reads `loadwise.config.json` in the current directory, or the file named by `--loadwise-config <file>`, and applies `ignore` and the rule levels in `rules` and `overrides`. An ignored file can still supply inherited properties when an included NestJS DTO extends a class from that file. In that case, any finding points to the included DTO. `rel migrations`, `perf db`, `perf traces` and `perf plan` do not read the config.
+An unknown key or rule id, a wrong level or a malformed section exits with code 2 and lists each problem. Rule ids come from the registered checkers and the configured rule packs. The config applies to source checks and the `polyglot` commands. `rel contracts` reads `loadwise.config.json` in the current directory, or the file named by `--loadwise-config <file>`, and applies `ignore` and the rule levels in `rules` and `overrides`. An ignored file can still supply inherited properties when an included NestJS DTO extends a class from that file. In that case, any finding points to the included DTO. `rel migrations`, `perf db`, `perf traces` and `perf plan` do not read the config.
+
+## Shared configuration
+
+Set `"extends": "../../config/shared.json"` to load a local parent. Paths are relative to the config that declares them. Each parent's `ignore` and `overrides` patterns match from that parent's directory. Ignore lists are cumulative, and negations apply within their own list.
+
+For rule levels, the child takes precedence over the parent, including matching parent overrides. Matching overrides in a given file take precedence over its base rules. Rule options merge by key. The nearest config that sets `checkers`, `performance`, `maintainability`, or `security` supplies that section. Rule packs load from their declaring files in parent-to-child order. Children can configure inherited rule IDs, and duplicate IDs are rejected.
+
+Missing parents, cycles, absolute paths, and URLs report configuration errors. Editor scans read parents within the opened workspace or its enclosing Git repository. Saving a watched parent refreshes diagnostics. The editor still uses its default checkers unless you enable project checker selection. Cache keys account for the inherited policies.
+
+## Local declarative rule packs
+
+Set `"rulePacks": ["config/team.loadwise-rules.json"]` in `loadwise.config.json` to include a local rule pack in maintainability and unified scans. Each path is relative to the config file and must resolve inside its directory. Pack files contain versioned JSON data.
+
+Source checks validate declared packs while loading the shared configuration. The maintainability cache fingerprints the loaded pack rules before starting a scan and stores the report only when the checker used the same pack rules. An invalid configuration or a missing explicitly selected configuration bypasses the cache so the checker reports the current error.
+
+```json
+{
+  "version": 1,
+  "namespace": "shop",
+  "rules": [
+    {
+      "id": "no-legacy-sdk",
+      "kind": "forbid-static-import",
+      "module": "legacy-sdk",
+      "message": "Use the current SDK.",
+      "level": "warn"
+    }
+  ]
+}
+```
+
+The example reports the exact static JavaScript or TypeScript module specifier with the stable ID `project-shop--no-legacy-sdk`. It appears in unified JSON, SARIF, editor diagnostics, and baselines. `warn` is the default level and `error` fails a scan. Rule packs can define this import matcher with literal strings. Duplicate IDs, unknown fields and unsupported rule kinds fail configuration validation.
+
+Use the full ID in `rules` to change its level, and in `overrides[].rules` to set a level for matching files. Run `loadwise check --ignore project-shop--no-legacy-sdk` to hide it for a single scan.
 
 ## Security review guidance
 
