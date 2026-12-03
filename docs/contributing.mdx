@@ -184,6 +184,26 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 
    When npm has no `gitHead`, run **release** manually from the default branch with `release-tag` and the original `source-run-id`. The resume verifies the public npm version against the original tarball and passes the verified commit and integrity to Sentry. It requires the original tarball and editor artifacts. Uploading symbols for releases with source maps requires the original tag run's map artifact.
 
+### Editor registry preflight
+
+GitHub Releases is the existing distribution channel. Before a maintainer publishes to the Visual Studio Marketplace or Open VSX, confirm access to the `IbrahimHafez1` publisher or namespace and the `IbrahimHafez1.loadwise` listing on each registry. Keep the same extension ID, license, description and repository link as the packaged extension. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX publishing](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions) · [Open VSX namespace access](https://github.com/eclipse-openvsx/openvsx/wiki/Namespace-Access)
+
+Use GitHub CLI 2.75.0 or later (which includes asset digests in `gh release view --json assets`) and Python 3.11 or later to check the six assets from one verified GitHub release before any registry upload. Replace `v0.8.0` with the release under review.
+
+```sh
+gh release view v0.8.0 --json tagName,isPrerelease,assets > editor-release.json
+gh release download v0.8.0 --pattern '*.vsix' --dir editor-assets --skip-existing
+python scripts/plan-editor-registry.py editor-release.json editor-assets
+```
+
+The preflight checks each archive's size and SHA-256 against GitHub, verifies the embedded ID, version, target and channel, and prints an ordered JSON plan. It runs offline after the download and has no registry credentials or upload step. A repeat on the same archives produces the same plan.
+
+Keep stable and pre-release catalog versions distinct. The registry version is numeric `X.Y.Z`, and a pre-release VSIX also carries the editor package's pre-release marker. The existing build makes stable VSIX packages. Run the preflight with `--channel pre-release` only for a separately verified numeric editor release built with that marker and flagged as pre-release on GitHub. An npm release suffix such as `-rc.1` cannot serve as its editor catalog version. [VS Code pre-release versioning](https://code.visualstudio.com/api/working-with-extensions/publishing-extension#prerelease-extensions)
+
+Once registry access is confirmed, have the maintainer review the plan and publish those exact archives using each registry's documented upload method. Record the registry, channel, version, target and archive digest for each successful upload. On a retry, check what exists for each target, skip uploads already verified against that record, and investigate a mismatch before continuing. Leave the GitHub release assets available.
+
+Catalog install and update still require a live check in compatible editors. In disposable profiles, verify that the stable listing selects the correct native target and starts diagnostics on the quickstart fixture, that a stable update preserves activation, and that a separately published preview is offered through pre-release opt-in. Repeat for every supported OS and architecture and record the registry, editor version, selected target and result.
+
 ## License
 
 By contributing, you agree that your contributions will be licensed under the [Apache License 2.0](https://github.com/IbrahimHafez1/loadwise/blob/main/LICENSE).
