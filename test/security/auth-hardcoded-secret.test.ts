@@ -278,3 +278,21 @@ test('runtime config and env fallbacks with placeholder words are reported while
   );
   assert.deepEqual(sampleFile, []);
 });
+
+test('self-labelled test placeholders are quiet, random values in the same position still report', () => {
+  // Names must end in a recognised secret suffix, or the placeholder guard is never reached.
+  const placeholders = [
+    "const env = { NODE_ENV: 'test', FILE_SIGNING_SECRET: process.env.FILE_SIGNING_SECRET ?? 'ci-test-file-signing-secret-32-chars-min' };",
+    "const SMOKE_ENV = { FILE_SIGNING_SECRET: 'ci-test-file-signing-secret-32-chars-min', DB_PASSWORD: 'ci' };",
+  ].join('\n');
+  assert.deepEqual(secretFindings(placeholders), []);
+  for (const randomValue of ['Ab3dEf6hIj9kLm2nOp5q', 'ci-test-9f8aB3dEf6hIj9kLm2nOp5q']) {
+    const findings = secretFindings(
+      `const env = { FILE_SIGNING_SECRET: process.env.FILE_SIGNING_SECRET ?? '${randomValue}' };`,
+    );
+    assert.deepEqual(
+      findings.map(({ ruleId, line }) => ({ ruleId, line })),
+      [{ ruleId: 'hardcoded-secret', line: 1 }],
+    );
+  }
+});

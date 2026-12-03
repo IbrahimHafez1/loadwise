@@ -34,7 +34,15 @@ test('the CRLF review preview replaces only the proven literal delimiter', (cont
   assert.equal(literal.fix?.requiresReview, true);
   assert.equal(dynamic.fix, undefined);
   assert.match(requireOnlyChange(literal).after, /split\(\/\* delimiter \*\/ \/\\r\?\\n\/, 2\)/);
-  const preview = applyBulkFixes([literal], root, { verifyTypes: false, dryRun: true, includeReview: true });
+  // The scan reports paths from the working directory; the fix run resolves them from the project.
+  const fix = literal.fix;
+  assert.ok(fix);
+  const changes = fix.changes.map((change) => ({ ...change, file: path.relative(root, path.resolve(change.file)) }));
+  const preview = applyBulkFixes([{ ...literal, fix: { ...fix, changes } }], root, {
+    verifyTypes: false,
+    dryRun: true,
+    includeReview: true,
+  });
   const expected = source.replace("/* delimiter */ '\\n'", '/* delimiter */ /\\r?\\n/');
   assert.equal(preview.updates[0]?.after, expected);
   assert.equal(fs.readFileSync(path.join(root, 'read.ts'), 'utf8'), source);

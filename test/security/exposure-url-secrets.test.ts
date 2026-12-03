@@ -45,6 +45,39 @@ test('link tokens are contextual, other query reads are quiet', () => {
   assert.ok(findings[0].contextualReason);
 });
 
+test('a token read beside an expiry query is a signed link, everything else still reports in full', () => {
+  const nest = (route: string, params: string, body = 'return 1;', classDecorators = '') =>
+    [
+      "import { Controller, Get, Query, UseGuards } from '@nestjs/common';",
+      classDecorators,
+      `@Controller('${route}')`,
+      'class C {',
+      `  @Get(':id') deliver(${params}) { ${body} }`,
+      '}',
+    ].join('\n');
+  // The single finding sits on the handler line, 5 once the decorator slot is counted.
+  const reasonOf = (source: string) => {
+    const findings = findingsOf(ruleId, source);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].line, 5);
+    return findings[0].contextualReason;
+  };
+  const tokenOnly = "@Query('token') token: string";
+  assert.ok(reasonOf(nest('dev/local-download', "@Query('expires') expires: string, " + tokenOnly)));
+  assert.ok(reasonOf(nest('accounts', tokenOnly, 'return req.query.exp;')));
+  assert.ok(reasonOf(nest('accounts', tokenOnly, "return new URL(u).searchParams.get('expiry');")));
+  // A download route alone says nothing about the token's lifetime.
+  assert.equal(reasonOf(nest('files/download', tokenOnly)), undefined);
+  assert.equal(reasonOf(nest('accounts', tokenOnly, "logger.info('expires');")), undefined);
+  const nestedExpiryRead = 'const helper = (other: any) => other.query.exp; return token;';
+  assert.equal(reasonOf(nest('accounts', tokenOnly, nestedExpiryRead)), undefined);
+  assert.equal(reasonOf(nest('accounts', tokenOnly, 'return 1;', '@UseGuards(VerifyJwtGuard)')), undefined);
+  assert.equal(
+    reasonOf(nest('files/download', "@Query('expires') e: string, @Query('apiKey') key: string")),
+    undefined,
+  );
+});
+
 test('outgoing URLs and axios params with credentials are reported', () => {
   const source = [
     header,

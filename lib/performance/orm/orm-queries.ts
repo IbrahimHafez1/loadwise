@@ -1,11 +1,12 @@
 import { ts, isDefaultLibrary } from '../engine/compiler.js';
 import { findRepeatOwner, promiseCombinatorOf } from '../collections/repeated.js';
 import { awaitedResult, consumesLazyQuery, isDiscardedValue, outsideWrappers } from '../query-loops/query-results.js';
-import { isBatchCollection, shouldReportLoopQuery } from '../query-loops/query-loops.js';
+import { shouldReportLoopQuery } from '../query-loops/query-loops.js';
 import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import { modelFallback } from '../models/index.js';
 import { consumedKnexLoopOperation, knexDatabaseTypes } from './knex-loop-operations.js';
-import { declaredTypeormOwner, isTypeormPackage, methodOwner, symbolOwner, typeormImportOf } from './orm-owners.js';
+import { declaredTypeormOwner, isTypeormPackage, methodOwner, symbolOwner } from './orm-owners.js';
+import { passesInBatch } from './typeorm-batch-filter.js';
 import { returnedRowMap, checkTypeormProjection, isWhereOnlyOptions } from './typeorm-projection.js';
 import { datastoreRead, skipsDatastoreRead } from '../datastores/repeated-reads.js';
 import { supabaseReadSteps } from '../datastores/supabase.js';
@@ -21,7 +22,6 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { ModelFamily } from '../types/model-fallback.js';
-import type { RepeatOwner } from '../types/repeat-owner.js';
 
 const repoReads = new Set([
   'find',
@@ -378,38 +378,6 @@ function hasKeyList(
         (!ts.isComputedPropertyName(property.name) && listOperators.has(property.name.text))) &&
         isArrayType(property.initializer, checker)) ||
         hasKeyList(property.initializer, owner, checker, depth + 1)),
-  );
-}
-
-// `In(chunk)` anywhere in a read's options or a write's criteria, including beside a spread or
-// inside a relation filter, handles one chunk of the loop's list per iteration: `count({ where: {
-// id: In(chunk) } })`.
-function passesInBatch(call: CallExpression, checker: CheckerAdapter) {
-  const loop = findRepeatOwner(call, checker);
-  return !!loop && call.arguments.some((argument: Expression) => hasInBatch(argument, loop, checker, 0));
-}
-
-function hasInBatch(expression: Expression, loop: RepeatOwner, checker: CheckerAdapter, depth: number): boolean {
-  const value = ts.skipOuterExpressions(expression);
-  if (ts.isCallExpression(value) && ts.isIdentifier(value.expression) && value.arguments.length === 1)
-    return typeormImportOf(value.expression, checker) === 'In' && isBatchCollection(value.arguments[0], loop, checker);
-  // `const options = { where: { id: In(chunk) } }` built just before the call.
-  if (ts.isIdentifier(value)) {
-    const declaration = checker.getSymbolAtLocation(value)?.valueDeclaration;
-    return (
-      !!declaration &&
-      ts.isVariableDeclaration(declaration) &&
-      !!(declaration.parent.flags & ts.NodeFlags.Const) &&
-      !!declaration.initializer &&
-      ts.isObjectLiteralExpression(ts.skipOuterExpressions(declaration.initializer)) &&
-      hasInBatch(declaration.initializer, loop, checker, depth)
-    );
-  }
-  // An array of WHERE objects is a disjunction, where any arm without the batch could match every
-  // row.
-  if (depth >= MAX_FILTER_DEPTH || !ts.isObjectLiteralExpression(value)) return false;
-  return value.properties.some(
-    (property) => ts.isPropertyAssignment(property) && hasInBatch(property.initializer, loop, checker, depth + 1),
   );
 }
 

@@ -106,6 +106,20 @@ test('double-type-assertion flags casts through unknown and any', () => {
   assert.deepEqual(lines('src/a.ts', source, 'double-type-assertion'), [1, 2, 3, 4, 5]);
 });
 
+test('double-type-assertion skips targets that use an enclosing type parameter', () => {
+  const source = [
+    'class Cleanup<Row extends object> {',
+    '  clear() { return this.repo.update({ id }, { key: null } as unknown as QueryDeepPartialEntity<Row>); }',
+    '}',
+    'function pick<T>(value: unknown) { return value as unknown as T; }',
+    'function wrap<T>(value: unknown) { return value as unknown as Array<T>; }',
+    'function concrete<T>(value: unknown) { return value as unknown as Foo; }',
+    'const outside = value as unknown as Array<string>;',
+    'const plain = value as unknown as Foo;',
+  ].join('\n');
+  assert.deepEqual(lines('src/a.ts', source, 'double-type-assertion'), [6, 7, 8]);
+});
+
 test('double-type-assertion leaves single and typed casts alone', () => {
   const source = [
     'const a = value as User;',

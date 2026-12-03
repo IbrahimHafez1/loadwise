@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`value as unknown as T` and `value as any as T`, which turn off the type checker for that value. Declaration files, fixtures, docs, examples, generated and vendored code are skipped.
+`value as unknown as T` and `value as any as T`, which turn off the type checker for that value. Declaration files, fixtures, docs, examples, generated and vendored code are skipped. A cast whose target type refers to a type parameter of an enclosing function, method, class or interface, such as `as unknown as Partial<Row>` inside a generic over `Row`, is also skipped, because TypeScript cannot relate a value to an unresolved type parameter.
 
 ## Configuration
 

@@ -1,5 +1,7 @@
 # Zed registry adapter design
 
+Superseded: Loadwise distributes the Zed extension only through its npm package, and `loadwise editor setup --editor zed` installs it. See the Zed section of docs/editor.mdx. This design is kept for reference.
+
 Zed can distribute a compiled adapter while Loadwise remains a user-installed language server. Keep `loadwise editor setup --editor zed` as the development-extension route until the registry route passes the checks below.
 
 ## Adapter and launch settings

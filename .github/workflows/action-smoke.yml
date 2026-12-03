@@ -1,6 +1,7 @@
 name: composite action smoke
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - '.github/workflows/action-smoke.yml'
@@ -17,8 +18,15 @@ permissions:
 
 jobs:
   action-smoke:
+    name: action-smoke (${{ matrix.setup }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Two successive jobs at the same ref: the first builds and caches the runtime, the second
+    # restores it, and each logs setup and scan time separately.
+    strategy:
+      max-parallel: 1
+      matrix:
+        setup: [first, second]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
