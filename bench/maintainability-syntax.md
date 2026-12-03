@@ -28,3 +28,15 @@ The source revision was `83bcb3be`. Node v26.13.1 used bundled TypeScript 6.0.3 
 All three workloads had matching node counts and range fingerprints. The synthetic CRLF and Unicode fixture and the incomplete TypeScript fixture also matched. The bundled parser returned two diagnostics for the incomplete fixture. The native retained source file did not expose a parse diagnostics array. The harness reports that case as JSON `null`.
 
 Full scanner evaluation still requires running the same maintainability analysis with a native adapter, including malformed-file handling, unused-binding decisions, dependency data, and identical site-fix results. The existing native project API can supply syntactic diagnostics, whose cost would need to be included in the end-to-end comparison.
+
+## Parity results and go/no-go
+
+The single run above is the only data. Node counts and range fingerprints matched on all three workloads (JavaScript 17 files, TypeScript 48, mixed 41), and the CRLF, Unicode and incomplete fixtures also matched. Native was slower on first file (JavaScript 244 vs 198 ms, mixed 331 vs 199 ms, TypeScript 228 vs 213 ms) and on JavaScript warm passes (27 vs 21 ms). It was faster on warm TypeScript (45 vs 67 ms) and mixed (34 vs 40 ms). The benchmark does not run maintainability rules on either backend.
+
+Conclusion: no-go for now on adopting a native syntax backend or exposing an engine switch. Syntax-tree parity is established, but the speed benefit is mixed and limited to warm passes, and the cold start is slower, which matters for one-shot CLI and hook runs. Still missing before reconsidering:
+
+- the same maintainability analysis run through a native adapter, with identical findings and site-fix results on the corpus;
+- malformed-file handling, since the native retained source file exposes no parse diagnostics array;
+- unused-binding decisions and dependency data on the native path;
+- an end-to-end timing that includes native syntactic diagnostics, on more than one platform;
+- a maintainer decision on the required parity level and whether an engine switch is a supported product surface.

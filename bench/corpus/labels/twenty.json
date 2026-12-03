@@ -197,7 +197,7 @@
     "file": "packages/twenty-server/src/engine/core-modules/auth/services/auth-sso.service.ts",
     "line": 49,
     "verdict": "fp",
-    "note": "where filters workspaceUsers to one user; domains few"
+    "note": "Known false positive (issue 462). where filters workspaceUsers to one user and approvedAccessDomains is small. The class-level partial unique indexes use where \"deletedAt\" IS NULL, so soft-deleted rows can repeat, the collection is reached through a nested many-to-one, the parent key is implicit and the email value is not a literal. TypeORM drops undefined where-values, so a non-literal value on a unique column is not proof of a single row."
   },
   {
     "pillar": "perf",

@@ -340,24 +340,24 @@
     "ruleId": "path-traversal",
     "file": "routes/fileServer.ts",
     "line": 32,
-    "verdict": "fp",
-    "note": "file name is checked for slashes and an allowlisted extension before resolve"
+    "verdict": "tp",
+    "note": "True positive on Windows hosts (issue 486): file name is checked for slashes and an allowlisted extension before resolve, but a slash-only rejection is bypassable with a backslash traversal or a drive prefix."
   },
   {
     "pillar": "sec",
     "ruleId": "path-traversal",
     "file": "routes/keyServer.ts",
     "line": 14,
-    "verdict": "fp",
-    "note": "file name containing a slash is rejected, so it cannot leave the directory"
+    "verdict": "tp",
+    "note": "True positive on Windows hosts (issue 486): file name containing a slash is rejected, but a slash-only rejection is bypassable with a backslash traversal or a drive prefix."
   },
   {
     "pillar": "sec",
     "ruleId": "path-traversal",
     "file": "routes/logfileServer.ts",
     "line": 14,
-    "verdict": "fp",
-    "note": "file name containing a slash is rejected, so it cannot leave the directory"
+    "verdict": "tp",
+    "note": "True positive on Windows hosts (issue 486): file name containing a slash is rejected, but a slash-only rejection is bypassable with a backslash traversal or a drive prefix."
   },
   {
     "pillar": "sec",
@@ -372,8 +372,8 @@
     "ruleId": "path-traversal",
     "file": "routes/quarantineServer.ts",
     "line": 14,
-    "verdict": "fp",
-    "note": "file name containing a slash is rejected, so it cannot leave the directory"
+    "verdict": "tp",
+    "note": "True positive on Windows hosts (issue 486): file name containing a slash is rejected, but a slash-only rejection is bypassable with a backslash traversal or a drive prefix."
   },
   {
     "pillar": "sec",
@@ -604,7 +604,7 @@
     "ruleId": "express-cookie-auth-missing-csrf",
     "file": "server.ts",
     "line": 321,
-    "verdict": "tp",
-    "note": "Express installs the cookie parser and uses cookie-authenticated requests on state-changing routes without a dedicated CSRF check at the application boundary."
+    "verdict": "missed",
+    "note": "Known miss (issue 471). The application installs the cookie parser, but routes are guarded by security.isAuthorized() from lib/insecurity.ts (token from header or cookie) and many are unguarded. There is no single route to anchor a finding, so this label covers only the app-level cookie parser registration."
   }
 ]

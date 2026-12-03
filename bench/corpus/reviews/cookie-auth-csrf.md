@@ -17,3 +17,10 @@ The manifest pins Directus at `db8d476e87e74056c69d681671d875c2bc11e1a3`, Juice 
 A second replay used the directly mounted router change at `aece5c9d` as its baseline. The sole additional default finding was the Directus SAML logout handler at line 156. It passes an existing request cookie to the logout service. When SAML is selected by configuration, the factory returns that handler's router to a parent already mounted behind the application-wide cookie parser. The static source does not establish which providers a deployment enables.
 
 The response-cookie line 213 stayed quiet. The two earlier Directus authentication findings remained at default and the six false-positive examples stayed quiet. The Directus shares and Juice Shop application labels still lack default route-level proof. In a separate neutral fixture, both CLI engines identified the cookie consumer and the sign-in handler stayed quiet.
+
+## Known misses
+
+[Issue #471](https://github.com/IbrahimHafez1/loadwise/issues/471) is closed with these two reviewed true positives kept as known misses. No heuristic infers ambient cookie auth from `req.user` or `req.accountability`, because it would also fire on header-token apps.
+
+- Directus `controllers/shares.ts:54` is labelled `missed`. Its state-changing routes never read a cookie and authorize through `req.accountability`, which an application-wide `authenticate` middleware in another file derives from the session cookie.
+- Juice Shop `server.ts:321` is labelled `missed` with a reduced scope. Routes use `security.isAuthorized()` from `lib/insecurity.ts`, which accepts a token from a header or cookie, and many routes are unguarded. The label now covers only the application-level cookie parser registration, since there is no single route to anchor a finding.

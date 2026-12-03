@@ -373,7 +373,7 @@
     "file": "api/src/services/assets.ts",
     "line": 143,
     "verdict": "fp",
-    "note": "Each archive entry owns its own file stream, which removes itself from the pending set on close and is destroyed on abort."
+    "note": "Known false positive (issue 479). Each archive entry owns its own file stream, which removes itself from the pending set on close and is destroyed on abort. The stream comes from an opaque storage driver read(), which could return a shared emitter, so the finding is kept."
   },
   {
     "pillar": "perf",
@@ -508,7 +508,7 @@
     "ruleId": "express-cookie-auth-missing-csrf",
     "file": "api/src/controllers/shares.ts",
     "line": 54,
-    "verdict": "tp",
-    "note": "The router issues session cookies and also exposes authenticated state-changing share routes. Shared session cookie options default to Lax, with no explicit CSRF check on those routes."
+    "verdict": "missed",
+    "note": "Known miss (issue 471). The router issues session cookies and also exposes authenticated state-changing share routes. Those routes never read a cookie and authorize through req.accountability, which an app-wide authenticate middleware in another file derives from the session cookie. Shared session cookie options default to Lax, with no explicit CSRF check on those routes."
   }
 ]
