@@ -16,10 +16,10 @@ function vitePluginTypes(source: SourceFile): Set<string> {
     )
       continue;
     const imports = statement.importClause?.namedBindings;
-    if (imports && ts.isNamedImports(imports))
-      for (const specifier of imports.elements) {
-        if ((specifier.propertyName ?? specifier.name).text === 'Plugin') types.add(specifier.name.text);
-      }
+    if (!imports || !ts.isNamedImports(imports)) continue;
+    for (const specifier of imports.elements) {
+      if ((specifier.propertyName ?? specifier.name).text === 'Plugin') types.add(specifier.name.text);
+    }
   }
   return types;
 }
