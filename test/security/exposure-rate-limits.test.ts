@@ -115,6 +115,34 @@ export class UsersController {
   assert.equal(reported(source).all.length, 0);
 });
 
+const nestLoginController = `import { Controller, Post } from '@nestjs/common';
+@Controller('auth')
+export class LoginController {
+  @Post('login')
+  login() {}
+}`;
+
+test('a project-local limiter applied to the Nest application in a bootstrap is accepted', () => {
+  const files = {
+    'app-bootstrap.ts': `export function configureApplication(app: INestApplication, env: unknown) {
+  app.use(createAuthRateLimitMiddlewareFromEnv(env));
+}
+declare function createAuthRateLimitMiddlewareFromEnv(env: unknown): any;
+interface INestApplication { use(handler: unknown): void }`,
+  };
+  assert.equal(reported(nestLoginController, files).all.length, 0);
+});
+
+test('a project-local limiter applied to a different app still leaves the Nest login reported', () => {
+  const files = {
+    'other.ts': `import express from 'express';
+const other = express();
+declare function createRateLimitMiddleware(): any;
+other.use(createRateLimitMiddleware());`,
+  };
+  assert.equal(reported(nestLoginController, files).defaults.length, 1);
+});
+
 const limiterImportLine = "import rateLimit from 'express-rate-limit';\n";
 const loginRoute = `${express}app.post('/login', loginHandler);`;
 

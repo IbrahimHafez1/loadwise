@@ -42,6 +42,7 @@ const limiterName = /rate-?limit|limiter|slow-?down|throttl/i;
 // that imports a limiter.
 const globalUse =
   /\.(?:use|register)\(\s*(?:['"`][^'"`]*['"`]\s*,\s*)?(?:await\s+)?[\w.]*(?:ratelimit|limiter|slowdown|throttl)/i;
+const nestApplicationType = /Nest\w*Application/;
 const nestGlobalGuard = /APP_GUARD[\s\S]{0,120}Throttler|Throttler[\s\S]{0,120}APP_GUARD/;
 const middlewareCall = /\.(?:use|register)\s*\(/;
 const middlewareMethods = new Set(['use', 'register']);
@@ -73,6 +74,7 @@ interface MiddlewareUses {
 }
 
 interface ProgramSummary extends MiddlewareUses {
+  nestAppLimited: boolean;
   limiterFiles: Set<string>;
   appliedFiles: Set<string>;
   graph: ImportGraph | undefined;
@@ -149,10 +151,12 @@ function summarizeProgram(program: ProgramAdapter): ProgramSummary {
   const appliedSources = limiterSources.filter(
     (source) => globalUse.test(source.text) || nestGlobalGuard.test(source.text),
   );
+  const uses = middlewareUses(program, sources);
   const summary: ProgramSummary = {
+    nestAppLimited: [...uses.limited.keys()].some(isNestApplication),
     limiterFiles: new Set(limiterSources.map((source) => source.fileName)),
     appliedFiles: new Set(appliedSources.map((source) => source.fileName)),
-    ...middlewareUses(program, sources),
+    ...uses,
     graph: limiterSources.length ? buildImportGraph(program, sources) : undefined,
   };
   programSummaries.set(program, summary);
@@ -218,6 +222,14 @@ function receiverDeclaration(expression: Expression, checker: CheckerAdapter): N
   let symbol = name && checker.getSymbolAtLocation(name);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
   return symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+}
+
+// A Nest application: a parameter typed `INestApplication` or a value from `NestFactory.create`. A
+// Nest route has no receiver, so a limiter applied to the application covers its controllers.
+function isNestApplication(declaration: Node) {
+  if (ts.isParameter(declaration))
+    return Boolean(declaration.type && nestApplicationType.test(declaration.type.getText()));
+  return ts.isVariableDeclaration(declaration) && Boolean(declaration.initializer?.getText().includes('NestFactory'));
 }
 
 // The route's app or router applies a limiter, or an app or router it is mounted on does.
@@ -347,6 +359,7 @@ function checkRoute(call: CallExpression, context: SecurityRuleContext) {
 function reportUnlimited(node: Node, context: SecurityRuleContext, receiver?: Node, routeMessage = message) {
   const summary = summarizeProgram(context.program);
   if (receiver && limitedReceiver(summary, receiver)) return;
+  if (!receiver && summary.nestAppLimited) return;
   const fileName = node.getSourceFile().fileName;
   if ([...summary.appliedFiles].some((file) => !receiver || file !== fileName)) return;
   if (summary.appliedFiles.has(fileName) || appliedInFile(summary, fileName))
