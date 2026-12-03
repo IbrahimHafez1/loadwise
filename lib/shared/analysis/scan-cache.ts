@@ -111,9 +111,10 @@ function isCacheable(args: readonly string[]): boolean {
   return !args.some((arg) => uncachedFlags.has(arg.split('=')[0]));
 }
 
-function git(directory: string, gitArgs: readonly string[]): string | undefined {
+function git(directory: string, gitArgs: readonly string[], input?: string): string | undefined {
   const run = spawnSync('git', ['-C', directory, ...gitArgs], {
     encoding: 'utf8',
+    input,
     maxBuffer: gitListBuffer,
     windowsHide: true,
   });
@@ -249,6 +250,30 @@ function gitFileListing(topLevel: string): { names: Set<string>; tracked: Set<st
 // take the full path, because Git is not authoritative for them.
 const indexedBlobEntry = /^H (100644|100755) ([0-9a-f]{40,64}) 0\t(.+)$/s;
 
+// A clean filter, ident or re-encoding can leave the blob id unchanged while the working-tree bytes differ,
+// and a line-ending conversion makes the two differ by design. Those files must be hashed from disk.
+const contentConvertingAttributes = ['filter', 'ident', 'working-tree-encoding'];
+
+function convertedNames(topLevel: string, names: readonly string[]): Set<string> | undefined {
+  const attributes = git(
+    topLevel,
+    ['--literal-pathspecs', 'check-attr', '-z', '--stdin', ...contentConvertingAttributes],
+    names.map((name) => `${name}\0`).join(''),
+  );
+  const endings = git(topLevel, ['ls-files', '--eol', '-z', '--cached']);
+  if (attributes === undefined || endings === undefined) return undefined;
+  const converted = new Set<string>();
+  const fields = attributes.split('\0');
+  for (let index = 0; index + 2 < fields.length; index += 3) {
+    if (fields[index + 2] !== 'unspecified') converted.add(fields[index]);
+  }
+  for (const entry of endings.split('\0')) {
+    const match = /^i\/(\S*)\s+w\/(\S*)\s+attr\/[^\t]*\t(.+)$/s.exec(entry);
+    if (match && match[1] !== match[2]) converted.add(match[3]);
+  }
+  return converted;
+}
+
 function unmodifiedBlobIds(topLevel: string): Map<string, string> {
   const blobIds = new Map<string, string>();
   const indexed = git(topLevel, ['ls-files', '-s', '-v', '-z', '--cached']);
@@ -257,13 +282,20 @@ function unmodifiedBlobIds(topLevel: string): Map<string, string> {
   const indexedAfter = git(topLevel, ['ls-files', '-s', '-v', '-z', '--cached']);
   if (indexed === undefined || modified === undefined || indexedAfter !== indexed) return blobIds;
   const modifiedNames = new Set(modified.split('\0'));
+  const candidates: { name: string; blobId: string }[] = [];
   for (const entry of indexed.split('\0')) {
     const match = indexedBlobEntry.exec(entry);
     if (!match || /^0+$/.test(match[2])) continue;
     const name = match[3];
     if (modifiedNames.has(name) || /^[jt]sconfig(?:\..+)?\.json$/i.test(path.posix.basename(name))) continue;
-    blobIds.set(name, match[2]);
+    candidates.push({ name, blobId: match[2] });
   }
+  const converted = convertedNames(
+    topLevel,
+    candidates.map(({ name }) => name),
+  );
+  if (converted === undefined) return blobIds;
+  for (const { name, blobId } of candidates) if (!converted.has(name)) blobIds.set(name, blobId);
   return blobIds;
 }
 
