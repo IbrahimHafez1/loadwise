@@ -42,16 +42,18 @@ function removalSpan(content: string, start: number): Span | undefined {
     const normalizedName = name.toLowerCase();
     if (names.has(normalizedName) || normalizedName === 'maximum-scale') return;
     names.add(normalizedName);
-    if (normalizedName === 'user-scalable') {
-      if (value.toLowerCase() !== 'no' && value !== '0') return;
-      if (offset === start) {
-        const following = directive.exec(parts[1]);
-        if (!following) return;
-        removal = [start + before.length, start + part.length + 1 + following[1].length];
-      } else {
-        const end = offset + part.length;
-        removal = [offset - 1, end === start + content.length ? end - after.length : end];
-      }
+    if (normalizedName !== 'user-scalable') {
+      offset += part.length + 1;
+      continue;
+    }
+    if (value.toLowerCase() !== 'no' && value !== '0') return;
+    if (offset === start) {
+      const following = directive.exec(parts[1]);
+      if (!following) return;
+      removal = [start + before.length, start + part.length + 1 + following[1].length];
+    } else {
+      const end = offset + part.length;
+      removal = [offset - 1, end === start + content.length ? end - after.length : end];
     }
     offset += part.length + 1;
   }
