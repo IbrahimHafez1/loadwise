@@ -158,11 +158,11 @@ function leadingCommentText(node: Node): string {
   return leadingTriviaPattern.exec(sourceTextOf(node).slice(node.pos))?.[0] ?? '';
 }
 
-// A JSDoc cast `(/** @type {T} */ (value))` types the parenthesised expression, so it is not peeled.
+// A JSDoc cast `/** @type {T} */ (value)` annotates the parenthesised node itself, so that node is not peeled.
 function skipParentheses(node: Expression, excludeJSDocTypeAssertions?: boolean): Expression {
   let current = node;
   while (guards.isParenthesizedExpression(current)) {
-    if (excludeJSDocTypeAssertions && typeTagPattern.test(leadingCommentText(current.expression))) break;
+    if (excludeJSDocTypeAssertions && typeTagPattern.test(leadingCommentText(current))) break;
     current = current.expression;
   }
   return current;
@@ -183,16 +183,57 @@ function getJSDocType(node: Node): TypeScript.TypeNode | undefined {
   return annotated ? (node as TypeScript.TypeNode) : undefined;
 }
 
-// Likewise, a `@param {T} name` tag in the comment before the function.
+const paramTagPattern = /@param\s*\{[^}]*\}\s*\[?([\w$.]+)/g;
+
+// A function expression or arrow takes its JSDoc from the declaration, assignment, property or export around it.
+const transparentJSDocHosts = new Set<number>([
+  ast.SyntaxKind.ParenthesizedExpression,
+  ast.SyntaxKind.VariableDeclaration,
+  ast.SyntaxKind.PropertyAssignment,
+  ast.SyntaxKind.PropertyDeclaration,
+  ast.SyntaxKind.BinaryExpression,
+  ast.SyntaxKind.ExpressionStatement,
+  ast.SyntaxKind.ExportAssignment,
+]);
+
+function functionJSDocText(owner: Node): string {
+  const isExpression = owner.kind === ast.SyntaxKind.FunctionExpression || owner.kind === ast.SyntaxKind.ArrowFunction;
+  let text = leadingCommentText(owner);
+  if (!isExpression) return text;
+  for (let host = owner.parent; host && transparentJSDocHosts.has(host.kind); host = host.parent) {
+    text += leadingCommentText(jsDocTypeOwner(host));
+  }
+  return text;
+}
+
+// Likewise, a `@param {T} name` tag in the comment before the function. As in TypeScript, an identifier
+// parameter matches by name and a binding pattern matches the `@param` tag at its position.
 function getJSDocParameterTags(parameter: Node): readonly TypeScript.JSDocParameterTag[] {
   const owner = parameter.parent;
   if (!owner || parameter.kind !== ast.SyntaxKind.Parameter) return [];
-  const name = sourceTextOf(parameter)
-    .slice(parameter.pos, parameter.end)
-    .match(/[\w$]+/)?.[0];
-  if (!name) return [];
-  const tagPattern = new RegExp(String.raw`@param\s*\{[^}]*\}\s*\[?${name.replaceAll('$', String.raw`\$`)}(?![\w$])`);
-  if (!tagPattern.test(leadingCommentText(owner))) return [];
+  const tagNames = [...functionJSDocText(owner).matchAll(paramTagPattern)]
+    .map((match) => match[1])
+    .filter((tagName) => !tagName.includes('.'));
+  const parameterName = 'name' in parameter ? parameter.name : undefined;
+  const isPattern =
+    parameterName !== undefined &&
+    typeof parameterName === 'object' &&
+    parameterName !== null &&
+    'kind' in parameterName &&
+    (parameterName.kind === ast.SyntaxKind.ObjectBindingPattern ||
+      parameterName.kind === ast.SyntaxKind.ArrayBindingPattern);
+  let annotated: boolean;
+  if (isPattern) {
+    const parameters: readonly Node[] =
+      'parameters' in owner && Array.isArray(owner.parameters) ? owner.parameters : [];
+    annotated = parameters.indexOf(parameter) !== -1 && parameters.indexOf(parameter) < tagNames.length;
+  } else {
+    const name = sourceTextOf(parameter)
+      .slice(parameter.pos, parameter.end)
+      .match(/[\w$]+/)?.[0];
+    annotated = name !== undefined && tagNames.includes(name);
+  }
+  if (!annotated) return [];
   const presenceTag: unknown = { typeExpression: parameter };
   return isParameterTag(presenceTag) ? [presenceTag] : [];
 }

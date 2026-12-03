@@ -484,11 +484,25 @@ test(
         '  const db = globalThis.db;',
         '  db.knex.raw("select " + value);',
         '}',
+        'function plainCast(db, value) { /** @type {any} */ (db).knex.raw("select " + value); }',
+        '/** @param {any} dependencies */',
+        'function destructured({ db }, value) { db.knex.raw("select " + value); }',
+        '/** @param {any} db */',
+        'const arrow = (db, value) => db.knex.raw("select " + value);',
+        '/** @param {any} db */',
+        'export const exported = function (db, value) { db.knex.raw("select " + value); };',
+        'const holder = {',
+        '  /** @param {any} db */',
+        '  method: (db, value) => db.knex.raw("select " + value),',
+        '};',
+        'function plainParens(db, value) { (db).knex.raw("select " + value); }',
+        'function bareDestructured({ db }, value) { db.knex.raw("select " + value); }',
+        'const bareArrow = (db, value) => db.knex.raw("select " + value);',
       ].join('\n'),
     });
     const lines = (report: ParityReport) =>
       report.findings.filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text').map(({ line }) => line);
-    assert.deepEqual(lines(runCli(directory, 'js', ['--include-contextual']).result), [3]);
-    assert.deepEqual(lines(runCli(directory, 'native', ['--include-contextual']).result), [3]);
+    assert.deepEqual(lines(runCli(directory, 'js', ['--include-contextual']).result), [3, 21, 22, 23]);
+    assert.deepEqual(lines(runCli(directory, 'native', ['--include-contextual']).result), [3, 21, 22, 23]);
   },
 );
