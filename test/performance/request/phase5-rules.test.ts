@@ -521,6 +521,9 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
       async read(key: string) {
         return this.prisma.member.findUnique({ where: { teamId: key } });
       }
+      async readOptions(options: { parentId: string; key: string }) {
+        return this.prisma.member.findUnique({ where: { teamId: options.key } });
+      }
       readCached(key: string) { return this.cache.findUnique(key); }
       unexecuted(key: string) { this.prisma.member.findUnique({ where: { teamId: key } }); }
     }
@@ -541,6 +544,14 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
       async reassignedKey(id: string) {
         id = 'global';
         return this.repository.read(id);
+      }
+      async mutatedContainer(id: string) {
+        const options = { key: id };
+        options.key = 'global';
+        return this.repository.read(options.key);
+      }
+      async forwardedContainer(id: string) {
+        return this.repository.readOptions({ parentId: id, key: 'global' });
       }
       async ignoredKey(id: string) {
         return this.repository.read('global');
@@ -570,6 +581,14 @@ test('graphql-n-plus-one-resolver follows a list parent key through short servic
       @ResolveField()
       async reassignedRole(@Parent() team: Team) {
         return this.service.reassignedKey(team.id);
+      }
+      @ResolveField()
+      async mutatedContainerRole(@Parent() team: Team) {
+        return this.service.mutatedContainer(team.id);
+      }
+      @ResolveField()
+      async forwardedContainerRole(@Parent() team: Team) {
+        return this.service.forwardedContainer(team.id);
       }
       @ResolveField()
       async globalRole(@Parent() team: Team) { return this.service.ignoredKey(team.id); }

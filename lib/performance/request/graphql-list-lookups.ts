@@ -105,6 +105,22 @@ function constBindingSource(identifier: Identifier, checker: CheckerAdapter): Ex
   return declaration.initializer ? unwrapExpression(declaration.initializer) : undefined;
 }
 
+// A member write can replace the value the initializer supplied.
+function hasMemberWrite(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = valueSymbol(identifier, checker);
+  const scope = ts.findAncestor(identifier, ts.isFunctionLike) ?? identifier.getSourceFile();
+  return symbol !== undefined && isReassigned(scope, symbol, checker, true);
+}
+
+// Provenance is tracked per value, so a container's members cannot be told apart.
+function isContainerArgument(argument: Expression, checker: CheckerAdapter): boolean {
+  const value = unwrapExpression(argument);
+  if (ts.isObjectLiteralExpression(value) || ts.isArrayLiteralExpression(value)) return true;
+  if (!ts.isIdentifier(value)) return false;
+  const source = constBindingSource(value, checker);
+  return source !== undefined && (ts.isObjectLiteralExpression(source) || ts.isArrayLiteralExpression(source));
+}
+
 function dependsOnSymbols(
   root: Node,
   symbols: ReadonlySet<SymbolAdapter>,
@@ -116,6 +132,7 @@ function dependsOnSymbols(
     const symbol = valueSymbol(root, checker);
     if (symbol && symbols.has(symbol)) return true;
     const source = depth < MAX_SOURCE_DEPTH ? constBindingSource(root, checker) : undefined;
+    if (source !== undefined && ts.isObjectLiteralExpression(source) && hasMemberWrite(root, checker)) return false;
     return source !== undefined && dependsOnSymbols(source, symbols, checker, depth + 1);
   }
   return ts.forEachChild(root, (child) => dependsOnSymbols(child, symbols, checker, depth) || undefined) === true;
@@ -154,6 +171,7 @@ function forwardsKeyToQuery(
   const forwarded = new Set<SymbolAdapter>();
   for (const [index, parameter] of declaration.parameters.entries()) {
     if (!positions[index] || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) continue;
+    if (isContainerArgument(call.arguments[index], checker)) continue;
     const symbol = valueSymbol(parameter.name, checker);
     if (symbol && !isReassigned(declaration.body, symbol, checker)) forwarded.add(symbol);
   }
