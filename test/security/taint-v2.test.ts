@@ -145,6 +145,35 @@ test('taint sources trace Oak request reads through proven Router and Context im
   });
 });
 
+test('Oak request sources trigger command-injection findings and safe handlers stay clean', () => {
+  const buggy = [
+    "import { Router as OakRouter } from 'jsr:@oak/oak/router';",
+    "import { exec } from 'node:child_process';",
+    'const router = new OakRouter();',
+    "router.post('/entries/:id', (incoming) => {",
+    '  exec(incoming.params.id);',
+    '});',
+  ].join('\n');
+  const findings = secRules(buggy).filter((f) => f.ruleId === 'command-injection');
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].ruleId, 'command-injection');
+  assert.equal(findings[0].line, 5);
+
+  const safe = [
+    "import { Router as OakRouter } from 'jsr:@oak/oak/router';",
+    "import { exec } from 'node:child_process';",
+    'const router = new OakRouter();',
+    "router.post('/entries/:id', (incoming) => {",
+    '  const id = incoming.params.id;',
+    "  if (id) exec('echo ok');",
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    secRules(safe).filter((f) => f.ruleId === 'command-injection'),
+    [],
+  );
+});
+
 function routeLines(body: string, ruleId: string, preamble: string[] = []) {
   const source = [
     "import express from 'express';",
