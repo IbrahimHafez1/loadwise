@@ -78,6 +78,56 @@ test('editor setup detects the terminal, requires a choice for two editors, and 
   assert.equal(run('setup', '--editor', 'invalid', '--vsix', file).status, 2);
 });
 
+test('windsurf setup finds the renamed Devin launcher, accepts devin as an alias and reports a missing editor as usage', (context) => {
+  const root = tempDirectory(context, 'loadwise-editor-devin-');
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  const log = path.join(root, 'arguments.txt');
+  if (process.platform === 'win32') {
+    fs.copyFileSync(process.execPath, path.join(root, 'Devin.exe'), fs.constants.COPYFILE_FICLONE);
+    const script = path.join(root, 'resources/app/out/cli.js');
+    fs.mkdirSync(path.dirname(script), { recursive: true });
+    fs.writeFileSync(
+      script,
+      "require('node:fs').writeFileSync(process.env.EDITOR_TEST_LOG,['devin', ...process.argv.slice(2)].join('\\n'))",
+    );
+    fs.writeFileSync(
+      path.join(bin, 'devin-desktop.cmd'),
+      '"%~dp0..\\Devin.exe" "%~dp0..\\resources\\app\\out\\cli.js" %*',
+    );
+  } else {
+    fs.writeFileSync(path.join(bin, 'devin-desktop'), '#!/bin/sh\nprintf "%s\\n" devin "$@" > "$EDITOR_TEST_LOG"\n', {
+      mode: 0o755,
+    });
+  }
+  const file = path.join(root, 'loadwise.vsix');
+  fs.writeFileSync(file, '');
+  const env: NodeJS.ProcessEnv = { ...process.env, EDITOR_TEST_LOG: log };
+  for (const key of Object.keys(env)) if (/^(?:path|VSCODE_.*|TERM_PROGRAM)$/i.test(key)) delete env[key];
+  env.PATH = bin;
+  const run = (...args: string[]) =>
+    spawnSync(process.execPath, [cli, 'editor', 'setup', ...args], {
+      env,
+      encoding: 'utf8',
+      cwd: root,
+      windowsHide: true,
+    });
+  for (const editor of ['windsurf', 'devin']) {
+    const result = run('--editor', editor, '--vsix', file);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(fs.readFileSync(log, 'utf8').trimEnd().split('\n'), ['devin', '--install-extension', file]);
+    fs.unlinkSync(log);
+  }
+  env.PATH = path.join(root, 'empty');
+  // Keep a real Devin install on this machine out of the lookup.
+  for (const key of ['LOCALAPPDATA', 'ProgramFiles', 'ProgramFiles(x86)']) env[key] = path.join(root, 'none');
+  const missing = run('--editor', 'devin', '--vsix', file);
+  assert.equal(missing.status, 2);
+  assert.match(missing.stderr, /devin-desktop or windsurf/);
+  assert.match(missing.stderr, /add its bin directory to PATH/);
+  assert.doesNotMatch(missing.stderr, /Unexpected Loadwise error|Install from VSIX/);
+});
+
 test('a single native executable in a plain terminal selects that integration', async (context) => {
   const root = tempDirectory(context, 'loadwise-native-discovery-');
   const program = path.join(root, process.platform === 'win32' ? 'nvim.exe' : 'nvim');

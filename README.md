@@ -306,15 +306,23 @@ jobs:
           fail-on: contract
 ```
 
-| Input          | Default         | Meaning                                                                                               |
-| -------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
-| `checkers`     | all             | Passed to `--only`, for example `perf,rel,a11y`.                                                      |
-| `path`         | `.`             | Directory to check.                                                                                   |
-| `changed-only` | `false`         | Compare changed lines against the event base or `base-sha`.                                           |
-| `base-sha`     | Event base      | Full commit SHA to use for a changed-only run.                                                        |
-| `fail-on`      | checker default | Passed to `--fail-on` (`contract` or `all`).                                                          |
-| `upload-sarif` | `true`          | Uploads the SARIF report with `github/codeql-action/upload-sarif@v4`; needs `security-events: write`. |
-| `annotations`  | `true`          | Prints findings as workflow annotations.                                                              |
+| Input                | Default         | Meaning                                                                                               |
+| -------------------- | --------------- | ----------------------------------------------------------------------------------------------------- |
+| `checkers`           | all             | Passed to `--only`, for example `perf,rel,a11y`.                                                      |
+| `path`               | `.`             | Directory to check.                                                                                   |
+| `changed-only`       | `false`         | Compare changed lines against the event base or `base-sha`.                                           |
+| `base-sha`           | Event base      | Full commit SHA to use for a changed-only run.                                                        |
+| `fail-on`            | checker default | Passed to `--fail-on` (`contract` or `all`).                                                          |
+| `upload-sarif`       | `true`          | Uploads the SARIF report with `github/codeql-action/upload-sarif@v4`; needs `security-events: write`. |
+| `annotations`        | `true`          | Prints findings as workflow annotations.                                                              |
+| `config`             | —               | Loadwise config file relative to `path`.                                                              |
+| `baseline`           | —               | Existing baseline file relative to `path`.                                                            |
+| `workspaces`         | all             | Workspace names or paths, one per line.                                                               |
+| `skip`               | —               | Comma-separated checkers to skip.                                                                     |
+| `min-impact`         | checker default | Passed to `--min-impact`.                                                                             |
+| `ignore`             | —               | Rule IDs to ignore, one per line.                                                                     |
+| `include-contextual` | `false`         | Include findings that need additional context.                                                        |
+| `online`             | `false`         | Opt in to online dependency advisory checks.                                                          |
 
 The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.
 
@@ -322,7 +330,7 @@ The action installs its locked runtime dependencies in a runner temporary direct
 
 Ask your coding agent to run Loadwise. On its first check or fix, the CLI gives a recognized agent the review workflow on stderr: a check lets the agent inspect every scoped finding, earlier edit, caller and test, and a fix request also lets it apply or adapt justified changes. The agent can read the full workflow with `loadwise agent instructions`. The first run works in a fresh checkout and leaves project instruction files and Git hooks alone.
 
-Loadwise recognizes agent shell markers from Codex, Claude Code, Cursor, Gemini CLI and GitHub Copilot, as well as tools that identify themselves with `AI_AGENT`. An integration that supplies no marker can set `LOADWISE_AGENT=1` in its tool subprocess. Set `LOADWISE_AGENT=0` on a command to disable detection. Commands typed in plain Git Bash or an ordinary IDE terminal run normally. A shell opened inside an agent can inherit its markers.
+Loadwise recognizes agent shell markers from Codex, Claude Code, Cursor, Windsurf, Cline, Roo Code, Aider, Gemini CLI and GitHub Copilot, as well as tools that identify themselves with `AI_AGENT`. An integration that supplies no marker can set `LOADWISE_AGENT=1` in its tool subprocess. Set `LOADWISE_AGENT=0` on a command to disable detection. Commands typed in plain Git Bash or an ordinary IDE terminal run normally. A shell opened inside an agent can inherit its markers.
 
 For persistent project instructions, or to have a future agent review fixes you run manually in a terminal, run `npx loadwise agent init`. It updates the managed section of `AGENTS.md`, imports it from `CLAUDE.md` and enables history for manual CLI fixes too.
 

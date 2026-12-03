@@ -1,6 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { mentions } from './sequential-loops.js';
 import type { CallExpression, Expression, Node } from 'typescript';
+import type { CheckerAdapter } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
 
@@ -110,22 +111,35 @@ function isMissCheck(condition: Expression, names: ReadonlySet<string>): boolean
   );
 }
 
-function throwsDirectly(statement: Node): boolean {
+// A throw statement, or a call to a helper whose resolved return type is `never` (it can only throw).
+function isThrowingStatement(statement: Node, checker: CheckerAdapter): boolean {
   if (ts.isThrowStatement(statement)) return true;
-  return ts.isBlock(statement) && statement.statements.length === 1 && ts.isThrowStatement(statement.statements[0]);
+  if (!ts.isExpressionStatement(statement)) return false;
+  const call = ts.skipOuterExpressions(statement.expression);
+  if (!ts.isCallExpression(call)) return false;
+  // The type of a call to a `never` function is `never`; the adapter-safe form of reading its signature.
+  return (checker.getTypeAtLocation(call).flags & ts.TypeFlags.Never) !== 0;
+}
+
+function throwsDirectly(statement: Node, checker: CheckerAdapter): boolean {
+  if (isThrowingStatement(statement, checker)) return true;
+  return (
+    ts.isBlock(statement) && statement.statements.length === 1 && isThrowingStatement(statement.statements[0], checker)
+  );
 }
 
 // `const item = await repo.findOne(...); if (!item) throw new NotFoundException();`
-function throwsWhenReadMisses(declaration: FunctionWithBody): boolean {
+function throwsWhenReadMisses(declaration: FunctionWithBody, checker: CheckerAdapter): boolean {
   const names = awaitedNames(declaration);
   // Only top-level statements: a throw inside another branch may be skipped for a missing row.
+  // Other awaited calls may come first: the loop still ends at the first miss, so one iteration pays.
   const body = declaration.body;
   if (!body || !ts.isBlock(body)) return false;
   return body.statements.some(
     (statement) =>
       ts.isIfStatement(statement) &&
       !statement.elseStatement &&
-      throwsDirectly(statement.thenStatement) &&
+      throwsDirectly(statement.thenStatement, checker) &&
       isMissCheck(statement.expression, names),
   );
 }
@@ -134,10 +148,15 @@ function throwsWhenReadMisses(declaration: FunctionWithBody): boolean {
  * A validation loop after a batched read: only ids missing from the result reach the call, and the
  * callee throws on that miss, so the first iteration that reaches it ends the loop.
  */
-function isThrowOnMissValidation(call: CallExpression, owner: RepeatOwner, callee: FunctionWithBody): boolean {
+function isThrowOnMissValidation(
+  call: CallExpression,
+  owner: RepeatOwner,
+  callee: FunctionWithBody,
+  checker: CheckerAdapter,
+): boolean {
   // Iteration callbacks (`Promise.all(ids.map(async ...))`) start every item before a rejection stops anything.
   if (ts.isFunctionLike(owner)) return false;
-  return isGuardedByMiss(call, owner) && throwsWhenReadMisses(callee);
+  return isGuardedByMiss(call, owner) && throwsWhenReadMisses(callee, checker);
 }
 
 export { isThrowOnMissValidation };

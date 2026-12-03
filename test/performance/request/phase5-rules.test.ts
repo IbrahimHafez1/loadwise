@@ -1151,6 +1151,40 @@ test('json-stringify-in-loop ignores per-item mapping, push and write output', (
   assert.equal(lint(source).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
 });
 
+test('json-stringify-in-loop ignores a per-row value bound as a query parameter but keeps a loop-invariant one', () => {
+  const perRow = `export async function record(
+    rows: { line: number }[],
+    manager: { query: (sql: string, parameters: unknown[]) => Promise<void> },
+    validate: (row: object) => string,
+  ) {
+    for (const row of rows) {
+      const outcome = validate(row);
+      if (outcome !== 'ok') await manager.query('INSERT INTO errs (row_no, message) VALUES ($1,$2::jsonb)', [row.line, JSON.stringify(outcome)]);
+    }
+  }`;
+  assert.equal(lint(perRow).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+
+  const wrapped = `export async function record(
+    rows: { line: number }[],
+    manager: { query: (sql: string, parameters: unknown[]) => Promise<void> },
+  ) {
+    for (const row of rows) {
+      await manager.query('INSERT INTO errs (message) VALUES ($1)', [JSON.stringify(row) as string]);
+      await manager.query('INSERT INTO errs (message) VALUES ($1)', ([JSON.stringify(row)] as string[]));
+    }
+  }`;
+  assert.equal(lint(wrapped).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 0);
+
+  const invariant = `export async function record(
+    rows: { line: number }[],
+    settings: object,
+    manager: { query: (sql: string, parameters: unknown[]) => Promise<void> },
+  ) {
+    for (const row of rows) await manager.query('INSERT INTO errs (row_no, message) VALUES ($1,$2::jsonb)', [row.line, JSON.stringify(settings)]);
+  }`;
+  assert.equal(lint(invariant).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 1);
+});
+
 test('json-stringify-in-loop keeps console serialization that produces each distinct line', () => {
   const source = `
     async function summarize(items: { value: number }[], extra: object, verify: (item: object) => Promise<string>) {

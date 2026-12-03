@@ -11,13 +11,20 @@ import { setupConfiguredEditor } from './configured-setup.js';
 import { printStdioSetup } from './stdio-setup.js';
 import { ensureEditorServer } from './setup-server.js';
 import { currentTarget, downloadVsix } from './release-vsix.js';
-import { detectEditor, editorEnvironment, editorLauncher, isProduct, type EditorLauncher } from './editor-launcher.js';
+import {
+  canonicalEditor,
+  detectEditor,
+  editorEnvironment,
+  editorLauncher,
+  isProduct,
+  type EditorLauncher,
+} from './editor-launcher.js';
 
 const usage = `Usage: loadwise editor setup [--editor <name>] [--vsix <file>]
        loadwise editor doctor [directory] [--workspace <name|path>] [--editor <name>] [--json]
 
 Choose the integration for your editor:
-  code, codium, cursor, windsurf    Install the Loadwise VSIX
+  code, codium, cursor, windsurf    Install the Loadwise VSIX (windsurf also covers Devin; devin is an alias)
   antigravity-ide                  Install the VSIX in Antigravity IDE
   nvim, helix, emacs, vim           Set up an editor language client
   jetbrains                        Prepare the JetBrains LSP integration
@@ -75,7 +82,7 @@ export async function runEditor(args: readonly string[]): Promise<number> {
     console.log(usage);
     return 0;
   }
-  const editor = values.editor ?? (await detectEditor(values.vsix !== undefined));
+  const editor = canonicalEditor(values.editor ?? (await detectEditor(values.vsix !== undefined)));
   if (!isProduct(editor)) {
     if (values.vsix !== undefined)
       throw new Error('--vsix is available for code, codium, cursor, windsurf and antigravity-ide.');
