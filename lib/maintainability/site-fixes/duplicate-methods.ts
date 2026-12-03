@@ -51,6 +51,11 @@ function methodShape({ fn, sourceFile }: MethodSite): string | undefined {
   return body === undefined ? undefined : head + '\n' + body;
 }
 
+// The shared function keeps `async` because the copied body may await. Generators are not shared.
+function isAsync(fn: MethodSite['fn']): boolean {
+  return Boolean(fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword));
+}
+
 function importDeclarationOf(declaration: Node): ImportDeclaration | undefined {
   const owner = ts.isImportSpecifier(declaration)
     ? declaration.parent.parent.parent
@@ -172,7 +177,7 @@ function largestSharedMethodGroup(
   for (const site of sites) {
     const candidate = sharedMethodCandidate(site, helper, checker);
     if (!candidate) continue;
-    const key = candidate.shape + '\0' + candidate.referenceKeys;
+    const key = (isAsync(site.fn) ? 'async\0' : '') + candidate.shape + '\0' + candidate.referenceKeys;
     groups.set(key, [...(groups.get(key) ?? []), candidate]);
   }
   let largest: MethodCandidate[] = [];
@@ -400,7 +405,8 @@ function newHelperModule(
     stem = plainStem + numberedSeparator + number;
   }
   const imports = helperImports(first, references, folder);
-  const moduleText = (imports.length ? imports.join('\n') + '\n\n' : '') + 'export function ' + helper + shape + '\n';
+  const keyword = (isAsync(first.fn) ? 'export async function ' : 'export function ') + helper;
+  const moduleText = (imports.length ? imports.join('\n') + '\n\n' : '') + keyword + shape + '\n';
   return {
     file: folder + '/' + stem + '.ts',
     text: header + moduleText.replaceAll('\n', newlineOf(first.sourceFile.text)),

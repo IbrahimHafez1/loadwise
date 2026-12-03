@@ -1,4 +1,5 @@
 import type { FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
+import { jinjaHtmlFile } from '../jinja-template.js';
 
 import { offsetOf } from './source-position.js';
 
@@ -9,6 +10,7 @@ const tagNameCharacter = /[\w.:-]/;
 function buttonTypeFix({ finding, text, load }: SiteFixInput): FixResult | undefined {
   const { file, line, column } = finding;
   if (line === undefined || column === undefined) return;
+  if (file && jinjaHtmlFile.test(file)) return;
   const source = text ?? (typeof file === 'string' ? load(file)?.text : undefined);
   if (source === undefined) return;
   const start = offsetOf(source, line, column);

@@ -5,7 +5,9 @@ import { testPathKind, workspaceScopedPath } from '../shared/analysis/execution-
 import type { Finding } from '../shared/types.js';
 import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNames } from './aria-tables.js';
 import { wellFormedLanguageTag } from './language-tags.js';
+import { jinjaHtmlFile } from './jinja-template.js';
 import { attributeNamed, isOpaqueWrapper, serverTemplateMarker, staticAttributeText } from './markup.js';
+import { skippedHeadingFindings } from './heading-order.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
 
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
@@ -15,7 +17,6 @@ import { placeholderLinkAction, roleMissingChecked } from './interaction-semanti
 import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
 import type { DocumentReferenceContext } from './document-reference-rules.js';
 import { dataTableMissingHeaders } from './table-headers.js';
-import { skippedHeadingFindings } from './heading-rules.js';
 import {
   finding,
   hasAttribute,
@@ -29,6 +30,7 @@ import {
 interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  isJinja: boolean;
   staticMediaDocument: boolean;
   isStaticHtml: boolean;
   hiddenLinkAncestors: WeakMap<MarkupElement, boolean>;
@@ -548,8 +550,13 @@ const elementRules: readonly ElementRule[] = [
 
 // `context.ancestors` is this same stack, so one array serves every element instead of a copy per element.
 function checkElement(element: MarkupElement, context: RuleContext, stack: MarkupElement[], findings: Finding[]): void {
-  for (const rule of elementRules) {
-    for (const finding of rule(element, context)) findings.push(finding);
+  if (
+    !context.isJinja ||
+    (!element.hasSpreadAttributes && !element.attributes.some(({ name }) => serverTemplateMarker.test(name)))
+  ) {
+    for (const rule of elementRules) {
+      for (const finding of rule(element, context)) findings.push(finding);
+    }
   }
   stack.push(element);
   for (const child of element.children) checkElement(child, context, stack, findings);
@@ -557,7 +564,9 @@ function checkElement(element: MarkupElement, context: RuleContext, stack: Marku
 }
 
 function includesOtherTemplates(document: MarkupDocument): boolean {
-  return plainHtmlFile.test(document.file) && serverTemplateMarker.test(document.text);
+  return (
+    (plainHtmlFile.test(document.file) || jinjaHtmlFile.test(document.file)) && serverTemplateMarker.test(document.text)
+  );
 }
 
 function checkMarkup(document: MarkupDocument): Finding[] {
@@ -568,6 +577,7 @@ function checkMarkup(document: MarkupDocument): Finding[] {
     ancestors: stack,
     ...formAndLabelTargets(document),
     includesOtherTemplates: hasIncludedTemplates,
+    isJinja: jinjaHtmlFile.test(document.file),
     svgVisibility: new WeakMap(),
     documentIds: plainHtmlFile.test(document.file)
       ? indexCompleteDocumentIds(document, hasIncludedTemplates)

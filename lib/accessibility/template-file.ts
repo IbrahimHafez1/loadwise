@@ -6,6 +6,7 @@ import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import type { Finding } from '../shared/types.js';
 import { astroDocument } from './astro-template.js';
 import { competingAutofocusFindings } from './autofocus.js';
+import { jinjaHtmlFile, maskJinja } from './jinja-template.js';
 import type { MarkupAttribute, MarkupDocument } from './markup.js';
 import { checkMarkup } from './rules.js';
 import {
@@ -25,7 +26,7 @@ const maxSiblingScriptCount = 50;
 const generatedCommentPattern =
   /<!--(?:(?!-->)[\s\S])*?(?:@generated|auto-?generated|generated (?:by|automatically|from)|do not (?:edit|modify))(?:(?!-->)[\s\S])*?-->/i;
 const generatorMetaPattern = /<meta\s+name\s*=\s*["']generator["']/i;
-const minifiedMarkupPattern = /[.-]min\.html?$/i;
+const minifiedMarkupPattern = /[.-]min\.html?(?:\.(?:jinja|jinja2|j2))?$/i;
 const angularComponentTemplatePattern = /\.component\.html?$/i;
 const templateUrlPattern = /templateUrl\s*:\s*['"`]([^'"`]+)['"`]/g;
 const openingTagStartPattern = /^<([A-Za-z][\w-]*)/;
@@ -224,6 +225,12 @@ function analyzeTemplateFile(file: string, text: string): { findings: Finding[];
     // Checked before the markup filter so an unsupported template is reported even in a file the filter would drop.
     if (path.extname(file).toLowerCase() === '.vue') vueTemplateStart(text);
     if (isSkippedMarkup(file, text)) return { findings: [] };
+    if (jinjaHtmlFile.test(file)) {
+      const markup = maskJinja(text);
+      if (markup === undefined) return { findings: [], skipReason: 'unsupported or unclosed Jinja directive' };
+      const document = { ...templateDocument(file, markup, 'html'), text };
+      return { findings: withReviewedReasons(text, checkMarkup(document)) };
+    }
     if (path.extname(file).toLowerCase() === '.astro') {
       const astro = astroDocument(file, text);
       return astro

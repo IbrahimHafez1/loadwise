@@ -339,3 +339,59 @@ test('escape-replace-incomplete accepts array map callbacks that escape backslas
   ]);
   assertReported([[source('(line) => line.trim()'), 2, 66]], 'leaves backslashes unescaped');
 });
+
+const serializer = (escapeStep: string, partition: string, startRewrite: string) =>
+  String.raw`export function esc(str: string, startOfLine: boolean, inTable: boolean) {
+    ${escapeStep}
+    str = str
+      .split('\n')
+      .map((line) => {
+        const last = line.lastIndexOf('](');
+        if (last === -1) {
+          return line;
+        }
+        return line.slice(0, last).replace(/\[/g, '\\$&') + ${partition};
+      })
+      .join('\n');
+    if (startOfLine) {
+      str = ${startRewrite};
+    }
+    if (inTable) {
+      str = str.replace(/\|/gi, '\\$&');
+    }
+    return str;
+  }`;
+const ESCAPE_STEP = String.raw`str = str.replace(/[*\\~]/g, '\\$&');`;
+const KEPT_START = String.raw`str.replace(/^[:#\-*+]/, '\\$&').replace(/^(\d+)\.(?=\s|$)/, '$1\\.')`;
+
+test('escape-replace-incomplete follows escaped backslashes through slice partitions and keeping conditional edits', () => {
+  assertQuiet([serializer(ESCAPE_STEP, 'line.slice(last)', KEPT_START)]);
+});
+
+test('escape-replace-incomplete reports when a map callback or conditional write can drop escaped backslashes', () => {
+  assertReported(
+    [
+      [serializer('', 'line.slice(last)', KEPT_START), 17, 17],
+      [serializer(ESCAPE_STEP, 'line.slice(last + 1)', KEPT_START), 17, 17],
+      [serializer(ESCAPE_STEP, 'line.slice(last)', String.raw`str.replace(/^[:#\-*+]./, '')`), 17, 17],
+      [serializer(ESCAPE_STEP, 'line.slice(last)', String.raw`str.replace(/^[:#\-*+]/, '\$&').slice(1)`), 17, 17],
+    ],
+    'leaves backslashes unescaped',
+  );
+});
+
+test('escape-replace-incomplete reports map callbacks whose replace can split or add backslashes', () => {
+  const source = (callback: string) =>
+    String.raw`export function format(raw: string) {
+      return raw.replaceAll('\\', '\\\\').split(',').map(${callback}).join(',').replaceAll('|', '\\|');
+    }`;
+  assertQuiet([source("(line) => line.replaceAll('a', '\\\\$&')")]);
+  assertReported(
+    [
+      [source("(line) => line.replace(/(?:)/g, '|')"), 2, 106],
+      [source("(line) => line.replaceAll('', '|')"), 2, 104],
+      [source("(line) => line.replace(/a/g, '\\\\')"), 2, 104],
+    ],
+    'leaves backslashes unescaped',
+  );
+});
