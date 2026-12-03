@@ -270,6 +270,7 @@ async function scan(
   const fileFacts = new Map<string, SourceFacts>();
   const { analyses, polyglot } = await analyzeWithPolyglot(root, jsFiles, otherSources, parallelFrom, {
     dataAccess: policy.dataAccess,
+    declarativeRules: policy.declarativeRules,
     limits: policy.limits,
     limitsFor: policy.limitsFor,
     indexIdentifiers: identifierIndex !== undefined,
