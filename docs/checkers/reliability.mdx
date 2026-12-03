@@ -35,6 +35,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`go-defer-before-error-check`](/rules/reliability/go-defer-before-error-check) (high): A Go defer closes a resource before its error is checked, so a failed open dereferences nil.
 - [`go-error-discarded`](/rules/reliability/go-error-discarded) (high): A Go error result is assigned to the blank identifier and never checked.
 - [`go-http-call-without-deadline`](/rules/reliability/go-http-call-without-deadline) (low): A Go HTTP handler calls net/http without a local request timeout or deadline.
+- [`go-http-response-body-not-closed`](/rules/reliability/go-http-response-body-not-closed) (medium): A Go function reads the contents of a locally owned HTTP response without closing its body.
 - [`go-sql-rows-leaked`](/rules/reliability/go-sql-rows-leaked) (high): A Go database/sql Rows iterator exits successfully before exhaustion without closing.
 - [`go-sql-rows-unchecked-err`](/rules/reliability/go-sql-rows-unchecked-err) (high): A Go database/sql Rows loop returns success without checking an iteration error.
 - [`http-call-without-timeout`](/rules/reliability/http-call-without-timeout) (high): A fetch or axios call has no timeout or abort signal.
@@ -59,6 +60,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`prisma-transaction-client-escape`](/rules/reliability/prisma-transaction-client-escape) (critical): A Prisma call inside an interactive transaction uses the outer client instead of the transaction client.
 - [`promise-return-escapes-catch`](/rules/reliability/promise-return-escapes-catch) (high): Returning a promise directly from a protected try block can bypass its catch on rejection.
 - [`python-bare-except`](/rules/reliability/python-bare-except) (medium): A bare except also catches SystemExit and KeyboardInterrupt, hiding shutdowns and bugs.
+- [`python-file-not-closed`](/rules/reliability/python-file-not-closed) (medium): A Python function returns the contents of a locally opened file without closing its handle.
 - [`python-mutated-mutable-default`](/rules/reliability/python-mutated-mutable-default) (medium): A function directly mutates an object shared as a default argument between calls.
 - [`python-requests-without-timeout`](/rules/reliability/python-requests-without-timeout) (low): A direct Python requests call has no visible timeout or streaming policy.
 - [`python-swallowed-exception`](/rules/reliability/python-swallowed-exception) (medium): A Python except block only passes, so the failure is dropped silently.

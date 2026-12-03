@@ -29,6 +29,138 @@ function sec(root: string, ...args: string[]) {
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
 
+const unresolvedPod = 'apiVersion: v1\nkind: Pod\nmetadata: {{ .Values.metadata }}\n';
+const emptySecurityBaseline = JSON.stringify({ version: 1, pillars: { security: { findings: [] } } });
+
+test('shared check reports incomplete Kubernetes coverage only for security', (context) => {
+  const root = project(context, {
+    'index.ts': 'export const count = 1;\n',
+    'pod.yaml': unresolvedPod,
+    'loadwise-baseline.json': emptySecurityBaseline,
+  });
+  const scan = spawnSync(process.execPath, [bin, 'check', '--only', 'perf,sec', '--baseline', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(scan.status, 2, scan.stderr);
+  const { performance, security } = JSON.parse(scan.stdout);
+  assert.equal(performance.skippedFiles, undefined);
+  assert.deepEqual(security.skippedFiles, JSON.parse(sec(root, '--json').stdout).skippedFiles);
+  assert.equal(security.skippedFiles[0].file, 'pod.yaml');
+  assert.equal(security.baselineStale, null);
+});
+
+test('incomplete Kubernetes coverage prevents first security baseline write and refresh', (context) => {
+  const root = project(context, { 'index.ts': 'export const count = 1;\n', 'pod.yaml': unresolvedPod });
+  const baseline = path.join(root, 'loadwise-baseline.json');
+  const firstWrite = sec(root, '--write-baseline');
+  assert.equal(firstWrite.code, 2, firstWrite.stderr);
+  assert.equal(fs.existsSync(baseline), false);
+
+  for (const previous of [
+    JSON.stringify({ version: 1, pillars: { performance: { findings: [] } } }),
+    emptySecurityBaseline,
+  ]) {
+    fs.writeFileSync(baseline, previous);
+    const blocked = sec(root, '--write-baseline');
+    assert.equal(blocked.code, 2, blocked.stderr);
+    assert.match(blocked.stderr, /Cannot write the security baseline.*pod\.yaml/);
+    assert.equal(fs.readFileSync(baseline, 'utf8'), previous);
+  }
+
+  fs.writeFileSync(path.join(root, 'pod.yaml'), 'apiVersion: v1\nkind: Pod\nmetadata: { name: example }\n');
+  const complete = sec(root, '--write-baseline');
+  assert.equal(complete.code, 0, complete.stderr);
+});
+
+test('disabled Kubernetes checks leave other security diagnostics and path overrides available', (context) => {
+  const ruleId = 'kubernetes-privileged-container';
+  const root = project(context, {
+    'index.ts': 'export const count = 1;\n',
+    'pod.yaml': unresolvedPod,
+    Dockerfile: 'FROM alpine:3.20\nUSER root\n',
+  });
+  const check = (...args: string[]) => sec(root, '--json', '--fail-on', 'contract', ...args);
+  const ignored = check('--ignore', ruleId);
+  assert.equal(ignored.code, 0, ignored.stderr);
+  assert.equal(JSON.parse(ignored.stdout).skippedFiles, undefined);
+  assert.ok(
+    JSON.parse(ignored.stdout).findings.some(
+      (finding: { ruleId: string }) => finding.ruleId === 'dockerfile-runs-as-root',
+    ),
+  );
+
+  const settings = path.join(root, 'loadwise.config.json');
+  fs.writeFileSync(settings, JSON.stringify({ rules: { [ruleId]: 'off' } }));
+  const off = check();
+  assert.equal(off.code, 0, off.stderr);
+  assert.equal(JSON.parse(off.stdout).skippedFiles, undefined);
+
+  fs.writeFileSync(
+    settings,
+    JSON.stringify({
+      rules: { [ruleId]: 'off' },
+      overrides: [{ files: ['pod.yaml'], rules: { [ruleId]: 'warn' } }],
+    }),
+  );
+  const enabled = check();
+  assert.equal(enabled.code, 2, enabled.stderr);
+  assert.equal(JSON.parse(enabled.stdout).skippedFiles[0].file, 'pod.yaml');
+  assert.equal(check('--ignore', ruleId).code, 0);
+});
+
+test('incomplete Kubernetes coverage blocks bulk fixes and reports explicitly chosen edits', (context) => {
+  const original = 'export const database = { ssl: { rejectUnauthorized: false } };\n';
+  const root = project(context, { 'database.config.ts': original, 'pod.yaml': unresolvedPod });
+  const filename = path.join(root, 'database.config.ts');
+  const ignored = ['--ignore', 'kubernetes-privileged-container'];
+  const listed = sec(root, '--json', ...ignored);
+  assert.equal(listed.code, 1, listed.stderr);
+  const [finding] = JSON.parse(listed.stdout).findings;
+  assert.equal(finding.ruleId, 'tls-verification-disabled');
+  const blocked = sec(root, '--fix', '--yes');
+  assert.equal(blocked.code, 2, blocked.stderr);
+  assert.match(blocked.stderr, /Cannot apply security fixes.*pod\.yaml/);
+  assert.equal(fs.readFileSync(filename, 'utf8'), original);
+  const args = ['--fix', '--only', finding.id, '--no-comments', '--no-format', '--json'];
+  const fixed = sec(root, ...args);
+  assert.equal(fixed.code, 2, fixed.stderr);
+  assert.match(fixed.stderr, /pod\.yaml.*needs rendering/);
+  assert.deepEqual(JSON.parse(fixed.stdout), {
+    applied: [finding.id],
+    alreadyApplied: [],
+    failed: [],
+    skippedFiles: [{ file: 'pod.yaml', reason: 'A Kubernetes template needs rendering before review.' }],
+  });
+  assert.match(fs.readFileSync(filename, 'utf8'), /rejectUnauthorized: true/);
+  fs.writeFileSync(filename, original);
+  const complete = sec(root, ...args, ...ignored);
+  assert.equal(complete.code, 0, complete.stderr);
+  assert.deepEqual(JSON.parse(complete.stdout), { applied: [finding.id], alreadyApplied: [], failed: [] });
+  assert.match(fs.readFileSync(filename, 'utf8'), /rejectUnauthorized: true/);
+});
+
+test('combined baseline updates report which checker is incomplete', (context) => {
+  const root = project(context, {
+    'index.ts': 'export const count = 1;\n',
+    'pod.yaml': unresolvedPod,
+    'loadwise-baseline.json': emptySecurityBaseline,
+  });
+  const scan = spawnSync(process.execPath, [bin, 'check', '--only', 'perf,sec', '--write-baseline', '--json'], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(scan.status, 2, scan.stderr);
+  const receipt = JSON.parse(scan.stdout);
+  assert.deepEqual(receipt._coverage.security, { status: 'incomplete', exitCode: 2 });
+  assert.match(scan.stderr, /Cannot write the security baseline.*pod\.yaml/);
+  const baseline = JSON.parse(fs.readFileSync(path.join(root, 'loadwise-baseline.json'), 'utf8'));
+  assert.deepEqual(baseline.pillars.security, { findings: [] });
+  assert.deepEqual(baseline.pillars.performance, { findings: [] });
+});
+
 test('a security finding exits 1 with an id, an example and a fix command for sec', (context) => {
   const root = project(context, { 'query.ts': dynamicQuery });
   const text = sec(root);

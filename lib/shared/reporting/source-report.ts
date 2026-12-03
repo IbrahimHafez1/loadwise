@@ -71,7 +71,9 @@ async function printResult(
   }
   const format = resolveFormat(values);
   const incomplete = incompleteDependencyCoverage(result);
-  const baselineGap = incomplete ?? incompleteDependencyCoverage(result, true);
+  const skippedFile = result.skippedFiles?.[0];
+  const baselineGap =
+    incomplete ?? incompleteDependencyCoverage(result, true) ?? (skippedFile && `the scan skipped ${skippedFile.file}`);
   const baselineOptions = values.baselineOptions ?? {};
   const blockBaselineWrite = baselineGap && baselineOptions.writeBaseline && !baselineOptions.baseline;
   if (blockBaselineWrite) console.error(terminalSafe(`Cannot write the security baseline because ${baselineGap}.`));
