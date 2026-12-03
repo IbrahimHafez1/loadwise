@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
-import { runsOnlyInSchemaTooling } from '../analysis/schema-tooling.js';
+import { runsOnlyInSchemaTooling, schemaToolingReason } from '../analysis/schema-tooling.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
 import type {
@@ -425,7 +425,7 @@ function singleOperationReason(
   }
   const beforeDetachedWork = call.pos < firstDetachedCall(owner);
   if (moduleName === 'fs' && beforeDetachedWork && runsOnlyInSchemaTooling(owner, program, checker)) {
-    return 'Only called from the project’s configured schema-generation branch; assess tooling time.';
+    return schemaToolingReason;
   }
   if ((isPrivateEntryDeclaration(owner) || isConstProcessEntry(owner)) && beforeDetachedWork) return entryPointReason;
   if (isUnitTestBody(owner, checker)) {

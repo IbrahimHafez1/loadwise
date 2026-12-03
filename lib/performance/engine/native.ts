@@ -190,9 +190,15 @@ function scanNative({
   const { api, binding } = compiler;
   let adaptProgram: (program: NativeProgram, options: CompilerOptions) => ProgramAdapter;
   let enableSchemaTooling: (adapter: ProgramAdapter) => void;
+  let recordProgramFiles: (
+    adapter: ProgramAdapter,
+    programsForFile: Map<string, number>,
+    resolveKey: (file: string) => string,
+  ) => void;
   // Chosen once the native syntax is selected, because the default analyzer loads its rules lazily.
   let selectedAnalyzers: SourceAnalyzer[] = [];
   const visitedConfigs = new Set<string>();
+  const programsForFile = new Map<string, number>();
   let usesReferences = false;
   const multipleProjects = [project].flat().length > 1;
   const notedRootFiles = new Set<string>();
@@ -270,6 +276,7 @@ function scanNative({
         canonical(diagnostic.fileName),
       );
       const adapter = adaptProgram(program, options);
+      recordProgramFiles(adapter, programsForFile, (file) => canonical(path.resolve(file)));
       if (!files.length && !onlyFiles && visitedConfigs.size > 0 && !usesReferences && !multipleProjects)
         enableSchemaTooling(adapter);
       const localFiles = new Set<SourceFile>();
@@ -393,7 +400,7 @@ function scanNative({
     selectNativeSyntax(nativeSyntax);
     ({ adaptProgram } = nativeChecker);
     selectedAnalyzers = analyzers ?? [{ pillar: 'performance', analyzeFile: performanceAnalyze.analyzeFile }];
-    ({ enableSchemaTooling } = schemaTooling);
+    ({ enableSchemaTooling, recordProgramFiles } = schemaTooling);
   }
 
   try {
@@ -452,6 +459,9 @@ function scanNative({
       }
     }
     noteFlowSkips(skippedFiles);
+    schemaTooling.clearMultiProgramSchemaToolingReason(findings.values(), programsForFile, (file) =>
+      canonical(path.resolve(file)),
+    );
     if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length)
       throw new Error('No JavaScript or TypeScript source files to check.');
     return {

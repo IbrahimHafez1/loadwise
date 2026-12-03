@@ -5,7 +5,7 @@ import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.
 import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { findProjectRoot } from '../schema/context.js';
 import type { Expression, FunctionDeclaration, Identifier, Node, SourceFile, Statement } from 'typescript';
-import type { CheckerAdapter, ProgramAdapter } from '../../shared/types.js';
+import type { CheckerAdapter, Finding, ProgramAdapter } from '../../shared/types.js';
 
 /** What the tooling check reads from package.json. */
 interface PackageManifest {
@@ -221,4 +221,41 @@ function runsOnlyInSchemaTooling(owner: Node, program: ProgramAdapter, checker: 
   return result;
 }
 
-export { enableSchemaTooling, runsOnlyInSchemaTooling };
+const schemaToolingReason = 'Only called from the project’s configured schema-generation branch; assess tooling time.';
+
+function recordProgramFiles(
+  program: ProgramAdapter,
+  programsForFile: Map<string, number>,
+  resolveKey: (file: string) => string,
+): void {
+  const allFiles = program.getToolingSourceFiles?.() ?? program.getSourceFiles?.() ?? [];
+  const seen = new Set<string>();
+  for (const source of allFiles) {
+    if (source.isDeclarationFile || /[/\\]node_modules[/\\]/.test(source.fileName)) continue;
+    const key = resolveKey(source.fileName);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    programsForFile.set(key, (programsForFile.get(key) ?? 0) + 1);
+  }
+}
+
+function clearMultiProgramSchemaToolingReason(
+  findings: Iterable<Finding>,
+  programsForFile: ReadonlyMap<string, number>,
+  resolveKey: (file: string) => string,
+): void {
+  for (const finding of findings) {
+    if (finding.contextualReason !== schemaToolingReason || !finding.file) continue;
+    if ((programsForFile.get(resolveKey(finding.file)) ?? 0) > 1) {
+      delete finding.contextualReason;
+    }
+  }
+}
+
+export {
+  clearMultiProgramSchemaToolingReason,
+  enableSchemaTooling,
+  recordProgramFiles,
+  runsOnlyInSchemaTooling,
+  schemaToolingReason,
+};

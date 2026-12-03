@@ -88,11 +88,22 @@ test('the native engine classifies the same full-project schema fixture', (conte
     'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
   };
   for (const engine of ['native', 'js']) {
-    const findings = scanFixture(context, { engine, extra, discover: true });
-    assert.equal(findings.length, 1);
-    assert.equal(findings[0].file, 'schema.ts');
-    assert.equal(findings[0].line, 4);
-    assert.match(reasonOf(findings[0]), /schema-generation branch/);
+    const found = scanFixture(context, { engine, extra, discover: true });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].file, 'schema.ts');
+    assert.equal(found[0].line, 4);
+    assert.match(reasonOf(found[0]), /schema-generation branch/);
+  }
+  const companionConsumer = {
+    'companion.js': "import { emitSchema } from './schema.js';\nexport async function handle() { await emitSchema(); }",
+    'jsconfig.json': JSON.stringify({ include: ['*.js'] }),
+  };
+  for (const engine of ['native', 'js']) {
+    const found = scanFixture(context, { engine, extra: companionConsumer, discover: true });
+    assert.equal(found.length, 1);
+    assert.equal(found[0].file, 'schema.ts');
+    assert.equal(found[0].line, 4);
+    assert.equal(found[0].contextualReason, undefined);
   }
 });
 
