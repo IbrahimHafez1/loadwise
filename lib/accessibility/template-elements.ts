@@ -2,16 +2,23 @@
 // throws, ignores end tags that match nothing and closes elements left open at the end of the region.
 import { intrinsicTagPattern } from './markup.js';
 import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js';
-import {
-  impliedClosures,
-  rawTextElements,
-  buttonScopeBoundaries,
-  foreignContentRoots,
-  voidElements,
-} from './html-element-sets.js';
 import { normalizeAttribute } from './template-attributes.js';
 import type { TemplateDialect } from './template-attributes.js';
 import { bindingNames, decodeVueExpression, svelteScopeNames, vueScopeNames } from './template-binding-scope.js';
+import {
+  buttonScopeBoundaries,
+  foreignContentRoots,
+  impliedClosures,
+  rawTextElements,
+  serverTagMarkers,
+  voidElements,
+} from './template-tag-tables.js';
+
+// Integration points are namespace-specific: SVG's mtext is not a MathML text integration point.
+const htmlIntegrationPointsByRoot: Readonly<Record<string, ReadonlySet<string>>> = {
+  svg: new Set(['foreignobject']),
+  math: new Set(['mi', 'mo', 'mn', 'ms', 'mtext']),
+};
 
 export type { TemplateDialect };
 
@@ -34,15 +41,6 @@ class TemplateNestingLimitError extends Error {
   }
 }
 
-// Server-side markers that can sit between attributes inside a tag, with the closer that ends each.
-const serverTagMarkers: readonly (readonly [string, string])[] = [
-  ['{{', '}}'],
-  ['{%', '%}'],
-  ['{#', '#}'],
-  ['<%', '%>'],
-  ['<?', '?>'],
-];
-
 interface OpenElement {
   tagName: string;
   matchKey: string;
@@ -55,6 +53,7 @@ interface OpenElement {
   vueLiteral: boolean;
   scopedNames: Set<string>;
   staticText?: string;
+  hasPossibleDirectText?: true;
   children: MarkupElement[];
   line: number;
   column: number;
@@ -99,8 +98,46 @@ function lineStartOffsets(text: string): number[] {
   return [0, ...Array.from(text.matchAll(/\n/g), (newline) => newline.index + 1)];
 }
 
+function isPossibleButtonText(text: string, position: number, constructEnd: number): boolean {
+  const character = text[position];
+  return (
+    (constructEnd === -1 && !isWhitespace(character)) ||
+    character === '{' ||
+    text.startsWith('<![CDATA[', position) ||
+    text.startsWith('<%', position) ||
+    text.startsWith('<?', position)
+  );
+}
+
+function isTransparentTag(tagName: string, dialect: TemplateDialect): boolean {
+  if (tagName === 'template') return dialect === 'vue' || dialect === 'angular';
+  return tagName === 'ng-template' || tagName === 'ng-container' || tagName === 'svelte:fragment';
+}
+
 function isWhitespace(character: string | undefined): boolean {
   return character === ' ' || character === '\n' || character === '\t' || character === '\r' || character === '\f';
+}
+
+function selfClosesTag(
+  dialect: TemplateDialect,
+  stack: readonly OpenElement[],
+  tagName: string,
+  isSelfClosing: boolean,
+): boolean {
+  if (!isSelfClosing) return false;
+  // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
+  if (dialect !== 'html' || foreignContentRoots.has(tagName)) return true;
+  // foreignObject and MathML text integration points parse their content as HTML, so the slash is ignored.
+  const rootIndex = stack.findLastIndex((ancestor) => foreignContentRoots.has(ancestor.tagName));
+  if (rootIndex < 0) return false;
+  const integrationPoints = htmlIntegrationPointsByRoot[stack[rootIndex].tagName];
+  return !stack.slice(rootIndex + 1).some((ancestor) => integrationPoints?.has(ancestor.tagName));
+}
+
+function endsAttributeName(text: string, index: number): boolean {
+  const character = text[index];
+  if (isWhitespace(character) || character === '=' || character === '>') return true;
+  return character === '/' && text[index + 1] === '>';
 }
 
 const rawTextClosers = ['</script', '</style', '</textarea', '</title'];
@@ -114,6 +151,7 @@ class TemplateParser {
   private readonly lastIndexByNeedle = new Map<string, number>();
   private readonly svelteScopes: { block: string; names: Set<string>; elementDepth: number }[] = [];
   private readonly svelteRootNames = new Set<string>();
+  private svelteConditionalDepth = 0;
   private braceWorkLeft: number;
 
   constructor(
@@ -142,7 +180,10 @@ class TemplateParser {
 
   parse(singleRoot = false): MarkupElement[] {
     while (this.position < this.end) {
+      const element = this.top();
       const next = this.readConstruct(this.position, singleRoot && this.stack.length === 1);
+      if (element.tagName === 'button' && isPossibleButtonText(this.text, this.position, next))
+        element.hasPossibleDirectText = true;
       this.position = next === -1 ? this.position + 1 : next;
       if (singleRoot && this.stack.length === 1) break;
     }
@@ -265,6 +306,7 @@ class TemplateParser {
   private readBrace(at: number): number {
     if (this.dialect === 'svelte') {
       const end = this.closingBrace(at);
+      if (end !== -1) this.trackSvelteConditional(this.text.slice(at + 1, end - 1));
       if (end !== -1 && this.observers?.rawHtml) this.observeSvelteBrace(at, this.text.slice(at + 1, end - 1));
       return end;
     }
@@ -274,6 +316,13 @@ class TemplateParser {
     }
     if (this.text[at + 1] !== '{' || this.indexWithin('}}', at + 2) === -1) return -1;
     return this.skipUntil('}}', at + 2);
+  }
+
+  // Markup inside {#if}, {#each}, {#await} or a {#snippet} declaration may not render, so elements there count as conditional.
+  private trackSvelteConditional(content: string): void {
+    const block = /^([#/])(if|each|await|snippet)\b/.exec(content);
+    if (block?.[1] === '#') this.svelteConditionalDepth++;
+    else if (block && this.svelteConditionalDepth > 0) this.svelteConditionalDepth--;
   }
 
   private observeSvelteBrace(at: number, content: string): void {
@@ -352,17 +401,13 @@ class TemplateParser {
       attributes: frame.attributes,
       hasSpreadAttributes: frame.hasSpreadAttributes,
       ...(frame.staticText === undefined ? {} : { staticText: frame.staticText }),
+      ...(frame.tagName === 'button' && !frame.hasPossibleDirectText && { hasOnlyElementChildren: true }),
       ...(frame.isConditional ? { isConditional: true } : {}),
       ...(frame.vuePre ? { vuePre: true } : {}),
       children: frame.children,
       line: frame.line,
       column: frame.column,
     });
-  }
-
-  private isTransparentTag(tagName: string): boolean {
-    if (tagName === 'template') return this.dialect === 'vue' || this.dialect === 'angular';
-    return tagName === 'ng-template' || tagName === 'ng-container' || tagName === 'svelte:fragment';
   }
 
   private notifyRawHtml(
@@ -384,14 +429,20 @@ class TemplateParser {
     const tagName = this.dialect === 'html' ? rawName.toLowerCase() : rawName;
     const parsed = this.parseAttributes(nameEnd);
     if (this.dialect === 'html') this.applyImpliedClosures(tagName);
+    const parent = this.top();
     const frame = this.openElement({
       tagName,
       matchKey: tagName,
       offset: at,
       attributes: parsed.attributes,
       hasSpreadAttributes: parsed.hasSpreadAttributes,
-      isConditional: parsed.isConditional,
-      isTransparent: this.isTransparentTag(tagName),
+      // An ng-template renders only when instantiated, so its content is uncertain.
+      isConditional:
+        parsed.isConditional ||
+        tagName === 'ng-template' ||
+        this.svelteConditionalDepth > 0 ||
+        (parent.isTransparent && parent.isConditional),
+      isTransparent: isTransparentTag(tagName, this.dialect),
       vueLiteral: this.top().vueLiteral || parsed.vuePre,
       scopedNames: parsed.scopedNames,
     });
@@ -399,30 +450,39 @@ class TemplateParser {
     // The SFC block itself is outside the compiled content.
     if (this.top().vuePre || (!sfcWrapper && parsed.vuePre)) frame.vuePre = true;
     const isIntrinsicLower = intrinsicTagPattern.test(tagName);
-    // Standalone HTML ignores the slash on non-void elements. Keep existing foreign and template boundaries.
-    const selfCloses =
-      parsed.isSelfClosing &&
-      (this.dialect !== 'html' ||
-        foreignContentRoots.has(tagName) ||
-        this.stack.some((ancestor) => foreignContentRoots.has(ancestor.tagName)));
+    const selfCloses = selfClosesTag(this.dialect, this.stack, tagName, parsed.isSelfClosing);
     const hasNoChildren = selfCloses || (isIntrinsicLower && voidElements.has(tagName));
     const isTooDeep = this.stack.length > maxOpenElements;
     if (isTooDeep && !hasNoChildren && this.observers?.rawHtml) throw new TemplateNestingLimitError();
     this.notifyRawHtml(frame, parsed.rawHtml);
-    if (!selfCloses) {
-      if (tagName === 'a') frame.staticText = this.literalText(parsed.next, linkTextClosingTag);
-      else if (tagName === 'caption') frame.staticText = this.literalText(parsed.next, captionTextClosingTag);
-    }
+    this.setFrameStaticText(frame, tagName, parsed.next, selfCloses, parsed.isSelfClosing);
     if (hasNoChildren || isTooDeep) {
       this.stack.push(frame);
-      if (tagName === 'title' && parsed.isSelfClosing) frame.staticText = '';
       this.closeTop();
       return parsed.next;
     }
     if (isIntrinsicLower && rawTextElements.has(tagName)) return this.readRawText(frame, parsed.next);
-    if (frame.isTransparent) frame.children = this.top().children;
+    if (frame.isTransparent) {
+      frame.children = parent.children;
+      if (parent.tagName === 'button') parent.hasPossibleDirectText = true;
+    }
     this.stack.push(frame);
     return parsed.next;
+  }
+
+  private setFrameStaticText(
+    frame: OpenElement,
+    tagName: string,
+    contentStart: number,
+    selfCloses: boolean,
+    isSelfClosing: boolean,
+  ): void {
+    if (selfCloses) {
+      if (tagName === 'title' && isSelfClosing) frame.staticText = '';
+      return;
+    }
+    if (tagName === 'a') frame.staticText = this.literalText(contentStart, linkTextClosingTag);
+    else if (tagName === 'caption') frame.staticText = this.literalText(contentStart, captionTextClosingTag);
   }
 
   /** The literal text up to a closing tag, or undefined when markup interrupts it. */
@@ -494,7 +554,7 @@ class TemplateParser {
     }
     if (this.dialect === 'svelte' && this.text[index] === '{') return this.readSvelteTagBrace(index, parsed);
     let nameEnd = index;
-    while (nameEnd < this.end && !this.endsAttributeName(nameEnd)) nameEnd++;
+    while (nameEnd < this.end && !endsAttributeName(this.text, nameEnd)) nameEnd++;
     if (nameEnd === index) return index + 1;
     const rawName = this.text.slice(index, nameEnd);
     if (this.dialect === 'vue' && rawName === 'v-pre') parsed.vuePre = true;
@@ -511,12 +571,6 @@ class TemplateParser {
     }
     this.record(parsed, index, normalizeAttribute(this.dialect, rawName, value, isBraced));
     return next;
-  }
-
-  private endsAttributeName(index: number): boolean {
-    const character = this.text[index];
-    if (isWhitespace(character) || character === '=' || character === '>') return true;
-    return character === '/' && this.text[index + 1] === '>';
   }
 
   private skipServerMarkerInTag(index: number): number {

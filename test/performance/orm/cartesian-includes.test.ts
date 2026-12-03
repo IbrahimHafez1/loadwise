@@ -120,6 +120,13 @@ test('counts an included collection only when its child rows can multiply other 
     declare const partial: Repository<PartialGroup>;
     export const archived = () => partial.findOne({
       where: { members: { id: 7 } }, relations: ['members', 'tags'],
+    });
+    declare const column: string;
+    export const computedQuiet = () => groups.findOne({
+      where: { [column]: true, members: { id: 7 } }, relations: ['members', 'tags'],
+    });
+    export const computedUnbounded = () => groups.findOne({
+      where: { [column]: true, members: { city: 'Cairo' } }, relations: ['members', 'tags'],
     });`;
   const packages = {
     'node_modules/typeorm/index.d.ts':
@@ -136,6 +143,7 @@ test('counts an included collection only when its child rows can multiply other 
       [20, undefined],
       [27, undefined],
       [34, undefined],
+      [41, undefined],
     ],
   );
 });

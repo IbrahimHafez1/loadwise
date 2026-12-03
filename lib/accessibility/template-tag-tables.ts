@@ -1,3 +1,4 @@
+// HTML element classification and tag-closure tables used by the template parser.
 const voidElements: ReadonlySet<string> = new Set([
   'img',
   'input',
@@ -14,6 +15,7 @@ const voidElements: ReadonlySet<string> = new Set([
   'track',
   'wbr',
 ]);
+
 // Their content is text or code, never markup.
 const rawTextElements: ReadonlySet<string> = new Set(['script', 'style', 'textarea', 'title']);
 const foreignContentRoots: ReadonlySet<string> = new Set(['svg', 'math']);
@@ -60,6 +62,7 @@ const paragraphClosers = [
   'ul',
 ];
 const sectionGroup = ['td', 'th', 'tr', 'thead', 'tbody', 'tfoot'];
+
 // Opening the key tag closes an open element named in the value, for the HTML omitted-end-tag cases.
 const impliedClosures: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ['li', new Set(['li'])],
@@ -76,4 +79,13 @@ const impliedClosures: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   ...paragraphClosers.map((tag): [string, ReadonlySet<string>] => [tag, new Set(['p'])]),
 ]);
 
-export { buttonScopeBoundaries, foreignContentRoots, impliedClosures, rawTextElements, voidElements };
+// Server-side markers that can sit between attributes inside a tag, with the closer that ends each.
+const serverTagMarkers: readonly (readonly [string, string])[] = [
+  ['{{', '}}'],
+  ['{%', '%}'],
+  ['{#', '#}'],
+  ['<%', '%>'],
+  ['<?', '?>'],
+];
+
+export { buttonScopeBoundaries, foreignContentRoots, impliedClosures, rawTextElements, serverTagMarkers, voidElements };

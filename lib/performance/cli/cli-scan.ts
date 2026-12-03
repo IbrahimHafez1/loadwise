@@ -7,6 +7,7 @@ import { configFileName, loadSettings } from '../../shared/config.js';
 import { baselineForScan } from '../../shared/reporting/baseline.js';
 import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import { resolveFormat } from '../../shared/formats/index.js';
+import { withReviewFixes } from '../../shared/fix/review-fix-mode.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
@@ -57,7 +58,7 @@ import { errorMessage, parseCommand, showHelp } from './cli-arguments.js';
 import { reliabilityUsage } from '../../reliability/usage.js';
 import { accessibilityUsage } from '../../accessibility/usage.js';
 import { hasFrontendSources, mayHaveVueTemplates } from '../../accessibility/frontend-detect.js';
-import { appendMarkupFindings, hasMarkupCoverage, markupScan, partitionMarkupInputs } from './cli-markup.js';
+import { appendMarkupFindings, hasMarkupCoverage, isVueFile, markupScan, partitionMarkupInputs } from './cli-markup.js';
 import {
   assignFindingIds,
   findingRoot,
@@ -327,31 +328,33 @@ async function watchSource(
       console.error(typeof message === 'string' ? terminalSafe(message) : message);
     }
   };
-  const watcher = watchProject(values.project ?? '.', {
-    policySource: {
-      filename: policyFilename,
-      settingsFilename,
-      read() {
-        let candidateSettings: ScanValues['settings'] | undefined;
-        try {
-          candidateSettings = loadSettings({ directory: values.projectDirectory, explicit: requiredSettings });
-          const policy = policyForSettings(candidateSettings);
-          current = { settings: candidateSettings, policy };
-          return policy;
-        } catch (error) {
-          // Keep the existing error behavior for the original query-policy inputs.
-          if (settingsFilename === policyFilename || (values.policy !== undefined && candidateSettings)) throw error;
-          console.error('Keeping previous watch settings: ' + terminalSafe(errorMessage(error)));
-          return values.policy === undefined ? current.policy : policyForSettings(current.settings);
-        }
+  const watcher = withReviewFixes(resolveFormat(values) !== 'text', () =>
+    watchProject(values.project ?? '.', {
+      policySource: {
+        filename: policyFilename,
+        settingsFilename,
+        read() {
+          let candidateSettings: ScanValues['settings'] | undefined;
+          try {
+            candidateSettings = loadSettings({ directory: values.projectDirectory, explicit: requiredSettings });
+            const policy = policyForSettings(candidateSettings);
+            current = { settings: candidateSettings, policy };
+            return policy;
+          } catch (error) {
+            // Keep the existing error behavior for the original query-policy inputs.
+            if (settingsFilename === policyFilename || (values.policy !== undefined && candidateSettings)) throw error;
+            console.error('Keeping previous watch settings: ' + terminalSafe(errorMessage(error)));
+            return values.policy === undefined ? current.policy : policyForSettings(current.settings);
+          }
+        },
       },
-    },
-    onResult(result) {
-      appendPrismaSchemaFindings(result, [values.project ?? '.']);
-      void printResult(result, { ...values, settings: current.settings }).catch(logError);
-    },
-    onError: logError,
-  });
+      onResult(result) {
+        appendPrismaSchemaFindings(result, [values.project ?? '.']);
+        void printResult(result, { ...values, settings: current.settings }).catch(logError);
+      },
+      onError: logError,
+    }),
+  );
   const closeWatcher = () => {
     watcher.close();
   };
@@ -377,19 +380,21 @@ async function scanSource({
   // The editor watcher checks repeatedly in one process, which keeps it on the JS compiler. It
   // shows the reliability and security findings too, from the same Program.
   const editor = report !== printResult;
-  return await analyzeSourceCode(
-    {
-      project: inferredFiles ? [] : (workspace?.configs ?? values.project),
-      files: positionals,
-      standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
-      standaloneScope: workspaceSweepRoots(workspace, values.workspace),
-      standaloneExcluded: workspace?.skippedSources,
-      policy,
-      onlyFiles: scanFilter(values.settings, scope),
-      analyzers: editor ? await editorAnalyzers() : analyzers,
-      allowNoSourceFiles,
-    },
-    editor ? 'js' : engine,
+  return await withReviewFixes(values.fix || resolveFormat(values) !== 'text', async () =>
+    analyzeSourceCode(
+      {
+        project: inferredFiles ? [] : (workspace?.configs ?? values.project),
+        files: positionals,
+        standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
+        standaloneScope: workspaceSweepRoots(workspace, values.workspace),
+        standaloneExcluded: workspace?.skippedSources,
+        policy,
+        onlyFiles: scanFilter(values.settings, scope),
+        analyzers: editor ? await editorAnalyzers() : analyzers,
+        allowNoSourceFiles,
+      },
+      editor ? 'js' : engine,
+    ),
   );
 }
 
@@ -503,18 +508,20 @@ async function checkWithPillars({
       });
   const result: PerformanceScanResult = skipProgram
     ? { scannedFiles: 0, findings: [] }
-    : analyzeSources({
-        project: inferredFiles ? [] : (workspace?.configs ?? values.project),
-        files: positionals,
-        standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
-        standaloneScope: workspaceSweepRoots(workspace, values.workspace),
-        standaloneExcluded: workspace?.skippedSources,
-        policy,
-        onlyFiles: scanFilter(values.settings, scope),
-        analyzers: sharedAnalyzers(commands),
-        allowNoSourceFiles: hasMarkupCoverage(performanceMarkup),
-        preRead,
-      });
+    : withReviewFixes(values.fix || resolveFormat(values) !== 'text', () =>
+        analyzeSources({
+          project: inferredFiles ? [] : (workspace?.configs ?? values.project),
+          files: positionals,
+          standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
+          standaloneScope: workspaceSweepRoots(workspace, values.workspace),
+          standaloneExcluded: workspace?.skippedSources,
+          policy,
+          onlyFiles: scanFilter(values.settings, scope),
+          analyzers: sharedAnalyzers(commands),
+          allowNoSourceFiles: hasMarkupCoverage(performanceMarkup),
+          preRead,
+        }),
+      );
   const namedFiles = [...positionals, ...markupFiles];
   if (!namedFiles.length && commands.some((command) => command !== 'a11y'))
     appendPrismaSchemaFindings(result, workspace?.configs ?? [project ?? '.'], scope);
@@ -563,7 +570,13 @@ async function checkWithPillars({
       ...values,
       project,
       baselineOptions,
-      fixCommand: sourceReport.fixAllCommand(command, project, namedFiles, values),
+      // A standalone perf run accepts only Vue templates among the markup files, so other markup stays out of its fix command.
+      fixCommand: sourceReport.fixAllCommand(
+        command,
+        project,
+        command === 'perf' ? [...positionals, ...markupFiles.filter(isVueFile)] : namedFiles,
+        values,
+      ),
       ...(command === 'rel' && { sourcePillar: 'reliability' }),
       ...(command === 'a11y' && { sourcePillar: 'accessibility' }),
       ...(scope && { changedLines: scope.changedLines }),
