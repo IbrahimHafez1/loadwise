@@ -41,7 +41,7 @@ export interface MarkupElement {
    */
   hasSpreadAttributes: boolean;
   /**
-   * Direct literal text recognized by the parser, such as link or caption text. Undefined when there is nested
+   * Direct literal text recognized by the parser, such as link, title or caption text. Undefined when there is nested
    * markup, an expression or an interpolation.
    */
   staticText?: string;
@@ -64,6 +64,8 @@ export interface MarkupElement {
 /** One file's elements, with the file path findings use. */
 export interface MarkupDocument {
   file: string;
+  /** The template parser identified standalone HTML markup. */
+  standaloneHtml?: boolean;
   /** The top-level elements; each element carries its children. */
   roots: readonly MarkupElement[];
   /** Text for content checks. Escaped Angular literals are decoded here, while positions refer to the original source file. */

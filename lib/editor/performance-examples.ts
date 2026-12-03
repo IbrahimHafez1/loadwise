@@ -60,6 +60,10 @@ const examples: Record<string, ExampleEntry> = {
     'const users = await UserModel.find({ active: true }).lean();',
     'Add .lean() on read-only queries when Document methods (.save, .markModified) are not needed.',
   ],
+  'next-server-fetch-waterfall': [
+    'const [profile, preferences] = await Promise.all([\n  fetch(profileUrl),\n  fetch(preferencesUrl),\n]);',
+    'Start the GET requests together when they are independent and neither depends on the other request succeeding.',
+  ],
   'node-event-listener-leak': [
     "useEffect(() => {\n  window.addEventListener('resize', onResize);\n  return () => window.removeEventListener('resize', onResize);\n}, []);",
     'Remove listeners on cleanup, or use .once() / { once: true } / AbortSignal.',
@@ -185,6 +189,11 @@ const polyglot: Record<string, ExampleEntry> = {
     'go',
     'pattern := regexp.MustCompile(`^[0-9]+$`)\nfor _, value := range values {\n    if pattern.MatchString(value) { collect(value) }\n}',
     'For a known valid constant pattern. Keep error handling if the original used regexp.Compile.',
+  ],
+  'go-string-concat-in-loop': [
+    'go',
+    'var result strings.Builder\nfor _, part := range parts {\n    result.WriteString(part)\n}\ntext := result.String()',
+    'Use a builder when only the final concatenated string is needed. Keep the original order and separators.',
   ],
   'java-fixed-regex-in-loop': [
     'java',

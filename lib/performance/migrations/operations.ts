@@ -27,6 +27,7 @@ const MIGRATION_RULES = [
   'migration-unparsed',
   'migration-mysql-table-copy',
   'migration-mysql-lock-unspecified',
+  'migration-sqlserver-offline-index',
 ];
 
 const OPERATION_KINDS = new Set<OperationKind>([
