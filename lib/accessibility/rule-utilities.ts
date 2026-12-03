@@ -37,9 +37,11 @@ function maySupplyName(element: MarkupElement, name: string): boolean {
 const contentSettingAttributes: readonly string[] = ['v-html', 'v-text', 'innerhtml', 'textcontent', 'innertext'];
 
 // The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
-// so it does not count here; isPossiblyHidden is the cautious reading.
+// so it does not count here; isPossiblyHidden is the cautious reading. A style attribute can override `hidden`
+// (display:block), so `hidden` alone is not conclusive on an element that has one.
 function isCertainlyHidden(element: MarkupElement): boolean {
-  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
+  const hiddenByAttribute = staticAttributeText(element, 'hidden') !== undefined && !hasAttribute(element, 'style');
+  return hiddenByAttribute || isStaticValue(element, 'aria-hidden', 'true');
 }
 
 function isPresentationalRole(element: MarkupElement): boolean {

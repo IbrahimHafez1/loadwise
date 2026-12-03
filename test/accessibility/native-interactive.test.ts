@@ -256,4 +256,16 @@ test('native anchor and button nesting reports the inner tag and relates the out
   );
 
   assert.deepEqual(templateFindings('page.astro', '<a href="/details">{<button>Buy</button>}</a>', nestedControls), []);
+
+  for (const block of ['{#if show}<button>Buy</button>{/if}', '{#each items as item}<button>Buy</button>{/each}'])
+    assert.deepEqual(templateFindings('Page.svelte', `<a href="/details">${block}</a>`, nestedControls), [], block);
+  assert.equal(
+    templateFindings('Page.svelte', '<a href="/details"><button>Buy</button></a>', nestedControls).length,
+    1,
+  );
+});
+
+test('a hidden attribute with an inline style does not prove the content hidden', () => {
+  const source = '<template><button><span hidden style="display:block">Save</span></button></template>';
+  assert.deepEqual(templateFindings('Page.vue', source, missingName), []);
 });

@@ -106,6 +106,7 @@ class TemplateParser {
   private readonly lastIndexByNeedle = new Map<string, number>();
   private readonly svelteScopes: { block: string; names: Set<string>; elementDepth: number }[] = [];
   private readonly svelteRootNames = new Set<string>();
+  private svelteConditionalDepth = 0;
   private braceWorkLeft: number;
 
   constructor(
@@ -232,6 +233,7 @@ class TemplateParser {
   private readBrace(at: number): number {
     if (this.dialect === 'svelte') {
       const end = this.closingBrace(at);
+      if (end !== -1) this.trackSvelteConditional(this.text.slice(at + 1, end - 1));
       if (end !== -1 && this.observers?.rawHtml) this.observeSvelteBrace(at, this.text.slice(at + 1, end - 1));
       return end;
     }
@@ -241,6 +243,13 @@ class TemplateParser {
     }
     if (this.text[at + 1] !== '{' || this.indexWithin('}}', at + 2) === -1) return -1;
     return this.skipUntil('}}', at + 2);
+  }
+
+  // Markup inside {#if}, {#each} or {#await} may not render, so elements there count as conditional.
+  private trackSvelteConditional(content: string): void {
+    const block = /^([#/])(if|each|await)\b/.exec(content);
+    if (block?.[1] === '#') this.svelteConditionalDepth++;
+    else if (block && this.svelteConditionalDepth > 0) this.svelteConditionalDepth--;
   }
 
   private observeSvelteBrace(at: number, content: string): void {
@@ -347,7 +356,8 @@ class TemplateParser {
       offset: at,
       attributes: parsed.attributes,
       hasSpreadAttributes: parsed.hasSpreadAttributes,
-      isConditional: parsed.isConditional || (parent.isTransparent && parent.isConditional),
+      isConditional:
+        parsed.isConditional || this.svelteConditionalDepth > 0 || (parent.isTransparent && parent.isConditional),
       isTransparent: this.isTransparentTag(tagName),
       vueLiteral: this.top().vueLiteral || parsed.vueLiteral,
       scopedNames: parsed.scopedNames,
