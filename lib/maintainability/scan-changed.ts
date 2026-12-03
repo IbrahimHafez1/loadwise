@@ -56,7 +56,12 @@ async function scanChangedFiles(
     for (const edge of analysis.edges) edges.push(edge);
     constEnums.set(file, analysis.constEnums);
   });
-  const polyglot = await analyzePolyglot({ root, files: polyglotTargets, includeDuplicates: false });
+  const polyglot = await analyzePolyglot({
+    root,
+    files: polyglotTargets,
+    includeDuplicates: false,
+    parameterLimit: (file) => (policy.limitsFor?.(file) ?? policy.limits).longParameterCount,
+  });
   for (const finding of polyglot.findings) findings.push(finding);
   for (const finding of checkTsconfigStrictness(
     root,

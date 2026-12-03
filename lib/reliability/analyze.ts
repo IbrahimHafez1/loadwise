@@ -14,6 +14,7 @@ import { checkSwitchExhaustive } from './switch-exhaustive.js';
 import { checkPoolTimeout } from './pool-timeout.js';
 import { checkUncaughtException } from './uncaught-exception.js';
 import { checkParseFailureReset } from './parse-failure-reset.js';
+import { checkLossyTextRewrite } from './lossy-text-rewrite.js';
 import { checkCrlfLineSplit } from './crlf-line-split.js';
 import { checkPromiseUsage } from './promise-usage.js';
 import { ts } from '../performance/engine/compiler.js';
@@ -81,6 +82,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: P
     ...checkPoolTimeout(sourceFile, file, checker, poolBudget),
     ...checkUncaughtException(sourceFile, file, checker),
     ...checkParseFailureReset(sourceFile, file, checker),
+    ...checkLossyTextRewrite(sourceFile, file, checker),
     ...checkCrlfLineSplit(sourceFile, file, checker),
     ...checkPromiseUsage(sourceFile, file, checker),
   ];
