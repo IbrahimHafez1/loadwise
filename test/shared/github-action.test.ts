@@ -58,6 +58,7 @@ function fixture(context: TestContext) {
         cwd: directory,
         env: {
           ...process.env,
+          GITHUB_STEP_SUMMARY: '',
           NODE_OPTIONS: `--require "${observer.replaceAll('\\', '/')}"`,
           LOADWISE_TEST_INVOCATIONS: invocationLog,
           GITHUB_OUTPUT: outputFile,
@@ -196,10 +197,12 @@ test('changed-only contract gating reports an incomplete comparison when the bas
   git('commit', '-q', '-m', 'removed operation');
   const gates = { LOADWISE_CHECKERS: 'reliability', LOADWISE_CHANGED_ONLY: 'true', LOADWISE_FAIL_ON: 'contract' };
   const unavailable = '1'.repeat(40);
-  const incomplete = actionRun.run({ ...gates, LOADWISE_BASE_SHA: unavailable });
+  const summary = path.join(actionRun.directory, 'incomplete-summary');
+  const incomplete = actionRun.run({ ...gates, GITHUB_STEP_SUMMARY: summary, LOADWISE_BASE_SHA: unavailable });
   assert.deepEqual(incomplete.outputs, { 'exit-code': '2' });
   assert.match(incomplete.stderr, /cannot compare API contracts without a usable base commit/i);
   assert.deepEqual(incomplete.invocations, ['rel']);
+  assert.match(fs.readFileSync(summary, 'utf8'), /\| reliability \| 0 \| 0 \| incomplete \|/);
 
   const text = { LOADWISE_UPLOAD_SARIF: 'false', LOADWISE_ANNOTATIONS: 'false' };
   const available = actionRun.run({ ...gates, ...text, LOADWISE_BASE_SHA: base });
@@ -209,6 +212,28 @@ test('changed-only contract gating reports an incomplete comparison when the bas
   assert.equal(sourceOnly.outputs['exit-code'], '0');
   assert.match(sourceOnly.stderr, /running a full scan/);
   assert.doesNotMatch(sourceOnly.stderr, /cannot compare API contracts/);
+});
+
+test('an unavailable comparison follows the explicit config and skip selection', (context) => {
+  const actionRun = fixture(context);
+  const options = {
+    LOADWISE_BASE_SHA: '1'.repeat(40),
+    LOADWISE_CHANGED_ONLY: 'true',
+    LOADWISE_CHECKERS: '',
+    LOADWISE_CONFIG: 'scan config.json',
+    LOADWISE_UPLOAD_SARIF: 'false',
+    LOADWISE_ANNOTATIONS: 'false',
+  };
+  const config = path.join(actionRun.project, 'scan config.json');
+  fs.writeFileSync(config, '{"checkers":["rel"]}');
+  const selected = actionRun.run(options);
+  assert.equal(selected.outputs['exit-code'], '2');
+  assert.match(selected.stderr, /changed-only scan is incomplete/);
+
+  const skipped = actionRun.run({ ...options, LOADWISE_SKIP: 'rel,maint,sec,a11y' });
+  assert.equal(skipped.outputs['exit-code'], '1');
+  assert.doesNotMatch(skipped.stderr, /changed-only scan is incomplete/);
+  assert.deepEqual(skipped.invocations, ['rel', 'perf']);
 });
 
 test('changed-only keeps unavailable pull request and explicit base contract comparisons incomplete', (context) => {
@@ -301,6 +326,28 @@ test('the action installs locked dependencies for its own source in a fresh runn
   assert.doesNotMatch(metadata, /npx|hashFiles/);
 });
 
+test('the composite exposes outputs and only post-processes a completed uncancelled scan', () => {
+  const metadata = fs.readFileSync(action, 'utf8');
+  assert.match(metadata, /outputs:\s+exit-code:[\s\S]*?value: \$\{\{ steps\.loadwise\.outputs\.exit-code \}\}/);
+  assert.match(metadata, /sarif-file:[\s\S]*?value: \$\{\{ steps\.loadwise\.outputs\.sarif-file \}\}/);
+  assert.match(
+    metadata,
+    /- name: Upload SARIF\n\s+if: .*?!cancelled\(\) && steps\.loadwise\.outcome == 'success' && steps\.loadwise\.outputs\.sarif-file != ''/,
+  );
+  assert.match(
+    metadata,
+    /- name: Apply loadwise exit code\n\s+if: .*?!cancelled\(\) && steps\.loadwise\.outcome == 'success' && steps\.loadwise\.outputs\.exit-code != '' && steps\.loadwise\.outputs\.exit-code != '0'/,
+  );
+  assert.match(metadata, /run: exit "\$LOADWISE_EXIT_CODE"/);
+
+  const workflow = fs.readFileSync(path.join(repository, '.github/workflows/action-smoke.yml'), 'utf8');
+  assert.match(workflow, /uses: \.\/\s+continue-on-error: true/);
+  assert.match(workflow, /EXIT_CODE: \$\{\{ steps\.loadwise\.outputs\.exit-code \}\}/);
+  assert.match(workflow, /SARIF_FILE: \$\{\{ steps\.loadwise\.outputs\.sarif-file \}\}/);
+  assert.match(workflow, /upload-sarif: false/);
+  assert.doesNotMatch(workflow, /security-events:/);
+});
+
 test('one report produces SARIF and annotations while preserving a findings exit code', (context) => {
   const { stdout, outputs, invocations } = fixture(context).run();
   assert.equal(outputs['exit-code'], '1');
@@ -329,6 +376,102 @@ test('invalid options report exit code 2 and no SARIF to upload', (context) => {
   assert.match(stderr, /Unknown --only name/);
   assert.deepEqual(outputs, { 'exit-code': '2' });
   assert.deepEqual(invocations, []);
+});
+
+test('invalid skip selectors stay on a single diagnostic line', (context) => {
+  const { stderr, outputs, invocations } = fixture(context).run({
+    LOADWISE_CHECKERS: '',
+    LOADWISE_SKIP: 'unknown\nchecker\u2028name',
+  });
+  assert.match(stderr, /Unknown --skip name "unknown\\nchecker name"/);
+  assert.equal(stderr.trimEnd().split(/[\r\n\u0085\u2028\u2029]/).length, 1);
+  assert.deepEqual(outputs, { 'exit-code': '2' });
+  assert.deepEqual(invocations, []);
+});
+
+test('the Action logs invalid config errors as one escaped diagnostic', (context) => {
+  const { stderr, outputs, invocations } = fixture(context).run({
+    LOADWISE_CONFIG: 'missing\nconfig\u2028[example].json',
+  });
+  assert.match(stderr, /^Loadwise: .*missing\\u000aconfig\\u2028\\u005bexample\]\.json/);
+  assert.equal(stderr.trimEnd().split(/[\r\n\u0085\u2028\u2029]/).length, 1);
+  assert.deepEqual(outputs, { 'exit-code': '2' });
+  assert.deepEqual(invocations, []);
+});
+
+test('the action accepts a project-relative config containing spaces and keeps one scan', (context) => {
+  const actionRun = fixture(context);
+  fs.writeFileSync(
+    path.join(actionRun.project, 'settings with spaces.json'),
+    '{"rules":{"array-repeated-find":"off"}}',
+  );
+  const { stdout, outputs, invocations } = actionRun.run({
+    LOADWISE_CONFIG: 'settings with spaces.json',
+    LOADWISE_IGNORE: 'array-repeated-membership\nreduce-copy-accumulator',
+  });
+  assert.doesNotMatch(stdout, /array-repeated-find|array-repeated-membership|reduce-copy-accumulator/);
+  assert.ok(outputs['sarif-file']);
+  assert.deepEqual(invocations, ['perf']);
+});
+
+test('the action resolves a relative baseline file containing spaces from the scan directory', (context) => {
+  const actionRun = fixture(context);
+  const baseline = path.join(actionRun.project, 'known findings.json');
+  runNode(path.join(repository, 'dist/bin/loadwise.js'), [
+    'check',
+    '--only',
+    'perf',
+    '--write-baseline',
+    baseline,
+    '--',
+    actionRun.project,
+  ]);
+  const result = actionRun.run({ LOADWISE_BASELINE: 'known findings.json' });
+  assert.equal(result.outputs['exit-code'], '0');
+  assert.doesNotMatch(result.stdout, /^::warning/m);
+  assert.deepEqual(result.invocations, ['perf']);
+});
+
+test('action inputs preserve paths with spaces and repeated workspace scopes', (context) => {
+  const actionRun = fixture(context);
+  fs.rmSync(path.join(actionRun.project, 'tsconfig.json'));
+  fs.rmSync(path.join(actionRun.project, 'slow.ts'));
+  fs.writeFileSync(path.join(actionRun.project, 'package.json'), '{"private":true,"workspaces":["packages/*"]}');
+  const packages = ['package one', 'package two', 'omitted'];
+  for (const [index, name] of packages.entries()) {
+    const directory = path.join(actionRun.project, 'packages', name);
+    fs.mkdirSync(directory, { recursive: true });
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ name: `fixture-${index}` }));
+    fs.writeFileSync(path.join(directory, 'tsconfig.json'), '{"include":["*.ts"]}');
+    fs.copyFileSync(path.join(repository, 'examples/slow.ts'), path.join(directory, 'slow.ts'));
+  }
+  const { stdout, outputs, invocations } = actionRun.run({
+    LOADWISE_WORKSPACES: 'packages/package one\npackages/package two',
+  });
+  assert.match(stdout, /package one/);
+  assert.match(stdout, /package two/);
+  assert.doesNotMatch(stdout, /omitted/);
+  assert.ok(outputs['sarif-file']);
+  assert.ok(invocations.length > 0 && invocations.every((entry) => entry === 'perf'));
+});
+
+test('the job summary counts findings and skipped coverage without a second scan', (context) => {
+  const actionRun = fixture(context);
+  const summaryFile = path.join(actionRun.project, '../job-summary');
+  const { stdout, outputs, invocations } = actionRun.run({
+    GITHUB_STEP_SUMMARY: summaryFile,
+    LOADWISE_CHECKERS: '',
+    LOADWISE_SKIP: 'rel,maint,sec',
+    LOADWISE_UPLOAD_SARIF: 'false',
+    LOADWISE_ANNOTATIONS: 'false',
+  });
+  assert.equal(outputs['exit-code'], '1');
+  assert.equal(outputs['sarif-file'], undefined);
+  assert.deepEqual(invocations, ['perf']);
+  assert.match(stdout, /finding\(s\)/);
+  const summary = fs.readFileSync(summaryFile, 'utf8');
+  assert.match(summary, /\| performance \| [1-9][0-9]* \| 0 \| complete \|/);
+  assert.match(summary, /\| accessibility \| — \| — \| not-applicable \|/);
 });
 
 test('a checker failure preserves its exit code and withholds incomplete SARIF', (context) => {
@@ -396,6 +539,7 @@ test('the action stages and compiles an unbuilt git checkout without devDependen
     'package.json',
     'package-lock.json',
     'tsconfig.json',
+    'tsconfig.action.json',
     'PERFORMANCE.md',
     'LICENSE',
     'bin',
@@ -416,7 +560,71 @@ test('the action stages and compiles an unbuilt git checkout without devDependen
   assert.ok(fs.existsSync(path.join(runtime, 'tsconfig.json')));
   fs.symlinkSync(path.join(repository, 'node_modules'), path.join(runtime, 'node_modules'), 'junction');
   const tsc = path.join(repository, 'node_modules/typescript/bin/tsc');
-  runNode(tsc, ['-p', path.join(runtime, 'tsconfig.json'), '--noCheck']);
+  runNode(tsc, ['-p', path.join(runtime, 'tsconfig.action.json'), '--noCheck']);
   assert.ok(fs.existsSync(path.join(runtime, 'dist/bin/github-action.js')));
   assert.ok(fs.existsSync(path.join(runtime, 'dist/lib/shared/check.js')));
+});
+
+for (const build of ['prebuilt', 'source']) {
+  test(`the Action stages only ${build} runtime files`, (context) => {
+    const source = tempDirectory(context);
+    const runnerTemp = tempDirectory(context);
+    const prefix = build === 'prebuilt' ? 'dist/' : '';
+    const extension = build === 'prebuilt' ? 'js' : 'ts';
+    const expected = [
+      'package.json',
+      'package-lock.json',
+      'polyglot/security/sgconfig.yml',
+      'schema/loadwise.config.schema.json',
+      'lib/performance/vendor/typescript/package.json',
+      `${prefix}bin/github-action.${extension}`,
+      `${prefix}lib/shared/check.${extension}`,
+      ...(build === 'prebuilt' ? ['dist/polyglot/scan.js'] : ['tsconfig.json', 'tsconfig.action.json']),
+    ];
+    const omitted = [
+      `${prefix}lib/shared/check.${extension}.map`,
+      'examples/slow.ts',
+      'docs/assets/cli-workflow.gif',
+      'plugin/hooks/hooks.json',
+      'PERFORMANCE.md',
+    ];
+    for (const file of [...expected, ...omitted]) {
+      const target = path.join(source, file);
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(
+        target,
+        file === 'package.json' ? '{"type":"module","files":["examples","dist/lib","!dist/**/*.map"]}' : '',
+      );
+    }
+    const script = path.join(source, 'scripts/stage-action.ts');
+    fs.mkdirSync(path.dirname(script));
+    fs.copyFileSync(path.join(repository, 'scripts/stage-action.ts'), script);
+    const runtime = runNode(script, [], { env: { ...process.env, RUNNER_TEMP: runnerTemp } }).stdout.trim();
+    for (const file of expected) assert.ok(fs.existsSync(path.join(runtime, file)), file);
+    for (const file of omitted) assert.equal(fs.existsSync(path.join(runtime, file)), false, file);
+  });
+}
+
+test('runtime cleanup only removes a staged directory and leaves SARIF available for upload', (context) => {
+  const runnerTemp = tempDirectory(context);
+  const outside = tempDirectory(context);
+  const runtime = fs.mkdtempSync(path.join(runnerTemp, 'loadwise-runtime-'));
+  const outsideRuntime = fs.mkdtempSync(path.join(outside, 'loadwise-runtime-'));
+  const reportDirectory = fs.mkdtempSync(path.join(runnerTemp, 'loadwise-report-'));
+  const report = path.join(reportDirectory, 'loadwise.sarif');
+  fs.writeFileSync(report, '{}');
+  const sourceStage = path.join(repository, 'scripts/stage-action.ts');
+  const env = { ...process.env, RUNNER_TEMP: runnerTemp };
+  for (const target of [outsideRuntime, reportDirectory]) {
+    const refused = spawnSync(process.execPath, [sourceStage, '--cleanup', target], { env, encoding: 'utf8' });
+    assert.notEqual(refused.status, 0);
+    assert.match(refused.stderr, /Expected a staged runtime directory/);
+    assert.ok(fs.existsSync(target));
+  }
+  runNode(sourceStage, ['--cleanup', runtime], { env });
+  assert.ok(!fs.existsSync(runtime));
+  assert.equal(fs.readFileSync(report, 'utf8'), '{}');
+  const metadata = fs.readFileSync(action, 'utf8');
+  assert.match(metadata, /trap '.*--cleanup "\$runtime".*' EXIT/);
+  assert.match(metadata, /Loadwise runtime setup took [^\n]+\n\s*scan_started=\$SECONDS/);
 });
