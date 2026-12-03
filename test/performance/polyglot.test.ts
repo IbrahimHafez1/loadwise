@@ -502,6 +502,7 @@ class Flags {
       new Regex("abc", RegexOptions.IgnoreCase);
       new Regex("abc", RegexOptions.IgnoreCase | RegexOptions.Multiline);
       new Regex("abc", dynamicOptions);
+      new Regex($"^{value}$", RegexOptions.IgnoreCase);
     }
   }
 }
@@ -617,3 +618,36 @@ test('polyglot applies ignore globs when the project is reached through a symlin
   assert.equal(run.status, 0, run.stderr);
   assert.equal(JSON.parse(run.stdout).scannedFiles, 1);
 });
+
+test(
+  'Go loop concatenation distinguishes direct string operands from numeric computations',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'loop.go': `package p
+func scan(counts map[string]int, prefix string) {
+  var total int
+  var result string
+  for {
+    total = total + len("k")
+    counts["k"] = counts["k"] + 1
+    result = result + "next"
+    result += "next"
+    prefix = prefix + \`next\`
+    prefix += "next"
+  }
+}`,
+    });
+    const result = await checkPolyglot([directory]);
+    const actual = result.findings
+      .filter(({ ruleId }) => ruleId === 'go-string-concat-in-loop')
+      .map(({ ruleId, line }) => `${ruleId}:${line}`)
+      .sort();
+    assert.deepEqual(actual, [
+      'go-string-concat-in-loop:10',
+      'go-string-concat-in-loop:11',
+      'go-string-concat-in-loop:8',
+      'go-string-concat-in-loop:9',
+    ]);
+  },
+);
