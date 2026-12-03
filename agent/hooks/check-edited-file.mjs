@@ -1,6 +1,9 @@
-// PostToolUse hook: runs the project's local loadwise on the file Claude just edited.
+// After-edit hook for AI coding agents: runs the project's local loadwise on the files the agent just edited.
+// `node check-edited-file.mjs [claude|gemini|codex|copilot|cursor|devin|cline-cli|cline]` selects the tool's payload and response format.
 // The hook exits 0 on checker failures and emits diagnostics only when enabled.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
@@ -26,6 +29,22 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const CONCURRENT_CHECKERS = 2;
 const WINDOWS_TREE_KILL_TIMEOUT_MS = 500;
+// GitHub Copilot reads Claude Code hook files too, so one edit can start this script twice; a repeat within this
+// window for identical file content is skipped. LOADWISE_HOOK_DEDUPE_MS=0 turns it off.
+const DEFAULT_DEDUPE_WINDOW_MS = 10_000;
+const MARKER_RETENTION_MS = 60_000;
+// Copilot caps `additionalContext` at 10 KB.
+const COPILOT_CONTEXT_BYTES = 10_000;
+// Cline caps hook context at 50,000 characters.
+const CLINE_CONTEXT_CHARACTERS = 50_000;
+// Cline reports every tool; only tools that change files are checked.
+const CLINE_EDIT_TOOL = /edit|write|replace|patch|create/i;
+// Native hooks start with the first marker claim; a Claude-mode run that could be a duplicate waits this long so the
+// native run, which answers in the host's own format, always wins.
+const NATIVE_HOOK_FILES = ['.github/hooks/loadwise.json', '.cursor/hooks.json', '.devin/hooks.v1.json'];
+const YIELD_TO_NATIVE_MS = 400;
+// Fields only other hosts put in the payload; Claude Code's own payload has none of them.
+const FOREIGN_HOST_FIELDS = ['toolName', 'toolArgs', 'workspace_roots', 'cursor_version'];
 const interruptionSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const activeCheckers = new Set();
 let interrupted = false;
@@ -57,6 +76,18 @@ function readStdin() {
     return fs.readFileSync(0, 'utf8');
   } catch {
     return '';
+  }
+}
+
+// The session can start in a subdirectory, so look upward for the project the way the launcher does.
+function findProjectBoundary(startDirectory) {
+  let directory = startDirectory;
+  for (;;) {
+    const markers = [['package.json'], ['node_modules', 'loadwise'], ['.git']];
+    if (markers.some((marker) => fs.existsSync(path.join(directory, ...marker)))) return directory;
+    const parent = path.dirname(directory);
+    if (parent === directory) return startDirectory;
+    directory = parent;
   }
 }
 
@@ -275,24 +306,274 @@ function isSqlMigration(filename, workspaceRoot) {
   return segments.includes('migrations') || fs.existsSync(path.join(directory, 'meta', '_journal.json'));
 }
 
+// Codex edits files through apply_patch; its hook input carries the patch text. The file headers follow the
+// apply-patch grammar: "*** Add File: ", "*** Update File: ", "*** Delete File: " and an optional "*** Move to: "
+// destination. As in Codex's parser, a leading space inside an update hunk marks a context line, so only an
+// unindented line is a header there; elsewhere the parser trims the line before matching a header.
+function patchedFiles(patch) {
+  if (typeof patch !== 'string') return [];
+  const files = [];
+  let inUpdateHunk = false;
+  for (const line of patch.split(/\r?\n/)) {
+    const candidate = inUpdateHunk ? line.trimEnd() : line.trim();
+    const header = /^\*\*\* (Add File|Update File|Delete File|Move to): (.+)$/.exec(candidate);
+    if (!header) continue;
+    const [, kind, filePath] = header;
+    if (kind === 'Move to') {
+      if (!inUpdateHunk) continue;
+      files.pop();
+    } else {
+      inUpdateHunk = kind === 'Update File';
+      if (kind === 'Delete File') continue;
+    }
+    // Codex keeps a path's leading spaces, so ' src/a.ts' and 'src/a.ts' stay distinct files.
+    files.push(filePath);
+  }
+  return files;
+}
+
+function parseToolInput(value) {
+  let parsed = value;
+  // Copilot sometimes sends the arguments object as a JSON string.
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return undefined;
+    }
+  }
+  return typeof parsed === 'object' && parsed !== null ? parsed : undefined;
+}
+
+function editedPath(toolInput) {
+  return toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? toolInput?.target_file;
+}
+
+const TRUNCATION_NOTE = '\n[truncated]';
+
+// The result, notes included, fits in `maxBytes`.
+function truncateUtf8(text, maxBytes) {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  const kept = Buffer.from(text).subarray(0, maxBytes - Buffer.byteLength(TRUNCATION_NOTE));
+  return kept.toString('utf8').replace(/\uFFFD+$/, '') + TRUNCATION_NOTE;
+}
+
+function truncateCharacters(text, maxCharacters) {
+  if (text.length <= maxCharacters) return text;
+  return text.slice(0, maxCharacters - TRUNCATION_NOTE.length) + TRUNCATION_NOTE;
+}
+
+// Each agent tool sends its own hook payload and reads its own response shape. The checks and the feedback text
+// are the same for every tool; an adapter only finds the edited files and wraps the text.
+const adapters = {
+  // https://code.claude.com/docs/en/hooks (PostToolUse)
+  // Copilot can also run this hook from .claude/settings.json, so the other path keys are accepted.
+  claude: {
+    editedFiles: (input) => [editedPath(parseToolInput(input?.tool_input))],
+    envelope: (feedback) => ({ decision: 'block', reason: feedback }),
+  },
+  // https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md (AfterTool)
+  gemini: {
+    editedFiles: (input) => [input?.tool_input?.file_path],
+    envelope: (feedback) => ({ hookSpecificOutput: { additionalContext: feedback } }),
+  },
+  // https://docs.github.com/en/copilot/reference/hooks-reference (postToolUse)
+  copilot: {
+    editedFiles: (input) => [editedPath(parseToolInput(input?.toolArgs ?? input?.tool_input))],
+    envelope: (feedback) => ({ additionalContext: truncateUtf8(feedback, COPILOT_CONTEXT_BYTES) }),
+  },
+  // https://docs.grok.com/build/agents-window/hooks (postToolUse; its path key is undocumented)
+  cursor: {
+    editedFiles: (input) => [editedPath(parseToolInput(input?.tool_input))],
+    envelope: (feedback) => ({ additional_context: feedback }),
+  },
+  // https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks (PostToolUse; its path key is undocumented)
+  devin: {
+    editedFiles: (input) => {
+      const toolInput = parseToolInput(input?.tool_input);
+      const directPath = editedPath(toolInput);
+      if (directPath) return [directPath];
+      return Object.values(toolInput ?? {}).flatMap((value) => patchedFiles(value));
+    },
+    envelope: (feedback) => ({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: feedback } }),
+  },
+  // Cline CLI and SDK: https://github.com/cline/cline (sdk/examples/hooks/README.md)
+  'cline-cli': {
+    editedFiles: (input) =>
+      CLINE_EDIT_TOOL.test(String(input?.tool_result?.name))
+        ? [editedPath(parseToolInput(input?.tool_result?.input))]
+        : [],
+    envelope: (feedback) => ({ context: truncateCharacters(feedback, CLINE_CONTEXT_CHARACTERS) }),
+  },
+  // Cline VS Code extension: https://github.com/cline/cline (.clinerules/hooks/README.md)
+  cline: {
+    editedFiles: (input) => {
+      const call = input?.postToolUse;
+      return CLINE_EDIT_TOOL.test(String(call?.tool ?? call?.toolName))
+        ? [editedPath(parseToolInput(call?.parameters))]
+        : [];
+    },
+    envelope: (feedback) => ({
+      cancel: false,
+      contextModification: truncateCharacters(feedback, CLINE_CONTEXT_CHARACTERS),
+    }),
+  },
+  // https://developers.openai.com/codex/hooks (PostToolUse)
+  codex: {
+    editedFiles: (input) => patchedFiles(input?.tool_input?.command),
+    envelope: (feedback) => ({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: feedback } }),
+  },
+};
+
+function hookDeadline() {
+  const parsedTimeout = Number(process.env.LOADWISE_HOOK_TIMEOUT_MS);
+  const timeoutMs =
+    Number.isInteger(parsedTimeout) && parsedTimeout > 0 && parsedTimeout <= MAX_TIMEOUT_MS
+      ? parsedTimeout
+      : DEFAULT_TIMEOUT_MS;
+  return Date.now() + timeoutMs;
+}
+
+function dedupeWindowMs() {
+  const configured = process.env.LOADWISE_HOOK_DEDUPE_MS;
+  const parsed = configured === undefined ? DEFAULT_DEDUPE_WINDOW_MS : Number(configured);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_DEDUPE_WINDOW_MS;
+}
+
+// A private folder per user, so another account cannot pre-create it, point it elsewhere or read the markers.
+function markerDirectory() {
+  if (process.env.LOADWISE_HOOK_MARKER_DIR) return process.env.LOADWISE_HOOK_MARKER_DIR;
+  const owner = typeof process.getuid === 'function' ? String(process.getuid()) : os.userInfo().username;
+  return path.join(os.tmpdir(), `loadwise-hook-${owner.replaceAll(/[^\w.-]/g, '_')}`);
+}
+
+function usableMarkerDirectory(directory) {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const info = fs.lstatSync(directory);
+  const ownedByUs = typeof process.getuid !== 'function' || info.uid === process.getuid();
+  return info.isDirectory() && ownedByUs;
+}
+
+function removeStaleMarkers(directory) {
+  for (const name of fs.readdirSync(directory)) {
+    // Another run can remove or replace an entry at any moment; one failure must not stop the sweep.
+    try {
+      const entry = path.join(directory, name);
+      if (Date.now() - fs.lstatSync(entry).mtimeMs > MARKER_RETENTION_MS) fs.rmSync(entry, { force: true });
+    } catch {
+      continue;
+    }
+  }
+}
+
+// True when another run of this script already took this exact edit (same absolute file, same content) recently.
+function isRepeatedEdit(filePath, cwd) {
+  const windowMs = dedupeWindowMs();
+  if (windowMs === 0) return false;
+  try {
+    const absolute = fs.realpathSync.native(path.resolve(cwd ?? process.cwd(), filePath));
+    const key = createHash('sha256').update(absolute).update('\0').update(fs.readFileSync(absolute)).digest('hex');
+    const directory = markerDirectory();
+    if (!usableMarkerDirectory(directory)) return false;
+    removeStaleMarkers(directory);
+    const marker = path.join(directory, key.slice(0, 32));
+    try {
+      // `wx` makes the claim atomic when two hooks start together, and it never follows a link at `marker`.
+      fs.writeFileSync(marker, '', { flag: 'wx', mode: 0o600 });
+      return false;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') return false;
+    }
+    const existing = fs.lstatSync(marker);
+    if (!existing.isFile()) return false;
+    if (Date.now() - existing.mtimeMs >= windowMs) {
+      fs.utimesSync(marker, new Date(), new Date());
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isForeignHostPayload(input) {
+  return typeof input === 'object' && input !== null && FOREIGN_HOST_FIELDS.some((field) => field in input);
+}
+
+function hasNativeHookFile(startDirectory) {
+  for (let directory = path.resolve(startDirectory); ; directory = path.dirname(directory)) {
+    if (NATIVE_HOOK_FILES.some((file) => fs.existsSync(path.join(directory, file)))) return true;
+    if (path.dirname(directory) === directory) return false;
+  }
+}
+
+// Copilot, Cursor and Devin also run Claude Code hook files. The run in the host's own mode answers in the format the
+// host reads, so the Claude-mode run steps aside: at once for another host's payload, after a short wait otherwise.
+async function yieldsToNativeHook(mode, input) {
+  if (mode !== 'claude' || dedupeWindowMs() === 0) return false;
+  if (isForeignHostPayload(input)) return true;
+  let waitNeeded = false;
+  try {
+    waitNeeded = hasNativeHookFile(input?.cwd ?? process.cwd());
+  } catch {
+    waitNeeded = false;
+  }
+  if (waitNeeded) await new Promise((resolve) => setTimeout(resolve, YIELD_TO_NATIVE_MS));
+  return false;
+}
+
+function isCheckedFile(filePath) {
+  const extension = path.extname(filePath).toLowerCase();
+  return (
+    SOURCE_EXTENSIONS.has(extension) ||
+    MARKUP_EXTENSIONS.has(extension) ||
+    POLYGLOT_EXTENSIONS.has(extension) ||
+    extension === '.sql' ||
+    DOCKERFILE_NAME.test(path.basename(filePath))
+  );
+}
+
 async function main() {
+  const mode = process.argv[2] ?? 'claude';
+  const adapter = adapters[mode];
+  if (!adapter) return;
   const input = JSON.parse(readStdin());
-  const filePath = input?.tool_input?.file_path;
-  if (typeof filePath !== 'string') return;
+  if (await yieldsToNativeHook(mode, input)) return;
+  const files = [...new Set(adapter.editedFiles(input).filter((file) => typeof file === 'string'))];
+  const deadline = hookDeadline();
+  const feedback = [];
+  for (const filePath of files) {
+    if (interrupted) return;
+    // One unreadable or vanished file must not drop the feedback for the others in a patch.
+    try {
+      if (!isCheckedFile(filePath) || isRepeatedEdit(filePath, input?.cwd)) continue;
+      const result = await checkEditedFile(filePath, input?.cwd, deadline);
+      if (result) feedback.push(formatFeedback(result.projectRoot, result.relativeFile, result.findings));
+    } catch {
+      diagnostic('could not check the edited file');
+    }
+  }
+  if (feedback.length === 0) return;
+  const response = JSON.stringify(adapter.envelope(feedback.join('\n\n')));
+  // Finish delivering findings before optional diagnostics can write to stderr.
+  await new Promise((resolve) => process.stdout.write(response, resolve));
+}
+
+async function checkEditedFile(filePath, cwd, deadline) {
   const extension = path.extname(filePath).toLowerCase();
   const isSourceFile = SOURCE_EXTENSIONS.has(extension);
   const isPolyglot = POLYGLOT_EXTENSIONS.has(extension);
   const isSql = extension === '.sql';
   const isDockerfile = DOCKERFILE_NAME.test(path.basename(filePath));
   if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension) && !isPolyglot && !isSql && !isDockerfile) return;
-  const suppliedRoot = path.resolve(input?.cwd ?? process.cwd());
+  const suppliedRoot = path.resolve(cwd ?? process.cwd());
   const suppliedFile = path.resolve(suppliedRoot, filePath);
   if (path.relative(suppliedRoot, suppliedFile).split(path.sep).includes('node_modules')) return;
   // The client can send the folder and the edited file through different spellings of one path.
   const workspaceRoot = fs.realpathSync.native(suppliedRoot);
   const absoluteFile = fs.realpathSync.native(suppliedFile);
   if (path.relative(workspaceRoot, absoluteFile).split(path.sep).includes('node_modules')) return;
-  const local = findLocalBinary(path.dirname(absoluteFile), workspaceRoot);
+  const local = findLocalBinary(path.dirname(absoluteFile), findProjectBoundary(workspaceRoot));
   if (!local) {
     diagnostic('no local launcher');
     return;
@@ -307,12 +588,6 @@ async function main() {
   )
     return;
   const safeRelativeFile = relativeFile.startsWith('-') ? `./${relativeFile}` : relativeFile;
-  const parsedTimeout = Number(process.env.LOADWISE_HOOK_TIMEOUT_MS);
-  const timeoutMs =
-    Number.isInteger(parsedTimeout) && parsedTimeout > 0 && parsedTimeout <= MAX_TIMEOUT_MS
-      ? parsedTimeout
-      : DEFAULT_TIMEOUT_MS;
-  const deadline = Date.now() + timeoutMs;
   // Match the accessibility analyzer's inline Angular template prefilter for script extensions.
   const checkAccessibility =
     ACCESSIBILITY_EXTENSIONS.has(extension) || (isSourceFile && hasInlineTemplate(absoluteFile));
@@ -332,13 +607,7 @@ async function main() {
   if (isMigration) checks.push({ args: ['rel', 'migrations', safeRelativeFile] });
   if (isDockerfile) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
   const findings = await checkFindings(local, relativeFile, deadline, checks);
-  if (findings.length === 0) return;
-  const feedback = JSON.stringify({
-    decision: 'block',
-    reason: formatFeedback(local.projectRoot, relativeFile, findings),
-  });
-  // Finish delivering findings before optional diagnostics can write to stderr.
-  await new Promise((resolve) => process.stdout.write(feedback, resolve));
+  return findings.length ? { projectRoot: local.projectRoot, relativeFile, findings } : null;
 }
 
 for (const signal of interruptionSignals) process.on(signal, interruptCheckers);

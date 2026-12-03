@@ -3,42 +3,17 @@ import type { TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import os from 'node:os';
 import { setTimeout } from 'node:timers/promises';
 import { tempProject } from '../shared/temp-project.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
+// Most tests edit the same file several times within seconds; the repeat guard has its own test.
+process.env.LOADWISE_HOOK_DEDUPE_MS = '0';
+
 const repositoryRoot = packageRoot;
-const hookScript = path.join(repositoryRoot, 'plugin', 'hooks', 'check-edited-file.mjs');
-
-interface PluginManifest {
-  name: string;
-  version?: string;
-  description?: string;
-}
-
-interface Marketplace {
-  name: string;
-  owner: { name?: string };
-  plugins: { name: string; source: string }[];
-}
-
-interface PackageManifest {
-  version: string;
-}
-
-interface HookEntry {
-  matcher: string;
-  hooks: { command: string; args: string[] }[];
-}
-
-interface HooksConfig {
-  hooks: { PostToolUse: HookEntry[] };
-}
-
-function readJson<Shape>(...segments: string[]): Shape {
-  return JSON.parse(fs.readFileSync(path.join(repositoryRoot, ...segments), 'utf8'));
-}
+const hookScript = path.join(repositoryRoot, 'agent', 'hooks', 'check-edited-file.mjs');
 
 function makeProject(context: TestContext, fakeBinarySource?: string) {
   const files: Record<string, string> = { 'src/a.ts': 'export const a = 1;\n', 'src/notes.md': '# notes\n' };
@@ -70,54 +45,12 @@ console.log(JSON.stringify({ findings }));
 process.exit(1);
 `;
 
-test('plugin manifests are valid JSON with the required fields', () => {
-  const plugin = readJson<PluginManifest>('plugin', '.claude-plugin', 'plugin.json');
-  const marketplace = readJson<Marketplace>('.claude-plugin', 'marketplace.json');
-  assert.equal(plugin.name, 'loadwise');
-  assert.ok(plugin.version && plugin.description);
-  assert.equal(marketplace.name, 'loadwise');
-  assert.ok(marketplace.owner.name);
-  assert.equal(marketplace.plugins[0].name, plugin.name);
-  assert.ok(fs.existsSync(path.join(repositoryRoot, marketplace.plugins[0].source, '.claude-plugin', 'plugin.json')));
-});
-
-test('the plugin version is the package version, so both are released together', () => {
-  assert.equal(
-    readJson<PluginManifest>('plugin', '.claude-plugin', 'plugin.json').version,
-    readJson<PackageManifest>('package.json').version,
-  );
-});
-
-test('hooks.json runs the hook script after Edit, Write and MultiEdit', () => {
-  const { hooks } = readJson<HooksConfig>('plugin', 'hooks', 'hooks.json');
-  const [entry] = hooks.PostToolUse;
-  assert.equal(entry.matcher, 'Edit|Write|MultiEdit');
-  assert.equal(entry.hooks[0].command, 'node');
-  // A marketplace install is a git checkout without build output.
-  assert.deepEqual(entry.hooks[0].args, ['${CLAUDE_PLUGIN_ROOT}/hooks/check-edited-file.mjs']);
-  const pluginRoot = path.join(repositoryRoot, 'plugin');
-  const sourceArgs = entry.hooks[0].args.map((arg) => arg.replace('${CLAUDE_PLUGIN_ROOT}', pluginRoot));
-  const run = spawnSync(process.execPath, sourceArgs, { input: '{}', encoding: 'utf8' });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.stderr, '');
-});
-
-test('the slash command reviews candidates before targeted fixes and checks already applied changes', () => {
-  const command = fs.readFileSync(path.join(repositoryRoot, 'plugin', 'commands', 'loadwise.md'), 'utf8');
-  assert.match(command, /Keep checks and handoff-only requests read-only/);
-  assert.match(command, /On every run, review all in-scope findings/);
-  assert.match(command, /loadwise agent verify --outcomes/);
-  assert.match(command, /fix performance security` starts with `loadwise check --only perf,sec --json/);
-  assert.match(command, /Evaluate both generated and manual findings against the actual code, callers and tests/);
-  assert.match(command, /explicit flags/i);
-  assert.match(command, /any `fix --dry-run`.*`--apply`.*Show the proposed edits and stop/);
-  assert.match(command, /For `fix --apply`.*run the requested operation with its supplied scope/);
-  assert.match(
-    command,
-    /agent-guided `\/loadwise fix \[checker names\]` workflow, including a scope such as `--uncommitted`/,
-  );
-  assert.match(command, /command the user already ran, inspect every applied hunk/);
-  assert.match(command, /review-marked and manual findings even when none are manual/);
+test('the hook script exits quietly on an empty payload and on an unknown tool', () => {
+  for (const args of [[hookScript], [hookScript, 'unknown-tool']]) {
+    const run = spawnSync(process.execPath, args, { input: '{}', encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.equal(run.stdout + run.stderr, '');
+  }
 });
 
 test('an unreadable optional Angular marker leaves the ordinary source checks active', (context) => {
@@ -624,4 +557,481 @@ test('the edit hook formats fix suggestions with spaces and apostrophes safely o
     assert.equal(sh.status, 0, sh.stderr);
     assert.equal(sh.stdout, "./src/my dir/O'Brien.ts");
   }
+});
+
+type HookOutput = Record<string, unknown>;
+
+function hookSpecificOutput(output: HookOutput): HookOutput {
+  const specific = output.hookSpecificOutput;
+  assert.ok(typeof specific === 'object' && specific !== null && !Array.isArray(specific));
+  return Object.fromEntries(Object.entries(specific));
+}
+
+// One documented payload per supported tool for the same edit of src/a.ts, and how each tool reads the feedback.
+const toolPayloads = [
+  {
+    tool: 'claude',
+    payload: (root: string) => ({
+      session_id: 'parity',
+      cwd: root,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Edit',
+      tool_input: { file_path: path.join(root, 'src/a.ts'), old_string: '1', new_string: '2' },
+      tool_response: { success: true },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output).sort(), ['decision', 'reason']);
+      assert.equal(output.decision, 'block');
+      return output.reason;
+    },
+  },
+  {
+    tool: 'gemini',
+    payload: (root: string) => ({
+      session_id: 'parity',
+      transcript_path: path.join(root, 'transcript.json'),
+      cwd: root,
+      hook_event_name: 'AfterTool',
+      timestamp: '2026-12-03T00:00:00.000Z',
+      tool_name: 'replace',
+      tool_input: { file_path: path.join(root, 'src/a.ts'), old_string: '1', new_string: '2' },
+      tool_response: { llmContent: 'Successfully modified file', returnDisplay: '' },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['hookSpecificOutput']);
+      const specific = hookSpecificOutput(output);
+      assert.deepEqual(Object.keys(specific), ['additionalContext']);
+      return specific.additionalContext;
+    },
+  },
+  {
+    tool: 'codex',
+    payload: (root: string) => ({
+      session_id: 'parity',
+      transcript_path: null,
+      cwd: root,
+      hook_event_name: 'PostToolUse',
+      model: 'gpt-test',
+      turn_id: 'turn-1',
+      tool_name: 'apply_patch',
+      tool_use_id: 'call-1',
+      tool_input: {
+        command:
+          '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-export const a = 1;\n+export const a = 2;\n*** End Patch\n',
+      },
+      tool_response: 'Success. Updated the following files:\nM src/a.ts\n',
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['hookSpecificOutput']);
+      const specific = hookSpecificOutput(output);
+      assert.equal(specific.hookEventName, 'PostToolUse');
+      return specific.additionalContext;
+    },
+  },
+  {
+    tool: 'copilot',
+    payload: (root: string) => ({
+      cwd: root,
+      sessionId: 'parity',
+      timestamp: 1_796_256_000_000,
+      toolName: 'edit',
+      // Copilot sometimes sends the arguments as a JSON string.
+      toolArgs: JSON.stringify({ path: 'src/a.ts', old_str: '1', new_str: '2' }),
+      toolResult: { resultType: 'success', textResultForLlm: 'ok' },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['additionalContext']);
+      return output.additionalContext;
+    },
+  },
+  {
+    tool: 'cursor',
+    payload: (root: string) => ({
+      cwd: root,
+      workspace_roots: [root],
+      hook_event_name: 'postToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: 'src/a.ts', contents: 'export const a = 2;\n' },
+      tool_output: JSON.stringify({ success: true }),
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['additional_context']);
+      return output.additional_context;
+    },
+  },
+  {
+    tool: 'devin',
+    payload: (root: string) => ({
+      cwd: root,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'apply_patch',
+      // The documented payload has no path key, so the patch text is the only source of the file.
+      tool_input: { patch: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-1\n+2\n*** End Patch\n' },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['hookSpecificOutput']);
+      const specific = hookSpecificOutput(output);
+      assert.equal(specific.hookEventName, 'PostToolUse');
+      return specific.additionalContext;
+    },
+  },
+  {
+    tool: 'cline-cli',
+    payload: (root: string) => ({
+      hookName: 'tool_result',
+      cwd: root,
+      tool_result: { name: 'editor', input: { filePath: path.join(root, 'src/a.ts') } },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['context']);
+      return output.context;
+    },
+  },
+  {
+    tool: 'cline',
+    payload: (root: string) => ({
+      postToolUse: { tool: 'replace_in_file', parameters: { path: path.join(root, 'src/a.ts') }, success: true },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['cancel', 'contextModification']);
+      assert.equal(output.cancel, false);
+      return output.contextModification;
+    },
+  },
+];
+
+test('every supported tool gets the same feedback for the same edit, in its own documented envelope', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const feedback = toolPayloads.map(({ tool, payload, feedback: read }) => {
+    const input = JSON.stringify(payload(root));
+    const run = spawnSync(process.execPath, [hookScript, tool], { input, encoding: 'utf8', cwd: root });
+    assert.equal(run.status, 0, run.stderr);
+    const text = read(JSON.parse(run.stdout));
+    assert.equal(typeof text, 'string', tool);
+    return String(text);
+  });
+  assert.match(feedback[0], /#abc123 array-repeated-find at src[\\/]a\.ts:3/);
+  for (const text of feedback.slice(1)) assert.equal(text, feedback[0]);
+});
+
+test('the Codex adapter checks every added, updated and moved file in a patch', (context) => {
+  const root = makeProject(
+    context,
+    `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf' && file
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'id' + file.length, message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src/new.ts'), 'export const b = 1;\n');
+  fs.writeFileSync(path.join(root, 'src/moved.ts'), 'export const c = 1;\n');
+  const patch = [
+    '*** Begin Patch',
+    '*** Add File: src/new.ts',
+    '+export const b = 1;',
+    '*** Update File: src/a.ts',
+    '*** Move to: src/moved.ts',
+    '*** Delete File: src/notes.md',
+    '*** End Patch',
+  ].join('\n');
+  const input = JSON.stringify({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const text = String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext);
+  assert.match(text, /issue\(s\) in src[\\/]new\.ts/);
+  assert.match(text, /issue\(s\) in src[\\/]moved\.ts/);
+  assert.doesNotMatch(text, /issue\(s\) in src[\\/]a\.ts/);
+});
+
+test('the Codex adapter ignores header-like context lines and accepts CRLF patches', (context) => {
+  const root = makeProject(
+    context,
+    `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf' && file
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'id' + file.length, message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src/other.ts'), 'export const other = 1;\n');
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File: src/a.ts',
+    '@@',
+    ' *** Update File: src/other.ts',
+    '-export const a = 1;',
+    '+export const a = 2;',
+    '*** End Patch',
+  ].join('\r\n');
+  const input = JSON.stringify({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const text = String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext);
+  assert.match(text, /issue\(s\) in src[\\/]a\.ts/);
+  assert.doesNotMatch(text, /issue\(s\) in src[\\/]other\.ts/);
+});
+
+test('the Codex adapter keeps leading spaces in a patch path, as Codex does', (context) => {
+  const root = makeProject(
+    context,
+    `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf' && file
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'id' + file.length, message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  fs.mkdirSync(path.join(root, ' src'));
+  fs.writeFileSync(path.join(root, ' src/a.ts'), 'export const spaced = 1;\n');
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File:  src/a.ts',
+    '@@',
+    '-export const spaced = 0;',
+    '+export const spaced = 1;',
+    '*** End Patch',
+  ].join('\n');
+  const input = JSON.stringify({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const text = String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext);
+  assert.match(text, /issue\(s\) in {2}src[\\/]a\.ts/);
+  assert.doesNotMatch(text, /issue\(s\) in src[\\/]a\.ts/);
+});
+
+test('the Codex adapter accepts indented headers outside an update hunk, as Codex does', (context) => {
+  const root = makeProject(
+    context,
+    `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf' && file
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'id' + file.length, message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  fs.writeFileSync(path.join(root, 'src/added.ts'), 'export const added = 1;\n');
+  fs.writeFileSync(path.join(root, 'src/other.ts'), 'export const other = 1;\n');
+  const patch = [
+    '*** Begin Patch',
+    '  *** Add File: src/added.ts',
+    '+export const added = 1;',
+    ' *** Update File: src/other.ts',
+    '@@',
+    '-export const other = 0;',
+    '+export const other = 1;',
+    '*** End Patch',
+  ].join('\n');
+  const input = JSON.stringify({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const text = String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext);
+  assert.match(text, /issue\(s\) in src[\\/]added\.ts/);
+  assert.match(text, /issue\(s\) in src[\\/]other\.ts/);
+});
+
+test('a Codex session started in a subdirectory still finds the installed loadwise at the project root', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  fs.writeFileSync(path.join(root, 'package.json'), '{}\n');
+  const input = JSON.stringify({
+    cwd: path.join(root, 'src'),
+    tool_name: 'apply_patch',
+    tool_input: { command: '*** Begin Patch\n*** Update File: a.ts\n*** End Patch' },
+  });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  assert.match(String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext), /issue\(s\) in src[\\/]a\.ts/);
+});
+
+test('the Copilot adapter reads object arguments, truncates to 10 KB and stays silent for a clean file', (context) => {
+  const longMessage = 'x'.repeat(30_000);
+  const root = makeProject(
+    context,
+    `
+const findings = process.argv[2] === 'perf'
+  ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: ${JSON.stringify(longMessage)} }]
+  : [];
+console.log(JSON.stringify({ findings }));
+process.exit(1);
+`,
+  );
+  const run = (toolArgs: unknown, file = 'src/a.ts') =>
+    spawnSync(process.execPath, [hookScript, 'copilot'], {
+      input: JSON.stringify({ cwd: root, toolName: 'create', toolArgs: toolArgs ?? { path: file } }),
+      encoding: 'utf8',
+    });
+  const output = run({ path: 'src/a.ts' });
+  assert.equal(output.status, 0, output.stderr);
+  const { additionalContext } = JSON.parse(output.stdout);
+  assert.ok(Buffer.byteLength(additionalContext) <= 10_000, String(Buffer.byteLength(additionalContext)));
+  assert.match(additionalContext, /\[truncated\]$/);
+  assert.match(additionalContext, /^loadwise found 1 issue/);
+
+  const clean = run({ path: 'src/notes.md' });
+  assert.equal(clean.status, 0);
+  assert.equal(clean.stdout + clean.stderr, '');
+});
+
+test('the Claude adapter also reads path and filePath keys and a string tool_input', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const file = path.join(root, 'src/a.ts');
+  for (const toolInput of [{ path: file }, { filePath: file }, JSON.stringify({ file_path: file })]) {
+    const run = spawnSync(process.execPath, [hookScript, 'claude'], {
+      input: JSON.stringify({ cwd: root, tool_name: 'Edit', tool_input: toolInput }),
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(JSON.parse(run.stdout).reason, /#abc123 array-repeated-find/);
+  }
+});
+
+test('a second hook run for the same edit within the window is silent, a changed file is not', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const markers = path.join(root, 'markers');
+  const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: markers };
+  const first = runHook(root, 'src/a.ts', environment);
+  assert.match(first.stdout, /abc123/);
+  const repeated = spawnSync(process.execPath, [hookScript, 'copilot'], {
+    input: JSON.stringify({ cwd: root, toolName: 'edit', toolArgs: { path: 'src/a.ts' } }),
+    encoding: 'utf8',
+    env: { ...process.env, ...environment },
+  });
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(repeated.stdout, '');
+  fs.writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 2;\n');
+  assert.match(runHook(root, 'src/a.ts', environment).stdout, /abc123/);
+});
+
+test('Cline modes ignore tools that do not change files, and Cursor accepts target_file', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const file = path.join(root, 'src/a.ts');
+  const read = spawnSync(process.execPath, [hookScript, 'cline'], {
+    input: JSON.stringify({ postToolUse: { tool: 'read_file', parameters: { path: file } } }),
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(read.stdout + read.stderr, '');
+  const cursor = spawnSync(process.execPath, [hookScript, 'cursor'], {
+    input: JSON.stringify({ cwd: root, tool_name: 'Write', tool_input: { target_file: 'src/a.ts' } }),
+    encoding: 'utf8',
+  });
+  assert.match(JSON.parse(cursor.stdout).additional_context, /#abc123/);
+});
+
+test('the Cline modes cap their context at 50,000 characters', (context) => {
+  const root = makeProject(
+    context,
+    `
+const findings = process.argv[2] === 'perf'
+  ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: ${JSON.stringify('x'.repeat(80_000))} }]
+  : [];
+console.log(JSON.stringify({ findings }));
+process.exit(1);
+`,
+  );
+  const file = path.join(root, 'src/a.ts');
+  const cli = spawnSync(process.execPath, [hookScript, 'cline-cli'], {
+    input: JSON.stringify({ tool_result: { name: 'editor', input: { filePath: file } } }),
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.ok(JSON.parse(cli.stdout).context.length <= 50_000);
+  assert.match(JSON.parse(cli.stdout).context, /\[truncated\]$/);
+  const extension = spawnSync(process.execPath, [hookScript, 'cline'], {
+    input: JSON.stringify({ postToolUse: { tool: 'write_to_file', parameters: { path: file } } }),
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.ok(JSON.parse(extension.stdout).contextModification.length <= 50_000);
+});
+
+function runHookAsync(mode: string, input: unknown, root: string, environment: NodeJS.ProcessEnv) {
+  return new Promise<string>((resolve) => {
+    const child = spawn(process.execPath, [hookScript, mode], {
+      cwd: root,
+      env: { ...process.env, ...environment },
+    });
+    let stdout = '';
+    child.stdout.on('data', (chunk) => (stdout += chunk));
+    child.on('close', () => resolve(stdout));
+    child.stdin.end(JSON.stringify(input));
+  });
+}
+
+test('when Copilot runs its own hook and the Claude hook together, the Copilot answer is the one produced', async (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  fs.mkdirSync(path.join(root, '.github/hooks'), { recursive: true });
+  fs.writeFileSync(path.join(root, '.github/hooks/loadwise.json'), '{}');
+  const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: path.join(root, 'markers') };
+  const file = path.join(root, 'src/a.ts');
+  // Start the Claude-mode run first, in the shape Claude Code itself sends.
+  const claude = runHookAsync(
+    'claude',
+    { cwd: root, tool_name: 'Edit', tool_input: { file_path: file } },
+    root,
+    environment,
+  );
+  const copilot = runHookAsync('copilot', { cwd: root, toolName: 'edit', toolArgs: { path: file } }, root, environment);
+  const [claudeOutput, copilotOutput] = await Promise.all([claude, copilot]);
+  assert.equal(claudeOutput, '');
+  assert.match(JSON.parse(copilotOutput).additionalContext, /#abc123/);
+});
+
+test('the Claude mode steps aside at once for another host payload and still answers its own', async (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: path.join(root, 'markers') };
+  const file = path.join(root, 'src/a.ts');
+  const foreign = await runHookAsync(
+    'claude',
+    { cwd: root, tool_name: 'Edit', tool_input: { file_path: file }, cursor_version: '2.0' },
+    root,
+    environment,
+  );
+  assert.equal(foreign, '');
+  // Claude Code's own payload carries these common fields, so none of them may mark it as another host.
+  const claudeCodePayload = {
+    cwd: root,
+    session_id: 'session-1',
+    prompt_id: 'prompt-1',
+    tool_use_id: 'tool-use-1',
+    hook_event_name: 'PostToolUse',
+    tool_name: 'Edit',
+    tool_input: { file_path: file },
+  };
+  const own = await runHookAsync('claude', claudeCodePayload, root, {
+    ...environment,
+    LOADWISE_HOOK_MARKER_DIR: path.join(root, 'other-markers'),
+  });
+  assert.match(JSON.parse(own).reason, /#abc123/);
+});
+
+test('the repeat guard ignores unchecked files, uses a private per-user folder and keeps one bad file from hiding others', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const temp = path.join(root, 'tmp');
+  fs.mkdirSync(temp);
+  const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', TMPDIR: temp, TEMP: temp, TMP: temp };
+  const run = (input: unknown, mode = 'codex') =>
+    spawnSync(process.execPath, [hookScript, mode], {
+      input: JSON.stringify(input),
+      cwd: root,
+      encoding: 'utf8',
+      env: { ...process.env, ...environment },
+    });
+  const owner = typeof process.getuid === 'function' ? String(process.getuid()) : os.userInfo().username;
+  const markerFolder = path.join(fs.realpathSync(temp), `loadwise-hook-${owner.replaceAll(/[^\w.-]/g, '_')}`);
+
+  run({ cwd: root, tool_name: 'Edit', tool_input: { file_path: 'src/notes.md' } }, 'claude');
+  assert.equal(fs.existsSync(markerFolder), false, 'a markdown edit is not checked, so it claims nothing');
+
+  // The first patch entry does not exist; the second still gets its feedback, and its marker is claimed.
+  const patch = '*** Begin Patch\n*** Add File: src/missing.ts\n*** Update File: src/a.ts\n*** End Patch\n';
+  const output = run({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  assert.equal(output.status, 0, output.stderr);
+  assert.match(output.stdout, /#abc123/);
+  assert.equal(fs.readdirSync(markerFolder).length, 1);
+  if (process.platform !== 'win32') assert.equal(fs.statSync(markerFolder).mode & 0o077, 0);
 });

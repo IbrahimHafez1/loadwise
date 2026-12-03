@@ -8,6 +8,6 @@ export const testFiles = [
   'dist/test/accessibility/*.test.js',
   'dist/test/shared/*.test.js',
   'dist/test/shared/*/*.test.js',
-  'dist/test/plugin/*.test.js',
+  'dist/test/agent-hooks/*.test.js',
   'dist/test/editor/*.test.js',
 ];

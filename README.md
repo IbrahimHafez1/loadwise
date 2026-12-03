@@ -368,16 +368,11 @@ Pass one of `uncommitted: true`, `staged: true`, or `changedSince: "origin/main"
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
 Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
 
-### Claude Code plugin
+### After-edit hooks
 
-`agent init` gives Claude Code instructions; the plugin makes the check automatic. Install it from inside Claude Code:
+With Loadwise installed in the project (`npm install --save-dev loadwise`), `npx loadwise agent init` registers an after-edit hook and the `loadwise` MCP server for Claude Code, GitHub Copilot, Gemini CLI, Codex, Cursor, Devin and Cline. After every edit, the hook runs the project's locally installed `loadwise` on the edited file with a 20 second limit and returns findings to the agent with their ids and `--fix --only <id>` commands; a clean file prints nothing. Every tool runs the same script with the same checks and feedback text, and a hook does nothing until Loadwise is installed. See [AI coding agents](https://loadwise.mintlify.app/ai-agents) for each tool's hook file, MCP file and known limits. The earlier Claude Code plugin is removed: run `/plugin uninstall loadwise` if you installed it.
 
-```
-/plugin marketplace add IbrahimHafez1/loadwise
-/plugin install loadwise@loadwise
-```
-
-After every `Edit`, `Write` or `MultiEdit` on a `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, `.mts` or `.cts` file, or a `.html`, `.htm`, `.vue` or `.svelte` file, a hook runs the project's locally installed `loadwise` on that file (`perf`, `rel` and `sec` on the file, `maint` on the uncommitted changes, keeping that file's findings, and `a11y` on `.tsx`, `.jsx`, `.html`, `.htm`, `.vue` and `.svelte` files) with a 20-second limit. The hook also checks edited `.py`, `.go`, `.java`, `.cs` and `.rs` files with the `polyglot` commands, Dockerfiles with `sec dockerfile`, and `.sql` files in migration directories or beside a Drizzle journal with `rel migrations`. Findings go back to Claude with their ids: JS, TS and markup findings include `--fix --only <id>` commands, while polyglot, Dockerfile and migration findings come with instructions to review them manually. A clean file prints nothing. The hook never downloads anything: without a local install, outside a project, on unsupported file types, on a timeout or on any error it exits silently. The plugin also adds a `/loadwise [args]` command for read-only checks and a `/loadwise fix [checker names]` workflow for agent-reviewed remediation. Use `/loadwise fix --dry-run` for a preview or `/loadwise fix --apply` for automatic edits. Add `--uncommitted` to focus either operation on local changes. To turn the hook off, run `/plugin disable loadwise` (or `/plugin uninstall loadwise`).
+`agent init` takes these flags for the hooks and MCP servers. `--tools copilot,gemini,codex,cursor,devin,cline` also configures tools whose project folder does not exist yet, and `--global` writes the Cline MCP file in your home folder even when Cline is not detected, and is needed to remove it. Cline has no project MCP file, so `agent init` writes that user-level file whenever Cline is detected. `--no-edit-hooks` and `--no-mcp` leave those files alone, while `--edit-hooks off` and `--mcp off` remove only the Loadwise entries (`--edit-hooks on` and `--mcp on` are the defaults). Project MCP entries use `node` with a path relative to the project folder, so the files can be committed and shared.
 
 ### Git pre-commit hook
 

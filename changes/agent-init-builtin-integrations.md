@@ -1,0 +1,5 @@
+---
+section: Added
+---
+
+`loadwise agent init` registers the after-edit hook and the `loadwise` MCP server for every supported AI coding tool from the locally installed package: Claude Code (`.claude/settings.json`, `.mcp.json`), GitHub Copilot (`.github/hooks/loadwise.json`, plus `.mcp.json`), Gemini CLI (`.gemini/settings.json`), Codex (`.codex/hooks.json`, `.codex/config.toml`), Cursor (`.cursor/hooks.json`, `.cursor/mcp.json`), Devin (`.devin/hooks.v1.json`, `.devin/mcp_config.json`) and Cline (`.cline/hooks/PostToolUse.sh`, `.clinerules/hooks/PostToolUse`, and its user-level MCP file). Every hook runs the same checks from a launcher that finds the installed script from any folder and does nothing before install, and returns the same feedback in that tool's documented format. Project MCP entries are portable (`node` plus a project-relative path). `--tools` adds a tool without its project folder, `--global` writes the Cline MCP file, and `--no-edit-hooks`, `--no-mcp`, `--edit-hooks off` and `--mcp off` skip or remove only Loadwise's entries.

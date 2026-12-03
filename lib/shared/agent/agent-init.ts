@@ -5,7 +5,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { configFileName } from '../config.js';
-import { packagePath } from '../package-root.js';
 import { errorCode } from '../system/error-code.js';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { isTempRoot, safeExists } from '../project-root.js';
@@ -18,6 +17,8 @@ import { installHook } from './git-hook.js';
 import { runReviewMcp } from './review-mcp.js';
 import { pendingReviews } from './pending-review.js';
 import { runAgentPrompt } from './agent-prompt.js';
+import { mcpServerConfig, setUpIntegrations, validateTools } from './agent-integrations.js';
+import type { IntegrationAction } from './agent-integrations.js';
 
 const toolName = 'loadwise';
 const blockStart = `<!-- ${toolName}:agent:start -->`;
@@ -32,11 +33,12 @@ const publishedSchema =
   'https://raw.githubusercontent.com/IbrahimHafez1/loadwise/main/schema/loadwise.config.schema.json';
 const initUsage =
   'Usage: loadwise agent init [--mode ask|auto] [--hook [block|warn|off]]\n' +
+  '       [--edit-hooks off | --no-edit-hooks] [--mcp off | --no-mcp] [--tools gemini,codex,cursor,devin,copilot,cline] [--global]\n' +
   '       loadwise agent init --print-config | --write-config';
 const usage = `Usage: loadwise agent <command> [options]
 
 Setup
-  loadwise agent init          Set up project instructions and an optional Git hook
+  loadwise agent init          Set up project instructions, agent edit hooks, MCP and an optional Git hook
   loadwise agent init --print-config  Preview an optional starter configuration
   loadwise agent mcp           Start the MCP server or print its configuration
 
@@ -218,6 +220,20 @@ function runStarterConfig(directory: string, write: boolean): number {
   return 0;
 }
 
+// `--edit-hooks off` and `--mcp off` remove only Loadwise's entries; `--no-edit-hooks` and `--no-mcp` leave the files
+// alone.
+function integrationAction(
+  name: string,
+  value: string | undefined,
+  skip: boolean | undefined,
+): IntegrationAction | undefined {
+  if (skip && value !== undefined) throw new Error(`Choose either --${name} or --no-${name}.`);
+  if (skip) return undefined;
+  if (value === undefined) return 'on';
+  if (value === 'on' || value === 'off') return value;
+  throw new Error(`--${name} must be on or off.`);
+}
+
 function runAgentInit(args: string[]): number {
   const { values, positionals } = parseArgs({
     args: withDefaultHookMode(args),
@@ -228,6 +244,12 @@ function runAgentInit(args: string[]): number {
       hook: { type: 'string' },
       'print-config': { type: 'boolean' },
       'write-config': { type: 'boolean' },
+      'edit-hooks': { type: 'string' },
+      mcp: { type: 'string' },
+      'no-edit-hooks': { type: 'boolean' },
+      'no-mcp': { type: 'boolean' },
+      tools: { type: 'string' },
+      global: { type: 'boolean' },
     },
   });
   if (values.help) {
@@ -238,13 +260,34 @@ function runAgentInit(args: string[]): number {
   const preview = values['print-config'];
   const write = values['write-config'];
   if (preview || write) {
-    if ((preview && write) || values.mode !== undefined || values.hook !== undefined)
+    const setupFlags = [
+      values.mode,
+      values.hook,
+      values['edit-hooks'],
+      values.mcp,
+      values['no-edit-hooks'],
+      values['no-mcp'],
+      values.tools,
+      values.global,
+    ];
+    if ((preview && write) || setupFlags.some((flag) => flag !== undefined))
       throw new Error('Choose one starter configuration option on its own.');
     return runStarterConfig(findProjectRoot(process.cwd()), write === true);
   }
+  const editHooks = integrationAction('edit-hooks', values['edit-hooks'], values['no-edit-hooks']);
+  const mcp = integrationAction('mcp', values.mcp, values['no-mcp']);
+  const tools = values.tools?.split(',').map((tool) => tool.trim());
+  validateTools(tools);
   const written = initAgent(process.cwd(), values.mode);
   for (const filename of written) console.log('Wrote ' + filename);
   if (!written.length) console.log('AGENTS.md and CLAUDE.md are already up to date.');
+  const integrations = setUpIntegrations(findProjectRoot(process.cwd()), {
+    hooks: editHooks,
+    mcp,
+    tools,
+    global: values.global,
+  });
+  for (const line of integrations) console.log(line);
   if (values.hook !== undefined) {
     console.log(installHook(findProjectRoot(process.cwd()), values.hook).message);
   }
@@ -264,13 +307,11 @@ function runMcp(args: string[]): number | Promise<number> {
     return 0;
   }
   if (positionals.length > 1) throw new Error(usage);
-  const directory = path.resolve(positionals[0] ?? '.');
+  const directory = positionals[0] ? path.resolve(positionals[0]) : findProjectRoot(process.cwd());
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory())
     throw new Error('Expected a project directory.');
   if (values['print-config']) {
-    const command = process.execPath;
-    const args = [packagePath('dist/bin/loadwise.js'), 'agent', 'mcp', directory];
-    console.log(JSON.stringify({ type: 'stdio', command, args }, null, 2));
+    console.log(JSON.stringify(mcpServerConfig(directory), null, 2));
     return 0;
   }
   return runReviewMcp(directory);
