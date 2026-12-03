@@ -6,7 +6,7 @@
 // - webhook-missing-idempotency-check
 import { ts } from '../engine/compiler.js';
 import { isTestSource } from '../analysis/review-context.js';
-import { effectiveProperty } from '../../shared/analysis/ast-semantics.js';
+import { effectiveProperty, isEffectivelySet } from '../../shared/analysis/ast-semantics.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { enclosingRequestHandler } from './request-handlers.js';
 import { findRepeatOwner } from '../collections/repeated.js';
@@ -15,7 +15,6 @@ import { isSequentialByDesign, iteratesArrayLiteral, loopReviewReason } from '..
 import { declaredInPackage } from '../schema/ts-helpers.js';
 import { importedFrom } from '../../security/bindings.js';
 import { calleeName, isFunctionWithBody } from '../analysis/call-syntax.js';
-import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { createReferenceChecks } from '../engine/reference-checks.js';
 import { topLevelSelectStar } from './sql-select-star.js';
 import type {
@@ -80,7 +79,7 @@ const READ_MODEL_PACKAGES = ['mongoose', 'sequelize'];
 const READ_ONE_METHODS = new Set(['findById', 'findOne', 'findByPk']);
 const WRITE_METHODS = new Set(['updateOne', 'update', 'findByIdAndUpdate', 'findOneAndUpdate']);
 const TRANSACTION_CALLBACK_METHODS = new Set(['transaction', 'withTransaction']);
-const TRANSACTION_OPTIONS = new Set(['session', 'transaction', 'lock']);
+const TRANSACTION_OPTIONS = ['session', 'transaction', 'lock'];
 const QUERY_CHAIN_PROXIES = new Set(['session', 'lean', 'select', 'exec', 'populate']);
 const compoundArithmetic = () => new Set([ts.SyntaxKind.PlusEqualsToken, ts.SyntaxKind.MinusEqualsToken]);
 const arithmetic = () => new Set([ts.SyntaxKind.PlusToken, ts.SyntaxKind.MinusToken]);
@@ -259,16 +258,11 @@ function chainBase(expression: Expression): ChainBase | undefined {
   return ts.isCallExpression(current) ? { call: current, proxiedNames } : undefined;
 }
 
-function hasTransactionOption(argument: Expression): boolean {
-  const expression = argument && ts.skipOuterExpressions(argument);
+function hasTransactionOption(argument: Expression, checker: CheckerAdapter): boolean {
+  const options = ts.skipOuterExpressions(argument);
   return (
-    !!expression &&
-    ts.isObjectLiteralExpression(expression) &&
-    expression.properties.some((property) => {
-      if (ts.isSpreadAssignment(property)) return true;
-      const name = staticPropertyName(property.name);
-      return name !== undefined && TRANSACTION_OPTIONS.has(name);
-    })
+    ts.isObjectLiteralExpression(options) &&
+    TRANSACTION_OPTIONS.some((key) => isEffectivelySet(options, key, checker) !== false)
   );
 }
 
@@ -279,7 +273,11 @@ function isUnlockedModelRead(identifier: Identifier, checker: CheckerAdapter): b
   const chain = initializer && chainBase(initializer);
   const callee = chain && propertyAccessCallee(chain.call);
   if (!callee || !READ_ONE_METHODS.has(callee.name.text)) return false;
-  if (chain.proxiedNames.includes('session') || chain.call.arguments.some(hasTransactionOption)) return false;
+  if (
+    chain.proxiedNames.includes('session') ||
+    chain.call.arguments.some((argument) => hasTransactionOption(argument, checker))
+  )
+    return false;
   return declaredInPackage(callee, checker, READ_MODEL_PACKAGES);
 }
 
@@ -372,7 +370,11 @@ function checkSavedAfterNumericEdit(
 ): boolean {
   if (callee.name.text !== 'save' || !ts.isIdentifier(callee.expression)) return false;
   if (!isUnlockedModelRead(callee.expression, context.checker)) return false;
-  if (call.arguments.some(hasTransactionOption) || isInsideTransactionCallback(call)) return false;
+  if (
+    call.arguments.some((argument) => hasTransactionOption(argument, context.checker)) ||
+    isInsideTransactionCallback(call)
+  )
+    return false;
   return modifiesNumericFieldBefore(call, callee.expression, context.checker);
 }
 
@@ -385,7 +387,11 @@ function checkWriteFromReadValue(
 ): boolean {
   if (!WRITE_METHODS.has(callee.name.text) || !declaredInPackage(callee, context.checker, READ_MODEL_PACKAGES))
     return false;
-  if (call.arguments.some(hasTransactionOption) || isInsideTransactionCallback(call)) return false;
+  if (
+    call.arguments.some((argument) => hasTransactionOption(argument, context.checker)) ||
+    isInsideTransactionCallback(call)
+  )
+    return false;
   return call.arguments.some((argument) => {
     const literal = ts.skipOuterExpressions(argument);
     return (
@@ -417,13 +423,10 @@ function checkCheckThenUpdateRace(call: CallExpression, context: PerformanceRule
 
 // ---- payment-missing-idempotency-key ----
 
-function hasIdempotencyKey(optionsArgument: Expression): boolean {
+function hasIdempotencyKey(optionsArgument: Expression, checker: CheckerAdapter): boolean {
   const options = ts.skipOuterExpressions(optionsArgument);
-  // Anything but a literal (a variable, a spread) may already carry the key.
-  if (!ts.isObjectLiteralExpression(options)) return true;
-  return options.properties.some(
-    (property) => ts.isSpreadAssignment(property) || staticPropertyName(property.name) === 'idempotencyKey',
-  );
+  // Anything but a literal (a variable) may already carry the key.
+  return !ts.isObjectLiteralExpression(options) || isEffectivelySet(options, 'idempotencyKey', checker) !== false;
 }
 
 function checkPaymentIdempotency(call: CallExpression, context: PerformanceRuleContext): void {
@@ -432,7 +435,7 @@ function checkPaymentIdempotency(call: CallExpression, context: PerformanceRuleC
   const resource = ts.skipOuterExpressions(callee.expression);
   if (!ts.isPropertyAccessExpression(resource) || !STRIPE_MONEY_RESOURCES.has(resource.name.text)) return;
   if (!declaredInPackage(callee, context.checker, STRIPE_PACKAGES)) return;
-  if (call.arguments[1] && hasIdempotencyKey(call.arguments[1])) return;
+  if (call.arguments[1] && hasIdempotencyKey(call.arguments[1], context.checker)) return;
   context.report(
     call,
     'payment-missing-idempotency-key',

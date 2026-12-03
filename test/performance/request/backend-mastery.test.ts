@@ -303,6 +303,23 @@ export async function d(id: string, amount: number) {
   assert.deepEqual(findings(source, mongooseFiles, raceRule), []);
 });
 
+test('a spread only counts as a transaction option when its source provides the key', () => {
+  const source = [
+    "import {Account} from './models';",
+    'declare const tx:object; declare const unknown:object;',
+    'export async function update(id:string) {',
+    '  const account = await Account.findById(id);',
+    "  account.balance -= 1; await account.save({...{'session': tx}});",
+    "  account.balance -= 1; await account.save({session: tx, ...{'session': undefined}});",
+    '  account.balance -= 1; await account.save({...{other: 1}});',
+    '}',
+  ].join('\n');
+  assert.deepEqual(
+    findings(source, mongooseFiles, raceRule).map(({ line }) => line),
+    [6, 7],
+  );
+});
+
 const stripeFiles = {
   'node_modules/stripe/index.d.ts': `
     declare class Stripe {
@@ -335,6 +352,22 @@ export async function run(amount: number, options: { idempotencyKey: string }, k
   other.paymentIntents.create({ amount });
 }`;
   assert.deepEqual(findings(source, stripeFiles, paymentRule), []);
+});
+
+test('Stripe idempotency evidence follows the last effective option', () => {
+  const source = [
+    "import Stripe from 'stripe'; const stripe = new Stripe();",
+    'declare const unknown: object;',
+    "stripe.paymentIntents.create({}, {'idempotencyKey':'event'});",
+    "stripe.paymentIntents.create({}, {...unknown, ['idempotencyKey']: undefined});",
+    'stripe.paymentIntents.create({}, {idempotencyKey:undefined, ...unknown});',
+    "stripe.paymentIntents.create({}, {idempotencyKey:'event', ...{'idempotencyKey':''}});",
+    'stripe.paymentIntents.create({}, {...{other: 1}});',
+  ].join('\n');
+  assert.deepEqual(
+    findings(source, stripeFiles, paymentRule).map(({ line }) => line),
+    [4, 6, 7],
+  );
 });
 
 const expressFiles = {
