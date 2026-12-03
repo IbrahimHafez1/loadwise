@@ -49,6 +49,12 @@ const examples: Record<string, readonly string[]> = {
 };
 
 function exampleFor(ruleId: string, languageId: string): FixExample | undefined {
+  if (ruleId === 'csharp-ef-from-sql-raw' && languageId === 'csharp')
+    return {
+      language: 'csharp',
+      code: 'var orders = db.Orders.FromSqlInterpolated(\n    $"SELECT * FROM Orders WHERE CustomerId = {customerId}");',
+      note: 'Review before changing the query. Interpolation in this API binds values. Keep SQL identifiers fixed or choose them from a trusted allowlist.',
+    };
   if (!Object.hasOwn(examples, ruleId)) return;
   if (!['javascript', 'javascriptreact', 'typescript', 'typescriptreact'].includes(languageId)) return;
   const [code, note] = examples[ruleId];
