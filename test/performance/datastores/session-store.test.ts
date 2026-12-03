@@ -95,3 +95,17 @@ test('reports an explicit express-session MemoryStore and keeps shared stores sa
     [4, 6, 8, 9],
   );
 });
+
+test('skips options with an inherited store or later writes, keeps untouched options', () => {
+  const source = [
+    "import session from 'express-session';",
+    'declare const shared: object;',
+    'session({...{secret: "s"}, __proto__: {store: shared}});',
+    'const mutated = {store: new session.MemoryStore()}; (mutated as any).store = shared; session(mutated);',
+    'const untouched = {store: new session.MemoryStore()}; session(untouched);',
+  ].join('\n');
+  assert.deepEqual(
+    check(source).map(({ line }) => line),
+    [5],
+  );
+});

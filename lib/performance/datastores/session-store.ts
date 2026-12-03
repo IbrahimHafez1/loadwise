@@ -1,7 +1,14 @@
 import { ts } from '../engine/compiler.js';
 import { effectiveProperty, isEffectivelySet } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../../security/bindings.js';
-import type { CallExpression, Expression, Node, ObjectLiteralExpression } from 'typescript';
+import type {
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  ObjectLiteralExpression,
+  VariableDeclaration,
+} from 'typescript';
 import type { PerformanceRuleContext } from '../../shared/types.js';
 
 const RULE_ID = 'session-memory-store';
@@ -40,6 +47,42 @@ function importedModuleOf(identifier: Expression, context: PerformanceRuleContex
   return declaration && moduleOfDeclaration(declaration);
 }
 
+// Any reference besides the middleware argument could write `options.store` or hand the object to
+// code that does, so the initializer no longer proves what the middleware receives.
+function hasOtherReferences(
+  reference: Identifier,
+  declaration: VariableDeclaration,
+  context: PerformanceRuleContext,
+): boolean {
+  const symbol = context.checker.getSymbolAtLocation(reference);
+  let found = false;
+  const visit = (node: Node): void => {
+    if (found) return;
+    if (
+      ts.isIdentifier(node) &&
+      node !== reference &&
+      node !== declaration.name &&
+      node.text === reference.text &&
+      context.checker.getSymbolAtLocation(node) === symbol
+    ) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(reference.getSourceFile());
+  return found;
+}
+
+function hasPrototypeProperty(object: ObjectLiteralExpression): boolean {
+  return object.properties.some(
+    (property) =>
+      property.name !== undefined &&
+      (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) &&
+      property.name.text === '__proto__',
+  );
+}
+
 function resolveObjectLiteral(
   expression: Expression,
   context: PerformanceRuleContext,
@@ -50,6 +93,7 @@ function resolveObjectLiteral(
   const declaration = context.checker.getSymbolAtLocation(value)?.declarations?.[0];
   if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
   if (!(declaration.parent.flags & ts.NodeFlags.Const)) return;
+  if (hasOtherReferences(value, declaration, context)) return;
   const initializer = ts.skipOuterExpressions(declaration.initializer);
   return ts.isObjectLiteralExpression(initializer) ? initializer : undefined;
 }
@@ -72,6 +116,8 @@ function isExpressMemoryStore(value: Expression, context: PerformanceRuleContext
 function hasNoStore(optionsArgument: Expression, context: PerformanceRuleContext): boolean {
   const options = resolveObjectLiteral(optionsArgument, context);
   if (!options) return false;
+  // A literal `__proto__` can supply an inherited store that own-property analysis cannot see.
+  if (hasPrototypeProperty(options)) return false;
   if (isEffectivelySet(options, 'store', context.checker) === false) return true;
   const store = effectiveProperty(options, 'store');
   if (!store || store === 'unknown' || !ts.isPropertyAssignment(store)) return false;

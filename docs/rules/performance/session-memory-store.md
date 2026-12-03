@@ -10,7 +10,14 @@ fixable: manual
 
 ## What it flags
 
-`express-session` or `@fastify/session` is set up without a `store`, so sessions live in process memory: they leak, are lost on restart and are not shared across instances.
+`express-session` or `@fastify/session` is set up without a `store`, or with an explicit `store: new session.MemoryStore()`, so sessions live in process memory: they leak, are lost on restart and are not shared across instances.
+
+```js
+session({ secret: 's' });
+session({ secret: 's', store: new session.MemoryStore() });
+```
+
+Options that may be mutated after creation or may inherit a store through `__proto__` are skipped.
 
 ## How to review or fix
 
