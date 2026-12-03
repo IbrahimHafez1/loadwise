@@ -6,7 +6,7 @@ import { strayConsoleMethods } from './reporting/stray-console-methods.js';
 import path from 'node:path';
 import { relativeToBase } from './project-root.js';
 import { configuredRuleIds, pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
-import { createGlobMatcher } from './system/glob.js';
+import { createGlobMatcher, createIgnoreMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
 import { jsoncSyntaxError, maskJsonComments } from './system/jsonc-config.js';
@@ -57,6 +57,8 @@ const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
   'bcrypt-low-cost': { minCost: { type: 'integer', min: 1, max: 31 } },
   'orm-deep-offset': { maxOffset: { type: 'integer', min: 1 } },
   'upload-without-size-limit': { maxBytes: { type: 'integer', min: 1 } },
+  'pool-without-connection-timeout': { connectionTimeoutMillis: { type: 'integer', min: 1, max: 2 ** 31 - 1 } },
+  'llm-call-without-max-tokens': { maxOutputTokens: { type: 'integer', min: 1, max: Number.MAX_SAFE_INTEGER } },
 };
 
 function readConfigFile(filename: string): string {
@@ -96,6 +98,13 @@ function stringList(value: unknown, label: string, problems: string[]): value is
     return false;
   }
   return true;
+}
+
+function isIgnorePattern(value: unknown): boolean {
+  if (typeof value === 'string') return value.length > 0;
+  return (
+    isRecord(value) && Object.keys(value).length === 1 && typeof value.include === 'string' && value.include.length > 0
+  );
 }
 
 function isLevel(value: unknown): boolean {
@@ -254,7 +263,9 @@ function validateConfig(config: unknown, filename: string): asserts config is Lo
   if (Object.hasOwn(config, '$schema') && typeof config.$schema !== 'string')
     problems.push('$schema must be a string.');
   validateConfiguredCheckers(config, problems);
-  if (Object.hasOwn(config, 'ignore')) stringList(config.ignore, 'ignore', problems);
+  if (Object.hasOwn(config, 'ignore') && (!Array.isArray(config.ignore) || !config.ignore.every(isIgnorePattern))) {
+    problems.push('ignore must be an array of non-empty strings or objects with one non-empty include glob.');
+  }
   if (Object.hasOwn(config, 'rules')) checkRuleLevels(config.rules, 'rules', knownRules, problems);
   if (Object.hasOwn(config, 'overrides')) checkOverrides(config.overrides, knownRules, problems);
   for (const section of ['performance', 'maintainability']) {
@@ -299,7 +310,7 @@ function optionsOf(setting: RuleSetting | undefined): RuleOptions | undefined {
 // findings.
 function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly string[]): LoadwiseSettings {
   const config: LoadwiseConfig = loaded?.config ?? {};
-  const isIgnored = createGlobMatcher(config.ignore ?? []);
+  const isIgnored = createIgnoreMatcher(config.ignore ?? []);
   const cliOff = new Set(cliIgnore);
   const overrides = (config.overrides ?? []).map(({ files, rules }: ConfigOverride) => ({
     matches: createGlobMatcher(files),
@@ -337,10 +348,10 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     return merged;
   }
 
-  function isIgnoredIn(fileBase: string, file: string): boolean {
+  function isIgnoredIn(fileBase: string, file: string, subtree?: boolean): boolean {
     // The config directory and the scanned file can reach the same place through different
     // spellings (a symlinked temp root such as macOS /var), so compare their real locations.
-    return isIgnored(relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file)));
+    return isIgnored(relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file)), subtree);
   }
 
   return {
@@ -365,7 +376,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
       const relativeFile =
         file !== undefined
           ? relativeToBase(loaded?.directory ?? fileBaseOrFilename, path.resolve(fileBaseOrFilename, file))
-          : loaded && overrides.length
+          : loaded && overrides.some(({ rules }) => Object.hasOwn(rules, ruleId))
             ? relativeToBase(loaded.directory, fileBaseOrFilename)
             : '';
       return levelFor(ruleId, relativeFile) !== 'off';

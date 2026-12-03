@@ -35,16 +35,24 @@
     "ignore": {
       "type": "array",
       "items": {
-        "type": "string",
-        "minLength": 1
+        "oneOf": [
+          { "type": "string", "minLength": 1 },
+          {
+            "type": "object",
+            "properties": { "include": { "type": "string", "minLength": 1 } },
+            "required": ["include"],
+            "additionalProperties": false
+          }
+        ]
       },
-      "description": "Glob patterns, relative to this file, excluded from every checker."
+      "description": "Ordered path globs relative to this file. Strings exclude paths and include objects re-include them."
     },
     "rules": {
       "type": "object",
       "propertyNames": {
         "enum": [
           "a11y-aria-hidden-focus",
+          "a11y-aria-role-missing-checked",
           "a11y-button-missing-type",
           "a11y-clickable-non-interactive",
           "a11y-competing-autofocus",
@@ -59,8 +67,10 @@
           "a11y-link-text-not-descriptive",
           "a11y-media-autoplay",
           "a11y-missing-form-label",
+          "a11y-placeholder-link-action",
           "a11y-positive-tabindex",
           "a11y-svg-image-missing-name",
+          "a11y-video-captions-review",
           "a11y-viewport-zoom-disabled",
           "angular-bypass-security-trust",
           "angular-default-change-detection",
@@ -73,6 +83,7 @@
           "api-type-changed",
           "array-repeated-find",
           "array-repeated-membership",
+          "array-shift-in-fifo-drain",
           "assignment-in-condition",
           "async-array-predicate",
           "async-callback-unhandled-rejection",
@@ -191,6 +202,7 @@
           "java-shared-date-format",
           "java-sql-string-concat",
           "java-string-concat-in-loop",
+          "js-fixed-regexp-in-loop",
           "js-yaml-unsafe-schema",
           "json-parse-unguarded",
           "json-roundtrip-clone",
@@ -204,6 +216,7 @@
           "knex-raw-dynamic-text",
           "known-reads-awaited-serially",
           "kotlin-run-blocking-in-suspend",
+          "kysely-scope-unverified",
           "large-class",
           "large-module",
           "ldap-filter-injection",
@@ -248,6 +261,7 @@
           "node-sync-process-in-async",
           "nosql-operator-injection",
           "notification-send-in-loop",
+          "numeric-array-default-sort",
           "numeric-sort-for-extreme",
           "open-redirect",
           "orm-cartesian-include",
@@ -671,6 +685,62 @@
             }
           ]
         },
+        "pool-without-connection-timeout": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "connectionTimeoutMillis": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 2147483647
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
+        "llm-call-without-max-tokens": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "maxOutputTokens": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "maximum": 9007199254740991
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
+        },
         "stray-console": {
           "oneOf": [
             {
@@ -721,6 +791,7 @@
             "propertyNames": {
               "enum": [
                 "a11y-aria-hidden-focus",
+                "a11y-aria-role-missing-checked",
                 "a11y-button-missing-type",
                 "a11y-clickable-non-interactive",
                 "a11y-competing-autofocus",
@@ -735,8 +806,10 @@
                 "a11y-link-text-not-descriptive",
                 "a11y-media-autoplay",
                 "a11y-missing-form-label",
+                "a11y-placeholder-link-action",
                 "a11y-positive-tabindex",
                 "a11y-svg-image-missing-name",
+                "a11y-video-captions-review",
                 "a11y-viewport-zoom-disabled",
                 "angular-bypass-security-trust",
                 "angular-default-change-detection",
@@ -749,6 +822,7 @@
                 "api-type-changed",
                 "array-repeated-find",
                 "array-repeated-membership",
+                "array-shift-in-fifo-drain",
                 "assignment-in-condition",
                 "async-array-predicate",
                 "async-callback-unhandled-rejection",
@@ -867,6 +941,7 @@
                 "java-shared-date-format",
                 "java-sql-string-concat",
                 "java-string-concat-in-loop",
+                "js-fixed-regexp-in-loop",
                 "js-yaml-unsafe-schema",
                 "json-parse-unguarded",
                 "json-roundtrip-clone",
@@ -880,6 +955,7 @@
                 "knex-raw-dynamic-text",
                 "known-reads-awaited-serially",
                 "kotlin-run-blocking-in-suspend",
+                "kysely-scope-unverified",
                 "large-class",
                 "large-module",
                 "ldap-filter-injection",
@@ -924,6 +1000,7 @@
                 "node-sync-process-in-async",
                 "nosql-operator-injection",
                 "notification-send-in-loop",
+                "numeric-array-default-sort",
                 "numeric-sort-for-extreme",
                 "open-redirect",
                 "orm-cartesian-include",
@@ -1347,6 +1424,62 @@
                   }
                 ]
               },
+              "pool-without-connection-timeout": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "connectionTimeoutMillis": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 2147483647
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "llm-call-without-max-tokens": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "maxOutputTokens": {
+                            "type": "integer",
+                            "minimum": 1,
+                            "maximum": 9007199254740991
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
               "stray-console": {
                 "oneOf": [
                   {
@@ -1386,12 +1519,15 @@
     },
     "performance": {
       "type": "object",
-      "description": "The query policy: prismaScopes, drizzleScopes, parallelReads and fireAndForget.",
+      "description": "The query policy: prismaScopes, drizzleScopes, kyselyScopes, parallelReads and fireAndForget.",
       "properties": {
         "prismaScopes": {
           "type": "object"
         },
         "drizzleScopes": {
+          "type": "object"
+        },
+        "kyselyScopes": {
           "type": "object"
         },
         "parallelReads": {

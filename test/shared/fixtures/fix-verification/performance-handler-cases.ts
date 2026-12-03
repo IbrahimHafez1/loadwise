@@ -33,6 +33,20 @@ export declare function In<T>(values: T[]): T;`,
 };
 
 const performanceHandlerCases: FixVerificationCase[] = [
+  sample(
+    'llm-call-without-max-tokens',
+    {
+      'src/summary.ts':
+        "import OpenAI from 'openai';\nexport const summary = new OpenAI().responses.create({ model: 'example' });\n",
+      'node_modules/openai/index.d.ts': `export class Responses {
+  create(options: { model: string; max_output_tokens?: number }): Promise<unknown>;
+}
+export default class OpenAI { responses: Responses; }`,
+    },
+    {
+      ruleOptions: (ruleId) => (ruleId === 'llm-call-without-max-tokens' ? { maxOutputTokens: 1200 } : undefined),
+    },
+  ),
   sample('notification-send-in-loop', {
     'src/service.ts': `import { messaging } from 'firebase-admin';
 export async function run(devices: { token: string }[]) {

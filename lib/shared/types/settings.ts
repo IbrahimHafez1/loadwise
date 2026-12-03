@@ -1,4 +1,5 @@
 import type { Finding, RulePolicy } from '../types.js';
+import type { IgnorePattern } from '../system/glob.js';
 
 export type RuleOptionValue = number | boolean | string | readonly string[];
 export type RuleOptions = Record<string, RuleOptionValue>;
@@ -18,7 +19,7 @@ export interface ConfigOverride {
 export interface LoadwiseConfig {
   $schema?: string;
   checkers?: string[];
-  ignore?: string[];
+  ignore?: IgnorePattern[];
   rules?: Record<string, RuleSetting>;
   overrides?: ConfigOverride[];
   performance?: RulePolicy;
@@ -53,9 +54,9 @@ export interface LoadwiseSettings {
   /** The folder of the loaded config, the base its override globs match against. */
   directory: string | undefined;
   /**
-   * Lets a checker leave ignored files out of its scan; undefined when the config ignores nothing.
+   * When subtree is true, tests whether the entire directory can be skipped.
    */
-  isIgnored: ((fileBase: string, file: string) => boolean) | undefined;
+  isIgnored: ((fileBase: string, file: string, subtree?: boolean) => boolean) | undefined;
   performance: RulePolicy | undefined;
   maintainability: RulePolicy | undefined;
   security: SecurityPolicy | undefined;

@@ -21,6 +21,8 @@ export interface FindingFix {
   changes: FixChange[];
   note?: string;
   requiresReview?: boolean;
+  /** The bulk fix command leaves this edit pending until the finding is selected by ID. */
+  requiresExplicitSelection?: boolean;
   comment?: string;
 }
 
@@ -55,6 +57,8 @@ export interface Finding {
   hotPath?: HotPath;
   /** The analyzer that produced the finding, set when several analyzers ran in one pass. */
   pillar?: PillarName;
+  /** Configured edit input that must match when selecting the finding by ID. */
+  fixSelectionKey?: string;
   id?: string;
   [detail: string]: unknown;
 }
@@ -82,6 +86,7 @@ export interface FixResult {
   targets?: FileTarget[];
   note?: string;
   requiresReview?: boolean;
+  requiresExplicitSelection?: boolean;
   omitWhyComment?: boolean;
   comment?: string;
   separateEdits?: boolean;
@@ -105,7 +110,11 @@ export interface SiteFixInput {
   comments?: boolean;
 }
 
-export type SiteFixBuilder = (input: SiteFixInput) => FixResult | undefined;
+export interface SiteFixBuilder {
+  (input: SiteFixInput): FixResult | undefined;
+  /** Optional metadata-only check before loading or parsing the finding's file. */
+  canPreview?: (finding: Finding) => boolean;
+}
 
 /**
  * The symbol surface rules use; TypeScript 6 symbols and native adapted symbols both provide it.
@@ -239,6 +248,7 @@ export interface RulePolicy {
   parallelReads?: unknown;
   prismaScopes?: Readonly<Record<string, ScopePolicy>>;
   drizzleScopes?: Readonly<Record<string, ScopePolicy>>;
+  kyselyScopes?: Readonly<Record<string, ScopePolicy>>;
   ruleOptions?: (ruleId: string, relativeFile?: string) => Readonly<RuleOptions> | undefined;
   isRuleEnabled?: (ruleId: string, filename: string) => boolean;
   projectDirectory?: string;

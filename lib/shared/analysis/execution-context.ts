@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
 import { isTempRoot, safeExists } from '../project-root.js';
-import { discoverWorkspaces } from '../workspaces.js';
+import { declaredWorkspaceDirectories as workspaceDirectories } from '../workspaces.js';
 import type { SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../types.js';
 
@@ -96,6 +96,7 @@ const PROJECT_MARKERS = ['package.json', 'tsconfig.json', 'jsconfig.json', '.git
 const WORKSPACE_BOUNDARY_MARKERS = ['package.json', 'pnpm-workspace.yaml', 'lerna.json', '.git'];
 
 interface PackageProfile {
+  toolingEntries: Set<string>;
   bins: Set<string>;
   hasBin: boolean;
   hasNext: boolean;
@@ -181,8 +182,7 @@ function isDeclaredWorkspace(boundary: string, directory: string): boolean {
   let directories = declaredWorkspaceDirectories.get(boundary);
   if (!directories) {
     try {
-      const { packages, withoutConfig } = discoverWorkspaces(boundary);
-      directories = new Set([...packages, ...withoutConfig].map((workspace) => workspace.directory));
+      directories = new Set(workspaceDirectories(boundary));
     } catch {
       // Contextual classification requires a readable declaration.
       directories = new Set();
@@ -284,6 +284,39 @@ function markProfileVerified(root: string): void {
   verifiedProfileRoots.add(root);
 }
 
+const operatorScript = /^(?:(?:pre|post)?(?:build|pack|package)|backup|copy|generate|seed)(?:[-_:]|$)/i;
+const nodeScriptCommand =
+  /^\s*(?:node|tsx|ts-node)(?:\s+(?:-r|--require)\s+(?:"[^"]+"|'[^']+'|[\w@./-]+))*\s+("[^"]+"|'[^']+'|[\w@./-]+)\s*$/;
+
+function packageToolingEntries(root: string, scripts?: Record<string, string>): Set<string> {
+  const entries = new Set<string>();
+  const otherScriptFiles = new Set<string>();
+  for (const [name, command] of Object.entries(scripts ?? {})) {
+    if (typeof command !== 'string') continue;
+    if (!operatorScript.test(name)) {
+      // Other commands can add flags, environment assignments or shell wrappers around the same entry.
+      for (const token of command.matchAll(/(?:^|[\s"'=])([^\s"';&|]+\.[cm]?[jt]sx?)(?=[\s"';&|]|$)/gi)) {
+        otherScriptFiles.add(path.resolve(root, token[1]));
+      }
+      continue;
+    }
+    const script = nodeScriptCommand.exec(command)?.[1]?.replaceAll(/^['"]|['"]$/g, '');
+    if (!script || !/\.[cm]?[jt]sx?$/i.test(script)) continue;
+    const absolute = path.resolve(root, script);
+    const relative = path.relative(root, absolute);
+    if (relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) continue;
+    entries.add(absolute);
+  }
+  for (const file of entries) if (otherScriptFiles.has(file)) entries.delete(file);
+  return entries;
+}
+
+function isPackageToolingEntry(file: string): boolean {
+  const absolute = path.resolve(file);
+  const root = findPackageRoot(path.dirname(absolute));
+  return root !== undefined && packageProfileForRoot(root).toolingEntries.has(absolute);
+}
+
 function packageProfileForRoot(root: string): PackageProfile {
   const cached = packageProfileCache.get(root);
   if (cached && verifiedProfileRoots.has(root)) return cached.profile;
@@ -292,6 +325,7 @@ function packageProfileForRoot(root: string): PackageProfile {
   markProfileVerified(root);
   if (cached?.stamp === stamp) return cached.profile;
   const bins = new Set<string>();
+  let toolingEntries = new Set<string>();
   let hasNext = false;
   let hasServerDeps = false;
   let hasUiDeps = false;
@@ -299,6 +333,7 @@ function packageProfileForRoot(root: string): PackageProfile {
     if (stamp) {
       const parsed: {
         bin?: string | Record<string, string>;
+        scripts?: Record<string, string>;
         dependencies?: Record<string, string>;
         devDependencies?: Record<string, string>;
         peerDependencies?: Record<string, string>;
@@ -307,6 +342,7 @@ function packageProfileForRoot(root: string): PackageProfile {
       for (const entry of raw) {
         if (typeof entry === 'string') bins.add(path.resolve(root, entry));
       }
+      toolingEntries = packageToolingEntries(root, parsed.scripts);
       const depNames = [...Object.keys(parsed.dependencies ?? {}), ...Object.keys(parsed.peerDependencies ?? {})];
       hasNext = depNames.includes('next') || Object.hasOwn(parsed.devDependencies ?? {}, 'next');
       hasServerDeps = depNames.some((dep) => SERVER_PACKAGE_DEPS.test(dep));
@@ -315,7 +351,7 @@ function packageProfileForRoot(root: string): PackageProfile {
   } catch {
     // Ignore unreadable or malformed package.json files.
   }
-  const profile: PackageProfile = { bins, hasBin: bins.size > 0, hasNext, hasServerDeps, hasUiDeps };
+  const profile: PackageProfile = { bins, toolingEntries, hasBin: bins.size > 0, hasNext, hasServerDeps, hasUiDeps };
   packageProfileCache.set(root, { stamp, profile });
   return profile;
 }
@@ -468,4 +504,4 @@ export function classifyExecutionContext(
   return result;
 }
 
-export { hasUseClientDirective, isVendoredMinified, packageUsesNext, workspaceScopedPath };
+export { hasUseClientDirective, isPackageToolingEntry, isVendoredMinified, packageUsesNext, workspaceScopedPath };
