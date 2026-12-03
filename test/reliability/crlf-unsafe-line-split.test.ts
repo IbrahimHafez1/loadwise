@@ -414,6 +414,8 @@ test('crlf-unsafe-line-split skips explicit this, reassigned/generator callbacks
     `${cbRead}readFile('fixture.txt', 'utf8', function (this: void, error: Error | null, text: string) { if (error) console.log(String(error).split('\\n').includes('ready')); });`,
     `${cbRead}function onRead(error: Error | null, text: string) { console.log(text.split('\\n').includes('ready')); }\nonRead = () => {};\nreadFile('fixture.txt', 'utf8', onRead);`,
     `${cbRead}readFile('fixture.txt', 'utf8', function* (error: Error | null, text: string) { if (!error) console.log(text.split('\\n').includes('ready')); });`,
+    `${cbRead}readFile('fixture.txt', 'utf8', (error: Error | null, text: string = 'ready') => { if (error) console.log(text.split('\\n').includes('ready')); });`,
+    `${promiseRead}function* load() { return readFile('fixture.txt', 'utf8'); }\nexport async function check() { const value = await load(); return value.toString().split('\\n').includes('[object Generator]'); }`,
     `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines.fill('END');\ntry {} finally { const [first] = lines; console.log(first === 'END'); }`,
     `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines.fill('END');\ntry {} catch { const [first] = lines; console.log(first === 'END'); }`,
     `${promiseRead}async function load() { try { return readFile('fixture.txt', 'utf8'); } finally { return 'ready'; } }\nexport async function check() { const text = await load(); return text.split('\\n').includes('ready'); }`,

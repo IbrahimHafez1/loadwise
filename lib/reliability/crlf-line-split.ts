@@ -212,6 +212,8 @@ function readText(call: CallExpression, scan: Scan): Expression[] {
     if (encoding !== 'text' || call.arguments.length !== 3 || call.arguments.some(ts.isSpreadElement)) return [];
     const callback = localFunction(call.arguments[2], scan);
     if (!callback || (!ts.isArrowFunction(callback) && callback.asteriskToken)) return [];
+    // A default initializer supplies text on failure, when Node omits the data argument.
+    if (runtimeParameters(callback).at(1)?.initializer) return [];
     return parameterReferences(callback, 1, scan);
   }
   const values =
@@ -271,6 +273,8 @@ function returningFunction(outer: Node): LocalFunction | undefined {
   if (!ts.isReturnStatement(parent)) return;
   const candidate = ts.findAncestor(parent, ts.isFunctionLike);
   const fn = candidate && (ts.isFunctionDeclaration(candidate) || isFunctionValue(candidate)) ? candidate : undefined;
+  // A generator call returns the suspended generator, never the value in its return statement.
+  if (fn && !ts.isArrowFunction(fn) && fn.asteriskToken) return;
   return fn && !hasAbruptFinallyOverride(parent, fn) ? fn : undefined;
 }
 
