@@ -122,6 +122,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`go-exec-command-shell`](/rules/security/go-exec-command-shell) (high): exec.Command invokes a shell, which risks command injection.
 - [`go-sql-sprintf-injection`](/rules/security/go-sql-sprintf-injection) (high): SQL text formatted with fmt.Sprintf risks SQL injection.
 - [`go-tls-insecure-skip-verify`](/rules/security/go-tls-insecure-skip-verify) (high): Setting InsecureSkipVerify: true on tls.Config disables TLS certificate verification.
+- [`java-des-cipher`](/rules/security/java-des-cipher) (medium): A JCA Cipher factory explicitly selects DES.
 - [`java-objectinputstream-request-deserialization`](/rules/security/java-objectinputstream-request-deserialization) (high): Java ObjectInputStream.readObject consumes a servlet request body.
 - [`java-runtime-exec`](/rules/security/java-runtime-exec) (medium): Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.
 - [`java-sql-string-concat`](/rules/security/java-sql-string-concat) (high): A SQL query built by string concatenation risks SQL injection.

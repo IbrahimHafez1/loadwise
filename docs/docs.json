@@ -472,6 +472,7 @@
                   "rules/security/go-exec-command-shell",
                   "rules/security/go-sql-sprintf-injection",
                   "rules/security/go-tls-insecure-skip-verify",
+                  "rules/security/java-des-cipher",
                   "rules/security/java-objectinputstream-request-deserialization",
                   "rules/security/java-runtime-exec",
                   "rules/security/java-sql-string-concat",
@@ -1117,6 +1118,10 @@
     {
       "source": "/rules/invalid-typeof-comparison",
       "destination": "/rules/reliability/invalid-typeof-comparison"
+    },
+    {
+      "source": "/rules/java-des-cipher",
+      "destination": "/rules/security/java-des-cipher"
     },
     {
       "source": "/rules/java-fixed-regex-in-loop",
