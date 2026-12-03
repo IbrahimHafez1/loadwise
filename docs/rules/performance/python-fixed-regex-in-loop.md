@@ -1,7 +1,7 @@
 ---
 id: python-fixed-regex-in-loop
 title: python-fixed-regex-in-loop
-description: "A Python loop compiles a fixed pattern with re.compile on every iteration."
+description: "A Python loop repeatedly looks up a fixed pattern in the re.compile cache."
 checker: performance
 group: "Polyglot source checks"
 impact: low
@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A Python loop compiles a fixed pattern with re.compile on every iteration.
+A Python loop repeatedly looks up a fixed pattern in the re.compile cache.
 
 ## Example
 

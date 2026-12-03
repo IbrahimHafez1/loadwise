@@ -8,7 +8,10 @@ import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import { applyChangesToText } from '../../../lib/editor/apply-fix.js';
 import { applyEdits, hunksFor, lineStartsOf, normalize } from '../../../lib/shared/fix/fix-hunks.js';
+import { isRecord } from '../../../lib/shared/system/is-record.js';
 import { introducedSyntaxError } from '../../../lib/shared/fix/fix-safety.js';
+import { formatBiome, projectBiome } from '../../../lib/shared/fix/fix-presentation-biome.js';
+import { formatRanges } from '../../../lib/shared/fix/fix-presentation-prettier.js';
 import { labelledLines } from '../../../lib/shared/fix/fix-terminal.js';
 import {
   createWriteTracker,
@@ -376,6 +379,317 @@ test('without Prettier in the project the applied text stays as written, with on
   const { result, errors } = capturingErrors(() => formatApplied(context, false));
   assert.equal(result.formatted.texts.size, 0);
   assert.deepEqual(errors, [missingPrettierNote]);
+});
+
+test('formatter preference follows the closest installation independently of config depth', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-formatter-selection-');
+  const app = path.join(root, 'packages', 'app');
+  const source = path.join(app, 'src');
+  fs.mkdirSync(source, { recursive: true });
+  const installBiome = (directory: string) => {
+    const binary = path.join(directory, 'node_modules', '@biomejs', 'biome', 'bin', 'biome');
+    fs.mkdirSync(path.dirname(binary), { recursive: true });
+    fs.writeFileSync(binary, '');
+    return binary;
+  };
+  const rootBinary = installBiome(root);
+  fs.writeFileSync(path.join(source, 'biome.jsonc'), '{}');
+  assert.deepEqual(projectBiome(source, root), { cwd: source, binary: rootBinary, root });
+  assert.equal(projectBiome(source, app), undefined);
+  installPrettier(root);
+  assert.equal(projectBiome(source, root), undefined);
+  fs.unlinkSync(path.join(source, 'biome.jsonc'));
+  fs.writeFileSync(path.join(root, 'biome.json'), '{}');
+  const appBinary = installBiome(app);
+  assert.deepEqual(projectBiome(source, root), { cwd: root, binary: appBinary, root });
+  assert.equal(projectBiome(source, app), undefined);
+  installPrettier(app);
+  assert.equal(projectBiome(source, root), undefined);
+});
+
+function setBiomePermission(context: TestContext, enabled: boolean) {
+  const previous = process.env.LOADWISE_ALLOW_BIOME;
+  context.after(() => {
+    if (previous === undefined) delete process.env.LOADWISE_ALLOW_BIOME;
+    else process.env.LOADWISE_ALLOW_BIOME = previous;
+  });
+  if (enabled) process.env.LOADWISE_ALLOW_BIOME = '1';
+  else delete process.env.LOADWISE_ALLOW_BIOME;
+}
+
+function fixtureBiomeBinary(): string {
+  const report = process.platform === 'linux' ? process.report.getReport() : undefined;
+  const musl = isRecord(report) && isRecord(report.header) && !report.header.glibcVersionRuntime;
+  const platform = [process.platform, process.arch, ...(musl ? ['musl'] : [])].join('-');
+  return path.join('@biomejs', 'cli-' + platform, process.platform === 'win32' ? 'biome.exe' : 'biome');
+}
+function installBiomeFixture(biomeFolder: string, context: TestContext) {
+  const shim = path.join(biomeFolder, 'node_modules', '@biomejs', 'biome', 'bin');
+  fs.mkdirSync(shim, { recursive: true });
+  fs.writeFileSync(path.join(shim, 'biome'), '');
+  const executable = path.join(biomeFolder, 'node_modules', fixtureBiomeBinary());
+  fs.mkdirSync(path.dirname(executable), { recursive: true });
+  try {
+    fs.linkSync(process.execPath, executable);
+  } catch {
+    fs.copyFileSync(process.execPath, executable);
+  }
+  const fixture = path.join(shim, 'formatter.cjs');
+  const previous = process.env.NODE_OPTIONS;
+  process.env.NODE_OPTIONS = [previous, `--require="${fixture.replaceAll('\\', '/')}"`].filter(Boolean).join(' ');
+  context.after(() => {
+    if (previous === undefined) delete process.env.NODE_OPTIONS;
+    else process.env.NODE_OPTIONS = previous;
+  });
+  fs.writeFileSync(path.join(biomeFolder, 'biome.json'), '{"formatter":{"enabled":true}}');
+  fs.writeFileSync(
+    fixture,
+    [
+      `if (require("node:path").resolve(process.argv0) !== ${JSON.stringify(executable)}) return;`,
+      'try {',
+      'const fs = require("node:fs");',
+      'const args = process.argv.slice(1);',
+      'fs.appendFileSync(require("node:path").join(__dirname, "calls.log"), args.includes("--reporter=json") ? "probe\\n" : "format\\n");',
+      'if (args.includes("--reporter=json")) {',
+      '  if (args.at(-1) === "slow.ts") {',
+      '    fs.writeFileSync("probe.pid", String(process.pid));',
+      '    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10000);',
+      '    fs.writeFileSync("probe-finished", "yes");',
+      '  }',
+      '  const skipped = args.at(-1).includes("ignored");',
+      '  fs.writeFileSync(1, JSON.stringify({ command: "format", summary: { changed: Number(!skipped), unchanged: 0, skipped: Number(skipped) }, diagnostics: [] }));',
+      '} else {',
+      '  const input = fs.readFileSync(0, "utf8");',
+      '  if (args.some(arg => arg.includes("invalid.ts"))) { fs.writeFileSync(1, "export const changed = ;\\n"); return; }',
+      '  fs.writeFileSync(1, input.replace("untouched=1", "untouched = 1").replace("changed=2", "changed = 2").replace("upper=2;", "upper =\\n  2;"));',
+      '}',
+      '} finally { process.exit(0); }',
+    ].join('\n'),
+  );
+  return path.join(shim, 'calls.log');
+}
+
+test('Biome only probes native executables whose resolved location is within the formatting root', (context) => {
+  const parent = temporaryDirectory(context, 'loadwise-biome-resolved-root-');
+  const calls = installBiomeFixture(parent, context);
+  const root = path.join(parent, 'workspace');
+  const launcher = path.join(root, 'node_modules', '@biomejs', 'biome', 'bin', 'biome');
+  fs.mkdirSync(path.dirname(launcher), { recursive: true });
+  fs.writeFileSync(launcher, '');
+  fs.writeFileSync(path.join(root, 'biome.json'), '{}');
+  const file = path.join(root, 'eligible.ts');
+  const text = 'const changed=2;\n';
+  fs.writeFileSync(file, text);
+  const selection = projectBiome(root, root);
+  assert.ok(selection);
+  const input = { file, text, ranges: [{ start: 0, end: 1 }] };
+  const assertSkipped = () => {
+    assert.deepEqual(formatBiome(selection, input, Infinity), { file, steps: [text] });
+    assert.equal(fs.existsSync(calls), false);
+  };
+  // Node can resolve an optional platform package from an ancestor of the formatting root.
+  assertSkipped();
+  // A project-local package directory can also link to that same external installation.
+  const platformDirectory = path.dirname(fixtureBiomeBinary());
+  fs.symlinkSync(
+    path.join(parent, 'node_modules', platformDirectory),
+    path.join(root, 'node_modules', platformDirectory),
+    'junction',
+  );
+  assertSkipped();
+});
+
+test('a spent Biome budget leaves the Prettier worker available to its files', (context) => {
+  setBiomePermission(context, true);
+  const root = temporaryDirectory(context, 'loadwise-formatter-budgets-');
+  const biomeFolder = path.join(root, 'biome-project');
+  const prettierFolder = path.join(root, 'prettier-project');
+  const calls = installBiomeFixture(biomeFolder, context);
+  installPrettier(prettierFolder);
+  const inputs = [biomeFolder, prettierFolder].map((folder) => {
+    const file = path.join(folder, 'eligible.ts');
+    const text = 'const changed=2;\n';
+    fs.writeFileSync(file, text);
+    return { file, text, ranges: [{ start: 0, end: 1 }] };
+  });
+  let clockReads = 0;
+  context.mock.method(performance, 'now', () => (clockReads++ === 0 ? 0 : 121_000));
+  const results = formatRanges(packagePath('dist/lib/shared/fix/fix-presentation.js'), root, inputs);
+  assert.equal(fs.existsSync(calls), false);
+  assert.deepEqual(results?.get(inputs[0].file)?.steps, [inputs[0].text]);
+  assert.deepEqual(results?.get(inputs[1].file)?.steps, ['const changed = 2;\n']);
+});
+
+test('a custom Biome executable leaves the fix unchanged without probing the packaged binary', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-biome-override-');
+  const calls = installBiomeFixture(root, context);
+  const file = path.join(root, 'override.ts');
+  const text = 'const answer=42;\n';
+  fs.writeFileSync(file, text);
+  const previous = process.env.BIOME_BINARY;
+  process.env.BIOME_BINARY = process.execPath;
+  try {
+    const input = { file, text, ranges: [{ start: 0, end: 1 }] };
+    const project = projectBiome(root, root);
+    assert.ok(project);
+    assert.deepEqual(formatBiome(project, input, Infinity), { file, steps: [text] });
+    assert.equal(fs.existsSync(calls), false);
+  } finally {
+    if (previous === undefined) delete process.env.BIOME_BINARY;
+    else process.env.BIOME_BINARY = previous;
+  }
+});
+
+test('the Biome deadline skips unstarted work and reaps a running probe before returning', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-biome-deadline-');
+  const calls = installBiomeFixture(root, context);
+  const project = projectBiome(root, root);
+  assert.ok(project);
+  const file = path.join(root, 'slow.ts');
+  const text = 'const answer = 42;\n';
+  fs.writeFileSync(file, text);
+  const input = { file, text, ranges: [{ start: 0, end: 1 }] };
+  const unchanged = { file, steps: [text] };
+  assert.deepEqual(formatBiome(project, input, performance.now()), unchanged);
+  assert.equal(fs.existsSync(calls), false);
+  assert.deepEqual(formatBiome(project, input, performance.now() + 2000), unchanged);
+  const pid = Number(fs.readFileSync(path.join(root, 'probe.pid'), 'utf8'));
+  assert.throws(() => process.kill(pid, 0), { code: 'ESRCH' });
+  assert.equal(fs.existsSync(path.join(root, 'probe-finished')), false);
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'probe\n');
+});
+
+test('Biome gets no probe before opt-in and keeps the inherited Prettier default', (context) => {
+  setBiomePermission(context, false);
+  const root = temporaryDirectory(context, 'loadwise-biome-permission-');
+  const app = path.join(root, 'app');
+  const calls = installBiomeFixture(app, context);
+  const before = 'const upper = 1;\n';
+  const after = 'const upper=2;\n';
+  const format = (filename: string) => {
+    const file = path.join(app, filename);
+    fs.writeFileSync(file, before);
+    return formatUpdates(root, [
+      { file, before, after, hunks: [{ key: 'upper', row: 0, removed: 1, added: 1 }] },
+    ]).texts.get(file);
+  };
+  capturingErrors(() => format('ignored.ts'));
+  assert.equal(fs.existsSync(calls), false);
+  installPrettier(root);
+  assert.equal(format('eligible.ts'), 'const upper = 2;\n');
+  assert.equal(fs.existsSync(calls), false);
+  process.env.LOADWISE_ALLOW_BIOME = '1';
+  assert.equal(format('ignored.ts'), undefined);
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'probe\n');
+  assert.equal(format('eligible.ts'), 'const upper =\n  2;\n');
+  assert.equal(fs.readFileSync(calls, 'utf8'), 'probe\nprobe\nformat\n');
+});
+
+test('Biome formatting respects package config, ignored files, unrelated rows and syntax', (context) => {
+  setBiomePermission(context, true);
+  const root = temporaryDirectory(context, 'loadwise-formatters-');
+  const biomeFolder = path.join(root, 'biome package');
+  const prettierFolder = path.join(root, 'prettier');
+  installBiomeFixture(biomeFolder, context);
+  fs.mkdirSync(prettierFolder);
+  installPrettier(prettierFolder);
+  const changed = 'export const changed = 1;\n';
+  const updates = ['eligible.ts', 'ignored.ts', 'unsafe.ts', 'invalid.ts'].map((name) => {
+    const file = path.join(biomeFolder, name);
+    const prefix = name === 'unsafe.ts' ? 'const untouched=1;\n' : '';
+    const before = prefix + changed;
+    const after = prefix + 'export const changed=2;\n';
+    fs.writeFileSync(file, before);
+    return { file, before, after, hunks: [{ key: name, row: Number(Boolean(prefix)), removed: 1, added: 1 }] };
+  });
+  const prettierFile = path.join(prettierFolder, 'with-prettier.ts');
+  const result = formatUpdates(root, [
+    ...updates,
+    {
+      file: prettierFile,
+      before: changed,
+      after: 'export const changed=2;\n',
+      hunks: [{ key: 'prettier', row: 0, removed: 1, added: 1 }],
+    },
+  ]);
+  assert.equal(result.texts.get(updates[0].file), 'export const changed = 2;\n');
+  assert.equal(result.texts.has(updates[1].file), false);
+  assert.equal(result.texts.has(updates[2].file), false);
+  assert.equal(result.texts.has(updates[3].file), false);
+  assert.equal(result.texts.get(prettierFile), 'export const changed = 2;\n');
+  assert.equal(result.hunks.get('eligible.ts')?.after, 'export const changed = 2;');
+  assert.equal(fs.readFileSync(updates[0].file, 'utf8'), changed);
+  const invalid = updates[3];
+  fs.writeFileSync(invalid.file, invalid.after);
+  const recorded = { file: invalid.file, line: 1, before: invalid.before.trimEnd(), after: invalid.after.trimEnd() };
+  const tracker = createWriteTracker();
+  tracker.recordWrites([{ ...recorded, owner: recorded }]);
+  tracker.format(root);
+  assert.equal(fs.readFileSync(invalid.file, 'utf8'), invalid.after);
+});
+
+test('--no-format suppresses an explicitly allowed Biome in unified and per-checker fixes', (context) => {
+  const root = temporaryDirectory(context, 'loadwise-biome-disabled-');
+  const calls = installBiomeFixture(root, context);
+  const example = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), '{"files":["slow.ts"]}');
+  const file = path.join(root, 'slow.ts');
+  for (const command of [
+    ['fix', '--yes', 'performance'],
+    ['perf', '--fix', '--yes'],
+  ]) {
+    fs.writeFileSync(file, example);
+    const result = spawnSync(process.execPath, [bin, ...command, '--no-format'], {
+      cwd: root,
+      encoding: 'utf8',
+      windowsHide: true,
+      env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_ALLOW_BIOME: '1' },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.notEqual(fs.readFileSync(file, 'utf8'), example);
+    assert.equal(fs.existsSync(calls), false);
+  }
+});
+
+test('whole-file Biome formatting preserves each fix owner when only the upper change gains a row', (context) => {
+  setBiomePermission(context, true);
+  const root = temporaryDirectory(context, 'loadwise-biome-owners-');
+  installBiomeFixture(root, context);
+  const file = path.join(root, 'owners.ts');
+  const upper = { file, line: 1, before: 'const upper = 1;', after: 'const upper=2;' };
+  const lower = { file, line: 3, before: 'const lower = 1;', after: 'const lower = 2;' };
+  const between = 'const middle = 3;';
+  const before = [upper.before, between, lower.before, ''].join('\n');
+  const after = [upper.after, between, lower.after, ''].join('\n');
+  const formattedUpper = 'const upper =\n  2;';
+  fs.writeFileSync(file, before);
+  const hunks = [upper, lower].map((change) => ({ key: change.before, row: change.line - 1, added: 1, removed: 1 }));
+  const result = formatUpdates(root, [{ file, before, after, hunks }]);
+  assert.equal(result.hunks.get(upper.before)?.after, formattedUpper);
+  assert.equal(result.hunks.get(lower.before)?.after, lower.after);
+  assert.equal(result.hunks.get(lower.before)?.line, lower.line);
+  fs.writeFileSync(file, after);
+  const tracker = createWriteTracker();
+  tracker.recordWrites([upper, lower].map((owner) => ({ ...owner, owner })));
+  tracker.format(root);
+  assert.equal(fs.readFileSync(file, 'utf8'), [formattedUpper, between, lower.after, ''].join('\n'));
+  assert.equal(upper.after, formattedUpper);
+  assert.equal(lower.after, 'const lower = 2;');
+});
+
+test('Biome keeps fix-only text when a formatter hunk crosses adjacent owners', (context) => {
+  setBiomePermission(context, true);
+  const root = temporaryDirectory(context, 'loadwise-biome-adjacent-');
+  installBiomeFixture(root, context);
+  const file = path.join(root, 'adjacent.ts');
+  const before = 'const upper = 1;\nconst changed = 1;\n';
+  const after = 'const upper=2;\nconst changed=2;\n';
+  fs.writeFileSync(file, before);
+  const hunks = ['upper', 'lower'].map((key, row) => ({ key, row, added: 1, removed: 1 }));
+  const result = formatUpdates(root, [{ file, before, after, hunks }]);
+  assert.equal(result.texts.has(file), false);
+  assert.equal(result.hunks.size, 0);
 });
 
 test('a later fix from the same scan moves past the rows an earlier write added', () => {

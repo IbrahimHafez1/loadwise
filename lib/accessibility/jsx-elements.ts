@@ -151,8 +151,8 @@ function translateAttributes(
   return { attributes, hasSpreadAttributes };
 }
 
-// Only a link's text is read; the text is whatever literal strings and plain JSX text sit directly inside it.
-function linkText(sourceFile: SourceFile, children: readonly Node[]): string | undefined {
+// Join the literal expressions and plain JSX text directly inside an element.
+function staticChildText(children: readonly Node[]): string | undefined {
   let text = '';
   for (const child of children) {
     if (ts.isJsxText(child)) text += child.text;
@@ -255,7 +255,7 @@ function translateElement(
   const nested: MarkupElement[] = [];
   for (const attribute of opening.attributes.properties) collectElements(sourceFile, attribute, nested, false, checker);
   for (const child of children) collectElements(sourceFile, child, nested, false, checker);
-  const staticText = tagName === 'a' ? linkText(sourceFile, children) : undefined;
+  const staticText = tagName === 'a' || tagName === 'title' ? staticChildText(children) : undefined;
   return {
     tagName,
     isIntrinsic: intrinsicTagPattern.test(tagName),

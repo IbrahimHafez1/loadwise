@@ -1,8 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import type { Node, SourceFile } from 'typescript';
-import { lineHunks, splitRows } from './fix-presentation-rows.js';
+import { bottomFirst, lineHunks, splitRows } from './fix-presentation-rows.js';
+import { formatBiome, projectBiome } from './fix-presentation-biome.js';
 import type {
+  FileFormatResult,
   FormatFile,
   FormatOutput,
   FormatRequest,
@@ -11,24 +13,32 @@ import type {
   TypeScript,
 } from '../types/fix-presentation.js';
 
-const missingPrettierNote = 'Install prettier in the project to format applied fixes.';
+const missingPrettierNote =
+  'For project formatting, install Prettier or configure a local Biome installation and set LOADWISE_ALLOW_BIOME=1.';
 const scriptFile = /\.[cm]?[jt]sx?$/i;
 // Generous: a run formats every changed range of every touched file in one process.
 const formatTimeoutMs = 120_000;
 const formatOutputLimit = 1 << 30;
 
-// Formats row ranges `[start, end)` of each file with the Prettier its folder resolves. Returns a
-// map from file to the text after each range, bottom range first, or undefined when no file could
-// load Prettier.
+// Start each Biome invocation in this process so the Prettier worker's timeout cannot orphan it.
 function formatRanges(
   entryFile: string,
   root: string,
   files: readonly FormatFile[],
-): Map<string, string[]> | undefined {
+): Map<string, FileFormatResult> | undefined {
   const scripts = files.filter(({ file, ranges }: FormatFile) => scriptFile.test(file) && ranges.length);
-  if (!scripts.length) return new Map<string, string[]>();
+  if (!scripts.length) return new Map();
+  const biomeDeadline = performance.now() + formatTimeoutMs;
+  const results = new Map<string, FileFormatResult>();
+  const prettierFiles: FormatFile[] = [];
+  for (const input of scripts) {
+    const biome = process.env.LOADWISE_ALLOW_BIOME === '1' && projectBiome(path.dirname(input.file), root);
+    if (biome) results.set(input.file, formatBiome(biome, input, biomeDeadline));
+    else prettierFiles.push(input);
+  }
+  if (!prettierFiles.length) return results;
   const child = spawnSync(process.execPath, [entryFile], {
-    input: JSON.stringify({ root, files: scripts }),
+    input: JSON.stringify({ root, files: prettierFiles }),
     encoding: 'utf8',
     maxBuffer: formatOutputLimit,
     timeout: formatTimeoutMs,
@@ -39,13 +49,15 @@ function formatRanges(
     output = JSON.parse(child.stdout);
   } catch {
     console.error('Could not format applied fixes: ' + (child.error?.message ?? child.stderr.trim()));
-    return new Map<string, string[]>();
+    return results;
   }
   if (output.missing) {
+    if (results.size) return results;
     console.error(missingPrettierNote);
     return;
   }
-  return new Map((output.results ?? []).map(({ file, steps }): [string, string[]] => [file, steps]));
+  for (const result of output.results ?? []) results.set(result.file, result);
+  return results;
 }
 
 function rangeOffsets(
@@ -182,9 +194,10 @@ async function formatInChild(
     }
     return prettierByFolder.get(folder);
   };
-  const results: { file: string; steps: string[] }[] = [];
+  const results: FileFormatResult[] = [];
   let loaded = false;
-  for (const { file, text, ranges } of files) {
+  for (const input of files) {
+    const { file, text, ranges } = input;
     const prettier = loadPrettier(file);
     const steps: string[] = [];
     results.push({ file, steps });
@@ -195,7 +208,8 @@ async function formatInChild(
       if (info.ignored || !info.inferredParser) continue;
       const config = (await prettier.resolveConfig(file, { editorconfig: true })) ?? {};
       let current = text;
-      for (const range of ranges) {
+      for (const { start, end } of bottomFirst(ranges)) {
+        const range = [start, end] as const;
         // `auto` keeps the file's own line endings on the rows Prettier leaves alone.
         const offsets = rangeOffsets(current, range);
         const formatted = await prettier.format(current, {

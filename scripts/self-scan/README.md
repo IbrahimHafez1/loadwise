@@ -1,0 +1,41 @@
+# Self-scan baseline audit
+
+The self-scan config excludes tests, benchmarks, examples and installed packages. To audit the baseline, match the fingerprints with an unfiltered report from the same config, then check each export across production code, tests, scripts, benchmarks, integrations and documented package entry points.
+
+The audit matched 31 unused-export fingerprints covering 36 bindings. Each has a consumer or enforces a compile-time assertion, so all fingerprints remain in the baseline.
+
+The following exports have consumers in scopes the self-scan excludes. Paths in the second column are representative.
+
+| Export                                                                       | Consumer                                                                |
+| ---------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `applyChangesToText` in `lib/editor/apply-fix.ts`                            | `test/editor/apply-fix.test.ts`                                         |
+| `analyzeArchitecture`                                                        | `test/maintainability/architecture/architecture.test.ts`                |
+| `applyChangesToText` in `lib/maintainability/cli/apply-fix.ts`               | `test/maintainability/cli/site-fix.test.ts`                             |
+| `parseChangedRanges`                                                         | `test/maintainability/cli/changed-lines.test.ts`                        |
+| `examples` in `lib/maintainability/examples.ts`                              | `test/maintainability/docs-sync.test.ts`                                |
+| `duplicateRule`                                                              | `test/maintainability/polyglot-duplicates.test.ts`                      |
+| `testWriteContext`                                                           | `test/performance/analysis/review-context.test.ts`                      |
+| `notifyEditor` from `lib/performance/cli/editor-signal.ts`                   | `test/performance/cli/editor-signal.test.ts`                            |
+| `findingDetailLines`                                                         | `test/performance/site-fix-core.test.ts`                                |
+| `validateCommand`, `MongoRefusal`                                            | `test/performance/db-mongo.test.ts`                                     |
+| `safeError`                                                                  | `test/performance/db-redact.test.ts`                                    |
+| `validateParallelReads` from `lib/performance/query-loops/parallel-reads.ts` | `test/performance/query-loops/parallel-reads.test.ts`                   |
+| `validateSnapshot`, `normalizeExpression`                                    | `test/performance/schema-model.test.ts`                                 |
+| `parsePrismaSchema`                                                          | `test/performance/schema-prisma.test.ts`                                |
+| `buildFix`, `createFileCache` from `lib/performance/site-fix.ts`             | `test/performance/site-fix-core.test.ts`                                |
+| `byteOffsetToPosition`, `positionInTemplate`                                 | `test/performance/sql-parser.test.ts`                                   |
+| `createAnalyzer` in `lib/security/analyze.ts`                                | `test/security/helpers.ts`                                              |
+| `fixedRegexLiteral`                                                          | `test/security/round-f-f7.test.ts`                                      |
+| `reviewedReason` from `lib/security/files/review-directive.ts`               | `test/security/files-scope.test.ts`                                     |
+| `csharpCandidate`                                                            | `polyglot/maintainability/rules.ts` registers it in the generated rules |
+| `stats` in `lib/shared/analysis/scan-cache.ts`                               | `test/shared/analysis/scan-cache.test.ts`                               |
+| `ruleOptionSchemas`                                                          | `test/shared/config.test.ts`, `test/shared/docs-sync.test.ts`           |
+| `escapeData`, `escapeProperty`                                               | `test/shared/formats.test.ts`                                           |
+| `resetCoverageNotes`                                                         | `test/shared/reporting/coverage-notes.test.ts`                          |
+| `impactLevels`                                                               | `test/shared/reporting/impact-levels.test.ts`                           |
+| `pillarNames`, `registeredRuleIds` from `lib/shared/reporting/pillars.ts`    | `test/shared/config.test.ts`                                            |
+| `recommendedHeapMegabytes`, `userSetHeapLimit`                               | `test/shared/check-failures.test.ts`                                    |
+
+`TypeScriptCheckerMatches` and `TypeScriptProgramMatches` in `lib/shared/types.ts` are compile-time assertions that keep the bundled TypeScript interfaces compatible with the shared adapters.
+
+The project-discovery routine keeps config traversal, reference deduplication and diagnostic handling in one scope. The editor example module is primarily a table with one entry per rule. Keeping each together makes the control flow and example coverage easier to review.
