@@ -34,7 +34,7 @@ function objectLiteralOf(
   return initializer && ts.isObjectLiteralExpression(initializer) ? initializer : undefined;
 }
 
-export interface FoundProperty {
+interface FoundProperty {
   property: PropertyAssignment | ShorthandPropertyAssignment;
   value: Expression | Identifier;
 }
@@ -166,7 +166,7 @@ function matchesAny(patterns: readonly RegExp[], text: string) {
 // The conditions `node` runs under inside its function: `{ condition, branch }` for each enclosing
 // if, ternary or
 // `&&`, innermost first, where branch is 'true' or 'false'.
-export interface EnclosingBranch {
+interface EnclosingBranch {
   condition: Expression;
   branch: 'true' | 'false';
 }

@@ -25,7 +25,7 @@ export interface FileUpdate {
 }
 
 /** Removes a file whose text still equals the recorded postimage. */
-export interface FileRemoval {
+interface FileRemoval {
   file: string;
   before: string;
   after: undefined;

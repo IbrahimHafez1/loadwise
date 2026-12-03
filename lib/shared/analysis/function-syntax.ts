@@ -7,7 +7,7 @@ import type { Block, Expression, Identifier, Node, ReturnStatement, Statement, V
 import type { FunctionWithBody } from '../types/function-summaries.js';
 
 /** A `const` with an identifier name and an initializer. */
-export type ConstDeclaration = VariableDeclaration & { name: Identifier; initializer: Expression };
+type ConstDeclaration = VariableDeclaration & { name: Identifier; initializer: Expression };
 
 export function isProjectFunction(declaration: Node | undefined): declaration is FunctionWithBody {
   return (

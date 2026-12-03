@@ -7,7 +7,7 @@ import type { MarkupAttributeValue } from './markup.js';
 export type TemplateDialect = 'html' | 'vue' | 'svelte' | 'angular';
 
 /** What one written attribute means to the rules. */
-export type NormalizedAttribute =
+type NormalizedAttribute =
   | { kind: 'attribute'; name: string; value: MarkupAttributeValue }
   /** The attribute may supply attributes the source does not show (`v-bind="obj"`, `{...props}`). */
   | { kind: 'spread' }

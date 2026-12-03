@@ -195,7 +195,6 @@ function applyReviewComments(findings: MigrationFinding[], text: string, isSqlFi
 }
 
 export {
-  BASELINE_REASON,
   DEFAULT_BASELINE_NAME,
   applyReviewComments,
   baselinePolicy,

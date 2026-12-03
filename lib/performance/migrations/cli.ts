@@ -308,4 +308,4 @@ async function run(argv: string[]): Promise<number> {
   }
 }
 
-export { run, usage, checkProjectMigrations };
+export { run, checkProjectMigrations };

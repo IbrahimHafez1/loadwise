@@ -281,10 +281,6 @@ function packageDialectHints(startDirectory: string, allowDevSqlServer = true): 
   return { dialects: devSqlServer ? ['sqlserver'] : [] };
 }
 
-function packageDialects(startDirectory: string, allowDevSqlServer = true): MigrationDialect[] {
-  return packageDialectHints(startDirectory, allowDevSqlServer).dialects;
-}
-
 type DialectSelection = Pick<MigrationFile, 'dialect' | 'requireContainedRead'>;
 
 function resolveProjectDialect(root: string, groups: MigrationGroup[]): DialectSelection {
@@ -421,4 +417,4 @@ function collectPaths(
   return { files: [...unique.values()], skipped };
 }
 
-export { discoverMigrations, collectPaths, packageDialects, readConfigStrings };
+export { discoverMigrations, collectPaths, readConfigStrings };

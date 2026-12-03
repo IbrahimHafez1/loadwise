@@ -6,7 +6,6 @@ import type { FindLookupFacts } from '../types/find-lookup-facts.js';
 import type { LookupConstruction } from '../types/lookup-construction.js';
 import {
   typeScriptFile,
-  skipParentheses,
   declaresNameWithin,
   statementPlacement,
   outermostPlacement,
@@ -14,6 +13,7 @@ import {
   mentionsName,
   capitalize,
 } from './collection-helpers.js';
+import { skipParentheses } from '../analysis/call-syntax.js';
 import { lookupDeclarations } from './collection-lookup-declarations.js';
 
 interface KeyShape {

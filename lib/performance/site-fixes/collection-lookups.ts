@@ -2,7 +2,8 @@
 // known-reads-awaited-serially.
 import { ts, textOf, ancestor, calleeCall, freshName } from './helpers.js';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
-import { skipParentheses, outerParenthesized, hoistPlacement, mentionsName } from './collection-helpers.js';
+import { skipParentheses } from '../analysis/call-syntax.js';
+import { outerParenthesized, hoistPlacement, mentionsName } from './collection-helpers.js';
 
 export function rebuildLookupFix({ node, sourceFile }: SiteFixInput): FixResult | undefined {
   if (!node || !sourceFile) return;

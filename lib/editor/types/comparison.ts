@@ -12,7 +12,7 @@ export interface CodeComparison {
 }
 
 /** A finding with no rewrite: the flagged line and a one-line suggestion. */
-export interface ReviewComparison {
+interface ReviewComparison {
   kind: 'review';
   before: string;
   inline: string;

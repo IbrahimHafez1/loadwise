@@ -2,7 +2,7 @@
 // and `db` findings.
 
 /** Counters come back from the drivers as numbers, numeric strings (bigint) or null. */
-export type CatalogNumber = number | string | null | undefined;
+type CatalogNumber = number | string | null | undefined;
 
 export interface DbImpact {
   kind: 'estimated' | 'measured';
@@ -83,7 +83,7 @@ export interface PgTableRow {
   n_live_tup?: CatalogNumber;
 }
 
-export interface PgColumnRow {
+interface PgColumnRow {
   schema_name: string;
   table_name: string;
   column_name: string;
@@ -127,14 +127,14 @@ export interface PostgresCatalogRows {
   foreignKeys?: PgForeignKeyRow[];
 }
 
-export interface MysqlTableRow {
+interface MysqlTableRow {
   schema_name: string;
   table_name: string;
   row_estimate?: CatalogNumber;
   size_bytes?: CatalogNumber;
 }
 
-export interface MysqlIndexRow {
+interface MysqlIndexRow {
   schema_name: string;
   table_name: string;
   index_name: string;

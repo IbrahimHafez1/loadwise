@@ -188,8 +188,6 @@ function describeMeasurement({ rowsExamined: rows, sharedBuffers }: Measurement)
 }
 
 export {
-  maxMeasureRows,
-  confirmationFlag,
   MeasureRefusal,
   preconnectRefusals,
   serverRefusals,

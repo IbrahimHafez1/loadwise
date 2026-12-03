@@ -1,10 +1,7 @@
 import type { ParallelReadGroup, ParallelReadGroups } from '../types/parallel-reads.js';
+import { isRecord } from '../../shared/system/is-record.js';
 
 const MODULE_NAME = /^(?:#|@(?:[\w-][\w.-]*)?\/)?[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function isStableModuleName(value: unknown): value is string {
   return typeof value === 'string' && MODULE_NAME.test(value);

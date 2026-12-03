@@ -19,7 +19,7 @@ import type { FileUpdate, FixableFinding, UpdateHunk } from '../types/fix-run.js
 
 const MAX_FIX_PASSES = 4;
 
-export interface RefusedFinding {
+interface RefusedFinding {
   finding: Finding;
   reason: string;
 }
@@ -47,7 +47,7 @@ interface ClaimedRange extends ChangeRange {
   finding: FixableFinding;
 }
 
-export interface WrittenFixes {
+interface WrittenFixes {
   applied: FixableFinding[];
   refused: RefusedFinding[];
   changedFiles: number;

@@ -20,7 +20,7 @@ import type { DuplicateSite, StringLiteralImport } from './duplicate-sites.js';
 import type { LocatedFinding } from './module-graph.js';
 
 /** One function body reduced to its comparison key and where it is declared. */
-export interface Implementation {
+interface Implementation {
   key: string;
   line: number;
   column: number;

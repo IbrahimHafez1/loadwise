@@ -7,7 +7,7 @@ import type { CompilerOptions, Node, SourceFile } from 'typescript';
 import type { SignatureAdapter, SymbolAdapter, TypeAdapter } from '../../shared/types.js';
 
 /** A declaration the native process refers to by id until it is resolved to a node. */
-export interface NativeHandle {
+interface NativeHandle {
   resolve(): Node;
 }
 
@@ -41,7 +41,7 @@ export interface NativeType {
   getCallSignatures(): NativeSignature[];
 }
 
-export interface NativeIndexInfo {
+interface NativeIndexInfo {
   keyType: NativeType;
   valueType: NativeType;
   isReadonly: boolean;
@@ -49,9 +49,9 @@ export interface NativeIndexInfo {
 }
 
 /** A queued checker call, answered together with others by one `batch`. */
-export type NativeRequest = Readonly<Record<string, unknown>>;
+type NativeRequest = Readonly<Record<string, unknown>>;
 
-export interface NativeChecker {
+interface NativeChecker {
   project: { api: { batch(...requests: NativeRequest[]): (NativeSignature | undefined)[] } };
   getResolvedSignature: {
     (node: Node): NativeSignature | undefined;
@@ -112,7 +112,7 @@ export interface NativeProgram {
   dispose(): void;
 }
 
-export interface NativeConfig {
+interface NativeConfig {
   errors?: NativeDiagnostic[];
   options: CompilerOptions;
   projectReferences?: { path: string }[];
@@ -120,23 +120,23 @@ export interface NativeConfig {
 }
 
 /** A virtual file system the native process reads instead of the disk. */
-export interface NativeFileSystem {
+interface NativeFileSystem {
   readonly kind?: never;
 }
 
 /** The programs one snapshot is asked to create. */
-export interface NativeSnapshotRequest {
+interface NativeSnapshotRequest {
   fileSystem: NativeFileSystem;
   createPrograms: readonly { rootFiles: readonly string[]; compilerOptions: CompilerOptions }[];
 }
 
-export interface NativeSnapshot {
+interface NativeSnapshot {
   operation: { createdPrograms: NativeProgram[] };
   dispose(): void;
 }
 
 /** A source file the native process keeps alive until disposed. */
-export interface NativeRetainedSourceFile {
+interface NativeRetainedSourceFile {
   sourceFile: NativeSourceFile;
   dispose(): void;
 }

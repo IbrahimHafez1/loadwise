@@ -9,6 +9,7 @@ import { packagePath } from '../package-root.js';
 import { realTarget } from '../system/real-target.js';
 import { unlinkWithRetry, writeFileAtomic } from '../system/atomic-write.js';
 import { hasUneditableServers, ownTomlTable, tomlBlock, tomlLines, withTomlTable } from './agent-toml.js';
+import { isRecord } from '../system/is-record.js';
 
 type JsonObject = Record<string, unknown>;
 type IntegrationAction = 'on' | 'off';
@@ -242,10 +243,6 @@ function findInstalledPackage(root: string): string | undefined {
   }
 }
 
-function isObject(value: unknown): value is JsonObject {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function targetFile(root: string, target: { file: string; global?: boolean }): string {
   // Cline documents CLINE_MCP_SETTINGS_PATH as an override for its settings file.
   if (target.global) return process.env.CLINE_MCP_SETTINGS_PATH ?? path.join(os.homedir(), target.file);
@@ -274,7 +271,7 @@ function resolveTarget(
 function readJsonObject(filename: string): JsonObject | undefined {
   try {
     const value: unknown = JSON.parse(fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, ''));
-    return isObject(value) ? value : undefined;
+    return isRecord(value) ? value : undefined;
   } catch {
     return undefined;
   }
@@ -320,7 +317,7 @@ function updateJsonFile(
 
 function childObject(parent: JsonObject, key: string): JsonObject {
   const existing = parent[key];
-  if (isObject(existing)) return existing;
+  if (isRecord(existing)) return existing;
   const created: JsonObject = {};
   parent[key] = created;
   return created;
@@ -328,20 +325,20 @@ function childObject(parent: JsonObject, key: string): JsonObject {
 
 function dropIfEmpty(parent: JsonObject, key: string): void {
   const value = parent[key];
-  if ((isObject(value) && Object.keys(value).length === 0) || (Array.isArray(value) && value.length === 0))
+  if ((isRecord(value) && Object.keys(value).length === 0) || (Array.isArray(value) && value.length === 0))
     delete parent[key];
 }
 
 function isOurHook(hook: unknown): boolean {
   return (
-    isObject(hook) &&
+    isRecord(hook) &&
     [hook.command, hook.bash].some((command) => typeof command === 'string' && command.includes(hookScript))
   );
 }
 
 function withoutOurFlatHook(settings: JsonObject, event: string): void {
   const hooks = settings.hooks;
-  if (!isObject(hooks) || !Array.isArray(hooks[event])) return;
+  if (!isRecord(hooks) || !Array.isArray(hooks[event])) return;
   hooks[event] = hooks[event].filter((hook: unknown) => !isOurHook(hook));
   dropIfEmpty(hooks, event);
   dropIfEmpty(settings, 'hooks');
@@ -362,7 +359,7 @@ function withOurFlatHook(settings: JsonObject, target: HookTarget): void {
 // Ours is written in a group of its own; keep anything a user added beside it.
 function groupsWithoutOurHook(groups: unknown[]): unknown[] {
   return groups.flatMap((group: unknown) => {
-    if (!isObject(group) || !Array.isArray(group.hooks) || !group.hooks.some(isOurHook)) return [group];
+    if (!isRecord(group) || !Array.isArray(group.hooks) || !group.hooks.some(isOurHook)) return [group];
     const remaining = group.hooks.filter((hook: unknown) => !isOurHook(hook));
     return remaining.length ? [{ ...group, hooks: remaining }] : [];
   });
@@ -370,7 +367,7 @@ function groupsWithoutOurHook(groups: unknown[]): unknown[] {
 
 function withoutOurHook(settings: JsonObject, event: string): void {
   const hooks = settings.hooks;
-  if (!isObject(hooks) || !Array.isArray(hooks[event])) return;
+  if (!isRecord(hooks) || !Array.isArray(hooks[event])) return;
   hooks[event] = groupsWithoutOurHook(hooks[event]);
   dropIfEmpty(hooks, event);
   dropIfEmpty(settings, 'hooks');
@@ -383,7 +380,7 @@ function withOurHook(settings: JsonObject, target: HookTarget): void {
   const current = hooks[target.event];
   const existingGroups: unknown[] = Array.isArray(current) ? current : [];
   const ourGroups = existingGroups.filter(
-    (group: unknown) => isObject(group) && Array.isArray(group.hooks) && group.hooks.some(isOurHook),
+    (group: unknown) => isRecord(group) && Array.isArray(group.hooks) && group.hooks.some(isOurHook),
   );
   if (ourGroups.length === 1 && JSON.stringify(ourGroups[0]) === JSON.stringify(ourGroup)) return;
   // Edited in place: the root-shaped Devin file passes the event map itself as `hooks`, so it must stay attached.
@@ -423,7 +420,7 @@ function legacyPluginEnabled(root: string): boolean {
   ];
   return settingsFiles.some((filename) => {
     const enabled = readJsonObject(filename)?.enabledPlugins;
-    return isObject(enabled) && enabled[legacyPluginId] === true;
+    return isRecord(enabled) && enabled[legacyPluginId] === true;
   });
 }
 
@@ -546,7 +543,7 @@ function setUpHook(
 }
 
 function pointsAtProject(entry: unknown, root: string): boolean {
-  if (!isObject(entry) || !Array.isArray(entry.args)) return false;
+  if (!isRecord(entry) || !Array.isArray(entry.args)) return false;
   const directory: unknown = entry.args.at(-1);
   return typeof directory === 'string' && path.resolve(directory) === path.resolve(root);
 }
@@ -562,7 +559,7 @@ function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, writ
       ? updateTomlFile(filename, action, entry)
       : updateJsonFile(filename, action, (value) => {
           const servers = action === 'on' ? childObject(value, 'mcpServers') : value.mcpServers;
-          if (!isObject(servers)) return;
+          if (!isRecord(servers)) return;
           // A user-level file serves every project; leave the entry another project wrote.
           if (target.global && servers[serverName] !== undefined && !pointsAtProject(servers[serverName], root)) {
             console.warn(

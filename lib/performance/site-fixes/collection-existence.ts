@@ -3,7 +3,8 @@
 import { ts, calleeCall } from './helpers.js';
 import type { BinaryExpression, CallExpression, Node, PropertyAccessExpression, SyntaxKind } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
-import { skipParentheses, outerParenthesized } from './collection-helpers.js';
+import { skipParentheses } from '../analysis/call-syntax.js';
+import { outerParenthesized } from './collection-helpers.js';
 
 interface ExistenceRewrite {
   replaced: Node;

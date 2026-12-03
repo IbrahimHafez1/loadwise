@@ -25,7 +25,7 @@ import type { WorkspaceChange, WorkspaceFix } from './types/workspace-fix.js';
 export type { WorkspaceChange, WorkspaceFix } from './types/workspace-fix.js';
 
 /** What the server remembers of a published finding. */
-export interface DiagnosticAnchor {
+interface DiagnosticAnchor {
   source: string;
   ruleId: string;
   line: number;
@@ -45,7 +45,7 @@ export interface PublishedFinding {
   anchor: DiagnosticAnchor;
 }
 
-export interface PublishOptions {
+interface PublishOptions {
   isDismissed?(entry: DismissalEntry): boolean;
   /** The loadwise.severity setting: one level for every finding, or 'default'. */
   severity?: string;

@@ -70,7 +70,7 @@ export interface RenameTableStatement {
   renames: { from: TableName; to: TableName }[];
 }
 
-export interface OtherStatement {
+interface OtherStatement {
   kind: 'other';
 }
 
