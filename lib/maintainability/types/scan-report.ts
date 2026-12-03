@@ -53,7 +53,7 @@ export interface GraphScan {
  * Counts the report adds once findings are filtered, contextual ones are set aside and a baseline
  * is applied.
  */
-export interface ReportCounts {
+interface ReportCounts {
   contextualFindingCount?: number;
   contractFindingCount?: number;
   baselineHidden?: number;

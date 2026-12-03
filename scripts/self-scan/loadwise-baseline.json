@@ -189,8 +189,8 @@
         {
           "ruleId": "unused-export",
           "file": "../../lib/shared/reporting/pillars.ts",
-          "fingerprint": "5f6f0e033586",
-          "count": 2
+          "fingerprint": "136850662189",
+          "count": 1
         },
         {
           "ruleId": "unused-export",

@@ -19,8 +19,14 @@ import type { PathPredicate } from './types/project-files.js';
 import type { VulnerabilityLookupOptions } from './types/osv-vulnerability.js';
 import { knownRules } from '../performance/rule-ids.js';
 import { collectProjectChangedLines, fileKey } from '../performance/cli/changed-lines.js';
-import { sourcePolicy, workspaceTarget, projectDirectory, scanFilter, relativeToCwd } from '../performance/cli.js';
-import { noteConfiglessCoverage } from '../performance/cli/cli-policy.js';
+import { scanFilter } from '../performance/cli/cli-output.js';
+import {
+  noteConfiglessCoverage,
+  projectDirectory,
+  relativeToCwd,
+  sourcePolicy,
+  workspaceTarget,
+} from '../performance/cli/cli-policy.js';
 import {
   coveringConfig,
   projectConfig,
@@ -39,7 +45,6 @@ import * as report from '../shared/reporting/source-report.js';
 import { sourceHistoryProject } from '../shared/fix/fix-history.js';
 import { applyChosenFixes, applyFixes } from '../performance/cli/fix-cli.js';
 import type * as Projects from '../performance/projects.js';
-import type * as Cli from '../performance/cli.js';
 
 const usage = `Usage:
   loadwise sec [-p <project> | <files...>] [options]
@@ -137,7 +142,7 @@ interface ChangedScope {
 }
 
 type SourceScanOptions = Parameters<typeof Projects.analyzeSources>[0];
-type WorkspaceTarget = NonNullable<ReturnType<typeof Cli.workspaceTarget>>;
+type WorkspaceTarget = NonNullable<ReturnType<typeof workspaceTarget>>;
 
 // Everything the sources step learned that the later steps report on.
 interface SourceScan {

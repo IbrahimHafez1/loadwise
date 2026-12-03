@@ -518,12 +518,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
 
 export {
   CHECKERS,
-  FIXABLE_VALUES,
   RULE_DOCS_DIR,
   SITE_CONFIG,
   SITE_DIR,
   SITE_RULES_TAB,
-  groupSlug,
   isChecker,
   isFixable,
   parsePage,
@@ -537,4 +535,3 @@ export {
   escapeMdx,
   siteGuideFiles,
 };
-export type { Checker, Fixable, RulePage, RuleRecord };

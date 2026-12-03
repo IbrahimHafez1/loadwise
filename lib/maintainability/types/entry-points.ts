@@ -1,7 +1,7 @@
 import type { ModuleImport } from './module-usage.js';
 
 /** Files that runbooks and container commands name, split by how strong the evidence is. */
-export interface OperatorScripts {
+interface OperatorScripts {
   commands: ReadonlySet<string>;
   mentions: ReadonlySet<string>;
 }

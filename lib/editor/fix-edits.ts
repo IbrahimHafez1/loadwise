@@ -61,7 +61,7 @@ export interface FixEdit {
   createdFiles: string[];
 }
 
-export type FixEditResult = (FixEdit & { error?: undefined }) | { error: string; edit?: undefined };
+type FixEditResult = (FixEdit & { error?: undefined }) | { error: string; edit?: undefined };
 
 /** The rows a fix already claimed in one file. */
 interface ClaimedFile {

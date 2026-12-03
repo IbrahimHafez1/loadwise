@@ -199,4 +199,4 @@ function main(argv: readonly string[]): number {
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
   process.exitCode = main(process.argv.slice(2));
 
-export { compareRuns, formatComparison, findingKey };
+export { compareRuns };

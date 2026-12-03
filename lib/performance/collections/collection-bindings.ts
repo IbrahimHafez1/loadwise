@@ -80,7 +80,7 @@ export const isMethodCall = (node: Node): node is MethodCall =>
 export const listsProperties = (type: TypeAdapter): type is TypeWithProperties =>
   'getProperties' in type && typeof type.getProperties === 'function';
 
-export const hasInitializer = (declaration: VariableDeclaration): declaration is ConstantDeclaration =>
+const hasInitializer = (declaration: VariableDeclaration): declaration is ConstantDeclaration =>
   declaration.initializer !== undefined;
 
 export const hasIdentifierName = (parameter: ParameterDeclaration): parameter is IdentifierParameter =>

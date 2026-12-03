@@ -3,8 +3,8 @@
 // has one.
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
-import { isIgnoredSource } from './source-helpers.js';
-import { findingAt, outermostWrapper, referencesTo } from './resource-leaks.js';
+import { findingAt, isIgnoredSource } from './source-helpers.js';
+import { outermostWrapper, referencesTo } from './resource-leaks.js';
 import {
   isUnshadowedGlobal,
   resolveImportedBinding,

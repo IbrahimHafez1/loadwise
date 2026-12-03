@@ -2,7 +2,7 @@
 // live.
 import type { Identifier } from 'typescript';
 
-export type HttpLibrary = 'fetch' | 'axios';
+type HttpLibrary = 'fetch' | 'axios';
 
 export interface HttpCallDescription {
   library: HttpLibrary;

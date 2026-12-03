@@ -6,7 +6,6 @@ import type { CallExpression, Expression, Node, PropertyAccessExpression, Source
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 import {
   declaringStatement,
-  findingAt,
   importedReference,
   importsModule,
   noMethods,
@@ -15,6 +14,7 @@ import {
   referencesTo,
   sameMembers,
 } from './resource-leaks.js';
+import { findingAt } from './source-helpers.js';
 
 const frontendFramework = /^(?:react|preact|vue|@vue\/.+|svelte|solid-js|@angular\/core)$/;
 const frontendLifecycleCallbacks = new Set([

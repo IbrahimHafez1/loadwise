@@ -39,7 +39,7 @@ export interface LiveIndex extends IndexCreation {
 /**
  * A partial or non-btree index: it silences rules through its keys but does not count as coverage.
  */
-export interface OtherIndex {
+interface OtherIndex {
   keys: { column?: string; columns?: string[] }[];
   method: string;
   partial?: boolean;

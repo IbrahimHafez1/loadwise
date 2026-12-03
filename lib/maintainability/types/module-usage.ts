@@ -16,7 +16,7 @@ export interface UnresolvedImport {
   names: ImportedNames;
 }
 
-export interface ReexportPair {
+interface ReexportPair {
   exported: string;
   local: string;
 }

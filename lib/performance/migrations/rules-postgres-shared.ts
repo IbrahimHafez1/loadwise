@@ -18,7 +18,7 @@ export function displayTable(operation: MigrationOperation, dialect: MigrationDi
   return displayRelation(operation.table, operation.tableSchema, dialect);
 }
 
-export function displayRelation(
+function displayRelation(
   name: string | null | undefined,
   schema: string | undefined,
   dialect: MigrationDialect,

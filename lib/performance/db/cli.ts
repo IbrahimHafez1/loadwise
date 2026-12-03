@@ -588,4 +588,4 @@ async function run(argv: string[], overrides: Partial<DbDependencies> = {}): Pro
   }
 }
 
-export { run, usage };
+export { run };

@@ -72,7 +72,7 @@ export interface PgDriver {
   }) => PgClient;
 }
 
-export interface MysqlConnectionLike {
+interface MysqlConnectionLike {
   on?(event: string, listener: () => void): unknown;
   query<Row>(text: string, params?: readonly unknown[]): Promise<[Row[], unknown]>;
   end(): Promise<void>;
@@ -92,12 +92,12 @@ export interface MysqlDriver {
   }): Promise<MysqlConnectionLike>;
 }
 
-export interface MongoDatabaseLike {
+interface MongoDatabaseLike {
   databaseName: string;
   command<Result>(document: MongoCommand, options: { readPreference: string }): Promise<Result>;
 }
 
-export interface MongoClientLike {
+interface MongoClientLike {
   connect(): Promise<unknown>;
   db(name?: string): MongoDatabaseLike;
   close(force?: boolean): Promise<void>;

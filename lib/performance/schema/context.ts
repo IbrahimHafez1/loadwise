@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { SchemaSnapshot } from '../types/db-snapshot.js';
+import { isRecord } from '../../shared/system/is-record.js';
+import { realDirectory } from '../../shared/project-root.js';
 
 const supportedVersion = 1;
 const dialects = new Set(['postgres', 'mysql', 'mongo']);
@@ -16,31 +18,27 @@ function invalid(detail: string): Error {
   return new Error('Invalid schema snapshot: ' + detail + '.');
 }
 
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function isNonNegative(value: unknown): boolean {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0;
 }
 
 function validateRoundTrip(roundTrip: unknown): void {
   if (roundTrip === undefined) return;
-  if (!isPlainObject(roundTrip) || !isNonNegative(roundTrip.medianMs)) throw invalid('roundTrip.medianMs');
+  if (!isRecord(roundTrip) || !isNonNegative(roundTrip.medianMs)) throw invalid('roundTrip.medianMs');
   if (typeof roundTrip.runs !== 'number' || !Number.isSafeInteger(roundTrip.runs) || roundTrip.runs < 1)
     throw invalid('roundTrip.runs');
   if (roundTrip.kind !== 'measured') throw invalid('roundTrip.kind');
 }
 
 function validateIndex(index: unknown, label: string): void {
-  if (!isPlainObject(index) || !Array.isArray(index.keys) || !index.keys.every(isPlainObject)) {
+  if (!isRecord(index) || !Array.isArray(index.keys) || !index.keys.every(isRecord)) {
     throw invalid(label + ' keys');
   }
 }
 
 function validateTable(name: string, table: unknown): void {
   const label = 'table ' + JSON.stringify(name);
-  if (!isPlainObject(table)) throw invalid(label);
+  if (!isRecord(table)) throw invalid(label);
   if (table.rowEstimate !== undefined && !isNonNegative(table.rowEstimate)) throw invalid(label + ' rowEstimate');
   const { indexes } = table;
   if (indexes !== undefined && !Array.isArray(indexes)) throw invalid(label + ' indexes');
@@ -50,7 +48,7 @@ function validateTable(name: string, table: unknown): void {
 
 // The assertion signature carries the checked shape; the checks cover only what the rules read.
 function assertSnapshotShape(snapshot: unknown): asserts snapshot is SchemaSnapshot {
-  if (!isPlainObject(snapshot)) throw invalid('expected a JSON object');
+  if (!isRecord(snapshot)) throw invalid('expected a JSON object');
   if (snapshot.version !== supportedVersion) {
     throw new Error(`Unsupported schema snapshot version; this tool reads version ${supportedVersion}.`);
   }
@@ -59,7 +57,7 @@ function assertSnapshotShape(snapshot: unknown): asserts snapshot is SchemaSnaps
   if (snapshot.capturedAt !== undefined && typeof snapshot.capturedAt !== 'string') throw invalid('capturedAt');
   if (snapshot.statsAgeDays !== undefined && !isNonNegative(snapshot.statsAgeDays)) throw invalid('statsAgeDays');
   validateRoundTrip(snapshot.roundTrip);
-  if (!isPlainObject(snapshot.tables)) throw invalid('tables');
+  if (!isRecord(snapshot.tables)) throw invalid('tables');
   for (const [name, table] of Object.entries(snapshot.tables)) validateTable(name, table);
   // The checks above cover what the rules read; the file's remaining fields are informational.
 }
@@ -87,14 +85,6 @@ function useSnapshot(snapshot: SchemaSnapshot | undefined): void {
 
 function currentSnapshot(): SchemaSnapshot | undefined {
   return activeSnapshot;
-}
-
-function realDirectory(directory: string): string {
-  try {
-    return fs.realpathSync.native(directory);
-  } catch {
-    return path.resolve(directory);
-  }
 }
 
 // Rules ask for the project of every source file, so the answers are shared for the length of one

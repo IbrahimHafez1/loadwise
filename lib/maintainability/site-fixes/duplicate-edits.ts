@@ -44,7 +44,7 @@ export function siteAt(load: ProjectLoad, location: Finding): DuplicateSite | un
   if (fn && hasBlockBody(fn)) return { file: location.file, entry, sourceFile: entry.sourceFile, fn };
 }
 
-export function isGenerator(fn: FunctionWithBody): boolean {
+function isGenerator(fn: FunctionWithBody): boolean {
   return 'asteriskToken' in fn && fn.asteriskToken !== undefined;
 }
 

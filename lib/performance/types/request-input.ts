@@ -11,7 +11,7 @@ export interface InputSource {
 }
 
 /** What a source callback adds to a parameter it accepts, next to the schema that validates it. */
-export interface InputSchema {
+interface InputSchema {
   schema?: Expression;
 }
 

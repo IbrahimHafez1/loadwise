@@ -11,7 +11,7 @@ export interface SnapshotIndex {
   predicate?: string;
 }
 
-export interface SnapshotForeignKey {
+interface SnapshotForeignKey {
   name: string;
   columns: string[];
   references: { table: string; columns: string[] };

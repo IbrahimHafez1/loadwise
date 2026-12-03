@@ -4,6 +4,7 @@ import path from 'node:path';
 import { maskJsonComments } from '../shared/system/jsonc-config.js';
 import { writeFileAtomic } from '../shared/system/atomic-write.js';
 import { absoluteSetting } from './setup-server.js';
+import { isRecord } from '../shared/system/is-record.js';
 
 const autoUpdateKey = 'auto_update_extensions';
 
@@ -79,11 +80,7 @@ function parseSettings(file: string, source: string): { masked: string; settings
   return { masked, settings: JSON.parse(strict) };
 }
 
-function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-export type AutoUpdateResult = { status: 'written' | 'unchanged' } | { status: 'manual'; reason: string };
+type AutoUpdateResult = { status: 'written' | 'unchanged' } | { status: 'manual'; reason: string };
 
 /**
  * Exempts an npm-installed extension from Zed's registry auto-update, so a registry extension that reuses
@@ -103,12 +100,12 @@ export function disableZedAutoUpdate(file: string, extensionId: string): AutoUpd
     return { status: 'manual', reason: 'its JSON could not be parsed' };
   }
   const { masked, settings } = parsed;
-  if (!isObject(settings)) return { status: 'manual', reason: 'it does not contain a settings object' };
+  if (!isRecord(settings)) return { status: 'manual', reason: 'it does not contain a settings object' };
   const existing = settings[autoUpdateKey];
-  if (isObject(existing) && existing[extensionId] === false) return { status: 'unchanged' };
-  if (existing !== undefined && !isObject(existing))
+  if (isRecord(existing) && existing[extensionId] === false) return { status: 'unchanged' };
+  if (existing !== undefined && !isRecord(existing))
     return { status: 'manual', reason: `its "${autoUpdateKey}" value is not an object` };
-  if (isObject(existing) && extensionId in existing)
+  if (isRecord(existing) && extensionId in existing)
     return { status: 'manual', reason: `it already sets "${extensionId}" in "${autoUpdateKey}"` };
 
   const root = skipWhitespace(masked, 0);

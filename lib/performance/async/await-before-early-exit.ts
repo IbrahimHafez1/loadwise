@@ -1,4 +1,5 @@
 import { ts } from '../engine/compiler.js';
+import { skipParentheses } from '../analysis/call-syntax.js';
 import { awaitedResult, outsideWrappers } from '../query-loops/query-results.js';
 import { operationFamily, signatureDeclaration } from '../query-loops/service-loops.js';
 import type { BindingName, CallExpression, Expression, IfStatement, Node, Statement } from 'typescript';
@@ -67,12 +68,6 @@ const readMethods = new Set(
 // Raw SQL text (pg) can be a write, and queues start work, so neither counts as a read.
 const readFamilies = new Set(['prisma', 'typeorm', 'drizzle', 'sequelize', 'mongoose', 'redis']);
 const httpReadMethods = new Set(['get', 'head', 'options']);
-
-function skipParentheses(node: Node): Node {
-  let current = node;
-  while (ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
-}
 
 function isOrmRead(call: CallExpression, checker: CheckerAdapter): boolean {
   if (!ts.isPropertyAccessExpression(call.expression)) return false;

@@ -1,4 +1,5 @@
 import type { OtlpRecord } from '../types/otlp-trace.js';
+import { isRecord } from '../../shared/system/is-record.js';
 
 type LegacyFormat = 'Jaeger' | 'Zipkin';
 
@@ -14,10 +15,6 @@ interface LegacyBatch {
 
 const spanKinds: Readonly<Record<string, number>> = { internal: 1, server: 2, client: 3, producer: 4, consumer: 5 };
 const nanosecondsPerMicrosecond = 1_000n;
-
-function isRecord(value: unknown): value is OtlpRecord {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function records(value: unknown, field: string): OtlpRecord[] {
   if (!Array.isArray(value) || !value.every(isRecord)) throw new TypeError(`Invalid ${field} array.`);

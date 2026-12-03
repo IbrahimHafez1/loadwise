@@ -5,6 +5,7 @@ import { legacyTraceBatches } from './trace-formats.js';
 import type { Finding } from '../../shared/types.js';
 import type { OtlpAttributes, OtlpValue } from '../types/otlp-attributes.js';
 import type { OtlpRecord, OtlpSpan, RepeatedSpanGroup, TraceState } from '../types/otlp-trace.js';
+import { isRecord } from '../../shared/system/is-record.js';
 
 interface TraceInspection {
   scannedSpans: number;
@@ -42,10 +43,6 @@ const DISPLAY_SYSTEMS = new Set([
   'sqlite',
   'valkey',
 ]);
-
-function isRecord(value: unknown): value is OtlpRecord {
-  return value !== null && typeof value === 'object' && !Array.isArray(value);
-}
 
 function records(value: unknown, field: string): OtlpRecord[] {
   if (value === undefined) return [];

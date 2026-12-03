@@ -19,6 +19,7 @@ import { createPolyglotSelectionReader } from './polyglot-selection.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
+import { errorMessage } from '../shared/system/error-code.js';
 import type { Finding } from '../shared/types.js';
 
 /** The `loadwise` settings of one workspace folder. */
@@ -34,12 +35,12 @@ export interface LoadwiseSettings {
 }
 
 /** The last findings of one checker run. */
-export interface CheckerReport {
+interface CheckerReport {
   source: string;
   findings: Finding[];
 }
 
-export interface ScanSessionOptions {
+interface ScanSessionOptions {
   root: string;
   name: string;
   defaultCli: string;
@@ -126,10 +127,6 @@ const sec = 'loadwise sec';
 // The server's own scans must not ask the running editors to refresh again.
 const scanEnv = { ...process.env, LOADWISE_EDITOR_SCAN: '1' };
 
-function messageOf(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 function execFailureOf(error: unknown): ExecFailure {
   if (!(error instanceof Error)) throw error;
   return {
@@ -190,7 +187,7 @@ async function readFindings(
           coverageNote: failure.stderr?.trim() || 'The checker reported incomplete coverage.',
         };
       } catch (parseError) {
-        throw new Error(failure.stderr?.trim() || messageOf(parseError), { cause: error });
+        throw new Error(failure.stderr?.trim() || errorMessage(parseError), { cause: error });
       }
     }
     // Exit 1 means findings met the exit threshold; the report is complete.
@@ -452,7 +449,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       } catch (error) {
         if (scanSignal.aborted || disposed.signal.aborted) return;
         clear(task.id);
-        logError(task.id, messageOf(error));
+        logError(task.id, errorMessage(error));
       }
     }
     if (!before || !refreshed.length || scanSignal.aborted) return;
@@ -508,7 +505,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     try {
       await scan(version, activeScan.signal);
     } catch (error) {
-      if (!disposed.signal.aborted && version === revision) options.logError(name + ' — ' + messageOf(error));
+      if (!disposed.signal.aborted && version === revision) options.logError(name + ' — ' + errorMessage(error));
     } finally {
       activeScan = undefined;
       scanning = false;

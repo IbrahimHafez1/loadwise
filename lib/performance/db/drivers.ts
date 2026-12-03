@@ -299,4 +299,4 @@ function connect(driver: DbDriver, connection: DbConnection): Promise<DbAdapter>
   throw new TypeError(`The loaded driver does not match the ${connection.engine} connection.`);
 }
 
-export { DbUsageError, applicationName, defaultUrlEnv, resolveConnection, findProjectRoot, loadDriver, connect };
+export { DbUsageError, resolveConnection, findProjectRoot, loadDriver, connect };

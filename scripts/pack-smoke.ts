@@ -8,6 +8,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { packageRoot } from '../lib/shared/package-root.js';
+import { isRecord } from '../lib/shared/system/is-record.js';
 
 const COMMAND_TIMEOUT_MS = 5 * 60 * 1000;
 const FETCH_RETRIES = 5;
@@ -96,10 +97,6 @@ const EXPECTED_HOOK_RULES: Record<string, readonly string[]> = {
   'src/orders.ts': [EXPECTED_CHECK_RULES.performance, EXPECTED_CHECK_RULES.reliability, EXPECTED_CHECK_RULES.security],
   'src/avatar.tsx': [EXPECTED_CHECK_RULES.accessibility],
 };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
 
 function describe(result: SpawnSyncReturns<string>): string {
   const output = [result.stderr, result.stdout].filter(Boolean).join('\n').trim();

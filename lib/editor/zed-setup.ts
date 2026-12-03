@@ -6,7 +6,7 @@ import { renameWithRetry, writeResolvedFileAtomic } from '../shared/system/atomi
 import { absoluteSetting, type EditorServerCommand } from './setup-server.js';
 import { autoUpdateSettingLine, disableZedAutoUpdate } from './zed-settings.js';
 
-export const zedExtensionId = 'loadwise';
+const zedExtensionId = 'loadwise';
 // The manifest goes last so Zed never indexes a manifest without its module.
 const packagedFiles = ['LICENSE', 'extension.wasm', 'extension.toml'];
 const developmentFiles = ['extension.toml', 'Cargo.toml', 'Cargo.lock', 'LICENSE', 'src/lib.rs'];
@@ -70,7 +70,7 @@ function prepareDevelopmentExtension(packagedDirectory: string, directory: strin
   }
 }
 
-export interface ZedSetupPaths {
+interface ZedSetupPaths {
   /** Zed's data directory. */
   zed: string;
   /** The `integrations/zed` folder shipped in the Loadwise package. */

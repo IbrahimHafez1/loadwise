@@ -359,4 +359,3 @@ export {
   runsOnlyInSchemaTooling,
   schemaToolingReason,
 };
-export type { ProgramUses };

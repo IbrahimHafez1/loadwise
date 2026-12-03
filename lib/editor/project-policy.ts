@@ -115,7 +115,7 @@ async function readCheckerPolicy(
   return config.config.checkers;
 }
 
-export function whileActive<Result>(read: Promise<Result>, signal: AbortSignal): Promise<Result> {
+function whileActive<Result>(read: Promise<Result>, signal: AbortSignal): Promise<Result> {
   const aborted = Promise.withResolvers<never>();
   const listener = addAbortListener(signal, () => aborted.reject(signal.reason));
   return Promise.race([read, aborted.promise]).finally(() => listener[Symbol.dispose]());

@@ -10,15 +10,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import { spawnSync } from 'node:child_process';
-import { MAX_OUTPUT_BYTES, createBoundedCapture, spawnCaptured, spawnWithBoundedOutput } from './bounded-spawn.js';
+import { MAX_OUTPUT_BYTES, spawnCaptured } from './bounded-spawn.js';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
 import {
   PILLARS,
   registeredRules,
   fixRuleIds,
-  classifyStatus,
   buildScorecard,
-  formatCoverageSection,
   formatScorecard,
   formatScorecardFile,
 } from './scorecard.js';
@@ -590,14 +588,8 @@ export {
   findRegressions,
   countDeltas,
   labelStates,
-  classifyStatus,
-  buildScorecard,
-  formatCoverageSection,
-  formatScorecard,
   findBelowFloor,
   parseArgs,
-  createBoundedCapture,
-  spawnWithBoundedOutput,
   parseMinPrecision,
   parseScan,
   overallPrecision,

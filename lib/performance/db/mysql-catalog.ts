@@ -61,4 +61,4 @@ function validateExplain(sql: string) {
   if (first?.upper !== 'SELECT') throw new MysqlExplainRefusal('Only SELECT statements are explained on MySQL.');
 }
 
-export { statements, control, sessionSetup, unitSetup, explainPrefix, validateExplain, MysqlExplainRefusal };
+export { statements, control, sessionSetup, unitSetup, explainPrefix, validateExplain };

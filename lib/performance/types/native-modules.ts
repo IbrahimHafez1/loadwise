@@ -12,7 +12,7 @@ export interface PackageManifest {
   version: string;
 }
 
-export interface ExecutablePathModule {
+interface ExecutablePathModule {
   default(): string;
 }
 
