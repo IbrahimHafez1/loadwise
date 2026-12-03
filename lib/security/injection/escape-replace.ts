@@ -172,15 +172,21 @@ function isJsonStringify(call: CallExpression, context: SecurityRuleContext) {
   );
 }
 
-function isExportedByName(name: Identifier, context: SecurityRuleContext) {
+function isExported(name: Identifier, context: SecurityRuleContext) {
   // Export specifiers have their own alias symbols, so a symbol-based reference walk may miss them.
+  const symbol = context.checker.getSymbolAtLocation(name);
+  if (!symbol) return false;
   return context.sourceFile.statements.some(
     (statement) =>
       ts.isExportDeclaration(statement) &&
       !statement.moduleSpecifier &&
       statement.exportClause &&
       ts.isNamedExports(statement.exportClause) &&
-      statement.exportClause.elements.some((entry) => (entry.propertyName ?? entry.name).text === name.text),
+      statement.exportClause.elements.some(
+        (entry) =>
+          context.checker.resolveName((entry.propertyName ?? entry.name).text, entry, ts.SymbolFlags.Value, false) ===
+          symbol,
+      ),
   );
 }
 
@@ -190,7 +196,7 @@ function isJsonReplacerArgument(argument: Node, context: SecurityRuleContext) {
 }
 
 function onlyUsedAsJsonReplacer(name: Identifier, context: SecurityRuleContext) {
-  if (isExportedByName(name, context)) return false;
+  if (isExported(name, context)) return false;
   const uses = referencesOf(name, context.sourceFile, context.checker);
   return uses.length > 0 && uses.every((use) => isJsonReplacerArgument(outerExpression(use), context));
 }
