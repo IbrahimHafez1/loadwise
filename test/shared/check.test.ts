@@ -267,6 +267,10 @@ test('one checker with invalid configuration makes check exit 2 and its JSON rep
   const report = JSON.parse(run.stdout);
   assert.equal(report.maintainability, null);
   assert.equal(report.performance.findings.length, 3);
+  assert.deepEqual(report._coverage, {
+    maintainability: { status: 'incomplete', exitCode: 2 },
+    accessibility: { status: 'not-applicable', reason: 'no-frontend-sources' },
+  });
 });
 
 test('combined check reports each uninstalled TypeScript base once per scan', (context) => {
@@ -297,9 +301,13 @@ test('without a tsconfig or jsconfig the performance, reliability and security c
     run.stderr,
     /no tsconfig\.json or jsconfig\.json in .*; skipped the performance, reliability and security checkers\./,
   );
-  assert.equal(JSON.parse(run.stdout).performance, null);
-  assert.equal(JSON.parse(run.stdout).reliability, null);
-  assert.equal(JSON.parse(run.stdout).security, null);
+  const report = JSON.parse(run.stdout);
+  assert.equal(report.performance, null);
+  assert.equal(report.reliability, null);
+  assert.equal(report.security, null);
+  assert.deepEqual(report._coverage, {
+    accessibility: { status: 'not-applicable', reason: 'no-frontend-sources' },
+  });
 });
 
 test('--only and --skip select checkers, and --json keys follow the selection', (context) => {
