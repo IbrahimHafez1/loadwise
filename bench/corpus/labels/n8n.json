@@ -36,8 +36,8 @@
     "ruleId": "cors-credentials-any-origin",
     "file": "packages/cli/src/middlewares/cors.ts",
     "line": 6,
-    "verdict": "fp",
-    "note": "registered only in development"
+    "verdict": "tp",
+    "note": "registered whenever NODE_ENV is unset or blank (inDevelopment = !NODE_ENV || NODE_ENV === development)"
   },
   {
     "pillar": "sec",

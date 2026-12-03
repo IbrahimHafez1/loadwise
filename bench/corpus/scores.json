@@ -1348,14 +1348,14 @@
       "recall": 1
     },
     "sec/cors-credentials-any-origin": {
-      "tp": 0,
-      "fp": 1,
+      "tp": 1,
+      "fp": 0,
       "missed": 0,
       "unlabelled": 0,
       "findings": 1,
       "contextual": 0,
-      "precision": 0,
-      "recall": null
+      "precision": 1,
+      "recall": 1
     },
     "perf/password-hash-sync-in-async": {
       "tp": 2,

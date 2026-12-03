@@ -293,7 +293,6 @@ Manifest repositories: 17
 | vue-v-html-unsanitized                  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | webhook-body-without-verification       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | xml-external-entities                   | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| cors-credentials-any-origin             | high     |   0 |   1 |      0 |      3 |        0% (1) |                  0% |          - |                - | yes | thin       |
 | path-traversal                          | high     |   0 |   3 |      0 |     10 |        0% (3) |                  0% |          - |                - | yes | measured   |
 | express-cookie-auth-missing-csrf        | high     |   4 |   6 |      0 |     10 |      40% (10) |                 15% |   100% (4) |              47% | no  | measured   |
 | ssrf-request-url                        | high     |   4 |   4 |      0 |     12 |       50% (8) |                 19% |   100% (4) |              47% | no  | measured   |
@@ -308,6 +307,7 @@ Manifest repositories: 17
 | open-redirect                           | medium   |   9 |   1 |      0 |     22 |      90% (10) |                 61% |   100% (9) |              72% | yes | measured   |
 | code-injection                          | critical |   3 |   0 |      0 |      3 |      100% (3) |                 37% |   100% (3) |              37% | no  | thin       |
 | committed-secret                        | critical |   4 |   0 |      0 |     20 |      100% (4) |                 47% |   100% (4) |              47% | no  | measured   |
+| cors-credentials-any-origin             | high     |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
 | cors-origin-regex-unanchored            | medium   |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
 | database-error-in-response              | medium   |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
 | dockerfile-runs-as-root                 | medium   |   7 |   0 |      0 |     13 |      100% (7) |                 65% |   100% (7) |              65% | yes | measured   |
@@ -361,7 +361,7 @@ Manifest repositories: 17
 | a11y-svg-image-missing-name     | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-video-captions-review      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-viewport-zoom-disabled     | high   |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
-| a11y-html-missing-lang          | medium |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | yes | measured   |
+| a11y-html-missing-lang          | medium |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | no  | measured   |
 | a11y-iframe-missing-title       | medium |   7 |   1 |      1 |      9 |       88% (8) |                 53% |    88% (8) |              53% | no  | thin       |
 | a11y-clickable-non-interactive  | high   |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
 | a11y-missing-form-label         | high   |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
