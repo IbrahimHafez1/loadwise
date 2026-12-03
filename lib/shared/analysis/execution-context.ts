@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
 import { isTempRoot, safeExists } from '../project-root.js';
-import { discoverWorkspaces } from '../workspaces.js';
+import { declaredWorkspaceDirectories as workspaceDirectories } from '../workspaces.js';
 import type { SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../types.js';
 
@@ -181,8 +181,7 @@ function isDeclaredWorkspace(boundary: string, directory: string): boolean {
   let directories = declaredWorkspaceDirectories.get(boundary);
   if (!directories) {
     try {
-      const { packages, withoutConfig } = discoverWorkspaces(boundary);
-      directories = new Set([...packages, ...withoutConfig].map((workspace) => workspace.directory));
+      directories = new Set(workspaceDirectories(boundary));
     } catch {
       // Contextual classification requires a readable declaration.
       directories = new Set();
