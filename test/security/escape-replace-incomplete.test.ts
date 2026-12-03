@@ -119,7 +119,7 @@ test('escape-replace-incomplete stays quiet for comparison operands and final JS
     String.raw`const replaceValue = 0;
     export { replaceValue };
     export function encode(value: unknown) {
-      const replaceValue = (_key: string, item: unknown) => typeof item === 'string' ? item.replaceAll("'", "\'") : item;
+      const replaceValue = (_key: string, item: unknown) => typeof item === 'string' ? item.replaceAll("'", "\\'") : item;
       return JSON.stringify(value, replaceValue);
     }`,
   ]);
