@@ -765,7 +765,7 @@
     "file": "apps/api/admin/make-json-backup.ts",
     "line": 16,
     "verdict": "fp",
-    "note": "This administrative backup utility prints the newly written file name as its command progress output."
+    "note": "Known false positive (issue 465). This administrative backup utility prints the newly written file name as its command progress output. It is an exported helper reached only from the admin script entries, and the per-file stray-console rule cannot see importers."
   },
   {
     "pillar": "maint",
