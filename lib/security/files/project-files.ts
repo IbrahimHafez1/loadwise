@@ -5,11 +5,13 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
 import { isBuildOutputFolder } from '../../shared/system/build-output.js';
+import { errorCode } from '../../shared/system/error-code.js';
 import type { PathPredicate, ProjectFiles } from '../types/project-files.js';
 
 const skippedDirectories = new Set(['.git', '.next', '.nuxt', '.turbo', '.venv', 'node_modules']);
 const gitListBuffer = 1 << 28;
 const gitTimeoutMs = 60_000;
+const maxGitExclusionBytes = 16 * 1024;
 
 function git(directory: string, args: readonly string[]) {
   return spawnSync('git', ['-C', directory, ...args], {
@@ -54,11 +56,13 @@ function walk(root: string, directory: string, files: string[], isIgnored?: Path
   }
   for (const entry of entries) {
     const absolute = path.join(directory, entry.name);
-    if (isIgnored?.(absolute)) continue;
     if (entry.isDirectory()) {
-      if (!isSkippedFolder(root, path.relative(root, absolute).split(path.sep).join('/')))
+      if (
+        !isIgnored?.(absolute, true) &&
+        !isSkippedFolder(root, path.relative(root, absolute).split(path.sep).join('/'))
+      )
         walk(root, absolute, files, isIgnored);
-    } else if (entry.isFile() && !isEnvFileName(entry.name)) files.push(absolute);
+    } else if (entry.isFile() && !isIgnored?.(absolute) && !isEnvFileName(entry.name)) files.push(absolute);
   }
   return files;
 }
@@ -67,10 +71,28 @@ function isEnvFileName(name: string) {
   return /^\.env(?:\..+)?$/i.test(name);
 }
 
-// Whether a folder holding the file is skipped; the file's own name is not a folder.
-function isSkippedPath(root: string, absolute: string) {
+// The first skipped folder holding the file; the file's own name is not a folder.
+function skippedParent(root: string, absolute: string): string | undefined {
   const segments = path.relative(root, absolute).split(path.sep).slice(0, -1);
-  return segments.some((_, index) => isSkippedFolder(root, segments.slice(0, index + 1).join('/')));
+  let relative = '';
+  for (const segment of segments) {
+    relative = relative ? relative + '/' + segment : segment;
+    if (isSkippedFolder(root, relative)) return path.join(root, relative);
+  }
+}
+
+function canonicalDirectory(directory: string): string | undefined {
+  try {
+    return fs.realpathSync.native(directory);
+  } catch (error) {
+    if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') return undefined;
+    throw error;
+  }
+}
+
+function containsDirectory(root: string, directory: string): boolean {
+  const relative = path.relative(root, directory);
+  return relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
 }
 
 // { files, tracked, topLevelFiles }: files are absolute; tracked says whether they come from git;
@@ -82,19 +104,64 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate, includeUntrac
   const top = enclosingTopLevel(root);
   const topLevelFiles = top ? (gitFiles(top, ':(glob)*', includeUntracked) ?? []) : [];
   const exclusions = new Set<string>();
+  const trackedDirectories = new Map<string, string | null | undefined>();
+  const canonicalRoot = canonicalDirectory(root);
+  if (canonicalRoot) trackedDirectories.set(path.resolve(root), canonicalRoot);
+  const unverifiedTrackedFiles: string[] = [];
+  let unsafeTrackedDirectories = false;
+  function resolveTrackedParent(parent: string): string | null | undefined {
+    if (!canonicalRoot || !containsDirectory(root, parent)) return null;
+    try {
+      const canonical = canonicalDirectory(parent);
+      return canonical && !containsDirectory(canonicalRoot, canonical) ? null : canonical;
+    } catch {
+      return null;
+    }
+  }
+  let remainingExclusionBytes = maxGitExclusionBytes;
+  function excludeFromGrep(excluded: string): boolean {
+    const exclusion = ':(exclude,literal)' + path.relative(root, excluded).split(path.sep).join('/');
+    if (exclusions.has(exclusion)) return true;
+    const bytes = Buffer.byteLength(exclusion) + 3;
+    if (bytes > remainingExclusionBytes) return false;
+    exclusions.add(exclusion);
+    remainingExclusionBytes -= bytes;
+    return true;
+  }
   const selectedFiles = files.filter((file) => {
-    if (!isIgnored?.(file)) return !isSkippedPath(root, file);
-    // Coalesce ignored siblings when a whole directory is excluded, keeping Git's argument list
-    // short.
-    let excluded = file;
-    while (excluded !== root && isIgnored(path.dirname(excluded))) excluded = path.dirname(excluded);
-    exclusions.add(':(exclude,literal)' + path.relative(root, excluded).split(path.sep).join('/'));
-    return false;
+    let excluded = skippedParent(root, file);
+    if (!excluded && isIgnored?.(file)) {
+      // Coalesce siblings when the ignore rules exclude the entire folder.
+      excluded = file;
+      while (excluded !== root && isIgnored(path.dirname(excluded), true)) excluded = path.dirname(excluded);
+    }
+    // A successful exclusion keeps this path out of grep. If the argument budget is exhausted,
+    // grep can still reach it and needs the same parent check as an eligible file.
+    if (excluded && excludeFromGrep(excluded)) return false;
+
+    const parent = path.dirname(file);
+    if (!trackedDirectories.has(parent)) trackedDirectories.set(parent, resolveTrackedParent(parent));
+    const canonical = trackedDirectories.get(parent);
+    if (canonical === null) {
+      // Grep can touch unselected index paths too, but coverage concerns only eligible files.
+      unsafeTrackedDirectories = true;
+      if (!excluded) unverifiedTrackedFiles.push(file);
+    }
+    return !!canonical && !excluded;
   });
+  const canonicalTop = top && canonicalDirectory(top);
+  if (top && canonicalTop) trackedDirectories.set(top, canonicalTop);
+  const sharedFiles =
+    top && canonicalTop
+      ? topLevelFiles.filter((file) => path.relative(top, path.dirname(file)) === '' && !isIgnored?.(file))
+      : [];
   return {
     files: selectedFiles,
     tracked: true,
-    topLevelFiles: topLevelFiles.filter((file) => !isIgnored?.(file)),
+    topLevelFiles: sharedFiles,
+    trackedDirectories,
+    unverifiedTrackedFiles,
+    unsafeTrackedDirectories,
     exclusions,
   };
 }

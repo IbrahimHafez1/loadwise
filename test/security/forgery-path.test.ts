@@ -32,6 +32,38 @@ test('a checked match for an anchored filename format validates the original fil
   assert.equal(result.length, 0);
 });
 
+test('exact membership in a read-only literal Map proves a portable file component', () => {
+  const declaration = 'const available = new Map([["notice", true], ["schedule.v2", true]]);';
+  const guard = 'if (!available.has(name)) return;';
+  const read = (condition = guard, component = "name + '.metadata'") =>
+    [
+      'const name = String(req.params.name);',
+      condition,
+      "await readFile(path.join('/srv/files', " + component + '));',
+    ].join('\n');
+  const findingLines = (setup: string, body = read()) => findings(expressRoute(body, setup)).map(({ line }) => line);
+
+  assert.deepEqual(findingLines(declaration), []);
+  assert.deepEqual(findingLines('', read(guard.replace('available', 'new Map([["notice", true]])'))), []);
+  assert.deepEqual(findingLines(declaration + ' function check(available: boolean) { return available; }'), []);
+
+  const uncertain = [
+    declaration.replace('schedule.v2', 'archive/notice'),
+    declaration.replace('schedule.v2', 'NUL.metadata'),
+    declaration.replace('"notice"', 'config.selectedKey'),
+    declaration + ' available.set(config.selectedKey, true);',
+    declaration + ' const other = available; record(other);',
+    declaration + ' record({ available });',
+    declaration + ' export { available as published };',
+    'export ' + declaration,
+    'class Map { has() { return true; } } ' + declaration,
+  ];
+  for (const setup of uncertain) assert.deepEqual(findingLines(setup), [9], setup);
+  assert.deepEqual(findingLines(declaration, read(guard.replace('(name)', '(req.params.backup)'))), [9]);
+  assert.deepEqual(findingLines(declaration, read(guard, 'req.params.backup')), [9]);
+  assert.deepEqual(findingLines(declaration, read('')), [9]);
+});
+
 test('an anchored filename may require a nonempty ASCII alphanumeric extension', () => {
   const body = [
     'const { name } = req.params;',

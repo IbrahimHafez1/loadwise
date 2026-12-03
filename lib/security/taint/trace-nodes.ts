@@ -66,3 +66,13 @@ export function promiseOfThenCallback(fn: Node): Expression | undefined {
   const callee = strip(call.expression);
   return ts.isPropertyAccessExpression(callee) && callee.name.text === 'then' ? callee.expression : undefined;
 }
+
+const defaultCallerHops = 3;
+const extendedCallerHops = 4;
+
+export function callerHopLimit(): number {
+  const setting = process.env.LOADWISE_TAINT_CALL_HOPS;
+  if (setting === undefined || setting === String(defaultCallerHops)) return defaultCallerHops;
+  if (setting === String(extendedCallerHops)) return extendedCallerHops;
+  throw new Error('LOADWISE_TAINT_CALL_HOPS must be 3 or 4.');
+}

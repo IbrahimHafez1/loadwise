@@ -21,6 +21,57 @@ const legacyFiles = {
     delegateDeclaration + 'export declare class PrismaClient { user: UserDelegate }',
 };
 
+test('Prisma loop advice qualifies per-item effect and result dependencies', () => {
+  const source = `import type {PrismaClient} from '@prisma/client';
+    declare function upload(value: number): Promise<{ key: string }>;
+    declare function enqueue(id: number): Promise<void>;
+    async function run(db: PrismaClient, items: number[]) {
+      for (const item of items) {
+        const uploaded = await upload(item);
+        await db.user.create({ data: { name: uploaded.key } }); // earlier
+      }
+      await Promise.all(items.map(async (item) => {
+        const created = await db.user.create({ data: { id: item } }); // later
+        await enqueue(created.id);
+      }));
+      for (const item of items) {
+        const metadata = await upload(item);
+        await db.user.create({ data: { id: item, name: '' as typeof metadata.key } }); // independent at runtime
+      }
+      for (const item of items) {
+        let created = await db.user.create({ data: { id: item } });
+        created = { id: item };
+        await enqueue(created.id);
+      }
+      for (const locale of ['en', 'fr']) {
+        await db.user.create({ data: { locale } });
+      }
+      for (const item of items) {
+        const uploaded = await upload(item);
+        uploaded.key = String(item);
+        await db.user.create({ data: { name: uploaded.key } }); // overwritten
+      }
+      for (const item of items) {
+        const created = await db.user.create({ data: { id: item } }); // replaced
+        created.id = item;
+        await enqueue(created.id);
+      }
+    }`;
+  const findings = lint(source, legacyFiles).filter(({ ruleId }) => ruleId === 'prisma-query-in-loop');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [7, 10, 15, 18, 28, 31],
+  );
+  assert.match(findings[0].contextualReason ?? '', /earlier awaited operation/);
+  assert.match(findings[1].contextualReason ?? '', /returned row/);
+  assert.doesNotMatch(findings[0].message + findings[1].message, /Use `createMany`/);
+  assert.equal(findings[2].contextualReason, undefined);
+  assert.match(findings[2].message, /Use `createMany`/);
+  assert.equal(findings[3].contextualReason, undefined);
+  assert.equal(findings[4].contextualReason, undefined);
+  assert.equal(findings[5].contextualReason, undefined);
+});
+
 test('loop queries distinguish a terminating lookup from repeats through retries and outer items', () => {
   const source = `import type {PrismaClient} from '@prisma/client';
     async function check(db: PrismaClient, ids: number[]) {

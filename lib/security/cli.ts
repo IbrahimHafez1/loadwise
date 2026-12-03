@@ -60,7 +60,7 @@ Source scan options
   --fix [--yes | --only <ids>] [--no-comments] [--no-format]
 
 With no arguments, check tsconfig.json or jsconfig.json in the current directory. File checks can run without either.
-Security checks read prismaScopes and drizzleScopes from the "performance" section of loadwise.config.json, or from the file named by --policy.
+Security checks read prismaScopes, drizzleScopes and kyselyScopes from the "performance" section of loadwise.config.json, or from the file named by --policy.
 The "security.trustedBindings" config adds review guidance for matched imports on supported findings.
 Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --native) uses the TypeScript 7 native compiler, which can differ in coverage. Rules that need a package's types stay silent until it is installed; rules that recognise libraries by their imports work without node_modules.
 --fix shows each available code fix and asks before applying it; --fix --yes skips the ValidationPipe whitelist change.
@@ -221,7 +221,7 @@ function scanFiles(
   const templateIgnored = values.ignore.includes(templateRawHtmlRule);
   return scanProjectFiles(roots, {
     isChangedFile,
-    isIgnored: isIgnored && ((file) => isIgnored(base, file)),
+    isIgnored: isIgnored && ((file, subtree) => isIgnored(base, file, subtree)),
     includeUntracked: values['changed-since'] !== undefined,
     shouldCheckMarkup: (file) =>
       !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, base, file) !== false,
@@ -374,6 +374,18 @@ function runFixMode(
   });
 }
 
+function specializedUsage(command: 'polyglot' | 'dockerfile'): string {
+  const description =
+    command === 'dockerfile'
+      ? 'Checks only the named Dockerfiles.'
+      : 'Checks non-JavaScript sources (Python, Go, Java, C#, Rust).';
+  return `Usage:
+  loadwise sec ${command} <paths...> [--format text|json|sarif|github] [--json] [--min-impact low|medium|high|critical] [--include-contextual] [--loadwise-config <file>]
+
+${description}
+Exit codes: 0 passed, 1 findings, 2 invalid input or configuration.`;
+}
+
 async function runSpecializedFiles(command: 'polyglot' | 'dockerfile', args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
@@ -388,7 +400,7 @@ async function runSpecializedFiles(command: 'polyglot' | 'dockerfile', args: rea
     },
   });
   if (values.help) {
-    console.log(usage);
+    console.log(specializedUsage(command));
     return 0;
   }
   resolveFormat(values);
