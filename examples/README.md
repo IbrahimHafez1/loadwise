@@ -1,0 +1,45 @@
+# Try the packaged examples
+
+Run these commands in a new disposable directory. The fixtures are scanned as source, so you can leave your project's files and services alone.
+
+```sh
+npm init -y
+npm install --save-dev loadwise
+node -e "const fs = require('node:fs'); fs.mkdirSync('loadwise-demo'); fs.cpSync('node_modules/loadwise/examples', 'loadwise-demo', { recursive: true })"
+```
+
+If Loadwise is already installed in your disposable project, start with the copy command. After installation, the scans work offline. Commands that find a problem exit with code 1. The clean controls exit with code 0.
+
+## Performance
+
+```sh
+npx loadwise perf loadwise-demo/slow.ts
+npx loadwise perf loadwise-demo/indexed.ts
+```
+
+The first scan includes `array-repeated-membership`, which identifies an array search that repeats for every order. The control uses a `Set` for membership and a `Map` for customer lookups.
+
+## Reliability, maintainability, security, and accessibility
+
+```sh
+npx loadwise check loadwise-demo/findings --only rel,maint,sec,a11y
+npx loadwise check loadwise-demo/clean --only rel,maint,sec,a11y
+```
+
+| Checker         | Finding                         | Clean control                              |
+| --------------- | ------------------------------- | ------------------------------------------ |
+| Reliability     | `throw-non-error`               | Throws a `RangeError` instead of a string. |
+| Maintainability | `ts-suppression-without-reason` | Uses a number and removes the suppression. |
+| Security        | `insecure-random-for-secret`    | Uses `crypto.randomUUID()` for the token.  |
+| Accessibility   | `a11y-img-missing-alt`          | Gives the image descriptive alt text.      |
+
+The accessibility input is plain HTML. The scan examines the image tag without fetching its `src`. Security dependency advisory checks are outside this offline example.
+
+## Python
+
+```sh
+npx loadwise perf polyglot loadwise-demo/labels.py
+npx loadwise perf polyglot loadwise-demo/labels-clean.py
+```
+
+The first scan reports `python-copy-growing-list` because it rebuilds the list on every iteration. The control appends each label in place. This scan needs Loadwise's optional `@ast-grep/cli` dependency, which npm installs by default on supported platforms.

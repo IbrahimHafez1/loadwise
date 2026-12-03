@@ -15,11 +15,13 @@ const knownRules: ReadonlySet<string> = new Set([
   'a11y-img-missing-alt',
   'a11y-input-missing-autocomplete',
   'a11y-invalid-aria',
+  'a11y-invalid-id-reference',
   'a11y-link-text-not-descriptive',
   'a11y-media-autoplay',
   'a11y-missing-form-label',
   'a11y-placeholder-link-action',
   'a11y-positive-tabindex',
+  'a11y-svg-image-missing-name',
   'a11y-viewport-zoom-disabled',
 ]);
 
@@ -36,11 +38,13 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'a11y-img-missing-alt': 'high',
   'a11y-input-missing-autocomplete': 'low',
   'a11y-invalid-aria': 'high',
+  'a11y-invalid-id-reference': 'high',
   'a11y-link-text-not-descriptive': 'medium',
   'a11y-media-autoplay': 'medium',
   'a11y-missing-form-label': 'high',
   'a11y-placeholder-link-action': 'medium',
   'a11y-positive-tabindex': 'medium',
+  'a11y-svg-image-missing-name': 'high',
   'a11y-viewport-zoom-disabled': 'high',
 };
 
@@ -60,11 +64,13 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'a11y-input-missing-autocomplete':
     'An input for personal data has no autocomplete, so browsers cannot fill it in for people who find typing hard.',
   'a11y-invalid-aria': 'An ARIA attribute or role is misspelled or invalid, so assistive technology ignores it.',
+  'a11y-invalid-id-reference': 'A complete static HTML document contains an ambiguous or missing ID reference.',
   'a11y-link-text-not-descriptive': 'A link says only "click here" or "read more", so it means nothing out of context.',
   'a11y-media-autoplay': 'A video or audio element plays on its own with sound, so it talks over screen readers.',
   'a11y-missing-form-label': 'A form control has no label, so screen readers announce it without its purpose.',
   'a11y-placeholder-link-action': 'An anchor with an activation handler has no usable navigation destination.',
   'a11y-positive-tabindex': 'A positive tabindex reorders keyboard focus away from the visual order.',
+  'a11y-svg-image-missing-name': 'A visible SVG exposed as an image has no accessible name.',
   'a11y-viewport-zoom-disabled':
     'The viewport meta tag disables zoom, so people with low vision cannot enlarge the page.',
 };
