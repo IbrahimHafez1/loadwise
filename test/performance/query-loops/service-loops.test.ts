@@ -465,12 +465,13 @@ test('cold Prisma client provenance rejects non-generated forwarders and sibling
 test('a not-found validation loop after a batched read that throws on the first miss is not per item', () => {
   const source = `import { Repository } from 'typeorm';
     declare const ids: string[];
+    declare const blockedStatus: string;
     class NotFoundException extends Error {}
     class ItemService {
       constructor(private itemRepository: Repository<{ id: string }>) {}
       async validate(ids: string[]) {
-        const items = await this.itemRepository.findOne({ where: { ids } });
-        const byId = new Map([[items!.id, items]]);
+        const items = await this.itemRepository.find({ where: { ids } });
+        const byId = new Map(items.map((item) => [item.id, item]));
         for (const id of ids) {
           if (!byId.has(id)) {
             await this.findItemOrThrow(id);
@@ -486,6 +487,33 @@ test('a not-found validation loop after a batched read that throws on the first 
           }
         }
       }
+      async singleRowLookup(ids: string[]) {
+        const found = await this.itemRepository.findOne({ where: { ids } });
+        const byId = new Map([[found!.id, found]]);
+        for (const id of ids) {
+          if (!byId.has(id)) {
+            await this.findItemOrThrow(id); // report
+          }
+        }
+      }
+      async optionalThrow(ids: string[]) {
+        const items = await this.itemRepository.find({ where: { ids } });
+        const byId = new Map(items.map((item) => [item.id, item]));
+        for (const id of ids) {
+          if (!byId.has(id)) {
+            await this.findItemThrowingWhenStrict(id, false); // report
+          }
+        }
+      }
+      async propertyComparison(ids: string[]) {
+        const items = await this.itemRepository.find({ where: { ids } });
+        const byId = new Map(items.map((item) => [item.id, item]));
+        for (const id of ids) {
+          if (!byId.has(id)) {
+            await this.findItemBlocked(id); // report
+          }
+        }
+      }
       async unguarded(ids: string[]) {
         for (const id of ids) {
           await this.findItemOrThrow(id); // report
@@ -494,6 +522,18 @@ test('a not-found validation loop after a batched read that throws on the first 
       private async findItemOrThrow(id: string) {
         const item = await this.itemRepository.findOne({ where: { id } });
         if (!item) throw new NotFoundException();
+        return item;
+      }
+      private async findItemThrowingWhenStrict(id: string, strict: boolean) {
+        const item = await this.itemRepository.findOne({ where: { id } });
+        if (strict) {
+          if (!item) throw new NotFoundException();
+        }
+        return item;
+      }
+      private async findItemBlocked(id: string) {
+        const item = await this.itemRepository.findOne({ where: { id } });
+        if (item?.status === blockedStatus) throw new NotFoundException();
         return item;
       }
       private async findItemOrNull(id: string) {

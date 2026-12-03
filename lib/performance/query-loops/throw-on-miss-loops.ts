@@ -7,17 +7,32 @@ import type { RepeatOwner } from '../types/repeat-owner.js';
 // Reading a lookup is `has`/`get`; the guard is a miss on one of them.
 const lookupMethods = new Set(['has', 'get']);
 const lookupConstructors = new Set(['Map', 'Set']);
+// Reads that return many rows; a single-row read (`findOne`) builds a lookup of one entry.
+const batchedReadMethods = new Set(['find', 'findBy', 'findMany', 'findAll', 'findByIds', 'findAndCount', 'getMany']);
 
 function isAwaited(initializer: Expression | undefined): boolean {
   return !!initializer && ts.isAwaitExpression(ts.skipOuterExpressions(initializer));
 }
 
-// Names of the variables declared in `scope` from an awaited call: the batched read's result.
-function awaitedNames(scope: Node): Set<string> {
+function isBatchedRead(initializer: Expression | undefined): boolean {
+  if (!initializer) return false;
+  const awaited = ts.skipOuterExpressions(initializer);
+  if (!ts.isAwaitExpression(awaited)) return false;
+  const call = ts.skipOuterExpressions(awaited.expression);
+  return (
+    ts.isCallExpression(call) &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    batchedReadMethods.has(call.expression.name.text)
+  );
+}
+
+// Names of the variables declared in `scope` from an awaited call (or only a batched read): the read's result.
+function awaitedNames(scope: Node, onlyBatched = false): Set<string> {
   const names = new Set<string>();
+  const isRead = onlyBatched ? isBatchedRead : isAwaited;
   (function visit(node: Node): void {
     if (ts.isFunctionLike(node) && node !== scope) return;
-    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isAwaited(node.initializer))
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && isRead(node.initializer))
       names.add(node.name.text);
     ts.forEachChild(node, visit);
   })(scope);
@@ -44,7 +59,7 @@ function isLookupFromBatchedRead(lookup: Expression, owner: Node): boolean {
       ts.isIdentifier(node.initializer.expression) &&
       lookupConstructors.has(node.initializer.expression.text)
     )
-      built = mentions(node.initializer, awaitedNames(scope));
+      built = mentions(node.initializer, awaitedNames(scope, true));
     ts.forEachChild(node, visit);
   })(scope);
   return built;
@@ -70,6 +85,15 @@ function isGuardedByMiss(call: CallExpression, owner: RepeatOwner): boolean {
   return false;
 }
 
+// `item === null` / `item === undefined` on the awaited result itself, not a property or another identifier.
+function isMissingValueComparison(left: Expression, right: Expression, names: ReadonlySet<string>): boolean {
+  const result = ts.skipOuterExpressions(left);
+  const missing = ts.skipOuterExpressions(right);
+  const isMissingValue =
+    missing.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(missing) && missing.text === 'undefined');
+  return isMissingValue && ts.isIdentifier(result) && names.has(result.text);
+}
+
 function isMissCheck(condition: Expression, names: ReadonlySet<string>): boolean {
   const test = ts.skipOuterExpressions(condition);
   if (ts.isPrefixUnaryExpression(test))
@@ -77,8 +101,7 @@ function isMissCheck(condition: Expression, names: ReadonlySet<string>): boolean
   return (
     ts.isBinaryExpression(test) &&
     test.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
-    mentions(test.left, names) &&
-    (test.right.kind === ts.SyntaxKind.NullKeyword || ts.isIdentifier(test.right))
+    isMissingValueComparison(test.left, test.right, names)
   );
 }
 
@@ -90,14 +113,16 @@ function throwsDirectly(statement: Node): boolean {
 // `const item = await repo.findOne(...); if (!item) throw new NotFoundException();`
 function throwsWhenReadMisses(declaration: FunctionWithBody): boolean {
   const names = awaitedNames(declaration);
-  let throws = false;
-  (function visit(node: Node): void {
-    if (throws || (ts.isFunctionLike(node) && node !== declaration)) return;
-    if (ts.isIfStatement(node) && !node.elseStatement)
-      throws = throwsDirectly(node.thenStatement) && isMissCheck(node.expression, names);
-    ts.forEachChild(node, visit);
-  })(declaration);
-  return throws;
+  // Only top-level statements: a throw inside another branch may be skipped for a missing row.
+  const body = declaration.body;
+  if (!body || !ts.isBlock(body)) return false;
+  return body.statements.some(
+    (statement) =>
+      ts.isIfStatement(statement) &&
+      !statement.elseStatement &&
+      throwsDirectly(statement.thenStatement) &&
+      isMissCheck(statement.expression, names),
+  );
 }
 
 /**
