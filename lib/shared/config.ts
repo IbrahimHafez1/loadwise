@@ -324,6 +324,13 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     security: config.security,
     checkers: config.checkers,
     ruleOptions,
+    mayEnableRule(ruleId: string): boolean {
+      if (cliOff.has(ruleId)) return false;
+      return (
+        levelOf(config.rules?.[ruleId]) !== 'off' ||
+        overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off')
+      );
+    },
     isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean {
       const relativeFile = relativeToBase(loaded?.directory ?? fileBase, path.resolve(fileBase, file));
       return levelFor(ruleId, relativeFile) !== 'off';
