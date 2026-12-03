@@ -10,6 +10,7 @@ import { findProjectRoot } from '../agent/agent-init.js';
 import { realTarget } from '../system/real-target.js';
 import { pillars } from '../reporting/pillars.js';
 import { isRecord } from '../system/is-record.js';
+import { CliUsageError } from '../system/sentry.js';
 import { reversalProof } from './fix-reversal-proof.js';
 import { withReversalLock } from './reversal-lock.js';
 import type { ReversalProof } from './fix-reversal-proof.js';
@@ -489,12 +490,16 @@ function saveReviewOutcomes(project: string, outcomes: readonly ReviewOutcome[])
 }
 
 function historyReport(project: string, args: readonly string[]): HistoryReport {
+  // History always prints JSON, so --json is accepted as a no-op like on the other commands.
+  const names = args.filter((arg: string) => arg !== '--json');
+  const unknownFlag = names.find((arg: string) => arg.startsWith('-'));
+  if (unknownFlag) throw new CliUsageError('Unknown option in agent history: ' + unknownFlag);
   const selected = new Set<string>(
-    args
+    names
       .flatMap((arg: string) => arg.split(','))
       .map((name: string) => {
         const pillar = pillars.find((candidate) => candidate.name === name || candidate.jsonKey === name);
-        if (!pillar) throw new Error('Unknown checker in agent history: ' + name);
+        if (!pillar) throw new CliUsageError('Unknown checker in agent history: ' + name);
         return pillar.name;
       }),
   );
