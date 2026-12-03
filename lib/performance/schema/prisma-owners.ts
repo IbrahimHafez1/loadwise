@@ -125,4 +125,17 @@ function schemaDelegates(directory: string): ReadonlyMap<string, string> {
   return delegates;
 }
 
-export { schemaDelegates, schemaOwnerDirectories, withPrismaPackageInventory };
+// Maps each client delegate property (`eventType`) to its model name (`EventType`) within the
+// owning package of `fileName` (without pulling in sibling workspace packages).
+function packageSchemaDelegates(fileName: string): ReadonlyMap<string, string> {
+  const resolved = path.resolve(fileName);
+  const marker = `${path.sep}node_modules${path.sep}`;
+  const markerIndex = resolved.indexOf(marker);
+  const start = markerIndex >= 0 ? resolved.slice(0, markerIndex) : path.dirname(resolved);
+  for (let current = start; ; current = path.dirname(current)) {
+    if (hasManifest(current)) return ownerDelegates(current);
+    if (isRepositoryRoot(current) || path.dirname(current) === current) return ownerDelegates(start);
+  }
+}
+
+export { packageSchemaDelegates, schemaDelegates, schemaOwnerDirectories, withPrismaPackageInventory };

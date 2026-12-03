@@ -2,9 +2,11 @@
 // offsets.
 import { ts } from '../engine/compiler.js';
 import { createReferenceChecks } from '../engine/reference-checks.js';
+import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { bindingNames } from '../../shared/analysis/binding-names.js';
 import type {
   CallExpression,
+  Expression,
   Node,
   ObjectLiteralExpression,
   SignatureDeclaration,
@@ -37,6 +39,16 @@ function textOf(node: Node): string {
 
 function replaceNode(node: Node, text: string): TextEdit {
   return { start: node.getStart(node.getSourceFile()), end: node.end, text };
+}
+
+function editableOptionsLiteral(expression: Expression | undefined): ObjectLiteralExpression | undefined {
+  const literal = unwrapExpression(expression);
+  if (!literal || !ts.isObjectLiteralExpression(literal)) return;
+  // Adding a property inside a satisfies wrapper can violate its excess-property check.
+  for (let current: Node | undefined = literal; current; current = current.parent) {
+    if (ts.isSatisfiesExpression(current)) return;
+    if (current === expression) return literal;
+  }
 }
 
 function ancestor<Found extends Node>(
@@ -237,6 +249,7 @@ function hasCommentBetween(text: string, from: number, to: number): boolean {
 
 export {
   requireReview,
+  editableOptionsLiteral,
   hasCommentBetween,
   bindingNames,
   hasMultilineTemplate,
