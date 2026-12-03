@@ -196,7 +196,7 @@ Manifest repositories: 17
 | error-logged-without-stack            | low      |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
 | floating-promise                      | high     |  10 |   1 |      1 |     15 |      91% (11) |                 64% |   91% (11) |              64% | yes | measured   |
 | child-process-without-error-listener  | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
-| error-rethrown-without-cause          | low      |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
+| error-rethrown-without-cause          | low      |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
 | find-then-create-race                 | high     |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | no  | thin       |
 | http-call-without-timeout             | high     |   9 |   0 |      0 |     18 |      100% (9) |                 72% |   100% (9) |              72% | yes | measured   |
 | json-parse-unguarded                  | medium   |   4 |   0 |      0 |     10 |      100% (4) |                 47% |   100% (4) |              47% | yes | measured   |
@@ -325,12 +325,13 @@ Manifest repositories: 17
 
 ## a11y
 
-15 rules: 5 measured, 1 thin, 9 unmeasured
+16 rules: 5 measured, 1 thin, 10 unmeasured
 
 | Rule                            | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | a11y-aria-hidden-focus          | high   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-button-missing-type        | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| a11y-competing-autofocus        | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-data-table-missing-headers | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-heading-level-skipped      | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | a11y-input-missing-autocomplete | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
