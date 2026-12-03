@@ -11,6 +11,7 @@ import { checkUnusedModules } from './unused/unused-modules.js';
 import { collectModuleUsage } from './unused/module-usage.js';
 import { checkPlacement } from './architecture/layout.js';
 import { nonJsLanguages, analyzePolyglot } from './polyglot.js';
+import { defaultLimits } from './quality/limits.js';
 import { readSourceFiles, analyzeSource } from './analysis/analyze-source.js';
 import { checkTsconfigStrictness } from './quality/tsconfig-strict.js';
 import { identifierIndexOf, isPrivateManifest } from './analysis/source-facts.js';
@@ -219,7 +220,11 @@ async function analyzeWithPolyglot(
   parallelFrom: number,
   options: ScanAnalysisOptions,
 ): Promise<{ analyses: SourceAnalysis[]; polyglot: PolyglotAnalysis }> {
-  const polyglotPromise = analyzePolyglot({ root, files: otherSources });
+  const polyglotPromise = analyzePolyglot({
+    root,
+    files: otherSources,
+    parameterLimit: (file) => (options.limitsFor?.(file) ?? options.limits ?? defaultLimits).longParameterCount,
+  });
   try {
     const analyses = await analyzeFiles(root, jsFiles, parallelFrom, options);
     return { analyses, polyglot: await polyglotPromise };

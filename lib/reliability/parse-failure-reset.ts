@@ -38,6 +38,7 @@ import {
   within,
 } from './parse-failure-files.js';
 import { followsFailure } from './parse-failure-flow.js';
+import { directoryChangeSites, stableDirectoryBetween } from './working-directory.js';
 import type { Scan, Site } from './types/parse-failure.js';
 
 // What a `catch` block or a `.catch()` handler does with the failure.
@@ -471,16 +472,6 @@ function hasTransientName(texts: readonly string[]): boolean {
   );
 }
 
-function changesWorkingDirectory(node: Node, checker: CheckerAdapter): boolean {
-  if (!ts.isCallExpression(node)) return false;
-  const callee = unwrapExpression(node.expression);
-  return (
-    isAccess(callee) &&
-    staticMemberName(callee) === 'chdir' &&
-    isUnshadowedGlobal(unwrapExpression(callee.expression), 'process', checker)
-  );
-}
-
 function absolutePathKey(key: string): boolean {
   if (!key.startsWith('s:')) return false;
   const path = key.slice(2);
@@ -500,9 +491,7 @@ function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: C
     wrappers: new Map(),
   };
   const sites: Site[] = [];
-  const directoryChangeOwners = new Set<FunctionLikeDeclaration | undefined>();
   walkNodes(sourceFile, (node) => {
-    if (changesWorkingDirectory(node, checker)) directoryChangeOwners.add(executedOwner(node));
     const site = ts.isTryStatement(node)
       ? trySite(node, scan)
       : ts.isCallExpression(node)
@@ -511,6 +500,7 @@ function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: C
     if (site && !hasTransientName(site.names)) sites.push(site);
   });
   if (sites.length === 0) return [];
+  const directoryChanges = directoryChangeSites(scan);
   const writes = collectWrites(scan).filter((write) => !hasTransientName(pathTexts(write.path, scan)));
   const findings: Finding[] = [];
   for (const site of sites) {
@@ -518,16 +508,11 @@ function checkParseFailureReset(sourceFile: SourceFile, file: string, checker: C
     const write = writes.find((candidate) => {
       const matchingKeys = [...candidate.keys].filter((key) => readKeys.has(key));
       if (matchingKeys.length === 0) return false;
-      if (directoryChangeOwners.size === 0 || matchingKeys.some(absolutePathKey))
+      if (directoryChanges.length === 0 || matchingKeys.some(absolutePathKey))
         return followsFailure(site, candidate, scan);
-      const requireAbsolute =
-        directoryChangeOwners.has(undefined) ||
-        directoryChangeOwners.has(site.owner) ||
-        directoryChangeOwners.has(executedOwner(candidate.call));
-      return (
-        !requireAbsolute &&
-        followsFailure(site, candidate, scan, (call) => !directoryChangeOwners.has(executedOwner(call)))
-      );
+      const stableTo = (call: CallExpression, readCall?: CallExpression) =>
+        stableDirectoryBetween(site.path, call, directoryChanges, readCall);
+      return followsFailure(site, candidate, scan, stableTo);
     });
     if (!write) continue;
     const position = sourceFile.getLineAndCharacterOfPosition(site.report.getStart(sourceFile));
