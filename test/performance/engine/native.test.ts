@@ -4,15 +4,16 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import { tempDirectory, tempProject } from '../../shared/temp-project.js';
 import assert from 'node:assert/strict';
-import type { Node } from 'typescript';
+import type { Node, SourceFile } from 'typescript';
 import type { Finding, ProgramAdapter } from '../../../lib/shared/types.js';
 import type { PerformancePolicy } from '../../../lib/performance/types/performance-policy.js';
 import { analyzeFile } from '../../../lib/performance/analyze.js';
-import { withSyntax } from '../../../lib/performance/engine/compiler.js';
+import { ts, withSyntax } from '../../../lib/performance/engine/compiler.js';
 import { forEachSourceCandidate } from '../../../lib/performance/engine/native-checker.js';
 import { executable, requireNative } from '../../../lib/performance/engine/native-runtime.js';
 import nativeSyntax from '../../../lib/performance/engine/native-syntax.js';
 import { validateParallelReads } from '../../../lib/performance/query-loops/parallel-reads.js';
+import { loopNames } from '../../../lib/performance/site-fixes/service-loop-ast.js';
 import { packageRoot } from '../../../lib/shared/package-root.js';
 import { withNativeFixture } from '../native-fixture.js';
 
@@ -25,6 +26,26 @@ try {
 } catch {
   skip = 'optional native compiler is absent';
 }
+
+const bindingSource = `for (const [first, , { nested: [value = 1, ...remaining] }] of records) {
+    const { key: renamed, options: { ready = false }, ...properties } = first;
+    const [, last] = remaining;
+  }`;
+
+function verifyLoopBindingNames(file: SourceFile): void {
+  const [loop] = file.statements;
+  assert.ok(ts.isForOfStatement(loop) && ts.isVariableDeclarationList(loop.initializer));
+  const names = loopNames(loop.initializer.declarations[0].name, loop.statement);
+  assert.deepEqual([...names], ['first', 'value', 'remaining', 'renamed', 'ready', 'properties', 'last']);
+}
+
+test('service-loop edit names cover nested bindings, defaults, rest and holes in bundled syntax', () => {
+  verifyLoopBindingNames(ts.createSourceFile('bindings.ts', bindingSource, ts.ScriptTarget.Latest, true));
+});
+
+test('service-loop edit names cover nested bindings, defaults, rest and holes in native syntax', { skip }, () => {
+  withNativeFixture('bindings.ts', { 'bindings.ts': bindingSource }, (_program, file) => verifyLoopBindingNames(file));
+});
 
 test('array binding holes preserve per-item and invariant JSON checks on both engines', { skip }, (context) => {
   const directory = tempProject(context, {

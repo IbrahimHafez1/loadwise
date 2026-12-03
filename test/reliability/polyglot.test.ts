@@ -32,7 +32,7 @@ const rulesDirectory = packagePath('polyglot/reliability/rules');
 test('every reliability polyglot rule id is registered and every registered id has a rule', () => {
   const declared = fs
     .readdirSync(rulesDirectory)
-    .filter((name) => name.endsWith('.yml'))
+    .filter((name) => name.endsWith('.yml') && name !== 'input.yml')
     .flatMap((name) => [...fs.readFileSync(path.join(rulesDirectory, name), 'utf8').matchAll(/^id: (\S+)$/gm)])
     .map((match) => match[1]);
   assert.deepEqual([...declared].sort(), [...polyglotRules].sort());
@@ -85,6 +85,155 @@ test('Python rules flag bare and swallowed exceptions and keep expected control 
     'service.py:12:python-swallowed-exception',
   ]);
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
+});
+
+test('Python mutable defaults are reported only when their parameter is mutated', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'service.py': `def append(items=[]):
+    items.append(1)
+    return items
+
+def update(mapping={}):
+    mapping['key'] = 1
+
+def discard(values={1, 2}):
+    values.discard(2)
+
+def reassign(items=[]):
+    items = []
+    items.append(1)
+
+def defer(items=[]):
+    def inner():
+        items.append(1)
+    return inner
+
+def fresh(items=None):
+    items = [] if items is None else items
+    items.append(1)
+
+def immutable(items=()):
+    return items + (1,)
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'service.py:2:python-mutated-mutable-default',
+    'service.py:6:python-mutated-mutable-default',
+    'service.py:9:python-mutated-mutable-default',
+  ]);
+});
+
+test(
+  'Python mutable default review follows unpacking and only guaranteed loop rebinds',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'assignment-chain.py': `def collect(items=[]):
+    another = items = []
+    items.append(1)
+`,
+      'assignment-conditional.py': `def collect(condition, items=[]):
+    if condition:
+        items = []
+    items.append(1)
+`,
+      'loop-empty.py': `def collect(items=[]):
+    for items in []:
+        pass
+    items.append(1)
+`,
+      'loop-unknown.py': `def collect(values, items=[]):
+    for items in values:
+        pass
+    items.append(1)
+`,
+      'loop-splat.py': `def collect(values, items=[]):
+    for items in [*values]:
+        pass
+    items.append(1)
+`,
+      'loop-assigned.py': `def collect(items=[]):
+    for items in [[]]:
+        pass
+    items.append(1)
+`,
+      'unpack.py': `def collect(items=[]):
+    (count, [items, other]) = (0, [[], 1])
+    items.append(1)
+`,
+      'unpack-subscript.py': `def collect(items=[0]):
+    items[0], count = 1, 0
+    items.append(1)
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'assignment-conditional.py:4:python-mutated-mutable-default',
+      'loop-empty.py:4:python-mutated-mutable-default',
+      'loop-splat.py:4:python-mutated-mutable-default',
+      'loop-unknown.py:4:python-mutated-mutable-default',
+      'unpack-subscript.py:2:python-mutated-mutable-default',
+      'unpack-subscript.py:3:python-mutated-mutable-default',
+    ]);
+  },
+);
+
+test('Python annotations and unpacking target order distinguish actual default writes', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'annotation.py': `def annotate(mapping={}):
+    mapping['key']: int
+    mapping['key']: int = 1
+
+def annotate_parameter(items=[0]):
+    items: list[int]
+    items[0] = 1
+
+def rebind_before_subscript(items=[0]):
+    items = [0]
+    items[0] = 1
+`,
+    'unpack-order.py': `def new_list_first(items=[0]):
+    items, items[0] = [0], 1
+
+def write_first(items=[0]):
+    items[0], items = 1, [0]
+
+def nested_write_to_new_list(items=[0]):
+    items, [count, items[0]] = [0], [0, 1]
+
+def nested_new_list_before_write(items=[0]):
+    [items, count], items[0] = [[0], 0], 1
+
+def nested_write_before_new_list(items=[0]):
+    [items[0], count], items = [1, 0], [0]
+`,
+    'assignment-value.py': `def new_list_in_value(items=[0]):
+    items[0] = (items := [1])[0] + 1
+
+def new_list_in_unpacking_value(items=[0]):
+    items[0], count = (items := [1])[0], 0
+
+def ordinary_write(items=[0]):
+    items[0] = 2
+
+def unrelated_name(items=[0]):
+    items[0] = (count := 2)
+
+def lambda_body_binds_locally(items=[0]):
+    items[0] = lambda: (items := [1])
+
+def lambda_default_rebinds_eagerly(items=[0]):
+    items[0] = lambda value=(items := [1]): value
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'annotation.py:3:python-mutated-mutable-default',
+    'annotation.py:7:python-mutated-mutable-default',
+    'assignment-value.py:8:python-mutated-mutable-default',
+    'assignment-value.py:11:python-mutated-mutable-default',
+    'assignment-value.py:14:python-mutated-mutable-default',
+    'unpack-order.py:5:python-mutated-mutable-default',
+    'unpack-order.py:14:python-mutated-mutable-default',
+  ]);
 });
 
 test('Go rules flag discarded errors and early defers, not tests or defers', nativeOnly, async (context) => {
@@ -455,6 +604,93 @@ class StoreTests {
     'Store.cs:8:csharp-disposable-without-using',
   ]);
   assert.deepEqual((await checkPolyglot([directory])).findings, []);
+});
+
+test('Rust direct blocking std calls are reported on the async execution path', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'worker.rs': `async fn load(path: &str, delay: std::time::Duration) {
+    std::thread::sleep(delay);
+    let _ = std::fs::read(path);
+    let work = move || std::fs::read(path);
+    let _ = tokio::task::spawn_blocking(move || std::thread::sleep(delay)).await;
+    let _ = tokio::fs::read(path).await;
+}
+fn run_sync(delay: std::time::Duration) {
+    std::thread::sleep(delay);
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'worker.rs:2:rust-blocking-std-in-async',
+    'worker.rs:3:rust-blocking-std-in-async',
+  ]);
+});
+
+test(
+  'Rust blocking calls distinguish deferred async blocks from inline polls and executor spawns',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'async-blocks.rs': `async fn do_work(path: &str) {
+    let _future = async { std::fs::read(path) };
+    let _future = async { async { std::fs::read(path) }.await };
+    let _ = async { std::fs::read(path) }.await;
+    let _ = (async move { std::fs::read(path) }).await;
+    let _ = tokio::spawn(async move { std::fs::read(path) }).await;
+    let _ = tokio::task::spawn(async move { std::fs::read(path) });
+    let _ = unknown_executor(async move { std::fs::read(path) });
+    let _ = async { let _future = async { std::fs::read(path) }; }.await;
+    let _ = tokio::task::spawn_blocking(move || async { std::fs::read(path) });
+    let _ = async { async { std::fs::read(path) }.await }.await;
+    let future = async { std::fs::read(path) };
+    let _ = future.await;
+    let scheduled = async { std::fs::read(path) };
+    let _ = tokio::spawn(scheduled);
+    let not_used = async { std::fs::read(path) };
+    let not_used = async { () };
+    not_used.await;
+}
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'async-blocks.rs:4:rust-blocking-std-in-async',
+      'async-blocks.rs:5:rust-blocking-std-in-async',
+      'async-blocks.rs:6:rust-blocking-std-in-async',
+      'async-blocks.rs:7:rust-blocking-std-in-async',
+      'async-blocks.rs:11:rust-blocking-std-in-async',
+      'async-blocks.rs:12:rust-blocking-std-in-async',
+      'async-blocks.rs:14:rust-blocking-std-in-async',
+    ]);
+  },
+);
+
+test('Rust reports a proven standard MutexGuard spanning an adjacent await', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'lock.rs': `async fn held(lock: &std::sync::Mutex<i32>) {
+    let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+    refresh().await;
+    use_value(*guard);
+}
+async fn dropped(lock: &std::sync::Mutex<i32>) {
+    let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+    drop(guard);
+    refresh().await;
+}
+async fn scoped(lock: &std::sync::Mutex<i32>) {
+    {
+        let guard: std::sync::MutexGuard<'_, i32> = lock.lock().unwrap();
+        use_value(*guard);
+    }
+    refresh().await;
+}
+async fn async_lock(lock: &tokio::sync::Mutex<i32>) {
+    let guard: tokio::sync::MutexGuard<'_, i32> = lock.lock().await;
+    refresh().await;
+    use_value(*guard);
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), ['lock.rs:2:rust-mutex-guard-across-await']);
 });
 
 test('Rust rule flags unwrap in production code only', nativeOnly, async (context) => {
@@ -902,5 +1138,218 @@ func nested(db *sql.DB, enabled bool) (bool, error) {
       'rows.go:29:go-sql-rows-unchecked-err',
       'rows.go:79:go-sql-rows-leaked',
     ]);
+  },
+);
+
+test('C# async Task waits require a recognized receiver in the async body', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Service.cs': `using System;
+using System.Threading.Tasks;
+class Service {
+    async Task<int> Read(Task<int> task) {
+        await Task.Yield();
+        return task.Result;
+    }
+    async Task Wait(global::System.Threading.Tasks.Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+    async Task<int> Inspect(Task<int> task, Other other) {
+        if (task.IsCompletedSuccessfully) return task.Result;
+        Func<int> get = () => task.Result;
+        return other.Result;
+    }
+    int ReadSync(Task<int> task) {
+        return task.Result;
+    }
+    async Task<int> AlreadyAwaited(Task<int> task) {
+        await task;
+        return task.Result;
+    }
+    async Task<int> Reassigned(Task<int> task, Task<int> other) {
+        await task;
+        task = other;
+        return task.Result;
+    }
+}
+`,
+    'Alias.cs': `using System.Threading.Tasks;
+using Task = Vendor.CustomTask;
+class Alias {
+    async System.Threading.Tasks.Task Read(Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+}
+`,
+    'BlockingTests.cs': `using System.Threading.Tasks;
+class BlockingTests {
+    async Task Read(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'Service.cs:6:csharp-sync-task-wait-in-async',
+    'Service.cs:9:csharp-sync-task-wait-in-async',
+    'Service.cs:27:csharp-sync-task-wait-in-async',
+  ]);
+});
+
+test(
+  'Kotlin runBlocking reports direct imported, aliased and qualified calls in suspend functions',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'example.kt': `import kotlinx.coroutines.runBlocking
+
+suspend fun bad() {
+    runBlocking { delay(1) }
+}
+suspend fun qualified() {
+    kotlinx.coroutines.runBlocking { delay(1) }
+}
+suspend fun normal() {
+    delay(1)
+}
+fun bridge() {
+    runBlocking { delay(1) }
+}
+suspend fun deferred() {
+    val work = { runBlocking { delay(1) } }
+}
+`,
+      'alias.kts': `import kotlinx.coroutines.runBlocking as waitFor
+suspend fun call() {
+    waitFor { delay(1) }
+}
+`,
+      'shadow.kt': `import kotlinx.coroutines.runBlocking
+suspend fun withParameter(runBlocking: (() -> Unit) -> Unit) {
+    runBlocking { Unit }
+}
+suspend fun withNamespace(kotlinx: CustomLibrary) {
+    kotlinx.coroutines.runBlocking { Unit }
+}
+`,
+    });
+    const report = await checkPolyglot([directory], 'reliability');
+    assert.equal(report.scannedFiles, 3);
+    const script = path.join(directory, 'alias.kts');
+    assert.equal((await checkPolyglot([script], 'reliability')).scannedFiles, 1);
+    await assert.rejects(checkPolyglot([script], 'performance'), /Expected a directory or a .*\.rb file/);
+    const filtered = await checkPolyglot([directory], 'reliability', (_root, file) => file === script);
+    assert.equal(filtered.scannedFiles, 2);
+    assert.deepEqual(await reliabilityIds(directory), [
+      'alias.kts:3:kotlin-run-blocking-in-suspend',
+      'example.kt:4:kotlin-run-blocking-in-suspend',
+      'example.kt:7:kotlin-run-blocking-in-suspend',
+    ]);
+  },
+);
+
+test('C# Task type parameters shadow the import only in their declared scope', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'Shadowed.cs': `using System.Threading.Tasks;
+class Reader {
+    async System.Threading.Tasks.Task Read<Task>(Task task) where Task : CustomOperation {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+    async Task ReadReal(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+class GenericReader<Task> where Task : CustomOperation {
+    async System.Threading.Tasks.Task Read(Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+    async System.Threading.Tasks.Task ReadReal(System.Threading.Tasks.Task task) {
+        task.Wait();
+        await System.Threading.Tasks.Task.Yield();
+    }
+}
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'Shadowed.cs:8:csharp-sync-task-wait-in-async',
+    'Shadowed.cs:18:csharp-sync-task-wait-in-async',
+  ]);
+});
+
+test('Kotlin import evidence excludes calls with implicit receivers', nativeOnly, async (context) => {
+  const directory = fixture(context, {
+    'bridge.kt': `import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.runBlocking as waitFor
+suspend fun Bridge.work() {
+    runBlocking { Unit }
+    waitFor { Unit }
+    kotlinx.coroutines.runBlocking { Unit }
+}
+class Service : Bridge() {
+    suspend fun work() {
+        runBlocking { Unit }
+    }
+}
+suspend fun work() {
+    runBlocking { Unit }
+}
+`,
+    'receivers.kt': `open class Bridge {
+    fun runBlocking(action: () -> Unit) { action() }
+}
+fun Bridge.waitFor(action: () -> Unit) { action() }
+`,
+  });
+  assert.deepEqual(await reliabilityIds(directory), [
+    'bridge.kt:6:kotlin-run-blocking-in-suspend',
+    'bridge.kt:14:kotlin-run-blocking-in-suspend',
+  ]);
+});
+
+test(
+  'a Kotlin parse error skips only the malformed file and keeps healthy reliability findings',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'invalid.kt': `import kotlinx.coroutines.runBlocking
+suspend fun otherwiseRecognized() {
+    runBlocking { Unit }
+}
+??? broken syntax !!!
+`,
+      'valid.kt': `import kotlinx.coroutines.runBlocking
+suspend fun work() { runBlocking { Unit } }
+`,
+      'Reader.cs': `using System.Threading.Tasks;
+class Reader {
+    async Task Read(Task task) {
+        task.Wait();
+        await Task.Yield();
+    }
+}
+`,
+    });
+    const report = await checkPolyglot([directory], 'reliability');
+    assert.equal(report.scannedFiles, 2);
+    assert.ok(Array.isArray(report.skippedFiles));
+    assert.equal(report.skippedFiles.length, 1);
+    assert.equal(path.basename(report.skippedFiles[0].file), 'invalid.kt');
+    assert.match(report.skippedFiles[0].reason, /invalid or unsupported syntax/);
+    const invalid = await checkPolyglot([path.join(directory, 'invalid.kt')], 'reliability');
+    assert.equal(invalid.scannedFiles, 0);
+    assert.deepEqual(invalid.findings, []);
+    assert.deepEqual(invalid.skippedFiles, report.skippedFiles);
+    assert.deepEqual(
+      report.findings.map((finding) => [path.basename(finding.file), finding.ruleId]),
+      [
+        ['Reader.cs', 'csharp-sync-task-wait-in-async'],
+        ['valid.kt', 'kotlin-run-blocking-in-suspend'],
+      ],
+    );
   },
 );

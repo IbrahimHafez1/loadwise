@@ -8,6 +8,7 @@ import { importedFrom } from '../bindings.js';
 import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
 import { operandsOf } from '../pg-identifier-guards.js';
 import { reportTraced, calledExport, initializerOf, fieldWritesOf, positionalArguments } from './shared.js';
+import { isGuardedOutputToken } from './shell-output-guard.js';
 import type { CallExpression, Expression, Node, ObjectLiteralExpression } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
 
@@ -201,6 +202,22 @@ function untracedPart(input: Expression, context: SecurityRuleContext) {
   );
 }
 
+function hasDefaultShellArgument(argument: Expression): boolean {
+  const value = ts.skipOuterExpressions(argument);
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return true;
+  if (ts.isArrayLiteralExpression(value)) return value.elements.length === 0;
+  if (!ts.isObjectLiteralExpression(value)) return false;
+  return value.properties.every((property) => {
+    if (!ts.isPropertyAssignment(property)) return false;
+    const name = staticPropertyName(property.name);
+    const initializer = ts.skipOuterExpressions(property.initializer);
+    return (
+      (name === 'shell' && initializer.kind === ts.SyntaxKind.TrueKeyword) ||
+      (name === 'stdio' && ts.isStringLiteralLike(initializer))
+    );
+  });
+}
+
 function check(call: CallExpression, context: SecurityRuleContext) {
   for (const argument of shellInputs(call, context)) {
     // `exec(...[command])` runs whatever the spread supplies.
@@ -208,6 +225,13 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     if (!input) continue;
     const trace = context.taint.trace(input, 'shell');
     if (trace) {
+      if (
+        call.arguments[0] === input &&
+        isGuardedOutputToken(input, call, context.checker) &&
+        childProcessExport(call, context) &&
+        call.arguments.slice(1).every(hasDefaultShellArgument)
+      )
+        continue;
       reportTraced(context, input, ruleId, message(trace.label), trace);
       continue;
     }

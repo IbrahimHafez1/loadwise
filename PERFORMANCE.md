@@ -2,6 +2,23 @@
 
 These measurements use the actual CLI on Windows x64. Each section records the Loadwise version it measured and the Node version where known. Older sections were not re-run for later releases. Use the commands below to measure on your own code and hardware.
 
+## Multi-file fix verification
+
+Build the checkout with `npm run build`, then run `node bench/fix-verification.mjs`. To compare revisions, build a second checkout with the same dependency versions and pass `--baseline <second-checkout>/dist/lib/shared/fix.js`. Each scenario runs in a fresh process against 32 background modules. The clean and formatted batches edit eight files. The third scenario introduces a diagnostic in an earlier staged file and requires the verifier to isolate the responsible fix.
+
+The table records a single Windows x64 run using Node 26.13.1 and TypeScript 6.0.3, with project sources resolved directly for the two revisions. Counts cover reads of the fixture's root tsconfig and TypeScript's `beforeProgram` events. Time covers the bulk fix call, including formatting where requested. Peak RSS covers the verifier process over its lifetime and excludes the formatter child.
+
+| Scenario           | Revision   | Config reads | Programs | Time (ms) | Peak RSS (MiB) |
+| ------------------ | ---------- | -----------: | -------: | --------: | -------------: |
+| Clean              | `c07c71f5` |            1 |        2 |       320 |          217.2 |
+| Clean              | `868d4b8b` |            1 |        2 |       292 |          217.6 |
+| Formatted          | `c07c71f5` |            2 |        4 |       856 |          258.8 |
+| Formatted          | `868d4b8b` |            2 |        4 |       861 |          252.0 |
+| Earlier-file error | `c07c71f5` |            6 |       12 |     1,076 |          289.1 |
+| Earlier-file error | `868d4b8b` |            4 |       10 |       820 |          286.7 |
+
+Reusing the before-program across sibling trials saved two config reads and two program builds in the earlier-file split. The comparison checks every accepted ID, refusal reason, and resulting file text, including the required TS2322 diagnostic. The timing and memory values are observations from this machine.
+
 ## Version 0.6.0
 
 Re-measured locally on Windows x64 with Node 26.13.1 and TypeScript 6.0.3, with `LOADWISE_AGENT=0`. The OS file cache was warm and other work was running on the machine, so treat small differences as noise.

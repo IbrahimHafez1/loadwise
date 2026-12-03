@@ -101,9 +101,10 @@ rule:
             - pattern: $ACC = $ACC + $LIT
             - has:
                 field: right
+                kind: binary_expression
                 has:
+                  field: right
                   kind: string_literal
-                  stopBy: end
         - inside:
             kind: method_declaration
             stopBy: end
@@ -136,3 +137,53 @@ rule:
             - kind: lambda_expression
             - kind: class_body
             - kind: method_declaration
+    - any:
+        - inside:
+            kind: method_declaration
+            stopBy:
+              any: [{ kind: lambda_expression }, { kind: class_body }]
+            has:
+              field: parameters
+              has:
+                kind: formal_parameter
+                all:
+                  - has: { field: name, pattern: $STMT }
+                  - has: { field: type, regex: '^java\.sql\.(Statement|PreparedStatement|CallableStatement)$' }
+        - all:
+            - inside:
+                kind: method_declaration
+                stopBy:
+                  any: [{ kind: lambda_expression }, { kind: class_body }]
+                has:
+                  field: parameters
+                  has:
+                    kind: formal_parameter
+                    all:
+                      - has: { field: name, pattern: $STMT }
+                      - has: { field: type, pattern: $TYPE }
+            - inside:
+                kind: program
+                stopBy: end
+                all:
+                  - has:
+                      kind: import_declaration
+                      has:
+                        kind: scoped_identifier
+                        all:
+                          - has: { field: scope, regex: '^java\.sql$' }
+                          - has: { field: name, pattern: $TYPE }
+                  - not:
+                      has:
+                        stopBy: end
+                        any:
+                          - any:
+                              - kind: class_declaration
+                              - kind: interface_declaration
+                              - kind: record_declaration
+                              - kind: enum_declaration
+                            has: { field: name, pattern: $TYPE }
+                          - kind: type_parameter
+                            has: { kind: type_identifier, pattern: $TYPE }
+constraints:
+  STMT: { kind: identifier }
+  TYPE: { regex: '^(Statement|PreparedStatement|CallableStatement)$' }
