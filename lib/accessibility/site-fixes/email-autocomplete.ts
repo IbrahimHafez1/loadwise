@@ -1,3 +1,5 @@
+import os from 'node:os';
+import path from 'node:path';
 import { jsxDocument } from '../jsx-elements.js';
 import { serverTemplateMarker, staticAttributeText, walkElements } from '../markup.js';
 import { templateDocument } from '../template-elements.js';
@@ -22,10 +24,20 @@ function unclearJsx(node: Node): boolean {
   return ts.forEachChild(node, unclearJsx) === true;
 }
 
+// Only the part of the path below the project (or the temp directory) names the page; a user or checkout directory such
+// as the Windows CI account "runneradmin" says nothing about who owns the field.
+function pagePathSegments(entry: LoadedFile): string[] {
+  for (const base of [process.cwd(), os.tmpdir()]) {
+    const relative = path.relative(base, entry.absolute);
+    if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)) return relative.split(/[/\\]+/);
+  }
+  return entry.filename.split(/[/\\]+/);
+}
+
 // A preview is deliberately limited to a single, static email control. The broad diagnostic still covers other forms.
 function insertionOffset(entry: LoadedFile): number | null {
   if (
-    entry.filename.split(/[/\\]+/).some((segment) => ambiguousPurpose.test(segment)) ||
+    pagePathSegments(entry).some((segment) => ambiguousPurpose.test(segment)) ||
     ambiguousPurpose.test(entry.text) ||
     serverTemplateMarker.test(entry.text)
   )
