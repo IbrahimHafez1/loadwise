@@ -1,7 +1,9 @@
 // After-edit hook for AI coding agents: runs the project's local loadwise on the files the agent just edited.
-// `node check-edited-file.mjs [claude|gemini|codex]` selects the tool's payload and response format.
+// `node check-edited-file.mjs [claude|gemini|codex|copilot|cursor|devin|cline-cli|cline]` selects the tool's payload and response format.
 // The hook exits 0 on checker failures and emits diagnostics only when enabled.
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 const SOURCE_EXTENSIONS = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']);
@@ -27,6 +29,16 @@ const MAX_TIMEOUT_MS = 2 ** 31 - 1;
 const MAX_OUTPUT_BYTES = 16 * 1024 * 1024;
 const CONCURRENT_CHECKERS = 2;
 const WINDOWS_TREE_KILL_TIMEOUT_MS = 500;
+// GitHub Copilot reads Claude Code hook files too, so one edit can start this script twice; a repeat within this
+// window for identical file content is skipped. LOADWISE_HOOK_DEDUPE_MS=0 turns it off.
+const DEFAULT_DEDUPE_WINDOW_MS = 10_000;
+const MARKER_RETENTION_MS = 60_000;
+// Copilot caps `additionalContext` at 10 KB.
+const COPILOT_CONTEXT_BYTES = 10_000;
+// Cline caps hook context at 50,000 characters.
+const CLINE_CONTEXT_CHARACTERS = 50_000;
+// Cline reports every tool; only tools that change files are checked.
+const CLINE_EDIT_TOOL = /edit|write|replace|patch|create/i;
 const interruptionSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const activeCheckers = new Set();
 let interrupted = false;
@@ -290,18 +302,84 @@ function patchedFiles(patch) {
   return files;
 }
 
+function parseToolInput(value) {
+  let parsed = value;
+  // Copilot sometimes sends the arguments object as a JSON string.
+  if (typeof parsed === 'string') {
+    try {
+      parsed = JSON.parse(parsed);
+    } catch {
+      return undefined;
+    }
+  }
+  return typeof parsed === 'object' && parsed !== null ? parsed : undefined;
+}
+
+function editedPath(toolInput) {
+  return toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? toolInput?.target_file;
+}
+
+function truncateUtf8(text, maxBytes) {
+  if (Buffer.byteLength(text) <= maxBytes) return text;
+  return (
+    Buffer.from(text)
+      .subarray(0, maxBytes)
+      .toString('utf8')
+      .replace(/\uFFFD+$/, '') + '\n[truncated]'
+  );
+}
+
 // Each agent tool sends its own hook payload and reads its own response shape. The checks and the feedback text
 // are the same for every tool; an adapter only finds the edited files and wraps the text.
 const adapters = {
   // https://code.claude.com/docs/en/hooks (PostToolUse)
+  // Copilot can also run this hook from .claude/settings.json, so the other path keys are accepted.
   claude: {
-    editedFiles: (input) => [input?.tool_input?.file_path],
+    editedFiles: (input) => [editedPath(parseToolInput(input?.tool_input))],
     envelope: (feedback) => ({ decision: 'block', reason: feedback }),
   },
   // https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md (AfterTool)
   gemini: {
     editedFiles: (input) => [input?.tool_input?.file_path],
     envelope: (feedback) => ({ hookSpecificOutput: { additionalContext: feedback } }),
+  },
+  // https://docs.github.com/en/copilot/reference/hooks-reference (postToolUse)
+  copilot: {
+    editedFiles: (input) => [editedPath(parseToolInput(input?.toolArgs ?? input?.tool_input))],
+    envelope: (feedback) => ({ additionalContext: truncateUtf8(feedback, COPILOT_CONTEXT_BYTES) }),
+  },
+  // https://docs.grok.com/build/agents-window/hooks (postToolUse; its path key is undocumented)
+  cursor: {
+    editedFiles: (input) => [editedPath(parseToolInput(input?.tool_input))],
+    envelope: (feedback) => ({ additional_context: feedback }),
+  },
+  // https://docs.devin.ai/cli/extensibility/hooks/lifecycle-hooks (PostToolUse; its path key is undocumented)
+  devin: {
+    editedFiles: (input) => {
+      const toolInput = parseToolInput(input?.tool_input);
+      const directPath = editedPath(toolInput);
+      if (directPath) return [directPath];
+      return Object.values(toolInput ?? {}).flatMap((value) => patchedFiles(value));
+    },
+    envelope: (feedback) => ({ hookSpecificOutput: { hookEventName: 'PostToolUse', additionalContext: feedback } }),
+  },
+  // Cline CLI and SDK: https://github.com/cline/cline (sdk/examples/hooks/README.md)
+  'cline-cli': {
+    editedFiles: (input) =>
+      CLINE_EDIT_TOOL.test(String(input?.tool_result?.name))
+        ? [editedPath(parseToolInput(input?.tool_result?.input))]
+        : [],
+    envelope: (feedback) => ({ context: feedback.slice(0, CLINE_CONTEXT_CHARACTERS) }),
+  },
+  // Cline VS Code extension: https://github.com/cline/cline (.clinerules/hooks/README.md)
+  cline: {
+    editedFiles: (input) => {
+      const call = input?.postToolUse;
+      return CLINE_EDIT_TOOL.test(String(call?.tool ?? call?.toolName))
+        ? [editedPath(parseToolInput(call?.parameters))]
+        : [];
+    },
+    envelope: (feedback) => ({ cancel: false, contextModification: feedback.slice(0, CLINE_CONTEXT_CHARACTERS) }),
   },
   // https://developers.openai.com/codex/hooks (PostToolUse)
   codex: {
@@ -319,6 +397,43 @@ function hookDeadline() {
   return Date.now() + timeoutMs;
 }
 
+function dedupeWindowMs() {
+  const configured = process.env.LOADWISE_HOOK_DEDUPE_MS;
+  const parsed = configured === undefined ? DEFAULT_DEDUPE_WINDOW_MS : Number(configured);
+  return Number.isInteger(parsed) && parsed >= 0 ? parsed : DEFAULT_DEDUPE_WINDOW_MS;
+}
+
+// True when another run of this script already took this exact edit (same absolute file, same content) recently.
+function isRepeatedEdit(filePath, cwd) {
+  const windowMs = dedupeWindowMs();
+  if (windowMs === 0) return false;
+  try {
+    const absolute = fs.realpathSync.native(path.resolve(cwd ?? process.cwd(), filePath));
+    const key = createHash('sha256').update(absolute).update('\0').update(fs.readFileSync(absolute)).digest('hex');
+    const directory = process.env.LOADWISE_HOOK_MARKER_DIR ?? path.join(os.tmpdir(), 'loadwise-hook');
+    fs.mkdirSync(directory, { recursive: true });
+    for (const name of fs.readdirSync(directory)) {
+      const stale = Date.now() - fs.statSync(path.join(directory, name)).mtimeMs > MARKER_RETENTION_MS;
+      if (stale) fs.rmSync(path.join(directory, name), { force: true });
+    }
+    const marker = path.join(directory, key.slice(0, 32));
+    try {
+      // `wx` makes the claim atomic when two hooks start together.
+      fs.writeFileSync(marker, '', { flag: 'wx' });
+      return false;
+    } catch (error) {
+      if (error?.code !== 'EEXIST') return false;
+    }
+    if (Date.now() - fs.statSync(marker).mtimeMs >= windowMs) {
+      fs.utimesSync(marker, new Date(), new Date());
+      return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function main() {
   const adapter = adapters[process.argv[2] ?? 'claude'];
   if (!adapter) return;
@@ -328,6 +443,7 @@ async function main() {
   const feedback = [];
   for (const filePath of files) {
     if (interrupted) return;
+    if (isRepeatedEdit(filePath, input?.cwd)) continue;
     const result = await checkEditedFile(filePath, input?.cwd, deadline);
     if (result) feedback.push(formatFeedback(result.projectRoot, result.relativeFile, result.findings));
   }

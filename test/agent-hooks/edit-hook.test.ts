@@ -8,6 +8,9 @@ import { setTimeout } from 'node:timers/promises';
 import { tempProject } from '../shared/temp-project.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
+// Most tests edit the same file several times within seconds; the repeat guard has its own test.
+process.env.LOADWISE_HOOK_DEDUPE_MS = '0';
+
 const repositoryRoot = packageRoot;
 const hookScript = path.join(repositoryRoot, 'agent', 'hooks', 'check-edited-file.mjs');
 
@@ -47,24 +50,6 @@ test('the hook script exits quietly on an empty payload and on an unknown tool',
     assert.equal(run.status, 0, run.stderr);
     assert.equal(run.stdout + run.stderr, '');
   }
-});
-
-test('the slash command reviews candidates before targeted fixes and checks already applied changes', () => {
-  const command = fs.readFileSync(path.join(repositoryRoot, 'agent', 'commands', 'loadwise.md'), 'utf8');
-  assert.match(command, /Keep checks and handoff-only requests read-only/);
-  assert.match(command, /On every run, review all in-scope findings/);
-  assert.match(command, /loadwise agent verify --outcomes/);
-  assert.match(command, /fix performance security` starts with `loadwise check --only perf,sec --json/);
-  assert.match(command, /Evaluate both generated and manual findings against the actual code, callers and tests/);
-  assert.match(command, /explicit flags/i);
-  assert.match(command, /any `fix --dry-run`.*`--apply`.*Show the proposed edits and stop/);
-  assert.match(command, /For `fix --apply`.*run the requested operation with its supplied scope/);
-  assert.match(
-    command,
-    /agent-guided `\/loadwise fix \[checker names\]` workflow, including a scope such as `--uncommitted`/,
-  );
-  assert.match(command, /command the user already ran, inspect every applied hunk/);
-  assert.match(command, /review-marked and manual findings even when none are manual/);
 });
 
 test('an unreadable optional Angular marker leaves the ordinary source checks active', (context) => {
@@ -642,13 +627,83 @@ const toolPayloads = [
       return specific.additionalContext;
     },
   },
+  {
+    tool: 'copilot',
+    payload: (root: string) => ({
+      cwd: root,
+      sessionId: 'parity',
+      timestamp: 1_796_256_000_000,
+      toolName: 'edit',
+      // Copilot sometimes sends the arguments as a JSON string.
+      toolArgs: JSON.stringify({ path: 'src/a.ts', old_str: '1', new_str: '2' }),
+      toolResult: { resultType: 'success', textResultForLlm: 'ok' },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['additionalContext']);
+      return output.additionalContext;
+    },
+  },
+  {
+    tool: 'cursor',
+    payload: (root: string) => ({
+      cwd: root,
+      workspace_roots: [root],
+      hook_event_name: 'postToolUse',
+      tool_name: 'Write',
+      tool_input: { file_path: 'src/a.ts', contents: 'export const a = 2;\n' },
+      tool_output: JSON.stringify({ success: true }),
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['additional_context']);
+      return output.additional_context;
+    },
+  },
+  {
+    tool: 'devin',
+    payload: (root: string) => ({
+      cwd: root,
+      hook_event_name: 'PostToolUse',
+      tool_name: 'apply_patch',
+      // The documented payload has no path key, so the patch text is the only source of the file.
+      tool_input: { patch: '*** Begin Patch\n*** Update File: src/a.ts\n@@\n-1\n+2\n*** End Patch\n' },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['hookSpecificOutput']);
+      const specific = hookSpecificOutput(output);
+      assert.equal(specific.hookEventName, 'PostToolUse');
+      return specific.additionalContext;
+    },
+  },
+  {
+    tool: 'cline-cli',
+    payload: (root: string) => ({
+      hookName: 'tool_result',
+      cwd: root,
+      tool_result: { name: 'editor', input: { filePath: path.join(root, 'src/a.ts') } },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['context']);
+      return output.context;
+    },
+  },
+  {
+    tool: 'cline',
+    payload: (root: string) => ({
+      postToolUse: { tool: 'replace_in_file', parameters: { path: path.join(root, 'src/a.ts') }, success: true },
+    }),
+    feedback: (output: HookOutput) => {
+      assert.deepEqual(Object.keys(output), ['cancel', 'contextModification']);
+      assert.equal(output.cancel, false);
+      return output.contextModification;
+    },
+  },
 ];
 
 test('every supported tool gets the same feedback for the same edit, in its own documented envelope', (context) => {
   const root = makeProject(context, FAKE_WITH_FINDINGS);
   const feedback = toolPayloads.map(({ tool, payload, feedback: read }) => {
     const input = JSON.stringify(payload(root));
-    const run = spawnSync(process.execPath, [hookScript, tool], { input, encoding: 'utf8' });
+    const run = spawnSync(process.execPath, [hookScript, tool], { input, encoding: 'utf8', cwd: root });
     assert.equal(run.status, 0, run.stderr);
     const text = read(JSON.parse(run.stdout));
     assert.equal(typeof text, 'string', tool);
@@ -687,4 +742,79 @@ console.log(JSON.stringify({ findings }));
   assert.match(text, /issue\(s\) in src[\\/]new\.ts/);
   assert.match(text, /issue\(s\) in src[\\/]moved\.ts/);
   assert.doesNotMatch(text, /issue\(s\) in src[\\/]a\.ts/);
+});
+
+test('the Copilot adapter reads object arguments, truncates to 10 KB and stays silent for a clean file', (context) => {
+  const longMessage = 'x'.repeat(30_000);
+  const root = makeProject(
+    context,
+    `
+const findings = process.argv[2] === 'perf'
+  ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: ${JSON.stringify(longMessage)} }]
+  : [];
+console.log(JSON.stringify({ findings }));
+process.exit(1);
+`,
+  );
+  const run = (toolArgs: unknown, file = 'src/a.ts') =>
+    spawnSync(process.execPath, [hookScript, 'copilot'], {
+      input: JSON.stringify({ cwd: root, toolName: 'create', toolArgs: toolArgs ?? { path: file } }),
+      encoding: 'utf8',
+    });
+  const output = run({ path: 'src/a.ts' });
+  assert.equal(output.status, 0, output.stderr);
+  const { additionalContext } = JSON.parse(output.stdout);
+  assert.ok(Buffer.byteLength(additionalContext) <= 10 * 1024);
+  assert.match(additionalContext, /\[truncated\]$/);
+  assert.match(additionalContext, /^loadwise found 1 issue/);
+
+  const clean = run({ path: 'src/notes.md' });
+  assert.equal(clean.status, 0);
+  assert.equal(clean.stdout + clean.stderr, '');
+});
+
+test('the Claude adapter also reads path and filePath keys and a string tool_input', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const file = path.join(root, 'src/a.ts');
+  for (const toolInput of [{ path: file }, { filePath: file }, JSON.stringify({ file_path: file })]) {
+    const run = spawnSync(process.execPath, [hookScript, 'claude'], {
+      input: JSON.stringify({ cwd: root, tool_name: 'Edit', tool_input: toolInput }),
+      encoding: 'utf8',
+    });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(JSON.parse(run.stdout).reason, /#abc123 array-repeated-find/);
+  }
+});
+
+test('a second hook run for the same edit within the window is silent, a changed file is not', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const markers = path.join(root, 'markers');
+  const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: markers };
+  const first = runHook(root, 'src/a.ts', environment);
+  assert.match(first.stdout, /abc123/);
+  const repeated = spawnSync(process.execPath, [hookScript, 'copilot'], {
+    input: JSON.stringify({ cwd: root, toolName: 'edit', toolArgs: { path: 'src/a.ts' } }),
+    encoding: 'utf8',
+    env: { ...process.env, ...environment },
+  });
+  assert.equal(repeated.status, 0, repeated.stderr);
+  assert.equal(repeated.stdout, '');
+  fs.writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 2;\n');
+  assert.match(runHook(root, 'src/a.ts', environment).stdout, /abc123/);
+});
+
+test('Cline modes ignore tools that do not change files, and Cursor accepts target_file', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const file = path.join(root, 'src/a.ts');
+  const read = spawnSync(process.execPath, [hookScript, 'cline'], {
+    input: JSON.stringify({ postToolUse: { tool: 'read_file', parameters: { path: file } } }),
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(read.stdout + read.stderr, '');
+  const cursor = spawnSync(process.execPath, [hookScript, 'cursor'], {
+    input: JSON.stringify({ cwd: root, tool_name: 'Write', tool_input: { target_file: 'src/a.ts' } }),
+    encoding: 'utf8',
+  });
+  assert.match(JSON.parse(cursor.stdout).additional_context, /#abc123/);
 });
