@@ -93,7 +93,6 @@ function compatibleSnapshotKey({ ruleId, fix }: Finding): string | undefined {
 export {
   compatibleSnapshotKey,
   boundedSnapshotReader,
-  snapshotByteLimit,
   editorSnapshotFileLimit,
   resolveSourceSnapshot,
   sourceHash,

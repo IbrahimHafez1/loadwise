@@ -7,7 +7,9 @@ import { pathToFileURL } from 'node:url';
 import type { TestContext } from 'node:test';
 import { isRecord } from '../../lib/shared/system/is-record.js';
 import { notifyEditor } from '../../lib/shared/agent/notify-editor.js';
-import { snapshotByteLimit, editorSnapshotFileLimit, sourceHash } from '../../lib/shared/fix/fix-source-snapshot.js';
+import { editorSnapshotFileLimit, sourceHash } from '../../lib/shared/fix/fix-source-snapshot.js';
+
+const snapshotByteLimit = 8 * 1024 * 1024;
 import { projectMembership } from '../../lib/shared/fix/fix-project-membership.js';
 import { startLspClient, until } from './lsp-client.js';
 import type { LspClient } from './lsp-client.js';
