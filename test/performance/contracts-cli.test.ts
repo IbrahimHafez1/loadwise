@@ -1,14 +1,17 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
+import childProcess, { execFileSync, spawnSync } from 'node:child_process';
+import { syncBuiltinESMExports } from 'node:module';
 import { describe, test, type TestContext } from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import type { Finding } from '../../lib/shared/types.js';
 import type { FileMap } from '../types/project-files.js';
 import { compareOpenApi } from '../../lib/performance/contracts/openapi.js';
+import { checkContracts } from '../../lib/performance/contracts/cli.js';
 
 interface ContractsReport {
+  scannedFiles: number;
   findings: Finding[];
   incomplete?: true;
 }
@@ -70,8 +73,636 @@ function contracts(root: string, ...args: string[]) {
   return { code: run.status, stderr: run.stderr, report };
 }
 
+function withUnavailableBaseline(context: TestContext, files: string[], run: () => void): void {
+  const originalExec = childProcess.execFileSync;
+  const targets = new Set(files.map((file) => ':./' + file));
+  const mock = context.mock.method(childProcess, 'execFileSync', (...call: Parameters<typeof originalExec>) => {
+    const [command, args] = call;
+    if (command === 'git' && args?.[0] === 'show' && targets.has(args[1].slice(args[1].indexOf(':'))))
+      throw new Error('baseline blob fixture unavailable');
+    return originalExec(...call);
+  });
+  syncBuiltinESMExports();
+  try {
+    run();
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
+}
+
 const ruleLines = ({ report }: { report: ContractsReport }) =>
   report.findings.map(({ ruleId, file }) => `${ruleId} ${file}`).sort();
+
+test('tRPC contracts compare composed routes and only proven validator changes', (context) => {
+  const entry = `
+    import { initTRPC } from '@trpc/server';
+    import { z } from 'zod';
+    const t = initTRPC.create();
+    const orders = t.router({
+      get: t.procedure.input(z.literal('public')).query(() => null),
+      old: t.procedure.query(() => null),
+      uncertain: t.procedure.input(customValidator()).query(() => null),
+    });
+    export const appRouter = t.mergeRouters(t.router({ orders }), t.router({ ping: t.procedure.query(() => 'ok') }));
+  `;
+  const before = entry.replace("z.literal('public')", 'z.string()');
+  const after = entry.replace('old: t.procedure', 'added: t.procedure');
+  const root = repository(context, { 'router.ts': before }, { 'router.ts': after });
+  const result = contracts(root);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(result.report.findings.map(({ ruleId }) => ruleId).sort(), [
+    'api-removed-operation',
+    'api-type-changed',
+  ]);
+  assert.match(result.report.findings[0].message + result.report.findings[1].message, /orders\.old/);
+  assert.match(result.stderr, /orders\.uncertain.*unknown/);
+});
+
+test('tRPC and Protobuf report removed operations before and after staging file deletions', (context) => {
+  const root = repository(
+    context,
+    {
+      'router.ts':
+        "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); " +
+        'export const appRouter = t.router({ get: t.procedure.query(() => null) });',
+      'service.proto': 'syntax = "proto3"; service Orders { rpc Get (Order) returns (Order); }',
+    },
+    {},
+  );
+  fs.unlinkSync(path.join(root, 'router.ts'));
+  fs.unlinkSync(path.join(root, 'service.proto'));
+  const beforeStaging = contracts(root);
+  assert.equal(beforeStaging.code, 1, beforeStaging.stderr);
+  assert.equal(beforeStaging.report.scannedFiles, 2);
+  assert.deepEqual(ruleLines(beforeStaging), [
+    'api-removed-operation router.ts',
+    'api-removed-operation service.proto',
+  ]);
+  git(root, 'add', '-u');
+  assert.deepEqual(contracts(root), beforeStaging);
+});
+
+test('malformed tRPC and Protobuf files report unavailable evidence without claiming missing operations', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); " +
+    'export const appRouter = t.router({ get: t.procedure.query(() => null) });';
+  const proto = 'syntax = "proto3"; service Orders { rpc Get (Order) returns (Order); }';
+  const root = repository(
+    context,
+    { 'router.ts': router, 'service.proto': proto },
+    {
+      'router.ts': router.replace('{ get: t.procedure.query(() => null) });', '{'),
+      'service.proto': proto.replace('rpc Get (Order) returns (Order); }', ''),
+    },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(result.report.incomplete, true);
+  assert.deepEqual(result.report.findings, []);
+  assert.match(result.stderr, /router\.ts:.*tRPC.*invalid syntax/);
+  assert.match(result.stderr, /Skipped service\.proto: Unclosed block/);
+});
+
+test('Protobuf contracts compare field numbers and RPCs using revision-local imports', (context) => {
+  const service = `syntax = "proto3"; package example; import "types.proto";
+    service Orders { rpc Get (Order) returns (Order); rpc Delete (Order) returns (Order); }`;
+  const before = 'syntax = "proto3"; package example; message Order { string id = 1; string old = 2; }';
+  const after = 'syntax = "proto3"; package example; message Order { int32 id = 1; reserved 2; string added = 3; }';
+  const root = repository(
+    context,
+    { 'service.proto': service, 'types.proto': before },
+    { 'service.proto': service.replace('rpc Delete (Order) returns (Order);', ''), 'types.proto': after },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(ruleLines(result), ['api-removed-operation service.proto', 'api-type-changed types.proto']);
+  fs.unlinkSync(path.join(root, 'types.proto'));
+  const missing = contracts(root);
+  assert.equal(missing.code, 2, missing.stderr);
+  assert.equal(missing.report.incomplete, true);
+  assert.match(missing.stderr, /types\.proto.*unavailable/);
+  assert.deepEqual(ruleLines(missing), ['api-removed-operation service.proto']);
+});
+
+test('malformed Protobuf service members mark incomplete without inventing RPC removals', (context) => {
+  const proto =
+    'syntax = "proto3"; service Orders { ; option deprecated = true; rpc Get (Order) returns (Order) { option deprecated = true; } }';
+  const unaffected = 'syntax = "proto3"; service Health { rpc Check (Status) returns (Status); }';
+  const root = repository(
+    context,
+    { 'service.proto': proto, 'health.proto': unaffected },
+    {
+      'service.proto': proto.replace('rpc Get', 'rpcx Get'),
+      'health.proto': unaffected.replace('rpc Check (Status) returns (Status);', ''),
+    },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 2, result.stderr);
+  assert.equal(result.report.incomplete, true);
+  assert.match(result.stderr, /service\.proto.*service member/i);
+  assert.deepEqual(ruleLines(result), ['api-removed-operation health.proto']);
+});
+
+test('Protobuf preserves an RPC with the same qualified name moved to a new file', (context) => {
+  const declaration = 'rpc Get (Order) returns (Order);';
+  const root = repository(
+    context,
+    {
+      'old.proto': `syntax = "proto3"; package shop; service Orders { ${declaration} rpc Delete (Order) returns (Order); }`,
+    },
+    {
+      'moved.proto': `syntax = "proto3"; package shop; service Orders { ${declaration} }`,
+      'other.proto': 'syntax = "proto3"; package other; service Orders { rpc Delete (Order) returns (Order); }',
+    },
+  );
+  fs.unlinkSync(path.join(root, 'old.proto'));
+  const result = contracts(root);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(ruleLines(result), ['api-removed-operation old.proto']);
+  assert.match(result.report.findings[0].message, /shop\.Orders\.Delete/);
+  git(root, 'add', '.');
+  assert.deepEqual(contracts(root), result);
+});
+
+test('Protobuf recognizes RPC moves between existing files with and without file deletion', (context) => {
+  const old =
+    'package shop; service Orders { rpc Get (Order) returns (Order); rpc Delete (Order) returns (Order); } service Legacy { rpc Ping (Order) returns (Order); }';
+  const survivor = 'package shop; service Bundle {}';
+  const root = repository(
+    context,
+    { 'first.proto': old, 'second.proto': survivor },
+    {
+      'first.proto': 'package shop; service Legacy { rpc Ping (Order) returns (Order); }',
+      'second.proto': survivor + ' service Orders { rpc Get (Order) returns (Order); }',
+    },
+  );
+  const moved = contracts(root);
+  assert.equal(moved.code, 1, moved.stderr);
+  assert.deepEqual(ruleLines(moved), ['api-removed-operation first.proto']);
+  assert.match(moved.report.findings[0].message, /shop\.Orders\.Delete/);
+
+  fs.unlinkSync(path.join(root, 'first.proto'));
+  const deleted = contracts(root);
+  assert.equal(deleted.code, 1, deleted.stderr);
+  assert.equal(deleted.report.findings.length, 2);
+  assert.ok(deleted.report.findings.every(({ message }) => !message.includes('shop.Orders.Get')));
+  assert.ok(deleted.report.findings.some(({ message }) => message.includes('shop.Legacy.Ping')));
+});
+
+test('an existing Protobuf identity in another edited tree does not prove a move', (context) => {
+  const source = 'package shop; service Orders { rpc Get (Order) returns (Order); }';
+  const root = repository(
+    context,
+    { 'one/orders.proto': source, 'two/orders.proto': source },
+    { 'one/orders.proto': 'package shop; service Orders {}', 'two/orders.proto': source + '\n// unrelated edit' },
+  );
+  const report = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.deepEqual(ruleLines({ report }), ['api-removed-operation one/orders.proto']);
+});
+
+test('Protobuf requires a unique move within the source directory', (context) => {
+  const text = 'package shop; service Orders { rpc Get (Order) returns (Order); }';
+  const empty = 'package shop; service Orders {}';
+  const root = repository(context, { 'one/old.proto': text }, { 'one/old.proto': empty, 'two/new.proto': text });
+  const report = () => checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.deepEqual(ruleLines({ report: report() }), ['api-removed-operation one/old.proto']);
+
+  write(root, 'one/new.proto', text);
+  assert.deepEqual(ruleLines({ report: report() }), []);
+  write(root, 'one/another.proto', text);
+  assert.deepEqual(ruleLines({ report: report() }), ['api-removed-operation one/old.proto']);
+});
+
+test('tRPC recognizes a uniquely matched moved router with revision-local imports', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const router =
+    "import { t } from './factory'; export const appRouter = t.router({ get: t.procedure.query(() => null) });";
+  const moved = router.replace('./factory', '../factory');
+  const root = repository(context, { 'factory.ts': factory, 'router.ts': router }, { 'server/router.ts': moved });
+  fs.unlinkSync(path.join(root, 'router.ts'));
+  const result = contracts(root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(result.report.findings, []);
+
+  write(root, 'server/another.ts', moved);
+  const ambiguous = contracts(root);
+  assert.equal(ambiguous.code, 1, ambiguous.stderr);
+  assert.deepEqual(ruleLines(ambiguous), ['api-removed-operation router.ts']);
+});
+
+test('tRPC recognizes a new router export in an existing destination but not a pre-existing export', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const api = t.router({ get: t.procedure.query(() => null) });";
+  const destination = 'export const other = 1;';
+  const moved = repository(
+    context,
+    { 'old.ts': router, 'existing.ts': destination },
+    { 'existing.ts': destination + '\n' + router },
+  );
+  fs.unlinkSync(path.join(moved, 'old.ts'));
+  assert.deepEqual(checkContracts({ cwd: moved, ref: 'HEAD' }).findings, []);
+
+  const unrelated = repository(
+    context,
+    { 'old.ts': router, 'existing.ts': router },
+    { 'existing.ts': router + '\n' + destination },
+  );
+  fs.unlinkSync(path.join(unrelated, 'old.ts'));
+  const report = checkContracts({ cwd: unrelated, ref: 'HEAD' });
+  assert.deepEqual(ruleLines({ report }), ['api-removed-operation old.ts']);
+});
+
+test('tRPC only treats a same-file export rename as unchanged when the full route contract matches', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; import { z } from 'zod'; const t = initTRPC.create(); export const appRouter = t.router({ get: t.procedure.input(z.string()).query(() => null) });";
+  const renamed = router.replace('appRouter', 'renamedRouter');
+  const root = repository(context, { 'router.ts': router }, { 'router.ts': renamed });
+  const result = contracts(root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.deepEqual(result.report.findings, []);
+
+  write(root, 'router.ts', renamed.replace('z.string()', 'z.string().min(3)'));
+  const narrowed = contracts(root);
+  assert.equal(narrowed.code, 1, narrowed.stderr);
+  assert.deepEqual(ruleLines(narrowed), ['api-removed-operation router.ts']);
+});
+
+test('tRPC distinguishes unavailable router imports from unsupported input validators', (context) => {
+  const t = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const entry =
+    "import { t } from './factory'; import { orders } from './orders'; export const appRouter = t.router({ orders, old: t.procedure.query(() => null), uncertain: t.procedure.input(custom()).query(() => null) });";
+  const orders =
+    "import { t } from './factory'; export const orders = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'factory.ts': t, 'app.ts': entry, 'orders.ts': orders },
+    { 'orders.ts': 'export const orders = {' },
+  );
+  const malformed = contracts(root);
+  assert.equal(malformed.code, 2, malformed.stderr);
+  assert.equal(malformed.report.incomplete, true);
+  assert.match(malformed.stderr, /app\.ts:.*orders\.ts.*invalid syntax/);
+  fs.unlinkSync(path.join(root, 'orders.ts'));
+  write(root, 'app.ts', entry.replace('old: t.procedure.query(() => null), ', ''));
+  const missing = contracts(root);
+  assert.equal(missing.code, 2, missing.stderr);
+  assert.equal(missing.report.incomplete, true);
+  assert.match(missing.stderr, /app\.ts:.*orders.*unavailable/);
+  assert.ok(
+    missing.report.findings.some(({ file, message }) => file === 'app.ts' && message.includes('appRouter.old')),
+  );
+});
+
+test('tRPC reports missing modules discovered only through a renamed export', (context) => {
+  const before =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const appRouter = t.router({ get: t.procedure.query(() => null) });";
+  const after = "import { create } from './missing'; export const renamedRouter = create({});";
+  const root = repository(context, { 'api.ts': before }, { 'api.ts': after });
+  const stderr = context.mock.method(console, 'error', () => {});
+  const result = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(result.findings, []);
+  assert.match(String(stderr.mock.calls[0].arguments[0]), /api\.ts:.*\.\/missing.*unavailable/);
+});
+
+test('tRPC compares roots written entirely with factory aliases', (context) => {
+  const factory = String.raw`import { \u0069nitTRPC as initialize } from '@trpc/\u0073erver';
+      const t = initialize.create(); export const make = t.router, proc = t.procedure;`;
+  const before = "import { make, proc } from './factory'; export const api = make({ get: proc.query(() => null) });";
+  const root = repository(
+    context,
+    { 'api.ts': before, 'factory.ts': factory },
+    { 'api.ts': before.replace('get:', 'list:') },
+  );
+  const result = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.deepEqual(ruleLines({ report: result }), ['api-removed-operation api.ts']);
+});
+
+test('ordinary TypeScript changes do not read unrelated working-tree source for tRPC discovery', (context) => {
+  const root = repository(
+    context,
+    { 'changed.ts': 'export const before = 1;', 'unchanged.ts': 'export const stable = 1;' },
+    { 'changed.ts': 'export const after = 2;' },
+  );
+  const reads = context.mock.method(fs, 'readFileSync');
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, undefined);
+  assert.ok(!reads.mock.calls.some(({ arguments: [file] }) => file === path.join(root, 'unchanged.ts')));
+});
+
+test('plain marker text in baseline TypeScript does not trigger tRPC discovery', (context) => {
+  const root = repository(
+    context,
+    { 'changed.ts': 'export const before = "@trpc/server";', 'untouched.ts': 'export const stable = 1;' },
+    { 'changed.ts': 'export const after = 2;' },
+  );
+  const reads = context.mock.method(fs, 'readFileSync');
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, undefined);
+  assert.ok(!reads.mock.calls.some(({ arguments: [file] }) => file === path.join(root, 'untouched.ts')));
+});
+
+test('unreadable unchanged baseline roots are incomplete when their dependencies change', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const root = repository(
+    context,
+    {
+      'api.ts': "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) });",
+      'factory.ts': factory,
+      'api.proto': 'import "types.proto"; service Orders { rpc Get (Order) returns (Order); }',
+      'types.proto': 'message Order { string id = 1; }',
+    },
+    {
+      'factory.ts': factory + '\n// changed',
+      'types.proto': 'message Order { int32 id = 1; }',
+    },
+  );
+  const stderr = context.mock.method(console, 'error', () => {});
+  withUnavailableBaseline(context, ['api.ts', 'api.proto'], () => {
+    assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+    const notices = stderr.mock.calls.map(({ arguments: [message] }) => String(message));
+    assert.ok(notices.some((notice) => /api\.ts.*baseline.*unavailable/i.test(notice)));
+    assert.ok(notices.some((notice) => /api\.proto.*baseline.*unavailable/i.test(notice)));
+  });
+});
+
+test('an unreadable tRPC factory produces incomplete coverage even when neither router inventory can be built', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const entry = "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(context, { 'factory.ts': factory, 'api.ts': entry }, { 'api.ts': entry + '\n// changed' });
+  const file = path.join(root, 'factory.ts');
+  const readFile = fs.readFileSync;
+  context.mock.method(fs, 'readFileSync', (...call: Parameters<typeof readFile>) => {
+    if (call[0] === file) throw new Error('worktree fixture unavailable');
+    return readFile(...call);
+  });
+  const stderr = context.mock.method(console, 'error', () => {});
+  withUnavailableBaseline(context, ['factory.ts'], () => {
+    const result = checkContracts({ cwd: root, ref: 'HEAD' });
+    assert.equal(result.incomplete, true);
+    assert.ok(
+      stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*factory.*unavailable/i.test(String(message))),
+    );
+  });
+});
+
+test('an unreadable unchanged worktree router marks its changed dependency comparison incomplete', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const api = "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'factory.ts': factory, 'api.ts': api },
+    { 'factory.ts': factory + '\n// changed' },
+  );
+  const file = path.join(root, 'api.ts');
+  const readFile = fs.readFileSync;
+  context.mock.method(fs, 'readFileSync', (...call: Parameters<typeof readFile>) => {
+    if (call[0] === file) throw new Error('worktree fixture unavailable');
+    return readFile(...call);
+  });
+  const stderr = context.mock.method(console, 'error', () => {});
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+  assert.ok(
+    stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*source.*unavailable/i.test(String(message))),
+  );
+});
+
+test('a malformed tRPC factory is reported even when neither router inventory can be built', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = ;";
+  const api = "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'factory.ts': factory, 'api.ts': api },
+    { 'factory.ts': factory + '\n// changed' },
+  );
+  const stderr = context.mock.method(console, 'error', () => {});
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+  assert.ok(
+    stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*factory\.ts.*invalid syntax/i.test(String(message))),
+  );
+});
+
+test('a malformed root with a provable imported tRPC factory marks comparison incomplete', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const api =
+    "import { t } from './factory'; export const api = t.router({ get: t.procedure.query(() => null) }); const broken = ;";
+  const root = repository(context, { 'factory.ts': factory, 'api.ts': api }, { 'api.ts': api + '\n// changed' });
+  const stderr = context.mock.method(console, 'error', () => {});
+  const result = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(result.incomplete, true);
+  assert.deepEqual(result.findings, []);
+  assert.ok(stderr.mock.calls.some(({ arguments: [message] }) => /api\.ts.*invalid syntax/i.test(String(message))));
+});
+
+test('an unrelated malformed helper call is not tRPC factory evidence', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const api = t.router({});";
+  const config = "import { helper } from './helper'; export const value = helper();";
+  const helper = 'export const helper = ;';
+  const root = repository(
+    context,
+    { 'api.ts': router, 'config.ts': config, 'helper.ts': helper },
+    { 'helper.ts': helper + '\n// changed' },
+  );
+  const result = checkContracts({ cwd: root, ref: 'HEAD' });
+  assert.equal(result.incomplete, undefined);
+  assert.deepEqual(result.findings, []);
+});
+
+test('an unreadable unchanged Protobuf worktree root marks dependency-only comparison incomplete', (context) => {
+  const source = 'import "types.proto"; service Orders { rpc Get (Order) returns (Order); }';
+  const root = repository(
+    context,
+    { 'api.proto': source, 'types.proto': 'message Order { string id = 1; }' },
+    { 'types.proto': 'message Order { int32 id = 1; }' },
+  );
+  const file = path.join(root, 'api.proto');
+  const readFile = fs.readFileSync;
+  context.mock.method(fs, 'readFileSync', (...call: Parameters<typeof readFile>) => {
+    if (call[0] === file) throw new Error('worktree fixture unavailable');
+    return readFile(...call);
+  });
+  const stderr = context.mock.method(console, 'error', () => {});
+  assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+  assert.ok(
+    stderr.mock.calls.some(({ arguments: [message] }) => /api\.proto.*source.*unavailable/i.test(String(message))),
+  );
+});
+
+test('Protobuf falls back only when the preferred import is absent', (context) => {
+  const api = 'import "types.proto"; message Result { Order value = 1; }';
+  const source = 'message Order { string id = 1; }';
+  const root = repository(
+    context,
+    { 'src/api.proto': api, 'src/types.proto': source, 'types.proto': source },
+    { 'src/api.proto': api + '\n// changed' },
+  );
+  const stderr = context.mock.method(console, 'error', () => {});
+  withUnavailableBaseline(context, ['src/types.proto'], () => {
+    assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+    assert.ok(
+      stderr.mock.calls.some(({ arguments: [message] }) =>
+        /Protobuf import src\/types\.proto is unavailable for comparison in src\/api\.proto/.test(String(message)),
+      ),
+    );
+  });
+
+  const absent = repository(
+    context,
+    { 'src/api.proto': api, 'types.proto': source },
+    { 'src/api.proto': api + '\n// changed' },
+  );
+  assert.equal(checkContracts({ cwd: absent, ref: 'HEAD' }).incomplete, undefined);
+});
+
+test('unreadable changed baseline roots are incomplete while newly added files have no baseline', (context) => {
+  const router =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const api = t.router({ get: t.procedure.query(() => null) });";
+  const proto = 'syntax = "proto3"; service Orders { rpc Get (Order) returns (Order); }';
+  const root = repository(
+    context,
+    { 'existing.ts': router, 'existing.proto': proto },
+    {
+      'existing.ts': router.replace('get:', 'list:'),
+      'existing.proto': proto.replace('Get', 'List'),
+      'new.ts': router,
+      'new.proto': proto,
+    },
+  );
+  const stderr = context.mock.method(console, 'error', () => {});
+  withUnavailableBaseline(context, ['existing.ts', 'existing.proto'], () => {
+    assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true);
+    const notices = stderr.mock.calls.map(({ arguments: [message] }) => String(message));
+    assert.ok(notices.some((notice) => /existing\.ts.*baseline.*unavailable/i.test(notice)));
+    assert.ok(notices.some((notice) => /existing\.proto.*baseline.*unavailable/i.test(notice)));
+    assert.ok(notices.every((notice) => !/new\.(ts|proto)/.test(notice)));
+  });
+});
+
+test('contract imports do not follow canonical checkout paths into excluded directories', (context) => {
+  const entry =
+    "import { make, proc } from './alias/factory'; export const api = make({ get: proc.query(() => null) });";
+  const factory =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const make = t.router, proc = t.procedure;";
+  const visibleEntry = entry.replace('export const api', 'export const appRouter');
+  const root = repository(
+    context,
+    { 'api.ts': visibleEntry, 'alias/factory.ts': factory },
+    {
+      'api.ts': visibleEntry.replace('get:', 'list:'),
+    },
+  );
+  fs.unlinkSync(path.join(root, 'alias', 'factory.ts'));
+  fs.rmdirSync(path.join(root, 'alias'));
+  for (const directory of ['node_modules/fixture-contracts', '.git/fixture-contracts']) {
+    write(root, directory + '/factory.ts', factory);
+    fs.symlinkSync(path.join(root, directory), path.join(root, 'alias'), 'junction');
+    try {
+      assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, true, directory);
+    } finally {
+      fs.unlinkSync(path.join(root, 'alias'));
+    }
+  }
+});
+
+test('tRPC withholds uncertain runtime wildcard removals but recognizes type-only forwarding', (context) => {
+  const route =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const appRouter = t.router({ get: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'router.ts': route },
+    { 'router.ts': "export * from './routes';", 'routes.ts': route },
+  );
+  const wildcard = contracts(root);
+  assert.equal(wildcard.code, 0, wildcard.stderr);
+  assert.equal(wildcard.report.incomplete, undefined);
+  assert.deepEqual(wildcard.report.findings, []);
+  assert.match(wildcard.stderr, /appRouter router composition is unknown/);
+  write(root, 'router.ts', "export type * from './routes';");
+  const typeOnly = contracts(root);
+  assert.equal(typeOnly.code, 1, typeOnly.stderr);
+  assert.deepEqual(ruleLines(typeOnly), ['api-removed-operation router.ts']);
+});
+
+test('tRPC ignores unrelated TypeScript parse errors and missing non-router bindings', (context) => {
+  const route =
+    "import { initTRPC } from '@trpc/server'; const t = initTRPC.create(); export const appRouter = t.router({ get: t.procedure.query(() => null) });";
+  const withUnrelatedBinding = "import { config } from './missing-config'; export const settings = config;" + route;
+  const root = repository(
+    context,
+    { 'router.ts': withUnrelatedBinding, 'other.ts': 'export const unrelatedRouter = {};' },
+    {
+      'router.ts': withUnrelatedBinding.replace('() => null', "() => 'ok'"),
+      'other.ts': 'export const unrelatedRouter = {',
+    },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.report.incomplete, undefined);
+  assert.deepEqual(result.report.findings, []);
+});
+
+test('tRPC reads changed router imports and suppresses uncertain removals in dynamic composition', (context) => {
+  const setup = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const entry =
+    "import { t } from './trpc'; import { orders } from './orders'; export const appRouter = t.router({ orders });";
+  const oldChild =
+    "import { t } from './trpc'; export const orders = t.router({ old: t.procedure.query(() => null) });";
+  const newChild = oldChild.replace('old:', 'replacement:');
+  const root = repository(
+    context,
+    { 'trpc.ts': setup, 'app.ts': entry, 'orders.ts': oldChild },
+    { 'orders.ts': newChild },
+  );
+  assert.ok(
+    contracts(root).report.findings.some(({ file, message }) => file === 'app.ts' && message.includes('orders.old')),
+  );
+  write(root, 'app.ts', entry.replace('t.router({ orders })', 't.router({ ...dynamicRoutes })'));
+  const uncertain = contracts(root);
+  assert.equal(
+    uncertain.report.findings.some(({ file }) => file === 'app.ts'),
+    false,
+  );
+  assert.match(uncertain.stderr, /appRouter router composition is unknown/);
+});
+
+test('tRPC identifies newly required Zod object fields and allows additive optional fields', (context) => {
+  const entry = `
+    import { initTRPC } from '@trpc/server';
+    import { z } from 'zod';
+    const t = initTRPC.create();
+    export const appRouter = t.router({
+      before: t.procedure.input(z.object({ name: z.string() })).query(() => null),
+      optional: t.procedure.input(z.object({ name: z.string() })).query(() => null),
+    });
+  `;
+  const after = entry
+    .replace('{ name: z.string() }', '{ name: z.string(), age: z.number() }')
+    .replace(
+      'optional: t.procedure.input(z.object({ name: z.string() }))',
+      'optional: t.procedure.input(z.object({ name: z.string(), age: z.number().optional() }))',
+    );
+  const repo = repository(context, { 'trpc.ts': entry }, { 'trpc.ts': after });
+  const result = contracts(repo);
+  assert.equal(result.code, 1, result.stderr);
+  assert.equal(result.report.findings.length, 1);
+  assert.match(result.report.findings[0].message, /appRouter\.before/);
+});
+
+test('Protobuf uses imported wire types on both sides of an unchanged message', (context) => {
+  const contract = 'syntax = "proto3"; package example; import "detail.proto"; message Envelope { Detail detail = 1; }';
+  const oldDetail = 'syntax = "proto3"; package example; enum Detail { UNKNOWN = 0; }';
+  const newDetail = 'syntax = "proto3"; package example; message Detail { string value = 1; }';
+  const root = repository(
+    context,
+    { 'envelope.proto': contract, 'detail.proto': oldDetail },
+    { 'detail.proto': newDetail },
+  );
+  const result = contracts(root);
+  assert.equal(result.code, 1, result.stderr);
+  assert.deepEqual(ruleLines(result), ['api-type-changed envelope.proto']);
+  assert.equal(result.report.scannedFiles, 2);
+  assert.match(result.report.findings[0].message, /varint.*length-delimited/);
+});
 
 function openApi(overrides = {}) {
   return JSON.stringify(

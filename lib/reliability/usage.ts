@@ -4,7 +4,7 @@ const reliabilityUsage = `Usage:
 Specialist commands
   loadwise rel contracts [options]            Compare API contracts against a Git ref
   loadwise rel migrations [paths...] [options] Check database migrations
-  loadwise rel polyglot <paths...>            Check non-JavaScript source files
+  loadwise rel polyglot <paths...>            Check Python, Go, Java, C#, Rust and Kotlin source files
 Run loadwise rel <command> --help for specialist command options.
 
 Source scan options

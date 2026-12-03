@@ -20,16 +20,20 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 - [`a11y-aria-hidden-focus`](/rules/accessibility/a11y-aria-hidden-focus) (high): A control in the Tab order is hidden from assistive technology by aria-hidden.
 - [`a11y-button-missing-type`](/rules/accessibility/a11y-button-missing-type) (medium): A button associated with a form has a click handler but no explicit type, so clicking it can also submit the form.
 - [`a11y-clickable-non-interactive`](/rules/accessibility/a11y-clickable-non-interactive) (high): A click handler sits on a non-interactive element without a role and keyboard support, so keyboard users cannot activate it.
+- [`a11y-competing-autofocus`](/rules/accessibility/a11y-competing-autofocus) (low): More than one visible control requests autofocus in the same static document scope.
+- [`a11y-data-table-missing-headers`](/rules/accessibility/a11y-data-table-missing-headers) (medium): A named rectangular data table has no header cells.
 - [`a11y-heading-level-skipped`](/rules/accessibility/a11y-heading-level-skipped) (low): A heading jumps more than one level down, which leaves a gap in the page outline.
 - [`a11y-html-missing-lang`](/rules/accessibility/a11y-html-missing-lang) (medium): The html element has no lang attribute, so screen readers guess the pronunciation.
 - [`a11y-iframe-missing-title`](/rules/accessibility/a11y-iframe-missing-title) (medium): An iframe has no title, so screen readers cannot say what it contains.
 - [`a11y-img-missing-alt`](/rules/accessibility/a11y-img-missing-alt) (high): An image has no alt text, so screen readers announce its file name or nothing.
 - [`a11y-input-missing-autocomplete`](/rules/accessibility/a11y-input-missing-autocomplete) (low): An input for personal data has no autocomplete, so browsers cannot fill it in for people who find typing hard.
 - [`a11y-invalid-aria`](/rules/accessibility/a11y-invalid-aria) (high): An ARIA attribute or role is misspelled or invalid, so assistive technology ignores it.
+- [`a11y-invalid-id-reference`](/rules/accessibility/a11y-invalid-id-reference) (high): A complete static HTML document contains an ambiguous or missing ID reference.
 - [`a11y-link-text-not-descriptive`](/rules/accessibility/a11y-link-text-not-descriptive) (medium): A link says only "click here" or "read more", so it means nothing out of context.
 - [`a11y-media-autoplay`](/rules/accessibility/a11y-media-autoplay) (medium): A video or audio element plays on its own with sound, so it talks over screen readers.
 - [`a11y-missing-form-label`](/rules/accessibility/a11y-missing-form-label) (high): A form control has no label, so screen readers announce it without its purpose.
 - [`a11y-positive-tabindex`](/rules/accessibility/a11y-positive-tabindex) (medium): A positive tabindex reorders keyboard focus away from the visual order.
+- [`a11y-svg-image-missing-name`](/rules/accessibility/a11y-svg-image-missing-name) (high): A visible SVG exposed as an image has no accessible name.
 - [`a11y-viewport-zoom-disabled`](/rules/accessibility/a11y-viewport-zoom-disabled) (high): The viewport meta tag disables zoom, so people with low vision cannot enlarge the page.
 
 {/* loadwise:rules:end */}

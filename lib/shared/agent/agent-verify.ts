@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { pillars } from '../reporting/pillars.js';
 import { isRecord } from '../system/is-record.js';
@@ -61,7 +62,8 @@ interface CoverageResult {
 }
 
 const usage =
-  'Usage: loadwise agent verify [--save] [--checker perf|rel|maint|sec|a11y] --outcomes outcomes.json report.json [more-reports.json ...]';
+  'Usage: loadwise agent verify [--save] [--checker perf|rel|maint|sec|a11y] --outcomes outcomes.json report.json [more-reports.json ...]\n' +
+  'Pass raw scan, fix or history JSON, or a saved check or fix report from loadwise agent pending.';
 const statuses = ['fixed', 'verified', 'intentional', 'false-positive', 'deferred'];
 const checkerNames = new Map(
   pillars.flatMap(({ name, jsonKey }): [string, string][] => [
@@ -222,12 +224,32 @@ function recordCombinedScan(report: JsonRecord, source: string, state: VerifySta
   }
 }
 
-function recordReport(report: unknown, source: string, state: VerifyState, selectedChecker?: string): void {
-  if (!isRecord(report)) throw new Error(source + ' must be a report object.');
+function recordReport(document: unknown, source: string, state: VerifyState, selectedChecker?: string): void {
+  if (!isRecord(document)) throw new Error(source + ' must be a report object.');
+  let report = document;
+  let command: 'check' | 'fix' | undefined;
+  if (
+    ('version' in document && 'command' in document) ||
+    ('report' in document && ('version' in document || 'command' in document))
+  ) {
+    if (document.version !== 1)
+      throw new Error(source + ' has an unsupported saved review event version. Expected version 1.');
+    if (
+      (document.command !== 'check' && document.command !== 'fix') ||
+      typeof document.directory !== 'string' ||
+      !path.isAbsolute(document.directory) ||
+      !isRecord(document.report)
+    )
+      throw new Error(source + ' has an invalid saved review event. Expected a check or fix, directory and report.');
+    command = document.command;
+    report = document.report;
+  }
   const isHistory = 'runs' in report || 'enabled' in report;
   const isFix = 'applied' in report || 'manual' in report || 'pendingReview' in report || 'notApplied' in report;
   const isScan = Object.keys(report).some((name) => checkerNames.has(name));
   const isStandalone = 'findings' in report;
+  if ((command === 'check' && !isScan && !isStandalone) || (command === 'fix' && !isFix))
+    throw new Error(source + ' has a saved review report that does not match its ' + command + ' command.');
   if ([isHistory, isFix, isScan, isStandalone].filter(Boolean).length !== 1)
     throw new Error(source + ' must contain one scan, fix or history report.');
   if ('_coverage' in report && !isScan) throw new Error(source + ' declares coverage outside a combined scan.');

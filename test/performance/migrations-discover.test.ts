@@ -36,15 +36,24 @@ describe('migration discovery', () => {
     ]);
   });
 
-  test('Prisma schema location from package.json and unsupported providers are reported', (context) => {
+  test('discovers SQLite migrations at the Prisma schema location from package.json', (context) => {
     const root = project(context, {
       'package.json': '{"prisma":{"schema":"db/schema.prisma"}}',
       'db/migrations/migration_lock.toml': 'provider = "sqlite"\n',
       'db/migrations/1_a/migration.sql': 'SELECT 1;',
     });
     const result = discoverMigrations(root);
-    assert.deepEqual(result.files, []);
-    assert.deepEqual(result.skipped, ['prisma sqlite']);
+    assert.deepEqual(relative(root, result.files), [['db/migrations/1_a/migration.sql', 'prisma', 'sqlite']]);
+    assert.deepEqual(result.skipped, []);
+  });
+
+  test('does not infer SQLite migration behavior from a hosted Turso dialect', (context) => {
+    const root = project(context, {
+      'drizzle.config.ts': "export default defineConfig({ dialect: 'turso', out: './migrations' });",
+      'migrations/0000_init.sql': 'CREATE TABLE data (id INTEGER);',
+    });
+    assert.deepEqual(discoverMigrations(root).files, []);
+    assert.deepEqual(discoverMigrations(root).skipped, ['drizzle turso']);
   });
 
   test('Drizzle out folder and dialect come from the config, read without executing it', (context) => {
@@ -100,8 +109,95 @@ describe('migration discovery', () => {
       'package.json': '{"dependencies":{"pg":"8","mysql2":"3"}}',
       'migrations/1.sql': 'SELECT 1;',
     });
-    assert.throws(() => discoverMigrations(both), /--dialect postgres or --dialect mysql/);
+    assert.throws(() => discoverMigrations(both), /--dialect postgres, mysql, sqlite, or sqlserver/);
     assert.equal(discoverMigrations(both, { dialect: 'mysql' }).files[0].dialect, 'mysql');
+  });
+
+  test('a production SQL Server driver does not resolve ambiguity with another production server', (context) => {
+    const root = project(context, {
+      'package.json': '{"dependencies":{"pg":"8","mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.throws(() => discoverMigrations(root), /multiple migration dialects/);
+    assert.equal(discoverMigrations(root, { dialect: 'sqlserver' }).files[0].dialect, 'sqlserver');
+  });
+
+  test('a development-only SQLite driver does not mask a production migration dialect', (context) => {
+    for (const [driver, dialect] of [
+      ['pg', 'postgres'],
+      ['mysql2', 'mysql'],
+      ['mssql', 'sqlserver'],
+    ]) {
+      const root = project(context, {
+        'package.json': JSON.stringify({
+          dependencies: { [driver]: '1' },
+          devDependencies: { 'better-sqlite3': '12' },
+        }),
+        'migrations/1.sql': 'SELECT 1;',
+      });
+      assert.deepEqual(relative(root, discoverMigrations(root).files), [['migrations/1.sql', 'sql', dialect]]);
+    }
+  });
+
+  test('a development-only SQL Server driver does not mask production PostgreSQL or MySQL', (context) => {
+    for (const [driver, dialect] of [
+      ['pg', 'postgres'],
+      ['mysql2', 'mysql'],
+    ]) {
+      const root = project(context, {
+        'package.json': JSON.stringify({ dependencies: { [driver]: '1' }, devDependencies: { mssql: '11' } }),
+        'migrations/1.sql': 'SELECT 1;',
+      });
+      assert.deepEqual(relative(root, discoverMigrations(root).files), [['migrations/1.sql', 'sql', dialect]]);
+    }
+  });
+
+  test('a dev-only SQL Server driver remains behind existing SQLite or PostgreSQL hints', (context) => {
+    const sqlite = project(context, {
+      'package.json': '{"devDependencies":{"better-sqlite3":"12","mssql":"11"}}',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.deepEqual(relative(sqlite, discoverMigrations(sqlite).files), [['migrations/1.sql', 'sql', 'sqlite']]);
+
+    const postgres = project(context, {
+      'package.json': '{"devDependencies":{"mssql":"11"}}',
+      'drizzle.config.ts': "export default { dialect: 'postgresql', out: './drizzle' };",
+      'drizzle/1.sql': 'SELECT 1;',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.deepEqual(relative(postgres, discoverMigrations(postgres).files), [
+      ['drizzle/1.sql', 'drizzle', 'postgres'],
+      ['migrations/1.sql', 'sql', 'postgres'],
+    ]);
+
+    const sqlServer = project(context, {
+      'package.json': '{"devDependencies":{"mssql":"11"}}',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.deepEqual(relative(sqlServer, discoverMigrations(sqlServer).files), [
+      ['migrations/1.sql', 'sql', 'sqlserver'],
+    ]);
+  });
+
+  test('SQL Server package metadata preserves ancestor driver and configured dialect hints', (context) => {
+    const workspace = project(context, {
+      'package.json': '{"dependencies":{"pg":"8"}}',
+      'app/package.json': '{"devDependencies":{"mssql":"11"}}',
+      'app/migrations/1.sql': 'SELECT 1;',
+    });
+    const app = path.join(workspace, 'app');
+    assert.deepEqual(relative(app, discoverMigrations(app).files), [['migrations/1.sql', 'sql', 'postgres']]);
+
+    const configured = project(context, {
+      'package.json': '{"dependencies":{"mssql":"11"}}',
+      'drizzle.config.ts': "export default { dialect: 'postgresql', out: './drizzle' };",
+      'drizzle/1.sql': 'SELECT 1;',
+      'migrations/1.sql': 'SELECT 1;',
+    });
+    assert.deepEqual(relative(configured, discoverMigrations(configured).files), [
+      ['drizzle/1.sql', 'drizzle', 'postgres'],
+      ['migrations/1.sql', 'sql', 'postgres'],
+    ]);
   });
 
   test('explicit files and folders keep their framework', (context) => {

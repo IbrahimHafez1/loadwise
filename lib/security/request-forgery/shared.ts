@@ -146,15 +146,12 @@ function isPathSeparator(node: Expression, checker: CheckerAdapter): boolean {
   );
 }
 
-const separators = /[\\/]+/g;
-
-// `'/srv/'` for `path.resolve('/srv', name)`: the literal root plus one trailing separator.
-// resolve() output is normalized, so a prefix in the other platform's separator style never matches
-// and fails closed.
+// A forward slash literal establishes a boundary on POSIX and cannot match native Windows output.
+// A backslash can be part of a POSIX filename. Use the separate path.sep proof for native separators.
 function isRootWithSeparator(prefixText: string, root: Expression): boolean {
-  if (!ts.isStringLiteralLike(root) || !/[\\/]$/.test(prefixText)) return false;
-  const directory = root.text.replaceAll(separators, '/').replace(/\/$/, '');
-  return directory !== '' && prefixText.replaceAll(separators, '/') === `${directory}/`;
+  if (!ts.isStringLiteralLike(root) || root.text.includes('\\')) return false;
+  const directory = root.text.replaceAll(/\/+/g, '/').replace(/\/$/, '');
+  return directory !== '' && prefixText === `${directory}/`;
 }
 
 // A path starts inside the resolved root only after the directory boundary, or when its relative

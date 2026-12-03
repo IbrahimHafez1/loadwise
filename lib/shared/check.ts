@@ -500,4 +500,4 @@ async function runCheck(
   return exitCode;
 }
 
-export { runCheck, scanForFixes };
+export { parseCheckArgs, runCheck, scanForFixes };

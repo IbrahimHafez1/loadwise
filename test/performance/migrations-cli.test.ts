@@ -6,6 +6,7 @@ import { describe, test } from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import type { Finding } from '../../lib/shared/types.js';
+import { localStatements } from '../../lib/performance/sql/local-statements.js';
 
 const CLI = path.join(import.meta.dirname, '..', '..', 'lib', 'performance', 'migrations', 'cli.js');
 const RUNNER = `import(require('node:url').pathToFileURL(${JSON.stringify(CLI)}).href).then((m) => m.run(process.argv.slice(1))).then((code) => { process.exitCode = code; });`;
@@ -39,6 +40,820 @@ function migrations(cwd: string, ...args: string[]) {
 }
 
 describe('loadwise rel migrations', () => {
+  test('SQLite reports unprotected rebuilds and unsupported syntax without PostgreSQL lock findings', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-migration-');
+    const files = ['01-fresh.sql', '02-destructive.sql', '03-safe.sql', '04-filtered.sql', '05-unsupported.sql'];
+    write(
+      root,
+      files[0],
+      'CREATE TABLE "Seed table" (id INTEGER PRIMARY KEY);\nCREATE INDEX seed_id ON "Seed table"(id);\n',
+    );
+    write(root, files[1], 'CREATE TABLE new_old (id INTEGER);\nDROP TABLE old;\nALTER TABLE new_old RENAME TO old;\n');
+    write(
+      root,
+      files[2],
+      [
+        'PRAGMA foreign_keys = OFF;',
+        'BEGIN IMMEDIATE;',
+        'CREATE TABLE [new items] (id INTEGER PRIMARY KEY, value TEXT);',
+        'INSERT INTO [new items] SELECT * FROM "items";',
+        'DROP TABLE "items";',
+        'ALTER TABLE [new items] RENAME TO "items";',
+        'PRAGMA foreign_key_check;',
+        'COMMIT;',
+        'PRAGMA foreign_keys = ON;',
+      ].join('\n'),
+    );
+    write(
+      root,
+      files[3],
+      [
+        'PRAGMA foreign_keys = OFF;',
+        'BEGIN;',
+        'CREATE TABLE copy (id INTEGER);',
+        'INSERT INTO copy SELECT id FROM detail WHERE id > 0;',
+        'DROP TABLE detail;',
+        'ALTER TABLE copy RENAME TO detail;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    write(
+      root,
+      files[4],
+      'ALTER TABLE orders ALTER COLUMN amount SET NOT NULL;\nCREATE INDEX CONCURRENTLY index_name ON orders (amount);\n',
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', ...files);
+    assert.equal(result.code, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.scannedFiles, files.length);
+    assert.deepEqual(
+      report.findings.map(({ file, line, ruleId }: Finding) => [file, line, ruleId]),
+      [
+        ['02-destructive.sql', 2, 'migration-breaking-drop'],
+        ['04-filtered.sql', 5, 'migration-breaking-drop'],
+        ['05-unsupported.sql', 1, 'migration-unparsed'],
+        ['05-unsupported.sql', 2, 'migration-unparsed'],
+      ],
+    );
+  });
+
+  test('SQLite rebuilds need a full copy and a complete foreign-key check sequence', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-rebuild-');
+    const cases = [
+      { name: 'enabled', before: ["PRAGMA foreign_keys = 'ON';"] },
+      { name: 'unknown', before: [] },
+      { name: 'inside', before: [], inside: ['PRAGMA foreign_keys = OFF;'] },
+      {
+        name: 're-enabled',
+        before: ['PRAGMA foreign_keys = OFF;', 'PRAGMA foreign_keys = ON;'],
+      },
+      { name: 'literal', projection: 'NULL' },
+      { name: 'current-time', projection: 'CURRENT_TIMESTAMP' },
+      { name: 'partial', projection: '"null"' },
+      { name: 'duplicate-destination', destination: ' (id, id)' },
+      { name: 'reordered-destination', destination: ' (value, id)' },
+      { name: 'no-check', check: [] },
+      { name: 'scoped-check', check: ['PRAGMA foreign_key_check(original);'] },
+      { name: 'no-restoration', after: [] },
+      { name: 'restoration-inside', check: ['PRAGMA foreign_key_check;', 'PRAGMA foreign_keys = ON;'], after: [] },
+      { name: 'disabled' },
+      { name: 'quoted', before: ["PRAGMA foreign_keys('oFf');"], after: ["PRAGMA foreign_keys = 'ON';"] },
+      { name: 'numeric', before: ['PRAGMA foreign_keys(0);'] },
+    ];
+    for (const {
+      name,
+      before = ['PRAGMA foreign_keys = OFF;'],
+      inside = [],
+      projection = '*',
+      destination = '',
+      check = ['PRAGMA foreign_key_check;'],
+      after = ['PRAGMA foreign_keys = ON;'],
+    } of cases) {
+      write(
+        root,
+        `${name}.sql`,
+        [
+          ...before,
+          'BEGIN;',
+          ...inside,
+          'CREATE TABLE replacement (id INTEGER, value TEXT);',
+          `INSERT INTO replacement${destination} SELECT ${projection} FROM original;`,
+          'DROP TABLE original;',
+          'ALTER TABLE replacement RENAME TO original;',
+          ...check,
+          'COMMIT;',
+          ...after,
+        ].join('\n'),
+      );
+    }
+    const result = migrations(root, '--dialect', 'sqlite', '--json', ...cases.map(({ name }) => `${name}.sql`));
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ file, ruleId }) => [file, ruleId]).sort(),
+      [
+        'current-time',
+        'duplicate-destination',
+        'enabled',
+        'inside',
+        'literal',
+        'no-check',
+        'no-restoration',
+        'partial',
+        're-enabled',
+        'reordered-destination',
+        'restoration-inside',
+        'scoped-check',
+        'unknown',
+      ].map((name) => [`${name}.sql`, 'migration-breaking-drop']),
+    );
+  });
+
+  test('SQLite matches implicit creates to main-qualified drops and keeps other schemas separate', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-create-schema-');
+    write(
+      root,
+      'schemas.sql',
+      [
+        'CREATE TABLE scratch (id INTEGER);',
+        'DROP TABLE MAIN.scratch;',
+        'DROP TABLE scratch;',
+        'CREATE TABLE scoped (id INTEGER);',
+        'DROP TABLE temp.scoped;',
+        'DROP TABLE attached.scoped;',
+        'DROP TABLE main.scoped;',
+        'CREATE TABLE main.reverse (id INTEGER);',
+        'DROP TABLE reverse;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'schemas.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, ruleId }) => [line, ruleId]),
+      [3, 5, 6].map((line) => [line, 'migration-breaking-drop']),
+    );
+  });
+
+  test('SQLite rebuilds compare resolved table identities across mixed qualifiers', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-rebuild-schemas-');
+    const cases = [
+      { file: 'mixed.sql', drop: 'MAIN.original' },
+      { file: 'shadow.sql', drop: 'main.original', shadow: 'temp.original' },
+    ];
+    for (const { file, drop, shadow } of cases) {
+      write(
+        root,
+        file,
+        [
+          ...(shadow ? [`CREATE TEMP TABLE ${shadow} (id INTEGER);`] : []),
+          'PRAGMA foreign_keys = OFF;',
+          'BEGIN;',
+          'CREATE TABLE main.replacement (id INTEGER);',
+          'INSERT INTO replacement SELECT * FROM original;',
+          `DROP TABLE ${drop};`,
+          'ALTER TABLE replacement RENAME TO original;',
+          'PRAGMA foreign_key_check;',
+          'COMMIT;',
+          'PRAGMA foreign_keys = ON;',
+        ].join('\n'),
+      );
+    }
+    const result = migrations(root, '--dialect', 'sqlite', '--json', ...cases.map(({ file }) => file));
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ file, line, ruleId }) => [file, line, ruleId]),
+      [['shadow.sql', 6, 'migration-breaking-drop']],
+    );
+  });
+
+  test('SQLite resolves unqualified changes to a tracked temp table before main', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-temp-shadow-');
+    write(
+      root,
+      'shadow.sql',
+      [
+        'CREATE TABLE temp.scratch (id INTEGER);',
+        'CREATE TABLE scratch (id INTEGER);',
+        'DROP TABLE scratch;',
+        'DROP TABLE main.scratch;',
+        'CREATE TABLE temp.entries (id INTEGER);',
+        'CREATE TABLE entries (id INTEGER);',
+        'ALTER TABLE entries RENAME TO moved_entries;',
+        'DROP TABLE main.entries;',
+        'DROP TABLE temp.moved_entries;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'shadow.sql');
+    assert.equal(result.code, 0, result.stdout || result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).findings, []);
+  });
+
+  test('SQLite tracks temp shadows without treating conditional creates as new tables', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-conditional-temp-');
+    write(
+      root,
+      'conditional.sql',
+      [
+        'CREATE TABLE main.scratch (id INTEGER);',
+        'CREATE TEMP TABLE IF NOT EXISTS scratch (id INTEGER);',
+        'BEGIN;',
+        'DROP TABLE scratch;',
+        'ROLLBACK;',
+        'DROP TABLE scratch;',
+        'DROP TABLE scratch;',
+        'CREATE TEMPORARY TABLE temporary (id INTEGER);',
+        'DROP TABLE temporary;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'conditional.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, ruleId }) => [line, ruleId]),
+      [[6, 'migration-breaking-drop']],
+    );
+  });
+
+  test('SQLite treats a restored table as existing after a rebuild', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-rebuild-later-drop-');
+    const rebuild = (copy: string, destructive: string) =>
+      [
+        'PRAGMA foreign_keys = OFF;',
+        'BEGIN;',
+        'CREATE TABLE replacement (id INTEGER);',
+        copy,
+        'DROP TABLE original;',
+        'ALTER TABLE replacement RENAME TO original;',
+        'PRAGMA foreign_key_check;',
+        'COMMIT;',
+        'PRAGMA foreign_keys = ON;',
+        destructive,
+      ].join('\n');
+    write(root, 'drop.sql', rebuild('INSERT INTO replacement SELECT * FROM original;', 'DROP TABLE original;'));
+    write(
+      root,
+      'rename.sql',
+      rebuild('INSERT INTO replacement SELECT id FROM original;', 'ALTER TABLE original RENAME TO archived;'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'drop.sql', 'rename.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ file, line, ruleId }) => [file, line, ruleId]),
+      [
+        ['drop.sql', 10, 'migration-breaking-drop'],
+        ['rename.sql', 5, 'migration-breaking-drop'],
+        ['rename.sql', 10, 'migration-breaking-rename'],
+      ],
+    );
+  });
+
+  test('SQLite unsupported savepoint rollback cannot leave stale creation evidence', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-savepoint-boundary-');
+    write(
+      root,
+      'rollback.sql',
+      [
+        'BEGIN;',
+        'SAVEPOINT before_replacement;',
+        'DROP TABLE main.original;',
+        'CREATE TABLE main.original (id INTEGER);',
+        'ROLLBACK TO before_replacement;',
+        'DROP TABLE main.original;',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.ok(findings.some(({ line, ruleId }) => line === 5 && ruleId === 'migration-unparsed'));
+    assert.ok(findings.some(({ line, ruleId }) => line === 6 && ruleId === 'migration-breaking-drop'));
+  });
+
+  test('SQLite savepoint rollback preserves tables created before the savepoint', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-savepoint-fresh-');
+    write(
+      root,
+      'fresh.sql',
+      [
+        'CREATE TABLE main.scratch (id INTEGER);',
+        'BEGIN;',
+        'SAVEPOINT "Before Changes";',
+        'DROP TABLE main.scratch;',
+        'ROLLBACK TO SAVEPOINT "before changes";',
+        'DROP TABLE main.scratch;',
+        'ROLLBACK TRANSACTION TO "before changes";',
+        'DROP TABLE main.scratch;',
+        'RELEASE SAVEPOINT "before changes";',
+        'COMMIT;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'fresh.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, ruleId }) => [line, ruleId]),
+      [3, 5, 7, 9].map((line) => [line, 'migration-unparsed']),
+    );
+  });
+
+  test('SQLite treats directly recreated existing names as existing tables', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-recreated-name-');
+    write(
+      root,
+      'recreated.sql',
+      [
+        'DROP TABLE original;',
+        'CREATE TABLE main.original (id INTEGER);',
+        'ALTER TABLE original RENAME TO archived;',
+        'DROP TABLE archived;',
+        'CREATE TABLE new_only (id INTEGER);',
+        'DROP TABLE new_only;',
+        'CREATE TABLE main.new_only (id INTEGER);',
+        'DROP TABLE new_only;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'recreated.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings
+        .toSorted((first, second) => (first.line ?? 0) - (second.line ?? 0))
+        .map(({ line, ruleId }) => [line, ruleId]),
+      [
+        [1, 'migration-breaking-drop'],
+        [3, 'migration-breaking-rename'],
+        [4, 'migration-breaking-drop'],
+      ],
+    );
+  });
+
+  test('SQLite clears reverted creation evidence after rolling back an outermost savepoint', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-outer-savepoint-');
+    write(
+      root,
+      'rollback.sql',
+      [
+        'SAVEPOINT changes;',
+        'ALTER TABLE main.original RENAME TO archived;',
+        'CREATE TABLE main.original (id INTEGER);',
+        'ROLLBACK;',
+        'DROP TABLE main.original;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.ok(findings.some(({ line, ruleId }) => line === 5 && ruleId === 'migration-breaking-drop'));
+  });
+
+  test('SQLite restores table identities on rollback and keeps changes after commit', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-rollback-');
+    const statements = [
+      'CREATE TABLE scratch (id INTEGER);',
+      'BEGIN;',
+      'ALTER TABLE scratch RENAME TO moved_scratch;',
+      'ALTER TABLE orders RENAME TO previous_orders;',
+      'CREATE TABLE orders (id INTEGER);',
+      'ROLLBACK;',
+      'DROP TABLE scratch;',
+      'DROP TABLE orders;',
+      'BEGIN;',
+      'CREATE TABLE pending (id INTEGER);',
+      'COMMIT;',
+      'DROP TABLE pending;',
+    ];
+    write(root, 'rollback.sql', statements.join('\n'));
+    const result = migrations(root, '--dialect', 'sqlite', '--json', 'rollback.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, ruleId }) => [line, ruleId]),
+      [[8, 'migration-breaking-drop']],
+    );
+  });
+
+  test('SQLite source migrations use driver hints and report their SQL location', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-code-migration-');
+    write(root, 'package.json', '{"dependencies":{"better-sqlite3":"12","typeorm":"0.3"}}');
+    write(
+      root,
+      'migrations/170001-DropOld.ts',
+      [
+        'export class DropOld170001 {',
+        '  async up(queryRunner) {',
+        "    await queryRunner.query('ALTER TABLE orders DROP COLUMN legacy;');",
+        '  }',
+        '}',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--json');
+    assert.equal(result.code, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(
+      report.findings.map(({ line, ruleId }: Finding) => [line, ruleId]),
+      [[3, 'migration-breaking-drop']],
+    );
+  });
+
+  test('configured SQLite migration bodies stay inside the selected roots after resolving links', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-contained-root-');
+    const separate = tempDirectory(context, 'loadwise-sqlite-separate-root-');
+    const fixture = path.join(separate, '01-example.sql');
+    write(separate, '01-example.sql', 'DROP TABLE example;');
+    fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
+    write(root, 'drizzle.config.ts', "export default { dialect: 'sqlite', out: './linked-migrations' };");
+    const automatic = migrations(root, '--json');
+    assert.equal(automatic.code, 0, automatic.stderr);
+    assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 0, findings: [] });
+    assert.match(automatic.stderr, /could not be resolved inside the selected roots/);
+
+    for (const input of [fixture, separate]) {
+      const explicit = migrations(root, '--dialect', 'sqlite', '--json', input);
+      assert.equal(explicit.code, 1, explicit.stderr);
+      const report = JSON.parse(explicit.stdout);
+      assert.equal(report.scannedFiles, 1);
+      assert.deepEqual(
+        report.findings.map(({ ruleId }: Finding) => ruleId),
+        ['migration-breaking-drop'],
+      );
+    }
+  });
+
+  test('SQLite rebuilds with a conflict policy that can skip rows still report the original drop', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlite-conflict-');
+    const file = 'rebuild.sql';
+    write(
+      root,
+      file,
+      [
+        'PRAGMA foreign_keys = OFF;',
+        'BEGIN;',
+        'CREATE TABLE backup (value TEXT UNIQUE ON /* keep migration readable */ CONFLICT IGNORE);',
+        'INSERT INTO backup SELECT * FROM original;',
+        'DROP TABLE original;',
+        'ALTER TABLE backup RENAME TO original;',
+        'PRAGMA foreign_key_check;',
+        'COMMIT;',
+        'PRAGMA foreign_keys = ON;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlite', '--json', file);
+    assert.equal(result.code, 1, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.deepEqual(
+      report.findings.map(({ line, ruleId }: Finding) => [line, ruleId]),
+      [[5, 'migration-breaking-drop']],
+    );
+  });
+
+  test('SQL Server only flags known offline index builds on existing tables', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-migrations-');
+    write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');
+    write(
+      root,
+      'migrations/001.sql',
+      [
+        'CREATE TABLE [dbo].[fresh] ([id] INT NOT NULL);',
+        'GO',
+        'CREATE INDEX [fresh_idx] ON [dbo].[fresh] ([id]);',
+        'CREATE UNIQUE NONCLUSTERED INDEX [old_idx] ON [dbo].[orders] ([id]);',
+        'CREATE INDEX [online_idx] ON [dbo].[orders] ([id]) WITH (ONLINE = ON);',
+        'CREATE INDEX [offline_idx] ON [dbo].[orders] ([id]) WITH (ONLINE = OFF);',
+        'CREATE SPATIAL INDEX [unknown] ON [dbo].[orders] ([location]);',
+      ].join('\n'),
+    );
+    const { code, stdout, stderr } = migrations(root, '--dialect', 'sqlserver', '--json');
+    assert.equal(code, 1, stderr);
+    const findings: Finding[] = JSON.parse(stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId, line }) => [ruleId, line]),
+      [
+        ['migration-sqlserver-offline-index', 4],
+        ['migration-sqlserver-offline-index', 6],
+      ],
+    );
+    assert.ok(findings.every(({ fix }) => fix === undefined));
+    assert.deepEqual(JSON.parse(migrations(root, '--json').stdout).findings, findings);
+  });
+
+  test('inferred SQL Server migrations preserve selected-root containment', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-contained-root-');
+    const separate = tempDirectory(context, 'loadwise-sqlserver-separate-root-');
+    write(separate, '01-example.sql', 'CREATE INDEX example_idx ON dbo.example(id);');
+    fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
+    write(root, 'knexfile.js', "module.exports = { migrations: { directory: './linked-migrations' } };");
+    write(root, 'package.json', '{"dependencies":{"mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}');
+    const automatic = migrations(root, '--json');
+    assert.equal(automatic.code, 0, automatic.stderr);
+    assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 0, findings: [] });
+    assert.match(automatic.stderr, /Skipped 1 SQL Server migration.*inside the selected roots/);
+    const explicit = migrations(root, '--dialect', 'sqlserver', '--json', separate);
+    assert.equal(explicit.code, 1, explicit.stderr);
+    const report = JSON.parse(explicit.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.deepEqual(
+      report.findings.map(({ ruleId, line, column }: Finding) => [ruleId, line, column]),
+      [['migration-sqlserver-offline-index', 1, 1]],
+    );
+  });
+
+  test('SQL Server checks TypeORM literal index statements without parsing them as PostgreSQL', (context) => {
+    const root = tempDirectory(context, 'loadwise-typeorm-sqlserver-');
+    write(root, 'package.json', '{"dependencies":{"typeorm":"1","tedious":"1"}}');
+    write(
+      root,
+      'migrations/1712000000000-Index.ts',
+      `
+      import type { MigrationInterface, QueryRunner } from 'typeorm';
+      export class Index1712000000000 implements MigrationInterface {
+        async up(queryRunner: QueryRunner) {
+          await queryRunner.createIndex('orders', new TableIndex({ name: 'builder_idx', columnNames: ['id'] }));
+          await queryRunner.query('CREATE INDEX orders_idx ON [dbo].[orders] ([id]);');
+          await queryRunner.query('CREATE INDEX orders_online ON [dbo].[orders] ([id]) WITH (ONLINE = ON);');
+        }
+        async down(queryRunner: QueryRunner) {}
+      }
+    `,
+    );
+    const result = migrations(root, '--json');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId }) => ruleId),
+      ['migration-sqlserver-offline-index'],
+    );
+    assert.match(findings[0].message, /orders_idx/);
+  });
+
+  test('a SQL Server metadata fallback keeps the previous SQLite read boundary', (context) => {
+    const root = tempDirectory(context, 'loadwise-migration-fallback-root-');
+    const separate = tempDirectory(context, 'loadwise-migration-separate-root-');
+    write(separate, '01-example.sql', 'CREATE INDEX example_idx ON example(id);');
+    fs.symlinkSync(separate, path.join(root, 'linked-migrations'), 'junction');
+    write(root, 'knexfile.js', "module.exports = { migrations: { directory: './linked-migrations' } };");
+    write(root, 'package.json', '{"dependencies":{"mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}');
+    write(root, 'drizzle.config.ts', "export default { dialect: 'postgresql', out: './drizzle' };");
+    write(root, 'drizzle/01-local.sql', 'SELECT 1;');
+
+    const automatic = migrations(root, '--json');
+    assert.equal(automatic.code, 0, automatic.stderr);
+    assert.deepEqual(JSON.parse(automatic.stdout), { scannedFiles: 1, findings: [] });
+    assert.match(automatic.stderr, /Skipped 1 PostgreSQL migration.*inside the selected roots/);
+
+    const explicit = migrations(root, '--dialect', 'postgres', '--json', separate);
+    assert.equal(explicit.code, 1, explicit.stderr);
+    const report = JSON.parse(explicit.stdout);
+    assert.equal(report.scannedFiles, 1);
+    assert.equal(report.findings[0].ruleId, 'migration-index-not-concurrent');
+
+    write(root, 'package.json', '{"dependencies":{"pg":"8"}}');
+    const postgres = migrations(root, '--json');
+    assert.equal(postgres.code, 1, postgres.stderr);
+    assert.equal(JSON.parse(postgres.stdout).scannedFiles, 2);
+  });
+
+  test('SQL Server keeps default schema aliases contextual and module batches opaque', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-batches-');
+    write(
+      root,
+      'mixed.sql',
+      [
+        'CREATE TABLE fresh (id INT);',
+        'CREATE INDEX qualified ON dbo.fresh(id);',
+        'CREATE /* outer /* nested comment */ still outer */ TABLE dbo.other (id INT);',
+        'CREATE INDEX unqualified ON other(id);',
+        'CREATE INDEX matching ON dbo.other(id);',
+        'CREATE INDEX separate ON audit.other(id);',
+        'GO',
+        'CREATE OR ALTER /* comment */ PROCEDURE dbo.prepare_indexes AS',
+        'BEGIN',
+        '  CREATE INDEX first_idx ON dbo.orders(id);',
+        '  CREATE INDEX second_idx ON dbo.orders(id);',
+        'END;',
+        'GO 2 -- finish procedure batch',
+        'CREATE INDEX standalone ON dbo.orders(id);',
+      ].join('\n'),
+    );
+    const scan = (...options: string[]) =>
+      migrations(root, '--dialect', 'sqlserver', '--json', ...options, 'mixed.sql');
+    const summarize = ({ stdout }: ReturnType<typeof migrations>) => {
+      const findings: Finding[] = JSON.parse(stdout).findings;
+      return findings.map(({ ruleId, line, column, contextualReason }) => [
+        ruleId,
+        line,
+        column,
+        Boolean(contextualReason),
+      ]);
+    };
+    const { code, stderr } = scan();
+    assert.equal(code, 1, stderr);
+    const ruleId = 'migration-sqlserver-offline-index';
+    assert.deepEqual(summarize(scan()), [
+      [ruleId, 6, 1, false],
+      [ruleId, 14, 1, false],
+    ]);
+    assert.deepEqual(summarize(scan('--include-contextual')), [
+      [ruleId, 2, 1, true],
+      [ruleId, 4, 1, true],
+      [ruleId, 6, 1, false],
+      [ruleId, 14, 1, false],
+    ]);
+  });
+
+  test('SQL Server preserves bare BEGIN evidence and invalidates creation across database changes or rollback', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-context-');
+    write(
+      root,
+      'context.sql',
+      [
+        'BEGIN',
+        '  CREATE TABLE dbo.Fresh (id INT);',
+        '  CREATE INDEX exact_idx ON dbo.Fresh(id);',
+        '  CREATE INDEX folded_idx ON dbo.fresh(id);',
+        '  CREATE INDEX separate_idx ON other.fresh(id);',
+        'END;',
+        'USE OtherDatabase;',
+        'CREATE INDEX existing_idx ON dbo.Fresh(id);',
+        'BEGIN TRANSACTION;',
+        'DROP TABLE dbo.uncommitted;',
+        'CREATE TABLE dbo.uncommitted (id INT);',
+        'ROLLBACK TRANSACTION;',
+        'CREATE INDEX restored_idx ON dbo.uncommitted(id);',
+        'CREATE TABLE dbo.fresh_again (id INT);',
+        'CREATE INDEX after_idx ON dbo.fresh_again(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId, line, column, contextualReason }) => [ruleId, line, column, Boolean(contextualReason)]),
+      [
+        ['migration-sqlserver-offline-index', 4, 3, true],
+        ['migration-sqlserver-offline-index', 5, 3, false],
+        ['migration-sqlserver-offline-index', 8, 1, false],
+        ['migration-sqlserver-offline-index', 13, 1, false],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /collation/);
+  });
+
+  test('SQL Server preserves creations before the active savepoint or outer transaction', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-savepoints-');
+    write(
+      root,
+      'context.sql',
+      [
+        'CREATE TABLE dbo.prior (id INT);',
+        'BEGIN TRANSACTION;',
+        'CREATE TABLE dbo.kept (id INT);',
+        'SAVE TRANSACTION keep_table;',
+        'CREATE TABLE dbo.latest (id INT);',
+        'SAVE TRAN keep_table;',
+        'CREATE TABLE dbo.undone (id INT);',
+        'ROLLBACK TRANSACTION keep_table;',
+        'CREATE INDEX kept_idx ON dbo.kept(id);',
+        'CREATE INDEX latest_idx ON dbo.latest(id);',
+        'CREATE INDEX missing_idx ON dbo.undone(id);',
+        'BEGIN TRAN inner_scope;',
+        'COMMIT TRAN inner_scope;',
+        'ROLLBACK TRANSACTION;',
+        'CREATE INDEX prior_idx ON dbo.prior(id);',
+        'CREATE INDEX restored_idx ON dbo.kept(id);',
+        'BEGIN /* header comment */ TRANSACTION',
+        'CREATE TABLE dbo.fresh (id INT);',
+        'COMMIT;',
+        'BEGIN',
+        '  CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        '  CREATE INDEX orders_idx ON dbo.orders(id);',
+        'END;',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'context.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, contextualReason]),
+      [
+        [11, undefined],
+        [16, undefined],
+        [22, undefined],
+      ],
+    );
+  });
+
+  test('SQL Server resolves qualified creation against known and unknown database context', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-databases-');
+    write(
+      root,
+      'identity.sql',
+      [
+        'CREATE TABLE AppDb.dbo.unknown (id INT);',
+        'CREATE INDEX maybe_idx ON dbo.unknown(id);',
+        'USE AppDb;',
+        'CREATE TABLE [AppDb].[dbo].[fresh] (id INT);',
+        'CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        'CREATE INDEX other_idx ON OtherDb.dbo.fresh(id);',
+        'CREATE TABLE dbo.local_table (id INT);',
+        'CREATE INDEX exact_idx ON "AppDb".dbo.local_table(id);',
+        'CREATE INDEX schema_idx ON AppDb.other.local_table(id);',
+        'USE OtherDb;',
+        'CREATE INDEX still_fresh_idx ON AppDb.dbo.fresh(id);',
+        'CREATE INDEX other_db_idx ON dbo.fresh(id);',
+        'USE Café;',
+        'CREATE INDEX unicode_db_idx ON dbo.fresh(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'identity.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [2, true],
+        [6, false],
+        [9, false],
+        [12, false],
+        [14, false],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /database/i);
+  });
+
+  test('SQL Server accepts Unicode identifiers and treats accent-only evidence as contextual', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-unicode-');
+    write(
+      root,
+      'names.sql',
+      [
+        'USE CaféDb;',
+        'CREATE TABLE CaféDb.Schéma.Café (id INT);',
+        'CREATE INDEX exact_idx ON [Schéma].[Café](id);',
+        'CREATE INDEX index_accent ON Schéma.Cafe(id);',
+        'CREATE INDEX schema_accent ON Schema.Café(id);',
+        'CREATE INDEX database_accent ON CafeDb.Schéma.Café(id);',
+        'CREATE INDEX different_idx ON dbo.Orders(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'names.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [4, true],
+        [5, true],
+        [6, true],
+        [7, false],
+      ],
+    );
+    assert.match(findings[0].contextualReason ?? '', /collation/);
+  });
+
+  test('SQL Server separates TRY and END headers without splitting CASE expressions', (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-blocks-');
+    write(
+      root,
+      'blocks.sql',
+      [
+        'BEGIN TRY',
+        '  CREATE TABLE dbo.fresh (id INT);',
+        '  CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        '  CREATE INDEX existing_idx ON dbo.orders(id);',
+        'END TRY',
+        'BEGIN CATCH',
+        '  CREATE INDEX recovered_idx ON dbo.fresh(id);',
+        '  THROW;',
+        'END CATCH',
+        'BEGIN',
+        '  SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END;',
+        'END',
+        'CREATE TABLE dbo.after_block (id INT);',
+        'CREATE INDEX after_idx ON dbo.after_block(id);',
+        'CREATE INDEX another_idx ON dbo.orders(id);',
+      ].join('\n'),
+    );
+    const result = migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'blocks.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+      [
+        [4, false],
+        [7, true],
+        [15, false],
+      ],
+    );
+    assert.deepEqual(
+      localStatements('BEGIN SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END; END SELECT 2;', true).map(({ code }) => code),
+      ['BEGIN', 'SELECT CASE WHEN 1 = 1 THEN 1 ELSE 0 END', 'END', 'SELECT 2'],
+    );
+  });
+
   test('migration text reports sanitize file names and JSON preserves them', (context) => {
     const root = temporaryProject(context);
     const file = 'prisma/migrations/20240102_\u007f/migration.sql';
@@ -130,7 +945,7 @@ describe('loadwise rel migrations', () => {
     const unknownRule = migrations(root, '--ignore', 'no-such-rule');
     assert.equal(unknownRule.code, 2);
     assert.match(unknownRule.stderr, /Unknown migration rule: no-such-rule/);
-    assert.equal(migrations(root, '--dialect', 'sqlite').code, 2);
+    assert.equal(migrations(root, '--dialect', 'turso').code, 2);
     assert.equal(migrations(root, '--baseline', 'missing.json').code, 2);
     assert.equal(migrations(root, '--write-baseline', '--changed-since', 'main').code, 2);
     assert.equal(migrations(root, '--unknown-flag').code, 2);
