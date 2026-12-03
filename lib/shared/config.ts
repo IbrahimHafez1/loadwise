@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { relativeToBase } from './project-root.js';
-import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
+import { configuredRuleIds, pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
 import { createGlobMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
@@ -225,7 +225,7 @@ function validateSecurityPolicy(security: unknown, problems: string[]): void {
 function validateConfig(config: unknown, filename: string): asserts config is LoadwiseConfig {
   const problems: string[] = [];
   if (!isRecord(config)) throw new Error(`Invalid ${filename}: expected a JSON object.`);
-  const knownRules = registeredRuleIds();
+  const knownRules = configuredRuleIds();
   for (const key of Object.keys(config).filter((name) => !topLevelKeys.includes(name))) {
     problems.push(`unknown key "${key}". Allowed keys: ${topLevelKeys.join(', ')}.`);
   }

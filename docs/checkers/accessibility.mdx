@@ -29,10 +29,12 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 - [`a11y-img-missing-alt`](/rules/accessibility/a11y-img-missing-alt) (high): An image has no alt text, so screen readers announce its file name or nothing.
 - [`a11y-input-missing-autocomplete`](/rules/accessibility/a11y-input-missing-autocomplete) (low): An input for personal data has no autocomplete, so browsers cannot fill it in for people who find typing hard.
 - [`a11y-invalid-aria`](/rules/accessibility/a11y-invalid-aria) (high): An ARIA attribute or role is misspelled or invalid, so assistive technology ignores it.
+- [`a11y-invalid-id-reference`](/rules/accessibility/a11y-invalid-id-reference) (high): A complete static HTML document contains an ambiguous or missing ID reference.
 - [`a11y-link-text-not-descriptive`](/rules/accessibility/a11y-link-text-not-descriptive) (medium): A link says only "click here" or "read more", so it means nothing out of context.
 - [`a11y-media-autoplay`](/rules/accessibility/a11y-media-autoplay) (medium): A video or audio element plays on its own with sound, so it talks over screen readers.
 - [`a11y-missing-form-label`](/rules/accessibility/a11y-missing-form-label) (high): A form control has no label, so screen readers announce it without its purpose.
 - [`a11y-positive-tabindex`](/rules/accessibility/a11y-positive-tabindex) (medium): A positive tabindex reorders keyboard focus away from the visual order.
+- [`a11y-svg-image-missing-name`](/rules/accessibility/a11y-svg-image-missing-name) (high): A visible SVG exposed as an image has no accessible name.
 - [`a11y-viewport-zoom-disabled`](/rules/accessibility/a11y-viewport-zoom-disabled) (high): The viewport meta tag disables zoom, so people with low vision cannot enlarge the page.
 
 {/* loadwise:rules:end */}

@@ -41,7 +41,7 @@ export interface MarkupElement {
    */
   hasSpreadAttributes: boolean;
   /**
-   * Direct literal text recognized by the parser, such as link or caption text. Undefined when there is nested
+   * Direct literal text recognized by the parser, such as link, title or caption text. Undefined when there is nested
    * markup, an expression or an interpolation.
    */
   staticText?: string;
