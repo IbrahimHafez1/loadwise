@@ -5,7 +5,10 @@ import test from 'node:test';
 
 const manifest = JSON.parse(await readFile(new URL('../package.json', import.meta.url), 'utf8'));
 const mocks = new Map([
-  ['vscode', 'export const { commands, workspace, window } = globalThis.loadwisePaletteMocks;'],
+  [
+    'vscode',
+    'export const { CancellationTokenSource, commands, workspace, window } = globalThis.loadwisePaletteMocks;',
+  ],
   ['vscode-languageclient/node', 'export default globalThis.loadwisePaletteMocks.languageClient;'],
 ]);
 register(
@@ -29,10 +32,20 @@ test('palette commands start a trusted workspace client and invoke the existing 
   const workspace = {
     workspaceFolders: [{ uri: { scheme: 'file' } }],
     isTrusted: false,
+    createFileSystemWatcher: () => ({ ...disposable, onDidCreate: () => disposable }),
     onDidChangeWorkspaceFolders: () => disposable,
+    onDidChangeConfiguration: () => disposable,
     onDidGrantWorkspaceTrust: () => disposable,
+    onDidOpenTextDocument: () => disposable,
   };
   globalThis.loadwisePaletteMocks = {
+    CancellationTokenSource: class {
+      token = { isCancellationRequested: false };
+      cancel() {
+        this.token.isCancellationRequested = true;
+      }
+      dispose() {}
+    },
     commands: {
       registerCommand(command, callback) {
         callbacks.set(command, callback);
