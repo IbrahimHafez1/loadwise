@@ -37,6 +37,7 @@ const reasonsByRule = {
   'error-rethrown-without-cause':
     'the shared verification harness scans loose files without compiler options; a configured-project CLI test in error-values-semantics.test.ts covers approval, runtime cause, rescan, and byte stability',
   'a11y-input-missing-autocomplete': 'offers a reviewed edit covered by accessibility email-autocomplete tests',
+  'a11y-positive-tabindex': 'offers a reviewed HTML edit covered by accessibility positive-tabindex tests',
   'a11y-media-autoplay': 'offers a reviewed edit covered by accessibility media-autoplay tests',
 };
 

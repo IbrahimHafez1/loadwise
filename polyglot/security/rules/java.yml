@@ -55,3 +55,66 @@ rule:
                   - kind: interface_declaration
                 stopBy: end
                 has: { field: name, regex: '^(ObjectInputStream|HttpServletRequest)$' }
+---
+id: java-des-cipher
+language: Java
+severity: warning
+ignores: ['**/test/**', '**/tests/**', '**/*Test.java', '**/*Tests.java']
+message: JCA explicitly selects DES. Review legacy decryption compatibility and avoid encrypting new data with DES.
+rule:
+  any:
+    - all:
+        - any:
+            - pattern: javax.crypto.Cipher.getInstance($TRANSFORMATION)
+            - pattern: javax.crypto.Cipher.getInstance($TRANSFORMATION, $PROVIDER)
+        - matches: java-unshadowed-javax
+    - all:
+        - any:
+            - pattern: Cipher.getInstance($TRANSFORMATION)
+            - pattern: Cipher.getInstance($TRANSFORMATION, $PROVIDER)
+        - matches: java-imported-jca-cipher
+constraints:
+  TRANSFORMATION:
+    kind: string_literal
+    regex: '(?i)^"DES(/[^/"]+/[^/"]+)?"$'
+---
+id: java-des-cipher-mode-evidence
+language: Java
+severity: warning
+ignores: ['**/test/**', '**/tests/**', '**/*Test.java', '**/*Tests.java']
+message: $MODE
+rule:
+  all:
+    - any:
+        - pattern: javax.crypto.Cipher.getInstance($TRANSFORMATION)
+        - pattern: javax.crypto.Cipher.getInstance($TRANSFORMATION, $PROVIDER)
+        - pattern: Cipher.getInstance($TRANSFORMATION)
+        - pattern: Cipher.getInstance($TRANSFORMATION, $PROVIDER)
+    - inside:
+        kind: variable_declarator
+        stopBy:
+          not: { kind: parenthesized_expression }
+    - inside:
+        kind: local_variable_declaration
+        stopBy:
+          not:
+            any:
+              - kind: parenthesized_expression
+              - kind: variable_declarator
+        all:
+          - pattern:
+              context: 'class Sample { void use() { $TYPE $CIPHER = $FACTORY; } }'
+              selector: local_variable_declaration
+          - precedes:
+              any:
+                - all:
+                    - pattern: '$CIPHER.init(javax.crypto.Cipher.$MODE, $$$OPTIONS);'
+                    - matches: java-unshadowed-javax
+                - all:
+                    - pattern: '$CIPHER.init(Cipher.$MODE, $$$OPTIONS);'
+                    - matches: java-imported-jca-cipher
+constraints:
+  TRANSFORMATION:
+    kind: string_literal
+    regex: '(?i)^"DES(/[^/"]+/[^/"]+)?"$'
+  MODE: { regex: '^(ENCRYPT_MODE|DECRYPT_MODE)$' }
