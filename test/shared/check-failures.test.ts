@@ -233,7 +233,14 @@ test('a crashed child is named in text and JSON output', (context) => {
   assert.match(text.stdout, /== Security ==\nNo result: the security checker failed/);
   const json = checkWithTinyHeap(root, ['check', '--only', 'perf,sec', '--json']);
   assert.equal(json.code, 2);
-  assert.deepEqual(JSON.parse(json.stdout), { performance: null, security: null });
+  assert.deepEqual(JSON.parse(json.stdout), {
+    performance: null,
+    security: null,
+    _coverage: {
+      performance: { status: 'incomplete', exitCode: 2 },
+      security: { status: 'incomplete', exitCode: 2 },
+    },
+  });
   assert.match(json.stderr, /Performance checker produced no result/);
   assert.match(json.stderr, /Security checker produced no result/);
 });

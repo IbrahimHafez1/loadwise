@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { scan } from '../../lib/shared/node-scan.js';
+import { packagePath } from '../../lib/shared/package-root.js';
+import { tempProject } from './temp-project.js';
+
+test('the public Node scan returns CLI findings, partial coverage and invalid configuration', async (context) => {
+  const directory = tempProject(context, {
+    'package.json': '{}',
+    'tsconfig.json': '{"files":["entry.ts","broken.ts"],"compilerOptions":{"types":[]}}',
+    'entry.ts': fs.readFileSync(packagePath('examples/slow.ts'), 'utf8'),
+    'broken.ts': 'export function broken( {',
+    'invalid.json': '{',
+  });
+  const partial = await scan({ directory, checkers: ['performance'] });
+  const invalid = await scan({ directory, checkers: ['performance'], config: 'invalid.json' });
+  const direct = spawnSync(
+    process.execPath,
+    [packagePath('dist/bin/loadwise.js'), 'check', '--json', '--only', 'perf'],
+    {
+      cwd: directory,
+      encoding: 'utf8',
+    },
+  );
+  assert.equal(direct.status, 2, direct.stderr);
+  assert.equal(partial.status, 'incomplete');
+  assert.equal(partial.exitCode, 2);
+  assert.deepEqual(partial.report, JSON.parse(direct.stdout));
+  assert.ok(partial.report?.performance?.findings.some(({ ruleId }) => ruleId === 'array-repeated-membership'));
+  assert.equal(invalid.status, 'invalid-input');
+  assert.equal(invalid.exitCode, 2);
+  assert.match(invalid.notes, /invalid\.json/);
+  assert.equal(fs.readFileSync(path.join(directory, 'broken.ts'), 'utf8'), 'export function broken( {');
+});
+
+test('the Node scan distinguishes a missing checker report from explicit non-applicability', async (context) => {
+  const directory = tempProject(context, { 'package.json': '{}' });
+  const missing = await scan({ directory, checkers: ['performance'] });
+  assert.equal(missing.status, 'incomplete');
+  assert.equal(missing.report?.performance, null);
+  const noFrontend = await scan({ directory, checkers: ['accessibility'] });
+  assert.equal(noFrontend.status, 'complete');
+  assert.equal(noFrontend.report._coverage?.accessibility?.status, 'not-applicable');
+});
