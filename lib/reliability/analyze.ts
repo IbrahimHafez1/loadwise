@@ -18,6 +18,7 @@ import { checkLossyTextRewrite } from './lossy-text-rewrite.js';
 import { checkCrlfLineSplit } from './crlf-line-split.js';
 import { checkPromiseUsage } from './promise-usage.js';
 import { ts } from '../performance/engine/compiler.js';
+import { reviewFixesRequested } from '../shared/fix/review-fix-mode.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import type { SourceFile } from 'typescript';
@@ -69,7 +70,13 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: P
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkTestCleanupAfterAwait(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
-    ...checkErrorValues(sourceFile, file, checker, supportsErrorOptions(program, sourceFile)),
+    ...checkErrorValues(
+      sourceFile,
+      file,
+      checker,
+      supportsErrorOptions(program, sourceFile),
+      reviewFixesRequested() ? program : undefined,
+    ),
     ...checkReactBugs(sourceFile, file, checker, program.getCompilerOptions().jsxImportSource),
     ...checkSwitchExhaustive(sourceFile, file, checker),
     ...checkPoolTimeout(sourceFile, file, checker, poolBudget),

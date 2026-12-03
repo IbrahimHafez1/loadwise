@@ -332,10 +332,8 @@ function isVitestTestUnfocused(
   return imported?.moduleName === 'vitest' && (imported.exportName === 'test' || imported.exportName === 'it');
 }
 
-function requiredRunnerModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): string | undefined {
-  if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const))
-    return undefined;
-  const initializer = unwrapTestExpression(declaration.initializer);
+function requiredRunnerModuleCall(node: Node | undefined, checker: ts.TypeChecker): string | undefined {
+  const initializer = unwrapTestExpression(node);
   if (!initializer || !ts.isCallExpression(initializer) || initializer.arguments.length !== 1) return undefined;
   const {
     expression,
@@ -348,6 +346,11 @@ function requiredRunnerModule(declaration: ts.VariableDeclaration, checker: ts.T
     ts.isStringLiteralLike(module)
   )
     return module.text;
+}
+
+function requiredRunnerModule(declaration: ts.VariableDeclaration, checker: ts.TypeChecker): string | undefined {
+  if (!ts.isVariableDeclarationList(declaration.parent) || !(declaration.parent.flags & ts.NodeFlags.Const)) return;
+  return requiredRunnerModuleCall(declaration.initializer, checker);
 }
 
 function writesTestContext(identifier: ts.Identifier): boolean {
@@ -469,6 +472,39 @@ function optionRunnerImport(
   }
 }
 
+function nodeTestImportIdentity(binding: ts.Symbol, checker: ts.TypeChecker): 'node-test' | 'node-suite' | undefined {
+  const declaration = binding.declarations?.[0];
+  if (declaration && (ts.isVariableDeclaration(declaration) || ts.isNamespaceImport(declaration))) {
+    const name = ts.getNameOfDeclaration(declaration);
+    if (name && namespaceRunnerModule(name, checker) === 'node:test') return 'node-test';
+  }
+  const imported = declaration && optionRunnerImport(declaration, checker);
+  if (imported?.moduleName !== 'node:test') return;
+  const kind = optionRunnerExport(imported.moduleName, imported.exportName);
+  if (kind === 'node-test' || kind === 'node-suite') return kind;
+}
+
+type VitestRunnerIdentity = 'vitest:test' | 'vitest:suite';
+
+function vitestRegistrationIdentity(name: string | undefined): VitestRunnerIdentity | undefined {
+  if (name === 'test' || name === 'it') return 'vitest:test';
+  if (name === 'describe' || name === 'suite') return 'vitest:suite';
+}
+
+function vitestRunnerImportIdentity(
+  binding: ts.Symbol,
+  member: string | undefined,
+  checker: ts.TypeChecker,
+): VitestRunnerIdentity | 'vitest-module' | undefined {
+  const declaration = binding.declarations?.[0];
+  if (!declaration) return;
+  const imported = optionRunnerImport(declaration, checker);
+  if (imported?.moduleName === 'vitest') return vitestRegistrationIdentity(imported.exportName);
+  const name = ts.getNameOfDeclaration(declaration);
+  if (name && namespaceRunnerModule(name, checker) === 'vitest')
+    return vitestRegistrationIdentity(member) ?? 'vitest-module';
+}
+
 function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
   if (!ts.isCallExpression(node)) return false;
   const first = unwrapTestExpression(node.arguments[0]);
@@ -477,6 +513,26 @@ function hasFocusedTestOptions(node: Node, sourceFile: SourceFile): boolean {
   if (!options || !ts.isObjectLiteralExpression(options) || !readDirectOnlyOption(options.properties)) return false;
   const runnerKind = optionRunnerKind(node.expression, originalProgram(sourceFile).getTypeChecker());
   return runnerKind === 'vitest' ? options === second : runnerKind === 'node-test' || runnerKind === 'node-suite';
+}
+
+function isDirectFocusedTestModifier(node: Node): node is ts.PropertyAccessExpression {
+  if (!ts.isPropertyAccessExpression(node) || node.questionDotToken || node.name.text !== 'only') return false;
+  const call = node.parent;
+  if (!ts.isCallExpression(call) || call.expression !== node) return false;
+  const sourceFile = node.getSourceFile();
+  return (
+    isFocusedMember(node, runnerNamesOf(sourceFile)) &&
+    optionRunnerKind(node.expression, originalProgram(sourceFile).getTypeChecker()) !== undefined &&
+    !call.arguments.some(mayFocusAfterRemovingModifier)
+  );
+}
+
+function mayFocusAfterRemovingModifier(argument: ts.Expression): boolean {
+  const value = unwrapTestExpression(argument);
+  if (isPrimitiveLiteral(value) || ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return false;
+  if (!ts.isObjectLiteralExpression(value)) return true;
+  if (value.properties.some(ts.isAccessor)) return true;
+  return !setsOnlyFalse(value) && value.properties.some((property) => mayDefineKey(property, 'only'));
 }
 
 function findingAt(
@@ -622,4 +678,11 @@ function checkTypeSafetyHygiene(sourceFile: SourceFile, file: string): Finding[]
   ];
 }
 
-export { checkTypeSafetyHygiene };
+export {
+  checkTypeSafetyHygiene,
+  isDirectFocusedTestModifier,
+  nodeTestImportIdentity,
+  requiredRunnerModuleCall,
+  vitestRunnerImportIdentity,
+};
+export type { VitestRunnerIdentity };
