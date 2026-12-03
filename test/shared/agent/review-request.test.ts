@@ -72,6 +72,6 @@ test('a project-relative storage location or a redirected storage directory cann
   const link = path.join(root, 'link');
   await fs.symlink(state, link, process.platform === 'win32' ? 'junction' : 'dir');
   process.env[variable] = link;
-  await assert.rejects(prepareReviewRequest(event), /Expected a directory/);
+  await assert.rejects(prepareReviewRequest(event), /Linked Loadwise report base/);
   assert.deepEqual(await fs.readdir(state), []);
 });
