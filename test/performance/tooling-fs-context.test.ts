@@ -131,11 +131,15 @@ test('the native engine classifies the same full-project schema fixture', (conte
   for (const engine of ['native', 'js']) {
     const kept = scanFixture(context, { engine, tool, extra: unrelatedRequire, discover: true });
     assert.equal(kept.length, 1);
+    assert.equal(kept[0].file, 'schema.ts');
+    assert.equal(kept[0].line, 4);
     assert.match(reasonOf(kept[0]), /schema-generation branch/);
     for (const access of Object.values(generatorAccess)) {
       const extra = { 'companion.js': access, 'jsconfig.json': JSON.stringify({ include: ['*.js'] }) };
       const cleared = scanFixture(context, { engine, extra, discover: true });
       assert.equal(cleared.length, 1);
+      assert.equal(cleared[0].file, 'schema.ts');
+      assert.equal(cleared[0].line, 4);
       assert.equal(cleared[0].contextualReason, undefined);
     }
   }
