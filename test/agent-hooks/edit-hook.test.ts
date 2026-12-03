@@ -774,6 +774,35 @@ console.log(JSON.stringify({ findings }));
   assert.doesNotMatch(text, /issue\(s\) in src[\\/]other\.ts/);
 });
 
+test('the Codex adapter keeps leading spaces in a patch path, as Codex does', (context) => {
+  const root = makeProject(
+    context,
+    `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf' && file
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'id' + file.length, message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+`,
+  );
+  fs.mkdirSync(path.join(root, ' src'));
+  fs.writeFileSync(path.join(root, ' src/a.ts'), 'export const spaced = 1;\n');
+  const patch = [
+    '*** Begin Patch',
+    '*** Update File:  src/a.ts',
+    '@@',
+    '-export const spaced = 0;',
+    '+export const spaced = 1;',
+    '*** End Patch',
+  ].join('\n');
+  const input = JSON.stringify({ cwd: root, tool_name: 'apply_patch', tool_input: { command: patch } });
+  const run = spawnSync(process.execPath, [hookScript, 'codex'], { input, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stderr);
+  const text = String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext);
+  assert.match(text, /issue\(s\) in {2}src[\\/]a\.ts/);
+  assert.doesNotMatch(text, /issue\(s\) in src[\\/]a\.ts/);
+});
+
 test('the Codex adapter accepts indented headers outside an update hunk, as Codex does', (context) => {
   const root = makeProject(
     context,

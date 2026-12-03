@@ -326,7 +326,8 @@ function patchedFiles(patch) {
       inUpdateHunk = kind === 'Update File';
       if (kind === 'Delete File') continue;
     }
-    files.push(filePath.trim());
+    // Codex keeps a path's leading spaces, so ' src/a.ts' and 'src/a.ts' stay distinct files.
+    files.push(filePath);
   }
   return files;
 }
