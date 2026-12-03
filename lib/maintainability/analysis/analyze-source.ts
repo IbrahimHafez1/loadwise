@@ -96,7 +96,7 @@ function analyzeSource(
       ...checkDeclarativeImports(source, file, options.declarativeRules),
       ...checkSizeLimits(source, file, limits, generated),
       ...checkUnusedBindings(source, file, compilerOptions ?? {}),
-      ...checkStrayConsole(source, file, compilerOptions ?? {}),
+      ...checkStrayConsole(source, file, compilerOptions ?? {}, limits?.allowedConsoleMethods),
       ...checkDeprecatedApis(source, file),
       ...checkTypeSafetyHygiene(source, file),
     ],

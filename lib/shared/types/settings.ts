@@ -1,7 +1,7 @@
 import type { Finding, RulePolicy } from '../types.js';
 import type { DeclarativeImportRule } from '../declarative-rule-packs.js';
 
-export type RuleOptionValue = number | boolean | string;
+export type RuleOptionValue = number | boolean | string | readonly string[];
 export type RuleOptions = Record<string, RuleOptionValue>;
 
 /**
@@ -68,6 +68,8 @@ export interface LoadwiseSettings {
   declarativeRules?: readonly DeclarativeImportRule[];
   /** Returns the effective per-rule options for a rule and optional relative file path, if any. */
   ruleOptions(ruleId: string, relativeFile?: string): RuleOptions | undefined;
+  /** True when the global rule or any file override could enable this rule. */
+  mayEnableRule(ruleId: string): boolean;
   isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean;
   /** Drops ignored paths and "off" rules and tags the rest with their "warn" or "error" level. */
   apply(findings: Finding[], fileBase: string): Finding[];

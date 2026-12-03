@@ -9,6 +9,7 @@ import type { TestContext } from 'node:test';
 
 import { runChecker, runPillars, selectPillars } from '../../../lib/shared/reporting/pillars.js';
 import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
+import { scanProjectFiles } from '../../../lib/security/files/index.js';
 import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
 import { loadConfig } from '../../../lib/shared/config.js';
@@ -112,6 +113,67 @@ test('maintainability caches only reports that used the selected rule pack snaps
   assert.equal((await scan(undefined, false)).stdout, '3');
   assert.equal((await scan()).stdout, '4');
   assert.equal((await scan()).stdout, '4');
+});
+
+test('an unchanged working-tree file becomes a new Security input when staged', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  fs.writeFileSync(path.join(root, 'Dockerfile'), 'FROM scratch\n');
+  const run = () =>
+    cachedRun(['sec', '--json'], root, async () => ({
+      code: 0,
+      stdout: JSON.stringify(scanProjectFiles([root]).scannedFiles),
+      stderr: '',
+    }));
+  assert.equal((await run()).stdout, '0');
+  assert.equal((await run()).stdout, '0');
+  const stage = spawnSync('git', ['add', '--', 'Dockerfile'], { cwd: root, encoding: 'utf8', windowsHide: true });
+  assert.equal(stage.status, 0, stage.stderr);
+  assert.equal((await run()).stdout, '1');
+  assert.equal((await run()).stdout, '1');
+  const unstage = spawnSync('git', ['rm', '--cached', '--', 'Dockerfile'], {
+    cwd: root,
+    encoding: 'utf8',
+    windowsHide: true,
+  });
+  assert.equal(unstage.status, 0, unstage.stderr);
+  assert.equal((await run()).stdout, '0');
+});
+
+test('reused TypeScript base config contents are read once per cache attempt', async (context) => {
+  isolateCache(context);
+  const root = fs.realpathSync.native(project(context));
+  const base = path.join(root, 'tsconfig.json');
+  fs.writeFileSync(base, '{"compilerOptions":{"strict":false}}');
+  const fixedTime = new Date('2024-01-01T00:00:00Z');
+  fs.utimesSync(base, fixedTime, fixedTime);
+  for (const name of ['tsconfig.app.json', 'tsconfig.tools.json']) {
+    fs.writeFileSync(path.join(root, name), '{"extends":"./tsconfig.json","files":["math.ts"]}');
+  }
+  const reads = context.mock.method(fs, 'readFileSync');
+  const baseReads = () =>
+    reads.mock.calls.filter(
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.resolve(filename) === base,
+    ).length;
+  let executions = 0;
+  const run = () =>
+    cachedRun(['perf', '-p', 'tsconfig.app.json', '--json'], root, async () => ({
+      code: 0,
+      stdout: String(++executions),
+      stderr: '',
+    }));
+  assert.equal((await run()).stdout, '1');
+  assert.equal(baseReads(), 1);
+  assert.equal((await run()).stdout, '1');
+  assert.equal(baseReads(), 2);
+  const times = fs.statSync(base);
+  fs.writeFileSync(base, '{"compilerOptions":{"strict":true }}');
+  fs.utimesSync(base, times.atime, times.mtime);
+  const restored = fs.statSync(base);
+  assert.equal(restored.size, times.size);
+  assert.equal(restored.mtimeMs, times.mtimeMs);
+  assert.equal((await run()).stdout, '2');
+  assert.equal(baseReads(), 3);
 });
 
 test('cached text checker runs retain automatic fix availability outside stdout', async (context) => {

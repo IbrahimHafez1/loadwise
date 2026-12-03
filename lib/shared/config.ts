@@ -2,9 +2,10 @@
 // Every checker calls loadSettings once and filters its findings through the result, so a new pillar gets the
 // whole configuration by making that one call.
 import fs from 'node:fs';
+import { strayConsoleMethods } from './reporting/stray-console-methods.js';
 import path from 'node:path';
 import { relativeToBase } from './project-root.js';
-import { pillarNames, registeredRuleIds } from './reporting/pillar-rules.js';
+import { configuredRuleIds, pillarNames } from './reporting/pillar-rules.js';
 import { createGlobMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
@@ -38,17 +39,19 @@ const topLevelKeys = [
 const overrideKeys = ['files', 'rules'];
 const levels = ['off', 'warn', 'error'];
 
-type RuleOptionType = 'integer' | 'number' | 'boolean' | 'string';
+type RuleOptionType = 'integer' | 'number' | 'boolean' | 'string' | 'string-array';
 
 interface RuleOptionSpec {
   type: RuleOptionType;
   min?: number;
   max?: number;
+  values?: readonly string[];
 }
 
 type RuleOptionsSchema = Record<string, RuleOptionSpec>;
 
 const ruleOptionSchemas: Record<string, RuleOptionsSchema> = {
+  'stray-console': { allowedMethods: { type: 'string-array', values: strayConsoleMethods } },
   'deep-control-flow': { maxDepth: { type: 'integer', min: 1 } },
   'high-branch-complexity': { maxComplexity: { type: 'integer', min: 1 } },
   'duplicate-implementation': { minNodes: { type: 'integer', min: 1, max: 8192 } },
@@ -141,7 +144,7 @@ function validatedConfig(
 }
 
 function parseLocalConfig(parsed: ConfigSource, parent?: LoadedConfig): LoadedConfig {
-  const knownRules = registeredRuleIds();
+  const knownRules = configuredRuleIds();
   const declarativeRules = parsed.packPaths.length
     ? loadRulePacks(parsed.directory, parsed.packPaths, knownRules)
     : undefined;
@@ -253,7 +256,7 @@ async function parseEditorConfigFile(
       recordConfig(visited, inherited.identity, parsed.parentPath);
       parent = await load(parseConfigSource(parsed.parentPath, inherited.source));
     }
-    const knownRules = registeredRuleIds();
+    const knownRules = configuredRuleIds();
     const declarativeRules = parsed.packPaths.length
       ? await loadEditorRulePacks(parsed.directory, parsed.packPaths, knownRules, signal)
       : undefined;
@@ -280,7 +283,24 @@ function isLevel(value: unknown): boolean {
 function matchesOptionType(value: unknown, type: RuleOptionType): boolean {
   if (type === 'integer') return typeof value === 'number' && Number.isInteger(value);
   if (type === 'number') return typeof value === 'number' && Number.isFinite(value);
+  if (type === 'string-array') return Array.isArray(value) && value.every((item) => typeof item === 'string');
   return typeof value === type;
+}
+
+function normalizeAllowedOptionValues(
+  options: Record<string, unknown>,
+  option: string,
+  allowed: readonly string[] | undefined,
+  label: string,
+  problems: string[],
+): void {
+  const value = options[option];
+  if (!allowed || !Array.isArray(value)) return;
+  if (value.some((item) => !allowed.includes(item))) {
+    problems.push(`option "${option}" for ${label} can contain only: ${allowed.join(', ')}.`);
+    return;
+  }
+  options[option] = [...new Set(value)];
 }
 
 function checkRuleOptions(ruleId: string, options: unknown, label: string, problems: string[]): void {
@@ -307,7 +327,8 @@ function checkRuleOptions(ruleId: string, options: unknown, label: string, probl
       continue;
     }
     if (!matchesOptionType(value, spec.type)) {
-      problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be a ${spec.type}.`);
+      const expected = spec.type === 'string-array' ? 'an array of strings' : `a ${spec.type}`;
+      problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be ${expected}.`);
       continue;
     }
     if (typeof value === 'number') {
@@ -318,6 +339,7 @@ function checkRuleOptions(ruleId: string, options: unknown, label: string, probl
         problems.push(`option "${option}" for rule "${ruleId}" in ${label} must be <= ${spec.max}.`);
       }
     }
+    normalizeAllowedOptionValues(options, option, spec.values, `rule "${ruleId}" in ${label}`, problems);
   }
 }
 
@@ -406,6 +428,7 @@ function validateConfig(
   knownRules: ReadonlySet<string>,
 ): asserts config is LoadwiseConfig & Record<string, unknown> {
   const problems: string[] = [];
+  if (!isRecord(config)) throw new Error(`Invalid ${filename}: expected a JSON object.`);
   for (const key of Object.keys(config).filter((name) => !topLevelKeys.includes(name))) {
     problems.push(`unknown key "${key}". Allowed keys: ${topLevelKeys.join(', ')}.`);
   }
@@ -471,15 +494,32 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
   const cliOff = new Set(cliIgnore);
   const sources: LoadedConfig[] = [];
   for (let source = loaded; source; source = source.parent) sources.unshift(source);
-  const layers = sources.map(({ directory, config }) => ({
-    directory,
-    config,
-    isIgnored: createGlobMatcher(config.ignore ?? []),
-    overrides: (config.overrides ?? []).map(({ files, rules }: ConfigOverride) => ({
+  const layers = sources.map(({ directory, config }) => {
+    const overrides = (config.overrides ?? []).map(({ files, rules }: ConfigOverride) => ({
       matches: createGlobMatcher(files),
       rules,
-    })),
-  }));
+    }));
+    const optionOverrides = new Map<
+      string,
+      { matches: ReturnType<typeof createGlobMatcher>; options: RuleOptions }[]
+    >();
+    for (const { matches, rules } of overrides) {
+      for (const [ruleId, setting] of Object.entries(rules)) {
+        const options = optionsOf(setting);
+        if (!options) continue;
+        const entries = optionOverrides.get(ruleId) ?? [];
+        entries.push({ matches, options });
+        optionOverrides.set(ruleId, entries);
+      }
+    }
+    return {
+      directory,
+      config,
+      isIgnored: createGlobMatcher(config.ignore ?? []),
+      overrides,
+      optionOverrides,
+    };
+  });
 
   function* ruleSettings(ruleId: string, file?: string): Generator<RuleSetting> {
     for (const layer of layers) {
@@ -503,9 +543,16 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
   function ruleOptions(ruleId: string, relativeFile = ''): RuleOptions | undefined {
     let merged: RuleOptions | undefined;
     const file = loaded && relativeFile ? path.resolve(loaded.directory, relativeFile) : undefined;
-    for (const setting of ruleSettings(ruleId, file)) {
-      const options = optionsOf(setting);
-      if (options) merged = { ...merged, ...options };
+    for (const layer of layers) {
+      const baseOptions = optionsOf(layer.config.rules?.[ruleId]);
+      if (baseOptions) merged = { ...merged, ...baseOptions };
+      if (file === undefined) continue;
+      const entries = layer.optionOverrides.get(ruleId);
+      if (!entries) continue;
+      const relative = relativeToBase(layer.directory, file);
+      for (const { matches, options } of entries) {
+        if (matches(relative)) merged = { ...merged, ...options };
+      }
     }
     return merged;
   }
@@ -529,6 +576,20 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     checkers: config.checkers,
     ...(loaded?.declarativeRules && { declarativeRules: loaded.declarativeRules }),
     ruleOptions,
+    mayEnableRule(ruleId: string): boolean {
+      if (cliOff.has(ruleId)) return false;
+      let baseLevel: string | undefined;
+      for (const layer of layers) {
+        const rules = layer.config.rules;
+        if (rules && Object.hasOwn(rules, ruleId)) baseLevel = levelOf(rules[ruleId]);
+      }
+      return (
+        baseLevel !== 'off' ||
+        layers.some((layer) =>
+          layer.overrides.some(({ rules }) => Object.hasOwn(rules, ruleId) && levelOf(rules[ruleId]) !== 'off'),
+        )
+      );
+    },
     isRuleEnabled(ruleId: string, fileBase: string, file: string): boolean {
       return levelFor(ruleId, path.resolve(fileBase, file)) !== 'off';
     },
@@ -570,7 +631,7 @@ function loadSettings({
 }): LoadwiseSettings {
   const loaded = loadConfig({ directory, explicit });
   if (ignore.length) {
-    const known = registeredRuleIds();
+    const known = configuredRuleIds();
     for (const { ruleId } of loaded?.declarativeRules ?? []) known.add(ruleId);
     const unknown = ignore.filter((ruleId) => !known.has(ruleId));
     if (unknown.length) throw new Error('Unknown rule id: ' + unknown.join(', '));
