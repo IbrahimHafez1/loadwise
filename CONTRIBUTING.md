@@ -72,6 +72,8 @@ The public rule scorecard is a snapshot. `npm run bench:scorecard` renders it fr
 
 The corpus expects pinned checkouts from `bench/corpus/manifest.json` under `../loadwise-corpus/<name>`. Check the run's skipped-project list before interpreting results. The existing precision floor is 80% for default-level rules with at least ten reported findings, subject to the recorded exceptions. See [PERFORMANCE.md](PERFORMANCE.md) for the timing methodology.
 
+The **scanner benchmark trends** workflow runs the scanner, security, trace and pattern benchmarks weekly on main and on manual dispatch, and compares each run with the previous successful one on the same branch. Two measurement notes record decisions that are not repeated in CI: [bench/maintainability-syntax.md](bench/maintainability-syntax.md) covers the native syntax pilot for the maintainability scanner, and [bench/ci-apple-silicon.md](bench/ci-apple-silicon.md) covers the macOS jobs in full CI.
+
 To repeat the optional six-package ORM declaration integration, run the commands below. The fixture typechecks the application, compares exact diagnostic locations and checks that clean controls stay quiet.
 
 ```sh
