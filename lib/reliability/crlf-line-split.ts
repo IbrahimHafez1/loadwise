@@ -3,8 +3,8 @@
 // with CRLF endings. LF-only files behave as intended.
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
-import { identifierBinding, references } from './crlf-references.js';
-import type { Scan } from './crlf-references.js';
+import { hasAbruptFinallyOverride, identifierBinding, references, runtimeParameters } from './crlf-references.js';
+import type { LocalFunction, Scan } from './crlf-references.js';
 import { isAccess, isEqualityOperator, isIgnoredSource } from './source-helpers.js';
 import {
   effectiveProperty,
@@ -21,7 +21,6 @@ import type {
   CallExpression,
   ElementAccessExpression,
   Expression,
-  FunctionDeclaration,
   FunctionExpression,
   Identifier,
   Node,
@@ -31,7 +30,6 @@ import type {
 } from 'typescript';
 
 type FsModule = 'fs' | 'fs/promises';
-type LocalFunction = ArrowFunction | FunctionDeclaration | FunctionExpression;
 
 const maxFollowDepth = 4;
 const maxDerivedArrays = 8;
@@ -213,7 +211,8 @@ function readText(call: CallExpression, scan: Scan): Expression[] {
   if (kind === 'callback') {
     if (encoding !== 'text' || call.arguments.length !== 3 || call.arguments.some(ts.isSpreadElement)) return [];
     const callback = localFunction(call.arguments[2], scan);
-    return callback ? parameterReferences(callback, 1, scan) : [];
+    if (!callback || (!ts.isArrowFunction(callback) && callback.asteriskToken)) return [];
+    return parameterReferences(callback, 1, scan);
   }
   const values =
     kind === 'promise'
@@ -247,7 +246,10 @@ function localFunction(expression: Expression | undefined, scan: Scan): LocalFun
   const declarations = scan.checker.getSymbolAtLocation(value)?.declarations ?? [];
   for (const declaration of declarations) {
     if (declaration.getSourceFile().fileName !== scan.sourceFile.fileName) return;
-    if (ts.isFunctionDeclaration(declaration) && declaration.body) return declaration;
+    if (ts.isFunctionDeclaration(declaration) && declaration.body) {
+      if (declaration.name && references(declaration.name, declaration, scan.sourceFile, scan).some(isWritten)) return;
+      return declaration;
+    }
     if (ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)) {
       const initializer = unwrapExpression(declaration.initializer);
       return isFunctionValue(initializer) ? initializer : undefined;
@@ -257,7 +259,7 @@ function localFunction(expression: Expression | undefined, scan: Scan): LocalFun
 
 // The references of a simple, never reassigned parameter.
 function parameterReferences(fn: LocalFunction, index: number, scan: Scan): Identifier[] {
-  const parameter = fn.parameters.at(index);
+  const parameter = runtimeParameters(fn).at(index);
   if (!parameter || parameter.dotDotDotToken || !ts.isIdentifier(parameter.name)) return [];
   const found = references(parameter.name, parameter, fn, scan);
   return found.some(isWritten) ? [] : found;
@@ -267,8 +269,9 @@ function returningFunction(outer: Node): LocalFunction | undefined {
   const parent = outer.parent;
   if (ts.isArrowFunction(parent) && parent.body === outer) return parent;
   if (!ts.isReturnStatement(parent)) return;
-  const fn = ts.findAncestor(parent, ts.isFunctionLike);
-  return fn && (ts.isFunctionDeclaration(fn) || isFunctionValue(fn)) ? fn : undefined;
+  const candidate = ts.findAncestor(parent, ts.isFunctionLike);
+  const fn = candidate && (ts.isFunctionDeclaration(candidate) || isFunctionValue(candidate)) ? candidate : undefined;
+  return fn && !hasAbruptFinallyOverride(parent, fn) ? fn : undefined;
 }
 
 // A returned value can only be tied to a single direct call. Passing the function as a value
@@ -309,10 +312,11 @@ function nextValues(value: Expression, scan: Scan, seen: Set<Node>): Expression[
     const fn = localFunction(parent.expression, scan);
     const index = parent.arguments.findIndex((argument) => argument === outer);
     if (index < 0 || parent.arguments.slice(0, index).some(ts.isSpreadElement)) return [];
-    const parameter = fn?.parameters[index];
+    const params = fn ? runtimeParameters(fn) : undefined;
+    const parameter = params?.[index];
     if (!fn || !parameter || seen.has(parameter)) return [];
     seen.add(parameter);
-    return parameterReferences(fn, fn.parameters.indexOf(parameter), scan);
+    return parameterReferences(fn, index, scan);
   }
   const fn = returningFunction(outer);
   if (!fn || seen.has(fn)) return [];
@@ -418,7 +422,8 @@ function enclosingCaptureStatement(capture: Statement): Statement | undefined {
   if (!ts.isBlock(parent)) return;
   const container = parent.parent;
   if (ts.isIfStatement(container)) return container;
-  if (ts.isTryStatement(container) && container.tryBlock === parent) return container;
+  if (ts.isTryStatement(container)) return container;
+  if (ts.isCatchClause(container) && ts.isTryStatement(container.parent)) return container.parent;
   if (ts.isBlock(container) || ts.isSourceFile(container)) return parent;
 }
 

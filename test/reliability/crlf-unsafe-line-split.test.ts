@@ -405,3 +405,25 @@ test('crlf-unsafe-line-split accepts a direct immutable alias for a guaranteed i
     `${read}const alias = lines.slice();\nalias[0] = 'END';\nexport const found = lines.includes('END');`,
   ]);
 });
+
+test('crlf-unsafe-line-split skips explicit this, reassigned/generator callbacks, finally-overridden returns, and respects outer overwrites before catch/finally', () => {
+  const cbRead = "import { readFile } from 'node:fs';\n";
+  const promiseRead = "import { readFile } from 'node:fs/promises';\n";
+  const syncRead = "import { readFileSync } from 'node:fs';\n";
+  assertQuiet([
+    `${cbRead}readFile('fixture.txt', 'utf8', function (this: void, error: Error | null, text: string) { if (error) console.log(String(error).split('\\n').includes('ready')); });`,
+    `${cbRead}function onRead(error: Error | null, text: string) { console.log(text.split('\\n').includes('ready')); }\nonRead = () => {};\nreadFile('fixture.txt', 'utf8', onRead);`,
+    `${cbRead}readFile('fixture.txt', 'utf8', function* (error: Error | null, text: string) { if (!error) console.log(text.split('\\n').includes('ready')); });`,
+    `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines.fill('END');\ntry {} finally { const [first] = lines; console.log(first === 'END'); }`,
+    `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines.fill('END');\ntry {} catch { const [first] = lines; console.log(first === 'END'); }`,
+    `${promiseRead}async function load() { try { return readFile('fixture.txt', 'utf8'); } finally { return 'ready'; } }\nexport async function check() { const text = await load(); return text.split('\\n').includes('ready'); }`,
+  ]);
+  assertReported([
+    `${cbRead}readFile('fixture.txt', 'utf8', function (this: void, error: Error | null, text: string) { if (!error) console.log(text.split('\\n').includes('ready')); });`,
+    `${cbRead}function onRead(error: Error | null, text: string) { console.log(text.split('\\n').includes('ready')); }\nreadFile('fixture.txt', 'utf8', onRead);`,
+    `${cbRead}readFile('fixture.txt', 'utf8', function (error: Error | null, text: string) { if (!error) console.log(text.split('\\n').includes('ready')); });`,
+    `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\ntry { lines.fill('END'); } finally { const [first] = lines; console.log(first === 'END'); }`,
+    `${syncRead}const lines = readFileSync('a.txt', 'utf8').split('\\n');\ntry { lines.fill('END'); } catch { const [first] = lines; console.log(first === 'END'); }`,
+    `${promiseRead}async function load() { try { return readFile('fixture.txt', 'utf8'); } finally { console.log('done'); } }\nexport async function check() { const text = await load(); return text.split('\\n').includes('ready'); }`,
+  ]);
+});

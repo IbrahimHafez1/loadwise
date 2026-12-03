@@ -1,7 +1,18 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
 import type { CheckerAdapter } from '../shared/types.js';
-import type { Identifier, Node, SourceFile } from 'typescript';
+import type {
+  ArrowFunction,
+  FunctionDeclaration,
+  FunctionExpression,
+  Identifier,
+  Node,
+  ParameterDeclaration,
+  ReturnStatement,
+  SourceFile,
+} from 'typescript';
+
+type LocalFunction = ArrowFunction | FunctionDeclaration | FunctionExpression;
 
 interface Scan {
   readonly sourceFile: SourceFile;
@@ -53,5 +64,42 @@ function references(name: Identifier, declaration: Node, scope: Node, scan: Scan
   );
 }
 
-export { identifierBinding, references };
-export type { Scan };
+function runtimeParameters(fn: LocalFunction): readonly ParameterDeclaration[] {
+  const first = fn.parameters[0];
+  return first && ts.isIdentifier(first.name) && first.name.text === 'this' ? fn.parameters.slice(1) : fn.parameters;
+}
+
+function blockHasReturnOrThrow(root: Node): boolean {
+  let found = false;
+  const visit = (node: Node): void => {
+    if (found || ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+  ts.forEachChild(root, visit);
+  return found;
+}
+
+function hasAbruptFinallyOverride(returnNode: ReturnStatement, fn: LocalFunction): boolean {
+  let current: Node | undefined = returnNode.parent;
+  while (current && current !== fn) {
+    const parent: Node | undefined = current.parent;
+    if (
+      parent &&
+      ts.isTryStatement(parent) &&
+      parent.finallyBlock &&
+      (current === parent.tryBlock || current === parent.catchClause) &&
+      blockHasReturnOrThrow(parent.finallyBlock)
+    ) {
+      return true;
+    }
+    current = parent;
+  }
+  return false;
+}
+
+export { hasAbruptFinallyOverride, identifierBinding, references, runtimeParameters };
+export type { LocalFunction, Scan };
