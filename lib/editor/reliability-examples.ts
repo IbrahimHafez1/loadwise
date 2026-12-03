@@ -10,6 +10,16 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: 'if (user.role === "admin") {\n  grantAccess(user);\n}',
     note: 'Assigns instead of comparing; review that no later code needs the assigned value.',
   },
+  'async-array-predicate': {
+    before: 'const readyJob = jobs.find(async (job) => isReady(job));',
+    code: 'let readyJob;\nfor (const job of jobs) {\n  if (!(await isReady(job))) continue;\n  readyJob = job;\n  break;\n}',
+    note: 'Await each check and stop at the first match. Array.find treats every returned promise as truthy.',
+  },
+  'async-promise-executor': {
+    before: 'const order = new Promise(async (resolve) => {\n  resolve(await loadOrder(id));\n});',
+    code: 'const order = loadOrder(id);',
+    note: 'Use the promise returned by loadOrder so its rejection reaches the caller.',
+  },
   'browser-not-closed': {
     before: 'const browser = await chromium.launch();\nawait run(browser);\nawait browser.close();',
     code: 'const browser = await chromium.launch();\ntry {\n  await run(browser);\n} finally {\n  await browser.close();\n}',

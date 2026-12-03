@@ -15,6 +15,7 @@ import { checkUncaughtException } from './uncaught-exception.js';
 import { checkParseFailureReset } from './parse-failure-reset.js';
 import { checkLossyTextRewrite } from './lossy-text-rewrite.js';
 import { checkCrlfLineSplit } from './crlf-line-split.js';
+import { checkPromiseUsage } from './promise-usage.js';
 import { ts } from '../performance/engine/compiler.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
@@ -70,6 +71,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile): Finding[]
     ...checkParseFailureReset(sourceFile, file, checker),
     ...checkLossyTextRewrite(sourceFile, file, checker),
     ...checkCrlfLineSplit(sourceFile, file, checker),
+    ...checkPromiseUsage(sourceFile, file, checker),
   ];
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));
   return findings.map((finding) => {
