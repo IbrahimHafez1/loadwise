@@ -107,3 +107,46 @@ test('migrations: a real prefix index is still reported', () => {
   });
   assert.deepEqual(findings, [['001.sql', 1]]);
 });
+
+const favoritesInit = [
+  'export class InitFavorites1700000000021 {',
+  '  async up(queryRunner) {',
+  '    await queryRunner.query(`CREATE INDEX "IDX_favorites_account_id" ON "favorites" ("account_id")`);',
+  '    await queryRunner.query(`ALTER TABLE "favorites" ADD CONSTRAINT "UQ_favorites_account_item" UNIQUE ("account_id", "item_id")`);',
+  '  }',
+  '}',
+  '',
+].join('\n');
+
+test('migrations: a later migration that drops the prefix index leaves nothing to report', () => {
+  const findings = findingsOf({
+    'src/migrations/1700000000021-InitFavorites.ts': favoritesInit,
+    'src/migrations/1791000000000-RemoveRedundantFavoritesAccountIndex.ts': [
+      'export class Remove1791000000000 {',
+      '  async up(queryRunner) {',
+      '    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_favorites_account_id"`);',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+  });
+  assert.deepEqual(findings, []);
+});
+
+test('migrations: a drop that only appears in down() keeps the prefix index reported', () => {
+  const findings = findingsOf({
+    'src/migrations/1700000000021-InitFavorites.ts': favoritesInit,
+    'src/migrations/1791000000000-Other.ts': [
+      'export class Other1791000000000 {',
+      '  async up(queryRunner) {',
+      '    await queryRunner.query(`SELECT 1`);',
+      '  }',
+      '  async down(queryRunner) {',
+      '    await queryRunner.query(`DROP INDEX IF EXISTS "IDX_favorites_account_id"`);',
+      '  }',
+      '}',
+      '',
+    ].join('\n'),
+  });
+  assert.deepEqual(findings, [['1700000000021-InitFavorites.ts', 3]]);
+});
