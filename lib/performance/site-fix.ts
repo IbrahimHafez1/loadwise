@@ -3,6 +3,7 @@
 // reports the changed lines.
 import fs from 'node:fs';
 import path from 'node:path';
+import { readComponentSource } from '../shared/system/component-source.js';
 import * as bundled from 'typescript';
 import {
   lineStartsOf,
@@ -179,9 +180,10 @@ function createFileCache(): SiteFixLoader {
     if (files.has(absolute)) return files.get(absolute) ?? null;
     let entry: LoadedFile | null = null;
     try {
-      const text = fs.readFileSync(absolute, 'utf8');
+      const extension = path.extname(absolute).toLowerCase();
+      const text = extension === '.vue' ? readComponentSource(absolute, 'Vue') : fs.readFileSync(absolute, 'utf8');
       entry = { filename, absolute, text, lineStarts: lineStartsOf(text) };
-      const scriptKind = scriptKinds[path.extname(absolute).toLowerCase()];
+      const scriptKind = scriptKinds[extension];
       if (scriptKind !== undefined) {
         entry.sourceFile = bundled.createSourceFile(absolute, text, bundled.ScriptTarget.Latest, true, scriptKind);
         entry.scriptKind = scriptKind;

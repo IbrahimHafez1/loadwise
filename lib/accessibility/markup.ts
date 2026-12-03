@@ -52,6 +52,8 @@ export interface MarkupElement {
   isConditional?: boolean;
   /** A local JSX wrapper proven to render its children once, unchanged, in a native container. */
   passesChildrenThrough?: true;
+  /** An enclosing Vue element or this element has v-pre, so Vue does not compile its directives. */
+  vuePre?: boolean;
   /** The subtree can render a label whose target is not statically known. */
   mayContainLabels?: boolean;
   /** The direct and nested children, in source order. */
