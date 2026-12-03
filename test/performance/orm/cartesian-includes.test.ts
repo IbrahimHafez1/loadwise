@@ -15,6 +15,7 @@ const files = {
     export declare class Repository<T> {
       createQueryBuilder(alias: string): SelectQueryBuilder<T>;
       find(options?: object): Promise<T[]>;
+      findOne(options: object): Promise<T | null>;
     }`,
   'node_modules/sequelize/index.d.ts': `export declare abstract class Model {
       static findAll(options?: object): Promise<Model[]>;
@@ -80,6 +81,62 @@ test('accepts the query load strategy, one collection and unrelated find options
     export const b = () => users.find({ relations: ['posts', 'profile'] });
     export const c = () => users.find({ where: { id: 1 } });`),
     [],
+  );
+});
+
+test('counts an included collection only when its child rows can multiply other joins', () => {
+  const source = `import { Repository, PrimaryColumn, Column, Index } from 'typeorm';
+    class Member { @Column({ unique: true }) id!: number; city!: string; }
+    class LocalFake { @PrimaryColumn() id!: number; @PrimaryColumn() group!: number; }
+    class Tag { id!: number; }
+    class Group { members!: Member[]; local!: LocalFake[]; tags!: Tag[]; }
+    declare const groups: Repository<Group>;
+    export const one = () => groups.findOne({
+      where: { members: { id: 7 } }, relations: ['members', 'tags'],
+    });
+    export const city = () => groups.findOne({
+      where: { members: { city: 'Cairo' } }, relations: ['members', 'tags'],
+    });
+    export const multiple = () => groups.findOne({
+      where: [{ members: { id: 7 } }, { members: { id: 8 } }], relations: ['members', 'tags'],
+    });
+    export const composite = () => groups.findOne({
+      where: { local: { id: 7 } }, relations: ['local', 'tags'],
+    });
+    declare const extraFilters: object;
+    export const spread = () => groups.findOne({
+      where: { members: { id: 7, ...extraFilters } }, relations: ['members', 'tags'],
+    });
+    const LocalColumn = (options: object): PropertyDecorator => () => {};
+    class LocalMember { @LocalColumn({ unique: true }) id!: number; }
+    class LocalGroup { members!: LocalMember[]; tags!: Tag[]; }
+    declare const lookalikes: Repository<LocalGroup>;
+    export const local = () => lookalikes.findOne({
+      where: { members: { id: 7 } }, relations: ['members', 'tags'],
+    });
+    @Index(['id'], { unique: true, where: '"archived" = false' })
+    class PartialMember { id!: number; }
+    class PartialGroup { members!: PartialMember[]; tags!: Tag[]; }
+    declare const partial: Repository<PartialGroup>;
+    export const archived = () => partial.findOne({
+      where: { members: { id: 7 } }, relations: ['members', 'tags'],
+    });`;
+  const packages = {
+    'node_modules/typeorm/index.d.ts':
+      files['node_modules/typeorm/index.d.ts'] +
+      '\nexport declare const PrimaryColumn: () => PropertyDecorator, Column: (options: object) => PropertyDecorator, Index: (fields: string[], options: object) => ClassDecorator;',
+  };
+  const actual = lint(source, packages).filter((finding: Finding) => finding.ruleId === RULE_ID);
+  assert.deepEqual(
+    actual.map((finding: Finding) => [finding.line, finding.contextualReason]),
+    [
+      [10, undefined],
+      [13, undefined],
+      [16, undefined],
+      [20, undefined],
+      [27, undefined],
+      [34, undefined],
+    ],
   );
 });
 

@@ -388,3 +388,35 @@ test('keeps a class static block var console from shadowing global console outsi
     [['stray-console', 9]],
   );
 });
+
+test('stray-console method allowances are validated and vary with file overrides', (context) => {
+  const root = project(context);
+  const source = `${serverImport}console.error('intentional');\nconsole.log('report');\n`;
+  writeSource(root, 'src/handler.ts', source);
+  writeSource(root, 'src/support/handler.ts', source);
+  writeSource(root, 'scripts/tool.ts', source);
+  const config = {
+    rules: { 'stray-console': { level: 'warn', options: { allowedMethods: ['error'] } } },
+    overrides: [
+      { files: ['src/support/**'], rules: { 'stray-console': { level: 'warn', options: { allowedMethods: [] } } } },
+    ],
+  };
+  const run = () => spawnSync(process.execPath, [cli, 'maint', root, '--json'], { encoding: 'utf8' });
+  fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify(config));
+  const allowed = run();
+  assert.equal(allowed.status, 0, allowed.stderr);
+  const stray = parseReport(allowed.stdout).findings.filter(({ ruleId }) => ruleId === 'stray-console');
+  assert.deepEqual(
+    stray.map(({ file, line }) => [file, line]),
+    [
+      ['src/handler.ts', 3],
+      ['src/support/handler.ts', 2],
+      ['src/support/handler.ts', 3],
+    ],
+  );
+  config.rules['stray-console'].options.allowedMethods = ['unknown'];
+  fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify(config));
+  const invalid = run();
+  assert.equal(invalid.status, 2, invalid.stderr);
+  assert.match(invalid.stderr, /allowedMethods.*error/);
+});

@@ -19,6 +19,12 @@
           "count": 1
         },
         {
+          "ruleId": "unreferenced-file",
+          "file": "../../lib/shared/node-scan.ts",
+          "fingerprint": "366ed83340e8",
+          "count": 1
+        },
+        {
           "ruleId": "unused-export",
           "file": "../../lib/editor/apply-fix.ts",
           "fingerprint": "44bdc5494126",
@@ -177,7 +183,7 @@
         {
           "ruleId": "unused-export",
           "file": "../../lib/shared/reporting/pillars.ts",
-          "fingerprint": "0813dd72a971",
+          "fingerprint": "5f6f0e033586",
           "count": 2
         },
         {

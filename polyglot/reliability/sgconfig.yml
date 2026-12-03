@@ -7,3 +7,4 @@ languageGlobs:
   Java: ['*.[jJ][aA][vV][aA]']
   CSharp: ['*.[cC][sS]']
   Rust: ['*.[rR][sS]']
+  Kotlin: ['*.[kK][tT]', '*.[kK][tT][sS]']

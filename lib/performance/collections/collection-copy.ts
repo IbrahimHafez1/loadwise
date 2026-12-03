@@ -191,6 +191,65 @@ function isDotSplitLoop(owner: RepeatOwner, checker: CheckerAdapter): boolean {
   return false;
 }
 
+function plainLoopItem(node: Expression): boolean {
+  const value = ts.skipOuterExpressions(node);
+  return (
+    ts.isStringLiteralLike(value) ||
+    ts.isNumericLiteral(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  );
+}
+
+function singleArraySeed(declaration: Node | undefined, owner: Node): number | undefined {
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
+  const list = declaration.parent;
+  if (!ts.isVariableDeclarationList(list) || list.declarations.length !== 1) return;
+  const statement = list.parent;
+  // Sibling AST statement ranges meet at the end of the previous statement, including intervening trivia.
+  if (!ts.isVariableStatement(statement) || statement.parent !== owner.parent || statement.end !== owner.pos) return;
+  const seed = ts.skipOuterExpressions(declaration.initializer);
+  if (
+    ts.isArrayLiteralExpression(seed) &&
+    seed.elements.length <= smallLiteralLimit &&
+    seed.elements.every(plainLoopItem)
+  )
+    return seed.elements.length;
+}
+
+function fixedLoopCopy(
+  assignment: BinaryExpression,
+  owner: RepeatOwner,
+  result: Expression,
+  declaration: Node | undefined,
+): boolean {
+  if (
+    !ts.isForOfStatement(owner) ||
+    owner.awaitModifier ||
+    !ts.isBlock(owner.statement) ||
+    owner.statement.statements.length !== 1 ||
+    !ts.isExpressionStatement(assignment.parent) ||
+    owner.statement.statements[0] !== assignment.parent ||
+    !ts.isArrayLiteralExpression(result)
+  )
+    return false;
+  const seedSize = singleArraySeed(declaration, owner);
+  if (seedSize === undefined || !ts.isVariableDeclarationList(owner.initializer)) return false;
+  const items = ts.skipOuterExpressions(owner.expression);
+  const item = owner.initializer.declarations[0]?.name;
+  if (!item || !ts.isIdentifier(item) || !ts.isArrayLiteralExpression(items)) return false;
+  if (seedSize + items.elements.length * (result.elements.length - 1) > smallLiteralLimit) return false;
+  if (!items.elements.every(plainLoopItem)) return false;
+  const spreads = result.elements.filter(ts.isSpreadElement);
+  return (
+    spreads.length === 1 &&
+    result.elements.every(
+      (element) => element === spreads[0] || sameIdentifier(element, item) || plainLoopItem(element),
+    )
+  );
+}
+
 export function checkCollectionAssignment(assignment: BinaryExpression, context: PerformanceRuleContext): void {
   if (assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken || !ts.isIdentifier(assignment.left)) return;
   const target = assignment.left;
@@ -214,5 +273,8 @@ export function checkCollectionAssignment(assignment: BinaryExpression, context:
     copiesArray
       ? 'Each iteration copies the whole accumulated array before adding items, which takes quadratic time. Append in place with `result.push(...items)` on one fresh array if earlier versions are unobserved.'
       : 'Each iteration copies the whole accumulated object before adding keys, which takes quadratic time. Assign in place with `result[key] = value` on one fresh object if earlier versions are unobserved.',
+    copiesArray && fixedLoopCopy(assignment, owner, result, symbol.valueDeclaration)
+      ? 'The loop starts with a short literal array and only copies a proven small number of elements.'
+      : undefined,
   );
 }

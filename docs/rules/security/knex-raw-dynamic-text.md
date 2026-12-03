@@ -12,6 +12,8 @@ fixable: manual
 
 A Knex `*Raw` fragment or `knex.raw` receives text built from a runtime value instead of `?`/`??` bindings.
 
+A dependency member with a direct TypeScript annotation using an imported `Knex` type can identify the client even when its package types are unavailable.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:

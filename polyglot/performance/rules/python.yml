@@ -133,7 +133,7 @@ severity: warning
 labels:
   PAT:
     style: primary
-message: This loop compiles a fixed regex for each iteration. Compile it once outside the loop and reuse the pattern.
+message: This loop calls re.compile with a fixed pattern and flags. Python caches recently compiled patterns. Call re.compile outside the loop and reuse its result to avoid repeated cache lookups.
 rule:
   all:
     - any:
