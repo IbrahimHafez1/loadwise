@@ -506,3 +506,35 @@ test(
     assert.deepEqual(lines(runCli(directory, 'native', ['--include-contextual']).result), [3, 21, 22, 23]);
   },
 );
+
+// Return-statement hosts, untyped `@param` tags that still hold a position, and comments inside a parameter
+// list must not change which parameters count as annotated; bare equivalents keep reporting.
+test(
+  'knex member JSDoc edge cases (return arrow, untyped tag position, parameter comment) match across engines',
+  {
+    skip: nativeSkip,
+  },
+  (context) => {
+    const directory = makeProject(context, {
+      'tsconfig.json': JSON.stringify({ compilerOptions: { allowJs: true, target: 'ES2022' }, files: ['edge.js'] }),
+      'edge.js': [
+        'function returnArrow() {',
+        '  /** @param {any} db */',
+        '  return (db, value) => db.knex.raw("select " + value);',
+        '}',
+        'function returnBare() {',
+        '  return (db, value) => db.knex.raw("select " + value);',
+        '}',
+        '/** @param ignored @param {any} dependencies */',
+        'function skippedTag(ignored, { db }, value) { db.knex.raw("select " + value); }',
+        '/** @param {any} db */',
+        'function commented(/* dependency */ db, value) { db.knex.raw("select " + value); }',
+        'function commentedBare(/* dependency */ db, value) { db.knex.raw("select " + value); }',
+      ].join('\n'),
+    });
+    const lines = (report: ParityReport) =>
+      report.findings.filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text').map(({ line }) => line);
+    assert.deepEqual(lines(runCli(directory, 'js', ['--include-contextual']).result), [6, 12]);
+    assert.deepEqual(lines(runCli(directory, 'native', ['--include-contextual']).result), [6, 12]);
+  },
+);

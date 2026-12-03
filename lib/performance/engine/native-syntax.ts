@@ -183,8 +183,6 @@ function getJSDocType(node: Node): TypeScript.TypeNode | undefined {
   return annotated ? (node as TypeScript.TypeNode) : undefined;
 }
 
-const paramTagPattern = /@param\s*\{[^}]*\}\s*\[?([\w$.]+)/g;
-
 // A function expression or arrow takes its JSDoc from the declaration, assignment, property or export around it.
 const transparentJSDocHosts = new Set<number>([
   ast.SyntaxKind.ParenthesizedExpression,
@@ -194,6 +192,7 @@ const transparentJSDocHosts = new Set<number>([
   ast.SyntaxKind.BinaryExpression,
   ast.SyntaxKind.ExpressionStatement,
   ast.SyntaxKind.ExportAssignment,
+  ast.SyntaxKind.ReturnStatement,
 ]);
 
 function functionJSDocText(owner: Node): string {
@@ -206,34 +205,82 @@ function functionJSDocText(owner: Node): string {
   return text;
 }
 
+interface ParamTag {
+  name: string | undefined;
+  typed: boolean;
+}
+
+// Index of the brace closing the one at the start of the text, or -1 when it never closes.
+function closingBraceIndex(text: string): number {
+  let depth = 0;
+  for (let index = 0; index < text.length; index++) {
+    if (text[index] === '{') depth++;
+    if (text[index] === '}' && --depth === 0) return index;
+  }
+  return -1;
+}
+
+// Every `@param` tag keeps its position; whether it carries a `{type}` expression is read separately.
+function parseParamTags(jsDocText: string): ParamTag[] {
+  const tags: ParamTag[] = [];
+  for (const segment of jsDocText.split(/@param\b/).slice(1)) {
+    let rest = segment.trimStart();
+    let typed = false;
+    if (rest.startsWith('{')) {
+      const close = closingBraceIndex(rest);
+      typed = close !== -1;
+      rest = close === -1 ? '' : rest.slice(close + 1);
+    }
+    const name = /^\s*\[?([\w$.]+)/.exec(rest)?.[1];
+    if (name?.includes('.')) continue;
+    tags.push({ name, typed });
+  }
+  return tags;
+}
+
+function parameterIdentifierName(parameter: Node): string | undefined {
+  const parameterName = 'name' in parameter ? parameter.name : undefined;
+  if (typeof parameterName !== 'object' || parameterName === null) return undefined;
+  const isIdentifier = 'kind' in parameterName && parameterName.kind === ast.SyntaxKind.Identifier;
+  return isIdentifier && 'text' in parameterName && typeof parameterName.text === 'string'
+    ? parameterName.text
+    : undefined;
+}
+
+function isBindingPatternParameter(parameter: Node): boolean {
+  const parameterName = 'name' in parameter ? parameter.name : undefined;
+  return (
+    typeof parameterName === 'object' &&
+    parameterName !== null &&
+    'kind' in parameterName &&
+    (parameterName.kind === ast.SyntaxKind.ObjectBindingPattern ||
+      parameterName.kind === ast.SyntaxKind.ArrayBindingPattern)
+  );
+}
+
+// Once a function's JSDoc types at least one parameter, anything that cannot be matched with confidence
+// (missing name, count mismatch) counts as annotated, so unusual JSDoc layouts err toward quiet.
+function isParameterAnnotated(parameter: Node, owner: Node, tags: readonly ParamTag[]): boolean {
+  if (!tags.some((tag) => tag.typed)) return false;
+  if (isBindingPatternParameter(parameter)) {
+    const parameters: readonly Node[] =
+      'parameters' in owner && Array.isArray(owner.parameters) ? owner.parameters : [];
+    const position = parameters.indexOf(parameter);
+    if (position === -1 || position >= tags.length) return true;
+    return tags[position].typed;
+  }
+  const name = parameterIdentifierName(parameter);
+  const tag = name === undefined ? undefined : tags.find((candidate) => candidate.name === name);
+  return tag === undefined ? true : tag.typed;
+}
+
 // Likewise, a `@param {T} name` tag in the comment before the function. As in TypeScript, an identifier
 // parameter matches by name and a binding pattern matches the `@param` tag at its position.
 function getJSDocParameterTags(parameter: Node): readonly TypeScript.JSDocParameterTag[] {
   const owner = parameter.parent;
   if (!owner || parameter.kind !== ast.SyntaxKind.Parameter) return [];
-  const tagNames = [...functionJSDocText(owner).matchAll(paramTagPattern)]
-    .map((match) => match[1])
-    .filter((tagName) => !tagName.includes('.'));
-  const parameterName = 'name' in parameter ? parameter.name : undefined;
-  const isPattern =
-    parameterName !== undefined &&
-    typeof parameterName === 'object' &&
-    parameterName !== null &&
-    'kind' in parameterName &&
-    (parameterName.kind === ast.SyntaxKind.ObjectBindingPattern ||
-      parameterName.kind === ast.SyntaxKind.ArrayBindingPattern);
-  let annotated: boolean;
-  if (isPattern) {
-    const parameters: readonly Node[] =
-      'parameters' in owner && Array.isArray(owner.parameters) ? owner.parameters : [];
-    annotated = parameters.indexOf(parameter) !== -1 && parameters.indexOf(parameter) < tagNames.length;
-  } else {
-    const name = sourceTextOf(parameter)
-      .slice(parameter.pos, parameter.end)
-      .match(/[\w$]+/)?.[0];
-    annotated = name !== undefined && tagNames.includes(name);
-  }
-  if (!annotated) return [];
+  const tags = parseParamTags(functionJSDocText(owner));
+  if (!isParameterAnnotated(parameter, owner, tags)) return [];
   const presenceTag: unknown = { typeExpression: parameter };
   return isParameterTag(presenceTag) ? [presenceTag] : [];
 }
