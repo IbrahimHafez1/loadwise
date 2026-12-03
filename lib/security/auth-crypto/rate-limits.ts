@@ -195,6 +195,8 @@ function middlewareUses(program: ProgramAdapter, sources: readonly SourceFile[])
   return { limited, mounts };
 }
 
+const wholeApplicationPaths = new Set(['/', '*', '/*']);
+
 function recordUse(
   call: CallExpression,
   target: Node,
@@ -204,6 +206,7 @@ function recordUse(
 ) {
   for (const argument of call.arguments) {
     if (isLimiter(argument, context)) {
+      if (isNestApplication(target) && isPathScoped(call)) continue;
       setFor(limited, target).add(call.getSourceFile().fileName);
       continue;
     }
@@ -211,6 +214,12 @@ function recordUse(
     if (!mounted) continue;
     setFor(mounts, mounted).add(target);
   }
+}
+
+// `app.use('/health', limiter)` limits only that path, so it cannot stand in for the whole Nest app.
+function isPathScoped(call: CallExpression) {
+  const [first] = call.arguments;
+  return Boolean(first && ts.isStringLiteralLike(first) && !wholeApplicationPaths.has(first.text));
 }
 
 function isReference(argument: Expression) {

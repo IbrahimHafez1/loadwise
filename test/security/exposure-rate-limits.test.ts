@@ -148,6 +148,13 @@ export class LoginController {
   login() {}
 }`;
 
+// The finding sits on the `@Post('login')` decorator, line 4 of `nestLoginController`.
+function assertNestLoginReported(files: Record<string, string>) {
+  const { defaults } = reported(nestLoginController, files);
+  assert.equal(defaults.length, 1);
+  assert.deepEqual([defaults[0].line, defaults[0].column], [4, 4]);
+}
+
 test('a project-local limiter applied to the Nest application in a bootstrap is accepted', () => {
   const files = {
     'app-bootstrap.ts': `export function configureApplication(app: INestApplication, env: unknown) {
@@ -166,7 +173,19 @@ const other = express();
 declare function createRateLimitMiddleware(): any;
 other.use(createRateLimitMiddleware());`,
   };
-  assert.equal(reported(nestLoginController, files).defaults.length, 1);
+  assertNestLoginReported(files);
+});
+
+const pathScopedBootstrap = `import { NestFactory } from '@nestjs/core';
+declare const AppModule: unknown;
+declare function createRateLimitMiddleware(): any;
+export async function main() {
+  const app = await NestFactory.create(AppModule);
+  app.use('/health', createRateLimitMiddleware());
+}`;
+
+test('a limiter mounted on a path of the Nest application does not cover the login', () => {
+  assertNestLoginReported({ 'a.ts': pathScopedBootstrap });
 });
 
 const nestBootstrap = (name: string, limited: boolean) => `import { NestFactory } from '@nestjs/core';
@@ -179,7 +198,7 @@ export async function ${name}() {
 
 test('a limiter on one of two Nest applications still leaves the Nest login reported', () => {
   const files = { 'a.ts': nestBootstrap('limitedMain', true), 'b.ts': nestBootstrap('plainMain', false) };
-  assert.equal(reported(nestLoginController, files).defaults.length, 1);
+  assertNestLoginReported(files);
 });
 
 test('a limiter on the only NestFactory application is accepted, and when every application is limited', () => {
@@ -195,7 +214,7 @@ declare function createRateLimitMiddleware(): any;
 const other = createOtherApplication('NestFactory');
 other.use(createRateLimitMiddleware());`,
   };
-  assert.equal(reported(nestLoginController, files).defaults.length, 1);
+  assertNestLoginReported(files);
 });
 
 const limiterImportLine = "import rateLimit from 'express-rate-limit';\n";
