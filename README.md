@@ -324,7 +324,7 @@ jobs:
 | `include-contextual` | `false`         | Include findings that need additional context.                                                        |
 | `online`             | `false`         | Opt in to online dependency advisory checks.                                                          |
 
-The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.
+The action installs its locked runtime dependencies in a runner temporary directory and runs the source at the selected action ref. Later jobs reuse the built runtime from `actions/cache` after verifying it; pull requests from forks never save that cache. SARIF and workflow annotations share one scan. The checker exit code is applied after the SARIF upload step.
 
 ## Use with AI coding agents
 
