@@ -309,7 +309,6 @@ async function scanPolyglot(
     const skippedFiles = [...inputs].map((input) => ({ file: path.relative(process.cwd(), input) || '.', reason }));
     return { scannedFiles: 0, skippedFiles, findings: [] };
   }
-  const ruleOverrides = disabledRules.map((id) => '--off=' + id);
   const child = spawn(
     binary,
     [
@@ -320,7 +319,6 @@ async function scanPolyglot(
       'ignore',
       '--json=stream',
       '--inspect=entity',
-      ...ruleOverrides,
       '--globs',
       excludedDirectories,
       ...disabledRules.map((ruleId) => `--off=${ruleId}`),
