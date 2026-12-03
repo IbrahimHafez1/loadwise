@@ -479,8 +479,8 @@ test('a not-found validation loop after a batched read that throws on the first 
         }
       }
       async validateAndRepair(ids: string[]) {
-        const items = await this.itemRepository.findOne({ where: { ids } });
-        const byId = new Map([[items!.id, items]]);
+        const items = await this.itemRepository.find({ where: { ids } });
+        const byId = new Map(items.map((item) => [item.id, item]));
         for (const id of ids) {
           if (!byId.has(id)) {
             await this.findItemOrNull(id); // report
@@ -514,6 +514,26 @@ test('a not-found validation loop after a batched read that throws on the first 
           }
         }
       }
+      async caughtMiss(ids: string[]) {
+        const items = await this.itemRepository.find({ where: { ids } });
+        const byId = new Map(items.map((item) => [item.id, item]));
+        for (const id of ids) {
+          if (!byId.has(id)) {
+            try {
+              await this.findItemOrThrow(id); // report
+            } catch {}
+          }
+        }
+      }
+      async negatedComparison(ids: string[]) {
+        const items = await this.itemRepository.find({ where: { ids } });
+        const byId = new Map(items.map((item) => [item.id, item]));
+        for (const id of ids) {
+          if (!byId.has(id)) {
+            await this.findItemThrowingOnFound(id); // report
+          }
+        }
+      }
       async unguarded(ids: string[]) {
         for (const id of ids) {
           await this.findItemOrThrow(id); // report
@@ -534,6 +554,11 @@ test('a not-found validation loop after a batched read that throws on the first 
       private async findItemBlocked(id: string) {
         const item = await this.itemRepository.findOne({ where: { id } });
         if (item?.status === blockedStatus) throw new NotFoundException();
+        return item;
+      }
+      private async findItemThrowingOnFound(id: string) {
+        const item = await this.itemRepository.findOne({ where: { id } });
+        if (!(item === null)) throw new NotFoundException();
         return item;
       }
       private async findItemOrNull(id: string) {

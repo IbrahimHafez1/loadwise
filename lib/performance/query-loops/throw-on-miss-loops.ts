@@ -78,6 +78,8 @@ function isGuardedByMiss(call: CallExpression, owner: RepeatOwner): boolean {
   for (let node: Node = call; node.parent && node !== owner; node = node.parent) {
     const parent: Node = node.parent;
     if (ts.isFunctionLike(parent)) return false;
+    // A catch lets the loop continue past the throw, so every missing id still queries.
+    if (ts.isTryStatement(parent) && parent.tryBlock === node && parent.catchClause) return false;
     if (!ts.isIfStatement(parent) || parent.thenStatement !== node) continue;
     const lookup = missedLookup(parent.expression);
     if (lookup && isLookupFromBatchedRead(lookup, owner)) return true;
@@ -96,8 +98,11 @@ function isMissingValueComparison(left: Expression, right: Expression, names: Re
 
 function isMissCheck(condition: Expression, names: ReadonlySet<string>): boolean {
   const test = ts.skipOuterExpressions(condition);
-  if (ts.isPrefixUnaryExpression(test))
-    return test.operator === ts.SyntaxKind.ExclamationToken && mentions(test.operand, names);
+  if (ts.isPrefixUnaryExpression(test)) {
+    // `!item` only: `!(item === null)` throws for a found row and returns normally on a miss.
+    const operand = ts.skipOuterExpressions(test.operand);
+    return test.operator === ts.SyntaxKind.ExclamationToken && ts.isIdentifier(operand) && names.has(operand.text);
+  }
   return (
     ts.isBinaryExpression(test) &&
     test.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken &&
