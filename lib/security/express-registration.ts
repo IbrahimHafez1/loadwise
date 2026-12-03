@@ -53,4 +53,4 @@ function isHttpResponse(expression: Expression, context: SecurityRuleContext): b
   );
 }
 
-export { expressRouterFactory, isHttpResponse };
+export { expressRouterFactory, isExpressRegistration, isHttpResponse };

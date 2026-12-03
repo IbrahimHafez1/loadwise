@@ -1,4 +1,5 @@
 import { ts } from '../engine/compiler.js';
+import { outermostExpression as outsideWrappers } from '../../shared/analysis/ast-semantics.js';
 import { isStandardArrayCall, standardInterface } from '../collections/repeated.js';
 import type {
   AwaitExpression,
@@ -28,13 +29,6 @@ interface ClientSideQuery {
 interface CallbackResult {
   parameters: string[];
   result: Expression;
-}
-
-function outsideWrappers(expression: Expression): Expression {
-  while (ts.isOuterExpression(expression.parent) && expression.parent.expression === expression) {
-    expression = expression.parent;
-  }
-  return expression;
 }
 
 function isDiscardedValue(value: Expression): boolean {

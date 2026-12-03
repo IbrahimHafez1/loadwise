@@ -32,7 +32,7 @@ import { enableCompileCache } from 'node:module';
 import { noteOffline, main as mainCli } from './deps/cli.js';
 import { scanDependencies, incompleteDependencyCoverage } from './deps/scan.js';
 import { analyzeFile as analyzeSecurityFile } from './analyze.js';
-import { scanProjectFiles } from './files/index.js';
+import { scanDockerfiles, scanProjectFiles } from './files/index.js';
 import { templateRawHtmlRule } from './files/component-markup.js';
 import { analyzeSources, preReadSources } from '../performance/projects.js';
 import * as report from '../shared/reporting/source-report.js';
@@ -46,6 +46,7 @@ const usage = `Usage:
 
 Specialist commands
   loadwise sec deps --online [directory] [options]  Check lockfile advisories
+  loadwise sec dockerfile <paths...> [options]       Check only the named Dockerfiles
   loadwise sec polyglot <paths...> [options]         Check non-JavaScript sources
 Run loadwise sec <command> --help for specialist command options.
 
@@ -60,6 +61,7 @@ Source scan options
 
 With no arguments, check tsconfig.json or jsconfig.json in the current directory. File checks can run without either.
 Security checks read prismaScopes and drizzleScopes from the "performance" section of loadwise.config.json, or from the file named by --policy.
+The "security.trustedBindings" config adds review guidance for matched imports on supported findings.
 Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --native) uses the TypeScript 7 native compiler, which is faster but finds less: cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed; rules that recognise libraries by their imports work without node_modules.
 The js-yaml-unsafe-schema rule requires the installed package version from the JS engine.
 --fix shows each available code fix and asks before applying it; --fix --yes skips the ValidationPipe whitelist change.
@@ -205,7 +207,7 @@ function parseSecurityArgs(args: readonly string[]): { values: SecurityFlags; po
 // program, so they run for a project (not for explicit source files) and report next to the code
 // findings.
 function scanFiles(
-  values: Pick<SecurityFlags, 'project' | 'workspace' | 'settings' | 'ignore'>,
+  values: Pick<SecurityFlags, 'project' | 'workspace' | 'settings' | 'ignore' | 'changed-since'>,
   positionals: readonly string[],
   workspace: WorkspaceTarget | undefined,
   isChangedFile?: PathPredicate,
@@ -218,13 +220,13 @@ function scanFiles(
   const isIgnored = values.settings?.isIgnored;
   const base = process.cwd();
   const templateIgnored = values.ignore.includes(templateRawHtmlRule);
-  return scanProjectFiles(
-    roots,
+  return scanProjectFiles(roots, {
     isChangedFile,
-    isIgnored && ((file) => isIgnored(base, file)),
-    (file) =>
-      !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, path.resolve(base, file)) !== false,
-  );
+    isIgnored: isIgnored && ((file) => isIgnored(base, file)),
+    includeUntracked: values['changed-since'] !== undefined,
+    shouldCheckMarkup: (file) =>
+      !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, base, file) !== false,
+  });
 }
 
 function changedScope(values: SecurityFlags): ChangedScope | undefined {
@@ -272,6 +274,7 @@ async function scanProjectSources(
               ruleOptions: values.settings.ruleOptions,
               isRuleEnabled: values.settings.isRuleEnabled,
               projectDirectory: values.settings.directory ?? directory,
+              security: values.settings.security,
             },
             onlyFiles: scanFilter(values.settings, scope),
             analyzers: [analyzer],
@@ -373,7 +376,7 @@ function runFixMode(
   });
 }
 
-async function runPolyglot(args: readonly string[]): Promise<number> {
+async function runSpecializedFiles(command: 'polyglot' | 'dockerfile', args: readonly string[]): Promise<number> {
   const { values, positionals } = parseArgs({
     args,
     allowPositionals: true,
@@ -392,17 +395,24 @@ async function runPolyglot(args: readonly string[]): Promise<number> {
   }
   resolveFormat(values);
   parseMinImpact(values['min-impact']);
-  if (!positionals.length) throw new Error('Pass at least one file or directory to polyglot.');
-  const settings = loadSettings({ directory: process.cwd(), explicit: values['loadwise-config'] });
-  const result = await (await import('./polyglot.js')).checkSecurityPolyglot(positionals, settings.isIgnored);
+  if (!positionals.length)
+    throw new Error(
+      command === 'dockerfile' ? 'Pass at least one Dockerfile.' : 'Pass at least one file or directory to polyglot.',
+    );
+  const directory = process.cwd();
+  const settings = loadSettings({ directory, explicit: values['loadwise-config'] });
+  const result =
+    command === 'dockerfile'
+      ? scanDockerfiles(positionals, (file) => settings.isIgnored?.(directory, file) === true)
+      : await (await import('./polyglot.js')).checkSecurityPolyglot(positionals, settings.isIgnored);
   const printable: SourceReportResult = {
     scannedFiles: result.scannedFiles,
     findings: result.findings,
-    ...(result.skippedFiles === 0 ? {} : { skippedFiles: result.skippedFiles }),
+    ...(result.skippedFiles ? { skippedFiles: result.skippedFiles } : {}),
   };
   const code = await report.printResult(
     printable,
-    { ...values, ignore: [], settings, projectDirectory: process.cwd() },
+    { ...values, ignore: [], settings, projectDirectory: directory },
     pillar,
   );
   return exitCodeWithSkips(printable, code);
@@ -410,7 +420,7 @@ async function runPolyglot(args: readonly string[]): Promise<number> {
 
 async function main(args: readonly string[], dependencyScanOptions?: VulnerabilityLookupOptions) {
   if (args[0] === 'deps') return mainCli(args.slice(1), dependencyScanOptions);
-  if (args[0] === 'polyglot') return runPolyglot(args.slice(1));
+  if (args[0] === 'polyglot' || args[0] === 'dockerfile') return runSpecializedFiles(args[0], args.slice(1));
   const { args: sourceArgs, ...baselineFlags } = extractBaselineFlags(args);
   const { values, positionals } = parseSecurityArgs(sourceArgs);
   const baselineOptions = baselineForScan(

@@ -30,3 +30,105 @@ rule:
     - has:
         kind: block
         regex: '^(pass|\.\.\.)$'
+
+---
+id: python-mutated-mutable-default
+language: Python
+severity: warning
+message: This mutates a default object shared between calls. Create a fresh object per invocation unless sharing is intentional.
+utils:
+  unpacking-target:
+    any: [{ kind: pattern_list }, { kind: tuple_pattern }, { kind: list_pattern }, { kind: list_splat_pattern }]
+  parameter-rebind:
+    any:
+      - pattern: $PARAM
+      - matches: unpacking-target
+        has:
+          pattern: $PARAM
+          stopBy:
+            not: { matches: unpacking-target }
+  follows-parameter-rebind:
+    follows:
+      matches: parameter-rebind
+      stopBy: end
+  unpacked-default-write:
+    all:
+      - pattern: $PARAM[$INDEX]
+      # Targets are assigned left to right, including nested unpacking.
+      - not:
+          any:
+            - matches: follows-parameter-rebind
+            - inside:
+                all:
+                  - matches: unpacking-target
+                  - matches: follows-parameter-rebind
+                stopBy:
+                  not: { matches: unpacking-target }
+rule:
+  all:
+    - kind: expression_statement
+    - has:
+        any:
+          - pattern: $PARAM.$MUTATOR($$$ARGS)
+          - kind: assignment
+            all:
+              - has: { field: right, pattern: $WRITE_VALUE }
+              - has:
+                  field: left
+                  any:
+                    - pattern: $PARAM[$INDEX]
+                    - matches: unpacking-target
+                      has:
+                        matches: unpacked-default-write
+                        stopBy:
+                          not: { matches: unpacking-target }
+              # Python evaluates the value first. A lambda body has its own scope, but its defaults are eager.
+              - not:
+                  has:
+                    field: right
+                    has:
+                      kind: named_expression
+                      has: { field: name, pattern: $PARAM }
+                      stopBy: { inside: { kind: lambda, field: body } }
+    - inside:
+        kind: block
+        inside:
+          kind: function_definition
+          field: body
+          has:
+            field: parameters
+            has:
+              all:
+                - any: [{ kind: default_parameter }, { kind: typed_default_parameter }]
+                - has: { field: name, pattern: $PARAM }
+                - has:
+                    field: value
+                    any: [{ kind: list }, { kind: dictionary }, { kind: set }]
+    - not:
+        follows:
+          stopBy: end
+          any:
+            - kind: expression_statement
+              has:
+                kind: assignment
+                stopBy: { not: { kind: assignment } }
+                all:
+                  - has: { field: right, pattern: $REBIND_VALUE }
+                  - has: { field: left, matches: parameter-rebind }
+            - kind: for_statement
+              all:
+                - has: { field: left, matches: parameter-rebind }
+                - has:
+                    field: right
+                    any: [{ kind: list }, { kind: tuple }]
+                    # A splat alone could supply no items.
+                    has:
+                      pattern: $ELEMENT
+                      not:
+                        any: [{ kind: list_splat }, { kind: comment }]
+constraints:
+  PARAM: { kind: identifier }
+  MUTATOR:
+    {
+      regex: '^(append|extend|insert|remove|pop|clear|reverse|sort|update|setdefault|popitem|add|discard|difference_update|intersection_update|symmetric_difference_update)$',
+    }
