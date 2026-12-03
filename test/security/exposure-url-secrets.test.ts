@@ -69,6 +69,8 @@ test('a token read beside an expiry query is a signed link, everything else stil
   // A download route alone says nothing about the token's lifetime.
   assert.equal(reasonOf(nest('files/download', tokenOnly)), undefined);
   assert.equal(reasonOf(nest('accounts', tokenOnly, "logger.info('expires');")), undefined);
+  const nestedExpiryRead = 'const helper = (other: any) => other.query.exp; return token;';
+  assert.equal(reasonOf(nest('accounts', tokenOnly, nestedExpiryRead)), undefined);
   assert.equal(reasonOf(nest('accounts', tokenOnly, 'return 1;', '@UseGuards(VerifyJwtGuard)')), undefined);
   assert.equal(
     reasonOf(nest('files/download', "@Query('expires') e: string, @Query('apiKey') key: string")),

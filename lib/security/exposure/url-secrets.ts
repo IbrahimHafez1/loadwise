@@ -72,6 +72,8 @@ function readsExpiryQuery(handler: Node) {
     return ts.isPropertyAccessExpression(target) && target.name.text === 'query';
   };
   const visit = (node: Node): boolean => {
+    // A nested function reads its own request, not the handler's, so its expiry reads do not count.
+    if (node !== handler && ts.isFunctionLike(node)) return false;
     if (ts.isCallExpression(node)) {
       const callee = unwrap(node.expression);
       const isQueryDecorator = ts.isIdentifier(callee) && callee.text === 'Query';
