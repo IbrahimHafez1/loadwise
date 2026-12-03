@@ -191,16 +191,68 @@ function nextHeaderComment(
   return undefined;
 }
 
-function hasGeneratedHeader(source: string, nestedBlockComments = false): boolean {
+type HeaderScan = 'generated' | 'code' | 'exhausted';
+
+/** Reports whether the leading comments carry a generated marker, or whether the text ended before the first code token. */
+function scanGeneratedHeader(source: string, nestedBlockComments = false): HeaderScan {
   let index = 0;
   while (index < source.length) {
     while (index < source.length && /\s/.test(source[index])) index++;
+    if (index >= source.length) break;
     const entry = nextHeaderComment(source, index, nestedBlockComments);
-    if (!entry) break;
-    if (generatedMarker.test(entry.comment)) return true;
+    if (!entry) return 'code';
+    if (entry.comment.split('\n').some((line) => generatedMarker.test(line))) return 'generated';
     index = entry.nextIndex;
   }
-  return false;
+  return 'exhausted';
+}
+
+const initialHeaderBytes = 2048;
+const maxHeaderBytes = 1 << 20;
+
+async function hasGeneratedHeader(file: string, nestedBlockComments: boolean): Promise<boolean> {
+  const source = await fs.promises.open(file, 'r');
+  try {
+    for (let size = initialHeaderBytes; size <= maxHeaderBytes; size *= 2) {
+      const header = Buffer.alloc(size);
+      const { bytesRead } = await source.read(header, 0, size, 0);
+      const scan = scanGeneratedHeader(header.toString('utf8', 0, bytesRead), nestedBlockComments);
+      if (scan !== 'exhausted' || bytesRead < size) return scan === 'generated';
+    }
+    return false;
+  } finally {
+    await source.close();
+  }
+}
+
+/** Counts each parameter slot toward the innermost signature that contains it. */
+function countSlotsPerSignature(signatures: readonly AstGrepMatch[], slots: readonly number[]): number[] {
+  const counts = signatures.map(() => 0);
+  const open: number[] = [];
+  let slot = 0;
+  const closeBefore = (offset: number): void => {
+    for (
+      let top = open.at(-1);
+      top !== undefined && signatures[top].range.byteOffset.end <= offset;
+      top = open.at(-1)
+    ) {
+      open.pop();
+    }
+  };
+  const countSlotsBefore = (offset: number): void => {
+    for (; slot < slots.length && slots[slot] < offset; slot++) {
+      closeBefore(slots[slot]);
+      const innermost = open.at(-1);
+      if (innermost !== undefined) counts[innermost]++;
+    }
+  };
+  signatures.forEach(({ range }, signatureIndex) => {
+    countSlotsBefore(range.byteOffset.start);
+    closeBefore(range.byteOffset.start);
+    open.push(signatureIndex);
+  });
+  countSlotsBefore(Infinity);
+  return counts;
 }
 
 async function recordParameterLists(
@@ -220,12 +272,9 @@ async function recordParameterLists(
     .filter(({ ruleId }) => ruleId === parameterListId)
     .sort((left, right) => left.range.byteOffset.start - right.range.byteOffset.start);
   const longSignatures: LocatedFinding[] = [];
-  let slot = 0;
-  for (const { range } of signatures) {
-    while (slots[slot] < range.byteOffset.start) slot++;
-    const first = slot;
-    while (slots[slot] < range.byteOffset.end) slot++;
-    const count = slot - first;
+  const counts = countSlotsPerSignature(signatures, slots);
+  for (const [signatureIndex, { range }] of signatures.entries()) {
+    const count = counts[signatureIndex];
     if (count <= limit) continue;
     longSignatures.push({
       file,
@@ -240,17 +289,8 @@ async function recordParameterLists(
         '). Group related parameters if callers can name them more clearly.',
     });
   }
-  if (longSignatures.length) {
-    const source = await fs.promises.open(path.resolve(root, file), 'r');
-    try {
-      const header = Buffer.alloc(2048);
-      const { bytesRead } = await source.read(header);
-      if (!hasGeneratedHeader(header.toString('utf8', 0, bytesRead), file.endsWith('.rs')))
-        findings.push(...longSignatures);
-    } finally {
-      await source.close();
-    }
-  }
+  if (longSignatures.length && !(await hasGeneratedHeader(path.resolve(root, file), file.endsWith('.rs'))))
+    findings.push(...longSignatures);
 }
 
 async function recordFileMatches(
