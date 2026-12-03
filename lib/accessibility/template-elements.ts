@@ -93,6 +93,11 @@ function lineStartOffsets(text: string): number[] {
   return [0, ...Array.from(text.matchAll(/\n/g), (newline) => newline.index + 1)];
 }
 
+function isTransparentTag(tagName: string, dialect: TemplateDialect): boolean {
+  if (tagName === 'template') return dialect === 'vue' || dialect === 'angular';
+  return tagName === 'ng-template' || tagName === 'ng-container' || tagName === 'svelte:fragment';
+}
+
 function isWhitespace(character: string | undefined): boolean {
   return character === ' ' || character === '\n' || character === '\t' || character === '\r' || character === '\f';
 }
@@ -245,9 +250,9 @@ class TemplateParser {
     return this.skipUntil('}}', at + 2);
   }
 
-  // Markup inside {#if}, {#each} or {#await} may not render, so elements there count as conditional.
+  // Markup inside {#if}, {#each}, {#await} or a {#snippet} declaration may not render, so elements there count as conditional.
   private trackSvelteConditional(content: string): void {
-    const block = /^([#/])(if|each|await)\b/.exec(content);
+    const block = /^([#/])(if|each|await|snippet)\b/.exec(content);
     if (block?.[1] === '#') this.svelteConditionalDepth++;
     else if (block && this.svelteConditionalDepth > 0) this.svelteConditionalDepth--;
   }
@@ -337,11 +342,6 @@ class TemplateParser {
     });
   }
 
-  private isTransparentTag(tagName: string): boolean {
-    if (tagName === 'template') return this.dialect === 'vue' || this.dialect === 'angular';
-    return tagName === 'ng-template' || tagName === 'ng-container' || tagName === 'svelte:fragment';
-  }
-
   private readStartTag(at: number, sfcWrapper: boolean): number {
     let nameEnd = at + 1;
     while (nameEnd < this.end && !isWhitespace(this.text[nameEnd]) && !'/>'.includes(this.text[nameEnd])) nameEnd++;
@@ -356,9 +356,13 @@ class TemplateParser {
       offset: at,
       attributes: parsed.attributes,
       hasSpreadAttributes: parsed.hasSpreadAttributes,
+      // An ng-template renders only when instantiated, so its content is uncertain.
       isConditional:
-        parsed.isConditional || this.svelteConditionalDepth > 0 || (parent.isTransparent && parent.isConditional),
-      isTransparent: this.isTransparentTag(tagName),
+        parsed.isConditional ||
+        tagName === 'ng-template' ||
+        this.svelteConditionalDepth > 0 ||
+        (parent.isTransparent && parent.isConditional),
+      isTransparent: isTransparentTag(tagName, this.dialect),
       vueLiteral: this.top().vueLiteral || parsed.vueLiteral,
       scopedNames: parsed.scopedNames,
     });

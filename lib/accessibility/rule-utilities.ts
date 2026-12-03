@@ -51,6 +51,23 @@ function isPresentationalRole(element: MarkupElement): boolean {
   return ['presentation', 'none'].includes(role.value.text.trim().toLowerCase());
 }
 
+function mayPreventTabFocus(element: MarkupElement): boolean {
+  return (
+    !element.isIntrinsic ||
+    element.hasSpreadAttributes ||
+    hasAttribute(element, 'hidden') ||
+    hasAttribute(element, 'inert') ||
+    hasAttribute(element, 'style') ||
+    hasAttribute(element, 'popover') ||
+    hasAttribute(element, 'v-show') ||
+    element.tagName === 'template' ||
+    element.tagName === 'datalist' ||
+    element.tagName === 'iframe' ||
+    (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
+    (['dialog', 'details'].includes(element.tagName) && staticAttributeText(element, 'open') === undefined)
+  );
+}
+
 export {
   contentSettingAttributes,
   finding,
@@ -60,5 +77,6 @@ export {
   isPossiblyHidden,
   isPresentationalRole,
   isStaticValue,
+  mayPreventTabFocus,
   maySupplyName,
 };

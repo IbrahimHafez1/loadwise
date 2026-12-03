@@ -269,3 +269,16 @@ test('a hidden attribute with an inline style does not prove the content hidden'
   const source = '<template><button><span hidden style="display:block">Save</span></button></template>';
   assert.deepEqual(templateFindings('Page.vue', source, missingName), []);
 });
+
+test('buttons inside unrendered Svelte snippets and Angular ng-templates are not reported', () => {
+  assert.equal(templateFindings('Page.svelte', '<div><button></button></div>', missingName).length, 1);
+  assert.deepEqual(
+    templateFindings('Page.svelte', '<div>{#snippet action()}<button></button>{/snippet}</div>', missingName),
+    [],
+  );
+  assert.equal(templateFindings('App.component.html', '<button></button>', missingName).length, 1);
+  assert.deepEqual(
+    templateFindings('App.component.html', '<ng-template><button></button></ng-template>', missingName),
+    [],
+  );
+});

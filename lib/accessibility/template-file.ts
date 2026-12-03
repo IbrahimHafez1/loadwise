@@ -171,7 +171,7 @@ function readVueTemplate(file: string, text: string): MarkupDocument | undefined
   return start === undefined ? undefined : vueBlockDocument(file, text, start);
 }
 
-function markupDocument(file: string, text: string): MarkupDocument | undefined {
+export function markupDocument(file: string, text: string): MarkupDocument | undefined {
   const extension = path.extname(file).toLowerCase();
   if (extension === '.svelte') return templateDocument(file, text, 'svelte');
   if (extension === '.vue') return readVueTemplate(file, text);

@@ -1,10 +1,57 @@
 import { isDefaultLibrary, ts } from '../engine/compiler.js';
 import { fixedBatchSize, localInitializer, readProperty, sameBinding } from './query-loop-helpers.js';
 import { hasShortPageExit, isPageScan } from './query-loop-pagination.js';
-import { isStandardArrayCall } from '../collections/repeated.js';
-import type { CallExpression, Expression, Node } from 'typescript';
+import { isStandardArrayCall, outerExpression } from '../collections/repeated.js';
+import type { CallExpression, Expression, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+
+const elementMutators = new Set(['push', 'unshift', 'splice', 'fill', 'copyWithin']);
+
+// Whether `body` grows or rewrites the array bound to `name` (chunk.push(x), chunk[0] = x).
+function mutatesElement(body: Node, name: string): boolean {
+  function visit(node: Node): boolean | undefined {
+    if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
+      const receiver = ts.skipOuterExpressions(node.expression.expression);
+      if (ts.isIdentifier(receiver) && receiver.text === name && elementMutators.has(node.expression.name.text)) {
+        return true;
+      }
+    }
+    if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.EqualsToken) {
+      const target = ts.skipOuterExpressions(node.left);
+      if (ts.isElementAccessExpression(target)) {
+        const receiver = ts.skipOuterExpressions(target.expression);
+        if (ts.isIdentifier(receiver) && receiver.text === name) return true;
+      }
+    }
+    return ts.forEachChild(node, visit);
+  }
+  return !!visit(body);
+}
+
+// A collection of singleton arrays stops being one when a later step pushes into its elements.
+function elementsMayChange(declaration: VariableDeclaration, symbol: unknown, checker: CheckerAdapter): boolean {
+  function visit(node: Node): boolean | undefined {
+    if (ts.isIdentifier(node) && node !== declaration.name && checker.getSymbolAtLocation(node) === symbol) {
+      const parent = node.parent;
+      if (ts.isElementAccessExpression(parent) && parent.expression === node) return true;
+      if (ts.isForOfStatement(parent) && parent.expression === node) {
+        const variable = ts.isVariableDeclarationList(parent.initializer)
+          ? parent.initializer.declarations[0].name
+          : undefined;
+        if (variable && ts.isIdentifier(variable) && mutatesElement(parent.statement, variable.text)) return true;
+      }
+      if (ts.isPropertyAccessExpression(parent) && parent.expression === node && ts.isCallExpression(parent.parent)) {
+        const callback = parent.parent.arguments[0] && ts.skipOuterExpressions(parent.parent.arguments[0]);
+        const parameter = callback && ts.isFunctionLike(callback) ? callback.parameters[0]?.name : undefined;
+        if (callback && parameter && ts.isIdentifier(parameter) && mutatesElement(callback, parameter.text))
+          return true;
+      }
+    }
+    return ts.forEachChild(node, visit);
+  }
+  return !!visit(declaration.getSourceFile());
+}
 
 function projectsSingletons(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
   if (depth > 6) return false;
@@ -37,7 +84,8 @@ function projectsSingletons(expression: Expression, checker: CheckerAdapter, dep
     ts.isVariableDeclaration(declaration) &&
     !!(declaration.parent.flags & ts.NodeFlags.Const) &&
     !!declaration.initializer &&
-    projectsSingletons(declaration.initializer, checker, depth + 1)
+    projectsSingletons(declaration.initializer, checker, depth + 1) &&
+    !elementsMayChange(declaration, checker.getSymbolAtLocation(value), checker)
   );
 }
 
@@ -65,6 +113,30 @@ function projectsItem(callback: Expression | undefined, checker: CheckerAdapter)
   return !!usesParameter(body);
 }
 
+function iteratedCollection(value: Expression, owner: RepeatOwner, checker: CheckerAdapter): Expression | undefined {
+  if (
+    ts.isForOfStatement(owner) &&
+    ts.isVariableDeclarationList(owner.initializer) &&
+    sameBinding(value, owner.initializer.declarations[0].name, checker)
+  ) {
+    return owner.expression;
+  }
+  if (!ts.isArrowFunction(owner) && !ts.isFunctionExpression(owner)) return;
+  const callback = outerExpression(owner);
+  const call = callback.parent;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== callback || !isStandardArrayCall(call, checker)) return;
+  const callee = call.expression;
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  const method = ts.isPropertyAccessExpression(callee)
+    ? callee.name.text
+    : ts.isStringLiteralLike(callee.argumentExpression)
+      ? callee.argumentExpression.text
+      : undefined;
+  if (!method || method === 'sort' || method === 'toSorted') return;
+  const parameter = owner.parameters[method === 'reduce' || method === 'reduceRight' ? 1 : 0]?.name;
+  if (parameter && sameBinding(value, parameter, checker)) return callee.expression;
+}
+
 function isBatchCollection(
   expression: Expression | undefined,
   owner: RepeatOwner,
@@ -75,17 +147,14 @@ function isBatchCollection(
   const value = ts.skipOuterExpressions(expression);
   const follows = (child: Expression | undefined): boolean => isBatchCollection(child, owner, checker, depth + 1);
   if (ts.isIdentifier(value)) {
-    if (
-      ts.isForOfStatement(owner) &&
-      ts.isVariableDeclarationList(owner.initializer) &&
-      sameBinding(value, owner.initializer.declarations[0].name, checker)
-    ) {
+    const collection = iteratedCollection(value, owner, checker);
+    if (collection) {
       const type = checker.getTypeAtLocation(value).getSymbol();
       return (
         !!type &&
         (type.name === 'Array' || type.name === 'ReadonlyArray') &&
         !!type.declarations?.some((declaration) => isDefaultLibrary(checker, declaration.getSourceFile())) &&
-        !projectsSingletons(owner.expression, checker)
+        !projectsSingletons(collection, checker)
       );
     }
     const initializer = localInitializer(value, owner, checker);

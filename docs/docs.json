@@ -54,6 +54,7 @@
                   "rules/performance/angular-subscribe-without-cleanup",
                   "rules/performance/array-repeated-find",
                   "rules/performance/array-repeated-membership",
+                  "rules/performance/array-shift-in-fifo-drain",
                   "rules/performance/dom-layout-thrashing",
                   "rules/performance/dom-listener-without-cleanup",
                   "rules/performance/dom-unthrottled-scroll-resize",
@@ -63,6 +64,7 @@
                   "rules/performance/frontend-barrel-heavy-import",
                   "rules/performance/graphql-n-plus-one-resolver",
                   "rules/performance/heavy-media-in-request-handler",
+                  "rules/performance/js-fixed-regexp-in-loop",
                   "rules/performance/json-roundtrip-clone",
                   "rules/performance/json-stringify-in-loop",
                   "rules/performance/list-count-per-request",
@@ -139,6 +141,7 @@
                   "rules/performance/drizzle-last-insert-id",
                   "rules/performance/known-reads-awaited-serially",
                   "rules/performance/next-server-fetch-waterfall",
+                  "rules/performance/numeric-array-default-sort",
                   "rules/performance/numeric-sort-for-extreme",
                   "rules/performance/prisma-count-for-existence",
                   "rules/performance/promise-combinator-serial-await",
@@ -409,6 +412,7 @@
                   "rules/security/jwt-verify-without-algorithms",
                   "rules/security/jwt-weak-secret-literal",
                   "rules/security/knex-raw-dynamic-text",
+                  "rules/security/kysely-scope-unverified",
                   "rules/security/ldap-filter-injection",
                   "rules/security/mass-assignment",
                   "rules/security/mysql-dynamic-query-text",
@@ -504,6 +508,7 @@
               "rules/accessibility/a11y-placeholder-link-action",
               "rules/accessibility/a11y-positive-tabindex",
               "rules/accessibility/a11y-svg-image-missing-name",
+              "rules/accessibility/a11y-video-captions-review",
               "rules/accessibility/a11y-viewport-zoom-disabled"
             ]
           }
@@ -609,6 +614,10 @@
       "destination": "/rules/accessibility/a11y-svg-image-missing-name"
     },
     {
+      "source": "/rules/a11y-video-captions-review",
+      "destination": "/rules/accessibility/a11y-video-captions-review"
+    },
+    {
       "source": "/rules/a11y-viewport-zoom-disabled",
       "destination": "/rules/accessibility/a11y-viewport-zoom-disabled"
     },
@@ -655,6 +664,10 @@
     {
       "source": "/rules/array-repeated-membership",
       "destination": "/rules/performance/array-repeated-membership"
+    },
+    {
+      "source": "/rules/array-shift-in-fifo-drain",
+      "destination": "/rules/performance/array-shift-in-fifo-drain"
     },
     {
       "source": "/rules/assignment-in-condition",
@@ -1133,6 +1146,10 @@
       "destination": "/rules/performance/java-string-concat-in-loop"
     },
     {
+      "source": "/rules/js-fixed-regexp-in-loop",
+      "destination": "/rules/performance/js-fixed-regexp-in-loop"
+    },
+    {
       "source": "/rules/json-parse-unguarded",
       "destination": "/rules/reliability/json-parse-unguarded"
     },
@@ -1179,6 +1196,10 @@
     {
       "source": "/rules/kotlin-run-blocking-in-suspend",
       "destination": "/rules/reliability/kotlin-run-blocking-in-suspend"
+    },
+    {
+      "source": "/rules/kysely-scope-unverified",
+      "destination": "/rules/security/kysely-scope-unverified"
     },
     {
       "source": "/rules/large-class",
@@ -1367,6 +1388,10 @@
     {
       "source": "/rules/notification-send-in-loop",
       "destination": "/rules/performance/notification-send-in-loop"
+    },
+    {
+      "source": "/rules/numeric-array-default-sort",
+      "destination": "/rules/performance/numeric-array-default-sort"
     },
     {
       "source": "/rules/numeric-sort-for-extreme",

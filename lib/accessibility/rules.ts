@@ -10,6 +10,7 @@ import type { MarkupAttribute, MarkupDocument, MarkupElement } from './markup.js
 import { formAndLabelTargets, formMayDisableAutocomplete, labelMayTargetId } from './form-context.js';
 import type { FormContext } from './form-context.js';
 import { buttonMissingName, nestedInteractive } from './native-interactive.js';
+import { hasPageScriptingOrStyles, mediaAutoplay, videoCaptionsReview } from './media-rules.js';
 import { placeholderLinkAction, roleMissingChecked } from './interaction-semantics.js';
 import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
 import type { DocumentReferenceContext } from './document-reference-rules.js';
@@ -23,12 +24,14 @@ import {
   isPossiblyHidden,
   isPresentationalRole,
   isStaticValue,
+  mayPreventTabFocus,
   maySupplyName,
 } from './rule-utilities.js';
 
 interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
   includesOtherTemplates: boolean;
+  staticMediaDocument: boolean;
   isStaticHtml: boolean;
   hiddenLinkAncestors: WeakMap<MarkupElement, boolean>;
   svgLinkScopes: WeakMap<MarkupElement, boolean>;
@@ -105,9 +108,9 @@ const headingAriaLevel = /^[1-6]$/;
 const linkDestinationAttributes: readonly string[] = ['href', 'routerlink', 'to'];
 // Text after the last word that does not change what the link says: "Read more?" and "click here!" are generic too.
 const linkTextTrailingPunctuation = /[\s.,;:!?>→»…-]+$/g;
+const htmlScript = /<script(?=[\s/>])/i;
 // A branch of a Svelte `{#if}` / `{#await}` or an Angular `@if` renders instead of its sibling branch, which the element
 // model does not show, so headings in such a file are not compared.
-const htmlScript = /<script(?=[\s/>])/i;
 const exclusiveBranchMarker = /\{:(?:else|then|catch)\b|\}\s*@else\b/;
 
 const tabbableControls = new Set(['button', 'select', 'textarea', 'input']);
@@ -121,23 +124,6 @@ function isKnownTabStop(element: MarkupElement): boolean {
   if (element.tagName !== 'input') return true;
   const type = attributeNamed(element, 'type');
   return !type || (type.value.kind === 'static' && !['hidden', 'radio'].includes(type.value.text.trim().toLowerCase()));
-}
-
-function mayPreventTabFocus(element: MarkupElement): boolean {
-  return (
-    !element.isIntrinsic ||
-    element.hasSpreadAttributes ||
-    hasAttribute(element, 'hidden') ||
-    hasAttribute(element, 'inert') ||
-    hasAttribute(element, 'style') ||
-    hasAttribute(element, 'popover') ||
-    hasAttribute(element, 'v-show') ||
-    element.tagName === 'template' ||
-    element.tagName === 'datalist' ||
-    element.tagName === 'iframe' ||
-    (element.tagName === 'fieldset' && hasAttribute(element, 'disabled')) ||
-    (['dialog', 'details'].includes(element.tagName) && staticAttributeText(element, 'open') === undefined)
-  );
 }
 
 function hasStaticAriaHidden(element: MarkupElement): boolean {
@@ -467,30 +453,6 @@ const linkTextNotDescriptive: ElementRule = (element, { document, ancestors }) =
   ];
 };
 
-// HTML boolean attributes are on by being present. The JSX translator omits falsy literal autoplay props and keeps
-// computed values dynamic, so only statically enabled autoplay is reported.
-function isSwitchedOn(element: MarkupElement, name: string): boolean {
-  return staticAttributeText(element, name) !== undefined;
-}
-
-const mediaAutoplay: ElementRule = (element, { document, ancestors }) => {
-  if (!element.isIntrinsic || (element.tagName !== 'video' && element.tagName !== 'audio')) return [];
-  if (element.hasSpreadAttributes || !isSwitchedOn(element, 'autoplay') || hasAttribute(element, 'muted')) return [];
-  // Visible controls let the user pause it, and a player opened on request starts on purpose. Controls on a media
-  // element that is hidden are not there to use.
-  const hasUsableControls =
-    hasAttribute(element, 'controls') && !isCertainlyHidden(element) && !ancestors.some(isCertainlyHidden);
-  if (hasUsableControls) return [];
-  return [
-    finding(
-      document,
-      element,
-      'a11y-media-autoplay',
-      `This <${element.tagName}> starts playing on its own with sound, which talks over screen readers and cannot be stopped easily. Remove autoplay, or add muted or visible controls.`,
-    ),
-  ];
-};
-
 // `cc-number` keeps its hyphen; every other name is compared without separators so `given_name` and `givenName` match.
 function isPersonalDataName(rawName: string | undefined): boolean {
   const name = (rawName ?? '').trim().toLowerCase();
@@ -559,6 +521,7 @@ const elementRules: readonly ElementRule[] = [
   viewportZoomDisabled,
   linkTextNotDescriptive,
   mediaAutoplay,
+  videoCaptionsReview,
   inputMissingAutocomplete,
   placeholderLinkAction,
   roleMissingChecked,
@@ -663,6 +626,11 @@ function checkMarkup(document: MarkupDocument): Finding[] {
       ? indexCompleteDocumentIds(document, hasIncludedTemplates)
       : undefined,
     isStaticHtml: plainHtmlFile.test(document.file) && !htmlScript.test(document.text),
+    staticMediaDocument:
+      document.standaloneHtml === true &&
+      plainHtmlFile.test(document.file) &&
+      !hasIncludedTemplates &&
+      !hasPageScriptingOrStyles(document),
     hiddenLinkAncestors: new WeakMap(),
     svgLinkScopes: new WeakMap(),
   };
@@ -675,4 +643,4 @@ function checkMarkup(document: MarkupDocument): Finding[] {
 }
 
 export { checkMarkup };
-export type { ElementRule };
+export type { ElementRule, RuleContext };

@@ -12,9 +12,10 @@ import {
 import type { BuilderProgram, Diagnostic, Node, Program, SourceFile, WatchOfConfigFile } from 'typescript';
 import type { PerformancePolicy } from '../types/performance-policy.js';
 
-/** The project policy file being watched, re-read on every refresh. */
+/** The settings and policy files being watched, re-read on every refresh. */
 interface WatchPolicySource {
   filename: string | undefined;
+  settingsFilename?: string;
   read(): PerformancePolicy | undefined;
 }
 
@@ -97,14 +98,16 @@ function watchProject(configPath: string | undefined, { onResult, onError, polic
     program = builder.getProgram();
     refresh();
   };
-  // Poll this single optional input so atomic replacements and newly created paths keep the same
-  // watcher.
+  // Poll these inputs so atomic replacements and newly created paths keep the same watcher.
+  const watchedPolicyFiles = new Set(
+    [policySource?.filename, policySource?.settingsFilename].filter((file) => file !== undefined),
+  );
   function policyChanged(current: fs.Stats, previous: fs.Stats): void {
     if (current.nlink || previous.nlink) refresh();
   }
-  if (policySource?.filename !== undefined) fs.watchFile(policySource.filename, { interval: 250 }, policyChanged);
+  for (const file of watchedPolicyFiles) fs.watchFile(file, { interval: 250 }, policyChanged);
   function unwatchPolicy(): void {
-    if (policySource?.filename !== undefined) fs.unwatchFile(policySource.filename, policyChanged);
+    for (const file of watchedPolicyFiles) fs.unwatchFile(file, policyChanged);
   }
   let watcher: WatchOfConfigFile<BuilderProgram>;
   try {

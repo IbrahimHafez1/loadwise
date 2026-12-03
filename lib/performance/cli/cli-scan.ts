@@ -3,13 +3,13 @@ import path from 'node:path';
 import { rulesByPillar } from '../../shared/rule-registry.js';
 import { sourceCheckOptions, validateSourceOptions } from '../analysis/source-options.js';
 import { annotateImpact, filterMinImpact } from '../../shared/reporting/impact-levels.js';
-import { loadSettings } from '../../shared/config.js';
+import { configFileName, loadSettings } from '../../shared/config.js';
 import { baselineForScan } from '../../shared/reporting/baseline.js';
 import { resolveFormat } from '../../shared/formats/index.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
-import type { Finding, ScanResult } from '../../shared/types.js';
+import type { Finding } from '../../shared/types.js';
 import type { BaselineFlagOptions } from '../../shared/types/baseline.js';
 import type { SourceAnalyzer } from '../types/source-analyzer.js';
 import type { scanDependencies } from '../../security/deps/scan.js';
@@ -56,8 +56,7 @@ import { errorMessage, parseCommand, showHelp } from './cli-arguments.js';
 import { reliabilityUsage } from '../../reliability/usage.js';
 import { accessibilityUsage } from '../../accessibility/usage.js';
 import { hasFrontendSources, mayHaveVueTemplates } from '../../accessibility/frontend-detect.js';
-import { isMarkupFile, scanMarkupFiles } from '../../accessibility/markup-files.js';
-import { scanVueTracking } from '../frontend/template-tracking.js';
+import { appendMarkupFindings, partitionMarkupInputs } from './markup-scan.js';
 import {
   assignFindingIds,
   findingRoot,
@@ -141,54 +140,6 @@ function skipsProgram({
   return !hasFrontendSources(values.projectDirectory);
 }
 
-interface MarkupScanInput {
-  values: ScanValues;
-  workspace: WorkspaceTarget | undefined;
-  scope: ChangedScope | undefined;
-  markupFiles: readonly string[];
-  /** Whether TypeScript files were named on the command line, which limits the scan to them. */
-  hasNamedSources: boolean;
-}
-
-// Markup files sit outside the TypeScript program, so their findings come from reading them after the scan. Markup
-// files named on the command line are the only ones read; otherwise every one under the scanned folders is.
-const isVueFile = (file: string) => path.extname(file).toLowerCase() === '.vue';
-
-function partitionMarkupInputs(namedFiles: readonly string[], commands: readonly SourceCommand[]) {
-  const markupFilter = commands.includes('a11y') ? isMarkupFile : commands.includes('perf') ? isVueFile : undefined;
-  const markupFiles = markupFilter ? namedFiles.filter(markupFilter) : [];
-  return {
-    markupFiles,
-    positionals: namedFiles.filter((file) => !markupFiles.includes(file)),
-    supportsMarkup: markupFilter !== undefined,
-  };
-}
-
-function markupScan(
-  { values, workspace, scope, markupFiles, hasNamedSources }: MarkupScanInput,
-  mode: 'a11y' | 'perf',
-): ScanResult {
-  const explicitFiles = mode === 'perf' ? markupFiles.filter(isVueFile) : markupFiles;
-  if ((hasNamedSources || markupFiles.length) && !explicitFiles.length) return { scannedFiles: 0, findings: [] };
-  const project = path.resolve(values.project ?? '.');
-  const root = fs.statSync(project).isDirectory() ? project : path.dirname(project);
-  const roots =
-    workspace && values.workspace.length ? workspace.packages.map(({ directory }) => path.resolve(directory)) : [root];
-  return scanMarkupFiles({
-    roots: explicitFiles.length ? [] : roots,
-    explicitFiles,
-    isScanned: scanFilter(values.settings, scope),
-    ...(mode === 'perf' && { acceptsFile: isVueFile, analyze: scanVueTracking, checker: 'performance' }),
-  });
-}
-
-function appendMarkupFindings(result: PerformanceScanResult, input: MarkupScanInput, mode: 'a11y' | 'perf'): void {
-  const markup = markupScan(input, mode);
-  result.scannedFiles += markup.scannedFiles;
-  for (const finding of markup.findings) result.findings.push(finding);
-  if (markup.skippedFiles) result.skippedFiles = [...(result.skippedFiles ?? []), ...markup.skippedFiles];
-}
-
 export function checkCode(args: readonly string[], report: FindingsReporter): Promise<Finding[]>;
 
 export function checkCode(
@@ -251,27 +202,22 @@ export async function checkCode(
     projectDirectory: directory,
     sourcePillar: pillar.jsonKey,
   };
-  const basePolicySource = sourcePolicy(values.policy, values.settings);
-  // Override globs are relative to the config file's folder, which can differ from the scan folder.
-  const withRuleOptions = (base: ReturnType<PolicySource['read']>, settings: typeof values.settings) =>
-    settings.ruleOptions
-      ? {
-          ...base,
-          ruleOptions: settings.ruleOptions,
-          projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
-          security: settings.security,
-        }
-      : base;
-  const policySource: PolicySource = {
-    filename: basePolicySource.filename,
-    // Watch refreshes reread the config so edited rule options apply without a restart.
-    read: () =>
-      withRuleOptions(
-        basePolicySource.read(),
-        values.watch ? loadSettings({ directory, explicit: values['loadwise-config'] }) : values.settings,
-      ),
-  };
-  const policy = policySource.read();
+  const policyFilename = sourcePolicy(values.policy, values.settings).filename;
+  const runsPerformance = pillar.command === 'perf' || withCommands.includes('perf');
+  const policyForSettings = (settings: typeof values.settings) => ({
+    ...sourcePolicy(values.policy, settings).read(),
+    ruleOptions: settings.ruleOptions,
+    // Override globs are relative to the config file's folder, which can differ from the scan folder.
+    projectDirectory: settings.filename ? path.dirname(settings.filename) : directory,
+    security: settings.security,
+    performanceRuleEnabled: (ruleId: string, filename: string) =>
+      runsPerformance &&
+      !values.ignore.includes(ruleId) &&
+      // One-shot scans already omit ignored roots before running any source analyzer.
+      (!values.watch || !settings.isIgnored?.(directory, filename)) &&
+      settings.isRuleEnabled(ruleId, directory, filename),
+  });
+  const policy = policyForSettings(values.settings);
   if (withCommands.length)
     return checkWithPillars({
       values,
@@ -285,7 +231,7 @@ export async function checkCode(
       commands,
       markupFiles,
     });
-  if (values.watch) return watchSource(values, policySource);
+  if (values.watch) return watchSource(values, policyFilename, policyForSettings, policy);
   const scanned = await scanSource({
     values,
     positionals,
@@ -356,8 +302,16 @@ function resolveScanInputs(
   return { directory, inferredFiles };
 }
 
-async function watchSource(values: ScanValues, policySource: PolicySource): Promise<number> {
+async function watchSource(
+  values: ScanValues,
+  policyFilename: string | undefined,
+  policyForSettings: (settings: ScanValues['settings']) => ReturnType<PolicySource['read']>,
+  initialPolicy: ReturnType<PolicySource['read']>,
+): Promise<number> {
   const { watchProject } = await import('./watch.js');
+  let current = { settings: values.settings, policy: initialPolicy };
+  const settingsFilename = current.settings.filename ?? path.join(values.projectDirectory, configFileName);
+  const requiredSettings = settingsFilename === policyFilename ? settingsFilename : values['loadwise-config'];
   const logError = (error: unknown) => {
     const message = typeof error === 'object' && error !== null && 'message' in error ? error.message : error;
     // The editor must distinguish an unusable refresh from ordinary stderr coverage notes.
@@ -368,10 +322,27 @@ async function watchSource(values: ScanValues, policySource: PolicySource): Prom
     }
   };
   const watcher = watchProject(values.project ?? '.', {
-    policySource,
+    policySource: {
+      filename: policyFilename,
+      settingsFilename,
+      read() {
+        let candidateSettings: ScanValues['settings'] | undefined;
+        try {
+          candidateSettings = loadSettings({ directory: values.projectDirectory, explicit: requiredSettings });
+          const policy = policyForSettings(candidateSettings);
+          current = { settings: candidateSettings, policy };
+          return policy;
+        } catch (error) {
+          // Keep the existing error behavior for the original query-policy inputs.
+          if (settingsFilename === policyFilename || (values.policy !== undefined && candidateSettings)) throw error;
+          console.error('Keeping previous watch settings: ' + terminalSafe(errorMessage(error)));
+          return values.policy === undefined ? current.policy : policyForSettings(current.settings);
+        }
+      },
+    },
     onResult(result) {
       appendPrismaSchemaFindings(result, [values.project ?? '.']);
-      void printResult(result, values).catch(logError);
+      void printResult(result, { ...values, settings: current.settings }).catch(logError);
     },
     onError: logError,
   });
