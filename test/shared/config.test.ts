@@ -290,6 +290,7 @@ test('the shipped schema lists exactly the registered rule ids and config keys',
     'overrides',
     'performance',
     'rules',
+    'security',
   ]);
 });
 

@@ -1,5 +1,5 @@
-// Lists the files of a project for the file checks: tracked files when it is in a git repository,
-// so ignored .env files are never read, otherwise a directory walk that never opens .env files.
+// Lists tracked files in Git, plus nonignored untracked files when a changed-file scan requests them.
+// Outside Git, the directory walk never opens .env files.
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
@@ -28,8 +28,9 @@ function splitNames(directory: string, run: SpawnSyncReturns<string>) {
 }
 
 // Paths are listed relative to `directory`, so they stay in the spelling the caller used for it.
-function trackedFiles(directory: string, pathspec: string) {
-  const run = git(directory, ['ls-files', '-z', '--cached', '--', pathspec]);
+function gitFiles(directory: string, pathspec: string, includeUntracked: boolean) {
+  const untracked = includeUntracked ? ['--others', '--exclude-standard'] : [];
+  const run = git(directory, ['ls-files', '-z', '--cached', ...untracked, '--', pathspec]);
   return run.status === 0 ? splitNames(directory, run) : undefined;
 }
 
@@ -75,11 +76,11 @@ function isSkippedPath(root: string, absolute: string) {
 // { files, tracked, topLevelFiles }: files are absolute; tracked says whether they come from git;
 // topLevelFiles are the files directly in the git top-level above `root`, which a monorepo keeps
 // its Dockerfile and compose files in.
-function listProjectFiles(root: string, isIgnored?: PathPredicate): ProjectFiles {
-  const files = trackedFiles(root, '.');
+function listProjectFiles(root: string, isIgnored?: PathPredicate, includeUntracked = false): ProjectFiles {
+  const files = gitFiles(root, '.', includeUntracked);
   if (!files) return { files: walk(root, root, [], isIgnored), tracked: false, topLevelFiles: [] };
   const top = enclosingTopLevel(root);
-  const topLevelFiles = top ? (trackedFiles(top, ':(glob)*') ?? []) : [];
+  const topLevelFiles = top ? (gitFiles(top, ':(glob)*', includeUntracked) ?? []) : [];
   const exclusions = new Set<string>();
   const selectedFiles = files.filter((file) => {
     if (!isIgnored?.(file)) return !isSkippedPath(root, file);

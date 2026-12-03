@@ -1,0 +1,6 @@
+# Coverage probe. Kotlin parser errors become skipped-file metadata.
+id: polyglot-parse-error-kotlin
+language: Kotlin
+severity: warning
+message: The parser encountered invalid or unsupported syntax.
+rule: { kind: ERROR }

@@ -30,6 +30,7 @@ const sourceRules = [
   'loop-copy-accumulator',
   'mongoose-hydrate-for-to-object',
   'mongoose-missing-lean',
+  'next-server-fetch-waterfall',
   'node-event-listener-leak',
   'node-sync-compression-in-async',
   'node-sync-crypto-in-async',
@@ -174,6 +175,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'mongo-disk-sort': 'medium',
   'mongoose-hydrate-for-to-object': 'medium',
   'mongoose-missing-lean': 'medium',
+  'next-server-fetch-waterfall': 'medium',
   'node-event-listener-leak': 'high',
   'node-sync-compression-in-async': 'medium',
   'node-sync-crypto-in-async': 'high',
@@ -323,6 +325,7 @@ const descriptionByRule = {
     'A Mongoose query hydrates full Documents only to convert them immediately via .toObject() or .toJSON().',
   'mongoose-missing-lean':
     'A Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.',
+  'next-server-fetch-waterfall': 'A Next.js Server Component page awaits independent GET requests in sequence.',
   'node-event-listener-leak':
     'An event listener is registered inside a repeated or per-request context without matching cleanup.',
   'node-sync-compression-in-async': 'A synchronous zlib call blocks the event loop inside an async function.',
@@ -364,7 +367,7 @@ const descriptionByRule = {
   'promise-combinator-serial-await': 'Promise.all receives calls that were already awaited one by one.',
   'python-blocking-sleep-in-async': 'A blocking time.sleep call runs inside a Python async def function.',
   'python-copy-growing-list': 'A Python loop rebuilds a growing list with items = items + [value].',
-  'python-fixed-regex-in-loop': 'A Python loop compiles a fixed pattern with re.compile on every iteration.',
+  'python-fixed-regex-in-loop': 'A Python loop repeatedly looks up a fixed pattern in the re.compile cache.',
   'python-n-plus-one-orm-loop':
     'An ORM query executes inside a Python loop instead of using eager loading or batching.',
   'python-sync-requests-in-async': 'A blocking requests HTTP call runs inside a Python async def function.',
