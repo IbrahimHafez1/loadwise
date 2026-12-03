@@ -1,10 +1,9 @@
-import path from 'node:path';
 import { ts } from '../engine/compiler.js';
-import { schemaDelegates } from '../schema/prisma-owners.js';
+import { packageSchemaDelegates } from '../schema/prisma-owners.js';
 import { declaredTypeNode, unchangedConstant } from '../collections/collection-bindings.js';
 import { consumesPrismaQuery, isGeneratedPrismaFile } from '../orm/prisma.js';
 import { resolveImportedBinding } from '../../shared/analysis/ast-semantics.js';
-import type { CallExpression, Expression, Identifier, PropertyAccessExpression } from 'typescript';
+import type { CallExpression, Expression, Identifier, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
 const prismaReads = new Set(['findUnique', 'findUniqueOrThrow', 'findFirst', 'findFirstOrThrow', 'findMany', 'count']);
@@ -21,37 +20,45 @@ function immutableReceiver(expression: Expression, checker: CheckerAdapter): Exp
   return value;
 }
 
-function generatedClientForwarder(name: Identifier, checker: CheckerAdapter): boolean {
+function importedClientFile(name: Identifier, checker: CheckerAdapter): SourceFile | undefined {
   const imported = checker.getSymbolAtLocation(name)?.declarations;
-  if (imported?.length !== 1 || !ts.isImportSpecifier(imported[0])) return false;
+  if (imported?.length !== 1 || !ts.isImportSpecifier(imported[0])) return;
   const declaration = imported[0].parent.parent.parent;
   const target = checker.getSymbolAtLocation(declaration.moduleSpecifier)?.declarations;
-  if (target?.length !== 1 || !ts.isSourceFile(target[0])) return false;
-  const file = target[0];
-  if (isGeneratedPrismaFile(file)) return true;
-  const [statement] = file.statements;
-  return (
-    file.statements.length === 1 &&
-    ts.isExportDeclaration(statement) &&
-    !statement.isTypeOnly &&
-    !statement.exportClause &&
-    !!statement.moduleSpecifier &&
-    ts.isStringLiteral(statement.moduleSpecifier) &&
-    forwardedClient.test(statement.moduleSpecifier.text)
-  );
+  return target?.length === 1 && ts.isSourceFile(target[0]) ? target[0] : undefined;
 }
 
-function declaredPrismaClient(expression: Expression, checker: CheckerAdapter): boolean {
+function isGeneratedClientForwarder(file: SourceFile, checker: CheckerAdapter): boolean {
+  if (isGeneratedPrismaFile(file)) return true;
+  const [statement] = file.statements;
+  if (
+    file.statements.length !== 1 ||
+    !ts.isExportDeclaration(statement) ||
+    statement.isTypeOnly ||
+    statement.exportClause ||
+    !statement.moduleSpecifier ||
+    !ts.isStringLiteral(statement.moduleSpecifier) ||
+    !forwardedClient.test(statement.moduleSpecifier.text)
+  ) {
+    return false;
+  }
+  const target = checker.getSymbolAtLocation(statement.moduleSpecifier)?.declarations;
+  return target?.length === 1 && ts.isSourceFile(target[0]) ? isGeneratedPrismaFile(target[0]) : true;
+}
+
+function declaredPrismaClient(expression: Expression, checker: CheckerAdapter): SourceFile | undefined {
   const receiver = immutableReceiver(expression, checker);
   const name = ts.isPropertyAccessExpression(receiver) ? receiver.name : receiver;
-  if (!ts.isIdentifier(name)) return false;
+  if (!ts.isIdentifier(name)) return;
   const type = declaredTypeNode(checker.getSymbolAtLocation(name)?.valueDeclaration);
-  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return false;
+  if (!type || !ts.isTypeReferenceNode(type) || !ts.isIdentifier(type.typeName)) return;
   const imported = resolveImportedBinding(type.typeName, checker);
-  return (
-    imported?.exported === 'PrismaClient' &&
-    (imported.module === '@prisma/client' || generatedClientForwarder(type.typeName, checker))
-  );
+  if (imported?.exported !== 'PrismaClient') return;
+  const clientFile = importedClientFile(type.typeName, checker);
+  if (!clientFile) return;
+  return imported.module === '@prisma/client' || isGeneratedClientForwarder(clientFile, checker)
+    ? clientFile
+    : undefined;
 }
 
 // In a source-only checkout a project wrapper can be resolved even when its generated Prisma
@@ -64,11 +71,12 @@ function provenSourcePrismaRead(
 ): boolean {
   if (!prismaReads.has(access.name.text) || !consumesPrismaQuery(call, checker)) return false;
   const delegate = immutableReceiver(access.expression, checker);
+  if (!ts.isPropertyAccessExpression(delegate)) return false;
+  const clientFile = declaredPrismaClient(delegate.expression, checker);
   return (
-    ts.isPropertyAccessExpression(delegate) &&
-    declaredPrismaClient(delegate.expression, checker) &&
+    !!clientFile &&
     !checker.getSymbolAtLocation(delegate.name) &&
-    schemaDelegates(path.dirname(delegate.getSourceFile().fileName)).has(delegate.name.text)
+    packageSchemaDelegates(clientFile.fileName).has(delegate.name.text)
   );
 }
 

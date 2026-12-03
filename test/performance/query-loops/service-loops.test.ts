@@ -415,3 +415,49 @@ test('cold generated Prisma clients prove per-item repository reads through dire
   assert.match(findings[0].message, /user\.findUnique/);
   assert.match(findings[1].message, /delegate\.findFirst/);
 });
+
+test('cold Prisma client provenance rejects non-generated forwarders and sibling-package schemas', (context) => {
+  const root = tempProject(context, {
+    'package.json': '{}',
+    'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+    'packages/db/package.json': '{}',
+    'packages/db/schema.prisma': 'model Account {\n  id Int @id\n}\n',
+    'packages/db/prisma-client.ts': "export * from './generated/prisma/client.js';",
+    'packages/fake/package.json': '{}',
+    'packages/fake/prisma-client.ts': "export * from './generated/prisma/client.js';",
+    'packages/fake/generated/prisma/client.ts': 'export type PrismaClient = ReturnType<typeof JSON.parse>;',
+    'packages/app/package.json': '{}',
+    'packages/app/schema.prisma': 'model User {\n  id Int @id\n}\n',
+    'packages/app/main.ts': [
+      "import { PrismaClient } from '../db/prisma-client.js';",
+      "import { PrismaClient as NonGeneratedClient } from '../fake/prisma-client.js';",
+      'class Repository {',
+      '  constructor(private db: PrismaClient, private fake: NonGeneratedClient) {}',
+      '  async findAccount(id: number) { return this.db.account.findUnique({ where: { id } }); }',
+      '  async findSiblingUser(id: number) { return this.db.user.findUnique({ where: { id } }); }',
+      '  async findNonGenerated(id: number) { return this.fake.user.findUnique({ where: { id } }); }',
+      '  async run(ids: number[]) {',
+      '    for (const id of ids) {',
+      '      await this.findAccount(id);',
+      '      await this.findSiblingUser(id);',
+      '      await this.findNonGenerated(id);',
+      '    }',
+      '  }',
+      '}',
+    ].join('\n'),
+  });
+  const file = path.join(root, 'packages/app/main.ts');
+  const program = ts.createProgram([file], {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext,
+    types: [],
+  });
+  const parsed = program.getSourceFile(file);
+  assert.ok(parsed);
+  const findings = analyzeFile(program, parsed).filter(({ ruleId }) => ruleId === RULE_ID);
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [[10, 18]],
+  );
+  assert.match(findings[0].message, /account\.findUnique/);
+});
