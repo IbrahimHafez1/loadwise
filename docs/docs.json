@@ -501,6 +501,7 @@
               "rules/accessibility/a11y-competing-autofocus",
               "rules/accessibility/a11y-data-table-missing-headers",
               "rules/accessibility/a11y-heading-level-skipped",
+              "rules/accessibility/a11y-html-invalid-lang",
               "rules/accessibility/a11y-html-missing-lang",
               "rules/accessibility/a11y-iframe-missing-title",
               "rules/accessibility/a11y-img-missing-alt",
@@ -566,6 +567,10 @@
     {
       "source": "/rules/a11y-heading-level-skipped",
       "destination": "/rules/accessibility/a11y-heading-level-skipped"
+    },
+    {
+      "source": "/rules/a11y-html-invalid-lang",
+      "destination": "/rules/accessibility/a11y-html-invalid-lang"
     },
     {
       "source": "/rules/a11y-html-missing-lang",

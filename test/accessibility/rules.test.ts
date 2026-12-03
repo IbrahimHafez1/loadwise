@@ -43,6 +43,30 @@ test('findings carry the document file and a 1-based position', () => {
   assert.deepEqual([finding.line, finding.column], [1, 15]);
 });
 
+test('reports structurally malformed static language tags', () => {
+  assertFlags('a11y-html-invalid-lang', [
+    '<html lang="1234" />',
+    '<html lang="en_US" />',
+    '<html lang="en--GB" />',
+    '<html lang="en-u" />',
+    '<html lang="en-u-ca-gregory-U-co-phonebk" />',
+    '<html lang="sl-rozaj-ROZAJ" />',
+  ]);
+  assertFlags('a11y-html-missing-lang', ['<html lang="" />', '<html />']);
+  assertSilent([
+    '<html lang="en-US" />',
+    '<html lang="zh-Hant" />',
+    '<html lang="zh-cmn-Hans-CN" />',
+    '<html lang="qaa" />',
+    '<html lang="x-private-1" />',
+    '<html lang="i-klingon" />',
+    '<html lang="zh-min-nan" />',
+    '<html lang="en-GB-oed" />',
+    '<html lang="en&#45;US" />',
+    '<html lang={currentLocale} />',
+  ]);
+});
+
 test('img-missing-alt flags img, area and image inputs without alt', () => {
   assertFlags('a11y-img-missing-alt', [
     '<img src="a.png" />',

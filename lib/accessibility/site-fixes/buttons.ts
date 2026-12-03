@@ -1,20 +1,11 @@
 import type { FixResult, SiteFixBuilder, SiteFixInput } from '../../shared/types.js';
 import { jinjaHtmlFile } from '../jinja-template.js';
 
+import { offsetOf } from './source-position.js';
+
 const buttonTagOpening = '<button';
 const typeAttribute = ' type="button"';
 const tagNameCharacter = /[\w.:-]/;
-
-// Works on the raw text so one builder serves JSX files and markup files (.html, .vue, .svelte).
-function offsetOf(text: string, line: number, column: number): number | undefined {
-  let offset = 0;
-  for (let currentLine = 1; currentLine < line; currentLine++) {
-    const newline = text.indexOf('\n', offset);
-    if (newline === -1) return;
-    offset = newline + 1;
-  }
-  return offset + column - 1;
-}
 
 function buttonTypeFix({ finding, text, load }: SiteFixInput): FixResult | undefined {
   const { file, line, column } = finding;
