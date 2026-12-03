@@ -172,6 +172,52 @@ test('an install that rewrites node_modules misses even though git ignores it', 
   assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
 });
 
+test('package-local installs refresh workspace findings that depend on installed types', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const packageDirectory = path.join(root, 'packages', 'web');
+  const installDirectory = path.join(packageDirectory, 'node_modules');
+  const dependencyDirectory = path.join(installDirectory, 'lookup');
+  const dependencyTypes = path.join(dependencyDirectory, 'index.d.ts');
+  const installMarker = path.join(installDirectory, '.package-lock.json');
+  fs.mkdirSync(dependencyDirectory, { recursive: true });
+  fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules\n');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"workspaces":["packages/*"]}');
+  fs.writeFileSync(path.join(packageDirectory, 'package.json'), '{"name":"web"}');
+  fs.writeFileSync(
+    path.join(packageDirectory, 'index.ts'),
+    [
+      "import type { Lookup } from 'lookup';",
+      'export function select(rows: number[], ids: Lookup) { return rows.filter(row => ids.includes(row)); }',
+    ].join('\n'),
+  );
+  fs.writeFileSync(path.join(dependencyDirectory, 'package.json'), '{"name":"lookup","types":"index.d.ts"}');
+  fs.writeFileSync(dependencyTypes, 'export type Lookup = { includes(value: number): boolean };');
+  fs.writeFileSync(installMarker, '{}');
+
+  const scans = ['.', 'packages/web'].map(
+    (target) => () => runChecker(['perf', '-p', target, '--json', '--engine', 'js', '--include-contextual'], root),
+  );
+  const before = counts();
+  for (const scan of scans) {
+    const first = await scan();
+    assert.equal(first.code, 0, first.stdout + first.stderr);
+    assert.equal(JSON.parse(first.stdout).scannedFiles, 1);
+    assert.deepEqual(await scan(), first);
+  }
+
+  fs.writeFileSync(dependencyTypes, 'export type Lookup = readonly number[];');
+  fs.writeFileSync(installMarker, '{"packages":{"node_modules/lookup":{"version":"2.0.0"}}}');
+
+  for (const scan of scans) {
+    const updated = await scan();
+    assert.equal(updated.code, 1, updated.stdout + updated.stderr);
+    assert.match(updated.stdout, /"ruleId":\s*"array-repeated-membership"/);
+    assert.deepEqual(await scan(), updated);
+  }
+  assert.deepEqual(delta(before), { hits: 4, misses: 4, bypasses: 0 });
+});
+
 test('editing a source file or changing the args misses', async (context) => {
   isolateCache(context);
   const root = project(context);

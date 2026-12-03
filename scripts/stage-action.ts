@@ -20,6 +20,8 @@ const compiledPrefix = 'dist/';
 const runtimeEntries = new Set([
   'package.json',
   'package-lock.json',
+  // The staged manifest still runs prepare. The script does nothing without a Git checkout.
+  'scripts/setup-dev-hooks.mjs',
   ...(prebuilt ? [] : ['tsconfig.json']),
   ...files.map((entry) => (prebuilt || !entry.startsWith(compiledPrefix) ? entry : entry.slice(compiledPrefix.length))),
 ]);

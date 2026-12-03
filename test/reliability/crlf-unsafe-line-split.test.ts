@@ -10,13 +10,16 @@ function scan(source: string): Finding[] {
   );
 }
 
+function reportedFinding(source: string): Finding {
+  const findings = scan(source);
+  assert.equal(findings.length, 1, source);
+  assert.equal(findings[0].ruleId, 'crlf-unsafe-line-split', source);
+  assert.ok(findings[0].contextualReason, source);
+  return findings[0];
+}
+
 function assertReported(sources: readonly string[]): void {
-  for (const source of sources) {
-    const findings = scan(source);
-    assert.equal(findings.length, 1, source);
-    assert.equal(findings[0].ruleId, 'crlf-unsafe-line-split', source);
-    assert.ok(findings[0].contextualReason, source);
-  }
+  sources.forEach(reportedFinding);
 }
 
 function assertQuiet(sources: readonly string[]): void {
@@ -46,6 +49,81 @@ test('crlf-unsafe-line-split resolves fs through aliases, requires, namespaces a
     "import { promises as fsp } from 'fs';\nexport async function kind(path: string) {\n  for (const line of (await fsp.readFile(path)).toString().split('\\n')) {\n    switch (line) {\n      case 'a':\n        return 1;\n    }\n  }\n}",
     "import fs from 'fs';\nexport async function has(path: string) {\n  return (await fs.promises.readFile(path, 'utf8')).split('\\n').includes('x');\n}",
   ]);
+});
+
+test('crlf-unsafe-line-split follows direct array bindings into exact comparisons', () => {
+  const read = "import { readFileSync } from 'node:fs';\n";
+  const sources = [
+    `${read}const [header] = readFileSync('a.csv', 'utf8').split('\\n');\nexport const matched = header === 'id,name';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[0] = lines[0].trimEnd();\nconst [, second] = lines;\nexport const matched = second === 'END';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nconst [first] = lines;\nlines.fill('END');\nexport const matched = first === 'END';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\n{\n  const [first] = lines;\n  const matched = first === 'END';\n}\nlines.fill('END');`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nif (process.env.NORMALIZE) { lines.fill('END'); }\n{\n  const [first] = lines;\n  const matched = first === 'END';\n}`,
+  ];
+  assert.deepEqual(
+    sources.map((source) => {
+      const { line, column } = reportedFinding(source);
+      return [line, column];
+    }),
+    [
+      [2, 18],
+      [2, 15],
+      [2, 15],
+      [2, 15],
+      [2, 15],
+    ],
+  );
+});
+
+test('crlf-unsafe-line-split excludes normalized and absent destructured lines', () => {
+  const read = "import { readFileSync } from 'node:fs';\n";
+  assertQuiet([
+    `${read}const [first] = readFileSync('a.txt', 'utf8').split(/\\r?\\n/);\nexport const matched = first === 'END';`,
+    `${read}const [first] = readFileSync('a.txt', 'utf8').split('\\n');\nexport const matched = first.trimEnd() === 'END';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines[1] = lines[1].trimEnd();\nconst [, second] = lines;\nexport const matched = second === 'END';`,
+    `${read}const [, second] = readFileSync('a.txt', 'utf8').split('\\n', 1);\nexport const matched = second === 'END';`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n');\nlines.fill('END');\n{\n  const [first] = lines;\n  const matched = first === 'END';\n}`,
+    `${read}const lines = readFileSync('a.txt', 'utf8').split('\\n', 1);\nlines[0] = 'END';\n{\n  const [first] = lines;\n  const matched = first === 'END';\n}`,
+  ]);
+});
+
+test('crlf-unsafe-line-split preserves overwrite order across if branches', () => {
+  const read = "import { readFileSync } from 'node:fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\n";
+  assertQuiet([
+    `${read}lines.fill('END');\nif (process.env.CHECK) {\n  const [first] = lines;\n  const matched = first === 'END';\n}`,
+    `${read}if (process.env.CHECK) {\n  lines.fill('END');\n  { const [first] = lines; const matched = first === 'END'; }\n}`,
+  ]);
+  for (const source of [
+    `${read}if (process.env.CHECK) { lines.fill('END'); }\nelse { const [first] = lines; const matched = first === 'END'; }`,
+    `${read}if (process.env.CHECK) lines.fill('END');\nelse lines[0] === 'END';`,
+    `${read}if (process.env.NORMALIZE) { lines.fill('END'); }\nif (process.env.CHECK) { const [first] = lines; const matched = first === 'END'; }`,
+    `${read}if (process.env.CHECK) { const [first] = lines; lines.fill('END'); const matched = first === 'END'; }`,
+  ]) {
+    const { line, column } = reportedFinding(source);
+    assert.deepEqual([line, column], [2, 15], source);
+  }
+});
+
+test('crlf-unsafe-line-split preserves overwrite order into try bodies', () => {
+  const read = "import { readFileSync } from 'node:fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\n";
+  assertQuiet([
+    `${read}lines.fill('END');\ntry { const [first] = lines; const matched = first === 'END'; } catch {}`,
+    `${read}lines.fill('END');\ntry { try { const [first] = lines; const matched = first === 'END'; } finally {} } catch {}`,
+  ]);
+  assertReported([
+    `${read}try { const [first] = lines; lines.fill('END'); const matched = first === 'END'; } catch {}`,
+    `${read}try { lines.fill('END'); } catch { const [first] = lines; const matched = first === 'END'; }`,
+  ]);
+});
+
+test('crlf-unsafe-line-split keeps finally captures when a try overwrite may fail', () => {
+  const read = "import { readFileSync } from 'node:fs';\nconst lines = readFileSync('a.txt', 'utf8').split('\\n');\n";
+  const overwrite = "try { lines.fill('END'); } finally { const [first] = lines; const matched = first === 'END'; }";
+  const freeze = 'Object.freeze(lines);\n';
+  for (const setup of ['', freeze]) {
+    const { line, column } = reportedFinding(read + setup + overwrite);
+    assert.deepEqual([line, column], [2, 15]);
+  }
 });
 
 test('crlf-unsafe-line-split reads quoting, parentheses, trims before the split and nested callbacks', () => {
