@@ -1,0 +1,148 @@
+import fs from 'node:fs';
+import type { FSWatcher, Stats } from 'node:fs';
+import path from 'node:path';
+import { errorCode } from './system/error-code.js';
+
+const filePollMilliseconds = 250;
+const ignoredDirectories = new Set(['.git', 'node_modules']);
+
+type WatchHandle = { close(): void };
+
+function watchWithErrors(watcher: FSWatcher, failed: (error: Error) => void): WatchHandle {
+  watcher.on('error', failed);
+  return {
+    close() {
+      try {
+        watcher.close();
+      } finally {
+        watcher.off('error', failed);
+      }
+    },
+  };
+}
+
+function isIgnoredPath(file: string): boolean {
+  return file.split(/[\\/]/).some((segment) => ignoredDirectories.has(segment));
+}
+
+// Linux's recursive watcher walks and registers ignored subtrees before it filters any events.
+function watchPrunedDirectory(
+  root: string,
+  changed: (file: string | null) => void,
+  failed: (error: Error) => void,
+): WatchHandle {
+  const watchers = new Map<string, WatchHandle>();
+
+  function remove(directory: string): void {
+    for (const [watched, watcher] of watchers) {
+      if (watched !== directory && !watched.startsWith(directory + path.sep)) continue;
+      watcher.close();
+      watchers.delete(watched);
+    }
+  }
+
+  function add(directory: string): void {
+    const pending = [directory];
+    for (const folder of pending) {
+      if (watchers.has(folder)) continue;
+      try {
+        const watcher = fs.watch(folder, (event, file) => {
+          const target = file === null ? null : path.join(folder, file);
+          if (target !== null && isIgnoredPath(path.relative(root, target))) return;
+          try {
+            if (event === 'rename' && target !== null) {
+              if (watchers.has(target)) remove(target);
+              if (fs.lstatSync(target, { throwIfNoEntry: false })?.isDirectory()) add(target);
+            }
+            changed(target);
+          } catch (error) {
+            failed(error instanceof Error ? error : new Error(String(error)));
+          }
+        });
+        watchers.set(folder, watchWithErrors(watcher, failed));
+        for (const entry of fs.readdirSync(folder, { withFileTypes: true })) {
+          if (entry.isDirectory() && !ignoredDirectories.has(entry.name)) pending.push(path.join(folder, entry.name));
+        }
+      } catch (error) {
+        remove(folder);
+        if (folder === root || errorCode(error) !== 'ENOENT') throw error;
+      }
+    }
+  }
+
+  try {
+    add(root);
+  } catch (error) {
+    remove(root);
+    throw error;
+  }
+  return { close: () => remove(root) };
+}
+
+function outputFileIdentity(descriptor: number) {
+  try {
+    const output = fs.fstatSync(descriptor, { bigint: true });
+    if (output.isFile() && output.ino !== 0n) return output;
+  } catch {
+    // A terminal, pipe or unavailable FD has no output file to filter.
+  }
+}
+
+function watchCheckInputs(
+  directory: string,
+  dependencyFiles: readonly string[],
+  rerun: () => void,
+  failed: (error: Error) => void,
+): WatchHandle {
+  const key = (file: string) => (process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file));
+  const dependencyPaths = new Map(dependencyFiles.map((file) => [key(file), file]));
+  const outputs = [outputFileIdentity(1), outputFileIdentity(2)].filter((identity) => identity !== undefined);
+  function isWatchOutput(file: string): boolean {
+    if (!outputs.length) return false;
+    try {
+      const target = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+      return target !== undefined && outputs.some(({ dev, ino }) => target.dev === dev && target.ino === ino);
+    } catch {
+      return false;
+    }
+  }
+  function changed(file: string | null): void {
+    if (
+      file !== null &&
+      (isIgnoredPath(path.relative(directory, file)) || dependencyPaths.has(key(file)) || isWatchOutput(file))
+    )
+      return;
+    rerun();
+  }
+
+  let tree: WatchHandle;
+  if (process.platform === 'linux') {
+    tree = watchPrunedDirectory(directory, changed, failed);
+  } else {
+    const watcher = fs.watch(directory, { recursive: true }, (_event, file) => {
+      changed(file === null ? null : path.join(directory, file));
+    });
+    tree = watchWithErrors(watcher, failed);
+  }
+  const polls = new Map<string, (current: Stats, previous: Stats) => void>();
+  function close(): void {
+    tree.close();
+    for (const [file, changed] of polls) fs.unwatchFile(file, changed);
+  }
+  try {
+    // Poll the supplied path so changes to symlink targets and symlink retargeting are both observed.
+    for (const file of dependencyPaths.values()) {
+      const changed = (current: Stats, previous: Stats) => {
+        if ((current.nlink || previous.nlink) && !isWatchOutput(file)) rerun();
+      };
+      fs.watchFile(file, { interval: filePollMilliseconds }, changed);
+      polls.set(file, changed);
+    }
+  } catch (error) {
+    close();
+    throw error;
+  }
+  return { close };
+}
+
+export { watchCheckInputs };
