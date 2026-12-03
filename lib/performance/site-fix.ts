@@ -93,6 +93,7 @@ const builderModuleLoaders: readonly (() => Promise<BuilderRegistryModule>)[] = 
   () => import('./site-fixes/last-insert-id.js'),
   () => import('./site-fixes/workbook-decodes.js'),
   () => import('./site-fixes/upload-limits.js'),
+  () => import('./site-fixes/llm-max-tokens.js'),
   () => import('./site-fixes/frontend-fixes.js'),
   () => import('./site-fixes/backend-mastery-fixes.js'),
   () => import('./site-fixes/prisma-aggregates.js'),
@@ -113,8 +114,10 @@ const builderModuleLoaders: readonly (() => Promise<BuilderRegistryModule>)[] = 
   () => import('../reliability/site-fixes/boundary-access.js'),
   () => import('../reliability/site-fixes/resource-leaks.js'),
   () => import('../reliability/site-fixes/error-values.js'),
+  () => import('../reliability/site-fixes/pool-timeout.js'),
   () => import('../accessibility/site-fixes/buttons.js'),
   () => import('../accessibility/site-fixes/email-autocomplete.js'),
+  () => import('../accessibility/site-fixes/media-autoplay.js'),
   () => import('../security/site-fixes/injection.js'),
   () => import('../security/site-fixes/request-forgery.js'),
   () => import('../security/site-fixes/auth-crypto.js'),
@@ -214,7 +217,7 @@ function createFileCache(): SiteFixLoader {
 // as `comment`.
 function buildFix(finding: Finding, load: SiteFixLoader, { comments = true }: FixOptions = {}): FindingFix | undefined {
   const build = buildersByRule().get(finding.ruleId);
-  if (!build) return;
+  if (!build || build.canPreview?.(finding) === false) return;
   const location = locateFinding(finding, load);
   if (!location) return;
   const { entry, node, findingOffset } = location;

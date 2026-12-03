@@ -1,0 +1,116 @@
+import type { Finding } from '../shared/types.js';
+import { staticAttributeText, walkElements } from './markup.js';
+import type { MarkupDocument, MarkupElement } from './markup.js';
+import { finding, hasAttribute, isCertainlyHidden, isPossiblyHidden, mayPreventTabFocus } from './rule-utilities.js';
+import type { ElementRule, RuleContext } from './rules.js';
+
+const stylesheetToken = /(?:^|[\t\n\f\r ])stylesheet(?=$|[\t\n\f\r ])/i;
+
+function hasPageScriptingOrStyles(document: MarkupDocument): boolean {
+  if (!/<(?:script|style|link)(?=[\s/>])|\bon[a-z][\w-]*\s*=/i.test(document.text)) return false;
+  for (const element of walkElements(document.roots)) {
+    if (element.tagName === 'link') {
+      const relation = staticAttributeText(element, 'rel');
+      // Attribute values retain character references, which could encode the stylesheet token.
+      if (relation && (relation.includes('&') || stylesheetToken.test(relation))) return true;
+    }
+    if (
+      element.tagName === 'script' ||
+      element.tagName === 'style' ||
+      element.attributes.some(
+        ({ name, value }) => name.startsWith('on') && (value.kind === 'dynamic' || value.text.trim()),
+      )
+    )
+      return true;
+  }
+  return false;
+}
+
+// HTML boolean attributes are on by being present. The JSX translator omits falsy literal autoplay props and keeps
+// computed values dynamic, so only statically enabled autoplay is reported.
+function isSwitchedOn(element: MarkupElement, name: string): boolean {
+  return staticAttributeText(element, name) !== undefined;
+}
+
+const controlledAutoplayReview = 'Playback controls are present. Review whether the media should start by itself.';
+
+function isControlledAutoplayReview({ ruleId, contextualReason }: Finding): boolean {
+  return ruleId === 'a11y-media-autoplay' && contextualReason === controlledAutoplayReview;
+}
+
+function uncertainMediaMarkup(element: MarkupElement): boolean {
+  return (
+    element.tagName === 'noscript' ||
+    isPossiblyHidden(element) ||
+    mayPreventTabFocus(element) ||
+    element.isConditional === true ||
+    element.attributes.some(({ name, value }) => name.startsWith('on') || value.kind === 'dynamic')
+  );
+}
+
+function canReviewNativeMedia(element: MarkupElement, context: RuleContext): boolean {
+  return (
+    context.staticMediaDocument &&
+    !uncertainMediaMarkup(element) &&
+    !context.ancestors.some(uncertainMediaMarkup) &&
+    isSwitchedOn(element, 'controls') &&
+    Boolean(staticAttributeText(element, 'src')?.trim())
+  );
+}
+
+const mediaAutoplay: ElementRule = (element, context) => {
+  const { document, ancestors } = context;
+  if (!element.isIntrinsic || (element.tagName !== 'video' && element.tagName !== 'audio')) return [];
+  if (element.hasSpreadAttributes || !isSwitchedOn(element, 'autoplay') || hasAttribute(element, 'muted')) return [];
+  // Visible controls let the user pause it, and a player opened on request starts on purpose. Controls on a media
+  // element that is hidden are not there to use.
+  const hasUsableControls =
+    hasAttribute(element, 'controls') && !isCertainlyHidden(element) && !ancestors.some(isCertainlyHidden);
+  if (hasUsableControls) {
+    if (
+      !canReviewNativeMedia(element, context) ||
+      element.attributes.filter(({ name }) => name === 'autoplay').length !== 1
+    )
+      return [];
+    return [
+      {
+        ...finding(
+          document,
+          element,
+          'a11y-media-autoplay',
+          `This <${element.tagName}> starts playback automatically. Review whether the user should start playback with the supplied controls.`,
+        ),
+        contextualReason: controlledAutoplayReview,
+      },
+    ];
+  }
+  return [
+    finding(
+      document,
+      element,
+      'a11y-media-autoplay',
+      `This <${element.tagName}> starts playing on its own with sound, which talks over screen readers and cannot be stopped easily. Remove autoplay, or add muted or visible controls.`,
+    ),
+  ];
+};
+
+const videoCaptionsReview: ElementRule = (element, context) => {
+  if (element.tagName !== 'video' || !canReviewNativeMedia(element, context) || hasAttribute(element, 'muted'))
+    return [];
+  if (element.children.some((child) => child.tagName === 'track' || !child.isIntrinsic || child.hasSpreadAttributes))
+    return [];
+  const { document } = context;
+  return [
+    {
+      ...finding(
+        document,
+        element,
+        'a11y-video-captions-review',
+        'This video has no visible captions track. Review whether the media needs captions or already provides them.',
+      ),
+      contextualReason: 'Static markup cannot establish whether the video has speech, is silent, or embeds captions.',
+    },
+  ];
+};
+
+export { hasPageScriptingOrStyles, isControlledAutoplayReview, mediaAutoplay, videoCaptionsReview };

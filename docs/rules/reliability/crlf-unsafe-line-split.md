@@ -14,6 +14,8 @@ Text read with `fs.readFileSync`, `fs.promises.readFile` or `readFile` from `nod
 
 The analysis treats overwrites inside `try` as conditional for comparisons inside the corresponding `catch` or `finally`. Earlier work or the overwrite itself can throw. A comparison in `finally` can still be reported when a simple `fill()` is the only statement in the `try` block.
 
+The check follows a read promise stored in a local constant before it is awaited. It also follows the data parameter of a Node `fs.readFile` callback when the call specifies a known text encoding.
+
 ## How to review or fix
 
 Split on `/\r?\n/`, or normalize the text with `.replaceAll('\r\n', '\n')` before splitting.
