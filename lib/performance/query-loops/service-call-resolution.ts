@@ -22,6 +22,21 @@ function isProjectFunction(declaration: Node | undefined): declaration is Functi
   return !file.isDeclarationFile && !file.fileName.replaceAll('\\', '/').includes('/node_modules/');
 }
 
+function serviceSignatureDeclaration(call: CallExpression, checker: CheckerAdapter): Node | undefined {
+  const declaration = signatureDeclaration(call, checker);
+  if (!declaration || (!ts.isFunctionDeclaration(declaration) && !ts.isMethodDeclaration(declaration)))
+    return declaration;
+  if (declaration.body || !declaration.name || declaration.getSourceFile().isDeclarationFile) return declaration;
+  // The checker resolves the call to the chosen overload signature. Only use the
+  // executable declaration of that same symbol, never a same-named implementation.
+  const siblings = checker.getSymbolAtLocation(declaration.name)?.declarations;
+  if (!siblings?.includes(declaration)) return declaration;
+  const implementations = siblings.filter(
+    (sibling) => sibling.parent === declaration.parent && isProjectFunction(sibling),
+  );
+  return implementations.length === 1 ? implementations[0] : declaration;
+}
+
 function methodName(call: CallExpression): string | undefined {
   const callee = call.expression;
   if (ts.isPropertyAccessExpression(callee)) return callee.name.text;
@@ -57,4 +72,11 @@ function enclosingTypeName(declaration: Node): string | undefined {
   return current?.name?.text;
 }
 
-export { familyEntry, isProjectFunction, methodName, operationFamily, signatureDeclaration };
+export {
+  familyEntry,
+  isProjectFunction,
+  methodName,
+  operationFamily,
+  serviceSignatureDeclaration,
+  signatureDeclaration,
+};
