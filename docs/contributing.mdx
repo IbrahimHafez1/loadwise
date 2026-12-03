@@ -192,7 +192,7 @@ Use GitHub CLI 2.75.0 or later (which includes asset digests in `gh release view
 
 ```sh
 gh release view v0.8.0 --json tagName,isPrerelease,assets > editor-release.json
-gh release download v0.8.0 --pattern '*.vsix' --dir editor-assets --skip-existing
+gh release download v0.8.0 --pattern '*.vsix' --dir editor-assets --clobber
 python scripts/plan-editor-registry.py editor-release.json editor-assets
 ```
 
