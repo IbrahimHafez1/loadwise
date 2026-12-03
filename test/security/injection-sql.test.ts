@@ -300,6 +300,8 @@ test('JSDoc annotated receivers in JavaScript stay quiet like TypeScript annotat
     '/** @param {string} value */',
     'function otherParam(db, value) { db.knex.raw("select " + value); }',
     'function untyped(db, value) { db.knex.raw("select " + value); }',
+    'function asserted(db, value) { (/** @type {any} */ (db)).knex.raw("select " + value); }',
+    'function parenthesised(db, value) { (db).knex.raw("select " + value); }',
     'function typedVariable(value) {',
     '  /** @type {any} */',
     '  const db = globalThis.db;',
@@ -311,7 +313,7 @@ test('JSDoc annotated receivers in JavaScript stay quiet like TypeScript annotat
   );
   assert.deepEqual(
     findings.filter(({ ruleId }) => ruleId === 'knex-raw-dynamic-text').map(({ line }) => line),
-    [4, 5],
+    [4, 5, 7],
   );
 });
 

@@ -3,6 +3,7 @@ import type * as TypeScript from 'typescript';
 import type {
   BindingElement,
   CaseOrDefaultClause,
+  Expression,
   HasDecorators,
   HasModifiers,
   IterationStatement,
@@ -143,6 +144,12 @@ function forEachChildOf<Result>(node: Node, visit: (child: Node) => Result | und
   return node.forEachChild(visit);
 }
 
+function skipParentheses(node: Expression): Expression {
+  let current = node;
+  while (guards.isParenthesizedExpression(current)) current = current.expression;
+  return current;
+}
+
 const nativeSyntax: Partial<typeof TypeScript> = {
   ...ast,
   ...guards,
@@ -171,6 +178,10 @@ const nativeSyntax: Partial<typeof TypeScript> = {
   isIterationStatement,
   isParameterPropertyDeclaration,
   getModeForUsageLocation: (file: SourceFile) => file.impliedNodeFormat,
+  // The native tree drops JSDoc, so no assertion or tag exists to preserve or read.
+  skipParentheses,
+  getJSDocType: () => undefined,
+  getJSDocParameterTags: () => [],
   getDecorators,
   canHaveDecorators,
   getModifiers,

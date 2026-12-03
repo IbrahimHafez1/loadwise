@@ -541,7 +541,7 @@ function isUntypedKnexMember(receiver: Expression | undefined, context: Security
   if (!member || !ts.isPropertyAccessExpression(member) || ts.isOptionalChain(member) || member.name.text !== 'knex')
     return false;
   // Only parentheses are peeled: a type assertion on the base types it explicitly.
-  const base = ts.skipParentheses(member.expression);
+  const base = ts.skipParentheses(member.expression, true);
   if (!(context.checker.getTypeAtLocation(base).flags & ts.TypeFlags.Any)) return false;
   if (!ts.isIdentifier(base) && !ts.isPropertyAccessExpression(base)) return false; // no symbol: its annotation cannot be checked
   const baseName = ts.isPropertyAccessExpression(base) ? base.name : base;
