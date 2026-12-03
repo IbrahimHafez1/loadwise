@@ -1,8 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { findRepeatOwner, outerExpression, promiseCombinatorOf } from '../collections/repeated.js';
+import { bindingNames } from '../../shared/analysis/binding-names.js';
 import type {
-  BindingElement,
-  BindingName,
   CallExpression,
   Expression,
   ForStatement,
@@ -10,7 +9,6 @@ import type {
   IterationStatement,
   MethodDeclaration,
   Node,
-  OmittedExpression,
   TaggedTemplateExpression,
   VariableDeclarationList,
   WhileStatement,
@@ -26,18 +24,6 @@ type ConditionalLoop = ForStatement | WhileStatement | DoStatement;
 type CountedForStatement = ForStatement & { initializer: VariableDeclarationList };
 
 const collectionGrowers = new Set(['push', 'add', 'set', 'unshift']);
-
-function bindingNames(name: BindingName, names = new Set<string>()): Set<string> {
-  if (ts.isIdentifier(name)) names.add(name.text);
-  else {
-    const elements: readonly (BindingElement | OmittedExpression)[] = name.elements;
-    // The native compiler does not report a hole such as `[first, , third]` as an omitted
-    // expression, so test for a name.
-    for (const element of elements)
-      if (!ts.isOmittedExpression(element) && element.name) bindingNames(element.name, names);
-  }
-  return names;
-}
 
 function mentions(node: Node, names: ReadonlySet<string>): boolean {
   if (ts.isIdentifier(node)) return names.has(node.text);
