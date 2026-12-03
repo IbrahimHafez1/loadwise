@@ -104,6 +104,76 @@ test('taint sources: recognizes h3, GraphQL resolver args, and Socket.IO/ws hand
   );
 });
 
+test('taint sources trace Oak request reads through proven Router and Context imports', () => {
+  const source = [
+    "import { Router as OakRouter } from 'jsr:@oak/oak/router';",
+    "import type { Context as OakContext } from 'jsr:@oak/oak/context';",
+    "import type { RouterContext } from '@oak/oak/router';",
+    "import type { Context as OtherContext } from './context.js';",
+    "import * as Oak from '@oakserver/oak';",
+    'const router = new OakRouter();',
+    "router.post('/entries/:id', async (incoming) => {",
+    '  fromRoute(incoming.params.id);',
+    "  fromQuery(incoming.request.url.searchParams.get('filter'));",
+    "  fromHeader(incoming.request.headers.get('accept'));",
+    '  const document = await incoming.request.body.json();',
+    '  fromJson(document.name);',
+    '  fromState(incoming.state.name);',
+    '});',
+    'async function provider(input: OakContext) { fromTypedContext(await input.request.body.text()); fromPlainParams(input.params.id); }',
+    "function discovered(input: RouterContext<'/entries/:id'>) { fromTypedRouter(input.params.id); }",
+    'function lookalike(input: OtherContext) { fromOther(input.request.body.json()); }',
+    'class Router { get(...args: unknown[]) {} }',
+    'const other = new Router();',
+    "other.get('/same', (input) => fromLookalike(input.request.url.searchParams.get('filter')));",
+    "new Oak.Router().get('/names', (input) => fromNamespace(input.params.name));",
+    "new OakRouter.Router().get('/names', (input) => fromWrongExport(input.params.name));",
+  ].join('\n');
+  const reads = [
+    'fromRoute',
+    'fromQuery',
+    'fromHeader',
+    'fromJson',
+    'fromTypedContext',
+    'fromTypedRouter',
+    'fromNamespace',
+  ];
+  const controls = ['fromState', 'fromOther', 'fromLookalike', 'fromWrongExport', 'fromPlainParams'];
+  withContext(source, {}, (context, file) => {
+    for (const name of reads) assert.ok(context.taint.trace(sinkArgument(file, name), 'code'), name);
+    for (const name of controls) assert.equal(context.taint.trace(sinkArgument(file, name), 'code'), undefined, name);
+  });
+});
+
+test('Oak request sources trigger command-injection findings and safe handlers stay clean', () => {
+  const buggy = [
+    "import { Router as OakRouter } from 'jsr:@oak/oak/router';",
+    "import { exec } from 'node:child_process';",
+    'const router = new OakRouter();',
+    "router.post('/entries/:id', (incoming) => {",
+    '  exec(incoming.params.id);',
+    '});',
+  ].join('\n');
+  const findings = secRules(buggy).filter((f) => f.ruleId === 'command-injection');
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].ruleId, 'command-injection');
+  assert.equal(findings[0].line, 5);
+
+  const safe = [
+    "import { Router as OakRouter } from 'jsr:@oak/oak/router';",
+    "import { exec } from 'node:child_process';",
+    'const router = new OakRouter();',
+    "router.post('/entries/:id', (incoming) => {",
+    '  const id = incoming.params.id;',
+    "  if (id) exec('echo ok');",
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    secRules(safe).filter((f) => f.ruleId === 'command-injection'),
+    [],
+  );
+});
+
 function routeLines(body: string, ruleId: string, preamble: string[] = []) {
   const source = [
     "import express from 'express';",

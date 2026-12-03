@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
+import ts from 'typescript';
+import { analyzeFile } from '../../../lib/performance/analyze.js';
+import { tempProject } from '../../shared/temp-project.js';
 import test from 'node:test';
 import { lint } from '../helpers.js';
 import type { Finding } from '../../../lib/shared/types.js';
@@ -354,4 +358,106 @@ test('skips calls on the injected stores a service walks and keeps wording accur
   assert.doesNotMatch(findings[1].message, /grows with the list/);
   assert.match(findings[1].message, /for every item it handles/);
   assert.match(findings[1].message, /ordering and transaction needs/);
+});
+test('cold generated Prisma clients prove per-item repository reads through direct and immutable delegate bindings', (context) => {
+  const source = [
+    "import { PrismaClient } from './prisma-client.js';",
+    "import { PrismaClient as FakeClient } from './unrelated.js';",
+    'class Repository {',
+    '  constructor(private client: PrismaClient, private fakeClient: FakeClient) {}',
+    '  async findDirect(id: number) { return this.client.user.findUnique({ where: { id } }); }',
+    '  async findAliased(id: number) {',
+    '    const client = this.client;',
+    '    const delegate = client.user;',
+    '    return delegate.findFirst({ where: { id } });',
+    '  }',
+    '  async findUnknown(id: number) { return this.client.unknown.findFirst({ where: { id } }); }',
+    '  async findFake(id: number) { return this.fakeClient.user.findUnique({ where: { id } }); }',
+    '  async prepare(id: number) { this.client.user.findUnique({ where: { id } }); }',
+    '  async findAll(ids: number[]) { return this.client.user.findMany({ where: { id: { in: ids } } }); }',
+    '  async run(ids: number[]) {',
+    '    const rows = await this.findAll(ids);',
+    '    const cached = new Map(rows.map((row: { id: number }) => [row.id, row]));',
+    '    for (const id of ids) {',
+    '      await this.findDirect(id);',
+    '      await this.findAliased(id);',
+    '      await this.findUnknown(id);',
+    '      await this.findFake(id);',
+    '      await this.prepare(id);',
+    '      cached.get(id);',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  const root = tempProject(context, {
+    'package.json': '{}',
+    'schema.prisma': 'model User {\n  id Int @id\n}\n',
+    'prisma-client.ts': "export * from './generated/prisma/client.js';",
+    'unrelated.ts': "export * from './fake-library.js';",
+    'main.ts': source,
+  });
+  const file = path.join(root, 'main.ts');
+  const program = ts.createProgram([file], {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext,
+    types: [],
+  });
+  const parsed = program.getSourceFile(file);
+  assert.ok(parsed);
+  const findings = analyzeFile(program, parsed).filter(({ ruleId }) => ruleId === RULE_ID);
+  assert.deepEqual(
+    findings.map(({ line, column, contextualReason }) => [line, column, contextualReason]),
+    [
+      [19, 18, undefined],
+      [20, 18, undefined],
+    ],
+  );
+  assert.match(findings[0].message, /user\.findUnique/);
+  assert.match(findings[1].message, /delegate\.findFirst/);
+});
+
+test('cold Prisma client provenance rejects non-generated forwarders and sibling-package schemas', (context) => {
+  const root = tempProject(context, {
+    'package.json': '{}',
+    'pnpm-workspace.yaml': 'packages:\n  - packages/*\n',
+    'packages/db/package.json': '{}',
+    'packages/db/schema.prisma': 'model Account {\n  id Int @id\n}\n',
+    'packages/db/prisma-client.ts': "export * from './generated/prisma/client.js';",
+    'packages/fake/package.json': '{}',
+    'packages/fake/prisma-client.ts': "export * from './generated/prisma/client.js';",
+    'packages/fake/generated/prisma/client.ts': 'export type PrismaClient = ReturnType<typeof JSON.parse>;',
+    'packages/app/package.json': '{}',
+    'packages/app/schema.prisma': 'model User {\n  id Int @id\n}\n',
+    'packages/app/main.ts': [
+      "import { PrismaClient } from '../db/prisma-client.js';",
+      "import { PrismaClient as NonGeneratedClient } from '../fake/prisma-client.js';",
+      'class Repository {',
+      '  constructor(private db: PrismaClient, private fake: NonGeneratedClient) {}',
+      '  async findAccount(id: number) { return this.db.account.findUnique({ where: { id } }); }',
+      '  async findSiblingUser(id: number) { return this.db.user.findUnique({ where: { id } }); }',
+      '  async findNonGenerated(id: number) { return this.fake.user.findUnique({ where: { id } }); }',
+      '  async run(ids: number[]) {',
+      '    for (const id of ids) {',
+      '      await this.findAccount(id);',
+      '      await this.findSiblingUser(id);',
+      '      await this.findNonGenerated(id);',
+      '    }',
+      '  }',
+      '}',
+    ].join('\n'),
+  });
+  const file = path.join(root, 'packages/app/main.ts');
+  const program = ts.createProgram([file], {
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext,
+    types: [],
+  });
+  const parsed = program.getSourceFile(file);
+  assert.ok(parsed);
+  const findings = analyzeFile(program, parsed).filter(({ ruleId }) => ruleId === RULE_ID);
+  assert.deepEqual(
+    findings.map(({ line, column }) => [line, column]),
+    [[10, 18]],
+  );
+  assert.match(findings[0].message, /account\.findUnique/);
 });

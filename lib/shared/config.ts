@@ -6,7 +6,7 @@ import { strayConsoleMethods } from './reporting/stray-console-methods.js';
 import path from 'node:path';
 import { relativeToBase } from './project-root.js';
 import { configuredRuleIds, pillarNames } from './reporting/pillar-rules.js';
-import { createGlobMatcher } from './system/glob.js';
+import { createGlobMatcher, createIgnoreMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
 import { isRecord } from './system/is-record.js';
 import { jsoncSyntaxError, maskJsonComments } from './system/jsonc-config.js';
@@ -276,6 +276,13 @@ function stringList(value: unknown, label: string, problems: string[]): value is
   return true;
 }
 
+function isIgnorePattern(value: unknown): boolean {
+  if (typeof value === 'string') return value.length > 0;
+  return (
+    isRecord(value) && Object.keys(value).length === 1 && typeof value.include === 'string' && value.include.length > 0
+  );
+}
+
 function isLevel(value: unknown): boolean {
   return levels.some((level) => level === value);
 }
@@ -435,7 +442,9 @@ function validateConfig(
   if (Object.hasOwn(config, '$schema') && typeof config.$schema !== 'string')
     problems.push('$schema must be a string.');
   validateConfiguredCheckers(config, problems);
-  if (Object.hasOwn(config, 'ignore')) stringList(config.ignore, 'ignore', problems);
+  if (Object.hasOwn(config, 'ignore') && (!Array.isArray(config.ignore) || !config.ignore.every(isIgnorePattern))) {
+    problems.push('ignore must be an array of non-empty strings or objects with one non-empty include glob.');
+  }
   if (Object.hasOwn(config, 'rules')) checkRuleLevels(config.rules, 'rules', knownRules, problems);
   if (Object.hasOwn(config, 'overrides')) checkOverrides(config.overrides, knownRules, problems);
   for (const section of ['performance', 'maintainability']) {
@@ -515,7 +524,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     return {
       directory,
       config,
-      isIgnored: createGlobMatcher(config.ignore ?? []),
+      isIgnored: createIgnoreMatcher(config.ignore ?? []),
       overrides,
       optionOverrides,
     };
@@ -557,10 +566,10 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
     return merged;
   }
 
-  function isIgnoredIn(fileBase: string, file: string): boolean {
+  function isIgnoredIn(fileBase: string, file: string, subtree?: boolean): boolean {
     const absolute = path.resolve(fileBase, file);
     return layers.some(
-      (layer) => layer.config.ignore?.length && layer.isIgnored(relativeToBase(layer.directory, absolute)),
+      (layer) => layer.config.ignore?.length && layer.isIgnored(relativeToBase(layer.directory, absolute), subtree),
     );
   }
 

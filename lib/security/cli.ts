@@ -221,7 +221,7 @@ function scanFiles(
   const templateIgnored = values.ignore.includes(templateRawHtmlRule);
   return scanProjectFiles(roots, {
     isChangedFile,
-    isIgnored: isIgnored && ((file) => isIgnored(base, file)),
+    isIgnored: isIgnored && ((file, subtree) => isIgnored(base, file, subtree)),
     includeUntracked: values['changed-since'] !== undefined,
     shouldCheckMarkup: (file) =>
       !templateIgnored && values.settings?.isRuleEnabled(templateRawHtmlRule, base, file) !== false,
