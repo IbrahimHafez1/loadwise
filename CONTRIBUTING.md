@@ -174,6 +174,16 @@ Keep stable and pre-release catalog versions distinct. The registry version is n
 
 Once registry access is confirmed, have the maintainer review the plan and publish those exact archives using each registry's documented upload method. Record the registry, channel, version, target and archive digest for each successful upload. On a retry, check what exists for each target, skip uploads already verified against that record, and investigate a mismatch before continuing. Leave the GitHub release assets available.
 
+Publish with the **Editor registry publish** workflow (it also starts when a GitHub release is published). Run it from the Actions tab with `release-tag` and leave `dry-run` on first: it downloads the release's six VSIX files, runs the preflight above, lists each archive and checks the listing metadata, and publishes nothing. Run it again with `dry-run` off to upload. Each registry is its own job in the protected `registry-publish` environment and is skipped with a notice when its secret is missing. Uploads use `--packagePath` for each target with `--skip-duplicate`, so a rerun skips versions a registry already has. A pre-release GitHub release adds `--pre-release`.
+
+One-time account steps:
+
+1. Visual Studio Marketplace: create an Azure DevOps organization, create the `IbrahimHafez1` publisher on the Marketplace management page, and create a personal access token for that organization with the **Marketplace → Manage** scope and access to all accessible organizations. Store it as the `VSCE_PAT` secret of the `registry-publish` environment.
+2. Open VSX: create an Eclipse Foundation account, link it to GitHub at open-vsx.org, sign the Publisher Agreement, generate an access token and store it as `OVSX_PAT`. Create the namespace once with `npx ovsx create-namespace IbrahimHafez1 -p <token>`.
+3. Create the `registry-publish` environment in the repository settings with required reviewers.
+
+The extension has no icon yet. Add one (`icon` in `editor/package.json`, a PNG of at least 128 by 128 pixels) for a polished listing.
+
 Catalog install and update still require a live check in compatible editors. In disposable profiles, verify that the stable listing selects the correct native target and starts diagnostics on the quickstart fixture, that a stable update preserves activation, and that a separately published preview is offered through pre-release opt-in. Repeat for every supported OS and architecture and record the registry, editor version, selected target and result.
 
 ## License

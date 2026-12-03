@@ -18,6 +18,17 @@
   "categories": [
     "Linters"
   ],
+  "keywords": [
+    "performance",
+    "linter",
+    "diagnostics",
+    "quick fix",
+    "language server"
+  ],
+  "galleryBanner": {
+    "color": "#1e1e2e",
+    "theme": "dark"
+  },
   "activationEvents": [
     "onStartupFinished"
   ],

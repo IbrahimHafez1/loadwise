@@ -1,0 +1,168 @@
+name: Editor registry publish
+
+# Publishes the six platform VSIX files already attached to a GitHub release to the Visual Studio Marketplace and
+# Open VSX. It never rebuilds: it downloads the release assets, checks them against GitHub's digests with
+# scripts/plan-editor-registry.py, and uploads those exact archives with --packagePath.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      release-tag:
+        description: Published GitHub release to publish, for example v0.8.0.
+        required: true
+        type: string
+      dry-run:
+        description: Download, verify and list the archives without publishing anything.
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAG: ${{ inputs.release-tag || github.event.release.tag_name }}
+  VSCE_VERSION: 4.1.1
+  OVSX_VERSION: 1.4.0
+
+jobs:
+  plan:
+    name: verify release assets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      channel: ${{ steps.verify.outputs.channel }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify the release archives
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}$ ]]; then
+            echo "Expected a numeric release tag such as v0.8.0, got: $RELEASE_TAG" >&2
+            exit 1
+          fi
+          gh release view "$RELEASE_TAG" --json tagName,isPrerelease,assets > "$RUNNER_TEMP/editor-release.json"
+          prerelease=$(jq -r '.isPrerelease' "$RUNNER_TEMP/editor-release.json")
+          channel=stable
+          if [[ "$prerelease" == true ]]; then channel=pre-release; fi
+          gh release download "$RELEASE_TAG" --pattern '*.vsix' --dir "$RUNNER_TEMP/editor-assets"
+          python scripts/plan-editor-registry.py "$RUNNER_TEMP/editor-release.json" "$RUNNER_TEMP/editor-assets" \
+            --channel "$channel" | tee "$RUNNER_TEMP/plan.json"
+          for file in "$RUNNER_TEMP"/editor-assets/*.vsix; do
+            echo "::group::$(basename "$file")"
+            unzip -l "$file"
+            echo "::endgroup::"
+          done
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+      - name: Check listing metadata
+        run: |
+          node -e '
+            const manifest = JSON.parse(require("fs").readFileSync("editor/package.json", "utf8"));
+            const missing = ["publisher", "license", "repository", "categories", "keywords", "galleryBanner"]
+              .filter((key) => !manifest[key]);
+            if (missing.length) { console.error("Missing listing metadata: " + missing.join(", ")); process.exit(1); }
+            if (!manifest.icon) console.log("::warning::editor/package.json has no icon; listings show the default icon.");
+          '
+
+  vscode-marketplace:
+    name: Visual Studio Marketplace
+    needs: plan
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry-run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: registry-publish
+    env:
+      VSCE_PAT: ${{ secrets.VSCE_PAT }}
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+    steps:
+      - name: Check for the publishing token
+        id: gate
+        run: |
+          if [[ -z "$VSCE_PAT" ]]; then
+            echo "::notice::VSCE_PAT is not set; skipping the Visual Studio Marketplace."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          node-version: 24
+      - name: Publish each target
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" --json tagName,isPrerelease,assets > "$RUNNER_TEMP/editor-release.json"
+          gh release download "$RELEASE_TAG" --pattern '*.vsix' --dir "$RUNNER_TEMP/editor-assets"
+          python scripts/plan-editor-registry.py "$RUNNER_TEMP/editor-release.json" "$RUNNER_TEMP/editor-assets" \
+            --channel "$CHANNEL" > "$RUNNER_TEMP/plan.json"
+          options=(--skip-duplicate)
+          if [[ "$CHANNEL" == pre-release ]]; then options+=(--pre-release); fi
+          failed=0
+          # --skip-duplicate makes a rerun succeed for targets that already exist; other targets still upload.
+          for file in $(jq -r '.assets[].file' "$RUNNER_TEMP/plan.json"); do
+            echo "Publishing $file"
+            if ! npx --yes "@vscode/vsce@$VSCE_VERSION" publish "${options[@]}" --packagePath "$RUNNER_TEMP/editor-assets/$file"; then
+              echo "::error::Marketplace publish failed for $file"
+              failed=1
+            fi
+          done
+          exit "$failed"
+
+  open-vsx:
+    name: Open VSX
+    needs: plan
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry-run) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: registry-publish
+    env:
+      OVSX_PAT: ${{ secrets.OVSX_PAT }}
+      CHANNEL: ${{ needs.plan.outputs.channel }}
+    steps:
+      - name: Check for the publishing token
+        id: gate
+        run: |
+          if [[ -z "$OVSX_PAT" ]]; then
+            echo "::notice::OVSX_PAT is not set; skipping Open VSX."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: steps.gate.outputs.enabled == 'true'
+        with:
+          node-version: 24
+      - name: Publish each target
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$RELEASE_TAG" --json tagName,isPrerelease,assets > "$RUNNER_TEMP/editor-release.json"
+          gh release download "$RELEASE_TAG" --pattern '*.vsix' --dir "$RUNNER_TEMP/editor-assets"
+          python scripts/plan-editor-registry.py "$RUNNER_TEMP/editor-release.json" "$RUNNER_TEMP/editor-assets" \
+            --channel "$CHANNEL" > "$RUNNER_TEMP/plan.json"
+          options=(--skip-duplicate)
+          if [[ "$CHANNEL" == pre-release ]]; then options+=(--pre-release); fi
+          failed=0
+          for file in $(jq -r '.assets[].file' "$RUNNER_TEMP/plan.json"); do
+            echo "Publishing $file"
+            if ! npx --yes "ovsx@$OVSX_VERSION" publish "${options[@]}" --packagePath "$RUNNER_TEMP/editor-assets/$file"; then
+              echo "::error::Open VSX publish failed for $file"
+              failed=1
+            fi
+          done
+          exit "$failed"
