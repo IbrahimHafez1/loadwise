@@ -2349,7 +2349,7 @@
     "juice-shop sec/escape-replace-incomplete lib/utils.ts:41": true,
     "juice-shop sec/ssrf-redirect-bypass routes/profileImageUrlUpload.ts:24": true,
     "juice-shop sec/express-cookie-auth-missing-csrf lib/insecurity.ts:192": true,
-    "juice-shop sec/express-cookie-auth-missing-csrf server.ts:321": false,
+    "juice-shop sec/express-cookie-auth-missing-csrf server.ts:707": false,
     "juice-shop a11y/a11y-img-missing-alt frontend/src/app/score-board/score-board.component.html:41": true,
     "juice-shop a11y/a11y-html-missing-lang frontend/src/assets/private/threejs-demo.html:2": true,
     "medusa perf/array-repeated-find packages/core/core-flows/src/cart/steps/upsert-tax-lines-for-items.ts:155": true,

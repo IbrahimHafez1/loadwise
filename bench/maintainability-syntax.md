@@ -31,9 +31,9 @@ Full scanner evaluation still requires running the same maintainability analysis
 
 ## Parity results and go/no-go
 
-The single run above is the only data. Node counts and range fingerprints matched on all three workloads (JavaScript 17 files, TypeScript 48, mixed 41), and the CRLF, Unicode and incomplete fixtures also matched. Native was slower on first file (JavaScript 244 vs 198 ms, mixed 331 vs 199 ms, TypeScript 228 vs 213 ms) and on JavaScript warm passes (27 vs 21 ms). It was faster on warm TypeScript (45 vs 67 ms) and mixed (34 vs 40 ms). The benchmark does not run maintainability rules on either backend.
+The single run above is the only data. Node counts and range fingerprints (start, token start, end, line and column per node, without node kinds or parent-child links) matched on all three workloads (JavaScript 17 files, TypeScript 48, mixed 41), and the CRLF, Unicode and incomplete fixtures also matched. Native was slower on first file (JavaScript 244 vs 198 ms, mixed 331 vs 199 ms, TypeScript 228 vs 213 ms) and on JavaScript warm passes (27 vs 21 ms). It was faster on warm TypeScript (45 vs 67 ms) and mixed (34 vs 40 ms). The benchmark does not run maintainability rules on either backend.
 
-Conclusion: no-go for now on adopting a native syntax backend or exposing an engine switch. Syntax-tree parity is established, but the speed benefit is mixed and limited to warm passes, and the cold start is slower, which matters for one-shot CLI and hook runs. Still missing before reconsidering:
+Conclusion: no-go for now on adopting a native syntax backend or exposing an engine switch. Node counts and ranges match on the tested inputs, but the range fingerprint omits node kinds and parent-child relationships, so full syntax-tree parity is not established. In addition, the speed benefit is mixed and limited to warm passes, and the cold start is slower, which matters for one-shot CLI and hook runs. Still missing before reconsidering:
 
 - the same maintainability analysis run through a native adapter, with identical findings and site-fix results on the corpus;
 - malformed-file handling, since the native retained source file exposes no parse diagnostics array;

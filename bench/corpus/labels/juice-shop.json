@@ -603,8 +603,8 @@
     "pillar": "sec",
     "ruleId": "express-cookie-auth-missing-csrf",
     "file": "server.ts",
-    "line": 321,
+    "line": 707,
     "verdict": "missed",
-    "note": "Known miss (issue 471). The application installs the cookie parser, but routes are guarded by security.isAuthorized() from lib/insecurity.ts (token from header or cookie) and many are unguarded. There is no single route to anchor a finding, so this label covers only the app-level cookie parser registration."
+    "note": "Known miss (issue 471). POST /profile is registered at server.ts:707 and updateUserProfile reads req.cookies.token to update the username, with no CSRF check. The cookie parser is installed at server.ts:321. Other routes use security.isAuthorized(), which uses express-jwt and reads the Authorization header, so they do not establish ambient cookie auth."
   }
 ]
