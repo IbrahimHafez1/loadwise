@@ -1,12 +1,50 @@
 # yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
 language: en-US
 reviews:
-  profile: chill
+  # Only the most important feedback: bugs, false positives, security and data-integrity problems.
+  profile: quiet
   request_changes_workflow: false
-  high_level_summary: true
+  # Pull request descriptions are written by hand; a generated summary would duplicate them.
+  high_level_summary: false
   poem: false
   # Skipped reviews (rebases that bring no new changes) would otherwise each post a "Review skipped" comment.
   review_status: false
+  review_info: false
+  in_progress_fortune: false
+  # Keep the walkthrough comment short: no file tables, diagrams, effort estimates or suggestions.
+  changed_files_summary: false
+  sequence_diagrams: false
+  estimate_code_review_effort: false
+  related_issues: false
+  related_prs: false
+  suggested_labels: false
+  suggested_reviewers: false
+  pre_merge_checks:
+    docstrings:
+      mode: 'off'
+    title:
+      mode: 'off'
+    description:
+      mode: 'off'
+  finishing_touches:
+    docstrings:
+      enabled: false
+    unit_tests:
+      enabled: false
+  tools:
+    # CI already runs oxlint and Prettier, so these would only repeat style findings.
+    oxc:
+      enabled: false
+    biome:
+      enabled: false
+    eslint:
+      enabled: false
+    markdownlint:
+      enabled: false
+    languagetool:
+      enabled: false
+    yamllint:
+      enabled: false
   auto_review:
     enabled: true
     drafts: false
@@ -21,6 +59,12 @@ reviews:
     # Third-party code vendored as is.
     - '!lib/performance/vendor/**'
   path_instructions:
+    - path: '**'
+      instructions: >-
+        Comment only on problems that change behavior or safety: bugs, false positives, crashes, wrong output,
+        wrong fixes, security holes, data loss, broken docs or config, and breaches of the CONTRIBUTING.md rules.
+        Skip other style, wording and formatting suggestions, and test-hardening suggestions unless the current
+        test would miss a real regression.
     - path: '**/*.{ts,cts}'
       instructions: >-
         Follow CONTRIBUTING.md: no `any`, no non-null `!`, no `as` type assertions except `as const` (import and
@@ -36,3 +80,6 @@ reviews:
         Each file except changes/README.md, which documents the format, is a changelog fragment. Check that `section` is one of Added, Changed,
         Deprecated, Removed, Fixed or Security and that the text matches what the pull request changes.
         CHANGELOG.md is edited only at release, by `npm run changelog`; do not ask for entries in it.
+chat:
+  # Thread replies are status notes for the author; CodeRabbit answers only when mentioned.
+  auto_reply: false
