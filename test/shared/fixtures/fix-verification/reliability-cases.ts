@@ -142,6 +142,18 @@ const reliabilityCases: FixVerificationCase[] = [
   // resolution would not find its index.d.ts.
   sample('query-runner-not-released', { 'rows.ts': queryRunnerLeak, ...typeormStub, 'package.json': '{}' }),
   sample('browser-not-closed', { 'title.ts': browserLeak, ...puppeteerStub }),
+  {
+    ...sample('pool-without-connection-timeout', {
+      'pool.ts': "import { Pool } from 'pg';\nexport const pool = new Pool({ max: 2 });\n",
+      'node_modules/pg/package.json': '{"name":"pg","types":"index.d.ts"}',
+      'node_modules/pg/index.d.ts':
+        'export declare class Pool { constructor(config: { max?: number; connectionTimeoutMillis?: number }); }',
+    }),
+    policy: {
+      ruleOptions: (ruleId) =>
+        ruleId === 'pool-without-connection-timeout' ? { connectionTimeoutMillis: 2400 } : undefined,
+    },
+  },
 ];
 
 export { reliabilityCases };

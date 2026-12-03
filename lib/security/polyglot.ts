@@ -7,7 +7,7 @@ const securityConfig = packagePath('polyglot/security/sgconfig.yml');
 /** Run ast-grep polyglot security checks on the given files or directories. */
 async function checkSecurityPolyglot(
   paths: readonly string[],
-  isIgnored?: (fileBase: string, file: string) => boolean,
+  isIgnored?: (fileBase: string, file: string, subtree?: boolean) => boolean,
 ): Promise<PolyglotScan> {
   return scanPolyglot(securityConfig, paths, isIgnored);
 }

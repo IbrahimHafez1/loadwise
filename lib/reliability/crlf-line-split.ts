@@ -3,6 +3,8 @@
 // with CRLF endings. LF-only files behave as intended.
 import { ts } from '../performance/engine/compiler.js';
 import { walkNodes } from './walk.js';
+import { hasAbruptFinallyOverride, identifierBinding, references, runtimeParameters } from './crlf-references.js';
+import type { LocalFunction, Scan } from './crlf-references.js';
 import { isAccess, isEqualityOperator, isIgnoredSource } from './source-helpers.js';
 import {
   effectiveProperty,
@@ -14,23 +16,12 @@ import {
 } from '../shared/analysis/ast-semantics.js';
 import { moduleName } from '../security/bindings.js';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
-import {
-  constInitializer,
-  hasAbruptFinallyOverride,
-  identifierBinding,
-  isConstDeclaration,
-  isFunctionValue,
-  isWritten,
-  localFunction,
-  outermost,
-  references,
-  runtimeParameters,
-} from './crlf-references.js';
-import type { LocalFunction, Scan } from './crlf-references.js';
 import type {
+  ArrowFunction,
   CallExpression,
   ElementAccessExpression,
   Expression,
+  FunctionExpression,
   Identifier,
   Node,
   SourceFile,
@@ -59,6 +50,35 @@ const lineSearchMethods = new Set(['includes', 'indexOf', 'lastIndexOf']);
 const whitespaceTrims = new Set(['trim', 'trimEnd', 'trimStart']);
 const literalEndPattern = /^\^?[^\\^$.*+?()[\]{}|\r\n]+\$$/;
 const textEncodings = new Set(['utf8', 'utf-8', 'utf16le', 'utf-16le', 'ucs2', 'ucs-2', 'latin1', 'binary', 'ascii']);
+
+// The node whose parent shows how a value is used, past parentheses, `as`, `!` and `satisfies`.
+function outermost(node: Node): Node {
+  let current = node;
+  while (
+    ts.isParenthesizedExpression(current.parent) ||
+    ts.isAsExpression(current.parent) ||
+    ts.isNonNullExpression(current.parent) ||
+    ts.isSatisfiesExpression(current.parent) ||
+    ts.isTypeAssertionExpression(current.parent)
+  )
+    current = current.parent;
+  return current;
+}
+
+// `await using` carries the const flag too.
+function isConstDeclaration(declaration: VariableDeclaration): boolean {
+  return (
+    ts.isVariableDeclarationList(declaration.parent) &&
+    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  );
+}
+
+function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {
+  const declaration = identifierBinding(identifier, checker)?.declarations?.[0];
+  return declaration && ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)
+    ? declaration.initializer
+    : undefined;
+}
 
 // A string literal, or a `const` bound to one.
 function staticString(expression: Expression | undefined, checker: CheckerAdapter, depth = 0): string | undefined {
@@ -209,6 +229,34 @@ function readText(call: CallExpression, scan: Scan): Expression[] {
     const text = decodedRead(value, checker);
     return text ? [text] : [];
   });
+}
+
+function isWritten(reference: Node): boolean {
+  return ts.isAssignmentTarget(outermost(reference));
+}
+
+function isFunctionValue(node: Node | undefined): node is ArrowFunction | FunctionExpression {
+  return node !== undefined && (ts.isArrowFunction(node) || ts.isFunctionExpression(node));
+}
+
+// An inline callback, or a function declared in this file that a name refers to.
+function localFunction(expression: Expression | undefined, scan: Scan): LocalFunction | undefined {
+  const value = unwrapExpression(expression);
+  if (!value) return;
+  if (isFunctionValue(value)) return value;
+  if (!ts.isIdentifier(value)) return;
+  const declarations = scan.checker.getSymbolAtLocation(value)?.declarations ?? [];
+  for (const declaration of declarations) {
+    if (declaration.getSourceFile().fileName !== scan.sourceFile.fileName) return;
+    if (ts.isFunctionDeclaration(declaration) && declaration.body) {
+      if (declaration.name && references(declaration.name, declaration, scan.sourceFile, scan).some(isWritten)) return;
+      return declaration;
+    }
+    if (ts.isVariableDeclaration(declaration) && isConstDeclaration(declaration)) {
+      const initializer = unwrapExpression(declaration.initializer);
+      return isFunctionValue(initializer) ? initializer : undefined;
+    }
+  }
 }
 
 // The references of a simple, never reassigned parameter.
