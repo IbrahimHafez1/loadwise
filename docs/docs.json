@@ -465,6 +465,7 @@
             "group": "Accessibility",
             "pages": [
               "rules/accessibility/a11y-aria-hidden-focus",
+              "rules/accessibility/a11y-button-missing-name",
               "rules/accessibility/a11y-button-missing-type",
               "rules/accessibility/a11y-clickable-non-interactive",
               "rules/accessibility/a11y-heading-level-skipped",
@@ -477,6 +478,7 @@
               "rules/accessibility/a11y-link-text-not-descriptive",
               "rules/accessibility/a11y-media-autoplay",
               "rules/accessibility/a11y-missing-form-label",
+              "rules/accessibility/a11y-nested-interactive",
               "rules/accessibility/a11y-positive-tabindex",
               "rules/accessibility/a11y-svg-image-missing-name",
               "rules/accessibility/a11y-viewport-zoom-disabled"
@@ -502,6 +504,10 @@
     {
       "source": "/rules/a11y-aria-hidden-focus",
       "destination": "/rules/accessibility/a11y-aria-hidden-focus"
+    },
+    {
+      "source": "/rules/a11y-button-missing-name",
+      "destination": "/rules/accessibility/a11y-button-missing-name"
     },
     {
       "source": "/rules/a11y-button-missing-type",
@@ -550,6 +556,10 @@
     {
       "source": "/rules/a11y-missing-form-label",
       "destination": "/rules/accessibility/a11y-missing-form-label"
+    },
+    {
+      "source": "/rules/a11y-nested-interactive",
+      "destination": "/rules/accessibility/a11y-nested-interactive"
     },
     {
       "source": "/rules/a11y-positive-tabindex",

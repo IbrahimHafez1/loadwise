@@ -34,4 +34,29 @@ function maySupplyName(element: MarkupElement, name: string): boolean {
   return !!attribute && (attribute.value.kind === 'dynamic' || !!attribute.value.text.trim());
 }
 
-export { finding, hasAttribute, isHiddenFromAssistiveTechnology, isPossiblyHidden, isStaticValue, maySupplyName };
+const contentSettingAttributes: readonly string[] = ['v-html', 'v-text', 'innerhtml', 'textcontent', 'innertext'];
+
+// The element is certainly not shown or read: `hidden` and `aria-hidden="true"` written out. A computed one may be off,
+// so it does not count here; isPossiblyHidden is the cautious reading.
+function isCertainlyHidden(element: MarkupElement): boolean {
+  return staticAttributeText(element, 'hidden') !== undefined || isStaticValue(element, 'aria-hidden', 'true');
+}
+
+function isPresentationalRole(element: MarkupElement): boolean {
+  const role = attributeNamed(element, 'role');
+  if (!role) return false;
+  if (role.value.kind === 'dynamic') return true;
+  return ['presentation', 'none'].includes(role.value.text.trim().toLowerCase());
+}
+
+export {
+  contentSettingAttributes,
+  finding,
+  hasAttribute,
+  isCertainlyHidden,
+  isHiddenFromAssistiveTechnology,
+  isPossiblyHidden,
+  isPresentationalRole,
+  isStaticValue,
+  maySupplyName,
+};
