@@ -132,6 +132,118 @@ function importedRouter(argument: Expression, context: SecurityRuleContext) {
   return target && ts.isVariableDeclaration(target) ? target : undefined;
 }
 
+type MountApplications = Map<VariableDeclaration, ApplicationMiddleware>;
+
+function expressApplicationOf(call: CallExpression, context: SecurityRuleContext) {
+  if (!ts.isPropertyAccessExpression(call.expression)) return;
+  const method = call.expression.name.text;
+  if (method !== 'use' && !routes.has(method)) return;
+  const app = routerBinding(call, context);
+  const factory = app?.initializer && unwrapExpression(app.initializer);
+  if (!app || !factory || !ts.isCallExpression(factory)) return;
+  const binding = context.libraryCall(factory);
+  if (binding?.module !== 'express' || binding.method || !['*', 'default'].includes(binding.exported ?? '')) return;
+  return { app, method };
+}
+
+function isOrderedMount(call: CallExpression, app: VariableDeclaration): boolean {
+  return ts.isExpressionStatement(call.parent) && app.parent.parent.parent === call.parent.parent;
+}
+
+function recordRouteMount(
+  call: CallExpression,
+  application: ApplicationMiddleware,
+  isOrdered: boolean,
+  context: SecurityRuleContext,
+): void {
+  // A route-level check can run before a mounted router's matching handler, so its order is unknown.
+  application.unorderedProtection ||= call.arguments
+    .slice(1)
+    .some((argument) => middlewareKinds(argument, context).some((kind) => kind !== 'cookie'));
+  if (!call.arguments.slice(1).some(endsChain)) return;
+  // A terminal handler answers its path before any router mounted after it. Its method is not compared, so a
+  // different method keeps the contextual note instead of a default-level finding.
+  const [routePath] = call.arguments;
+  if (isOrdered && routePath && ts.isStringLiteralLike(routePath)) {
+    application.middleware.push({ prefix: routePath.text, kind: 'terminal', exact: true });
+  } else {
+    application.unorderedProtection = true;
+  }
+}
+
+function recordParentMount(
+  call: CallExpression,
+  application: ApplicationMiddleware,
+  index: Map<VariableDeclaration, ParentMount[]>,
+  context: SecurityRuleContext,
+): void {
+  const [prefix, argument] = call.arguments;
+  if (call.arguments.length !== 2 || !ts.isStringLiteralLike(prefix) || !plainPath.test(prefix.text)) return;
+  const router = importedRouter(argument, context);
+  if (!router || !application.middleware.length) return;
+  const parents = index.get(router) ?? [];
+  parents.push({ prefix: prefix.text, application, preceding: application.middleware.length });
+  index.set(router, parents);
+}
+
+function recordUseMount(
+  call: CallExpression,
+  app: VariableDeclaration,
+  application: ApplicationMiddleware,
+  index: Map<VariableDeclaration, ParentMount[]>,
+  context: SecurityRuleContext,
+): void {
+  const additions = mountedMiddleware(call, 'use', app, context);
+  if (!isOrderedMount(call, app)) {
+    application.unorderedProtection ||= additions.some((mount) => mount.kind !== 'cookie');
+    return;
+  }
+  const [prefix] = call.arguments;
+  recordParentMount(call, application, index, context);
+  const scoped = Boolean(prefix && ts.isStringLiteralLike(prefix));
+  const oneHandler = call.arguments.length === (scoped ? 2 : 1);
+  application.middleware.push(...additions.filter((mount) => mount.kind !== 'cookie' || oneHandler));
+  if (!call.arguments.slice(scoped ? 1 : 0).some(endsChain)) return;
+  const mountPrefix = scoped && ts.isStringLiteralLike(prefix) ? prefix.text.replace(/\/$/, '') || '/' : '/';
+  application.middleware.push({ prefix: mountPrefix, kind: 'terminal' });
+}
+
+function registerMount(
+  call: CallExpression,
+  apps: MountApplications,
+  index: Map<VariableDeclaration, ParentMount[]>,
+  context: SecurityRuleContext,
+): void {
+  const found = expressApplicationOf(call, context);
+  if (!found) return;
+  const { app, method } = found;
+  const application = apps.get(app) ?? { middleware: [], unorderedProtection: false };
+  apps.set(app, application);
+  if (method !== 'use') recordRouteMount(call, application, isOrderedMount(call, app), context);
+  else recordUseMount(call, app, application, index, context);
+}
+
+function mountsCookieMiddleware(source: SourceFile): boolean {
+  return (
+    isProjectSource(source) &&
+    /['"](?:cookie-parser|express-session|cookie-session)['"]/.test(source.text) &&
+    !isTestSource(source.fileName)
+  );
+}
+
+function indexSourceMounts(
+  source: SourceFile,
+  index: Map<VariableDeclaration, ParentMount[]>,
+  context: SecurityRuleContext,
+): void {
+  const apps: MountApplications = new Map();
+  function visit(node: Node): void {
+    if (ts.isCallExpression(node)) registerMount(node, apps, index, context);
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+}
+
 // Index direct default imports mounted on an Express application. Registrations in other blocks
 // cannot establish an unconditional order. Each mount shares its block's list up to that statement.
 function parentMountIndex(context: SecurityRuleContext) {
@@ -139,70 +251,7 @@ function parentMountIndex(context: SecurityRuleContext) {
   if (cached) return cached;
   const index = new Map<VariableDeclaration, ParentMount[]>();
   for (const source of context.program.getSourceFiles?.() ?? context.program.getToolingSourceFiles?.() ?? []) {
-    if (
-      !isProjectSource(source) ||
-      !/['"](?:cookie-parser|express-session|cookie-session)['"]/.test(source.text) ||
-      isTestSource(source.fileName)
-    )
-      continue;
-    const apps = new Map<VariableDeclaration, ApplicationMiddleware>();
-    function register(call: CallExpression): void {
-      if (!ts.isPropertyAccessExpression(call.expression)) return;
-      const method = call.expression.name.text;
-      if (method !== 'use' && !routes.has(method)) return;
-      const app = routerBinding(call, context);
-      const factory = app?.initializer && unwrapExpression(app.initializer);
-      if (!app || !factory || !ts.isCallExpression(factory)) return;
-      const binding = context.libraryCall(factory);
-      if (binding?.module !== 'express' || binding.method || !['*', 'default'].includes(binding.exported ?? '')) return;
-      const application = apps.get(app) ?? { middleware: [], unorderedProtection: false };
-      apps.set(app, application);
-      const isOrdered = ts.isExpressionStatement(call.parent) && app.parent.parent.parent === call.parent.parent;
-      if (method !== 'use') {
-        // A route-level check can run before a mounted router's matching handler, so its order is unknown.
-        application.unorderedProtection ||= call.arguments
-          .slice(1)
-          .some((argument) => middlewareKinds(argument, context).some((kind) => kind !== 'cookie'));
-        if (call.arguments.slice(1).some(endsChain)) {
-          // A terminal handler answers its path before any router mounted after it. Its method is not compared, so a
-          // different method keeps the contextual note instead of a default-level finding.
-          const [routePath] = call.arguments;
-          if (isOrdered && routePath && ts.isStringLiteralLike(routePath)) {
-            application.middleware.push({ prefix: routePath.text, kind: 'terminal', exact: true });
-          } else {
-            application.unorderedProtection = true;
-          }
-        }
-        return;
-      }
-      const additions = mountedMiddleware(call, 'use', app, context);
-      if (!isOrdered) {
-        application.unorderedProtection ||= additions.some((mount) => mount.kind !== 'cookie');
-        return;
-      }
-      const { middleware } = application;
-      const [prefix, argument] = call.arguments;
-      if (call.arguments.length === 2 && ts.isStringLiteralLike(prefix) && plainPath.test(prefix.text)) {
-        const router = importedRouter(argument, context);
-        if (router && middleware.length) {
-          const parents = index.get(router) ?? [];
-          parents.push({ prefix: prefix.text, application, preceding: middleware.length });
-          index.set(router, parents);
-        }
-      }
-      const scoped = Boolean(prefix && ts.isStringLiteralLike(prefix));
-      const oneHandler = call.arguments.length === (scoped ? 2 : 1);
-      middleware.push(...additions.filter((mount) => mount.kind !== 'cookie' || oneHandler));
-      if (call.arguments.slice(scoped ? 1 : 0).some(endsChain)) {
-        const mountPrefix = scoped && ts.isStringLiteralLike(prefix) ? prefix.text.replace(/\/$/, '') || '/' : '/';
-        middleware.push({ prefix: mountPrefix, kind: 'terminal' });
-      }
-    }
-    function visit(node: Node): void {
-      if (ts.isCallExpression(node)) register(node);
-      ts.forEachChild(node, visit);
-    }
-    visit(source);
+    if (mountsCookieMiddleware(source)) indexSourceMounts(source, index, context);
   }
   parentMounts.set(context.program, index);
   return index;
