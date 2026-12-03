@@ -320,12 +320,68 @@ test('the config schema enforces per-rule option keys matching ruleOptionSchemas
       const objBranch = ruleSchema.oneOf[1];
       assert.deepEqual(Object.keys(objBranch.properties.options.properties).sort(), Object.keys(spec).sort());
       assert.equal(objBranch.properties.options.additionalProperties, false);
+      if (ruleId === 'stray-console') {
+        const allowed = objBranch.properties.options.properties.allowedMethods;
+        assert.equal(allowed.type, 'array');
+        assert.equal(allowed.items.type, 'string');
+        assert.deepEqual(allowed.items.enum, spec.allowedMethods.values);
+      }
     }
     // Optionless rules use additionalProperties, which must reject `options`.
     const optionlessObj = target.additionalProperties.oneOf[1];
     assert.equal('options' in optionlessObj.properties, false);
     assert.equal(optionlessObj.additionalProperties, false);
   }
+});
+
+test('console method allowances are deduplicated before resolving file policies', (context) => {
+  const repeatedErrors = Array.from({ length: 4096 }, () => 'error');
+  const directory = project(context, {
+    'loadwise.config.json': {
+      rules: { 'stray-console': { level: 'warn', options: { allowedMethods: [...repeatedErrors, 'warn'] } } },
+      overrides: [
+        {
+          files: ['debug/**'],
+          rules: { 'stray-console': { level: 'warn', options: { allowedMethods: ['debug', 'debug'] } } },
+        },
+        { files: ['strict/**'], rules: { 'stray-console': { level: 'warn', options: { allowedMethods: [] } } } },
+      ],
+    },
+  });
+  const settings = loadSettings({ directory });
+  const methods = (file: string) => settings.ruleOptions('stray-console', file)?.allowedMethods;
+  assert.deepEqual(methods('src/worker.ts'), ['error', 'warn']);
+  assert.deepEqual(methods('debug/worker.ts'), ['debug']);
+  assert.deepEqual(methods('strict/worker.ts'), []);
+});
+
+test('rule option lookup skips override globs for unrelated or optionless settings', (context) => {
+  const directory = project(context, {
+    'loadwise.config.json': {
+      rules: { 'large-module': { level: 'warn', options: { maxLines: 200 } } },
+      overrides: [
+        { files: ['src/**'], rules: { 'stray-console': 'warn' } },
+        { files: ['src/**'], rules: { 'long-parameter-list': { level: 'warn', options: { maxParams: 3 } } } },
+        { files: ['src/**'], rules: { 'large-module': { level: 'warn', options: { maxLines: 100 } } } },
+        { files: ['src/service.ts'], rules: { 'large-module': { level: 'warn', options: { maxLines: 80 } } } },
+      ],
+    },
+  });
+  const settings = loadSettings({ directory });
+  const file = 'src/service.ts';
+  const matches = context.mock.method(RegExp.prototype, 'test');
+  const consoleOptions = settings.ruleOptions('stray-console', file);
+  const consoleGlobs = matches.mock.callCount();
+  const moduleOptions = settings.ruleOptions('large-module', file);
+  const moduleGlobs = matches.mock.callCount() - consoleGlobs;
+  matches.mock.restore();
+
+  assert.equal(consoleOptions, undefined);
+  assert.equal(consoleGlobs, 0);
+  assert.deepEqual(moduleOptions, { maxLines: 80 });
+  assert.equal(moduleGlobs, 2);
+  const [finding] = settings.apply([{ ruleId: 'stray-console', file, message: 'Fixture' }], directory);
+  assert.equal(finding.level, 'warn');
 });
 
 const duplicatedBody = `{

@@ -669,6 +669,36 @@
               "additionalProperties": false
             }
           ]
+        },
+        "stray-console": {
+          "oneOf": [
+            {
+              "enum": ["off", "warn", "error"]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "level": {
+                  "enum": ["off", "warn", "error"]
+                },
+                "options": {
+                  "type": "object",
+                  "properties": {
+                    "allowedMethods": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": ["log", "info", "debug", "warn", "error", "trace", "dir", "table"]
+                      }
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "required": ["level"],
+              "additionalProperties": false
+            }
+          ]
         }
       }
     },
@@ -1305,6 +1335,36 @@
                           "maxBytes": {
                             "type": "integer",
                             "minimum": 1
+                          }
+                        },
+                        "additionalProperties": false
+                      }
+                    },
+                    "required": ["level"],
+                    "additionalProperties": false
+                  }
+                ]
+              },
+              "stray-console": {
+                "oneOf": [
+                  {
+                    "enum": ["off", "warn", "error"]
+                  },
+                  {
+                    "type": "object",
+                    "properties": {
+                      "level": {
+                        "enum": ["off", "warn", "error"]
+                      },
+                      "options": {
+                        "type": "object",
+                        "properties": {
+                          "allowedMethods": {
+                            "type": "array",
+                            "items": {
+                              "type": "string",
+                              "enum": ["log", "info", "debug", "warn", "error", "trace", "dir", "table"]
+                            }
                           }
                         },
                         "additionalProperties": false
