@@ -10,6 +10,8 @@ import type { SpawnSyncReturns } from 'node:child_process';
 import { packageRoot } from '../lib/shared/package-root.js';
 
 const COMMAND_TIMEOUT_MS = 5 * 60 * 1000;
+const FETCH_RETRIES = 5;
+const NETWORK_FAILURE = /EIDLETIMEOUT|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ESOCKETTIMEDOUT|network/i;
 const MAX_OUTPUT_BYTES = 64 * 1024 * 1024;
 const POLYGLOT_FILE = 'src/load.py';
 
@@ -103,6 +105,23 @@ function describe(result: SpawnSyncReturns<string>): string {
   const output = [result.stderr, result.stdout].filter(Boolean).join('\n').trim();
   const status = result.error ? result.error.message : `exit ${result.status ?? result.signal}`;
   return output ? `${status}\n${output.slice(-4000)}` : status;
+}
+
+// A timeout or registry network error is worth one more try; a real install error would only fail again.
+export function isNetworkFailure(result: SpawnSyncReturns<string>): boolean {
+  if (result.status === 0) return false;
+  if (result.error && 'code' in result.error && result.error.code === 'ETIMEDOUT') return true;
+  return NETWORK_FAILURE.test([result.stderr, result.stdout].filter(Boolean).join('\n'));
+}
+
+export function installWithRetry(
+  install: () => SpawnSyncReturns<string>,
+  describeFailure: (result: SpawnSyncReturns<string>) => string,
+): SpawnSyncReturns<string> {
+  const first = install();
+  if (!isNetworkFailure(first)) return first;
+  console.warn(`npm install hit a network failure, retrying once:\n${describeFailure(first)}`);
+  return install();
 }
 
 function parseJson(text: string, label: string): unknown {
@@ -217,9 +236,22 @@ function createProject(project: string, tarball: string): void {
   // Optional dependencies stay in: they carry the ast-grep binary the polyglot rules run on, as in a user's install,
   // and without it every Python check skips. The default engine is TypeScript 6 either way. CI's `npm ci` has already
   // cached the same versions, so --prefer-offline needs no network for them.
-  const install = runNpm(
-    ['install', tarball, '--no-audit', '--no-fund', '--ignore-scripts', '--prefer-offline', '--no-package-lock'],
-    project,
+  const install = installWithRetry(
+    () =>
+      runNpm(
+        [
+          'install',
+          tarball,
+          '--no-audit',
+          '--no-fund',
+          '--ignore-scripts',
+          '--prefer-offline',
+          `--fetch-retries=${FETCH_RETRIES}`,
+          '--no-package-lock',
+        ],
+        project,
+      ),
+    describe,
   );
   if (install.status !== 0) throw new Error(`npm install of the tarball failed: ${describe(install)}`);
 }
