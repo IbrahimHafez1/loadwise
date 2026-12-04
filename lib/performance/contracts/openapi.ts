@@ -26,7 +26,7 @@ interface ContentPart {
 
 interface ResponsePart {
   status: string;
-  schema: OpenApiSchema;
+  schema?: OpenApiSchema;
   segments: string[];
   mediaType?: string;
   mediaTypes?: Map<string, ContentPart>;
@@ -84,7 +84,7 @@ function successResponses(document: OpenApiSources, operation: OpenApiNode, oper
     const content = collectContent(response.schema?.content, response.segments);
     const schema = content?.schema ?? response.schema?.schema;
     const segments = content ? content.segments : [...response.segments, 'schema'];
-    if (schema !== undefined) {
+    if (content || schema !== undefined) {
       responses.push({ status, schema, segments, mediaType: content?.mediaType, mediaTypes: content?.mediaTypes });
     }
   }
@@ -198,13 +198,15 @@ function compareBodyType(
 function compareResponses(context: ComparisonContext, oldPart: OperationPart, newPart: OperationPart) {
   const { report, label } = context;
   for (const oldResponse of oldPart.responses) {
+    if (oldResponse.schema === undefined) continue;
     const newResponse = newPart.responses.find((response) => response.status === oldResponse.status);
     if (!newResponse) continue;
     const matched =
       oldResponse.mediaType && newResponse.mediaTypes?.has(oldResponse.mediaType)
         ? newResponse.mediaTypes.get(oldResponse.mediaType)
         : undefined;
-    if (matched && matched.schema === undefined) continue;
+    const newSchema = matched ? matched.schema : newResponse.schema;
+    if (newSchema === undefined) continue;
     const oldBody = {
       document: oldPart.document,
       rawSchema: oldResponse.schema,
@@ -212,7 +214,7 @@ function compareResponses(context: ComparisonContext, oldPart: OperationPart, ne
     };
     const newBody = {
       document: newPart.document,
-      rawSchema: matched ? matched.schema : newResponse.schema,
+      rawSchema: newSchema,
       segments: matched ? matched.segments : newResponse.segments,
     };
     compareBodyType(context, `Response body (${oldResponse.status})`, responseTypeBreaks, oldBody, newBody);
