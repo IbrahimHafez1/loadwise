@@ -485,8 +485,13 @@ async function scanBatch(
           ((event[2]?.toLowerCase() === parser.toLowerCase() && Number(event[3]) > 0) || event[4] === 'emptyFile')
         )
           scanned.add(file);
-        else if (expected.has(file)) unverified.set(file, 'Could not verify this file with the ' + parser + ' parser.');
-        else failure ||= 'Could not verify ' + file + ' with the ' + parser + ' parser.';
+        else if (expected.has(file)) {
+          const reason =
+            event[4] === 'fileTooLarge'
+              ? 'The file exceeds the ' + parser + ' parser size limit.'
+              : 'Could not verify this file with the ' + parser + ' parser.';
+          unverified.set(file, reason);
+        } else failure ||= 'Could not verify ' + file + ' with the ' + parser + ' parser.';
       } else if (line.startsWith('sg: summary|file: scannedFileCount=')) summary = true;
       else if (line.trim() && !line.startsWith('sg: ')) failure ||= line.trim();
     }

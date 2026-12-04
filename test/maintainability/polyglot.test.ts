@@ -56,6 +56,17 @@ test(
   },
 );
 
+test('maintainability reports the cause when ast-grep skips a large Go file', nativeOnly, async (context) => {
+  const { root, files, write } = fixture(context);
+  // ast-grep skips a file only when both its byte count and line count exceed its limits.
+  write('generated.go', 'package demo\n' + '// generated filler\n'.repeat(201_000));
+  const { findings, unparsable } = await analyzePolyglot({ root, files });
+  assert.deepEqual(findings, []);
+  assert.deepEqual(unparsable, [
+    { file: 'generated.go', parseError: 'generated.go: The file exceeds the Go parser size limit.' },
+  ]);
+});
+
 test('Python debugger calls in the alternatives to a script guard still run on import', nativeOnly, async (context) => {
   const { root, files, write } = fixture(context);
   write(
