@@ -11,6 +11,7 @@ import type {
   Node,
   WhileStatement,
 } from 'typescript';
+import type { MethodCall } from '../../performance/types/method-call.js';
 
 type LoopStatement = ForStatement | ForInStatement | ForOfStatement | WhileStatement | DoStatement;
 
@@ -31,5 +32,9 @@ function isLoopStatement(node: Node): node is LoopStatement {
   );
 }
 
+function isMemberCall(node: Node): node is MethodCall {
+  return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
+}
+
 export type { LoopStatement };
-export { isLoopStatement, withoutParentheses };
+export { isLoopStatement, isMemberCall, withoutParentheses };

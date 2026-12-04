@@ -18,6 +18,7 @@ import type {
 } from 'typescript';
 import type { MethodCall } from '../types/method-call.js';
 import type { RequestHandlerFunction } from '../types/request-handler.js';
+import { isMemberCall } from '../../shared/analysis/ast-helpers.js';
 
 const ROUTE_DECORATORS = new Set([
   'Get',
@@ -94,10 +95,6 @@ function isFallbackOperator(kind: number): boolean {
   );
 }
 const MAX_ALIAS_DEPTH = 3;
-
-function isMemberCall(node: Node): node is MethodCall {
-  return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
-}
 
 // Kinds that can be handlers: unlike signatures and function types, these can carry a body.
 function isFunctionLikeDeclaration(node: Node): node is FunctionLikeDeclaration {

@@ -15,6 +15,7 @@ import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.
 import type { MethodCall } from '../types/method-call.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
+import { isMemberCall } from '../../shared/analysis/ast-helpers.js';
 
 type MethodWithBody = MethodDeclaration & { body: Block };
 
@@ -23,10 +24,6 @@ interface TransactionLoopTarget {
   access: PropertyAccessExpression;
   owner: RepeatOwner;
   savepointManager: string | undefined;
-}
-
-function isMemberCall(node: Node): node is MethodCall {
-  return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
 }
 
 function isMethodWithBody(node: Node): node is MethodWithBody {
