@@ -359,7 +359,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 `npx loadwise perf db` is the only command that connects to a database. Point it at a staging or read replica database, never a primary you cannot afford to touch. It uses the project's own `pg`, `mysql2` or `mongodb` package.
 
-The connection comes from the environment, never a flag: `DATABASE_URL` (or the variable named by `--url-env`), else `DB_HOST`, `DB_PORT`, `DB_USER` or `DB_USERNAME`, `DB_PASSWORD` and `DB_NAME` or `DB_DATABASE`. `--env-file FILE` reads those variables from a file without loading them into the process environment. `--engine postgres|mysql|mongo` is needed with `DB_HOST` variables when `DB_PORT` is not the engine default.
+The connection comes from the environment, never a flag: `DATABASE_URL` (or the variable named by `--url-env`), else `DB_HOST`, `DB_PORT`, `DB_USER` or `DB_USERNAME`, `DB_PASSWORD` and `DB_NAME` or `DB_DATABASE`. `--env-file FILE` reads those variables from a file without loading them into the process environment. `--engine postgres|mysql|mongo` is needed with `DB_HOST` variables when `DB_PORT` is not the engine default. For MySQL without TLS, mysql2 3.26.0 and later refuse to fetch the server's RSA public key, which an account that has not logged in since the server started needs; connect with TLS (preferred), or opt in with `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=1` or `?allowPublicKeyRetrieval=true` on the URL. Opting in lets a man-in-the-middle on an untrusted network read the password. It is off by default.
 
 ```sh
 npx loadwise perf db --env-file .env.staging --schema-snapshot snapshot.json

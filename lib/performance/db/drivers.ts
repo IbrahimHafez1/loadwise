@@ -71,6 +71,13 @@ const discreteVariables: Record<keyof ConnectionParts, readonly string[]> = {
   password: ['DB_PASSWORD'],
   database: ['DB_NAME', 'DB_DATABASE'],
 };
+const publicKeyRetrievalVariable = 'DB_ALLOW_PUBLIC_KEY_RETRIEVAL';
+const publicKeyRetrievalRefused = 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED';
+const publicKeyRetrievalHint =
+  "MySQL needs the server's RSA public key to log in, and mysql2 does not fetch it over a connection " +
+  `without TLS (${publicKeyRetrievalRefused}). Connect with TLS (preferred), or opt in with ` +
+  `${publicKeyRetrievalVariable}=1 or ?allowPublicKeyRetrieval=true on the connection URL. Opting in lets a ` +
+  'man-in-the-middle on an untrusted network substitute the key and read the password.';
 const driverPackages: Record<DbEngine, string> = { postgres: 'pg', mysql: 'mysql2', mongo: 'mongodb' };
 
 // Usage and setup problems: exit 2 with a message that never contains connection values.
@@ -153,9 +160,10 @@ function resolveConnection({
   const source = readVariables({ env, envFile, readFile });
   const urlVariable = urlEnv ?? defaultUrlEnv;
   const url = source[urlVariable];
-  if (typeof url === 'string' && url !== '') return fromUrl(urlVariable, url, engine);
+  const allowPublicKeyRetrieval = source[publicKeyRetrievalVariable] === '1';
+  if (typeof url === 'string' && url !== '') return { ...fromUrl(urlVariable, url, engine), allowPublicKeyRetrieval };
   if (urlEnv) throw new DbUsageError(`\`${urlEnv}\` is not set${envFile ? ' in the --env-file' : ''}.`);
-  if (pickVariable(source, discreteVariables.host)) return fromParts(source, engine);
+  if (pickVariable(source, discreteVariables.host)) return { ...fromParts(source, engine), allowPublicKeyRetrieval };
   throw new DbUsageError(
     `No connection: set ${defaultUrlEnv} (or name another variable with --url-env), ` +
       'or DB_HOST, DB_PORT, DB_USER, DB_PASSWORD and DB_NAME.',
@@ -236,6 +244,10 @@ async function connectPostgres(driver: PgDriver, connection: DbConnection): Prom
   };
 }
 
+function isPublicKeyRetrievalRefusal(error: unknown) {
+  return typeof error === 'object' && error !== null && 'code' in error && error.code === publicKeyRetrievalRefused;
+}
+
 async function connectMysql(driver: MysqlDriver, connection: DbConnection): Promise<RelationalAdapter> {
   const settings =
     connection.url === undefined
@@ -247,11 +259,17 @@ async function connectMysql(driver: MysqlDriver, connection: DbConnection): Prom
           database: connection.parts.database,
         }
       : { uri: connection.url };
-  const client = await driver.createConnection({
-    ...settings,
-    connectTimeout: connectTimeoutMs,
-    multipleStatements: false,
-  });
+  const client = await driver
+    .createConnection({
+      ...settings,
+      // Only on explicit opt-in: without TLS the fetched key can be swapped by a man-in-the-middle.
+      ...(connection.allowPublicKeyRetrieval ? { allowPublicKeyRetrieval: true } : {}),
+      connectTimeout: connectTimeoutMs,
+      multipleStatements: false,
+    })
+    .catch((error: unknown) => {
+      throw isPublicKeyRetrievalRefusal(error) ? new DbUsageError(publicKeyRetrievalHint) : error;
+    });
   client.on?.('error', () => {});
   return {
     engine: 'mysql',

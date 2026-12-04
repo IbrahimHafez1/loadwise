@@ -38,6 +38,8 @@ interface ConnectionBase {
   envVarNames: string[];
   databaseName: string;
   redact: Redactor;
+  /** MySQL only: set by DB_ALLOW_PUBLIC_KEY_RETRIEVAL=1, never implied. */
+  allowPublicKeyRetrieval?: boolean;
 }
 
 export interface UrlConnection extends ConnectionBase {
@@ -87,6 +89,7 @@ export interface MysqlDriver {
     user?: string;
     password?: string;
     database?: string;
+    allowPublicKeyRetrieval?: boolean;
     connectTimeout: number;
     multipleStatements: boolean;
   }): Promise<MysqlConnectionLike>;
