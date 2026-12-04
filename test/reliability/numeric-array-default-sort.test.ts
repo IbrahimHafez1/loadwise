@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { lint } from '../helpers.js';
+import { analyzeFile } from '../../lib/reliability/analyze.js';
+import { withProgram } from '../performance/helpers.js';
+import type { Finding } from '../../lib/shared/types.js';
+
+function lint(source: string): Finding[] {
+  return withProgram(source, {}, analyzeFile);
+}
 
 test('default numeric sort reports contextual advice only for proven arrays without a comparator', () => {
   const findings = lint(`/// <reference lib="es2023.array" />

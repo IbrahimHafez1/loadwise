@@ -11,7 +11,7 @@ import type {
   Node,
   ParameterDeclaration,
 } from 'typescript';
-import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
+import type { CheckerAdapter, PerformanceRuleContext, RuleContext, TypeAdapter } from '../../shared/types.js';
 
 /** The one element a sorted array is read for: `sorted[0]`, `.at(0)` or `.at(-1)`. */
 interface SortEndpoint {
@@ -136,7 +136,11 @@ function isNumberType(type: TypeAdapter, allowMissing: boolean): boolean {
   );
 }
 
-function checkDefaultNumericSort(call: CallExpression, { checker, report }: PerformanceRuleContext): void {
+// The reliability analyzer runs this check; it shares the array and number type proofs above.
+function checkDefaultNumericSort(
+  call: CallExpression,
+  { checker, report }: Pick<RuleContext, 'checker' | 'report'>,
+): void {
   const method = call.expression;
   if (call.arguments.length || !ts.isPropertyAccessExpression(method) || !isStandardArrayCall(call, checker)) return;
   const receiver = checker.getTypeAtLocation(method.expression);
