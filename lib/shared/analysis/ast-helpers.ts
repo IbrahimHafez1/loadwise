@@ -2,7 +2,17 @@
 // trees from both the bundled and the native compiler; trees parsed directly with bundled TypeScript
 // (the maintainability site fixes) need their own copies.
 import { ts } from '../../performance/engine/compiler.js';
-import type { Expression } from 'typescript';
+import type {
+  DoStatement,
+  Expression,
+  ForInStatement,
+  ForOfStatement,
+  ForStatement,
+  Node,
+  WhileStatement,
+} from 'typescript';
+
+type LoopStatement = ForStatement | ForInStatement | ForOfStatement | WhileStatement | DoStatement;
 
 function withoutParentheses(expression: Expression): Expression {
   let current = expression;
@@ -10,4 +20,16 @@ function withoutParentheses(expression: Expression): Expression {
   return current;
 }
 
-export { withoutParentheses };
+// The native compiler does not export ts.isIterationStatement.
+function isLoopStatement(node: Node): node is LoopStatement {
+  return (
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node) ||
+    ts.isWhileStatement(node) ||
+    ts.isDoStatement(node)
+  );
+}
+
+export type { LoopStatement };
+export { isLoopStatement, withoutParentheses };

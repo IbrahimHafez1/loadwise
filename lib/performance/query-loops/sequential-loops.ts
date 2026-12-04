@@ -16,6 +16,7 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+import { isLoopStatement } from '../../shared/analysis/ast-helpers.js';
 
 /** The loops that have a single test condition. */
 type ConditionalLoop = ForStatement | WhileStatement | DoStatement;
@@ -49,19 +50,8 @@ function resultNames(call: Node): Set<string> {
   return assignedCursor(declaration, expression, call) ?? new Set<string>();
 }
 
-// The native compiler does not export ts.isIterationStatement.
-function isLoop(node: Node): boolean {
-  return (
-    ts.isForStatement(node) ||
-    ts.isForInStatement(node) ||
-    ts.isForOfStatement(node) ||
-    ts.isWhileStatement(node) ||
-    ts.isDoStatement(node)
-  );
-}
-
 function isBreakTarget(node: Node): boolean {
-  return isLoop(node) || ts.isSwitchStatement(node);
+  return isLoopStatement(node) || ts.isSwitchStatement(node);
 }
 
 // A statement that ends the loop: return/throw anywhere, or an unlabelled break that targets this
@@ -251,7 +241,7 @@ function resultDrivesLoop(call: Node, owner: IterationStatement): boolean {
 function continuesLoop(node: Node): boolean {
   if (ts.isFunctionLike(node)) return false;
   if (ts.isContinueStatement(node)) return !node.label;
-  if (isLoop(node)) return false;
+  if (isLoopStatement(node)) return false;
   return !!ts.forEachChild(node, (child) => continuesLoop(child) || undefined);
 }
 

@@ -38,7 +38,7 @@ import {
   settlementMayThrowBeforeEffect,
 } from './react-state-order.js';
 import type { ExclusiveBranches } from './react-state-order.js';
-import { isLoop, mayThrow } from './react-state-setter.js';
+import { mayThrow } from './react-state-setter.js';
 import {
   addExit,
   exitPaths,
@@ -75,6 +75,7 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
+import { isLoopStatement } from '../shared/analysis/ast-helpers.js';
 
 // --- react-state-mutated-in-place ---
 
@@ -316,7 +317,7 @@ function walkRunningCode(
     if (ranOffEnd) completing.push(ranOffEnd.entries);
     let valuesPast: Set<CaseValue> | undefined;
     for (const [loop, leaving] of valuesLeaving) {
-      if (!loop || 'switchStatement' in loop || !isLoop(loop)) continue;
+      if (!loop || 'switchStatement' in loop || !isLoopStatement(loop)) continue;
       if (!choosesAlikeOnEveryPass(caseBlock, subject, loop)) continue;
       const past = (valuesPast ??= new Set(completing.flatMap((values) => [...values])));
       const values = new Set([...leaving].flatMap((leavingValues) => [...leavingValues]));
@@ -435,7 +436,7 @@ function walkRunningCode(
       walk(exclusive.condition);
       walkBranches(node, exclusive);
     } else if (ts.isTryStatement(node)) walkTry(node);
-    else if (isLoop(node)) walkLoop(node);
+    else if (isLoopStatement(node)) walkLoop(node);
     else if (ts.isLabeledStatement(node)) walkLabeled(node);
     else if (ts.isFunctionLike(node)) walkFunction(node, propagatesThrow);
     else forEachInRunningOrder(node, walk, checker);

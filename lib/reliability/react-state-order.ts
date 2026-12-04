@@ -3,10 +3,11 @@ import { ts } from '../performance/engine/compiler.js';
 import { immediateInvocation, neverEvaluatesRight, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import { finishesAfterSingleForEachCallback, memberSymbol, outermostWrapper } from './callback-completion.js';
 import { readsGetter } from './react-state-aliases.js';
-import { isLoop, isStableBinding, mayThrow } from './react-state-setter.js';
+import { isStableBinding, mayThrow } from './react-state-setter.js';
 import { isAccess, isAssignmentOperator } from './source-helpers.js';
 import type { CallExpression, Expression, NewExpression, Node } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
+import { isLoopStatement } from '../shared/analysis/ast-helpers.js';
 
 // Whether evaluating `node` takes a value apart, as in `const { size } = value` or `[first] = list`.
 function destructures(node: Node): boolean {
@@ -183,7 +184,9 @@ function guardOf(condition: Expression, root: Node, checker: CheckerAdapter): Gu
   const isInRoot = root.pos <= declaration.pos && declaration.end <= root.end;
   const repeats =
     isInRoot &&
-    ts.findAncestor(declaration.parent, (node) => (node === root ? 'quit' : isLoop(node) || ts.isFunctionLike(node)));
+    ts.findAncestor(declaration.parent, (node) =>
+      node === root ? 'quit' : isLoopStatement(node) || ts.isFunctionLike(node),
+    );
   return repeats ? undefined : { symbol, isNegated };
 }
 

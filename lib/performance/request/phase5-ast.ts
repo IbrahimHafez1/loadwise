@@ -8,6 +8,7 @@ import {
 } from '../../shared/analysis/ast-semantics.js';
 import type { Block, CallExpression, Expression, Identifier, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
+import { isLoopStatement } from '../../shared/analysis/ast-helpers.js';
 
 const ARRAY_LOOP_METHODS = new Set(['forEach', 'map', 'reduce', 'flatMap', 'filter']);
 const MAX_SOURCE_DEPTH = 3;
@@ -22,16 +23,6 @@ function isGlobalMethodCall(call: CallExpression, global: string, method: string
   );
 }
 
-function isStatementLoop(node: Node): boolean {
-  return (
-    ts.isForStatement(node) ||
-    ts.isForOfStatement(node) ||
-    ts.isForInStatement(node) ||
-    ts.isWhileStatement(node) ||
-    ts.isDoStatement(node)
-  );
-}
-
 function isArrayIterationCallback(node: Node): boolean {
   if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
   const parent = node.parent;
@@ -42,7 +33,7 @@ function isArrayIterationCallback(node: Node): boolean {
 function enclosingLoop(node: Node): Node | undefined {
   let current: Node | undefined = node.parent;
   while (current) {
-    if (isStatementLoop(current)) return current;
+    if (isLoopStatement(current)) return current;
     if (isArrayIterationCallback(current)) return current.parent;
     if (ts.isFunctionLike(current)) return undefined;
     current = current.parent;
@@ -156,6 +147,5 @@ export {
   enclosingLoop,
   identifiersByName,
   isGlobalMethodCall,
-  isStatementLoop,
   valueSymbol,
 };

@@ -34,6 +34,7 @@ import type {
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+import { isLoopStatement } from '../../shared/analysis/ast-helpers.js';
 
 type StatementLoop = ForStatement | ForOfStatement | ForInStatement | WhileStatement | DoStatement;
 
@@ -173,16 +174,6 @@ function isAwaitedRequest(call: CallExpression): boolean {
   }
 }
 
-function isStatementLoop(node: Node): node is StatementLoop {
-  return (
-    ts.isForStatement(node) ||
-    ts.isForOfStatement(node) ||
-    ts.isForInStatement(node) ||
-    ts.isWhileStatement(node) ||
-    ts.isDoStatement(node)
-  );
-}
-
 // A return or break after one response is a fallback chain: the next request only runs if this one
 // fails.
 function leavesLoopEarly(node: Node): boolean {
@@ -212,7 +203,7 @@ function readsLoopCarriedValue(call: CallExpression, loop: StatementLoop): boole
 }
 
 function isIndependentRequestLoop(call: CallExpression, loop: RepeatOwner | undefined): boolean {
-  if (!loop || !isStatementLoop(loop)) return false;
+  if (!loop || !isLoopStatement(loop)) return false;
   if (ts.isForOfStatement(loop) && loop.awaitModifier) return false;
   if (isSequentialByDesign(call, loop) || iteratesArrayLiteral(loop)) return false;
   return !leavesLoopEarly(loop.statement) && !readsLoopCarriedValue(call, loop);

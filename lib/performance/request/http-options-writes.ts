@@ -16,6 +16,7 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
+import { isLoopStatement } from '../../shared/analysis/ast-helpers.js';
 
 interface LimitWatch {
   literal: ObjectLiteralExpression;
@@ -79,16 +80,6 @@ function bindingUses(declaration: Binding, checker: CheckerAdapter): Identifier[
   return (positions.get(declaration.pos) ?? []).filter((use) => use !== declaration.name);
 }
 
-function isLoop(node: Node): boolean {
-  return (
-    ts.isForStatement(node) ||
-    ts.isForInStatement(node) ||
-    ts.isForOfStatement(node) ||
-    ts.isWhileStatement(node) ||
-    ts.isDoStatement(node)
-  );
-}
-
 function contains(outer: Node, inner: Node): boolean {
   return outer.pos <= inner.pos && inner.end <= outer.end;
 }
@@ -97,7 +88,9 @@ function orderBeforeRequest(literal: Node, request: Node): (write: Node) => bool
   const sameExecutionBody = ts.findAncestor(literal, ts.isFunctionLike) === ts.findAncestor(request, ts.isFunctionLike);
   return (write) => {
     // A loop that keeps the same object runs a later write before its next request.
-    if (ts.findAncestor(write, (node) => isLoop(node) && contains(node, request) && !contains(node, literal))) {
+    if (
+      ts.findAncestor(write, (node) => isLoopStatement(node) && contains(node, request) && !contains(node, literal))
+    ) {
       return true;
     }
     return write.pos >= literal.end && (!sameExecutionBody || write.pos < request.pos);

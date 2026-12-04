@@ -1,9 +1,9 @@
 // The paths running code can take: what each one holds, and where a jump carries it.
 import { ts } from '../performance/engine/compiler.js';
 import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
-import { isLoop } from './react-state-setter.js';
 import type { CaseValue } from './switch-fallthrough.js';
 import type { IterationStatement, Node } from 'typescript';
+import { isLoopStatement } from '../shared/analysis/ast-helpers.js';
 
 // What a path has changed so far, and which values of the running `switch` can be on it.
 interface Path {
@@ -110,7 +110,7 @@ function jumpOf(node: Node): Jump | undefined {
   const label = node.label?.text;
   let target = ts.findAncestor(node.parent, (ancestor) => {
     if (label !== undefined) return ts.isLabeledStatement(ancestor) && ancestor.label.text === label;
-    return isLoop(ancestor) || (isBreak && ts.isSwitchStatement(ancestor));
+    return isLoopStatement(ancestor) || (isBreak && ts.isSwitchStatement(ancestor));
   });
   // `continue label` starts the next pass of the loop that the label names.
   while (!isBreak && target && ts.isLabeledStatement(target)) target = target.statement;
