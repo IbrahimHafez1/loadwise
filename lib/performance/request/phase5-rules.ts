@@ -14,7 +14,7 @@ import { dependsOnSymbols, forwardsKeyToQuery, listParent } from './graphql-list
 import { isTestSource } from '../analysis/review-context.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
-import { staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { staticMemberName, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import {
   MAX_SOURCE_DEPTH,
@@ -346,6 +346,18 @@ function iterationBindings(loop: Node): Identifier[] {
   return initializer.declarations.flatMap((declaration) => bindingIdentifiers(declaration.name, []));
 }
 
+// Broader output wrappers require a direct reference to the item or one of its fields.
+function isDirectIterationValue(value: Expression, loop: Node, checker: CheckerAdapter): boolean {
+  let binding = unwrapExpression(value);
+  while (ts.isPropertyAccessExpression(binding) || ts.isElementAccessExpression(binding)) {
+    if (staticMemberName(binding) === undefined) return false;
+    binding = unwrapExpression(binding.expression);
+  }
+  if (!ts.isIdentifier(binding)) return false;
+  const symbol = valueSymbol(binding, checker);
+  return !!symbol && iterationBindings(loop).some((item) => valueSymbol(item, checker) === symbol);
+}
+
 function dependsOnIteration(
   value: Expression,
   serialize: CallExpression,
@@ -436,7 +448,8 @@ function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRule
   const [value] = call.arguments;
   if (
     value &&
-    (isPerItemOutput(call, loop, context.checker) || isJsonEquality(call)) &&
+    (isPerItemOutput(call, loop, context.checker, () => isDirectIterationValue(value, loop, context.checker)) ||
+      isJsonEquality(call)) &&
     dependsOnIteration(value, call, loop, context.checker)
   )
     return;

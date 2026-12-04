@@ -12,7 +12,7 @@ fixable: manual
 
 `JSON.stringify()` runs on repeated loop paths, such as a loop body or a `.map` callback. The rule skips recognized per-item output that depends on the current item or index, such as a mapped return value or a value passed to a console method, pushed to an array or written to a stream. Serialization of a loop-invariant value can still be reported.
 
-The rule also recognizes per-item bodies passed to global `fetch` and console diagnostics immediately followed by a throw that leaves the loop. Serializing a growing accumulator still reports a finding.
+For global `fetch` bodies and fields in output records, the rule accepts a direct item or a statically named property of that item. A payload that combines the item with growing shared state still reports a finding in those output shapes. The rule also recognizes console diagnostics immediately followed by a throw that leaves the loop.
 
 ## Configuration
 

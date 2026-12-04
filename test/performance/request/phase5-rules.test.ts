@@ -1360,6 +1360,37 @@ test('json-stringify-in-loop recognizes per-item output records and global fetch
   );
 });
 
+test('new stringify outputs only exempt a direct iteration binding or static member', () => {
+  const source = `
+export async function send(items: { id: number }[]) {
+  const history: { id: number }[] = [];
+  const state = { count: 0 };
+  const output: Array<{ body: string }> = [];
+  const writer = { write: (record: { body: string }) => record };
+  const transform = (item: { id: number }) => item;
+  for (const item of items) {
+    history.push(item);
+    state.count++;
+    await fetch('/endpoint', { body: JSON.stringify({ item, history }) });
+    output.push({ body: JSON.stringify({ item, state }) });
+    const saved = { body: JSON.stringify({ item, history }) };
+    output.push(saved);
+    const alias = item;
+    await fetch('/endpoint', { body: JSON.stringify(alias) });
+    writer.write({ body: JSON.stringify(transform(item)) });
+    await fetch('/endpoint', { body: JSON.stringify(item) });
+    output.push({ body: JSON.stringify(item.id) });
+    const direct = { body: JSON.stringify(item['id']) };
+    output.push(direct);
+  }
+}
+`;
+  assert.deepEqual(
+    findingsFor(source, 'json-stringify-in-loop').map(({ line }) => line),
+    [11, 12, 13, 16, 17],
+  );
+});
+
 test('json-stringify-in-loop only skips verified diagnostics before an escaping throw', () => {
   const source = `
     function process(items: string[], logContext: object, parse: (value: string) => void) {

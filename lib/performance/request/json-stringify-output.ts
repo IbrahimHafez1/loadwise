@@ -28,12 +28,12 @@ function isConsoleOutput(call: CallExpression, checker: CheckerAdapter): boolean
   );
 }
 
-function isOutputArgument(value: Node, checker: CheckerAdapter): boolean {
+function isOutputArgument(value: Node, checker: CheckerAdapter, allowWrappedCallee = false): boolean {
   const parent = value.parent;
   if (!ts.isCallExpression(parent) || !parent.arguments.some((argument) => argument === value)) return false;
-  const output = unwrapExpression(parent.expression);
+  const output = allowWrappedCallee ? unwrapExpression(parent.expression) : parent.expression;
   return (
-    (ts.isPropertyAccessExpression(output) && OUTPUT_METHODS.has(output.name.text)) || isConsoleOutput(parent, checker)
+    ts.isPropertyAccessExpression(output) && (OUTPUT_METHODS.has(output.name.text) || isConsoleOutput(parent, checker))
   );
 }
 
@@ -68,7 +68,11 @@ function isQueryParameter(value: Node): boolean {
 }
 
 // A `const` whose only use is being pushed or written. Any other use makes the string reusable.
-function isSavedForOutput(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
+function isSavedForOutput(
+  declaration: VariableDeclaration,
+  checker: CheckerAdapter,
+  allowWrappedCallee = false,
+): boolean {
   const { name, parent: list } = declaration;
   if (!ts.isIdentifier(name) || (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
   const statement = list.parent;
@@ -79,7 +83,7 @@ function isSavedForOutput(declaration: VariableDeclaration, checker: CheckerAdap
   const references = (identifiersByName(statement.parent).get(name.text) ?? []).filter(
     (candidate) => candidate !== name && valueSymbol(candidate, checker) === symbol,
   );
-  return references.length === 1 && isOutputArgument(enclosingText(references[0]), checker);
+  return references.length === 1 && isOutputArgument(enclosingText(references[0]), checker, allowWrappedCallee);
 }
 
 // Follow a serialized field through its enclosing value, such as a record built for each item.
@@ -135,13 +139,24 @@ function consoleDiagnosticCall(call: CallExpression, checker: CheckerAdapter): C
 }
 
 // Serialization that forms each item's output cannot move out of the loop.
-function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapter): boolean {
+function isPerItemOutput(
+  call: CallExpression,
+  loop: Node,
+  checker: CheckerAdapter,
+  isDirectItemValue: () => boolean,
+): boolean {
   const value = enclosingText(call);
-  if (isQueryParameter(value) || isFetchBody(value, checker)) return true;
+  if (isQueryParameter(value) || isOutputArgument(value, checker)) return true;
+  const direct = value.parent;
+  if (ts.isVariableDeclaration(direct) && direct.initializer === value && isSavedForOutput(direct, checker))
+    return true;
   const output = enclosingOutputValue(call);
   const parent = output.parent;
-  if (isOutputArgument(output, checker)) return true;
-  if (ts.isVariableDeclaration(parent) && parent.initializer === output) return isSavedForOutput(parent, checker);
+  const isAdditionalOutput =
+    isFetchBody(value, checker) ||
+    isOutputArgument(output, checker, true) ||
+    (ts.isVariableDeclaration(parent) && parent.initializer === output && isSavedForOutput(parent, checker, true));
+  if (isAdditionalOutput && isDirectItemValue()) return true;
   if (!ts.isCallExpression(loop) || !ts.isPropertyAccessExpression(loop.expression)) return false;
   if (!MAPPING_METHODS.has(loop.expression.name.text)) return false;
   const callback = loop.arguments[0];
