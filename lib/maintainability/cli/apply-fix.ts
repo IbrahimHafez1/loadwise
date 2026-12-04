@@ -49,8 +49,10 @@ function isAlreadyInFile(
   return locateChange([...lines], { ...change, before: change.after }) !== -1;
 }
 
-// Returns the new text, or { error } when the code no longer matches the scan.
-function applyChangesToText(
+// Returns the new text, or { error } when the code no longer matches the scan. Unlike the editor's
+// applyChangesToText, every change must apply: one already in the file refuses the whole file, and
+// all lines are rejoined with the file's dominant line break.
+function applyAllChangesToText(
   text: string,
   changes: readonly FixChange[],
   capture?: CaptureChange,
@@ -121,7 +123,7 @@ function applyFix(
   const captured: FixChange[] = [];
   const collect: CaptureChange | undefined = capture ? (change) => captured.push(change) : undefined;
   for (const [file, changes] of byFile) {
-    const result = applyChangesToText(readCurrent(file), changes, collect, writtenByFile);
+    const result = applyAllChangesToText(readCurrent(file), changes, collect, writtenByFile);
     if (result.error !== undefined) return { error: `${file}: ${result.error}` };
     updates.push([file, result.text]);
   }
@@ -141,4 +143,4 @@ function applyFix(
 }
 
 export type { WrittenByFile };
-export { applyChangesToText, applyFix };
+export { applyAllChangesToText, applyFix };

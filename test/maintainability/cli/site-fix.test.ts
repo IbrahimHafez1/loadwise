@@ -7,7 +7,7 @@ import { spawnSync } from 'node:child_process';
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { tempDirectory } from '../../shared/temp-project.js';
-import { applyChangesToText, applyFix } from '../../../lib/maintainability/cli/apply-fix.js';
+import { applyAllChangesToText, applyFix } from '../../../lib/maintainability/cli/apply-fix.js';
 import type { Finding, FindingFix, FixChange } from '../../../lib/shared/types.js';
 import type { FunctionWithBody } from '../../../lib/maintainability/types/site-fix-nodes.js';
 import type { FileMap } from '../../types/project-files.js';
@@ -496,18 +496,18 @@ test('dependency-cycle fix turns a type-only import into import type', (context)
 test('apply refuses stale code, keeps line endings and never applies a fix twice', () => {
   const change = { file: 'f.ts', line: 2, before: 'if (a) {\n  b();\n}', after: 'if (!a) return;\nb();' };
   const text = 'function f(a) {\r\nif (a) {\r\n  b();\r\n}\r\n}';
-  const applied = applyChangesToText(text, [change]);
+  const applied = applyAllChangesToText(text, [change]);
   assert.equal(applied.text, 'function f(a) {\r\nif (!a) return;\r\nb();\r\n}');
-  const shifted = applyChangesToText('x\n' + text, [change]);
+  const shifted = applyAllChangesToText('x\n' + text, [change]);
   assert.ok(shifted.text !== undefined);
   assert.match(shifted.text, /if \(!a\) return;/);
-  const stale = applyChangesToText(text.replace('b()', 'c()'), [change]);
+  const stale = applyAllChangesToText(text.replace('b()', 'c()'), [change]);
   assert.ok(stale.error !== undefined);
   assert.match(stale.error, /changed since the scan/);
   const insertion = { file: 'f.ts', line: 1, before: 'one', after: 'zero\none' };
-  const once = applyChangesToText('one\ntwo', [insertion]).text;
+  const once = applyAllChangesToText('one\ntwo', [insertion]).text;
   assert.ok(once !== undefined);
-  assert.equal(applyChangesToText(once, [insertion]).error, 'already applied');
+  assert.equal(applyAllChangesToText(once, [insertion]).error, 'already applied');
 });
 
 test('text output shows the fix diff, and --fix --yes applies it', (context) => {
