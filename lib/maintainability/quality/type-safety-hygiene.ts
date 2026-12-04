@@ -16,7 +16,7 @@ const JASMINE_FOCUSED = new Set(['fit', 'fdescribe']);
 // The compiler accepts two or three contiguous slashes in a line comment, not a directive nested in commented-out code.
 const LINE_SUPPRESSION_DIRECTIVE = /^\/\/\/?\s*@ts-(ignore|expect-error|nocheck)\b(.*)$/s;
 // The last line of a block comment can put a `*` gutter before the directive.
-const BLOCK_SUPPRESSION_DIRECTIVE = /^\s*(?:[/*]\s*)*@ts-(ignore|expect-error|nocheck)\b(.*)$/s;
+const BLOCK_SUPPRESSION_DIRECTIVE = /^\s*[/*]*\s*@ts-(ignore|expect-error|nocheck)\b(.*)$/s;
 const INVALID_TEST_CASE_REASON = /^\s*\/\/\s*invalid:\s*(.*)$/i;
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const WATCHED_DIRECTIVE = /@ts-(?:ignore|expect-error|nocheck)/;

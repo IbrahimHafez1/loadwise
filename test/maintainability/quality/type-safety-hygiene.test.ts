@@ -95,6 +95,24 @@ test('ts-suppression-without-reason ignores inactive nested line comments', () =
   assert.deepEqual(lines('src/handler.ts', source, 'ts-suppression-without-reason'), [4]);
 });
 
+test('ts-suppression-without-reason requires a contiguous block comment prefix', () => {
+  const source = [
+    '/* // @ts-ignore */',
+    'broken();',
+    '/*',
+    ' * // @ts-expect-error */',
+    'broken();',
+    '/* @ts-ignore */',
+    'broken();',
+    '/*// @ts-ignore */',
+    'broken();',
+    '/*',
+    ' * @ts-expect-error */',
+    'broken();',
+  ].join('\n');
+  assert.deepEqual(lines('src/handler.ts', source, 'ts-suppression-without-reason'), [6, 8, 10]);
+});
+
 test('ts-suppression-without-reason accepts an adjacent invalid-case explanation in tests', () => {
   const source = [
     '// invalid: non-json field as first argument',
