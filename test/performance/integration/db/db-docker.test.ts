@@ -262,7 +262,13 @@ test('MySQL 8.4', { skip: !enabled && 'set LOADWISE_DOCKER_TESTS=1', timeout: su
   t.after(() => removeContainer(name));
   const url = `mysql://root:${password}@127.0.0.1:${port}/school`;
   const admin = await waitFor(async () => {
-    const connection = await mysql.createConnection({ uri: url, multipleStatements: true });
+    // mysql2 >= 3.26 refuses to fetch the server RSA key over plain TCP, which caching_sha2_password needs
+    // on the first login. Allowed only here: a throwaway local container. Later logins use the warm cache.
+    const connection = await mysql.createConnection({
+      uri: url,
+      multipleStatements: true,
+      allowPublicKeyRetrieval: true,
+    });
     await connection.query('SELECT 1');
     return connection;
   });
@@ -297,7 +303,10 @@ test('MySQL 8.4', { skip: !enabled && 'set LOADWISE_DOCKER_TESTS=1', timeout: su
   assert.ok(!result.stdout.includes("'%9%'"));
   assertNoSecrets([result.stdout, result.stderr], [password, url]);
   assert.deepEqual(await checksum(), before);
-  const wrong = await runDb([], { DATABASE_URL: `mysql://root:Wrong_Sentinel_Pw@127.0.0.1:${port}/school` });
+  // A wrong password misses the auth cache, so opt in to key retrieval to reach the real access-denied error.
+  const wrong = await runDb([], {
+    DATABASE_URL: `mysql://root:Wrong_Sentinel_Pw@127.0.0.1:${port}/school?allowPublicKeyRetrieval=true`,
+  });
   assert.equal(wrong.code, 2);
   assertNoSecrets([wrong.stderr], ['Wrong_Sentinel_Pw', '127.0.0.1']);
 });
