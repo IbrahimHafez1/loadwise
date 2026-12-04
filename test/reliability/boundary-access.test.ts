@@ -412,6 +412,10 @@ test('skips lookups guarded by get-or-create, fallback assignment and in-checks'
     "export function k(req: Req) { if (Reflect.has(req.body, 'user')) { return req.body.user.email; } }",
     "export function l(req: Req) { if (has(req.body, 'user')) { return req.body.user.email; } }",
     "export function o(req: Req) { if (hasJs(req.body, 'user')) { return req.body.user.email; } }",
+    "import { has as lodashHas } from 'lodash';",
+    'const aliasHop = lodashHas;',
+    'const aliasedHas = aliasHop;',
+    "export function p(req: Req) { if (aliasedHas(req.body, 'user')) { return req.body.user.email; } }",
     'declare function require(id: string): any;',
     "export function m(req: Req) { const requiredHas = require('lodash').has; if (requiredHas(req.body, 'user')) { return req.body.user.email; } }",
     "export function n(req: Req) { const requiredHasIn = require('lodash-es').hasIn; if (requiredHasIn(req.body, 'user')) { return req.body.user.email; } }",
@@ -434,8 +438,11 @@ test('get-or-create on another key or a plain non-exiting check still reports', 
     'declare function require(id: string): any;',
     "export function g(req: Req) { const customHas = require('./checks').has; if (customHas(req.body, 'user')) { return req.body.user.email; } }",
     "export function h(req: Req) { const otherHas = require('lodash').map; if (otherHas(req.body, 'user')) { return req.body.user.email; } }",
+    'function localHas(value: unknown, key: string): boolean { return key in Object(value); }',
+    'const aliasedLocalHas = localHas;',
+    "export function j(req: Req) { if (aliasedLocalHas(req.body, 'user')) { return req.body.user.email; } }",
   ].join('\n');
-  assert.equal(analyze(context, body, false).findings.length, 9);
+  assert.equal(analyze(context, body, false).findings.length, 10);
 });
 
 test('rel --json reports the finding through the CLI', (context) => {

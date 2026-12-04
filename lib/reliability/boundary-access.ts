@@ -1,10 +1,16 @@
 import { ts } from '../performance/engine/compiler.js';
 import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
-import { importedFrom } from '../security/bindings.js';
-import { requiredMemberBinding } from './required-member.js';
 import { createVerifiedManifestAccess } from './manifest-boundary.js';
 import { walkNodes } from './walk.js';
-import { isAccess, isIgnoredSource, withoutParentheses } from './source-helpers.js';
+import { isKeyTestCallee } from './key-test-callee.js';
+import {
+  constInitializer,
+  constInitializerOf,
+  isAccess,
+  isIgnoredSource,
+  MAX_ALIAS_DEPTH,
+  withoutParentheses,
+} from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
 import type {
   BinaryExpression,
@@ -23,7 +29,6 @@ type BoundarySource = 'request input' | 'parsed JSON' | 'response data';
 // How far below the untyped value the first read that can throw sits: `req.body.user` is fine,
 // `req.body.user.email` is the second level.
 const FIRST_RISKY_DEPTH = 2;
-const MAX_ALIAS_DEPTH = 3;
 const requestMembers = new Set(['body', 'query', 'params']);
 const contextMembers = new Set(['query', 'params']);
 const requestParameterDecorators = new Set(['Body', 'Query', 'Param']);
@@ -89,18 +94,6 @@ function importsAxios(sourceFile: SourceFile): boolean {
   const imports = /['"]axios['"]/.test(sourceFile.text);
   axiosImportByFile.set(sourceFile, imports);
   return imports;
-}
-
-function constInitializerOf(declaration: Node | undefined): Expression | undefined {
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
-  // The native compiler has no getCombinedNodeFlags; a const declaration's list carries the flag.
-  const declarationList = declaration.parent;
-  if (!ts.isIdentifier(declaration.name) || !(declarationList.flags & ts.NodeFlags.Const)) return;
-  return declaration.initializer;
-}
-
-function constInitializer(node: Node, checker: CheckerAdapter): Expression | undefined {
-  return constInitializerOf(checker.getSymbolAtLocation(node)?.valueDeclaration);
 }
 
 // axios resolves `await axios.get(url)` to a response whose `data` is `any`.
@@ -292,31 +285,6 @@ function isLookupGuardCall(
   if (normalized(callee.expression.getText(sourceFile)) !== lookup.receiver) return false;
   if (presenceMethods.has(callee.name.text)) return true;
   return callee.name.text === 'has' && normalizedArguments(call, sourceFile) === lookup.keys;
-}
-
-const keyTestFunctions = new Set(['has', 'hasIn']);
-const keyTestModules = new Set(['lodash', 'lodash-es', 'underscore']);
-// `lodash/has`, `lodash-es/hasIn` and `lodash.has` export the one function.
-const keyTestFunctionModule = /^(?:lodash(?:-es)?\/(?:has|hasIn)(?:\.js)?|lodash\.(?:has|hasin))$/;
-const isWholeModule = (exported: string | undefined) => exported === '*' || exported === 'default';
-
-// `_.has` from lodash or underscore, an imported lodash `has`, `Object.hasOwn` or `Reflect.has`. Any other
-// function named `has` may answer something else than whether the key is there.
-function isKeyTestCallee(callee: Expression, checker: CheckerAdapter): boolean {
-  if (ts.isIdentifier(callee)) {
-    const binding = importedFrom(callee, checker) ?? requiredMemberBinding(callee, checker);
-    if (!binding) return false;
-    if (keyTestFunctionModule.test(binding.module)) return isWholeModule(binding.exported);
-    return keyTestModules.has(binding.module) && keyTestFunctions.has(binding.exported ?? '');
-  }
-  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return false;
-  const method = callee.name.text;
-  if (method === 'hasOwn') return isUnshadowedGlobal(callee.expression, 'Object', checker);
-  if (method === 'has' && isUnshadowedGlobal(callee.expression, 'Reflect', checker)) return true;
-  const binding = importedFrom(callee.expression, checker);
-  return Boolean(
-    binding && isWholeModule(binding.exported) && keyTestModules.has(binding.module) && keyTestFunctions.has(method),
-  );
 }
 
 // `_.has(req.body, 'user')` or `Object.hasOwn(req.body, 'user')` tests the key as `'user' in req.body` does.
