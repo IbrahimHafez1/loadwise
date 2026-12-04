@@ -4,6 +4,8 @@ import { loadConfig } from '../../shared/config.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
 import type { ScanSettings } from '../types/source-scan-values.js';
 import * as ts from 'typescript';
+import type { WorkspaceSourceOwnership } from '../analysis/source-inputs.js';
+import { fileKey } from '../../shared/system/file-key.js';
 import { isSourceInput, resolveConfig } from '../analysis/source-inputs.js';
 import { excludedBy } from '../analysis/unscanned-javascript.js';
 import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
@@ -78,6 +80,7 @@ export function noteConfiglessCoverage(directory: string, skippedSources: readon
 }
 
 interface RootCoverage {
+  jsconfigSources?: ReadonlySet<string>;
   // Whether a workspace holds none of the sources the root's tsconfig.json and jsconfig.json list.
   leavesOut(workspace: WorkspaceDirectory): boolean;
   // A root config that allows no JavaScript already checks the JavaScript it leaves out with the standalone
@@ -101,6 +104,10 @@ function rootCoverage(directory: string): RootCoverage {
   }
   let exclusions: ((file: string) => boolean)[] | undefined;
   return {
+    ...(configs.length === 1 &&
+      path.basename(configs[0]) === 'jsconfig.json' && {
+        jsconfigSources: new Set(sources.map(fileKey)),
+      }),
     leavesOut: (workspace) => !sources.some((file) => isPathInsideOrEqual(workspace.directory, file)),
     sweepsJavaScript(file) {
       if (allowsJavaScript) return false;
@@ -123,6 +130,20 @@ function listsSources({ config }: WorkspacePackage): boolean {
 
 const javaScriptFile = /\.[cm]?jsx?$/i;
 
+function workspaceOwnedRoots(workspace: WorkspacePackage): string[] {
+  let parsed: ReturnType<typeof readSourceList>;
+  try {
+    parsed = readSourceList(workspace.config);
+  } catch {
+    // Some malformed configs throw during discovery. The root scan still owns their files.
+    return [];
+  }
+  if (!parsed || parsed.errors.length || parsed.projectReferences?.length) return [];
+  return parsed.fileNames
+    .filter((file) => isSourceInput(file) && isPathInsideOrEqual(workspace.directory, file))
+    .map(fileKey);
+}
+
 function reportUncheckedWorkspaces(unchecked: readonly (WorkspaceDirectory & { container: boolean })[], fix?: boolean) {
   if (fix) requireCompleteWorkspaceSources(unchecked);
   noteUncheckedWorkspaces(unchecked);
@@ -143,15 +164,30 @@ function workspacesToCheck(
   rootConfig: string | undefined,
   discovered: ReturnType<typeof discoverWorkspaces>,
 ) {
-  if (!rootConfig) return { ...discovered, keepsSource: () => true };
+  if (!rootConfig) return { ...discovered, keepsSource: () => true, ownership: undefined };
   if (!discovered.packages.length && !discovered.withoutConfig.length) return undefined;
   const coverage = rootCoverage(directory);
-  const packages = discovered.packages.filter((workspace) => coverage.leavesOut(workspace) && listsSources(workspace));
+  const { jsconfigSources } = coverage;
+  const rootExclusions = new Set<string>();
+  const promotedScopes = new Map<string, string>();
+  const packages = discovered.packages.filter((workspace) => {
+    if (coverage.leavesOut(workspace)) return listsSources(workspace);
+    if (!jsconfigSources || path.basename(workspace.config) !== 'tsconfig.json') return false;
+    const ownedFiles = workspaceOwnedRoots(workspace);
+    if (!ownedFiles.some((file) => !javaScriptFile.test(file) && jsconfigSources.has(file))) return false;
+    for (const file of ownedFiles) rootExclusions.add(file);
+    promotedScopes.set(fileKey(workspace.config), workspace.directory);
+    return true;
+  });
   const withoutConfig = discovered.withoutConfig.filter(coverage.leavesOut);
   if (!packages.length && !withoutConfig.length) return undefined;
+  const ownership: WorkspaceSourceOwnership | undefined = promotedScopes.size
+    ? { rootConfig: fileKey(rootConfig), rootExclusions, promotedScopes }
+    : undefined;
   return {
     packages,
     withoutConfig,
+    ownership,
     keepsSource: (file: string) => !javaScriptFile.test(file) || !coverage.sweepsJavaScript(file),
   };
 }
@@ -180,7 +216,7 @@ export function workspaceTarget(
   const discovered = discoverWorkspaces(directory, values.workspace);
   const toCheck = workspacesToCheck(directory, rootConfig, discovered);
   if (!toCheck) return undefined;
-  const { packages, withoutConfig, keepsSource } = toCheck;
+  const { packages, withoutConfig, keepsSource, ownership } = toCheck;
   const inventory = workspaceFileInventory(directory, withoutConfig.length > 1);
   const selectedPackages: (WorkspacePackage | WorkspaceDirectory)[] = [...packages, ...withoutConfig];
   const selectedDirectories = [...discovered.packages, ...discovered.withoutConfig].map(({ directory }) => directory);
@@ -224,6 +260,7 @@ export function workspaceTarget(
   return {
     directory,
     configs: chosen.flatMap((workspace) => ('config' in workspace ? [workspace.config] : [])),
+    ...(ownership && { ownership }),
     skippedSources: rootConfig ? [] : sweepExclusions(unchecked, root?.skippedSources),
     standaloneFiles: chosen.flatMap((workspace) => ('sources' in workspace ? workspace.sources : [])),
     packages: chosen.map(({ name, directory: packageDirectory }) => ({

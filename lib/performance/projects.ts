@@ -27,6 +27,8 @@ import {
   scanEntries,
   resolveConfig,
 } from './analysis/source-inputs.js';
+import type { ScanEntry, WorkspaceSourceOwnership } from './analysis/source-inputs.js';
+import { fileKey } from '../shared/system/file-key.js';
 import { relativeToWorkingDirectory } from '../shared/system/posix-path.js';
 import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
 import { noteFlowSkips, recordUnparsedFile } from '../shared/reporting/flow-skips.js';
@@ -58,6 +60,7 @@ type WorkspaceEntryFinder = (directory: string, subpath: string) => string | und
 // changed ones.
 interface SourceScanOptions {
   project?: string | string[];
+  ownership?: WorkspaceSourceOwnership;
   files: string[];
   /** Sources of workspace packages without a config, checked with the standalone defaults beside the configs. */
   standaloneFiles?: readonly string[];
@@ -403,6 +406,7 @@ function analyzeSources(options: SourceScanOptions): ScanResult {
 
 function scanSources({
   project,
+  ownership,
   files,
   standaloneFiles = [],
   standaloneScope,
@@ -435,7 +439,7 @@ function scanSources({
   let sharedLibs: SharedLibs | undefined;
   // Findings merge and schema tooling follow project references, not mere lib sharing.
   let usesReferences = false;
-  const entries = files.length ? [] : scanEntries(project);
+  const entries = files.length ? [] : scanEntries(project, ownership);
   const workspacePackages = entries.length ? workspacePackagesAround(path.dirname(entries[0].config)) : undefined;
   // Several configs can include the same file, which must report once.
   const sharesFilesAcrossConfigs = [project].flat().length > 1;
@@ -512,7 +516,7 @@ function scanSources({
     return { batches, retainedFacts };
   }
 
-  function visitConfig(filename: string, scope?: string, companion?: boolean, explicit?: boolean): void {
+  function visitConfig({ config: filename, scope, companion, explicit, excludedRoots }: ScanEntry): void {
     const canonical = fs.realpathSync(filename);
     // A companion already visited as a reference still sets its folder's JavaScript boundary.
     if (configs.has(canonical)) {
@@ -557,7 +561,7 @@ function scanSources({
       sharedLibs ??= createSharedLibs(docMode);
     }
     for (const reference of parsed.projectReferences ?? []) {
-      visitConfig(resolveConfig(ts.resolveProjectReferencePath(reference)), scope, false, explicit);
+      visitConfig({ config: resolveConfig(ts.resolveProjectReferencePath(reference)), scope, explicit });
     }
     // The companion jsconfig names the JavaScript the project checks, so its folder needs no fallback.
     if (companion) scopesWithoutJs.delete(scope ?? path.dirname(filename));
@@ -578,7 +582,7 @@ function scanSources({
     scan(
       scopedProjectRoots(rootFiles, onlyFiles),
       parsed.options,
-      (filename: string) => isInScope(scope, filename) && isNew(filename),
+      (filename: string) => isInScope(scope, filename) && isNew(filename) && !excludedRoots?.has(fileKey(filename)),
       filename,
     );
   }
@@ -602,7 +606,7 @@ function scanSources({
     });
     scan(paths, standaloneOptions);
   } else {
-    for (const { config, scope, companion, explicit } of entries) visitConfig(config, scope, companion, explicit);
+    for (const entry of entries) visitConfig(entry);
     const isScanned = (filename: string) => scanned.has(canonicalFileName(filename));
     const leftOut = unscannedJavaScript(scopesWithoutJs, isScanned, onlyFiles);
     const configless = standaloneFiles.filter(

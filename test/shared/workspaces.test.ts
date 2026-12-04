@@ -647,9 +647,12 @@ test('a root config that leaves workspace packages out is checked beside the pac
   assert.ok(target);
   // The root config's scan swept the nested package's sources for swallowed errors before, so they stay swept.
   assert.deepEqual(target.skippedSources, []);
-  // The root config already lists tools/covered, so that package's own config is not added. The root
-  // joins as its folder, which keeps its config to the files inside it.
-  assert.deepEqual(target.configs, [root, path.join(root, 'packages', 'typed', 'tsconfig.json')]);
+  // The root joins as its folder, but the tools package owns its listed TypeScript sources.
+  assert.deepEqual(target.configs, [
+    root,
+    path.join(root, 'packages', 'typed', 'tsconfig.json'),
+    path.join(root, 'tools', 'covered', 'tsconfig.json'),
+  ]);
   assert.deepEqual(target.standaloneFiles, [path.join(root, 'packages', 'plain', 'index.js')]);
   assert.equal(workspaceTarget({ project: root, workspace: [], fix: false, watch: true }, []), undefined);
 
@@ -665,6 +668,81 @@ test('a root config that leaves workspace packages out is checked beside the pac
     findingFiles(JSON.parse(reliability.stdout).findings).filter((entry) => entry.endsWith('swallowed-error')),
     ['packages/nested/tools/index.ts swallowed-error'],
   );
+});
+
+test('a root jsconfig leaves overlapping workspace sources to their own tsconfig', (context) => {
+  const resolver = 'packages/typed/src/resolver.ts';
+  const query = 'return this.repository.findUniqueOrThrow(id);';
+  const cached = 'return { id };';
+  const service = (details: string, fallback: string) => `
+    export class DetailsService {
+      constructor(private repository: { findUniqueOrThrow(id: string): Promise<unknown> }) {}
+      readDetails(id: string) { ${details} }
+      readFallback(id: string) { ${fallback} }
+    }
+  `;
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'jsconfig.json': {
+      compilerOptions: { paths: { 'app/service': ['./root-service.ts'] }, experimentalDecorators: true },
+    },
+    'root-service.ts': service(cached, query),
+    'root.js': syncReadSource,
+    'packages/typed/package.json': { name: 'typed' },
+    'packages/typed/tsconfig.json': {
+      compilerOptions: { paths: { 'app/service': ['./src/service.ts'] }, experimentalDecorators: true },
+      include: ['src'],
+    },
+    'packages/typed/excluded.ts': syncReadSource,
+    'packages/invalid/package.json': { name: 'invalid' },
+    'packages/invalid/tsconfig.json': '{"compilerOptions":',
+    'packages/invalid/source.ts': syncReadSource,
+    'packages/typed/src/service.ts': service(query, cached),
+    [resolver]: `import { DetailsService } from 'app/service';
+declare function ResolveField(): MethodDecorator;
+declare function Parent(): ParameterDecorator;
+export class UserResolver {
+  constructor(private readonly detailsService: DetailsService) {}
+  @ResolveField()
+  details(@Parent() user: { id: string }) {
+    return this.detailsService.readDetails(user.id);
+  }
+  @ResolveField()
+  fallback(@Parent() user: { id: string }) {
+    return this.detailsService.readFallback(user.id);
+  }
+}
+`,
+  });
+  function resolverLines(findings: readonly Finding[]) {
+    return findings
+      .filter((finding) => finding.file === resolver && finding.ruleId === 'graphql-n-plus-one-resolver')
+      .map(({ line }) => line);
+  }
+  for (const engine of nativeSkip ? ['js'] : ['js', 'native']) {
+    const scoped = loadwise(root, 'perf', '-p', 'packages/typed/tsconfig.json', '--engine', engine, '--json');
+    assert.equal(scoped.code, 1, scoped.stderr);
+    assert.deepEqual(resolverLines(JSON.parse(scoped.stdout).findings), [8], engine);
+    const explicit = loadwise(root, 'perf', '-p', 'jsconfig.json', '--engine', engine, '--json');
+    assert.equal(explicit.code, 1, explicit.stderr);
+    assert.deepEqual(resolverLines(JSON.parse(explicit.stdout).findings), [12], engine);
+    const whole = loadwise(root, 'perf', '-p', '.', '--engine', engine, '--json');
+    assert.equal(whole.code, 1, whole.stderr);
+    const { findings } = JSON.parse(whole.stdout);
+    assert.deepEqual(resolverLines(findings), [8], engine);
+    assert.deepEqual(
+      findingFiles(findings.filter(({ ruleId }: Finding) => ruleId === 'node-sync-fs-in-async')),
+      [
+        'packages/invalid/source.ts node-sync-fs-in-async',
+        'packages/typed/excluded.ts node-sync-fs-in-async',
+        'root.js node-sync-fs-in-async',
+      ],
+      engine,
+    );
+  }
+  const combined = loadwise(root, 'check', '--only', 'perf,rel,sec', '--json');
+  assert.equal(combined.code, 1, combined.stderr);
+  assert.deepEqual(resolverLines(JSON.parse(combined.stdout).performance.findings), [8]);
 });
 
 test('a root tsconfig that excludes configless packages still has their JavaScript checked', (context) => {
