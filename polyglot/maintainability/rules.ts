@@ -7,6 +7,7 @@ interface RuleMatcher {
   any?: RuleMatcher[];
   has?: RuleMatcher;
   inside?: RuleMatcher;
+  follows?: RuleMatcher;
   field?: string;
   regex?: string;
   matches?: string;
@@ -214,8 +215,23 @@ function parameterRules(language: string, parser: string) {
     // method may get its first argument from a receiver or a decorator.
     owner.not = { inside: { kind: 'class_definition', stopBy: { kind: 'function_definition' } } };
   } else if (language === 'Rust') {
+    // Trait methods and foreign-ABI exports (`extern "C"`, `#[no_mangle]`, `#[export_name]`, JNI entry points) have
+    // signatures fixed by a contract outside the function.
+    const attributeOrComment = kinds(['attribute_item', 'line_comment', 'block_comment']);
     owner.not = {
-      inside: { kind: 'impl_item', stopBy: { kind: 'impl_item' }, has: { field: 'trait', regex: /\S/.source } },
+      any: [
+        {
+          inside: { kind: 'impl_item', stopBy: { kind: 'impl_item' }, has: { field: 'trait', regex: /\S/.source } },
+        },
+        { has: { kind: 'function_modifiers', has: { kind: 'extern_modifier' } } },
+        {
+          follows: {
+            kind: 'attribute_item',
+            regex: /^#\s*\[\s*(?:unsafe\s*\(\s*)?(?:no_mangle|export_name)\b/.source,
+            stopBy: { not: attributeOrComment },
+          },
+        },
+      ],
     };
   } else if (language === 'Java') {
     owner.not = { has: { kind: 'modifiers', regex: /@(?:java\.lang\.)?Override\b/.source } };
