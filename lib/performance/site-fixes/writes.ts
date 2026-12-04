@@ -8,6 +8,7 @@ import {
   isPlainReference,
   requireReview,
 } from './helpers.js';
+import { withoutParentheses } from '../../shared/analysis/ast-helpers.js';
 import type {
   CallExpression,
   Expression,
@@ -44,12 +45,6 @@ interface NestedRewriteInput {
   clients: Expression[];
   indentation: string;
   unit: string;
-}
-
-function withoutParentheses(node: Expression): Expression {
-  let current = node;
-  while (current && ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
 }
 
 function outsideParentheses(node: Node): Node {

@@ -361,4 +361,5 @@ export {
   clauseCount,
   readableCondition,
   canHoist,
+  withoutParentheses,
 };
