@@ -120,3 +120,66 @@ test('a forced low threshold batches the config, notes it and keeps the findings
   assert.deepEqual(batched.findings, whole.findings);
   assert.ok(whole.findings.length > 0);
 });
+
+test('planBatches accounts for retainedBytes and splits inputs to stay within the budget', () => {
+  const inputs = ['/repo/a/one.ts', '/repo/b/one.ts'];
+  const batches = planBatches({
+    inputs,
+    sizeOf: (file) => sizes[file] ?? 0,
+    packageOf,
+    limit: 25,
+    retainedBytes: 15,
+  });
+  assert.deepEqual(batches, [['/repo/a/one.ts'], ['/repo/b/one.ts']]);
+});
+
+test('batched configs include project-wide fact files in every batch as non-reporting roots and warn on oversized retained roots', (context) => {
+  const root = tempDirectory(context, 'loadwise-batch-facts-');
+  fs.mkdirSync(path.join(root, 'alpha'), { recursive: true });
+  fs.mkdirSync(path.join(root, 'beta'), { recursive: true });
+  fs.writeFileSync(path.join(root, 'alpha', 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'beta', 'package.json'), '{}');
+  fs.writeFileSync(
+    path.join(root, 'alpha', 'security.ts'),
+    "import helmet from 'helmet';\nexport function setup(app: any) { app.use(helmet()); }\n",
+  );
+  fs.writeFileSync(
+    path.join(root, 'beta', 'server.ts'),
+    "import express from 'express';\nexport const app = express();\napp.listen(3000);\n",
+  );
+  fs.writeFileSync(path.join(root, 'types.d.ts'), 'declare module "helmet";\ndeclare module "express";\n');
+  fs.writeFileSync(
+    path.join(root, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { target: 'ES2022', module: 'NodeNext', skipLibCheck: true, types: [] } }),
+  );
+
+  const seenProgramFiles: string[][] = [];
+  const inspectBatches: SourceAnalyzer = {
+    pillar: 'security',
+    analyzeFile: (program, source) => {
+      seenProgramFiles.push(
+        (program.getSourceFiles?.() ?? [])
+          .filter((file) => !file.isDeclarationFile)
+          .map((file) => path.basename(file.fileName))
+          .sort(),
+      );
+      return [{ file: source.fileName, line: 1, column: 1, ruleId: 'seen', message: path.basename(source.fileName) }];
+    },
+  };
+
+  const notes: string[] = [];
+  const error = console.error;
+  console.error = (message?: unknown) => void notes.push(String(message));
+  context.after(() => (console.error = error));
+  const result = withBatchLimit('50', () =>
+    analyzeSources({ project: path.join(root, 'tsconfig.json'), files: [], analyzers: [inspectBatches] }),
+  );
+  console.error = error;
+
+  assert.equal(result.batchedConfigs?.[0].batches, 2);
+  assert.equal(result.findings.length, 2);
+  assert.ok(seenProgramFiles.every((files) => files.includes('security.ts')));
+  assert.ok(
+    notes.some((line) => /retained declarations and project-wide roots .* exceed the .* batch budget/.test(line)),
+  );
+});

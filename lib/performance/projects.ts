@@ -10,7 +10,14 @@ import { analyzeFile as analyzeAccessibilityFile } from '../accessibility/analyz
 import { sourcePillarOf } from '../shared/rule-registry.js';
 import { withoutEmitOptions } from './cli/emit-options.js';
 import { cacheFileText, cachePathTest, canonicalFileName, maximumCachedCharacters } from './probe-caches.js';
-import { batchRoots, batchSourceBytes, packageDirectoryFinder, planBatches, sourceBytes } from './program-batches.js';
+import {
+  batchRoots,
+  batchSourceBytes,
+  isProjectFactFile,
+  packageDirectoryFinder,
+  planBatches,
+  sourceBytes,
+} from './program-batches.js';
 import { analyzesSchemaTooling, schemaToolingTracker } from './analysis/schema-tooling.js';
 import {
   collectUninstalledDependencies,
@@ -478,16 +485,19 @@ function scanSources({
     const inputs = roots.filter((filename: string) => isSourceInput(filename) && analyzes(filename));
     if (!inputs.length) return;
     const settings = { ...withoutEmitOptions(options), ...analysisOptions };
-    const batches = config ? batchedInputs(inputs, config) : [inputs];
     const allInputs = new Set(inputs);
+    const { batches, retainedFacts } = config
+      ? batchedInputs(roots, inputs, allInputs, config)
+      : { batches: [inputs], retainedFacts: new Set<string>() };
     for (const batch of batches) {
       const program = ts.createProgram(
-        batches.length > 1 ? batchRoots(roots, allInputs, new Set(batch)) : roots,
+        batches.length > 1 ? batchRoots(roots, allInputs, new Set(batch), retainedFacts) : roots,
         settings,
         createHost(settings, sharedLibs, probes, workspacePackages, findWorkspaceEntry),
       );
-      // Schema tooling needs every use of a function, which one batch cannot prove; its advisories stay normal.
-      if (batches.length === 1) schemaTooling.record(program, usesReferences);
+      // Schema tooling needs every use of a function, which one batch cannot prove; its advisories stay normal,
+      // but batched programs still record their uses so demotions from other configs are cleared.
+      schemaTooling.record(program, usesReferences || batches.length > 1);
       const { findings: programFindings } = analyzeProgram({
         program,
         inputs: batch,
@@ -507,12 +517,35 @@ function scanSources({
   }
 
   // Only a config too large for one program is split; everything smaller stays a single program.
-  function batchedInputs(inputs: string[], config: string): string[][] {
+  function batchedInputs(
+    roots: readonly string[],
+    inputs: string[],
+    allInputs: ReadonlySet<string>,
+    config: string,
+  ): { batches: string[][]; retainedFacts: Set<string> } {
+    const limit = batchSourceBytes();
+    const readText = probes.readFile ?? ts.sys.readFile;
+    const retainedFacts = new Set<string>();
+    let inputBytes = 0;
+    let nonInputBytes = 0;
+    for (const file of roots) {
+      const bytes = sourceBytes(file);
+      if (allInputs.has(file)) inputBytes += bytes;
+      else nonInputBytes += bytes;
+    }
+    if (inputBytes + nonInputBytes > limit) {
+      for (const file of inputs) {
+        if (isProjectFactFile(file, readText)) retainedFacts.add(file);
+      }
+    }
+    let retainedBytes = nonInputBytes;
+    for (const file of retainedFacts) retainedBytes += sourceBytes(file);
     const batches = planBatches({
       inputs,
       sizeOf: sourceBytes,
       packageOf: findPackageDirectory,
-      limit: batchSourceBytes(),
+      limit,
+      retainedBytes,
     });
     if (batches.length > 1) {
       const name = relativeToWorkingDirectory(config);
@@ -520,8 +553,15 @@ function scanSources({
       console.error(
         `Note: ${name}: analysed in ${batches.length} batches to fit memory; cross-file findings between batches may be missing.`,
       );
+      if (retainedBytes >= limit) {
+        const retainedMb = (retainedBytes / (1024 * 1024)).toFixed(1);
+        const limitMb = (limit / (1024 * 1024)).toFixed(1);
+        console.error(
+          `Note: ${name}: retained declarations and project-wide roots (${retainedMb} MB) exceed the ${limitMb} MB batch budget; memory use may exceed the target.`,
+        );
+      }
     }
-    return batches;
+    return { batches, retainedFacts };
   }
 
   function visitConfig(filename: string, scope?: string, companion?: boolean, explicit?: boolean): void {

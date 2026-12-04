@@ -17,17 +17,36 @@ interface BatchPlanInput {
   /** The nearest package.json directory of a file, so a package's files stay together. */
   packageOf(file: string): string;
   limit: number;
+  /** Bytes of non-batch roots retained in every batch program (declarations, out-of-scope, fact files). */
+  retainedBytes?: number;
 }
 
-// Splits `inputs` into consecutive batches of at most `limit` bytes of source. Files are grouped by
-// package directory (sorted), so cross-file facts inside a package mostly stay inside one batch;
-// a package larger than the limit is cut along its sorted file order. A single input is never split
-// from itself, and input under the limit stays one batch.
-function planBatches({ inputs, sizeOf, packageOf, limit }: BatchPlanInput): string[][] {
+const projectFactPatterns: readonly RegExp[] = [
+  /['"](?:express-rate-limit|rate-limiter-flexible|express-slow-down|@fastify\/rate-limit|fastify-rate-limit|hono-rate-limiter|@nestjs\/throttler)['"]/,
+  /['"](?:helmet|@fastify\/helmet|fastify-helmet|koa-helmet|lusca)(?:\/[^'"]*)?['"]/,
+  /x-content-type-options|strict-transport-security/i,
+  /['"]express-async-(?:errors|handler)['"]/,
+  /\bValidationPipe\b/,
+  /\b_id\s*:\s*(?:\{[^{}]*\btype\s*:\s*)?(?:(?:mongoose\.)?(?:Schema\.Types\.)?String\b|['"]String['"])/,
+  /\b(?:toJSON|toObject)\s*:|\.set\(\s*['"](?:toJSON|toObject)['"]|\bmethods\.(?:toJSON|toObject)\b/,
+  /\b(?:bootstrapApplication|provideZonelessChangeDetection|provideExperimentalZonelessChangeDetection|provideZoneChangeDetection)\b/,
+];
+
+function isProjectFactFile(file: string, readFile: (filename: string) => string | undefined): boolean {
+  const text = readFile(file);
+  return text !== undefined && projectFactPatterns.some((pattern) => pattern.test(text));
+}
+
+// Splits `inputs` into consecutive batches so each batch plus `retainedBytes` fits within `limit`.
+// Files are grouped by package directory (sorted), so cross-file facts inside a package mostly stay
+// inside one batch; a package larger than the budget is cut along its sorted file order. A single
+// input is never split from itself, and input under the budget stays one batch.
+function planBatches({ inputs, sizeOf, packageOf, limit, retainedBytes = 0 }: BatchPlanInput): string[][] {
   const sizes = new Map(inputs.map((file) => [file, sizeOf(file)]));
   let total = 0;
   for (const size of sizes.values()) total += size;
-  if (total <= limit) return [[...inputs]];
+  if (total + retainedBytes <= limit) return [[...inputs]];
+  const batchLimit = retainedBytes < limit ? limit - retainedBytes : Math.max(1, Math.floor(limit / 4));
 
   const byPackage = new Map<string, string[]>();
   for (const file of inputs) {
@@ -46,7 +65,7 @@ function planBatches({ inputs, sizeOf, packageOf, limit }: BatchPlanInput): stri
   };
   const add = (file: string) => {
     const size = sizes.get(file) ?? 0;
-    if (current.length && currentBytes + size > limit) flush();
+    if (current.length && currentBytes + size > batchLimit) flush();
     current.push(file);
     currentBytes += size;
   };
@@ -56,7 +75,7 @@ function planBatches({ inputs, sizeOf, packageOf, limit }: BatchPlanInput): stri
     let groupBytes = 0;
     for (const file of group) groupBytes += sizes.get(file) ?? 0;
     // A package that fits whole starts a fresh batch rather than straddling two.
-    if (groupBytes <= limit && currentBytes + groupBytes > limit) flush();
+    if (groupBytes <= batchLimit && currentBytes + groupBytes > batchLimit) flush();
     for (const file of group.sort(compare)) add(file);
   }
   flush();
@@ -78,13 +97,18 @@ function packageDirectoryFinder(fileExists: (filename: string) => boolean): (fil
 }
 
 // The roots of one batch's program: every root that is not an analysed input (declarations, files
-// outside scope) plus this batch's inputs.
-function batchRoots(roots: readonly string[], allInputs: ReadonlySet<string>, batch: ReadonlySet<string>): string[] {
-  return roots.filter((file) => !allInputs.has(file) || batch.has(file));
+// outside scope), any project-wide fact files, plus this batch's inputs.
+function batchRoots(
+  roots: readonly string[],
+  allInputs: ReadonlySet<string>,
+  batch: ReadonlySet<string>,
+  retainedFacts?: ReadonlySet<string>,
+): string[] {
+  return roots.filter((file) => !allInputs.has(file) || batch.has(file) || Boolean(retainedFacts?.has(file)));
 }
 
 function sourceBytes(file: string): number {
   return ts.sys.getFileSize?.(file) ?? 0;
 }
 
-export { batchRoots, batchSourceBytes, packageDirectoryFinder, planBatches, sourceBytes };
+export { batchRoots, batchSourceBytes, isProjectFactFile, packageDirectoryFinder, planBatches, sourceBytes };
