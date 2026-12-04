@@ -836,37 +836,63 @@ test('dom-layout-thrashing makes a measured text binary probe contextual without
     }
     return result;
   }`;
-  const [probe] = only(source, 'dom-layout-thrashing', 'layout.ts');
-  assert.match(requireContextualReason(probe), /measurement selects the next/);
-  if (process.env.PERF_CHECK_TEST_NATIVE === '1') {
-    const { withNativeFixture } = await import('../native-fixture.js');
-    withNativeFixture(
+  const halfOpen = source.replace('lo <= hi', 'lo < hi').replace('hi = mid - 1', 'hi = mid');
+  const contextual = [
+    source,
+    source.replace('let lo = 0;\n    let hi = text.length;', 'let lo = 0, hi = text.length;'),
+    source.replace('while (lo <= hi)', 'const setup = 12; while (lo <= hi)'),
+    ...['offsetWidth', 'clientWidth', 'scrollWidth'].map((metric) =>
+      source.replace('getBoundingClientRect().width', metric),
+    ),
+    halfOpen,
+  ];
+  const firm = [
+    source.replace('lo = mid + 1', 'lo = mid'),
+    source.replace('hi = mid - 1', 'hi = mid'),
+    source.replace('measured <= x', 'mid <= x'),
+    source.replace('probe.getBoundingClientRect()', 'other.getBoundingClientRect()'),
+    source.replace('probe.getBoundingClientRect().width', 'other.offsetWidth'),
+    source.replace('const measured', 'other.style.width = "1px"; const measured'),
+    source.replace('let result = 0;', 'let result = 0; hi = Infinity;'),
+    source.replace('let result = 0;', 'let result = 0; const setup = (hi = Infinity);'),
+    source.replace('let result = 0;', 'let result = 0; const setup = other.offsetWidth;'),
+  ];
+  const cases = [
+    ...contextual.map((code) => ({ code, expected: true })),
+    ...firm.map((code) => ({ code, expected: false })),
+  ];
+  const native = process.env.PERF_CHECK_TEST_NATIVE === '1' ? await import('../native-fixture.js') : undefined;
+
+  function assertDiagnostic(findings: readonly Pick<NodeFinding, 'message' | 'contextualReason'>[], expected: boolean) {
+    assert.equal(findings.length, 1);
+    const [finding] = findings;
+    if (expected) {
+      assert.match(finding.contextualReason ?? '', /measurement selects the next/);
+      assert.match(finding.message, /binary text search/i);
+      assert.doesNotMatch(finding.message, /Batch all DOM reads/);
+    } else {
+      assert.equal(finding.contextualReason, undefined);
+      assert.match(finding.message, /Batch all DOM reads/);
+    }
+  }
+
+  for (const { code, expected } of cases) {
+    assertDiagnostic(only(code, 'dom-layout-thrashing', 'layout.ts'), expected);
+    native?.withNativeFixture(
       'layout.ts',
-      { 'layout.ts': source },
+      { 'layout.ts': code },
       (program, file) => {
-        const reasons: (string | undefined)[] = [];
+        const findings: Pick<NodeFinding, 'message' | 'contextualReason'>[] = [];
         const context = createRuleContext(program, {
-          report(_node, rule, _message, reason) {
-            if (rule === 'dom-layout-thrashing') reasons.push(reason);
+          report(_node, rule, message, contextualReason) {
+            if (rule === 'dom-layout-thrashing') findings.push({ message, contextualReason });
           },
         });
         checkFrontendFile(file, context);
-        assert.equal(reasons.length, 1);
-        assert.match(reasons[0] ?? '', /measurement selects the next/);
+        assertDiagnostic(findings, expected);
       },
       ['es2022', 'dom'],
     );
-  }
-  for (const variant of [
-    source.replace('lo = mid + 1', 'lo = mid'),
-    source.replace('measured <= x', 'mid <= x'),
-    source.replace('probe.getBoundingClientRect()', 'other.getBoundingClientRect()'),
-    source.replace('const measured', 'other.style.width = "1px"; const measured'),
-    source.replace('let result = 0;', 'let result = 0; hi = Infinity;'),
-  ]) {
-    const [firm] = only(variant, 'dom-layout-thrashing', 'layout.ts');
-    assert.ok(firm);
-    assert.equal(firm.contextualReason, undefined);
   }
 });
 

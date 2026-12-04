@@ -1,7 +1,7 @@
 import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { ts } from '../engine/compiler.js';
 import type { CheckerAdapter } from '../../shared/types.js';
-import type { Expression, Node, Statement, WhileStatement } from 'typescript';
+import type { Expression, Node, Statement, VariableDeclaration, WhileStatement } from 'typescript';
 
 function isAscendingComparison(kind: number): boolean {
   return kind === ts.SyntaxKind.LessThanToken || kind === ts.SyntaxKind.LessThanEqualsToken;
@@ -26,9 +26,22 @@ function numberIs(node: Node, value: string): boolean {
 function variable(statement: Statement, constant = false) {
   if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return;
   if (constant && (statement.declarationList.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return;
-  const [binding] = statement.declarationList.declarations;
+  return bindingValue(statement.declarationList.declarations[0]);
+}
+
+function bindingValue(binding: VariableDeclaration) {
   const name = nameOf(binding.name);
   if (name && binding.initializer) return { name, value: ts.skipOuterExpressions(binding.initializer) };
+}
+
+function isPureLiteralSetup(value: Expression): boolean {
+  return (
+    ts.isNumericLiteral(value) ||
+    ts.isStringLiteralLike(value) ||
+    value.kind === ts.SyntaxKind.TrueKeyword ||
+    value.kind === ts.SyntaxKind.FalseKeyword ||
+    value.kind === ts.SyntaxKind.NullKeyword
+  );
 }
 
 function binary(node: Node, kind: number) {
@@ -59,9 +72,14 @@ function intervalStart(loop: WhileStatement, lower: string, upper: string, check
   const previous = loop.parent.statements.indexOf(loop);
   const bindings = new Map<string, Expression>();
   for (let index = previous - 1; index >= 0 && !(bindings.has(lower) && bindings.has(upper)); index--) {
-    const binding = variable(loop.parent.statements[index]);
-    if (!binding || (binding.name !== lower && binding.name !== upper && !numberIs(binding.value, '0'))) return;
-    bindings.set(binding.name, binding.value);
+    const next = loop.parent.statements[index];
+    if (!ts.isVariableStatement(next) || (next.declarationList.flags & ts.NodeFlags.BlockScoped) === 0) return;
+    for (const declaration of next.declarationList.declarations) {
+      const binding = bindingValue(declaration);
+      if (!binding || bindings.has(binding.name)) return;
+      if (binding.name !== lower && binding.name !== upper && !isPureLiteralSetup(binding.value)) return;
+      bindings.set(binding.name, binding.value);
+    }
   }
   const first = bindings.get(lower);
   const last = bindings.get(upper);
@@ -103,9 +121,7 @@ function movedBound(branch: Statement, midpoint: string, outputs: ReadonlySet<st
   const last = statements.at(-1);
   if (!last || !ts.isExpressionStatement(last)) return;
   const assignment = binary(last.expression, ts.SyntaxKind.EqualsToken);
-  if (!assignment || !ts.isBinaryExpression(assignment.right)) return;
-  const { left, right, operatorToken } = assignment.right;
-  if (nameOf(left) !== midpoint || !numberIs(right, '1')) return;
+  if (!assignment) return;
   if (statements.length === 2) {
     const [before] = statements;
     const store = ts.isExpressionStatement(before) && binary(before.expression, ts.SyntaxKind.EqualsToken);
@@ -114,8 +130,20 @@ function movedBound(branch: Statement, midpoint: string, outputs: ReadonlySet<st
   }
   const target = nameOf(assignment.left);
   if (!target) return;
+  if (nameOf(assignment.right) === midpoint) return '=' + target;
+  if (!ts.isBinaryExpression(assignment.right)) return;
+  const { left, right, operatorToken } = assignment.right;
+  if (nameOf(left) !== midpoint || !numberIs(right, '1')) return;
   if (operatorToken.kind === ts.SyntaxKind.PlusToken) return '+' + target;
   if (operatorToken.kind === ts.SyntaxKind.MinusToken) return '-' + target;
+}
+
+function measuredReceiver(value: Expression, layoutRead: Node): string | undefined {
+  if (!ts.isPropertyAccessExpression(value)) return;
+  if (value === layoutRead) return nameOf(value.expression);
+  if (!['width', 'height'].includes(value.name.text) || value.expression !== layoutRead) return;
+  if (ts.isCallExpression(layoutRead) && ts.isPropertyAccessExpression(layoutRead.expression))
+    return nameOf(layoutRead.expression.expression);
 }
 
 // The next prefix cannot be chosen until the current prefix is measured, and the interval halves.
@@ -138,10 +166,7 @@ export function isMeasuredTextBinaryProbe(loop: Node, layoutRead: Node, checker:
     return false;
   const receiver = prefixWrite(write, start.text, midpoint.name);
   const measured = variable(read, true);
-  if (!receiver || !measured || !ts.isPropertyAccessExpression(measured.value)) return false;
-  if (!['width', 'height'].includes(measured.value.name.text) || measured.value.expression !== layoutRead) return false;
-  if (!ts.isCallExpression(layoutRead) || !ts.isPropertyAccessExpression(layoutRead.expression)) return false;
-  if (nameOf(layoutRead.expression.expression) !== receiver) return false;
+  if (!receiver || !measured || measuredReceiver(measured.value, layoutRead) !== receiver) return false;
   if (!ts.isIfStatement(decision) || !decision.elseStatement || !ts.isBinaryExpression(decision.expression))
     return false;
   const comparison = decision.expression;
@@ -154,5 +179,9 @@ export function isMeasuredTextBinaryProbe(loop: Node, layoutRead: Node, checker:
     movedBound(decision.thenStatement, midpoint.name, outputs),
     movedBound(decision.elseStatement, midpoint.name, outputs),
   ];
-  return updates.includes('+' + lower) && updates.includes('-' + upper);
+  // hi = mid shrinks a half-open interval, but a closed interval can stall when lo === hi.
+  const upperShrinks =
+    updates.includes('-' + upper) ||
+    (condition.operatorToken.kind === ts.SyntaxKind.LessThanToken && updates.includes('=' + upper));
+  return updates.includes('+' + lower) && upperShrinks;
 }
