@@ -239,9 +239,8 @@ export async function checkCode(
       markupFiles,
     });
   if (values.watch) return watchSource(values, policyFilename, policyForSettings, policy);
-  const editorScan = isEditorScan();
   const markupInput = { values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 };
-  const markup = markupForSourceScan(markupInput, pillar.command, editorScan);
+  const markup = markupForSourceScan(markupInput, pillar.command, isEditorScan());
   const scanned = await scanSource({
     values,
     positionals,
@@ -274,7 +273,7 @@ export async function checkCode(
   // The editor's reporter shows every pillar the pass found; the terminal report shows this checker's.
   if (report === printResult) result.findings = takePillar(result.findings, pillar.jsonKey);
   // The editor runs accessibility's markup pass after template changes, separately from the TS watcher.
-  if (pillar.command === 'a11y' && editorScan) appendMarkupFindings(result, markupScan(markupInput, 'perf'));
+  if (pillar.command === 'a11y' && isEditorScan()) appendMarkupFindings(result, markupScan(markupInput, 'perf'));
   const code = await reportSourceResult({
     ...scanned,
     values,
