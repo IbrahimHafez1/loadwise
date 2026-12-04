@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
 import type { SourceFile } from 'typescript';
 import { withSyntax } from '../../lib/performance/engine/compiler.js';
 import { adaptProgram } from '../../lib/performance/engine/native-checker.js';
@@ -402,4 +403,95 @@ test('switch-not-exhaustive reports a read that runs before every write', () => 
     `${declared} (() => { if (ready) value = 1; else value = 2; console.log(value); })(); }`,
   ];
   for (const source of quiet) assert.deepEqual(scan(source), [], source);
+});
+
+function scanFile(files: Readonly<Record<string, string>>, fileName: string): Finding[] {
+  const check = (program: ProgramAdapter) => {
+    const sourceFile = program.getSourceFiles?.().find((file) => path.basename(file.fileName) === fileName);
+    assert.ok(sourceFile);
+    return checkSwitchExhaustive(sourceFile, fileName, program.getTypeChecker());
+  };
+  return withProgram('', files, check, { jsx: ts.JsxEmit.Preserve });
+}
+
+test('switch-not-exhaustive accepts a declared return type that admits undefined', () => {
+  const source = (returnType: string, modifier = '') =>
+    lines(
+      "type Key = 'a' | 'b' | 'c';",
+      `export ${modifier}function label(key: Key)${returnType} {`,
+      "  switch (key) { case 'a': return 'A'; case 'b': return 'B'; }",
+      '}',
+    );
+  for (const quiet of [
+    source(': string | undefined'),
+    source(': string | void'),
+    source(': Promise<string | undefined>', 'async '),
+  ]) {
+    assert.deepEqual(scan(quiet), [], quiet);
+  }
+  for (const reported of [source(''), source(': string | null'), source(': Promise<string>', 'async ')]) {
+    assert.equal(scan(reported)[0]?.ruleId, 'switch-not-exhaustive', reported);
+  }
+  // An unresolved import makes the union `any`; the annotation still says undefined is meant.
+  const unresolved = "import type { Label } from 'missing-labels';\n" + source(': Label | undefined');
+  assert.deepEqual(scan(unresolved.replaceAll("'A'", '({} as Label)')), [], unresolved);
+});
+
+test('switch-not-exhaustive keeps argument bounds when a case passes the receiver on', () => {
+  const source = (body: string) =>
+    lines(
+      "type Action = 'env' | 'package' | 'wiring';",
+      'declare function handOff(opts: { action: Action }): number;',
+      'function apply(opts: { action: Action }) {',
+      body,
+      '}',
+      "export const run = () => { for (const action of ['env', 'package'] as const) apply({ action }); };",
+    );
+  const inCase = "  switch (opts.action) { case 'env': return 1; case 'package': return handOff(opts); }";
+  assert.deepEqual(scan(source(inCase)), []);
+  const before = `  handOff(opts);\n${inCase}`;
+  assert.equal(scan(source(before))[0]?.ruleId, 'switch-not-exhaustive');
+  const assigning =
+    "switch (opts.action) { case 'env': value = 1; break; case 'package': value = handOff(opts); break; }";
+  const looped = `  let value: number;\n  for (let i = 0; i < 2; i++) { ${assigning} }\n  return value;`;
+  assert.equal(scan(source(looped))[0]?.ruleId, 'switch-not-exhaustive');
+  assert.deepEqual(scan(source(`  let value: number;\n  ${assigning}\n  return value;`)), []);
+});
+
+test('switch-not-exhaustive ignores an unset value rendered as a JSX child', () => {
+  const view = (usage: string) => ({
+    'view.tsx': lines(
+      'declare namespace JSX { interface Element {} interface IntrinsicElements { p: { title?: string } } }',
+      "type Role = 'admin' | 'member' | 'guest';",
+      'export function Note({ role }: { role: Role }) {',
+      '  let note;',
+      "  switch (role) { case 'admin': note = 'Admins'; break; case 'member': note = 'Members'; break; }",
+      `  return ${usage};`,
+      '}',
+    ),
+  });
+  assert.deepEqual(scanFile(view('<p>{note}</p>'), 'view.tsx'), []);
+  assert.equal(scanFile(view('<p title={note}>x</p>'), 'view.tsx')[0]?.ruleId, 'switch-not-exhaustive');
+  assert.equal(scanFile(view('<p>{note.length}</p>'), 'view.tsx')[0]?.ruleId, 'switch-not-exhaustive');
+});
+
+test('switch-not-exhaustive uses an imported readonly array as the reachable members', () => {
+  const files = (declaration: string) => ({
+    'order.ts': lines("export type Action = 'env' | 'package' | 'wiring';", declaration),
+    'apply.ts': lines(
+      "import { order, type Action } from './order.js';",
+      'function apply(opts: { action: Action }) {',
+      "  switch (opts.action) { case 'env': return 1; case 'package': return 2; }",
+      '}',
+      'export function run() { for (const action of order) apply({ action }); }',
+    ),
+  });
+  assert.deepEqual(scanFile(files("export const order: readonly Action[] = ['env', 'package'];"), 'apply.ts'), []);
+  for (const declaration of [
+    "export const order: readonly Action[] = ['env', 'wiring'];",
+    "export const order: Action[] = ['env', 'package'];",
+    "export let order: readonly Action[] = ['env', 'package'];",
+  ]) {
+    assert.equal(scanFile(files(declaration), 'apply.ts')[0]?.ruleId, 'switch-not-exhaustive', declaration);
+  }
 });

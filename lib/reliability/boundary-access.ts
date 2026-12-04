@@ -487,22 +487,27 @@ function isCaughtBy(parent: Node, child: Node): boolean {
 }
 
 // An enclosing try/catch (inside the same function), an enclosing condition that checks the subject, or an
-// earlier `if (!subject) return` keeps absent data from reaching the read.
+// earlier `if (!subject) return` keeps absent data from reaching the read. For a const alias such as
+// `const user = res.data.me`, a guard on `res.data.me` around the declaration covers the alias too.
 function isGuarded(
-  access: AccessExpression,
+  read: Node,
   subject: Expression,
   sourceFile: SourceFile,
   checker: CheckerAdapter,
+  aliasDepth = 0,
 ): boolean {
   const guardSubject = { ...guardSubjectOf(subject, sourceFile), checker };
   let insideSameFunction = true;
-  for (let child: Node = access, parent = access.parent; parent; child = parent, parent = parent.parent) {
+  for (let child: Node = read, parent = read.parent; parent; child = parent, parent = parent.parent) {
     if (insideSameFunction && isCaughtBy(parent, child)) return true;
     if (conditionGuards(parent, child, guardSubject, sourceFile)) return true;
     if (precedingStatementGuards(parent, child, guardSubject, sourceFile)) return true;
     if (ts.isFunctionLike(parent)) insideSameFunction = false;
   }
-  return false;
+  const alias = withoutParentheses(subject);
+  if (aliasDepth >= MAX_ALIAS_DEPTH || !ts.isIdentifier(alias)) return false;
+  const initializer = constInitializer(alias, checker);
+  return initializer !== undefined && isGuarded(initializer, initializer, sourceFile, checker, aliasDepth + 1);
 }
 
 function isUntypedReceiver(access: AccessExpression, checker: CheckerAdapter): boolean {
