@@ -8,11 +8,49 @@ type Message = { name: string; fields: Map<number, Field> };
 type Rpc = { name: string; offset: number };
 type ProtoImport = { filename: string; required: boolean };
 type Module = { imports: ProtoImport[]; messages: Message[]; enums: string[]; operations: Rpc[] };
-type Snapshot = { root: Module; messages: Set<string>; enums: Set<string>; unavailable: Set<string> };
+type Snapshot = {
+  root: Module;
+  messages: Set<string>;
+  enums: Set<string>;
+  unavailable: Set<string>;
+  missing: Set<string>;
+};
 type ReadProto = (side: ContractSide, file: string) => string | null;
 type HasProto = (side: ContractSide, file: string) => boolean;
 type BlockKind = 'file' | 'message' | 'service' | 'unknown';
 type ProtoComparisonOptions = { movedRpcs?: ReadonlySet<string>; exists?: HasProto };
+
+const wellKnownProtos = new Map<string, { messages: readonly string[]; enums: readonly string[] }>([
+  ['google/protobuf/timestamp.proto', { messages: ['google.protobuf.Timestamp'], enums: [] }],
+  ['google/protobuf/duration.proto', { messages: ['google.protobuf.Duration'], enums: [] }],
+  ['google/protobuf/any.proto', { messages: ['google.protobuf.Any'], enums: [] }],
+  ['google/protobuf/empty.proto', { messages: ['google.protobuf.Empty'], enums: [] }],
+  [
+    'google/protobuf/struct.proto',
+    {
+      messages: ['google.protobuf.Struct', 'google.protobuf.Value', 'google.protobuf.ListValue'],
+      enums: ['google.protobuf.NullValue'],
+    },
+  ],
+  ['google/protobuf/field_mask.proto', { messages: ['google.protobuf.FieldMask'], enums: [] }],
+  [
+    'google/protobuf/wrappers.proto',
+    {
+      messages: [
+        'google.protobuf.DoubleValue',
+        'google.protobuf.FloatValue',
+        'google.protobuf.Int64Value',
+        'google.protobuf.UInt64Value',
+        'google.protobuf.Int32Value',
+        'google.protobuf.UInt32Value',
+        'google.protobuf.BoolValue',
+        'google.protobuf.StringValue',
+        'google.protobuf.BytesValue',
+      ],
+      enums: [],
+    },
+  ],
+]);
 
 const identifier = /^[a-z_][a-z0-9_]*$/i;
 const rpcType = String.raw`(?:stream )?(?:\. )?[a-zA-Z_]\w*(?: \. [a-zA-Z_]\w*)*`;
@@ -147,6 +185,7 @@ function snapshot(side: ContractSide, file: string, text: string, read: ReadProt
   const messages = new Set(root.messages.map(({ name }) => name));
   const enums = new Set(root.enums);
   const unavailable = new Set<string>();
+  const missing = new Set<string>();
   const seen = new Set([file]);
   function visitImported(candidate: string, imported: string | null): void {
     if (imported === null) {
@@ -180,11 +219,18 @@ function snapshot(side: ContractSide, file: string, text: string, read: ReadProt
   }
   function visit(from: string, module: Module): void {
     for (const { filename, required } of module.imports) {
-      if (!resolveImport(from, filename) && required) unavailable.add(filename);
+      if (resolveImport(from, filename) || !required) continue;
+      const wellKnown = wellKnownProtos.get(filename);
+      if (wellKnown) {
+        wellKnown.messages.forEach((name) => messages.add(name));
+        wellKnown.enums.forEach((name) => enums.add(name));
+      } else {
+        missing.add(filename);
+      }
     }
   }
   visit(file, root);
-  return { root, messages, enums, unavailable };
+  return { root, messages, enums, unavailable, missing };
 }
 
 function wireType(snapshot: Snapshot, scope: string, type: string): string | undefined {
@@ -229,6 +275,7 @@ export function compareProtobuf(
       message: `Protobuf RPC ${rpc.name} was removed.`,
     });
   }
+  let hasUnresolvedTypeChange = false;
   for (const { name, fields } of before.root.messages) {
     const next = nextMessages.get(name);
     if (!next) continue;
@@ -237,7 +284,11 @@ export function compareProtobuf(
       if (!replacement) continue;
       const oldType = wireType(before, name, field.type);
       const newType = wireType(after, name, replacement.type);
-      if (!oldType || !newType || oldType === newType) continue;
+      if (!oldType || !newType) {
+        hasUnresolvedTypeChange ||= field.type !== replacement.type;
+        continue;
+      }
+      if (oldType === newType) continue;
       findings.push({
         ...newLocations.fromCharOffset(replacement.offset),
         ruleId: 'api-type-changed',
@@ -246,5 +297,15 @@ export function compareProtobuf(
       });
     }
   }
-  return { findings, unavailable: [...new Set([...before.unavailable, ...after.unavailable])] };
+  const missingOnOneSide = [
+    ...[...before.missing].filter((missingFile) => !after.missing.has(missingFile)),
+    ...[...after.missing].filter((missingFile) => !before.missing.has(missingFile)),
+  ];
+  const missingOnBothSides = hasUnresolvedTypeChange
+    ? [...before.missing].filter((missingFile) => after.missing.has(missingFile))
+    : [];
+  const unavailable = [
+    ...new Set([...before.unavailable, ...after.unavailable, ...missingOnOneSide, ...missingOnBothSides]),
+  ];
+  return { findings, unavailable };
 }
