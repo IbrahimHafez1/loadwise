@@ -11,6 +11,7 @@ import { terminalSafe } from '../system/terminal-safe.js';
 import type { Finding } from '../types.js';
 import type { FixScopeGuard } from './fix-scope.js';
 import { projectFileAccess } from './project-file-access.js';
+import { relativePosix } from '../system/posix-path.js';
 
 const debuggerRule = 'python-interactive-debugger';
 const sourceLimit = 16 * 1024;
@@ -160,7 +161,7 @@ async function previewPythonDebugger(
     source.toString('utf8', start, end) !== breakpoint
   )
     throw new Error('The parser byte range does not match the original Python source.');
-  const relative = path.relative(root, file).split(path.sep).join('/');
+  const relative = relativePosix(root, file);
   const change = { file: relative, line: finding.line, before: breakpoint, after: replacement };
   if (guard && !guard.allowsChange(change))
     throw new Error('The Python preview extends outside the verified changed lines or workspace.');

@@ -13,6 +13,7 @@ import type { FixEdit } from './fix-edits.js';
 import type { FolderState, ServerContext } from './language-server.js';
 import type { WorkspaceChange, WorkspaceFix } from './diagnostics.js';
 import type { DismissalEntry } from './types/dismissal.js';
+import { relativePosix } from '../shared/system/posix-path.js';
 
 interface FolderDismissal {
   folder: FolderState;
@@ -195,7 +196,7 @@ async function restore(context: ServerContext, restored: readonly FolderDismissa
 }
 
 function describe({ folder, entry }: FolderDismissal, index: number): string {
-  const file = path.relative(folder.root, entry.file).split(path.sep).join('/');
+  const file = relativePosix(folder.root, entry.file);
   const line = typeof entry.lineText === 'string' ? entry.lineText || '(blank line)' : 'Whole file';
   return (
     index +

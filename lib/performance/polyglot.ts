@@ -8,6 +8,7 @@ import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/a
 import { packagePath } from '../shared/package-root.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
 import type { AstGrepMatch } from './types/ast-grep-match.js';
+import { toPosixPath } from '../shared/system/posix-path.js';
 
 interface PolyglotFinding extends Finding {
   file: string;
@@ -90,7 +91,7 @@ function relativeToCwd(filePath: string): string {
   const cwd = process.cwd();
   const relative = path.relative(cwd, filePath);
   const normalized = relative.startsWith('..') ? (realRelativeToCwd(cwd, filePath) ?? relative) : relative;
-  return normalized.split(path.sep).join('/');
+  return toPosixPath(normalized);
 }
 
 // Best effort: a file deleted after the scanner reported it keeps its original spelling instead of failing the scan.

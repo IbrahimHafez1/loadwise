@@ -14,13 +14,14 @@ import {
   type WorkspaceDirectory,
 } from '../shared/workspaces.js';
 import { canonicalEditor, editorEnvironment, editorLauncher, isProduct } from './editor-launcher.js';
+import { relativePosix } from '../shared/system/posix-path.js';
 
 const usage = 'Usage: loadwise editor doctor [directory] [--workspace <name|path>] [--editor <name>] [--json]';
 const extensionId = 'ibrahimhafez1.loadwise';
 
 function displayPath(root: string, filename: string | undefined): string | null {
   if (!filename) return null;
-  const relative = path.relative(root, filename).split(path.sep).join('/');
+  const relative = relativePosix(root, filename);
   return path.isAbsolute(relative) || relative === '..' || relative.startsWith('../') ? '(outside project)' : relative;
 }
 

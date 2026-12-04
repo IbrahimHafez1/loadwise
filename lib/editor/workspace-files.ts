@@ -6,6 +6,7 @@ import { jinjaHtmlFile } from '../accessibility/jinja-template.js';
 import { dismissalsPath } from './dismissals.js';
 import { samePathSpelling } from './workspace-paths.js';
 import { isNamedConfigFile } from '../security/files/index.js';
+import { toPosixPath } from '../shared/system/posix-path.js';
 
 /** What a changed file means for the folder's scans. */
 type FileChangeKind = 'source' | 'config' | 'dismissals' | 'ignored';
@@ -50,7 +51,7 @@ const watchedGlobs = [
   '**/.env*',
   '**/*{Dockerfile,dockerfile}*',
   '**/*compose*.{yml,yaml}',
-  '**/' + dismissalsPath.split(path.sep).join('/'),
+  '**/' + toPosixPath(dismissalsPath),
 ];
 
 function suffixOf(filename: string): string {

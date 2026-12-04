@@ -16,6 +16,7 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, ModuleBinding, PerformanceRuleContext } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // The class or factory that creates a client for a driver, and the packages whose typings declare
 // it.
@@ -246,7 +247,7 @@ function cachedInitialization(node: Node, owner: RepeatOwner, checker: CheckerAd
 function verifiedDriver(target: Expression, driver: DriverSpec, checker: CheckerAdapter) {
   const declarations = checker.getTypeAtLocation(target).getSymbol()?.declarations;
   return declarations?.some((declaration) => {
-    const path = declaration.getSourceFile().fileName.replaceAll('\\', '/');
+    const path = normalizeSlashes(declaration.getSourceFile().fileName);
     const marker = '/node_modules/';
     const start = path.lastIndexOf(marker);
     if (start < 0) return false;

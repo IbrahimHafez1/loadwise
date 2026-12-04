@@ -11,6 +11,7 @@ import * as ts from 'typescript';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { workspaceGitEntries } from '../maintainability/cli/git-inventory.js';
 import { scopedWorkspaceDirectories, workspaceBoundary, workspaceBoundaryError } from './workspace-selection.js';
+import { normalizeSlashes, relativePosix } from './system/posix-path.js';
 
 export interface WorkspaceDirectory {
   name: string;
@@ -203,8 +204,7 @@ function expandPattern(
   target: string | undefined,
   resolvePath: WorkspacePath,
 ): Set<string> {
-  const segments = pattern
-    .replaceAll('\\', '/')
+  const segments = normalizeSlashes(pattern)
     .replace(/^\.\//, '')
     .replace(/\/+$/, '')
     .split('/')
@@ -470,9 +470,7 @@ function hasOwnEntry(manifest: Record<string, unknown> | undefined): boolean {
 }
 
 function workspaceFolderExclusions(directory: string, patterns: readonly string[]): string[] {
-  return packageDirectories(directory, patterns).map((folder) =>
-    path.relative(directory, folder).split(path.sep).join('/'),
-  );
+  return packageDirectories(directory, patterns).map((folder) => relativePosix(directory, folder));
 }
 
 type WorkspaceFileInventory = (directory: string, exclude?: readonly string[]) => readonly string[];

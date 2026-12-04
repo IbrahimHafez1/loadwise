@@ -3,6 +3,7 @@ import * as bundled from 'typescript';
 import type * as TypeScript from 'typescript';
 import type { SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // The CLI selects its compiler once, before running the shared source rules. ESM live bindings
 // let `withSyntax` temporarily swap `ts` (e.g. for site fixes that parse with bundled TypeScript)
@@ -43,8 +44,8 @@ function withSyntax<Result>(chosenSyntax: typeof TypeScript, fn: () => Result): 
 // location.
 let defaultLibraryFolder: string | undefined;
 function isBundledLibrary(fileName: string) {
-  defaultLibraryFolder ??= path.dirname(ts.getDefaultLibFilePath({})).replaceAll('\\', '/') + '/';
-  const normalized = fileName.replaceAll('\\', '/');
+  defaultLibraryFolder ??= normalizeSlashes(path.dirname(ts.getDefaultLibFilePath({}))) + '/';
+  const normalized = normalizeSlashes(fileName);
   return (
     normalized.startsWith(defaultLibraryFolder) &&
     /^lib\.[^/]*\.d\.ts$/.test(normalized.slice(defaultLibraryFolder.length))

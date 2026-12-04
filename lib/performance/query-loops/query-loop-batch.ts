@@ -5,6 +5,7 @@ import { isStandardArrayCall, outerExpression } from '../collections/repeated.js
 import type { CallExpression, Expression, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const elementMutators = new Set(['push', 'unshift', 'splice', 'fill', 'copyWithin']);
 
@@ -264,7 +265,7 @@ function isTypeormInProperty(value: Expression, owner: RepeatOwner, checker: Che
     !!declaredName &&
     !ts.isComputedPropertyName(declaredName) &&
     declaredName.text === 'In' &&
-    /\/node_modules\/typeorm\//.test(declaration.getSourceFile().fileName.replaceAll('\\', '/'))
+    /\/node_modules\/typeorm\//.test(normalizeSlashes(declaration.getSourceFile().fileName))
   );
 }
 

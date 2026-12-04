@@ -12,6 +12,7 @@ import { isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import { checkSwallowedErrors, swallowedErrorApplies } from './swallowed-errors.js';
 import { recordUnparsedFile } from '../shared/reporting/flow-skips.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
+import { normalizeSlashes, relativePosix } from '../shared/system/posix-path.js';
 
 const implementationFile = /(?<!\.d)\.[cm]?[jt]sx?$/i;
 
@@ -66,11 +67,11 @@ function checkStandaloneFile(absolute: string, skippedFiles: SkippedFile[]): Fin
     bundled.ScriptTarget.Latest,
     true,
   );
-  const relative = relativeToProject(absolute).replaceAll('\\', '/');
+  const relative = normalizeSlashes(relativeToProject(absolute));
   const diagnostics = sourceFile.parseDiagnostics ?? [];
   if (diagnostics.length) {
     if (!withSyntax(bundled, () => swallowedErrorApplies(sourceFile, relative))) return [];
-    const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
+    const file = relativePosix(process.cwd(), absolute);
     const positionOf = (start = 0) => sourceFile.getLineAndCharacterOfPosition(start);
     const failures = diagnostics.map(({ code, start }) => ({ code, line: positionOf(start).line }));
     recordUnparsedFile(skippedFiles, absolute, failures, (index) => {

@@ -14,6 +14,7 @@ import { isPathInsideOrEqual } from '../system/path-inside.js';
 import { configFileName, loadConfig } from '../config.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
+import { normalizeSlashes, relativePosix, toPosixPath } from '../system/posix-path.js';
 
 // Legacy bare reports must not share a filename with the owned record format.
 const formatVersion = 3;
@@ -182,7 +183,7 @@ function hashIgnoredProjectConfigs(
 function hashInstallMarkers(topLevel: string, selectedDirectories: readonly string[]): string {
   const directories = new Set(['.']);
   for (const directory of selectedDirectories) {
-    const relative = path.relative(topLevel, directory).split(path.sep).join('/');
+    const relative = relativePosix(topLevel, directory);
     addAncestorDirectories(directories, relative || '.');
   }
   const hash = crypto.createHash('sha256');
@@ -221,7 +222,7 @@ function workspaceInstalls(topLevel: string, names: ReadonlySet<string>): InputS
       if (coveredByRepository(canonical)) {
         const workspaces = declaredWorkspaceDirectories(canonical);
         const covered = workspaces.every((workspace) => {
-          const manifest = path.relative(topLevel, path.join(workspace, 'package.json')).split(path.sep).join('/');
+          const manifest = relativePosix(topLevel, path.join(workspace, 'package.json'));
           return names.has(manifest) && coveredByRepository(workspace);
         });
         if (covered) fingerprint = hashInstallMarkers(topLevel, [canonical, ...workspaces]);
@@ -236,7 +237,7 @@ function workspaceInstalls(topLevel: string, names: ReadonlySet<string>): InputS
 
 function excludeGeneratedCacheFiles(topLevel: string, cacheDirectory: string, names: Set<string>): void {
   if (!isPathInsideOrEqual(topLevel, cacheDirectory)) return;
-  const relativeCache = path.relative(topLevel, cacheDirectory).split(path.sep).join('/') || '.';
+  const relativeCache = relativePosix(topLevel, cacheDirectory) || '.';
   const generated = [...names].filter(
     (name) => path.posix.dirname(name) === relativeCache && isGeneratedCacheFile(path.join(topLevel, name)),
   );
@@ -371,7 +372,7 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
     if (digest === undefined) return undefined;
     hash.update(`\0${name}\0${tracked.has(name) ? 'tracked' : 'untracked'}\0${digest}`);
   }
-  hashIgnoredProjectConfigs(hash, topLevel, relativeCwd.split(path.sep).join('/'), names, readProjectConfig);
+  hashIgnoredProjectConfigs(hash, topLevel, toPosixPath(relativeCwd), names, readProjectConfig);
   hashUnindexedDirectoryInputs(hash, new Set([topLevel, path.resolve(cwd)]));
   return {
     fingerprint: hash.digest('hex'),
@@ -389,8 +390,7 @@ function projectConfigReader(): ProjectConfigReader {
   let remaining = maxRememberedConfigBytes;
   return (filename) => {
     // TypeScript uses slash-separated drive paths even when Git and Node used backslashes.
-    const key =
-      process.platform === 'win32' && /^[a-z]:[\\/]/i.test(filename) ? filename.replaceAll('\\', '/') : filename;
+    const key = process.platform === 'win32' && /^[a-z]:[\\/]/i.test(filename) ? normalizeSlashes(filename) : filename;
     const cached = contents.get(key);
     if (cached !== undefined) return cached;
     const text = ts.sys.readFile(filename);

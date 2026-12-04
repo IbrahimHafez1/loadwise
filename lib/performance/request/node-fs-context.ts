@@ -14,6 +14,7 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
+import { relativePosix, toPosixPath } from '../../shared/system/posix-path.js';
 
 const cliCommandDirectory = /\/src\/commands\//;
 // Scripts, dev tooling, end-to-end suites and boot-time folders run once, not per request; a loop
@@ -295,10 +296,6 @@ function ancestorWith(directory: string, markers: readonly string[]): string | u
   }
 }
 
-function toForwardSlashes(file: string): string {
-  return file.split(path.sep).join('/');
-}
-
 function tempProjectRoot(directory: string): string | undefined {
   for (let current = directory; ;) {
     const parent = path.dirname(current);
@@ -312,13 +309,13 @@ function computeRootRelativePath(fileName: string): string | null {
   const absolute = path.resolve(fileName);
   const directory = path.dirname(absolute);
   const repositoryRoot = ancestorWith(directory, ['.git']);
-  if (repositoryRoot) return toForwardSlashes(path.relative(repositoryRoot, absolute));
+  if (repositoryRoot) return relativePosix(repositoryRoot, absolute);
   const fromWorkingDirectory = path.relative(process.cwd(), absolute);
   if (!fromWorkingDirectory.startsWith('..') && !path.isAbsolute(fromWorkingDirectory)) {
-    return toForwardSlashes(fromWorkingDirectory);
+    return toPosixPath(fromWorkingDirectory);
   }
   const root = ancestorWith(directory, projectRootMarkers) ?? tempProjectRoot(directory);
-  return root ? toForwardSlashes(path.relative(root, absolute)) : null;
+  return root ? relativePosix(root, absolute) : null;
 }
 
 // The file's path inside its repository (or the directory being scanned), so the folders above the

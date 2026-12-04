@@ -21,6 +21,7 @@ import type {
   StringLiteralLike,
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
+import { normalizeSlashes } from '../shared/system/posix-path.js';
 
 // The compiler only reports comparison mistakes in JavaScript when checking is switched on for the file.
 const javascriptFile = /\.(?:[cm]?js|jsx)$/i;
@@ -455,7 +456,7 @@ function checkSuspiciousLogic(
   // The compiler already reports these in checked files, so only unchecked JavaScript is left to us.
   if (isUncheckedJavascript(sourceFile, file, options))
     detectors.push((node) => nanComparison(node, checker), invalidTypeofComparison);
-  if (options.allowUnreachableCode !== false && !fixtureFolder.test(file.replaceAll('\\', '/')))
+  if (options.allowUnreachableCode !== false && !fixtureFolder.test(normalizeSlashes(file)))
     detectors.push(unreachableCode);
   const findings: Finding[] = [];
   walkNodes(sourceFile, (node: Node) => {

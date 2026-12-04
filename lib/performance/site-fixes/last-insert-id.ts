@@ -13,6 +13,7 @@ import type {
 } from 'typescript';
 import type { FileTarget, FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 import type { InsertedIdSite } from '../orm/last-insert-id.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // The shared helper's import edit, and the helper file to create when the project has none yet.
 interface SharedHelper {
@@ -83,7 +84,7 @@ function databaseDirectory(sourceFile: SourceFile): string | undefined {
 }
 
 function importSpecifier(fromFile: string, helperFile: string): string {
-  const relative = path.relative(path.dirname(fromFile), helperFile).replaceAll('\\', '/').replace(/\.ts$/, '');
+  const relative = normalizeSlashes(path.relative(path.dirname(fromFile), helperFile)).replace(/\.ts$/, '');
   return relative.startsWith('.') ? relative : './' + relative;
 }
 

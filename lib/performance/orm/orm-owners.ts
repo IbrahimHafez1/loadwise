@@ -1,6 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import type { ClassLikeDeclaration, Expression, Identifier, Node } from 'typescript';
 import type { CheckerAdapter, SymbolAdapter } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const mikroOrmOwners = new Set(['EntityManager', 'SqlEntityManager', 'EntityRepository', 'SqlEntityRepository']);
 const typeormOwnerNames = new Map([
@@ -127,7 +128,7 @@ function declaredOwner(declaration: Node): string | undefined {
   if ((!ts.isClassDeclaration(owner) && !ts.isInterfaceDeclaration(owner)) || !owner.name) return;
   const file = declaration.getSourceFile();
   if (!file.isDeclarationFile) return;
-  const segments = file.fileName.replaceAll('\\', '/').split('/node_modules/');
+  const segments = normalizeSlashes(file.fileName).split('/node_modules/');
   if (segments.length < 2) return;
   const packagePath = segments[segments.length - 1];
   if (isTypeormPackage(packageNameOf(packagePath))) {

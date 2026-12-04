@@ -4,6 +4,7 @@ import { testPathKind, testPathKindInProject } from '../shared/analysis/executio
 import { generatedSource } from '../maintainability/quality/duplicates.js';
 import type { ElementAccessExpression, Expression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { Finding } from '../shared/types.js';
+import { normalizeSlashes } from '../shared/system/posix-path.js';
 
 type AccessExpression = PropertyAccessExpression | ElementAccessExpression;
 
@@ -14,7 +15,7 @@ const vendoredFolder = /(?:^|\/)(?:vendors?|third[-_]party|assets)\//i;
 function isIgnoredSource(sourceFile: SourceFile, file: string): boolean {
   return (
     Boolean(testPathKind(file) ?? testPathKindInProject(sourceFile.fileName)) ||
-    vendoredFolder.test(file.replaceAll('\\', '/')) ||
+    vendoredFolder.test(normalizeSlashes(file)) ||
     generatedSource(sourceFile, file)
   );
 }

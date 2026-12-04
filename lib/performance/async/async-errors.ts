@@ -23,6 +23,7 @@ import type {
   SymbolAdapter,
   TypeAdapter,
 } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 type CallbackFunction = ArrowFunction | FunctionExpression;
 
@@ -249,7 +250,7 @@ function programPatchesAsyncErrors(program: ProgramAdapter, sourceFile: SourceFi
   const patched = files.some(
     (source) =>
       !source.isDeclarationFile &&
-      !source.fileName.replaceAll('\\', '/').includes('/node_modules/') &&
+      !normalizeSlashes(source.fileName).includes('/node_modules/') &&
       ASYNC_ERROR_PACKAGES.test(source.text),
   );
   asyncErrorPackagePrograms.set(program, patched);

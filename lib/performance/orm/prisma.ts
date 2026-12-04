@@ -33,6 +33,7 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { SchemaTable } from '../types/schema-model.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const READ_OPERATIONS = new Set([
   'findUnique',
@@ -89,7 +90,7 @@ interface KeyedAssignment extends PropertyAssignment {
 function isGeneratedPrismaFile(file: SourceFile): boolean {
   if (!generatedFiles.has(file)) {
     // The modern generator emits each model into the application's own directory.
-    const fromPackage = PRISMA_PACKAGE_PATH.test(file.fileName.replaceAll('\\', '/'));
+    const fromPackage = PRISMA_PACKAGE_PATH.test(normalizeSlashes(file.fileName));
     const fromGenerator =
       !fromPackage &&
       file.statements.length > 0 &&
@@ -383,7 +384,7 @@ function isPrismaClientMember(name: MemberName, checker: CheckerAdapter) {
     .getSymbolAtLocation(name)
     ?.declarations?.some(
       (declaration) =>
-        PRISMA_PACKAGE_PATH.test(declaration.getSourceFile().fileName.replaceAll('\\', '/')) ||
+        PRISMA_PACKAGE_PATH.test(normalizeSlashes(declaration.getSourceFile().fileName)) ||
         isGeneratedPrismaFile(declaration.getSourceFile()),
     );
 }

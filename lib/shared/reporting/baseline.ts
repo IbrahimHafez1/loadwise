@@ -26,6 +26,7 @@ import { extractBaselineFlags } from './baseline-flags.js';
 import { normalizedBaselineLines } from './baseline-lines.js';
 import { findingBaseIds } from '../../performance/cli/finding-ids.js';
 import { discoverWorkspaces } from '../workspaces.js';
+import { relativePosix } from '../system/posix-path.js';
 
 type FindingKeys = (findings: Finding[]) => FindingKey[];
 type OutsideScan = (entry: { ruleId: string; file: string }) => boolean;
@@ -130,7 +131,7 @@ function createFindingKeys(
       const useReportedId = !sourceLine && legacyRoot === undefined;
       const key = {
         ruleId: finding.ruleId,
-        file: path.relative(baseDirectory, absoluteFileOf(finding)).split(path.sep).join('/'),
+        file: relativePosix(baseDirectory, absoluteFileOf(finding)),
         fingerprint: useReportedId ? reportedId : fingerprints[index],
       };
       const aliases = new Set(useReportedId ? [] : [exact[index], legacy[index]]);

@@ -5,6 +5,7 @@ import { isTestSource } from '../analysis/review-context.js';
 import type { CallExpression, Expression, MemberName, Node, SignatureDeclaration, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
 import { functionSummaries } from '../../shared/analysis/function-summaries.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const BCRYPT_PACKAGES = ['bcrypt', 'bcryptjs', '@types/bcrypt', '@types/bcryptjs'];
 const BCRYPT_MODULES = new Set(['bcrypt', 'bcryptjs']);
@@ -82,7 +83,7 @@ function isBcryptCall(call: CallExpression, checker: CheckerAdapter) {
     const importedFrom = importedModule(call.expression, checker);
     return importedFrom !== undefined && BCRYPT_MODULES.has(importedFrom);
   }
-  const filename = declaration.getSourceFile().fileName.replaceAll('\\', '/');
+  const filename = normalizeSlashes(declaration.getSourceFile().fileName);
   const start = filename.lastIndexOf('/node_modules/');
   if (start < 0) return false;
   const withinModules = filename.slice(start + '/node_modules/'.length);
@@ -127,7 +128,7 @@ function projectSources(program: ProgramAdapter): SourceFile[] {
     (source) =>
       !source.isDeclarationFile &&
       !/[\\/]node_modules[\\/]/.test(source.fileName) &&
-      !isTestSource(source.fileName.replaceAll('\\', '/')),
+      !isTestSource(normalizeSlashes(source.fileName)),
   );
 }
 
