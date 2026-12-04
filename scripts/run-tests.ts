@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { userSetHeapLimit } from '../lib/shared/system/heap-limit.js';
 import { testFiles } from './test-files.js';
 import { slowSuiteWeights } from './test-weights.js';
 
@@ -123,6 +124,19 @@ function slowSuiteBuckets(count: number): Map<string, number> {
   return buckets;
 }
 
+// Node starts a process per test file, and those processes do not inherit the runner's own --max-old-space-size,
+// so one runaway suite once grew to 42 GB. They do inherit NODE_OPTIONS, so the cap goes there unless the caller
+// already chose a heap size. 4096 MB matches Node's default on CI's 16 GB runners and the checkers' minimum.
+const defaultTestHeapMegabytes = 4096;
+const testHeapVariable = 'LOADWISE_TEST_HEAP_MB';
+
+function testEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  if (userSetHeapLimit(env.NODE_OPTIONS, [])) return env;
+  const megabytes = env[testHeapVariable] || String(defaultTestHeapMegabytes);
+  if (!/^[1-9]\d*$/.test(megabytes)) throw new Error(`${testHeapVariable} must be a whole number of megabytes.`);
+  return { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --max-old-space-size=${megabytes}`.trim() };
+}
+
 const { options, files: explicitFiles, shardOption } = runnerArguments(process.argv.slice(2));
 const selectedTests = explicitFiles.length ? explicitFiles : discoverTests(Boolean(shardOption));
 const files = shardOption ? ciShard(selectedTests, shardOption) : selectedTests;
@@ -131,7 +145,7 @@ if (files.length) {
   const run = spawnSync(
     process.execPath,
     ['--import', './dist/test/manual-session.js', '--test', '--test-concurrency=8', ...options, '--', ...files],
-    { stdio: 'inherit' },
+    { stdio: 'inherit', env: testEnvironment(process.env) },
   );
   if (run.error) console.error(`Could not start the Node test runner: ${run.error.message}`);
   if (run.signal) console.error(`The Node test runner terminated with signal ${run.signal}.`);

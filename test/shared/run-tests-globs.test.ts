@@ -187,6 +187,43 @@ syncBuiltinESMExports();`,
   }
 });
 
+test('test processes get a heap cap unless NODE_OPTIONS already sets one', (context) => {
+  const { directory, fixtures } = runnerFixture(context);
+  const reporter = fixtures[0];
+  fs.writeFileSync(
+    path.join(directory, reporter.file),
+    `require('node:test')('heap', (t) => t.diagnostic('heap ' + require('node:v8').getHeapStatistics().heap_size_limit));`,
+  );
+  const bytesPerMegabyte = 1024 * 1024;
+  // V8 adds the young generation on top of the old-space limit.
+  const youngGenerationAllowance = 128;
+  for (const [nodeOptions, configured, expected] of [
+    ['', '', 4096],
+    ['', '300', 300],
+    ['--max-old-space-size=400', '300', 400],
+  ] as const) {
+    const run = spawnSync(
+      process.execPath,
+      [path.join(directory, 'linked-scripts', 'run-tests.js'), '--test-reporter=tap', reporter.file],
+      {
+        cwd: directory,
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          NODE_TEST_CONTEXT: undefined,
+          NODE_OPTIONS: nodeOptions,
+          LOADWISE_TEST_HEAP_MB: configured,
+        },
+        timeout: 30_000,
+      },
+    );
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    const limit = Number(/^# heap (\d+)$/m.exec(run.stdout)?.[1]) / bytesPerMegabyte;
+    assert.ok(limit >= expected && limit < expected + youngGenerationAllowance, `${nodeOptions}: ${limit} MB`);
+  }
+});
+
 test('an incremental build ignores orphaned tests and reports missing output for current sources', (context) => {
   const { directory, fixtures, runTests } = runnerFixture(context);
   for (const { file } of fixtures) {
