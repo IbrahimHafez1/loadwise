@@ -36,5 +36,12 @@ function isMemberCall(node: Node): node is MethodCall {
   return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
 }
 
+function isAsyncFunction(node: Node): boolean {
+  return (
+    ts.canHaveModifiers(node) &&
+    Boolean(ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))
+  );
+}
+
 export type { LoopStatement };
-export { isLoopStatement, isMemberCall, withoutParentheses };
+export { isAsyncFunction, isLoopStatement, isMemberCall, withoutParentheses };

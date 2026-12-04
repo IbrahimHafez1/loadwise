@@ -1,6 +1,6 @@
 import { calleeName, skipParentheses } from '../analysis/call-syntax.js';
 import { ts } from '../engine/compiler.js';
-import { isAsyncFunction } from '../analysis/function-kinds.js';
+import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import { isRequestHandler } from '../request/request-handlers.js';
 import { isStandardArrayCall } from '../collections/repeated.js';
 import { isTestSource } from '../analysis/review-context.js';
