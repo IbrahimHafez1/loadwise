@@ -1,5 +1,6 @@
 import { ts } from '../engine/compiler.js';
-import { calleeName, relativeFile, resolvedSymbol } from '../schema/ts-helpers.js';
+import { calleeName, resolvedSymbol } from '../schema/ts-helpers.js';
+import { relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 import type {
   Block,
   CallExpression,
@@ -164,7 +165,7 @@ function checkWorkbookDecodes(sourceFile: SourceFile, context: PerformanceRuleCo
           {
             related: [
               {
-                file: relativeFile(sourceFile.fileName),
+                file: relativeToWorkingDirectory(sourceFile.fileName),
                 line: position.line + 1,
                 column: position.character + 1,
                 message: 'Earlier decode of the same input.',

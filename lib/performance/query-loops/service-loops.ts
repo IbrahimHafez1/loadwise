@@ -28,7 +28,8 @@ import {
   stopsOnLostLease,
 } from './sequential-loops.js';
 import { isGeneratedPrismaFile } from '../orm/prisma.js';
-import { packageOf, relativeFile, resolvedSymbol } from '../schema/ts-helpers.js';
+import { packageOf, resolvedSymbol } from '../schema/ts-helpers.js';
+import { relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 import { declaredTypeormOwner } from '../orm/orm-queries.js';
 import {
   executingTagPackages,
@@ -533,7 +534,7 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
     perItemTransactionReason(node, loopCall.owner, operations, checker) ?? (deep && DEEP_REASON),
     {
       related: operations.slice(0, MAX_LISTED_OPERATIONS).map((operation) => ({
-        file: relativeFile(operation.file),
+        file: relativeToWorkingDirectory(operation.file),
         line: operation.line,
         column: operation.column,
         message: `\`${operation.label}\` runs here once per item of the loop that calls \`${label}()\`.`,

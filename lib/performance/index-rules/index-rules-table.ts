@@ -3,7 +3,7 @@ import { coverage, fixFor, createIndex, patternIndex, expressionIndex } from '..
 import { currentSnapshot } from '../schema/context.js';
 import { isSeedSource, isToolingSource } from '../analysis/review-context.js';
 import { projectRootOf, projectDialect, migrationIndexes, tableKey } from '../schema/project-indexes.js';
-import { relativeFile } from '../schema/ts-helpers.js';
+import { relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 import type { Node } from 'typescript';
 import type { SchemaSnapshot, SnapshotTable } from '../types/db-snapshot.js';
 import type { DeclarationLink } from '../types/declaration-link.js';
@@ -211,7 +211,7 @@ export function contextForFile(info: TableInfo, filename: string, subject = 'Que
 }
 
 export function place(table: SchemaTable): string {
-  return table.file ? `${relativeFile(table.file)}:${table.line}` : '';
+  return table.file ? `${relativeToWorkingDirectory(table.file)}:${table.line}` : '';
 }
 
 // Raw SQL tables known only from a snapshot or by name have no declaration to link.
@@ -228,7 +228,7 @@ export function declarationLink(table: SchemaTable): DeclarationLink {
   };
   const kind = (table.orm && kinds[table.orm]) ?? 'Table';
   return {
-    file: relativeFile(table.file ?? ''),
+    file: relativeToWorkingDirectory(table.file ?? ''),
     line: table.line ?? 0,
     column: table.column ?? 1,
     message: `${kind} \`${table.name}\` is declared here.`,

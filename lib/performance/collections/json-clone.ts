@@ -2,6 +2,7 @@ import { ts } from '../engine/compiler.js';
 import { enclosingRequestHandler } from '../request/request-handlers.js';
 import { findRepeatOwner } from './repeated.js';
 import { workspaceScopedPath } from '../../shared/analysis/execution-context.js';
+import { isConstDeclaration } from '../../shared/analysis/ast-helpers.js';
 import {
   forEachExecutedNode,
   isUnshadowedGlobal,
@@ -28,11 +29,6 @@ function isGlobalJsonCall(node: Node, methodName: string, checker: CheckerAdapte
 
 function isSingleArgumentStringify(node: Node, checker: CheckerAdapter): node is CallExpression {
   return isGlobalJsonCall(node, 'stringify', checker);
-}
-
-function isConstDeclaration(declaration: VariableDeclaration): boolean {
-  const list = declaration.parent;
-  return ts.isVariableDeclarationList(list) && (list.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const;
 }
 
 function hasOtherReference(

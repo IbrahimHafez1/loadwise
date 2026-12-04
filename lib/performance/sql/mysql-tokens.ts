@@ -1,4 +1,5 @@
 import { createPositionIndex } from './locations.js';
+import { skipLineComment } from '../../shared/system/text-helpers.js';
 import type {
   AlterAction,
   AlterTableStatement,
@@ -31,11 +32,6 @@ const NON_COLUMN_DROP_WORDS = new Set(['INDEX', 'KEY', 'PRIMARY', 'FOREIGN', 'CO
 function isLineCommentStart(text: string, index: number) {
   if (text[index] === '#') return true;
   return text[index] === '-' && text[index + 1] === '-' && (index + 2 >= text.length || /\s/.test(text[index + 2]));
-}
-
-function skipLineComment(text: string, index: number) {
-  const newline = text.indexOf('\n', index);
-  return newline === -1 ? text.length : newline;
 }
 
 function skipBlockComment(text: string, index: number) {

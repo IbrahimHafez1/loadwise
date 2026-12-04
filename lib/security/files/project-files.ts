@@ -5,6 +5,7 @@ import path from 'node:path';
 import { isBuildOutputFolder } from '../../shared/system/build-output.js';
 import { errorCode } from '../../shared/system/error-code.js';
 import { runGit } from '../../shared/system/git.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 import type { GitResult } from '../../shared/system/git.js';
 import type { PathPredicate, ProjectFiles } from '../types/project-files.js';
 
@@ -52,10 +53,7 @@ function walk(root: string, directory: string, files: string[], isIgnored?: Path
   for (const entry of entries) {
     const absolute = path.join(directory, entry.name);
     if (entry.isDirectory()) {
-      if (
-        !isIgnored?.(absolute, true) &&
-        !isSkippedFolder(root, path.relative(root, absolute).split(path.sep).join('/'))
-      )
+      if (!isIgnored?.(absolute, true) && !isSkippedFolder(root, relativePosix(root, absolute)))
         walk(root, absolute, files, isIgnored);
     } else if (entry.isFile() && !isIgnored?.(absolute) && !isEnvFileName(entry.name)) files.push(absolute);
   }
@@ -115,7 +113,7 @@ function listProjectFiles(root: string, isIgnored?: PathPredicate, includeUntrac
   }
   let remainingExclusionBytes = maxGitExclusionBytes;
   function excludeFromGrep(excluded: string): boolean {
-    const exclusion = ':(exclude,literal)' + path.relative(root, excluded).split(path.sep).join('/');
+    const exclusion = ':(exclude,literal)' + relativePosix(root, excluded);
     if (exclusions.has(exclusion)) return true;
     const bytes = Buffer.byteLength(exclusion) + 3;
     if (bytes > remainingExclusionBytes) return false;

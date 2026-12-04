@@ -24,6 +24,7 @@ import { checkPostgresUnit, createPostgresRegistry } from './rules-postgres.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
 import { printTerminalLine, terminalSafe } from '../../shared/system/terminal-safe.js';
+import { toPosixPath } from '../../shared/system/posix-path.js';
 import { findProjectRoot } from '../schema/context.js';
 import { impactByRule } from '../../reliability/rule-ids.js';
 import {
@@ -95,7 +96,7 @@ type MigrationOptions = ReturnType<typeof parseOptions>['values'];
 function displayPath(file: string, cwd: string) {
   const relative = path.relative(cwd, file);
   const inside = relative && !relative.startsWith('..') && !path.isAbsolute(relative);
-  return (inside ? relative : file).split(path.sep).join('/');
+  return toPosixPath(inside ? relative : file);
 }
 
 function findMigrations(positionals: string[], dialect: MigrationDialect | undefined, cwd: string) {

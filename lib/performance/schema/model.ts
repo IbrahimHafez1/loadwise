@@ -6,6 +6,7 @@ import type {
   SchemaOrm,
   SchemaTable,
 } from '../types/schema-model.js';
+import { quoteIdentifier, quoteTable } from '../../shared/system/text-helpers.js';
 
 interface TableInit {
   name: string;
@@ -193,17 +194,6 @@ function indexName(table: SchemaTable, databaseColumns: string[]): string {
       .join('_')
       .slice(0, maxIdentifierLength - 4) + '_idx'
   );
-}
-
-function quoteIdentifier(identifier: string, quote: string): string {
-  return quote + identifier.replaceAll(quote, quote + quote) + quote;
-}
-
-function quoteTable(dbName: string, quote: string): string {
-  return dbName
-    .split('.')
-    .map((part) => quoteIdentifier(part, quote))
-    .join('.');
 }
 
 function databaseDdl(table: SchemaTable, columns: string[], databaseColumns: string[], name: string): string {

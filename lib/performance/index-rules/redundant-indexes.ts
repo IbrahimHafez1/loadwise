@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
-import { calleeName, relativeFile } from '../schema/ts-helpers.js';
+import { calleeName } from '../schema/ts-helpers.js';
+import { quoteIdentifier, quoteTable } from '../../shared/system/text-helpers.js';
 import { drizzleTableFromCall } from '../schema/drizzle-schema.js';
 import { typeormTable } from '../schema/typeorm-schema.js';
 import { sequelizeTableOf } from '../schema/sequelize-schema.js';
@@ -17,7 +18,7 @@ import type { CallExpression, ClassDeclaration, Node, SourceFile } from 'typescr
 import type { CheckerAdapter, Finding, ProgramAdapter, ReportDetails, RuleContext } from '../../shared/types.js';
 import type { LiveIndex } from '../types/project-indexes.js';
 import type { SchemaIndex, SchemaTable } from '../types/schema-model.js';
-import { normalizeSlashes } from '../../shared/system/posix-path.js';
+import { normalizeSlashes, relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 
 const ruleId = 'index-redundant-prefix';
 const drizzleTableBuilders = new Set(['pgTable', 'mysqlTable', 'table']);
@@ -184,17 +185,6 @@ function indexLabel(index: ComparableIndex) {
 
 function capitalized(text: string) {
   return text[0].toUpperCase() + text.slice(1);
-}
-
-function quoteIdentifier(identifier: string, quote: string) {
-  return quote + identifier.replaceAll(quote, quote + quote) + quote;
-}
-
-function quoteTable(tableName: string, quote: string) {
-  return tableName
-    .split('.')
-    .map((part) => quoteIdentifier(part, quote))
-    .join('.');
 }
 
 // PostgreSQL drops a plain index CONCURRENTLY so writes to the table keep going; a constraint's
@@ -413,7 +403,7 @@ function prismaFindings(schema: ReturnType<typeof loadPrismaSchema>): Finding[] 
       if (!found.index.file || found.index.line === undefined) continue;
       const { message, details } = findingParts(found, table, table.dialect);
       findings.push({
-        file: relativeFile(found.index.file),
+        file: relativeToWorkingDirectory(found.index.file),
         line: found.index.line,
         column: 1,
         ruleId,
@@ -475,7 +465,7 @@ function migrationFindings(root: string, dialect: string | undefined, schemaTabl
       }
       const { message, details } = findingParts(found, { name: tableSpelling(index.table) }, dialect);
       findings.push({
-        file: relativeFile(index.file),
+        file: relativeToWorkingDirectory(index.file),
         ...lineAndColumn(text, index.at),
         ruleId,
         message,

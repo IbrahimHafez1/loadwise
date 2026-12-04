@@ -1,6 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { checkFilterExistence } from '../orm/filter-existence.js';
-import { isMethodCall, syncCallback } from './collection-bindings.js';
+import { syncCallback } from './collection-bindings.js';
+import { isMemberCall } from '../../shared/analysis/ast-helpers.js';
 import { checkCollectionAssignment } from './collection-copy.js';
 import { checkFind, checkMembership, checkRebuiltLookup } from './collection-lookups.js';
 import { checkReducer } from './collection-reduce.js';
@@ -9,7 +10,7 @@ import type { CallExpression } from 'typescript';
 import type { PerformanceRuleContext } from '../../shared/types.js';
 
 function checkCollectionCall(call: CallExpression, context: PerformanceRuleContext): void {
-  if (!isMethodCall(call) || ts.isOptionalChain(call)) return;
+  if (!isMemberCall(call) || ts.isOptionalChain(call)) return;
   switch (call.expression.name.text) {
     case 'filter':
       return checkFilterExistence(call, context, syncCallback(call.arguments[0]));

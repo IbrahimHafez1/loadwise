@@ -1,6 +1,5 @@
 // The reliability rules that run as their own analyzer in the shared source pass. The reliability rules that grew up
 // inside the performance analyzer still run there; the pass labels every finding by its rule's registered pillar.
-import path from 'node:path';
 import { checkSwallowedErrors } from './swallowed-errors.js';
 import { checkInsertTerminators } from './sql-insert-terminator.js';
 import { checkSuspiciousLogic } from './suspicious-logic.js';
@@ -23,6 +22,7 @@ import { checkDefaultNumericSorts } from './default-numeric-sort.js';
 import { ts } from '../performance/engine/compiler.js';
 import { reviewFixesRequested } from '../shared/fix/review-fix-mode.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
+import { normalizeSlashes, relativePosix } from '../shared/system/posix-path.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import type { SourceFile } from 'typescript';
 import type { Finding, ProgramAdapter } from '../shared/types.js';
@@ -59,12 +59,10 @@ function supportsErrorOptions(program: ProgramAdapter, sourceFile: SourceFile): 
 function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: PerformancePolicy): Finding[] {
   if (sourceFile.isDeclarationFile || isVendoredMinified(sourceFile.fileName)) return [];
   // The rules recognise test and vendored folders by the path inside the project, not above it.
-  const file = relativeToProject(sourceFile.fileName).split('\\').join('/');
+  const file = normalizeSlashes(relativeToProject(sourceFile.fileName));
   const checker = program.getTypeChecker();
   const compilerOptions = program.getCompilerOptions();
-  const policyFile = policy?.projectDirectory
-    ? path.relative(policy.projectDirectory, sourceFile.fileName).split(path.sep).join('/')
-    : file;
+  const policyFile = policy?.projectDirectory ? relativePosix(policy.projectDirectory, sourceFile.fileName) : file;
   const poolBudget = policy?.ruleOptions?.('pool-without-connection-timeout', policyFile)?.connectionTimeoutMillis;
   const strictNullChecks = Boolean(compilerOptions.strictNullChecks ?? compilerOptions.strict);
   const findings = [

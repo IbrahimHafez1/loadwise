@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkArrayDrain } from '../../../lib/performance/collections/array-drains.js';
-import { isMethodCall } from '../../../lib/performance/collections/collection-bindings.js';
+import { isMemberCall } from '../../../lib/shared/analysis/ast-helpers.js';
 import { ts } from '../../../lib/performance/engine/compiler.js';
 import { createRuleContext, lint, withProgram } from '../helpers.js';
 
@@ -271,7 +271,7 @@ test('counter guards in one scope use bounded statement-list work', () => {
     const calls = statements.filter(ts.isWhileStatement).map((loop) => {
       assert.ok(ts.isBlock(loop.statement));
       const [shift] = loop.statement.statements;
-      assert.ok(ts.isExpressionStatement(shift) && isMethodCall(shift.expression));
+      assert.ok(ts.isExpressionStatement(shift) && isMemberCall(shift.expression));
       return shift.expression;
     });
     assert.equal(calls.length, loopCount);
@@ -333,7 +333,7 @@ test('shadowed counter guards share reference lookups across nested scopes', () 
         const [, loop] = block.statements;
         assert.ok(ts.isWhileStatement(loop) && ts.isBlock(loop.statement));
         const [shift] = loop.statement.statements;
-        assert.ok(ts.isExpressionStatement(shift) && isMethodCall(shift.expression));
+        assert.ok(ts.isExpressionStatement(shift) && isMemberCall(shift.expression));
         checkArrayDrain(shift.expression, context);
         scope = block;
       }
@@ -390,7 +390,7 @@ test('small local drain proofs share traversal across nested declaration scopes'
       assert.ok(ts.isBlock(block));
       const [, loop] = block.statements;
       assert.ok(ts.isWhileStatement(loop) && ts.isExpressionStatement(loop.statement));
-      assert.ok(isMethodCall(loop.statement.expression));
+      assert.ok(isMemberCall(loop.statement.expression));
       calls.push(loop.statement.expression);
       const countedStatements = new Proxy(block.statements, {
         get(target, key, receiver) {

@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { runGit } from '../../shared/system/git.js';
+import { toPosixPath } from '../../shared/system/posix-path.js';
 import type { GitEntrySource } from '../types/git-entry-source.js';
 
 interface RepositoryInventory {
@@ -104,7 +105,7 @@ function workspaceGitEntries(workspace: string): GitEntrySource {
     if (!repositories.has(root)) repositories.set(root, repositoryEntries(root, listingRoot));
     const inventory = repositories.get(root);
     if (!inventory || !underListingRoot) return inventory?.entries;
-    const prefix = underListingRoot.split(path.sep).join('/') + '/';
+    const prefix = toPosixPath(underListingRoot) + '/';
     const foundCase = inventory.directoryCases.get(foldedPrefix(prefix));
     // Git may spell a directory differently: old casing after a case-only rename, or another Unicode form.
     if (foundCase !== undefined && foundCase !== prefix) return;

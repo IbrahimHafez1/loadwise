@@ -3,6 +3,7 @@ import { isTempRoot, safeExists } from '../../shared/project-root.js';
 import ts from 'typescript';
 import type { Program, SourceFile } from 'typescript';
 import { parseJsonFile } from '../../shared/system/read-json.js';
+import { packageNameOf } from '../../shared/system/text-helpers.js';
 
 // The dependency fields of a package.json that name packages.
 interface DependencyManifest {
@@ -33,11 +34,6 @@ const typeResolvedPackages = new Set([
 
 function isTypeResolvedPackage(packageName: string): boolean {
   return typeResolvedPackages.has(packageName) || packageName.startsWith('@mikro-orm/');
-}
-
-function packageNameOf(specifier: string): string {
-  const [first, second] = specifier.split('/');
-  return first.startsWith('@') ? `${first}/${second}` : first;
 }
 
 // Adds the supported packages that `source` imports but the program could not resolve.

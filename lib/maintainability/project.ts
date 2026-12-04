@@ -1,4 +1,5 @@
 import path from 'node:path';
+import { normalizeSlashes } from '../shared/system/posix-path.js';
 import { parseJsonFile } from '../shared/system/read-json.js';
 import { checkPlacement } from './architecture/layout.js';
 import { checkGraph } from './architecture/graph.js';
@@ -53,8 +54,7 @@ function objectWithKeys<Shape extends object>(
 
 function relativeName(value: unknown, allowRoot = false): string {
   if (typeof value !== 'string' || !value || value.includes('\0')) throw new Error('Expected a project-relative path.');
-  const normalized = value
-    .replaceAll('\\', '/')
+  const normalized = normalizeSlashes(value)
     .replace(/^\.\//, '')
     .replace(/(?<=.)\/$/, '');
   if (allowRoot && normalized === '.') return '.';

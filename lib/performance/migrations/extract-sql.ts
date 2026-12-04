@@ -5,6 +5,7 @@ import { createOperation, containsPlaceholder } from './operations.js';
 import { extractSqlite } from './extract-sqlite.js';
 import { selectedSettings, variableSettings } from './postgres-settings.js';
 import { extractSqlServer } from './sqlserver.js';
+import { escapeRegExp } from '../../shared/system/text-helpers.js';
 import type {
   AlterTableCmd,
   ColumnDef,
@@ -428,10 +429,6 @@ const UNLOCATED_COMMAND_KINDS = new Set([
   'drop-constraint',
   'alter-table-other',
 ]);
-
-function escapeRegExp(text: string) {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 // Offset of identifier `name` (quoted exactly, or unquoted case-insensitively) at or after `from`,
 // else -1.
