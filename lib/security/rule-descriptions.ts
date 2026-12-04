@@ -50,6 +50,7 @@ const descriptionByRule = {
   'graphql-query-depth-unbounded': 'A GraphQL server accepts queries of any depth.',
   'hardcoded-secret': 'The source supplies a literal credential or cryptographic secret.',
   'insecure-cipher': 'A cryptographic operation selects an insecure cipher or mode.',
+  'insecure-deserialization': 'Request data is deserialized by a library that can rebuild and run functions from it.',
   'insecure-random-for-secret': 'A sensitive token or secret uses a non-cryptographic random source.',
   'java-des-cipher': 'A JCA Cipher factory explicitly selects DES.',
   'java-objectinputstream-request-deserialization':
@@ -131,6 +132,7 @@ const descriptionByRule = {
   'webhook-body-without-verification':
     'A Stripe webhook writes request-body data before visible signature verification.',
   'xml-external-entities': 'An XML parser allows processing of external entities.',
+  'xpath-injection': 'Request data is concatenated into an XPath expression.',
   'zip-slip-extraction': 'An archive entry controls an extraction path without a recognized containment check.',
 };
 

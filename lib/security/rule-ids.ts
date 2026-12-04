@@ -88,6 +88,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'graphql-query-depth-unbounded': 'medium',
   'hardcoded-secret': 'critical',
   'insecure-cipher': 'medium',
+  'insecure-deserialization': 'critical',
   'insecure-random-for-secret': 'high',
   'java-des-cipher': 'medium',
   'java-objectinputstream-request-deserialization': 'high',
@@ -151,6 +152,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'weak-password-hash': 'high',
   'webhook-body-without-verification': 'high',
   'xml-external-entities': 'medium',
+  'xpath-injection': 'high',
   'zip-slip-extraction': 'high',
 };
 

@@ -409,6 +409,7 @@
                   "rules/security/graphql-query-depth-unbounded",
                   "rules/security/hardcoded-secret",
                   "rules/security/insecure-cipher",
+                  "rules/security/insecure-deserialization",
                   "rules/security/insecure-random-for-secret",
                   "rules/security/js-yaml-unsafe-schema",
                   "rules/security/jsx-javascript-url",
@@ -460,6 +461,7 @@
                   "rules/security/weak-password-hash",
                   "rules/security/webhook-body-without-verification",
                   "rules/security/xml-external-entities",
+                  "rules/security/xpath-injection",
                   "rules/security/zip-slip-extraction"
                 ]
               },
@@ -1121,6 +1123,10 @@
     {
       "source": "/rules/insecure-cipher",
       "destination": "/rules/security/insecure-cipher"
+    },
+    {
+      "source": "/rules/insecure-deserialization",
+      "destination": "/rules/security/insecure-deserialization"
     },
     {
       "source": "/rules/insecure-random-for-secret",
@@ -2073,6 +2079,10 @@
     {
       "source": "/rules/xml-external-entities",
       "destination": "/rules/security/xml-external-entities"
+    },
+    {
+      "source": "/rules/xpath-injection",
+      "destination": "/rules/security/xpath-injection"
     },
     {
       "source": "/rules/zip-slip-extraction",

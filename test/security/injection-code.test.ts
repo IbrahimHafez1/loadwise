@@ -1,4 +1,5 @@
-// code-injection and template-injection: request data evaluated as code or compiled as a template.
+// code-injection, template-injection and insecure-deserialization: request data evaluated as code,
+// compiled as a template or revived by a function-reviving deserializer.
 // Constant code, functions passed to timers and request data passed only as template data are
 // silent.
 import { test } from 'node:test';
@@ -19,6 +20,7 @@ const packages = {
     'declare const Handlebars: { compile(template: string): (data: object) => string }; export default Handlebars;',
   'node_modules/lodash/index.d.ts': 'export declare function template(text: string): (data: object) => string;',
   'node_modules/node-serialize/index.d.ts': 'export declare function unserialize(text: string): unknown;',
+  'node_modules/funcster/index.d.ts': 'export declare function deepDeserialize(value: unknown): unknown;',
 };
 
 function route(...body: string[]) {
@@ -52,9 +54,8 @@ test('request data evaluated as code is reported', () => {
     'setTimeout(req.query.callback, 10);',
     'require(req.query.plugin);',
     'import(`./plugins/${req.query.plugin}`);',
-    'unserialize(req.cookies.profile);',
   );
-  assert.deepEqual(findings(source, 'code-injection'), [9, 11, 12, 13, 14, 15, 16, 17]);
+  assert.deepEqual(findings(source, 'code-injection'), [9, 11, 12, 13, 14, 15, 16]);
   assert.equal(
     lintWithoutTypes(source, packages)[0].message,
     '`req.body.expression` is evaluated as code here. Parse the input as data (`JSON.parse`, a schema) or map it to a fixed set of functions.',
@@ -89,6 +90,26 @@ test('request data compiled as a template is reported; request data as template 
   assert.equal(
     finding.message,
     '`req.body.template` is compiled as a template, which lets a caller run template code on the server. Keep templates fixed and pass input only as data.',
+  );
+});
+
+test('request data revived by a function-reviving deserializer is insecure-deserialization only', () => {
+  const source = route(
+    'unserialize(req.cookies.profile);',
+    "const nodeSerialize = require('node-serialize');",
+    'nodeSerialize.unserialize(Buffer.from(req.body.state, "base64").toString());',
+    "require('funcster').deepDeserialize(req.body.job);",
+    'unserialize(\'{"name":"constant"}\');',
+    'const store = { unserialize(text: string) { return text; } };',
+    'store.unserialize(req.body.profile);',
+    'unserialize(JSON.stringify({ name: String(req.body.name).length }));',
+  );
+  assert.deepEqual(findings(source, 'insecure-deserialization'), [9, 11, 12]);
+  assert.deepEqual(findings(source, 'code-injection'), []);
+  const [finding] = lintWithoutTypes(source, packages).filter((item) => item.ruleId === 'insecure-deserialization');
+  assert.equal(
+    finding.message,
+    '`req.cookies.profile` is deserialized by a library that can rebuild and run functions from it. Parse it with `JSON.parse` or a schema instead.',
   );
 });
 

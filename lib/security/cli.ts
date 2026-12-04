@@ -68,7 +68,7 @@ With no arguments, check tsconfig.json or jsconfig.json in the current directory
 Security checks read prismaScopes, drizzleScopes and kyselyScopes from the "performance" section of loadwise.config.json, or from the file named by --policy.
 The "security.trustedBindings" config adds review guidance for matched imports on supported findings.
 Source checks use TypeScript 6 (--engine auto and js). --engine native (alias --native) uses the TypeScript 7 native compiler, which can differ in coverage. Rules that need a package's types stay silent until it is installed; rules that recognise libraries by their imports work without node_modules.
-The js-yaml-unsafe-schema rule requires the installed package version from the JS engine.
+The js-yaml-unsafe-schema rule requires the JS engine; until js-yaml is installed it reports only an explicit v4 js-yaml-js-types schema.
 --fix shows each available code fix and asks before applying it; --fix --yes skips the ValidationPipe whitelist change.
 --fix --only id1,id2 applies exactly those findings' fixes without asking; with --json it prints { applied, alreadyApplied, failed }.
 --fix adds a "// Loadwise <rule-id>: <why>" comment above each fixed statement and formats the changed lines with the project's Prettier; --no-comments and --no-format turn these off.

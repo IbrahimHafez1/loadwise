@@ -206,6 +206,7 @@
               "index-unusable-expression",
               "index-unusable-pattern",
               "insecure-cipher",
+              "insecure-deserialization",
               "insecure-random-for-secret",
               "interval-not-cleared",
               "invalid-typeof-comparison",
@@ -435,6 +436,7 @@
               "webhook-missing-idempotency-check",
               "whole-payload-in-memory",
               "xml-external-entities",
+              "xpath-injection",
               "zip-slip-extraction"
             ]
           },
@@ -962,6 +964,7 @@
                     "index-unusable-expression",
                     "index-unusable-pattern",
                     "insecure-cipher",
+                    "insecure-deserialization",
                     "insecure-random-for-secret",
                     "interval-not-cleared",
                     "invalid-typeof-comparison",
@@ -1191,6 +1194,7 @@
                     "webhook-missing-idempotency-check",
                     "whole-payload-in-memory",
                     "xml-external-entities",
+                    "xpath-injection",
                     "zip-slip-extraction"
                   ]
                 },

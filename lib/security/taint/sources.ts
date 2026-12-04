@@ -54,6 +54,8 @@ const koaRequest: TaintContainer = {
     originalUrl: scalar,
     path: scalar,
     querystring: scalar,
+    search: scalar,
+    rawBody: scalar,
     href: scalar,
     host: scalar,
     hostname: scalar,
@@ -253,13 +255,108 @@ function typedSource(parameter: ParameterDeclaration, checker: CheckerAdapter): 
 // `router.get(path, handler)` or `app.use(handler)`. With `withPath`, the first argument must be a
 // literal route path, so callbacks of unrelated `.get(key, (error, value) => ...)` APIs are not
 // mistaken for handlers.
-function isRouteCallback(fn: SignatureDeclaration, withPath: boolean) {
+function isRouteCallback(fn: Node, withPath: boolean) {
   const call = fn.parent;
   if (!ts.isCallExpression(call) || !call.arguments.some((argument) => argument === fn)) return false;
   const callee = call.expression;
   if (!ts.isPropertyAccessExpression(callee) || !routeMethods.has(callee.name.text)) return false;
   const [route] = call.arguments;
   return !withPath || (ts.isStringLiteralLike(route) && route.text.startsWith('/'));
+}
+
+const koaResponseFields = new Set(['body', 'status', 'type']);
+const koaContextCalls = new Set(['redirect', 'throw', 'assert']);
+
+// `ctx.request.x`, `ctx.body = x`, `ctx.status = n`, `ctx.redirect(...)` or `ctx.throw(...)`:
+// a use only a Koa context has, unlike a canvas or bot context also called `ctx`.
+// A nested function declaring its own `ctx` reads that binding instead; a closure over the
+// parameter still counts.
+function isKoaContextUse(node: Node, context: ParameterDeclaration, checker: CheckerAdapter): boolean {
+  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression)) return false;
+  if (!ts.isIdentifier(context.name) || node.expression.text !== context.name.text) return false;
+  if (checker.getSymbolAtLocation(node.expression)?.valueDeclaration !== context) return false;
+  const member = node.name.text;
+  if (member === 'request') return true;
+  const parent = node.parent;
+  if (koaResponseFields.has(member))
+    return (
+      ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    );
+  return koaContextCalls.has(member) && ts.isCallExpression(parent) && parent.expression === node;
+}
+
+// A Koa middleware declared apart from its registration, as route modules export them:
+// `(ctx)` or `(ctx, next)` whose body uses the context the way only Koa does.
+function isDetachedKoaMiddleware(fn: SignatureDeclaration, checker: CheckerAdapter): boolean {
+  const [context, next] = fn.parameters;
+  if (!context || !ts.isIdentifier(context.name) || context.name.text !== 'ctx') return false;
+  if (fn.parameters.length > 2 || (next && !(ts.isIdentifier(next.name) && next.name.text === 'next'))) return false;
+  const body = 'body' in fn ? fn.body : undefined;
+  const visit = (node: Node): boolean => isKoaContextUse(node, context, checker) || !!ts.forEachChild(node, visit);
+  return !!body && visit(body) && isExportedOrRegistered(fn, checker);
+}
+
+const commonJsExportTarget = /^(?:module\.exports(?:\.[\w$]+)?|exports\.[\w$]+)$/;
+
+// `export default value`, `module.exports = value`, `exports.name = value`, a property of an
+// exported object literal, or an argument of `app.use(value)` / `router.get(path, value)`.
+function isPublishedValue(value: Node): boolean {
+  const parent = value.parent;
+  if (ts.isExportAssignment(parent)) return true;
+  if (ts.isBinaryExpression(parent))
+    return (
+      parent.right === value &&
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      commonJsExportTarget.test(parent.left.getText())
+    );
+  if (ts.isPropertyAssignment(parent) && parent.initializer === value) return isPublishedValue(parent.parent);
+  if (ts.isShorthandPropertyAssignment(parent) || ts.isObjectLiteralExpression(parent)) return isPublishedValue(parent);
+  return isRouteCallback(value, false);
+}
+
+// The local binding an export-list entry names: the specifier's own symbol is an alias.
+function exportedLocal(reference: Node, checker: CheckerAdapter) {
+  const symbol = checker.getSymbolAtLocation(reference);
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
+// Whether a reference to the handler's name exports or registers it in its own file.
+function publishesHandler(reference: Node, declaration: Node, checker: CheckerAdapter): boolean {
+  const parent = reference.parent;
+  if (ts.isExportSpecifier(parent))
+    return (
+      (parent.propertyName ?? parent.name) === reference &&
+      !parent.parent.parent.moduleSpecifier &&
+      exportedLocal(reference, checker)?.valueDeclaration === declaration
+    );
+  const symbol = ts.isShorthandPropertyAssignment(parent)
+    ? checker.getShorthandAssignmentValueSymbol(parent)
+    : checker.getSymbolAtLocation(reference);
+  return (
+    symbol?.valueDeclaration === declaration &&
+    isPublishedValue(ts.isShorthandPropertyAssignment(parent) ? parent : reference)
+  );
+}
+
+// A detached middleware is an entry point only when its module exports it or registers it with
+// Koa; a local helper that merely sets `ctx.body` is not.
+function isExportedOrRegistered(fn: SignatureDeclaration, checker: CheckerAdapter): boolean {
+  if (exportedName(fn) || isPublishedValue(fn)) return true;
+  if (ts.isFunctionDeclaration(fn) && ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Default) return true;
+  const declaration = ts.isFunctionDeclaration(fn) ? fn : fn.parent;
+  const name = ts.isFunctionDeclaration(fn)
+    ? fn.name
+    : ts.isVariableDeclaration(declaration)
+      ? declaration.name
+      : undefined;
+  if (!name || !ts.isIdentifier(name)) return false;
+  const visit = (node: Node): boolean =>
+    (ts.isIdentifier(node) &&
+      node !== name &&
+      node.text === name.text &&
+      publishesHandler(node, declaration, checker)) ||
+    !!ts.forEachChild(node, visit);
+  return visit(fn.getSourceFile());
 }
 
 function isOakRouterHandler(fn: SignatureDeclaration, checker: CheckerAdapter): boolean {
@@ -391,7 +488,8 @@ function shapeSource(
   const secondName = second && ts.isIdentifier(second) ? second.text : undefined;
   if (/^(?:req|request)$/.test(name ?? '') && /^(?:res|response|reply)$/.test(secondName ?? ''))
     return { container: expressRequest, label };
-  if (name === 'ctx' && isRouteCallback(fn, false)) return { container: koaContext, label };
+  if (name === 'ctx' && (isRouteCallback(fn, false) || isDetachedKoaMiddleware(fn, checker)))
+    return { container: koaContext, label };
   if (fn.parameters.length >= 2 && isRouteCallback(fn, true) && name) return { container: expressRequest, label };
   if (isTrpcResolver(fn)) return { container: trpcOptions, label: ts.isIdentifier(parameter.name) ? label : 'tRPC' };
   if (exported && isNextRouteFile(fn) && routeHandlerNames.has(exported)) return { container: webRequest, label };
