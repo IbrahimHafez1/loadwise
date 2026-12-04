@@ -35,7 +35,6 @@ import type {
   Node,
   ParameterDeclaration,
   PrefixUnaryExpression,
-  SignatureDeclaration,
   SourceFile,
   VariableDeclaration,
 } from 'typescript';
@@ -44,6 +43,7 @@ import type { FunctionWithBody } from '../../shared/types/function-summaries.js'
 import type { MethodCall } from '../types/method-call.js';
 import type { RequestHandlerFunction } from '../types/request-handler.js';
 import type { InputSourceOf } from '../types/request-input.js';
+import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
 
 const PIPE_RULE = 'stream-pipe-unhandled-error';
 const PARSE_RULE = 'json-parse-unguarded';
@@ -94,10 +94,6 @@ const isArithmeticOperator = (kind: number): boolean =>
   kind === ts.SyntaxKind.SlashToken ||
   kind === ts.SyntaxKind.PercentToken ||
   kind === ts.SyntaxKind.AsteriskAsteriskToken;
-
-function enclosingFunction(node: Node): SignatureDeclaration | undefined {
-  return ts.findAncestor(node.parent, ts.isFunctionLike);
-}
 
 function functionBody(node: Node): Node {
   const owner = enclosingFunction(node);

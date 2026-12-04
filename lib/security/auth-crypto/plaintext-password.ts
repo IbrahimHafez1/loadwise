@@ -2,7 +2,7 @@
 // hashed. Only writes are judged; a bare password column proves nothing because the hash may be
 // applied in a service.
 import { ts } from '../../performance/engine/compiler.js';
-import { propertyKeyName, lastSegment, nameWords, enclosingFunction, referencesOf } from './shared.js';
+import { propertyKeyName, lastSegment, nameWords, referencesOf } from './shared.js';
 import { unwrap, objectLiteralOf, findProperty, methodName } from '../exposure/literals.js';
 import type {
   CallExpression,
@@ -13,6 +13,7 @@ import type {
   SourceFile,
 } from 'typescript';
 import type { CheckerAdapter, ProgramAdapter, SecurityRuleContext } from '../../shared/types.js';
+import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
 
 const ruleId = 'plaintext-password-storage';
 const traceSinkKind = 'html';

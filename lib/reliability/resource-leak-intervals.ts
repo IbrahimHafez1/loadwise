@@ -15,6 +15,7 @@ import {
   sameMembers,
 } from './resource-leaks.js';
 import { findingAt } from './source-helpers.js';
+import { enclosingFunction } from '../shared/analysis/ast-helpers.js';
 
 const frontendFramework = /^(?:react|preact|vue|@vue\/.+|svelte|solid-js|@angular\/core)$/;
 const frontendLifecycleCallbacks = new Set([
@@ -112,10 +113,6 @@ function isSingletonInitializer(functionNode: Node): boolean {
   if (ts.isConstructorDeclaration(functionNode)) return true;
   const name = functionNameOf(functionNode);
   return name !== undefined && singletonInitializerNames.has(name);
-}
-
-function enclosingFunction(node: Node): Node | undefined {
-  for (let current = node.parent; current; current = current.parent) if (ts.isFunctionLike(current)) return current;
 }
 
 // Names that reach `clearInterval`, or that get `.unref()`: an unref'd timer does not keep the process
@@ -279,4 +276,4 @@ function checkIntervals(sourceFile: SourceFile, file: string, checker: CheckerAd
   });
 }
 
-export { checkIntervals, enclosingFunction, isIntervalCall };
+export { checkIntervals, isIntervalCall };

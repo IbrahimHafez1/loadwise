@@ -93,10 +93,6 @@ function nameWords(name: string): string[] {
     .map((word) => word.toLowerCase());
 }
 
-function enclosingFunction(node: Node) {
-  return ts.findAncestor(node.parent, ts.isFunctionLike);
-}
-
 // The name a function is declared or assigned under: `generateToken`, `const generateToken = () =>
 // ...`, a method.
 function functionName(fn: SignatureDeclaration): string | undefined {
@@ -141,7 +137,6 @@ export {
   findProperty,
   hasSpread,
   nameWords,
-  enclosingFunction,
   functionName,
   referencesOf,
   isFunctionExpressionLike,

@@ -17,6 +17,7 @@ import type {
 } from 'typescript';
 import type { Finding } from '../shared/types.js';
 import { normalizeSlashes } from '../shared/system/posix-path.js';
+import { enclosingFunction } from '../shared/analysis/ast-helpers.js';
 
 // Static assets and bundled third-party code are copied as they are, not maintained here.
 const vendoredFolder = /(?:^|\/)(?:vendors?|vendored|third[-_]party|assets|compiled)\//i;
@@ -191,12 +192,6 @@ function returnsEmptyAfter(tryStatement: TryStatement): boolean {
     (ts.isObjectLiteralExpression(value) && value.properties.length === 0) ||
     (ts.isIdentifier(value) && (value.text === 'undefined' || /(?:fallback|default)/i.test(value.text)))
   );
-}
-
-function enclosingFunction(node: Node): SignatureDeclaration | undefined {
-  let current: Node | undefined = node.parent;
-  while (current && !ts.isFunctionLike(current)) current = current.parent;
-  return current;
 }
 
 function returnsOnSuccess(tryBlock: Block): boolean {

@@ -4,6 +4,7 @@ import type { CallExpression, Expression, Node } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
 
 // Reading a lookup is `has`/`get`; the guard is a miss on one of them.
 const lookupMethods = new Set(['has', 'get']);
@@ -38,10 +39,6 @@ function awaitedNames(scope: Node, onlyBatched = false): Set<string> {
     ts.forEachChild(node, visit);
   })(scope);
   return names;
-}
-
-function enclosingFunction(node: Node): Node | undefined {
-  for (let current = node.parent; current; current = current.parent) if (ts.isFunctionLike(current)) return current;
 }
 
 // `new Map(items.map(...))`: a lookup built from the result of an awaited read in the same function.

@@ -10,13 +10,13 @@ import {
   propertyKeyName,
   lastSegment,
   nameWords,
-  enclosingFunction,
   functionName,
 } from './shared.js';
 import { isProjectSource, returnedExpressions } from '../taint/summaries.js';
 import { bodyOf } from '../declarations.js';
 import type { CallExpression, Expression, Node, ParameterDeclaration, SignatureDeclaration } from 'typescript';
 import type { CheckerAdapter, LibraryCall, SecurityRuleContext } from '../../shared/types.js';
+import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
 
 const weakAlgorithms = new Set(['md5', 'sha1', 'sha256', 'sha512']);
 const passwordWords = new Set(['pass', 'password', 'passwd', 'pwd']);

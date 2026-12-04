@@ -11,6 +11,7 @@ import type {
   ForStatement,
   Identifier,
   Node,
+  SignatureDeclaration,
   WhileStatement,
 } from 'typescript';
 import type { MethodCall } from '../../performance/types/method-call.js';
@@ -57,5 +58,18 @@ function isGlobalIdentifier(identifier: Identifier, checker: CheckerAdapter): bo
   return !declaration || declaration.getSourceFile().isDeclarationFile;
 }
 
+// The nearest function-like ancestor, crossing class boundaries; never the node itself.
+function enclosingFunction(node: Node): SignatureDeclaration | undefined {
+  return ts.findAncestor(node.parent, ts.isFunctionLike);
+}
+
 export type { LoopStatement };
-export { isAsyncFunction, isGlobalIdentifier, isGlobalNamed, isLoopStatement, isMemberCall, withoutParentheses };
+export {
+  enclosingFunction,
+  isAsyncFunction,
+  isGlobalIdentifier,
+  isGlobalNamed,
+  isLoopStatement,
+  isMemberCall,
+  withoutParentheses,
+};

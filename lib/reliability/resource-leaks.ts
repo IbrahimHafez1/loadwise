@@ -5,7 +5,7 @@ import { ts } from '../performance/engine/compiler.js';
 import { calleeName } from '../performance/analysis/call-syntax.js';
 import { walkNodes } from './walk.js';
 import { findingAt, isIgnoredSource } from './source-helpers.js';
-import { checkIntervals, enclosingFunction, isIntervalCall } from './resource-leak-intervals.js';
+import { checkIntervals, isIntervalCall } from './resource-leak-intervals.js';
 import type {
   BindingElement,
   CallExpression,
@@ -24,6 +24,7 @@ import type {
   VariableStatement,
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
+import { enclosingFunction } from '../shared/analysis/ast-helpers.js';
 
 type AcquisitionRule =
   'file-handle-not-closed' | 'query-runner-not-released' | 'browser-not-closed' | 'db-pool-client-not-released';
