@@ -18,9 +18,9 @@ import type {
   Identifier,
   Node,
   SourceFile,
-  SyntaxKind,
   TryStatement,
 } from 'typescript';
+import { isAsyncFunction } from '../shared/analysis/ast-helpers.js';
 
 const listenerMethods = new Set(['on', 'once', 'addListener', 'prependListener', 'prependOnceListener']);
 // Calls that end the process or start its shutdown, however the project names them.
@@ -90,10 +90,6 @@ function calleeName(call: CallExpression): string | undefined {
   return ts.isPropertyAccessExpression(callee) ? callee.name.text : staticMemberName(callee);
 }
 
-function hasModifier(node: Node, kind: SyntaxKind): boolean {
-  return ts.canHaveModifiers(node) && (ts.getModifiers(node) ?? []).some((modifier) => modifier.kind === kind);
-}
-
 // A function written inside the handler runs only when called or handed to a call (a scheduled shutdown such as
 // `setTimeout(() => process.exit(1))`); one that is merely declared or stored does not end the process.
 function isDormantFunction(node: Node): boolean {
@@ -154,11 +150,6 @@ function isMutableVariable(declaration: Node | undefined): boolean {
     // The native compiler has no getCombinedNodeFlags; a const declaration's list carries the flag.
     !(ts.isVariableDeclarationList(declaration.parent) && declaration.parent.flags & ts.NodeFlags.Const)
   );
-}
-
-// An async function turns a throw into a rejected promise instead of letting it escape.
-function isAsyncFunction(node: Node): boolean {
-  return hasModifier(node, ts.SyntaxKind.AsyncKeyword);
 }
 
 function functionOf(declaration: Node | undefined): Node | undefined {
@@ -384,6 +375,7 @@ function endsOrRethrows(handler: Node, checker: CheckerAdapter): boolean | undef
       }
     }
   };
+  // An async function turns a throw into a rejected promise instead of letting it escape.
   visitChildren(handler, isAsyncFunction(handler));
   // Queued microtasks run after the handler's synchronous writes, in the order they were queued.
   drainingQueue = true;

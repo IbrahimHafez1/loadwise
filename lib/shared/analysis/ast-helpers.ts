@@ -1,0 +1,97 @@
+// Small syntax helpers that rules share. They read `ts` from the engine at call time, so they work on
+// trees from both the bundled and the native compiler; trees parsed directly with bundled TypeScript
+// (the maintainability site fixes) need their own copies.
+import { ts } from '../../performance/engine/compiler.js';
+import { isUnshadowedGlobal } from './ast-semantics.js';
+import type {
+  DoStatement,
+  Expression,
+  ForInStatement,
+  ForOfStatement,
+  ForStatement,
+  Identifier,
+  Node,
+  SignatureDeclaration,
+  VariableDeclaration,
+  WhileStatement,
+} from 'typescript';
+import type { MethodCall } from '../../performance/types/method-call.js';
+import type { CheckerAdapter } from '../types.js';
+
+type LoopStatement = ForStatement | ForInStatement | ForOfStatement | WhileStatement | DoStatement;
+
+function withoutParentheses(expression: Expression): Expression {
+  let current = expression;
+  while (ts.isParenthesizedExpression(current)) current = current.expression;
+  return current;
+}
+
+// The native compiler does not export ts.isIterationStatement.
+function isLoopStatement(node: Node): node is LoopStatement {
+  return (
+    ts.isForStatement(node) ||
+    ts.isForInStatement(node) ||
+    ts.isForOfStatement(node) ||
+    ts.isWhileStatement(node) ||
+    ts.isDoStatement(node)
+  );
+}
+
+function isMemberCall(node: Node): node is MethodCall {
+  return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
+}
+
+function isAsyncFunction(node: Node): boolean {
+  return (
+    ts.canHaveModifiers(node) &&
+    Boolean(ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword))
+  );
+}
+
+// Without the checker, which site fixes do not have, the name alone decides.
+function isGlobalNamed(identifier: Identifier, name: string, checker: CheckerAdapter | undefined): boolean {
+  return checker ? isUnshadowedGlobal(identifier, name, checker) : identifier.text === name;
+}
+
+// An identifier that is not declared by the project: a global such as `fetch` or `Response`.
+function isGlobalIdentifier(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return !declaration || declaration.getSourceFile().isDeclarationFile;
+}
+
+// The nearest function-like ancestor, crossing class boundaries; never the node itself.
+function enclosingFunction(node: Node): SignatureDeclaration | undefined {
+  return ts.findAncestor(node.parent, ts.isFunctionLike);
+}
+
+// The node itself or its nearest ancestor that matches. It reads no syntax kinds, so it also serves
+// trees parsed with bundled TypeScript.
+function ancestor<Found extends Node>(
+  node: Node,
+  predicate: (candidate: Node) => candidate is Found,
+): Found | undefined;
+function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | undefined;
+function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | undefined {
+  for (let current: Node | undefined = node; current; current = current.parent) if (predicate(current)) return current;
+}
+
+// `await using` carries the const flag too.
+function isConstDeclaration(declaration: VariableDeclaration): boolean {
+  return (
+    ts.isVariableDeclarationList(declaration.parent) &&
+    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  );
+}
+
+export type { LoopStatement };
+export {
+  ancestor,
+  enclosingFunction,
+  isAsyncFunction,
+  isConstDeclaration,
+  isGlobalIdentifier,
+  isGlobalNamed,
+  isLoopStatement,
+  isMemberCall,
+  withoutParentheses,
+};

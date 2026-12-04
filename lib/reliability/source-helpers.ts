@@ -2,7 +2,8 @@
 import { ts } from '../performance/engine/compiler.js';
 import { testPathKind, testPathKindInProject } from '../shared/analysis/execution-context.js';
 import { generatedSource } from '../maintainability/quality/duplicates.js';
-import type { ElementAccessExpression, Expression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
+import { withoutParentheses } from '../shared/analysis/ast-helpers.js';
+import type { ElementAccessExpression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { Finding } from '../shared/types.js';
 import { normalizeSlashes } from '../shared/system/posix-path.js';
 
@@ -23,12 +24,6 @@ function isIgnoredSource(sourceFile: SourceFile, file: string): boolean {
 function findingAt(sourceFile: SourceFile, file: string, node: Node, ruleId: string, message: string): Finding {
   const position = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
   return { file, line: position.line + 1, column: position.character + 1, ruleId, message };
-}
-
-function withoutParentheses(expression: Expression): Expression {
-  let current = expression;
-  while (ts.isParenthesizedExpression(current)) current = current.expression;
-  return current;
 }
 
 function isAccess(node: Node): node is AccessExpression {

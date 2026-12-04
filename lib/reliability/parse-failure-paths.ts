@@ -21,9 +21,9 @@ import type {
   Node,
   ParameterDeclaration,
   SourceFile,
-  VariableDeclaration,
 } from 'typescript';
 import type { Scan } from './types/parse-failure.js';
+import { isConstDeclaration } from '../shared/analysis/ast-helpers.js';
 
 interface ModuleExport {
   readonly module: string;
@@ -67,14 +67,6 @@ function idOf(node: Node, scan: Scan): number {
 
 function within(node: Node, container: Node): boolean {
   return node.pos >= container.pos && node.end <= container.end;
-}
-
-// `await using` carries the const flag too.
-function isConstDeclaration(declaration: VariableDeclaration): boolean {
-  return (
-    ts.isVariableDeclarationList(declaration.parent) &&
-    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-  );
 }
 
 function isFunctionNode(node: Node): node is FunctionLikeDeclaration {

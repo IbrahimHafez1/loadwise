@@ -4,9 +4,10 @@
 import { isDefaultLibrary, ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { couldBeString } from './sanitizers.js';
-import type { CallExpression, Expression, Identifier, Node, PropertyAccessExpression } from 'typescript';
+import type { CallExpression, Expression, Node, PropertyAccessExpression } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { Propagation, PropagationSource } from '../types/propagation.js';
+import { isGlobalIdentifier } from '../../shared/analysis/ast-helpers.js';
 
 // For a string receiver these operations return a string or split it into an array of strings.
 const stringResultMethods = [
@@ -72,11 +73,6 @@ const namespaceFunctions: Record<string, Record<string, PropagationSource>> = {
 };
 const globalNamespaces = new Set(['JSON', 'Buffer', 'Object', 'Promise', 'Array', 'globalThis']);
 
-function isGlobal(identifier: Identifier, checker: CheckerAdapter) {
-  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
-  return !declaration || declaration.getSourceFile().isDeclarationFile;
-}
-
 // `ids.map(() => '?')` or `ids.map((_, i) => '$' + (i + 1))`: the result is built without reading
 // the element. The third parameter is the whole array, so reading it reads the elements too. Any
 // identifier with such a name counts as a read, shadowed or not, so the answer errs towards
@@ -134,7 +130,7 @@ function propagation(call: CallExpression, checker: CheckerAdapter): Propagation
   const callee = ts.skipOuterExpressions(call.expression);
   if (ts.isIdentifier(callee)) {
     const from = globalFunctions.get(callee.text);
-    if (from && isGlobal(callee, checker)) return { from, name: callee.text };
+    if (from && isGlobalIdentifier(callee, checker)) return { from, name: callee.text };
     const binding = importedFrom(callee, checker);
     const exported = binding?.exported;
     const mode =
@@ -150,7 +146,7 @@ function propagation(call: CallExpression, checker: CheckerAdapter): Propagation
     const binding = importedFrom(receiver, checker);
     const namespace = binding
       ? (binding.exported === '*' || binding.exported === 'default') && binding.module
-      : globalNamespaces.has(receiver.text) && isGlobal(receiver, checker) && receiver.text;
+      : globalNamespaces.has(receiver.text) && isGlobalIdentifier(receiver, checker) && receiver.text;
     const functions = namespace ? ownLookup(namespaceFunctions, namespace) : undefined;
     if (functions) {
       const mode = ownLookup(functions, method);

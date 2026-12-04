@@ -2,6 +2,7 @@ import { ts } from '../engine/compiler.js';
 import type { ClassLikeDeclaration, Expression, Identifier, Node } from 'typescript';
 import type { CheckerAdapter, SymbolAdapter } from '../../shared/types.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
+import { packageNameOf } from '../../shared/system/text-helpers.js';
 
 const mikroOrmOwners = new Set(['EntityManager', 'SqlEntityManager', 'EntityRepository', 'SqlEntityRepository']);
 const typeormOwnerNames = new Map([
@@ -17,11 +18,6 @@ const MAX_HERITAGE_DEPTH = 4;
 
 function isTypeormPackage(name: string | undefined): boolean {
   return !!name && name !== '@nestjs/typeorm' && typeormPackage.test(name);
-}
-
-function packageNameOf(specifier: string) {
-  const [first, second] = specifier.split('/');
-  return first.startsWith('@') ? `${first}/${second}` : first;
 }
 
 // The exported name an identifier imports from TypeORM, whether or not the package's types are

@@ -19,6 +19,7 @@ import {
 import type { Block, CatchClause, Expression, Identifier, Node, SourceFile, ThrowStatement } from 'typescript';
 import type { CheckerAdapter, Finding, ProgramAdapter } from '../shared/types.js';
 import { normalizeSlashes } from '../shared/system/posix-path.js';
+import { isGlobalNamed } from '../shared/analysis/ast-helpers.js';
 
 interface CaughtError {
   name: string;
@@ -50,12 +51,8 @@ function caughtError(clause: CatchClause, checker: CheckerAdapter | undefined): 
   return { name: binding.text, symbol: checker?.getSymbolAtLocation(binding) };
 }
 
-function isGlobal(identifier: Identifier, name: string, checker: CheckerAdapter | undefined): boolean {
-  return checker ? isUnshadowedGlobal(identifier, name, checker) : identifier.text === name;
-}
-
 function isGlobalErrorConstructor(identifier: Identifier, checker: CheckerAdapter | undefined): boolean {
-  if (isGlobal(identifier, identifier.text, checker)) return true;
+  if (isGlobalNamed(identifier, identifier.text, checker)) return true;
   // A merged global interface adds types without introducing a different constructor.
   const declarations = checker?.getSymbolAtLocation(identifier)?.declarations ?? [];
   const fromDeclarationFile = (declaration: Node) => declaration.getSourceFile().isDeclarationFile;
@@ -98,7 +95,7 @@ function builtInErrorConstructed(thrown: Expression, checker: CheckerAdapter | u
   const name = staticMemberName(callee);
   const owner = unwrapExpression(callee.expression);
   const isGlobalObject =
-    ts.isIdentifier(owner) && globalObjectName.test(owner.text) && isGlobal(owner, owner.text, checker);
+    ts.isIdentifier(owner) && globalObjectName.test(owner.text) && isGlobalNamed(owner, owner.text, checker);
   return name !== undefined && builtInError.test(name) && isGlobalObject ? name : undefined;
 }
 
@@ -156,7 +153,7 @@ function nonErrorValueKind(expression: Expression, checker: CheckerAdapter | und
   if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return 'a string';
   if (ts.isNumericLiteral(value) || ts.isBigIntLiteral(value)) return 'a number';
   if (ts.isPrefixUnaryExpression(value) && nonErrorValueKind(value.operand, checker) === 'a number') return 'a number';
-  if (ts.isIdentifier(value) && isGlobal(value, 'undefined', checker)) return 'undefined';
+  if (ts.isIdentifier(value) && isGlobalNamed(value, 'undefined', checker)) return 'undefined';
   if (ts.isObjectLiteralExpression(value)) return 'an object literal';
   if (ts.isArrayLiteralExpression(value)) return 'an array';
   if (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword) return 'a boolean';

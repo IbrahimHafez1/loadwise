@@ -14,6 +14,7 @@ import type {
   Statement,
 } from 'typescript';
 import type { FixResult, TextEdit } from '../../shared/types.js';
+import { ancestor } from '../../shared/analysis/ast-helpers.js';
 let cachedRefChecksTs: typeof ts | undefined;
 let cachedRefChecks: ReturnType<typeof createReferenceChecks> | undefined;
 
@@ -49,15 +50,6 @@ function editableOptionsLiteral(expression: Expression | undefined): ObjectLiter
     if (ts.isSatisfiesExpression(current)) return;
     if (current === expression) return literal;
   }
-}
-
-function ancestor<Found extends Node>(
-  node: Node,
-  predicate: (candidate: Node) => candidate is Found,
-): Found | undefined;
-function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | undefined;
-function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | undefined {
-  for (let current: Node | undefined = node; current; current = current.parent) if (predicate(current)) return current;
 }
 
 // The innermost call whose callee (`find`, `repo.find`) contains the reported position.

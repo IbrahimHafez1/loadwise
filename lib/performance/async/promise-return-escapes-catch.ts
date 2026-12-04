@@ -1,5 +1,5 @@
 import { ts, isDefaultLibrary } from '../engine/compiler.js';
-import { isAsyncFunction } from '../analysis/function-kinds.js';
+import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import type { CallExpression, CatchClause, Node, ReturnStatement } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
 

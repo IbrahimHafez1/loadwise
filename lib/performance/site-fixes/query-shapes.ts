@@ -33,6 +33,7 @@ import type {
 import { isMethodCall } from './method-calls.js';
 import type { MethodCall } from '../types/method-call.js';
 import type { Finding, FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
+import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 
 /** A relation an include can name: a `hasMany(...)` call or a decorated property. */
 interface Association {
@@ -533,13 +534,6 @@ function redundantPrefixFix(context: SiteFixInput): FixResult | undefined {
 
 // --- retry-without-backoff
 // ---------------------------------------------------------------------------------------
-
-function isAsyncFunction(node: Node): boolean {
-  return (
-    ts.canHaveModifiers(node) &&
-    !!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-  );
-}
 
 // The try around `node` and the `for (let attempt = ...)` loop that retries it, inside one async
 // function.

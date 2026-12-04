@@ -18,6 +18,7 @@ import {
   clauseCount,
   readableCondition,
   canHoist,
+  withoutParentheses,
 } from './helpers.js';
 import { originalProgram } from './isolated-program.js';
 import type {
@@ -147,12 +148,6 @@ function rewriteEnd(statement: Statement, moved: Statement): number | undefined 
   const sourceFile = statement.getSourceFile();
   if (!ownsLines(follower) || !blank(sourceFile.text.slice(statement.end, follower.getStart(sourceFile)))) return;
   return follower.end;
-}
-
-function withoutParentheses(expression: Expression) {
-  let bare = expression;
-  while (ts.isParenthesizedExpression(bare)) bare = bare.expression;
-  return bare;
 }
 
 function andOperands(expression: Expression): Expression[] {

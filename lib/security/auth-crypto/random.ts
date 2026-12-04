@@ -6,9 +6,10 @@ import {
   staticPropertyName,
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
-import { propertyKeyName, lastSegment, nameWords, enclosingFunction, functionName, referencesOf } from './shared.js';
+import { propertyKeyName, lastSegment, nameWords, functionName, referencesOf } from './shared.js';
 import type { CallExpression, Expression, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
+import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
 
 const secretSubstrings = /token|secret|password|passwd|nonce|session|apiKey|resetCode|verif|invite|coupon|csrf/i;
 // Short words that appear inside unrelated names (`mapping`, `footprint`, `asalt`), so they must be

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
-import { isAsyncFunction } from '../analysis/function-kinds.js';
+import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import { isTestSource } from '../analysis/review-context.js';
 import type { CallExpression, Expression, MemberName, Node, SignatureDeclaration, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';

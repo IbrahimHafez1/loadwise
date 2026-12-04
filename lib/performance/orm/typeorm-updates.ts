@@ -19,6 +19,7 @@ import type {
   UpdateStep,
   UpdateStepKind,
 } from '../types/typeorm-save-shape.js';
+import { isMemberCall } from '../../shared/analysis/ast-helpers.js';
 
 const loadMethods = new Set(['findOne', 'findOneBy', 'findOneOrFail', 'findOneByOrFail']);
 // Decorators that make save() do more than write the assigned columns.
@@ -36,10 +37,6 @@ function compoundKindOf(kind: SyntaxKind): UpdateStepKind | undefined {
   if (kind === ts.SyntaxKind.MinusEqualsToken) return 'decrement';
 }
 const maxWhereLength = 40;
-
-function isMemberCall(node: Node): node is MethodCall {
-  return ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
-}
 
 function mentions(root: Node, name: string): number {
   let count = 0;

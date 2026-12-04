@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ts, indentationAt, lineStart } from './helpers.js';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
+import { readTextOrEmpty } from '../../shared/system/text-helpers.js';
 import type { Expression, ObjectLiteralExpression, PropertyAssignment, SourceFile } from 'typescript';
 import type { Finding, FixResult, LoadedFile } from '../../shared/types.js';
 import type { DeclarationLink } from '../types/declaration-link.js';
@@ -240,21 +241,13 @@ const drizzleConfigNames = ['drizzle.config.ts', 'drizzle.config.js', 'drizzle.c
 function drizzleKitMigrations(directory: string): boolean {
   for (let current = directory; ; current = path.dirname(current)) {
     for (const name of drizzleConfigNames) {
-      const config = readText(path.join(current, name));
+      const config = readTextOrEmpty(path.join(current, name));
       if (!/drizzle-kit|\bdialect\s*:/.test(config)) continue;
       const out = /\bout\s*:\s*(['"`])([^'"`]+)\1/.exec(config)?.[2] ?? './drizzle';
       return fs.existsSync(path.resolve(current, out));
     }
     if (fs.existsSync(path.join(current, 'package.json'))) return false;
     if (path.dirname(current) === current) return true;
-  }
-}
-
-function readText(file: string): string {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch {
-    return '';
   }
 }
 

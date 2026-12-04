@@ -18,17 +18,17 @@ import {
   enclosingLoop,
   identifiersByName,
   isGlobalMethodCall,
-  isStatementLoop,
   valueSymbol,
 } from './phase5-ast.js';
 import type { ArrayLiteralExpression, CallExpression, Expression, Identifier, Node } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
+import { isLoopStatement } from '../../shared/analysis/ast-helpers.js';
 
 const COLLECTION_TRANSFORMS = new Set(['map', 'flatMap', 'filter', 'sort', 'toSorted', 'reverse', 'toReversed']);
 const COLLECTION_SOURCES = new Set(['findMany', 'find', 'readdir']);
 
 function isChunkingLoop(loopNode: Node): boolean {
-  if (!isStatementLoop(loopNode)) return false;
+  if (!isLoopStatement(loopNode)) return false;
   return containsMatchingNode(
     loopNode,
     (node) =>

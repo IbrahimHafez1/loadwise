@@ -15,8 +15,9 @@ import {
 import { assignmentStatementOf } from './react-effect-bindings.js';
 import { walkNodes } from './walk.js';
 import { isAccess, withoutParentheses } from './source-helpers.js';
-import type { CallExpression, Identifier, IterationStatement, Node, SourceFile } from 'typescript';
+import type { CallExpression, Identifier, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
+import { isLoopStatement } from '../shared/analysis/ast-helpers.js';
 
 interface StateSetter {
   setterSymbol: object;
@@ -56,19 +57,11 @@ function assignedIdentifiers(sourceFile: SourceFile): Map<string, Identifier[]> 
   return assigned;
 }
 
-function isLoop(node: Node): node is IterationStatement {
-  return (
-    ts.isForStatement(node) ||
-    ts.isForInStatement(node) ||
-    ts.isForOfStatement(node) ||
-    ts.isWhileStatement(node) ||
-    ts.isDoStatement(node)
-  );
-}
-
 // In a loop around both, source order does not show which runs first: the next pass starts over.
 function sharesLoop(first: Node, second: Node): boolean {
-  return Boolean(ts.findAncestor(first, (node) => isLoop(node) && node.pos <= second.pos && second.end <= node.end));
+  return Boolean(
+    ts.findAncestor(first, (node) => isLoopStatement(node) && node.pos <= second.pos && second.end <= node.end),
+  );
 }
 
 // A binding this file declares once and never writes holds one value. An import is a live view of another module.
@@ -154,7 +147,7 @@ function isShownToRepeat(node: Node, owner: Node | undefined, checker: CheckerAd
     const [call, ...others] = directCallsOf(enclosing, checker);
     if (!call) return false;
     if (others.length > 0 || (enclosing.pos <= call.pos && call.end <= enclosing.end)) return true;
-    if (ts.findAncestor(call, (outer) => (ts.isFunctionLike(outer) ? 'quit' : isLoop(outer)))) return true;
+    if (ts.findAncestor(call, (outer) => (ts.isFunctionLike(outer) ? 'quit' : isLoopStatement(outer)))) return true;
     current = call;
   }
 }
@@ -218,7 +211,7 @@ function mayThrow(node: Node): boolean {
     ts.isAwaitExpression(node) ||
     ts.isYieldExpression(node) ||
     ts.isThrowStatement(node) ||
-    isLoop(node)
+    isLoopStatement(node)
   );
 }
 
@@ -422,7 +415,7 @@ function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): Sta
 
 export {
   assignedIdentifiers,
-  isLoop,
+  isLoopStatement,
   isReboundBeforeReaction,
   isReboundOnlyFurtherAlong,
   isStableBinding,

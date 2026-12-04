@@ -13,7 +13,6 @@ import {
   propertyKeyName,
   findProperty,
   hasSpread,
-  enclosingFunction,
   functionName,
   isFunctionExpressionLike,
   referencesOf,
@@ -30,6 +29,7 @@ import type {
   SignatureDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, ProgramAdapter, SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
+import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
 
 const nestJwt = '@nestjs/jwt';
 const signLibraries = ['jsonwebtoken', nestJwt];

@@ -157,4 +157,5 @@ function createDuplicateIndex(): DuplicateIndex {
   };
 }
 
+export { compareLocations };
 export { duplicateRule, createDuplicateIndex };

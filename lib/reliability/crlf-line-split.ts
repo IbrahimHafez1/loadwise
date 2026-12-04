@@ -28,6 +28,7 @@ import type {
   Statement,
   VariableDeclaration,
 } from 'typescript';
+import { isConstDeclaration } from '../shared/analysis/ast-helpers.js';
 
 type FsModule = 'fs' | 'fs/promises';
 
@@ -63,14 +64,6 @@ function outermost(node: Node): Node {
   )
     current = current.parent;
   return current;
-}
-
-// `await using` carries the const flag too.
-function isConstDeclaration(declaration: VariableDeclaration): boolean {
-  return (
-    ts.isVariableDeclarationList(declaration.parent) &&
-    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
-  );
 }
 
 function constInitializer(identifier: Identifier, checker: CheckerAdapter): Expression | undefined {

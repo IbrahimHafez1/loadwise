@@ -34,7 +34,6 @@ import type {
   Node,
   ObjectLiteralExpression,
   PropertyAccessExpression,
-  SignatureDeclaration,
   SourceFile,
   Statement,
   WhileStatement,
@@ -42,6 +41,7 @@ import type {
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import { proveBarrelSubpaths } from './barrel-subpaths.js';
+import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
 
 type LoopStatement = ForStatement | ForOfStatement | ForInStatement | WhileStatement;
 
@@ -341,11 +341,6 @@ function checkListenerCleanup(
     `\`${callee.expression.getText()}.addEventListener('${eventName}', ...)\` uses an inline anonymous function with no \`AbortSignal\` or \`{ once: true }\`, so it can never be removed with \`removeEventListener\`. Pass an \`AbortController\` \`signal\` or a named function reference and clean it up on teardown.`,
     LISTENER_REASON,
   );
-}
-
-function enclosingFunction(node: Node): SignatureDeclaration | undefined {
-  for (let current: Node | undefined = node.parent; current; current = current.parent)
-    if (ts.isFunctionLike(current)) return current;
 }
 
 function checkAddEventListener(call: CallExpression, context: PerformanceRuleContext): void {

@@ -5,7 +5,6 @@ import { importedFrom } from '../bindings.js';
 import {
   strip,
   propertyValue,
-  isGlobalIdentifier,
   hopReason,
   isAllowedHost,
   isAllowedOriginPrefix,
@@ -25,6 +24,7 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type { SecurityRuleContext, UrlControl } from '../../shared/types.js';
+import { isGlobalIdentifier } from '../../shared/analysis/ast-helpers.js';
 
 /** How a client's calls take a URL: see `clients`. */
 type ClientStyle = 'url' | 'method-url' | 'options';

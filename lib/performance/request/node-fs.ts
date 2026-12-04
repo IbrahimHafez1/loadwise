@@ -5,6 +5,7 @@ import { hasFunctionBody } from '../analysis/function-kinds.js';
 import type { CallExpression, MethodDeclaration, Node, SignatureDeclaration } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
+import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // A built-in module whose synchronous methods block the event loop, with the rule that reports
@@ -398,14 +399,6 @@ function isMulterDiskStorage(call: CallExpression, checker: CheckerAdapter): boo
   const declaration = checker.getResolvedSignature(call)?.declaration;
   const filename = declaration && normalizeSlashes(declaration.getSourceFile().fileName);
   return !!filename && /\/node_modules\/(?:@types\/)?multer\//.test(filename);
-}
-
-// Blocking calls directly inside an async function are already reported by checkNodeBlockingCall.
-function isAsyncFunction(node: Node): boolean {
-  return (
-    ts.canHaveModifiers(node) &&
-    !!ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)
-  );
 }
 
 function forEachDirectCall(body: Node, visit: (call: CallExpression) => void): void {
