@@ -63,8 +63,20 @@ function enclosingFunction(node: Node): SignatureDeclaration | undefined {
   return ts.findAncestor(node.parent, ts.isFunctionLike);
 }
 
+// The node itself or its nearest ancestor that matches. It reads no syntax kinds, so it also serves
+// trees parsed with bundled TypeScript.
+function ancestor<Found extends Node>(
+  node: Node,
+  predicate: (candidate: Node) => candidate is Found,
+): Found | undefined;
+function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | undefined;
+function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | undefined {
+  for (let current: Node | undefined = node; current; current = current.parent) if (predicate(current)) return current;
+}
+
 export type { LoopStatement };
 export {
+  ancestor,
   enclosingFunction,
   isAsyncFunction,
   isGlobalIdentifier,

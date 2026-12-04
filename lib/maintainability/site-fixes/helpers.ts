@@ -4,6 +4,7 @@ import * as ts from 'typescript';
 import type { BindingName, Block, Expression, Node, SourceFile, Statement } from 'typescript';
 import type { BlockBodiedFunction } from '../types/duplicate-sites.js';
 import type { FunctionWithBody } from '../types/site-fix-nodes.js';
+import { ancestor } from '../../shared/analysis/ast-helpers.js';
 
 /** The block of a function body as whole lines; see blockBody. */
 interface BlockBody {
@@ -19,15 +20,6 @@ interface BlockBody {
 interface Negation {
   text: string;
   operator?: string;
-}
-
-function ancestor<Result extends Node>(
-  node: Node,
-  predicate: (candidate: Node) => candidate is Result,
-): Result | undefined;
-function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | undefined;
-function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | undefined {
-  for (let current: Node | undefined = node; current; current = current.parent) if (predicate(current)) return current;
 }
 
 function functionWithBody(node: Node | undefined): node is FunctionWithBody {
