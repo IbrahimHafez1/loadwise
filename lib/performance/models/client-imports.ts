@@ -23,6 +23,10 @@ interface DriverExports {
   readonly declared: ReadonlyMap<string, string>;
 }
 
+// Prisma's package is installed in a project whose client is not generated yet, so unlike the
+// drivers it is recognised whether or not it is installed. Only `prismaClientReceiver` reads it.
+const PRISMA_PACKAGE = '@prisma/client';
+
 const nodeRedisExports: DriverExports = {
   called: new Map([
     ['createClient', 'RedisClientType'],
@@ -69,6 +73,10 @@ const driverExports: Readonly<Record<string, DriverExports>> = {
     declared: new Map([['Knex', 'Knex']]),
   },
   kysely: { constructed: new Map([['Kysely', 'Kysely']]), declared: new Map([['Kysely', 'Kysely']]) },
+  [PRISMA_PACKAGE]: {
+    constructed: new Map([['PrismaClient', 'PrismaClient']]),
+    declared: new Map([['PrismaClient', 'PrismaClient']]),
+  },
 };
 
 // The members a Knex client starts a query with (calling the client itself, `knex('users')`, is the
@@ -119,8 +127,17 @@ function clientOf(
 ): ImportedClient | undefined {
   if (!binding?.exported || !Object.hasOwn(driverExports, binding.module)) return;
   const typeName = driverExports[binding.module][kind]?.get(binding.exported);
-  if (typeName === undefined || installedFrom(binding.module, at, checker)) return;
+  if (typeName === undefined) return;
+  if (binding.module !== PRISMA_PACKAGE && installedFrom(binding.module, at, checker)) return;
   return { packageName: binding.module, typeName };
+}
+
+function isAnyAssertion(expression: Expression): boolean {
+  for (let current = expression; ts.isAssertionExpression(current) || ts.isParenthesizedExpression(current);) {
+    if (ts.isAssertionExpression(current) && current.type.kind === ts.SyntaxKind.AnyKeyword) return true;
+    current = current.expression;
+  }
+  return false;
 }
 
 function clientOfInitializer(
@@ -129,6 +146,14 @@ function clientOfInitializer(
   depth: number,
 ): ImportedClient | undefined {
   const value = ts.skipOuterExpressions(initializer);
+  // `new PrismaClient() as any` (directly or through an alias) is the project widening a client whose
+  // declarations may exist, so its untyped look is not evidence of a missing generated client.
+  if (
+    value !== initializer &&
+    isAnyAssertion(initializer) &&
+    clientOfInitializer(value, checker, depth)?.packageName === PRISMA_PACKAGE
+  )
+    return;
   if (ts.isNewExpression(value))
     return clientOf(calleeBinding(value.expression, checker), 'constructed', value, checker);
   if (ts.isCallExpression(value)) return clientOf(calleeBinding(value.expression, checker), 'called', value, checker);
@@ -157,7 +182,7 @@ function clientOfName(name: Expression, checker: CheckerAdapter, depth: number):
   if (!declaration) return;
   const client = clientOfDeclaration(declaration, checker, depth);
   if (!client) return;
-  const writes = writesOf(declaration, checker);
+  const writes = writesOf(declaration, name.getSourceFile(), checker);
   if (!writes) return client;
   const keepsClient = (value: Expression | undefined) =>
     value !== undefined && clientOfInitializer(value, checker, depth)?.packageName === client.packageName;
@@ -202,13 +227,39 @@ function collectWrittenValues(source: SourceFile, checker: CheckerAdapter): Writ
   return written;
 }
 
-function writesOf(declaration: Node, checker: CheckerAdapter): (Expression | undefined)[] | undefined {
+// Whether a property can only be written from its own class, so the declaring file shows every write.
+function isWrittenOnlyInDeclaringFile(declaration: Node): boolean {
+  if (!ts.isPropertyDeclaration(declaration)) return true;
+  if (ts.isPrivateIdentifier(declaration.name)) return true;
+  return (ts.getCombinedModifierFlags(declaration) & (ts.ModifierFlags.Readonly | ts.ModifierFlags.Private)) !== 0;
+}
+
+// The writes to `declaration` in its own file and, for a property other files can assign, in the file
+// using it. A third file's write stays unseen, so such a property is a client only as far as these
+// two files show.
+function writesOf(
+  declaration: Node,
+  usingSource: SourceFile,
+  checker: CheckerAdapter,
+): (Expression | undefined)[] | undefined {
+  const declaringSource = declaration.getSourceFile();
+  const declaringWrites = writesInSource(declaration, declaringSource, checker);
+  if (usingSource === declaringSource || isWrittenOnlyInDeclaringFile(declaration)) return declaringWrites;
+  const usingWrites = writesInSource(declaration, usingSource, checker);
+  if (!usingWrites) return declaringWrites;
+  return declaringWrites ? [...declaringWrites, ...usingWrites] : usingWrites;
+}
+
+function writesInSource(
+  declaration: Node,
+  source: SourceFile,
+  checker: CheckerAdapter,
+): (Expression | undefined)[] | undefined {
   let writtenBySource = writtenValuesByChecker.get(checker);
   if (!writtenBySource) {
     writtenBySource = new WeakMap();
     writtenValuesByChecker.set(checker, writtenBySource);
   }
-  const source = declaration.getSourceFile();
   let written = writtenBySource.get(source);
   if (!written) {
     written = collectWrittenValues(source, checker);
@@ -225,7 +276,29 @@ function importedClient(node: Node, checker: CheckerAdapter): ImportedClient | u
   const value = ts.skipOuterExpressions(node);
   if (!ts.isIdentifier(value) && !ts.isPropertyAccessExpression(value)) return;
   if (!(checker.getTypeAtLocation(value).flags & ts.TypeFlags.Any)) return;
-  return clientOfName(value, checker, 0);
+  const client = clientOfName(value, checker, 0);
+  return client?.packageName === PRISMA_PACKAGE ? undefined : client;
+}
+
+// True when `node` names a `PrismaClient` the source builds with `new PrismaClient()` or annotates
+// from a verified `@prisma/client` import, directly or through a project module that re-exports
+// it. Never recognised from the name alone.
+function prismaClientReceiver(node: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isExpression(node)) return false;
+  const value = ts.skipOuterExpressions(node);
+  if (!ts.isIdentifier(value) && !ts.isPropertyAccessExpression(value)) return false;
+  if (isReplaceableProperty(value, checker)) return false;
+  return clientOfName(value, checker, 0)?.packageName === PRISMA_PACKAGE;
+}
+
+// A public, mutable, unannotated property: a file the analysis never reads could replace it with a
+// lookalike object. `readonly`, `private`, `#private` and an explicit annotation (which a replacement
+// must satisfy) make it safe to trust the initializer. Precision over recall.
+function isReplaceableProperty(name: Expression, checker: CheckerAdapter): boolean {
+  const symbol = resolvedSymbol(name, checker);
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  if (!declaration || !ts.isPropertyDeclaration(declaration)) return false;
+  return declaredTypeOf(declaration) === undefined && !isWrittenOnlyInDeclaringFile(declaration);
 }
 
 // `knex('users').where(...).first` or `db.selectFrom('users')...executeTakeFirst`: the query builder
@@ -244,4 +317,4 @@ function queryBuilderChainFamily(access: PropertyAccessExpression, checker: Chec
   }
 }
 
-export { importedClient, queryBuilderChainFamily };
+export { importedClient, prismaClientReceiver, queryBuilderChainFamily };
