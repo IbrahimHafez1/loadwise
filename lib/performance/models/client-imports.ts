@@ -3,7 +3,7 @@ import { ts } from '../engine/compiler.js';
 import { resolveImportedBinding, resolveRequiredModule } from '../../shared/analysis/ast-semantics.js';
 import { isInstalled } from '../analysis/missing-packages.js';
 import { declaredTypeOf, resolvedSymbol } from '../schema/ts-helpers.js';
-import type { Expression, Node, PropertyAccessExpression } from 'typescript';
+import type { Expression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter, ModuleBinding } from '../../shared/types.js';
 import type { ModelFamily } from '../types/model-fallback.js';
 
@@ -78,10 +78,17 @@ const knexEntrySteps = new Set([CALLED_ROOT, 'select', 'from', 'table', 'first',
 const kyselyEntrySteps = new Set(['selectFrom']);
 const MAX_ALIAS_HOPS = 4;
 
-const installedPackages = new Map<string, boolean>();
+// Cached per checker, so per program run: an install between runs of a long-lived process (watch,
+// LSP, MCP) is seen on the next run, as the per-run missing-packages set is.
+const installedPackagesByChecker = new WeakMap<CheckerAdapter, Map<string, boolean>>();
 
-function installedFrom(packageName: string, sourceFile: Node): boolean {
-  const directory = path.dirname(sourceFile.getSourceFile().fileName);
+function installedFrom(packageName: string, at: Node, checker: CheckerAdapter): boolean {
+  let installedPackages = installedPackagesByChecker.get(checker);
+  if (!installedPackages) {
+    installedPackages = new Map();
+    installedPackagesByChecker.set(checker, installedPackages);
+  }
+  const directory = path.dirname(at.getSourceFile().fileName);
   const key = directory + '\0' + packageName;
   let installed = installedPackages.get(key);
   if (installed === undefined) {
@@ -104,10 +111,15 @@ function calleeBinding(callee: Expression, checker: CheckerAdapter): ModuleBindi
   return resolveRequiredModule(value, checker);
 }
 
-function clientOf(binding: ModuleBinding | undefined, kind: keyof DriverExports, at: Node): ImportedClient | undefined {
+function clientOf(
+  binding: ModuleBinding | undefined,
+  kind: keyof DriverExports,
+  at: Node,
+  checker: CheckerAdapter,
+): ImportedClient | undefined {
   if (!binding?.exported || !Object.hasOwn(driverExports, binding.module)) return;
   const typeName = driverExports[binding.module][kind]?.get(binding.exported);
-  if (typeName === undefined || installedFrom(binding.module, at)) return;
+  if (typeName === undefined || installedFrom(binding.module, at, checker)) return;
   return { packageName: binding.module, typeName };
 }
 
@@ -117,8 +129,9 @@ function clientOfInitializer(
   depth: number,
 ): ImportedClient | undefined {
   const value = ts.skipOuterExpressions(initializer);
-  if (ts.isNewExpression(value)) return clientOf(calleeBinding(value.expression, checker), 'constructed', value);
-  if (ts.isCallExpression(value)) return clientOf(calleeBinding(value.expression, checker), 'called', value);
+  if (ts.isNewExpression(value))
+    return clientOf(calleeBinding(value.expression, checker), 'constructed', value, checker);
+  if (ts.isCallExpression(value)) return clientOf(calleeBinding(value.expression, checker), 'called', value, checker);
   if (depth < MAX_ALIAS_HOPS && (ts.isIdentifier(value) || ts.isPropertyAccessExpression(value)))
     return clientOfName(value, checker, depth + 1);
 }
@@ -131,10 +144,48 @@ function clientOfName(name: Expression, checker: CheckerAdapter, depth: number):
   const declaredType = declaredTypeOf(declaration);
   if (declaredType) {
     if (!ts.isTypeReferenceNode(declaredType) || !ts.isIdentifier(declaredType.typeName)) return;
-    return clientOf(resolveImportedBinding(declaredType.typeName, checker), 'declared', declaredType);
+    return clientOf(resolveImportedBinding(declaredType.typeName, checker), 'declared', declaredType, checker);
   }
   if (!ts.isVariableDeclaration(declaration) && !ts.isPropertyDeclaration(declaration)) return;
-  return declaration.initializer && clientOfInitializer(declaration.initializer, checker, depth);
+  if (!declaration.initializer || isWritten(declaration, checker)) return;
+  return clientOfInitializer(declaration.initializer, checker, depth);
+}
+
+// The variables and properties its file assigns to (`pool = ...`, `this.redis = ...`), cached per
+// checker and file. Such a binding may no longer hold the client its initializer built.
+const writtenDeclarationsByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, WeakSet<Node>>>();
+
+function collectWrittenDeclarations(source: SourceFile, checker: CheckerAdapter): WeakSet<Node> {
+  const written = new WeakSet<Node>();
+  const pending: Node[] = [source];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if ((ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) && ts.isAssignmentTarget(node)) {
+      const target = ts.isPropertyAccessExpression(node) ? node.name : node;
+      const symbol = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(target);
+      for (const declaration of symbol?.declarations ?? []) written.add(declaration);
+    }
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return written;
+}
+
+function isWritten(declaration: Node, checker: CheckerAdapter): boolean {
+  let writtenBySource = writtenDeclarationsByChecker.get(checker);
+  if (!writtenBySource) {
+    writtenBySource = new WeakMap();
+    writtenDeclarationsByChecker.set(checker, writtenBySource);
+  }
+  const source = declaration.getSourceFile();
+  let written = writtenBySource.get(source);
+  if (!written) {
+    written = collectWrittenDeclarations(source, checker);
+    writtenBySource.set(source, written);
+  }
+  return written.has(declaration);
 }
 
 // The driver client `node` names when the driver's package is not installed, so its type is
