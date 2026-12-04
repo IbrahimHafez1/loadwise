@@ -305,6 +305,84 @@ test('Python YAML safe loader evidence uses the latest import of its local name'
 });
 
 test(
+  'regression: Python YAML rule accepts try/except imports and yaml.loader safe loaders',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'fallback.py': [
+        'import yaml',
+        'try:',
+        '    from yaml import CSafeLoader as SafeLoader',
+        'except ImportError:',
+        '    from yaml import SafeLoader',
+        'def read(stream):',
+        '    return yaml.load(stream, Loader=SafeLoader)',
+      ].join('\n'),
+      'submodule.py': [
+        'import yaml',
+        'import yaml.loader',
+        'from yaml.loader import SafeLoader',
+        'def read(stream):',
+        '    return yaml.load(stream, Loader=yaml.loader.SafeLoader)',
+        'def read_imported(stream):',
+        '    return yaml.load(stream, Loader=SafeLoader)',
+      ].join('\n'),
+      'optional.py': [
+        'try:',
+        '    import yaml',
+        'except ImportError:',
+        '    yaml = None',
+        'def read(stream):',
+        '    return yaml.load(stream, Loader=yaml.SafeLoader)',
+      ].join('\n'),
+      'unsafe.py': [
+        'import yaml',
+        'try:',
+        '    from yaml import CLoader as Loader',
+        'except ImportError:',
+        '    from yaml import Loader',
+        'def read(stream):',
+        '    return yaml.load(stream, Loader=Loader)',
+        'try:',
+        '    from yaml import CSafeLoader as Mixed',
+        'except ImportError:',
+        '    from yaml import Loader as Mixed',
+        'def read_mixed(stream):',
+        '    return yaml.load(stream, Loader=Mixed)',
+        'try:',
+        '    import yaml',
+        'except ImportError:',
+        '    import json as yaml',
+        'def read_replaced(stream):',
+        '    return yaml.load(stream, Loader=yaml.SafeLoader)',
+        'try:',
+        '    from yaml import SafeLoader as Fallback',
+        'except ImportError:',
+        '    Fallback = alternate',
+        'def read_assigned(stream):',
+        '    return yaml.load(stream, Loader=Fallback)',
+        'def read_full(stream):',
+        '    return yaml.load(stream, Loader=yaml.loader.FullLoader)',
+        'def read_other(stream):',
+        '    return yaml.load(stream, Loader=other.loader.SafeLoader)',
+      ].join('\n'),
+    });
+    const result = await checkSecurityPolyglot([directory]);
+    assert.deepEqual(
+      result.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+      [
+        ['unsafe.py', 7, 'python-unsafe-yaml-load'],
+        ['unsafe.py', 13, 'python-unsafe-yaml-load'],
+        ['unsafe.py', 19, 'python-unsafe-yaml-load'],
+        ['unsafe.py', 25, 'python-unsafe-yaml-load'],
+        ['unsafe.py', 27, 'python-unsafe-yaml-load'],
+        ['unsafe.py', 29, 'python-unsafe-yaml-load'],
+      ],
+    );
+  },
+);
+
+test(
   'regression: Python rules catch unsafe yaml multi-document loaders and allow safe variants',
   nativeOnly,
   async (context) => {
