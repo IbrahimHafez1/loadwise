@@ -308,12 +308,34 @@ function escapeRuleOf(typeText: string): { ruleId: EscapeRule } {
   return typeText === 'any' ? { ruleId: 'explicit-any' } : { ruleId: 'unsafe-wide-type' };
 }
 
-function isMixinConstructorRestAny(node: Node): boolean {
+function isMixinConstructorRestAny(node: Node, sourceFile: SourceFile): boolean {
   const arrayType = node.parent;
   if (!ts.isArrayTypeNode(arrayType) || arrayType.elementType !== node) return false;
   const parameter = arrayType.parent;
   if (!ts.isParameter(parameter) || !parameter.dotDotDotToken || parameter.type !== arrayType) return false;
-  return ts.isConstructorTypeNode(parameter.parent) || ts.isConstructSignatureDeclaration(parameter.parent);
+  const signature = parameter.parent;
+  if (!ts.isConstructorTypeNode(signature) && !ts.isConstructSignatureDeclaration(signature)) return false;
+  const enclosingTypeParam = ts.findAncestor(signature, ts.isTypeParameterDeclaration);
+  if (
+    enclosingTypeParam?.constraint &&
+    enclosingTypeParam.constraint.pos <= signature.pos &&
+    signature.end <= enclosingTypeParam.constraint.end
+  )
+    return true;
+  const returnType = signature.type;
+  if (returnType && ts.isTypeReferenceNode(returnType) && ts.isIdentifier(returnType.typeName)) {
+    const holder = ts.findAncestor(
+      signature,
+      (ancestor) => ts.isTypeAliasDeclaration(ancestor) || ts.isInterfaceDeclaration(ancestor),
+    );
+    if (
+      holder &&
+      (ts.isTypeAliasDeclaration(holder) || ts.isInterfaceDeclaration(holder)) &&
+      holder.typeParameters?.some((tp) => tp.name.text === returnType.typeName.getText(sourceFile))
+    )
+      return true;
+  }
+  return false;
 }
 
 function collectEscapes(sourceFile: SourceFile): Escape[] {
@@ -324,7 +346,7 @@ function collectEscapes(sourceFile: SourceFile): Escape[] {
     return shadowCache.get(name) ?? false;
   };
   walkNodes(sourceFile, (node) => {
-    if (node.kind === ts.SyntaxKind.AnyKeyword && isMixinConstructorRestAny(node)) return;
+    if (node.kind === ts.SyntaxKind.AnyKeyword && isMixinConstructorRestAny(node, sourceFile)) return;
     const typeText = node.kind === ts.SyntaxKind.AnyKeyword ? 'any' : wideTypeText(node, sourceFile, shadowed);
     if (typeText === undefined) return;
     const owner = ownerOf(node);

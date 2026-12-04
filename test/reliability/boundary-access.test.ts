@@ -744,6 +744,9 @@ test('present package.json primitive/array prototype reads and non-mutating insp
     'export const nameLen: number = pkg.name.length;',
     'export const missingEngine = pkg.engines.node;',
     'export const missingScript = pkg.scripts.nothing.trim();',
+    'const escaped = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export function helperReplace(patcher: { replace(x: unknown): void }) { patcher.replace(escaped); return escaped.scripts.build; }',
+    'export function mapCallback() { escaped.contributors.map((c: any) => { c.name = "x"; }); return escaped.contributors[0].name; }',
   ].join('\n');
   const fixture = manifestFixture(context, source);
   fs.writeFileSync(
@@ -752,12 +755,15 @@ test('present package.json primitive/array prototype reads and non-mutating insp
       name: 'demo',
       version: '1.2.3',
       keywords: ['lint'],
+      contributors: [{ name: 'alice' }],
       scripts: { build: 'tsc' },
     }),
   );
   assert.deepEqual(fixture.findings(), [
     { ruleId, line: 9 },
     { ruleId, line: 10 },
+    { ruleId, line: 12 },
+    { ruleId, line: 13 },
   ]);
 });
 

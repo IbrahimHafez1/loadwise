@@ -140,11 +140,15 @@ test('explicit-any: an ESLint or oxlint no-explicit-any disable makes the findin
   assert.deepEqual(findings(biome), [{ line: 2, level: 'contextual' }]);
 });
 
-test('explicit-any: skips TS2545 mixin constructor rest any[] but still flags function rest any[]', () => {
+test('explicit-any: skips TS2545 mixin constructor rest any[] but still flags factory and function rest any[]', () => {
   const mixin = [
     'export type Ctor<T = {}> = new (...args: any[]) => T;',
     'export interface Constructable<T = {}> { new (...args: any[]): T; }',
+    'export type Factory = new (...args: any[]) => { id: string };',
     'export type Handler = (...args: any[]) => void;',
   ].join('\n');
-  assert.deepEqual(findings(mixin), [{ line: 3, level: 'default' }]);
+  assert.deepEqual(findings(mixin), [
+    { line: 3, level: 'default' },
+    { line: 4, level: 'default' },
+  ]);
 });

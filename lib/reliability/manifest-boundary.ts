@@ -235,15 +235,8 @@ const nonMutatingMemberCalls = new Set([
   'indexOf',
   'lastIndexOf',
   'slice',
-  'map',
-  'filter',
-  'some',
-  'every',
-  'find',
-  'findIndex',
   'at',
   'concat',
-  'flatMap',
   'keys',
   'values',
   'entries',
@@ -264,22 +257,28 @@ const nonMutatingGlobalCalls: Record<string, ReadonlySet<string>> = {
   Array: new Set(['isArray']),
 };
 
-function isNonMutatingCall(callee: Expression, checker: CheckerAdapter): boolean {
+function isNonMutatingGlobalCall(callee: Expression, checker: CheckerAdapter): boolean {
   if (!ts.isPropertyAccessExpression(callee)) return false;
   const method = callee.name.text;
   const receiver = unwrapExpression(callee.expression);
-  for (const [globalName, methods] of Object.entries(nonMutatingGlobalCalls)) {
-    if (methods.has(method) && isUnshadowedGlobal(receiver, globalName, checker)) return true;
-  }
-  return nonMutatingMemberCalls.has(method);
+  return Object.entries(nonMutatingGlobalCalls).some(
+    ([globalName, methods]) => methods.has(method) && isUnshadowedGlobal(receiver, globalName, checker),
+  );
 }
 
 function escapingExpressions(node: Node, checker: CheckerAdapter): readonly Expression[] {
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return storedExpressions(node);
   const callee = unwrapExpression(node.expression);
   const argumentsList = node.arguments ?? [];
-  if (ts.isCallExpression(node) && isNonMutatingCall(callee, checker)) return [];
-  return isAccess(callee) ? [callee.expression, ...argumentsList] : argumentsList;
+  if (ts.isCallExpression(node) && isNonMutatingGlobalCall(callee, checker)) return [];
+  if (!isAccess(callee)) return argumentsList;
+  if (
+    ts.isCallExpression(node) &&
+    ts.isPropertyAccessExpression(callee) &&
+    nonMutatingMemberCalls.has(callee.name.text)
+  )
+    return argumentsList;
+  return [callee.expression, ...argumentsList];
 }
 
 function namedExportValue(node: Node, checker: CheckerAdapter): Expression | undefined {
