@@ -1626,3 +1626,44 @@ describe('loadwise rel contracts: command line and check', { concurrency: true }
     assert.equal(security, null);
   });
 });
+
+test('Protobuf seeds well-known imports and gates incomplete coverage on unresolved type changes', (context) => {
+  const base = [
+    'syntax = "proto3";',
+    'package example;',
+    'import "google/protobuf/timestamp.proto";',
+    'import "google/api/annotations.proto";',
+    'import "other.proto";',
+    'message Item {',
+    '  google.protobuf.Timestamp created_at = 1;',
+    '  int32 count = 2;',
+    '  other.Thing thing = 3;',
+    '}',
+  ].join('\n');
+
+  const commentOnly = repository(context, { 'item.proto': base }, { 'item.proto': `${base}\n// comment` });
+  const commentResult = contracts(commentOnly);
+  assert.equal(commentResult.code, 0, commentResult.stderr);
+  assert.equal(commentResult.report.incomplete, undefined);
+  assert.deepEqual(commentResult.report.findings, []);
+
+  const scalarChange = repository(
+    context,
+    { 'item.proto': base },
+    { 'item.proto': base.replace('int32 count = 2;', 'string count = 2;') },
+  );
+  const scalarResult = contracts(scalarChange);
+  assert.equal(scalarResult.code, 1, scalarResult.stderr);
+  assert.equal(scalarResult.report.incomplete, undefined);
+  assert.deepEqual(ruleLines(scalarResult), ['api-type-changed item.proto']);
+
+  const unresolvedChange = repository(
+    context,
+    { 'item.proto': base },
+    { 'item.proto': base.replace('other.Thing thing = 3;', 'int32 thing = 3;') },
+  );
+  const unresolvedResult = contracts(unresolvedChange);
+  assert.equal(unresolvedResult.code, 2, unresolvedResult.stderr);
+  assert.equal(unresolvedResult.report.incomplete, true);
+  assert.match(unresolvedResult.stderr, /other\.proto.*unavailable/);
+});

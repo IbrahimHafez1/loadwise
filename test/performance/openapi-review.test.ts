@@ -270,3 +270,105 @@ test('inline and referenced Path Item members retain their operations and source
     ],
   );
 });
+
+test('path parameter renames match by template position and report type changes', () => {
+  const doc = (pathKey: string, paramName: string, paramType: string) =>
+    JSON.stringify({
+      openapi: '3.1.0',
+      paths: {
+        [pathKey]: {
+          get: {
+            parameters: [{ in: 'path', name: paramName, required: true, schema: { type: paramType } }],
+            responses: { 200: { content: { 'application/json': { schema: { type: 'string' } } } } },
+          },
+        },
+      },
+    });
+  assert.deepEqual(compareOpenApi(doc('/users/{id}', 'id', 'string'), doc('/users/{userId}', 'userId', 'string')), []);
+  assert.deepEqual(
+    compareOpenApi(doc('/users/{id}', 'id', 'string'), doc('/users/{userId}', 'userId', 'integer')).map(
+      ({ ruleId }) => ruleId,
+    ),
+    ['api-type-changed'],
+  );
+  assert.deepEqual(
+    compareOpenApi(doc('/users/{id}', 'id', 'string'), JSON.stringify({ openapi: '3.1.0', paths: {} })).map(
+      ({ ruleId }) => ruleId,
+    ),
+    ['api-removed-operation'],
+  );
+});
+
+test('media-type matching prefers the previous media type when new content adds alternatives ahead of it', () => {
+  const before = JSON.stringify({
+    openapi: '3.1.0',
+    paths: {
+      '/orders': {
+        post: {
+          requestBody: {
+            content: { 'application/json': { schema: { type: 'object', properties: { id: { type: 'string' } } } } },
+          },
+          responses: {
+            200: {
+              content: { 'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean' } } } } },
+            },
+          },
+        },
+      },
+    },
+  });
+  const withAddedMediaType = JSON.stringify({
+    openapi: '3.1.0',
+    paths: {
+      '/orders': {
+        post: {
+          requestBody: {
+            content: {
+              'application/vnd.api+json': {
+                schema: { type: 'object', required: ['data'], properties: { data: { type: 'string' } } },
+              },
+              'application/json': { schema: { type: 'object', properties: { id: { type: 'string' } } } },
+            },
+          },
+          responses: {
+            200: {
+              content: {
+                'application/problem+json': { schema: { type: 'object', properties: { title: { type: 'string' } } } },
+                'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean' } } } },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  assert.deepEqual(compareOpenApi(before, withAddedMediaType), []);
+
+  const changedJson = JSON.stringify({
+    openapi: '3.1.0',
+    paths: {
+      '/orders': {
+        post: {
+          requestBody: {
+            content: {
+              'application/vnd.api+json': { schema: { type: 'object', properties: { data: { type: 'string' } } } },
+              'application/json': { schema: { type: 'object', properties: { id: { type: 'integer' } } } },
+            },
+          },
+          responses: {
+            200: {
+              content: {
+                'application/problem+json': { schema: { type: 'object', properties: { title: { type: 'string' } } } },
+                'application/json': { schema: { type: 'object', properties: { ok: { type: 'boolean' } } } },
+              },
+            },
+          },
+        },
+      },
+    },
+  });
+  assert.deepEqual(
+    compareOpenApi(before, changedJson).map(({ ruleId }) => ruleId),
+    ['api-type-changed'],
+  );
+});
