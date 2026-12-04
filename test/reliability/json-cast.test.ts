@@ -74,6 +74,35 @@ test('unchecked-json-cast accepts route middleware or a route schema that valida
     fastify.route({ method: 'POST', schema: { body: schema }, handler: (request: { body: unknown }) => request.body as Order });
   `;
   assert.deepEqual(casts(source), []);
+  const staticForms = `
+    interface Order { id: string }
+    declare const fastify: { post(...args: unknown[]): void };
+    declare const body: unknown;
+    fastify.post('/', { schema: { body } }, (request: { body: unknown }) => request.body as Order);
+    fastify.post('/', { 'schema': { 'body': body } }, (request: { body: unknown }) => request.body as Order);
+    fastify.post('/', { "schema": { "body": body } }, (request: { body: unknown }) => request.body as Order);
+  `;
+  assert.deepEqual(casts(staticForms), []);
+  const sharedSchema = `
+    interface Order { id: string }
+    declare const fastify: { post(...args: unknown[]): void };
+    declare const OrderBody: unknown;
+    const schema = { body: OrderBody };
+    fastify.post('/', { schema }, (request: { body: unknown }) => request.body as Order);
+  `;
+  assert.deepEqual(casts(sharedSchema), []);
+  const querystringOnly = `
+    interface Order { id: string }
+    declare const fastify: { post(...args: unknown[]): void };
+    declare const querystring: unknown;
+    const schema = { querystring };
+    fastify.post('/', { schema }, (request: { body: unknown }) => request.body as Order);
+    fastify.post('/', { 'schema': { querystring } }, (request: { body: unknown }) => request.body as Order);
+  `;
+  assert.deepEqual(casts(querystringOnly), [
+    { line: 6, level: 'default' },
+    { line: 7, level: 'default' },
+  ]);
   const unvalidated = `
     interface Order { id: string }
     declare const router: { post(...args: unknown[]): void };

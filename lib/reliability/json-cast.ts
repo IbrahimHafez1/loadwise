@@ -8,7 +8,6 @@ import type {
   Expression,
   Identifier,
   Node,
-  PropertyAssignment,
   SourceFile,
   Statement,
   TypeAssertion,
@@ -201,18 +200,39 @@ function scopeValidates(scope: Node): boolean {
   return validates;
 }
 
-function propertyNamed(literal: Node, name: string): PropertyAssignment | undefined {
+// The value of a static property `name: value`, `'name': value` or shorthand `{ name }`.
+function propertyValue(literal: Node, name: string): Node | undefined {
   if (!ts.isObjectLiteralExpression(literal)) return undefined;
-  return literal.properties.find(
-    (property): property is PropertyAssignment =>
-      ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === name,
-  );
+  for (const property of literal.properties) {
+    if (ts.isShorthandPropertyAssignment(property) && property.name.text === name) return property.name;
+    const staticName =
+      ts.isPropertyAssignment(property) && (ts.isIdentifier(property.name) || ts.isStringLiteral(property.name));
+    if (staticName && property.name.text === name) return property.initializer;
+  }
+  return undefined;
 }
 
-// Fastify route options: `{ schema: { body: BodySchema } }`.
+// Resolves `schema` to `const schema = { ... }` only when it is the file's sole binding of that name,
+// so a shadowing parameter or variable never borrows another scope's schema.
+function constObjectNamed(identifier: Node): Node | undefined {
+  if (!ts.isIdentifier(identifier)) return undefined;
+  const bindings: Node[] = [];
+  walkNodes(identifier.getSourceFile(), (node) => {
+    const binds = (ts.isVariableDeclaration(node) || ts.isParameter(node)) && ts.isIdentifier(node.name);
+    if (binds && node.name.text === identifier.text) bindings.push(node);
+    return false;
+  });
+  const [declaration] = bindings;
+  if (bindings.length !== 1 || !ts.isVariableDeclaration(declaration)) return undefined;
+  const isConst = (declaration.parent.flags & ts.NodeFlags.Const) !== 0;
+  return isConst && declaration.initializer ? ts.skipOuterExpressions(declaration.initializer) : undefined;
+}
+
+// Fastify route options: `{ schema: { body: BodySchema } }`, or `{ schema }` naming a const with a `body` key.
 function hasBodySchema(options: Node): boolean {
-  const schema = propertyNamed(options, 'schema');
-  return schema !== undefined && propertyNamed(schema.initializer, 'body') !== undefined;
+  const schema = propertyValue(options, 'schema');
+  if (schema === undefined) return false;
+  return propertyValue(constObjectNamed(schema) ?? schema, 'body') !== undefined;
 }
 
 function containsRouteValidator(middleware: Node): boolean {
