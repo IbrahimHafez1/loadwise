@@ -51,3 +51,139 @@ export class MemoryCatalog {
     [[7, 19]],
   );
 });
+
+test('a service loop can prove inherited Sequelize scope reads without installed declarations', () => {
+  const source = `import { Catalog, MemoryCatalog, OverrideCatalog, DerivedCatalog, PatchedCatalog, ConfiguredCatalog } from './catalog.js';
+async function run(ids: string[]) {
+  for (const id of ids) {
+    await Catalog.read(id);
+    await MemoryCatalog.read(id);
+    await OverrideCatalog.read(id);
+    await DerivedCatalog.read(id);
+    await PatchedCatalog.read(id);
+    await ConfiguredCatalog.read(id);
+  }
+}`;
+  const catalog = `import { Model as SequelizeModel } from 'sequelize-typescript';
+class Base extends SequelizeModel {}
+class Intermediate extends Base {}
+export class Catalog extends Intermediate {
+  static read(id: string): Promise<object | null>;
+  static read(id: string, scope: string): Promise<object | null>;
+  static async read(id: string, scope = 'active') {
+    const scoped = this.scope(scope);
+    return await scoped.findOne({ where: { id } });
+  }
+}
+class MemoryBase extends SequelizeModel {
+  static findOne(options: object) { return options; }
+}
+export class MemoryCatalog extends MemoryBase {
+  static async read(id: string) {
+    const scoped = this.scope('active');
+    return await scoped.findOne({ where: { id } });
+  }
+}
+export class OverrideCatalog extends Base {
+  static scope(name: string): any { return { findOne: () => name }; }
+  static async read(id: string) {
+    const scoped = this.scope('active');
+    return await scoped.findOne({ where: { id } });
+  }
+}
+export class DerivedCatalog extends Catalog {
+  static scope(name: string): any { return { findOne: () => name }; }
+}
+export class PatchedCatalog extends Base {
+  static async read(id: string) {
+    const scoped = this.scope('active');
+    scoped.findOne = () => id;
+    return await scoped.findOne({ where: { id } });
+  }
+}
+export class ConfiguredCatalog extends Base {
+  static async read(id: string) {
+    const scoped = this.scope('active');
+    scoped.configure();
+    return await scoped.findOne({ where: { id } });
+  }
+}`;
+  const findings = lint(source, { 'catalog.ts': catalog }).filter(
+    (finding) => finding.ruleId === 'service-query-in-loop',
+  );
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [4],
+  );
+  assert.match(findings[0].message, /scoped\.findOne/);
+  assert.deepEqual(
+    relatedOf(findings[0]).map(({ line }) => line),
+    [9],
+  );
+});
+
+test('the source-only scope fallback rejects model class mutations and reassigned CommonJS bases', () => {
+  const source = `import { Catalog, CallerPatched, FilePatched, BasePatched } from './catalog.js';
+import { CommonJsCatalog } from './common.js';
+Object.defineProperty(CallerPatched, 'scope', { value: () => ({ findOne: () => null }) });
+async function run(ids: string[]) {
+  for (const id of ids) {
+    await Catalog.read(id);
+    await CallerPatched.read(id);
+    await FilePatched.read(id);
+    await BasePatched.read(id);
+    await CommonJsCatalog.read(id);
+  }
+}`;
+  const model = (name: string, base: string) => `export class ${name} extends ${base} {
+  static async read(id: string) { return await this.scope('active').findOne({ where: { id } }); }
+}`;
+  const catalog = `import { Model } from 'sequelize';
+class PatchedBase extends Model {}
+PatchedBase.findOne = () => null;
+${model('Catalog', 'Model')}
+${model('CallerPatched', 'Model')}
+${model('FilePatched', 'Model')}
+${model('BasePatched', 'PatchedBase')}
+FilePatched.scope = () => ({ findOne: () => null });`;
+  const common = `let { Model: Base } = require('sequelize');
+class LocalBase { static scope() { return { findOne: () => null }; } }
+Base = LocalBase;
+${model('CommonJsCatalog', 'Base')}`;
+  const findings = lint(source, { 'catalog.ts': catalog, 'common.ts': common }).filter(
+    (finding) => finding.ruleId === 'service-query-in-loop',
+  );
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [6],
+  );
+});
+
+test('a followed wrapper’s unproven nested scope read leaves the round-trip count incomplete', () => {
+  const source = `import { Catalog } from './catalog.js';
+async function run(ids: string[]) {
+  for (const id of ids) {
+    await Catalog.read(id);
+    await Catalog.nestedOnly(id);
+  }
+}`;
+  const catalog = `import { Model } from 'sequelize';
+export class Catalog extends Model {
+  static async read(id: string) {
+    await this.scope('active').findOne({ where: { id } });
+    return this.readDetail(id);
+  }
+  static async nestedOnly(id: string) { return this.readDetail(id); }
+  static async readDetail(id: string) {
+    return await this.scope('detail').findOne({ where: { id } });
+  }
+}`;
+  const findings = lint(source, { 'catalog.ts': catalog }).filter(
+    (finding) => finding.ruleId === 'service-query-in-loop',
+  );
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [4],
+  );
+  assert.match(findings[0].message, /at least one round trip/);
+});
