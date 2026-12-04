@@ -183,8 +183,8 @@ test('structuredClone preserves whole-object provenance only for the actual glob
 
 test('a spread request body is whole and an unknown sink kind is rejected', () => {
   assert.equal(traced(expressRoute('sink({ ...req.body });'), stubs.express, 'mass-assignment')?.whole, true);
-  const unknownKind = 'xpath';
-  assert.throws(() => tracedWithKind(expressRoute('sink(req.body);'), unknownKind), /Unknown sink kind: xpath/);
+  const unknownKind = 'ftp';
+  assert.throws(() => tracedWithKind(expressRoute('sink(req.body);'), unknownKind), /Unknown sink kind: ftp/);
 });
 
 test('callers are followed for three hops and a fourth hop stays silent', () => {
