@@ -463,6 +463,8 @@ function parseYarnLock(text: string, { root }: ParseContext): LockfilePackage[] 
 
 const registryPin = /^((?:@[a-z0-9._-]+\/)?[a-z0-9._-]+)@(\d[^_]*)(?:_(.+))?$/i;
 const publicNpmRegistry = /^https:\/\/registry\.npmjs\.org(?:\/|$)/;
+// Workspace, linked and local file packages come from the project itself, not from a registry.
+const localBunIdentity = /^(?:@[^/@]+\/)?[^@]+@(?:workspace|link|file):/;
 
 function pinnedNpmPackage(key: string, line: number, allowPeerSuffix = false): LockfilePackage | undefined {
   const identity = registryPin.exec(key);
@@ -559,6 +561,7 @@ function parseBunLock(text: string, { root, filename, onSkipped }: ParseContext)
   let skipped = 0;
   for (const [key, entry] of Object.entries(lock.packages)) {
     const [identity, registry] = Array.isArray(entry) ? entry : [];
+    if (typeof identity === 'string' && localBunIdentity.test(identity)) continue;
     const pin =
       typeof identity === 'string' &&
       typeof registry === 'string' &&
