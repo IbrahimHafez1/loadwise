@@ -99,13 +99,34 @@ function receiverName(receiver: Expression): string | undefined {
 const smallConfigSuffixPattern =
   /^(?:providers|origins|candidates|hosts)$|(?:Filters|Options|Props|Columns|Fields|Roles|Permissions|Tabs|Steps|Providers|Origins|Candidates|Hosts)$/;
 
+function independentLookupInputs(
+  receiver: Expression,
+  input: Expression | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  const lookup = ts.skipOuterExpressions(receiver);
+  const iteration = input && ts.skipOuterExpressions(input);
+  if (!ts.isIdentifier(lookup) || !iteration || !ts.isIdentifier(iteration)) return false;
+  const lookupBinding = checker.getSymbolAtLocation(lookup)?.valueDeclaration;
+  const iterationBinding = checker.getSymbolAtLocation(iteration)?.valueDeclaration;
+  return (
+    lookupBinding !== undefined &&
+    iterationBinding !== undefined &&
+    lookupBinding !== iterationBinding &&
+    ts.isParameter(lookupBinding) &&
+    ts.isParameter(iterationBinding) &&
+    lookupBinding.parent === iterationBinding.parent
+  );
+}
+
 // Only a weak hint: it applies when the array's size is unknown, never over a database read or
 // request payload.
-function nameSuggestsSmallConfigList(receiver: Expression, checker: CheckerAdapter): boolean {
+function nameSuggestsSmallConfigList(receiver: Expression, checker: CheckerAdapter, iteration?: Expression): boolean {
   const name = receiverName(receiver);
   return (
     name !== undefined &&
     (smallConfigListNames.has(name) || smallConfigSuffixPattern.test(name)) &&
+    !independentLookupInputs(receiver, iteration, checker) &&
     !isKnownDataSource(receiver, checker)
   );
 }
@@ -520,7 +541,7 @@ export function checkFind(call: MethodCall, context: PerformanceRuleContext): vo
         ? 'ObjectId string keys require review. Keep the same conversion and first-match behavior when indexing.'
         : isChildListOfOneRecord(call.expression.expression, context.checker)
           ? childListReason
-          : nameSuggestsSmallConfigList(call.expression.expression, context.checker) ||
+          : nameSuggestsSmallConfigList(call.expression.expression, context.checker, iterationInput(owner)) ||
               isRouteStrategyList(call.expression.expression, context.checker)
             ? smallConfigListReason
             : undefined,

@@ -582,6 +582,30 @@ test('loop-copy advice is contextual only when the initial array and each copy a
   );
 });
 
+test('names do not downgrade joins between independent caller-supplied collections', () => {
+  const findings = lint(`
+    type Field = { field: string };
+    declare function loadConfig(): Field[];
+    export function revisionFields(keys: string[], fields: Field[]) {
+      return keys.filter(key => {
+        const field = fields.find(candidate => candidate.field === key);
+        return Boolean(field);
+      });
+    }
+    export function configFields(keys: string[]) {
+      const fields = loadConfig();
+      return keys.map(key => fields.find(candidate => candidate.field === key));
+    }
+    export function fixedFields(keys: string[], fields: readonly [Field, Field]) {
+      return keys.map(key => fields.find(candidate => candidate.field === key));
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-repeated-find');
+  assert.deepEqual(
+    findings.map(({ contextualReason }) => Boolean(contextualReason)),
+    [false, true],
+  );
+});
+
 test('repeated lookup in a route strategy registry is contextual while stored strategy rows stay actionable', () => {
   const findings = lint(`
     type Strategy = { name: string };
