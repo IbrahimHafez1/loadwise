@@ -25,6 +25,7 @@ import { isGuardedByCondition } from '../taint/guards.js';
 import { trustedBindingAt, withBindingGuidance } from '../trusted-bindings.js';
 import { isUrlConstructor } from '../taint/url-parts.js';
 import { queryOnlyRedirect } from './open-redirect-query.js';
+import { isParsedHostAllowlisted } from './parsed-host-guard.js';
 import type {
   CallExpression,
   Expression,
@@ -431,6 +432,7 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
     isRelativeRedirect(node, target, context) ||
     isProjectValidated(node, target, validatedKinds, context) ||
     hasParsedOriginGuard(node, target, context.checker, ['raw']) ||
+    isParsedHostAllowlisted(node, target, context.checker) ||
     isAllowedHost(node, parsedUrlTarget(target), context, false, usesInlineHostCollection)
   )
     return;

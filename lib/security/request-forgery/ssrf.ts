@@ -12,6 +12,7 @@ import {
   isHostHeader,
   scopeOf,
 } from './shared.js';
+import { isParsedHostAllowlisted } from './parsed-host-guard.js';
 import type {
   Block,
   CallExpression,
@@ -486,6 +487,7 @@ function checkRequestUrl(call: CallExpression, context: SecurityRuleContext) {
     if (!control || (control.part === 'path' && !control.rawPathname)) continue;
     if (!hostOnly && isAllowedOriginPrefix(call, expression, context.checker)) continue;
     if (isAllowedHost(call, expression, context, hostOnly)) continue;
+    if (!hostOnly && isParsedHostAllowlisted(call, optionsUrl(expression, context), context.checker)) continue;
     const { trace } = control;
     const reason =
       (control.part === 'path' ? 'The host is fixed; only the URL path is derived from input.' : undefined) ??
@@ -494,6 +496,14 @@ function checkRequestUrl(call: CallExpression, context: SecurityRuleContext) {
     context.report(call, ruleId, message(trace.label), reason, { taint: trace });
     return;
   }
+}
+
+// The `url` of a named options object (`axios.request(options)`) when no other field picks the host.
+function optionsUrl(expression: Expression, context: SecurityRuleContext): Expression {
+  const options = ts.isIdentifier(unwrapExpression(expression)) && optionsObject(expression, context);
+  if (!options || ['baseURL', 'prefixUrl', 'origin', 'hostname', 'host'].some((name) => propertyValue(options, name)))
+    return expression;
+  return effectiveOption(options, 'url', context) ?? expression;
 }
 
 function hostControl(expression: Expression, context: SecurityRuleContext): UrlControl | undefined {
