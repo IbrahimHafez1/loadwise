@@ -19,6 +19,10 @@ const navigationParameter =
 const queryDataReason =
   'The request has a fixed HTTP destination and only known encoded query fields vary. Confirm the endpoint does not use those fields to select a redirect.';
 
+// Fetch options that change neither the destination nor whether redirects are followed.
+const destinationNeutralFetchOptions = new Set(['headers', 'body', 'signal', 'cache', 'credentials', 'keepalive']);
+const maxFixedValueDepth = 8;
+
 interface QueryField {
   name: string;
   value: Expression;
@@ -44,6 +48,20 @@ function scalar(expression: Expression | undefined, context: SecurityRuleContext
     value = declaration.initializer && unwrapExpression(declaration.initializer);
   }
   return value;
+}
+
+// A value the code fixes without request input: literals, templates of fixed parts, const chains to them and imported
+// constants such as a configured app origin (`${WEBAPP_URL}/callback`).
+function isFixedValue(expression: Expression, context: SecurityRuleContext, depth = 0): boolean {
+  const value = unwrapExpression(expression);
+  if (depth >= maxFixedValueDepth) return false;
+  if (ts.isStringLiteralLike(value)) return true;
+  if (ts.isTemplateExpression(value))
+    return value.templateSpans.every((span) => isFixedValue(span.expression, context, depth + 1));
+  if (!ts.isIdentifier(value)) return false;
+  if (importedFrom(value, context.checker)?.module) return true;
+  const initializer = constInitializer(value, context.checker);
+  return initializer !== undefined && isFixedValue(initializer, context, depth + 1);
 }
 
 // Got skips an undefined override and keeps the earlier configuration's value.
@@ -193,11 +211,9 @@ export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRul
   const fields = encodedQueryFields(url, context);
   const traces = fields?.map(({ name, value }) => ({ name, trace: context.taint.trace(value, 'url') }));
   const navigation = traces?.find(({ name, trace }) => trace && navigationParameter.test(name));
-  const unresolvedNavigation = fields?.some(({ name, value }) => {
-    if (!navigationParameter.test(name)) return false;
-    const target = scalar(value, context);
-    return !target || !ts.isStringLiteralLike(target);
-  });
+  const unresolvedNavigation = fields?.some(
+    ({ name, value }) => navigationParameter.test(name) && !isFixedValue(value, context),
+  );
   // Options on clients such as Axios and Got can contribute independent query fields.
   const simpleOptions =
     !call.arguments[1] ||
@@ -206,8 +222,9 @@ export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRul
       call.arguments[1].properties.every(
         (property) =>
           ts.isPropertyAssignment(property) &&
-          staticPropertyName(property.name) === 'method' &&
-          ts.isStringLiteralLike(property.initializer),
+          (staticPropertyName(property.name) === 'method'
+            ? ts.isStringLiteralLike(property.initializer)
+            : destinationNeutralFetchOptions.has(staticPropertyName(property.name) ?? '')),
       ));
   const trace = navigation?.trace ?? context.taint.trace(url, 'url') ?? traces?.find(({ trace }) => trace)?.trace;
   if (!trace) return;

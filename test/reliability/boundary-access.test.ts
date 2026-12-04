@@ -170,6 +170,25 @@ test('a has check on another key does not guard the lookup', (context) => {
   assert.equal(analyze(context, body, false).findings.length, 1);
 });
 
+test('a length check does not prove an element of untyped data is present', (context) => {
+  const body =
+    'export function a(raw: string) { const list = JSON.parse(raw); if (list.length > 0) return list[0].status; }';
+  assert.deepEqual(lineCount(analyze(context, body, true).findings), [7]);
+});
+
+test('a guard on the value a const alias was read from covers the alias', (context) => {
+  const quiet = [
+    'export function a(req: Req) { if (req.body && req.body.user) { const user = req.body.user; return user.email; } }',
+    'export function b(req: Req) { if (!req.body.user) return; const user = req.body.user; return user.email; }',
+  ].join('\n');
+  assert.deepEqual(analyze(context, quiet, true).findings, []);
+  const reported = [
+    'export function a(req: Req) { const user = req.body.user; if (req.body.user) respond(200); return user.email; }',
+    'export function b(req: Req) { if (req.body.other) { const user = req.body.user; return user.email; } }',
+  ].join('\n');
+  assert.deepEqual(lineCount(analyze(context, reported, true).findings), [7, 8]);
+});
+
 test('requires a present value on the path that reaches the read', (context) => {
   const statements = [
     'if (req.body.user) return; return req.body.user.email;',
@@ -489,6 +508,27 @@ test('distinguishes source-relative package manifest fields from unverified pars
   assert.deepEqual(
     fixture.findings(),
     [9, 12, 13, 16, 19].map((line) => ({ ruleId, line })),
+  );
+});
+
+test('a write to another manifest field keeps the read field verified', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    "manifest.main = './dist/index.js';",
+    "manifest.scripts.build = 'rebuild';",
+    'export const command = manifest.scripts.test;',
+    "const replaced = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'replaced.scripts = {};',
+    'export const replacedCommand = replaced.scripts.test;',
+    "const keyed = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
+    'declare const field: string;',
+    'keyed[field] = {};',
+    'export const keyedCommand = keyed.scripts.test;',
+  ].join('\n');
+  assert.deepEqual(
+    manifestFixture(context, source).findings(),
+    [8, 12].map((line) => ({ ruleId, line })),
   );
 });
 

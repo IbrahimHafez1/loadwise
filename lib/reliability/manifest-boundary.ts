@@ -249,6 +249,8 @@ function namedExportValue(node: Node, checker: CheckerAdapter): Expression | und
 interface ManifestUse {
   node: Node;
   escapedField?: string[];
+  // The keys a write or delete names below the parsed value: `manifest.main = x` writes ['main'].
+  writtenField?: string[];
 }
 
 function possibleOriginExpressions(value: Expression, checker: CheckerAdapter): readonly Expression[] {
@@ -296,16 +298,21 @@ function traceManifestUse(
 
 function possibleMutations(sourceFile: SourceFile, checker: CheckerAdapter): Map<number, ManifestUse[]> {
   const mutations = new Map<number, ManifestUse[]>();
+  const addUse = (origin: CallExpression, use: ManifestUse) => {
+    const change = mutations.get(origin.pos);
+    if (change) change.push(use);
+    else mutations.set(origin.pos, [use]);
+  };
   walkNodes(sourceFile, (node) => {
     const record = (expression: Expression, escape = false) => {
-      traceManifestUse(expression, checker, escape, (origin, escapedField) => {
-        const use = { node, escapedField };
-        const change = mutations.get(origin.pos);
-        if (change) change.push(use);
-        else mutations.set(origin.pos, [use]);
-      });
+      traceManifestUse(expression, checker, escape, (origin, escapedField) => addUse(origin, { node, escapedField }));
     };
-    for (const written of writtenExpressions(node)) record(written);
+    for (const written of writtenExpressions(node)) {
+      const writtenField: string[] = [];
+      const origin = parsedOrigin(written, checker, writtenField);
+      if (origin) addUse(origin, { node, writtenField });
+      else record(written);
+    }
     const exported = namedExportValue(node, checker);
     if (exported) record(exported, true);
     for (const escaped of escapingExpressions(node)) record(escaped, true);
@@ -365,6 +372,12 @@ function verifiedField(field: unknown, keys: readonly string[]): unknown {
   return field;
 }
 
+// A write can only remove the read field when it names that field or one of its parents: writing `manifest.main`
+// leaves `manifest.exports['.']` as the file declares it.
+function writeReaches(use: ManifestUse, keys: readonly string[]): boolean {
+  return !use.writtenField || use.writtenField.every((key, index) => keys[index] === key);
+}
+
 function mutableEscape(manifest: unknown, escape: ManifestUse): boolean {
   if (!escape.escapedField) return true;
   const field = verifiedField(manifest, escape.escapedField);
@@ -398,7 +411,10 @@ function createVerifiedManifestAccess(sourceFile: SourceFile, checker: CheckerAd
     if (
       mutations
         .get(value.pos)
-        ?.some((use) => couldPrecede(use.node, finalAccess, value) && mutableEscape(manifest, use))
+        ?.some(
+          (use) =>
+            writeReaches(use, keys) && couldPrecede(use.node, finalAccess, value) && mutableEscape(manifest, use),
+        )
     )
       return false;
     const field = verifiedField(manifest, keys);

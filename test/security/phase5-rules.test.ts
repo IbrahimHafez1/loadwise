@@ -841,3 +841,34 @@ test('redirect candidates retain their default level for navigation keys and unk
     ],
   );
 });
+
+test('fixed redirect values and destination-neutral fetch options keep query-only requests contextual', () => {
+  const source = [
+    "import express from 'express'; import { APP_ORIGIN } from './config'; const app = express();",
+    "declare function configuredOrigin(): string; const CALLBACK = 'https://app.example/done';",
+    "app.get('/status', (req, res) => {",
+    '  const search = new URLSearchParams({ q: req.query.q, limit: "1" });',
+    "  fetch(`https://ready.example/search?${search.toString()}`, { method: 'GET', headers: { Accept: 'json' } });",
+    '  const token = new URLSearchParams({ code: req.query.code, redirect_uri: `${APP_ORIGIN}/done` });',
+    "  fetch(`https://ready.example/token?${token.toString()}`, { method: 'POST' });",
+    '  const constant = new URLSearchParams({ code: req.query.code, redirect_uri: CALLBACK });',
+    "  fetch(`https://ready.example/token?${constant.toString()}`, { method: 'POST' });",
+    '  const following = new URLSearchParams({ q: req.query.q });',
+    "  fetch(`https://ready.example/search?${following.toString()}`, { method: 'GET', redirect: 'follow' });",
+    '  const called = new URLSearchParams({ code: req.query.code, redirect_uri: `${configuredOrigin()}/done` });',
+    "  fetch(`https://ready.example/token?${called.toString()}`, { method: 'POST' });",
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    lint(source, { 'config.ts': "export const APP_ORIGIN = 'https://app.example';" })
+      .filter((finding) => finding.ruleId === 'ssrf-redirect-bypass')
+      .map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [5, true],
+      [7, true],
+      [9, true],
+      [11, false],
+      [13, false],
+    ],
+  );
+});
