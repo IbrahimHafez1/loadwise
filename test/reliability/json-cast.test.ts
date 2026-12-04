@@ -57,3 +57,86 @@ test('unchecked-json-cast leaves validated values and unclaimed targets alone', 
   `;
   assert.deepEqual(casts(source), []);
 });
+
+test('unchecked-json-cast accepts route middleware or a route schema that validates the body', () => {
+  const source = `
+    interface Order { id: string }
+    declare const router: { post(...args: unknown[]): void };
+    declare const fastify: { post(...args: unknown[]): void; route(options: object): void };
+    declare function validate(schema: unknown): unknown;
+    declare function celebrate(schema: unknown): unknown;
+    declare function body(field: string): { isString(): unknown };
+    declare const schema: unknown;
+    router.post('/', validate(schema), (req: { body: unknown }) => req.body as Order);
+    router.post('/', celebrate({ body: schema }), (req: { body: unknown }) => req.body as Order);
+    router.post('/', [body('id').isString()], (req: { body: unknown }) => req.body as Order);
+    fastify.post('/', { schema: { body: schema } }, (request: { body: unknown }) => request.body as Order);
+    fastify.route({ method: 'POST', schema: { body: schema }, handler: (request: { body: unknown }) => request.body as Order });
+  `;
+  assert.deepEqual(casts(source), []);
+  const unvalidated = `
+    interface Order { id: string }
+    declare const router: { post(...args: unknown[]): void };
+    declare function auth(): unknown;
+    declare const schema: unknown;
+    router.post('/', auth(), (req: { body: unknown }) => req.body as Order);
+    router.post('/', { schema: { querystring: schema } }, (req: { body: unknown }) => req.body as Order);
+  `;
+  assert.deepEqual(casts(unvalidated), [
+    { line: 6, level: 'default' },
+    { line: 7, level: 'default' },
+  ]);
+});
+
+test('unchecked-json-cast treats casts to any-valued records and arrays as claiming nothing', () => {
+  const source = `
+    export function record(text: string) { return JSON.parse(text) as Record<string, any>; }
+    export function list(text: string) { return JSON.parse(text) as any[]; }
+  `;
+  assert.deepEqual(casts(source), []);
+  assert.deepEqual(
+    casts('export function typed(text: string) { return JSON.parse(text) as Record<string, number>; }'),
+    [{ line: 1, level: 'contextual' }],
+  );
+});
+
+test('unchecked-json-cast accepts a narrowing guard that returns or throws before the cast', () => {
+  const source = `
+    export function early(req: { body: unknown }) {
+      if (
+        typeof req.body !== 'object' ||
+        req.body === null ||
+        !('id' in req.body) ||
+        typeof req.body.id !== 'string'
+      ) return;
+      return req.body as { id: string };
+    }
+    export function thrown(req: { body: unknown }) {
+      if (typeof req.body !== 'object' || req.body === null) {
+        throw new Error('bad body');
+      }
+      return req.body as { id: string };
+    }
+  `;
+  assert.deepEqual(casts(source), []);
+  const unguarded = `
+    export function logged(req: { body: unknown }) {
+      if (typeof req.body !== 'object') console.warn('not an object');
+      return req.body as { id: string };
+    }
+    export function unrelated(req: { body: unknown }, name: unknown) {
+      if (typeof name !== 'string') return;
+      return req.body as { id: string };
+    }
+    export function later(req: { body: unknown }) {
+      const order = req.body as { id: string };
+      if (typeof req.body !== 'object') return;
+      return order;
+    }
+  `;
+  assert.deepEqual(casts(unguarded), [
+    { line: 4, level: 'default' },
+    { line: 8, level: 'default' },
+    { line: 11, level: 'default' },
+  ]);
+});

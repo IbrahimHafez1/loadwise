@@ -8,7 +8,9 @@ import type {
   Expression,
   Identifier,
   Node,
+  PropertyAssignment,
   SourceFile,
+  Statement,
   TypeAssertion,
   TypeNode,
 } from 'typescript';
@@ -43,6 +45,8 @@ const VALIDATING_FUNCTIONS = new Set([
   'plainToClass',
 ]);
 const VALIDATING_FUNCTION_NAME = /^(?:is|assert|validate|parse|ensure)[A-Z]/;
+// celebrate and express-validator middleware passed next to a route handler.
+const ROUTE_VALIDATORS = new Set(['celebrate', 'checkSchema', 'body']);
 const NUMBER_PARSERS = new Set(['parseInt', 'parseFloat']);
 const NARROWING_CHECK = /\btypeof\b|\binstanceof\b|\bisArray\(|\bisBuffer\(/;
 // Targets that claim nothing beyond what the parser already guarantees.
@@ -131,15 +135,19 @@ function jsonSourceOf(
   return { source: fromRequest ? 'request body' : 'response body', fromRequest };
 }
 
+function isUntypedValue(type: TypeNode): boolean {
+  return type.kind === ts.SyntaxKind.UnknownKeyword || type.kind === ts.SyntaxKind.AnyKeyword;
+}
+
 function isUnknownRecord(target: TypeNode): boolean {
-  if (ts.isArrayTypeNode(target)) return target.elementType.kind === ts.SyntaxKind.UnknownKeyword;
+  if (ts.isArrayTypeNode(target)) return isUntypedValue(target.elementType);
   if (!ts.isTypeReferenceNode(target) || !ts.isIdentifier(target.typeName)) return false;
   const name = target.typeName.text;
   const values = target.typeArguments ?? [];
   if (name === 'Promise' && values.length === 1) return claimsNothing(values[0]);
   // `Partial<T>` announces that every field is checked before use.
   if (name === 'Partial') return true;
-  return name === 'Record' && values.length === 2 && values[1].kind === ts.SyntaxKind.UnknownKeyword;
+  return name === 'Record' && values.length === 2 && isUntypedValue(values[1]);
 }
 
 function claimsNothing(target: TypeNode): boolean {
@@ -193,6 +201,77 @@ function scopeValidates(scope: Node): boolean {
   return validates;
 }
 
+function propertyNamed(literal: Node, name: string): PropertyAssignment | undefined {
+  if (!ts.isObjectLiteralExpression(literal)) return undefined;
+  return literal.properties.find(
+    (property): property is PropertyAssignment =>
+      ts.isPropertyAssignment(property) && ts.isIdentifier(property.name) && property.name.text === name,
+  );
+}
+
+// Fastify route options: `{ schema: { body: BodySchema } }`.
+function hasBodySchema(options: Node): boolean {
+  const schema = propertyNamed(options, 'schema');
+  return schema !== undefined && propertyNamed(schema.initializer, 'body') !== undefined;
+}
+
+function containsRouteValidator(middleware: Node): boolean {
+  let found = false;
+  walkNodes(middleware, (node) => {
+    if (!ts.isCallExpression(node)) return false;
+    const callee = ts.skipOuterExpressions(node.expression);
+    found = isValidatingCall(node) || (ts.isIdentifier(callee) && ROUTE_VALIDATORS.has(callee.text));
+    return found;
+  });
+  return found;
+}
+
+// `router.post('/', validate(schema), handler)`, `fastify.post('/', { schema: { body } }, handler)` and
+// `fastify.route({ schema: { body }, handler })` validate the body before the handler runs.
+function routeValidates(handler: Node): boolean {
+  const { parent } = handler;
+  if (!parent) return false;
+  if (ts.isPropertyAssignment(parent)) return hasBodySchema(parent.parent);
+  if (!ts.isCallExpression(parent) || !parent.arguments.some((argument) => argument === handler)) return false;
+  return parent.arguments.some(
+    (argument) => argument !== handler && (hasBodySchema(argument) || containsRouteValidator(argument)),
+  );
+}
+
+function narrows(condition: Expression, castText: string): boolean {
+  const text = condition.getText();
+  return NARROWING_CHECK.test(text) && text.includes(castText);
+}
+
+function exits(statement: Statement): boolean {
+  if (ts.isBlock(statement)) {
+    const last = statement.statements.at(-1);
+    return last !== undefined && exits(last);
+  }
+  return (
+    ts.isReturnStatement(statement) ||
+    ts.isThrowStatement(statement) ||
+    ts.isContinueStatement(statement) ||
+    ts.isBreakStatement(statement)
+  );
+}
+
+// `if (typeof req.body !== 'object') return;` before the cast rejects every value the cast would mistype.
+function hasRejectionGuardBefore(parent: Node, child: Node, castText: string): boolean {
+  if (!ts.isBlock(parent) && !ts.isSourceFile(parent) && !ts.isCaseOrDefaultClause(parent)) return false;
+  const statements: readonly Statement[] = parent.statements;
+  const index = statements.findIndex((statement) => statement === child);
+  return statements
+    .slice(0, index)
+    .some(
+      (statement) =>
+        ts.isIfStatement(statement) &&
+        !statement.elseStatement &&
+        exits(statement.thenStatement) &&
+        narrows(statement.expression, castText),
+    );
+}
+
 // `if (typeof req.body === 'string') return req.body as string` casts a value the condition already checked.
 function isNarrowedBranch(cast: AsExpression | TypeAssertion): boolean {
   const castText = ts.skipOuterExpressions(cast.expression).getText();
@@ -201,7 +280,8 @@ function isNarrowedBranch(cast: AsExpression | TypeAssertion): boolean {
     const condition =
       (ts.isIfStatement(parent) && parent.thenStatement === child && parent.expression) ||
       (ts.isConditionalExpression(parent) && parent.whenTrue === child && parent.condition);
-    if (condition && NARROWING_CHECK.test(condition.getText()) && condition.getText().includes(castText)) return true;
+    if (condition && narrows(condition, castText)) return true;
+    if (hasRejectionGuardBefore(parent, child, castText)) return true;
   }
   return false;
 }
@@ -216,7 +296,7 @@ function checkJsonCasts(sourceFile: SourceFile, file: string): Finding[] {
     const origin = jsonSourceOf(node.expression, node.type);
     if (!origin || isNarrowedBranch(node)) return;
     const scope = ts.findAncestor(node.parent, ts.isFunctionLike) ?? sourceFile;
-    if (scopeValidates(scope)) return;
+    if (scopeValidates(scope) || routeValidates(scope)) return;
     const finding = findingAt(
       sourceFile,
       file,

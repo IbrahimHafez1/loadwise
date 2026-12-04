@@ -133,6 +133,13 @@ function nameOf(node: Node): string | undefined {
 
 // The body of an overloaded function only has to accept every overload, which callers never see directly.
 function isOverloadImplementation(node: Node): boolean {
+  // Constructors have no name to compare, so any body-less sibling constructor is an overload.
+  if (ts.isConstructorDeclaration(node)) {
+    return (
+      node.body !== undefined &&
+      node.parent.members.some((member) => ts.isConstructorDeclaration(member) && !member.body)
+    );
+  }
   if (!(ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) || !node.body) return false;
   const name = nameOf(node);
   if (name === undefined) return false;
@@ -256,14 +263,45 @@ function declaresName(sourceFile: SourceFile, name: string): boolean {
   return declaration.test(sourceFile.text) || importedName.test(sourceFile.text);
 }
 
+// `function identity<Object>(value: Object)` names its own type parameter, not the global type.
+function isBoundTypeParameter(node: Node, name: string): boolean {
+  for (let ancestor = node.parent; ancestor; ancestor = ancestor.parent) {
+    const parameters =
+      ts.isFunctionLike(ancestor) ||
+      ts.isClassLike(ancestor) ||
+      ts.isInterfaceDeclaration(ancestor) ||
+      ts.isTypeAliasDeclaration(ancestor)
+        ? ancestor.typeParameters
+        : undefined;
+    if (parameters?.some((parameter) => parameter.name.text === name)) return true;
+  }
+  return false;
+}
+
 function wideTypeText(node: Node, sourceFile: SourceFile, shadowed: (name: string) => boolean): string | undefined {
   if (ts.isTypeLiteralNode(node)) {
     return node.members.length === 0 && !isIdiomaticEmptyObject(node) ? '{}' : undefined;
   }
   if (!ts.isTypeReferenceNode(node) || node.typeArguments || !ts.isIdentifier(node.typeName)) return undefined;
   const name = node.typeName.text;
-  if (!WIDE_TYPE_NAMES.has(name) || shadowed(name)) return undefined;
+  if (!WIDE_TYPE_NAMES.has(name) || shadowed(name) || isBoundTypeParameter(node, name)) return undefined;
   return name;
+}
+
+// Annotations anywhere in an overload implementation's signature, including nested type members, stay hidden from
+// callers; annotations inside its body do not.
+function isInOverloadImplementationSignature(typeNode: Node): boolean {
+  for (let ancestor = typeNode.parent; ancestor; ancestor = ancestor.parent) {
+    if (ts.isBlock(ancestor)) return false;
+    if (
+      ts.isFunctionDeclaration(ancestor) ||
+      ts.isMethodDeclaration(ancestor) ||
+      ts.isConstructorDeclaration(ancestor)
+    ) {
+      return isOverloadImplementation(ancestor);
+    }
+  }
+  return false;
 }
 
 function escapeRuleOf(typeText: string): { ruleId: EscapeRule } {
@@ -281,7 +319,7 @@ function collectEscapes(sourceFile: SourceFile): Escape[] {
     const typeText = node.kind === ts.SyntaxKind.AnyKeyword ? 'any' : wideTypeText(node, sourceFile, shadowed);
     if (typeText === undefined) return;
     const owner = ownerOf(node);
-    if (!owner || isOverloadImplementation(owner)) return;
+    if (!owner || isInOverloadImplementationSignature(node)) return;
     if (isAssertion(owner) && isInnerDoubleAssertion(owner)) return;
     const { ruleId } = escapeRuleOf(typeText);
     const key = `${ruleId}:${owner.pos}:${owner.end}`;

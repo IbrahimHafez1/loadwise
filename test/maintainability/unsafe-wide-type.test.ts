@@ -51,6 +51,26 @@ test('unsafe-wide-type: decorator metadata targets typed Function are contextual
   ]);
 });
 
+test('unsafe-wide-type: a type parameter named Object or Function is not the global type', () => {
+  const source = [
+    'export function identity<Object>(value: Object): Object { return value; }',
+    'export interface Box<Function> { run: Function }',
+    'export type Wrap<Object> = { value: Object };',
+    'export class Holder<Function> { method(callback: Function) {} }',
+    'export function use<Function>(handler: Function) {}',
+  ].join('\n');
+  assert.deepEqual(findings(source), []);
+  const unshadowed = [
+    'export function identity<T>(value: T, meta: Object): T { return value; }',
+    'export function other<Object>(value: Object) { return value; }',
+    'export function on(callback: Function) {}',
+  ].join('\n');
+  assert.deepEqual(findings(unshadowed), [
+    { line: 1, level: 'default' },
+    { line: 3, level: 'default' },
+  ]);
+});
+
 test('unsafe-wide-type: a locally declared Function type is not the global one', () => {
   assert.deepEqual(findings("import type { Function } from './model';\nexport const run: Function = load();"), []);
 });

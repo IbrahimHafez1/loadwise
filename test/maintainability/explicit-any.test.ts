@@ -80,6 +80,36 @@ test('explicit-any: leaves the matching control quiet', () => {
   assert.deepEqual(findings(source), []);
 });
 
+test('explicit-any: nested types in an overload implementation signature stay quiet, its body does not', () => {
+  const signature = [
+    'export function read(input: { value: string }): string;',
+    'export function read(input: { value: any }): any {',
+    '  return input.value;',
+    '}',
+  ].join('\n');
+  assert.deepEqual(findings(signature), []);
+  const body = [
+    'export function read(input: string): string;',
+    'export function read(input: unknown): unknown {',
+    '  const cache: any = load();',
+    '  return cache;',
+    '}',
+  ].join('\n');
+  assert.deepEqual(findings(body), [{ line: 3, level: 'contextual' }]);
+});
+
+test('explicit-any: an overloaded constructor implementation stays quiet, a single constructor does not', () => {
+  const overloaded = [
+    'export class Point {',
+    '  constructor(x: string);',
+    '  constructor(x: number);',
+    '  constructor(x: any) {}',
+    '}',
+  ].join('\n');
+  assert.deepEqual(findings(overloaded), []);
+  assert.deepEqual(findings('export class Point {\n  constructor(x: any) {}\n}'), [{ line: 2, level: 'default' }]);
+});
+
 test('explicit-any: skips declaration, test, story and generated files', () => {
   const source = 'export const value: any = 1;';
   for (const file of [
