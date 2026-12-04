@@ -56,6 +56,33 @@ test('the CRLF review preview replaces only the proven literal delimiter', (cont
   assert.deepEqual('ready\r\nnext\r\n'.split(/\r?\n/, 2), 'ready\nnext\n'.split('\n', 2));
 });
 
+test('the CRLF review preview is not offered when the split lines are joined again', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    'export function addEntry(file: string, entry: string) {',
+    "  const lines = fs.readFileSync(file, 'utf8').split('\\n');",
+    "  const at = lines.indexOf('## [Unreleased]');",
+    '  lines.splice(at + 1, 0, entry);',
+    "  fs.writeFileSync(file, lines.join('\\n'));",
+    '}',
+    'export function viaAlias(file: string) {',
+    "  const rows = fs.readFileSync(file, 'utf8').split('\\n');",
+    '  const copy = rows;',
+    "  return rows.includes('ready') && [...copy.slice(1)].join('\\n');",
+    '}',
+    '',
+  ].join('\n');
+  const { findings } = scanWithFixes(context, { 'update.ts': source }, { analyzers: reliabilityAnalyzers });
+  const splits = findings.filter((finding) => finding.ruleId === ruleId);
+  assert.deepEqual(
+    splits.map(({ line, fix }) => [line, fix]),
+    [
+      [3, undefined],
+      [9, undefined],
+    ],
+  );
+});
+
 test('the CRLF review builder declines same-position split calls', (context) => {
   const { root } = scanWithFixes(context, {
     'read.ts': "declare const input: { split(value: string): string };\ninput.split('\\n').split('\\n');\n",
