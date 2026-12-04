@@ -67,6 +67,27 @@ db.selectFrom('invoice').select(() => 'id').where('organizationId', '=', require
   );
 });
 
+test('Kysely reads an aliased root table as a static table identity', () => {
+  const policy = validateQueryPolicy(policyInput);
+  const source = `import { Kysely } from 'kysely';
+import { requireOrg } from '@app/auth';
+declare const db: Kysely<{ invoice: object; publicData: object }>;
+db.selectFrom('invoice as i').selectAll().where('i.organizationId', '=', requireOrg()).execute();
+db.selectFrom('invoice as i').selectAll().where('organizationId', '=', requireOrg()).execute();
+db.selectFrom('invoice as i').selectAll().execute();
+db.selectFrom('invoice as i').selectAll().where('other.organizationId', '=', requireOrg()).execute();
+db.selectFrom('publicData as p').selectAll().execute();
+`;
+  const found = lint(source, files, policy).filter(({ ruleId }) => ruleId === 'kysely-scope-unverified');
+  assert.deepEqual(
+    found.map(({ line, contextualReason }) => [line, contextualReason]),
+    [
+      [6, undefined],
+      [7, undefined],
+    ],
+  );
+});
+
 test('Kysely scope policy rejects unstable identifiers and incomplete policy entries', () => {
   assert.throws(
     () => validateQueryPolicy({ kyselyScopes: { invoice: { field: 'scope.id' } } }),
