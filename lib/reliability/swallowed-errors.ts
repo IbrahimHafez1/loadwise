@@ -16,6 +16,7 @@ import type {
   TryStatement,
 } from 'typescript';
 import type { Finding } from '../shared/types.js';
+import { normalizeSlashes } from '../shared/system/posix-path.js';
 
 // Static assets and bundled third-party code are copied as they are, not maintained here.
 const vendoredFolder = /(?:^|\/)(?:vendors?|vendored|third[-_]party|assets|compiled)\//i;
@@ -383,7 +384,7 @@ function swallowedErrorApplies(sourceFile: SourceFile, file: string, isGenerated
   return (
     !testPathKind(file) &&
     !testPathKindInProject(sourceFile.fileName) &&
-    !vendoredFolder.test(file.replaceAll('\\', '/')) &&
+    !vendoredFolder.test(normalizeSlashes(file)) &&
     !hasBundleBanner(sourceFile, file) &&
     !(isGenerated ?? generatedSource(sourceFile, file))
   );
