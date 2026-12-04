@@ -168,8 +168,12 @@ test('unbounded-promise-all accepts fixed local appends and retains potentially 
     Promise.all(many);
   }`;
   const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  const lines = source.split('\n');
   assert.deepEqual(
-    findings.map(({ line }) => source.split('\n')[line - 1].trim()),
+    findings.map(({ line }) => {
+      assert.ok(line !== undefined);
+      return lines[line - 1].trim();
+    }),
     [
       'Promise.all(spread);',
       'Promise.all(loop);',
