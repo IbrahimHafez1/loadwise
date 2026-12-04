@@ -1,5 +1,5 @@
 {
-  "autoReview": ["open"],
+  "autoReview": [],
   "effort": "base",
   "strictness": 3,
   "commentTypes": ["logic"],

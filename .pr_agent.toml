@@ -1,16 +1,22 @@
-# Qodo (free for open-source projects) reviews each pull request once, when it opens or leaves draft.
-# CodeRabbit and cubic review too, so Qodo stays quiet: no generated description, one review per PR,
-# and only action-required findings inline. Comment `/agentic_review` to request another review after pushes.
-# Qodo reads this file from the default branch.
+# Qodo (free for open-source projects) reviews a pull request when the ai-review-rotation workflow labels it
+# `ai-review:qodo`, so only one AI reviewer runs per PR. Qodo stays quiet: no generated description, one review per
+# PR, and only action-required findings inline. Comment `/agentic_review` to request another review at any time;
+# comments skip the label filter. Qodo reads this file from the default branch.
 
 [config]
 ignore_pr_source_branches = ['^dependabot/']
+# Automatic runs need this label; manual comments do not.
+include_pr_labels = ['ai-review:qodo']
 
 [github]
 # Dependabot and other bot pull requests are not worth a third review.
 ignore_bot_pr = true
 
 [github_app]
+# Run on the label event only. The workflow removes its label once the attempt ends, so other labels never re-trigger.
+handle_pr_actions = ['labeled']
+# The label event comes from github-actions[bot]; the workflow never labels bot-authored PRs.
+ignore_bot_pr = false
 # Review only: pull request descriptions are written by hand.
 pr_commands = ["/agentic_review"]
 feedback_on_draft_pr = false

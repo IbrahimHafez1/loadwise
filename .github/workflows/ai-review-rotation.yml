@@ -1,0 +1,39 @@
+name: AI review rotation
+
+# Each ready pull request gets one automatic AI review. The reviewers' own auto reviews are off; this workflow asks
+# one at a time (see .github/scripts/ai-review-rotation.mjs) and falls through to the next on failure or timeout.
+# pull_request_target gives the token write access, so it runs only trusted code from the default branch and
+# never checks out the pull request.
+on:
+  pull_request_target:
+    types: [opened, ready_for_review]
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: read
+
+jobs:
+  rotate:
+    if: >-
+      github.event.pull_request.draft == false &&
+      github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    # 90 minutes of reviewer time plus setup; the script stops asking new reviewers when its own budget is spent.
+    timeout-minutes: 100
+    concurrency:
+      group: ai-review-rotation-${{ github.event.pull_request.number }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Ask one AI reviewer at a time
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          # Optional. A personal access token or GitHub App token that makes the trigger label or comment come
+          # from a real user, for reviewers that ignore github-actions[bot]. Falls back to GITHUB_TOKEN when unset.
+          AI_REVIEW_TRIGGER_TOKEN: ${{ secrets.AI_REVIEW_TRIGGER_TOKEN }}
+        run: node .github/scripts/ai-review-rotation.mjs

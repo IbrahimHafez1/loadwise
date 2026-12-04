@@ -46,8 +46,13 @@ reviews:
     yamllint:
       enabled: false
   auto_review:
-    enabled: true
+    # The ai-review-rotation workflow asks one AI reviewer per PR by adding this label; `@coderabbitai review` still works.
+    enabled: false
+    labels:
+      - 'ai-review:coderabbit'
     drafts: false
+    # Later pushes must not start another review while the label is present.
+    auto_incremental_review: false
     # Review PRs into any branch, as Sourcery does; review-only PRs target throwaway bases.
     base_branches:
       - '.*'
