@@ -101,6 +101,10 @@ const sourceModelPackages = new Set(['mongoose', 'sequelize', 'sequelize-typescr
 // still run.
 const declarationRecognisedPackages = new Set(['typeorm', '@n8n/typeorm']);
 
+// Driver clients are also recognised where the source builds or annotates them from a verified
+// import (`new Pool()`, `createClient()`, `knex(config)`).
+const constructionRecognisedPackages = new Set(['pg', 'ioredis', 'redis', 'knex', 'kysely']);
+
 // Prisma delegates are still recognised from schema.prisma model names and the client's variable
 // name.
 const PRISMA_OUTCOME =
@@ -110,6 +114,9 @@ function missingOutcome(packageName: string): string {
   if (packageName === '@prisma/client') return PRISMA_OUTCOME;
   if (declarationRecognisedPackages.has(packageName)) {
     return 'its checks run with reduced precision from declarations until `npm install`';
+  }
+  if (constructionRecognisedPackages.has(packageName)) {
+    return 'its checks run with reduced precision from client construction in the source until `npm install`';
   }
   return sourceModelPackages.has(packageName)
     ? 'its checks run with reduced precision from model definitions in the source until `npm install`'
@@ -132,4 +139,5 @@ export {
   collectUnresolvedPackages,
   formatMissingPackagesNote,
   formatUninstalledDependencyNote,
+  isInstalled,
 };
