@@ -209,6 +209,27 @@ jobs:
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
 
+  # The Node 22 shards use the newest 22.x, so this pins the exact engines.node minimum to catch newer runtime APIs.
+  node-minimum:
+    name: smoke test (ubuntu-latest, node 22.13.0)
+    needs: scope
+    if: needs.scope.outputs.docs-only != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          # Keep in step with engines.node in package.json.
+          node-version: 22.13.0
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - run: node dist/bin/loadwise.js --version
+      - run: node dist/bin/loadwise.js check examples/clean
+
   # Each macOS runner covers a shard of both engines from the same checkout and build. Pull requests run it only
   # with the `full-ci` label.
   macos:
@@ -324,7 +345,7 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [scope, lint, check, check-serial, check-compat, macos, native-engine, editor-package]
+    needs: [scope, lint, check, check-serial, check-compat, node-minimum, macos, native-engine, editor-package]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -344,6 +365,7 @@ jobs:
             'check-serial': !serial,
             'editor-package': skipEditor,
             'check-compat': skipFullMatrix,
+            'node-minimum': outputs['docs-only'] === 'true',
             macos: outputs.macos === 'false',
             'native-engine': skipNative,
           };

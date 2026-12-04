@@ -200,6 +200,9 @@ test('the editor publishes project rule diagnostics and refreshes after a pack e
   await until(() => client.diagnostics.get(file)?.length === 0, 'the old project rule diagnostic to clear');
 });
 
+// Bounds one full real-CLI rescan, so a server that never finishes still fails the test.
+const rescanTimeoutMs = 120_000;
+
 test('a parent policy edit rescans a nested workspace with its default checkers', async (context) => {
   const base = temporaryBase();
   const workspace = createWorkspace(base, 'web', {
@@ -232,7 +235,21 @@ test('a parent policy edit rescans a nested workspace with its default checkers'
     },
   });
   const file = fileUri(workspace, 'main.ts');
-  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a diagnostic from default maint');
+  // Every scan runs the default checkers through the real CLI, which can outlast the usual polling
+  // window on Windows runners. So each step waits for maint to report and its scan to end, by which
+  // point the diagnostics it produced have arrived, then asserts on them.
+  const progress = (kind: string) =>
+    client.notifications.filter(
+      ({ method, params }) => method === '$/progress' && JSON.stringify(params).includes(`"kind":"${kind}"`),
+    ).length;
+  const scanIdle = () => progress('begin') === progress('end');
+  const rescannedAfter = (start: number) =>
+    client.notifications.some(
+      ({ method, params }, index) =>
+        index >= start && method === 'window/logMessage' && /\/ loadwise maint — /.test(JSON.stringify(params)),
+    ) && scanIdle();
+  await until(() => rescannedAfter(0), 'the first maint scan', rescanTimeoutMs);
+  assert.ok(codes(client.diagnostics.get(file)).includes(ruleId), 'a diagnostic from default maint');
   await until(
     () =>
       client.serverRequests.some(
@@ -244,12 +261,18 @@ test('a parent policy edit rescans a nested workspace with its default checkers'
       ),
     'the exact parent policy watcher',
   );
-  fs.writeFileSync(parent, policy('off'));
-  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: pathToFileURL(parent).href, type: 2 }] });
-  await until(() => client.diagnostics.get(file)?.length === 0, 'the diagnostic to clear after editing the parent');
-  fs.writeFileSync(parent, policy('warn'));
-  client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: pathToFileURL(parent).href, type: 2 }] });
-  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'the default maint diagnostic to return');
+  const editParent = async (level: string, what: string) => {
+    // Finish the current scan first, so a maint run that read the old policy cannot report after the edit.
+    await until(scanIdle, 'the running scan to finish', rescanTimeoutMs);
+    const editedAt = client.notifications.length;
+    fs.writeFileSync(parent, policy(level));
+    client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: pathToFileURL(parent).href, type: 2 }] });
+    await until(() => rescannedAfter(editedAt), what, rescanTimeoutMs);
+  };
+  await editParent('off', 'the rescan after turning the rule off');
+  assert.equal(client.diagnostics.get(file)?.length, 0, 'the diagnostic clears after editing the parent');
+  await editParent('warn', 'the rescan after turning the rule back on');
+  assert.ok(codes(client.diagnostics.get(file)).includes(ruleId), 'the default maint diagnostic returns');
 });
 
 function startLine(value: unknown): unknown {
