@@ -3,6 +3,7 @@ import { isBulkListenerRegistration } from './bulk-listener-registration.js';
 import { isFixedEmitterLoop } from './fixed-emitter-loop.js';
 import { isFreshLoopSocket } from './fresh-loop-socket.js';
 import { isFreshMappedElement } from './fresh-mapped-elements.js';
+import { isEffectOwnedKonvaCircle } from './konva-listener-ownership.js';
 import { enclosingRequestHandler } from './request-handlers.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { resolveImportedBinding, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
@@ -488,6 +489,13 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   if (!hook && !loop && !handler) return;
   if (loop && !hook && !handler && isBoundedLoopRegistration(call, callee, loop, context.checker)) return;
   if (isFreshReceiver(callee, call, hook, handler, context.checker)) return;
+  if (
+    hook &&
+    loop &&
+    callee.name.text === 'on' &&
+    isEffectOwnedKonvaCircle(callee.expression, call, hook, context.checker)
+  )
+    return;
   if (callsOwnRegistryMethod(callee)) return;
   if (handler && !loop && !hook && isRequestScopedEmitter(callee)) return;
   const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);

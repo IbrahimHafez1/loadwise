@@ -18,6 +18,8 @@ For a Node.js file read stream created inside a request handler, the rule recogn
 
 For DOM elements, a render function can map its data to elements it creates with `document.createElement` and then give each element one listener in a single loop. The rule accepts that when the list is only iterated afterwards. Elements from a shared list, a list that is also modified, or a loop nested in another loop keep their finding. Streams returned by other factories are not assumed to be fresh.
 
+For Konva circles created inside a React effect, the rule can recognize ownership when the effect attaches the fresh named circle to a local layer and returns cleanup that finds the same name on that layer and destroys the matching nodes.
+
 ## Configuration
 
 Set the rule to `"off"` in `loadwise.config.json` to drop its findings:

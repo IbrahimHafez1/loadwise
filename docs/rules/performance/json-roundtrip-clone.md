@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-A value is deep-copied with `JSON.parse(JSON.stringify(...))` in a request handler or repeated work. One-off data migrations and module initialization are outside the hot path. Known custom `toJSON` methods and BSON wire conversions preserve their serialization behavior.
+A value is deep-copied with `JSON.parse(JSON.stringify(...))` in a request handler or repeated work. One-off data migrations and module initialization are outside the hot path. Known custom `toJSON` methods and BSON wire conversions preserve their serialization behavior. This includes a local helper that returns a MongoDB group key or projects one of its properties without constructing new data.
 
 ## How to review or fix
 
