@@ -43,8 +43,16 @@ const CLINE_EDIT_TOOL = /edit|write|replace|patch|create/i;
 // native run, which answers in the host's own format, always wins.
 const NATIVE_HOOK_FILES = ['.github/hooks/loadwise.json', '.cursor/hooks.json', '.devin/hooks.v1.json'];
 const YIELD_TO_NATIVE_MS = 400;
-// Fields only other hosts put in the payload; Claude Code's own payload has none of them.
-const FOREIGN_HOST_FIELDS = ['toolName', 'toolArgs', 'workspace_roots', 'cursor_version'];
+// Fields only other hosts put in the payload, mapped to the native hook file `agent init` writes for that host.
+// Claude Code's own payload has none of them.
+const FOREIGN_HOST_HOOK_FILES = {
+  toolName: '.github/hooks/loadwise.json',
+  toolArgs: '.github/hooks/loadwise.json',
+  workspace_roots: '.cursor/hooks.json',
+  cursor_version: '.cursor/hooks.json',
+};
+// Every launcher `agent init` writes names the installed hook script by this path.
+const INSTALLED_HOOK_SCRIPT = 'node_modules/loadwise/agent/hooks/check-edited-file.mjs';
 const interruptionSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const activeCheckers = new Set();
 let interrupted = false;
@@ -109,6 +117,32 @@ function findLocalBinary(startDirectory, stopRoot) {
     if (parent === directory) return null;
     directory = parent;
   }
+}
+
+function isWorkspaceRoot(directory) {
+  if (fs.existsSync(path.join(directory, 'pnpm-workspace.yaml'))) return true;
+  try {
+    return 'workspaces' in JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+// The nearest workspace or git root at or above the package, or null outside any repository.
+function findRepositoryRoot(startDirectory) {
+  for (let directory = startDirectory; ; directory = path.dirname(directory)) {
+    if (fs.existsSync(path.join(directory, '.git')) || isWorkspaceRoot(directory)) return directory;
+    if (path.dirname(directory) === directory) return null;
+  }
+}
+
+// A workspace package has its own package.json while npm, yarn and pnpm hoist loadwise to the repository root, so
+// the search continues there. Checks still run from the package, where the session and its configuration are.
+function findHoistedBinary(packageRoot) {
+  const repositoryRoot = findRepositoryRoot(packageRoot);
+  if (!repositoryRoot || repositoryRoot === packageRoot) return null;
+  const hoisted = findLocalBinary(packageRoot, repositoryRoot);
+  return hoisted && { projectRoot: packageRoot, binary: hoisted.binary };
 }
 
 function launcherFor(binary, args) {
@@ -367,9 +401,9 @@ function truncateCharacters(text, maxCharacters) {
 // are the same for every tool; an adapter only finds the edited files and wraps the text.
 const adapters = {
   // https://code.claude.com/docs/en/hooks (PostToolUse)
-  // Copilot can also run this hook from .claude/settings.json, so the other path keys are accepted.
+  // Copilot can also run this hook from .claude/settings.json, so its argument field and path keys are accepted.
   claude: {
-    editedFiles: (input) => [editedPath(parseToolInput(input?.tool_input))],
+    editedFiles: (input) => [editedPath(parseToolInput(input?.tool_input ?? input?.toolArgs))],
     envelope: (feedback) => ({ decision: 'block', reason: feedback }),
   },
   // https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md (AfterTool)
@@ -496,8 +530,10 @@ function isRepeatedEdit(filePath, cwd) {
   }
 }
 
-function isForeignHostPayload(input) {
-  return typeof input === 'object' && input !== null && FOREIGN_HOST_FIELDS.some((field) => field in input);
+function foreignHostHookFile(input) {
+  if (typeof input !== 'object' || input === null) return undefined;
+  const field = Object.keys(FOREIGN_HOST_HOOK_FILES).find((name) => name in input);
+  return field && FOREIGN_HOST_HOOK_FILES[field];
 }
 
 function hasNativeHookFile(startDirectory) {
@@ -507,11 +543,26 @@ function hasNativeHookFile(startDirectory) {
   }
 }
 
+// The nearest copy of `hookFile` decides, as the host reads the one in its project.
+function hasNativeLoadwiseHook(startDirectory, hookFile) {
+  for (let directory = path.resolve(startDirectory); ; directory = path.dirname(directory)) {
+    const filename = path.join(directory, hookFile);
+    if (fs.existsSync(filename)) return fs.readFileSync(filename, 'utf8').includes(INSTALLED_HOOK_SCRIPT);
+    if (path.dirname(directory) === directory) return false;
+  }
+}
+
 // Copilot, Cursor and Devin also run Claude Code hook files. The run in the host's own mode answers in the format the
-// host reads, so the Claude-mode run steps aside: at once for another host's payload, after a short wait otherwise.
+// host reads, so the Claude-mode run steps aside: at once for another host's payload when that host's own Loadwise
+// hook is installed, after a short wait otherwise.
 async function yieldsToNativeHook(mode, input) {
   if (mode !== 'claude' || dedupeWindowMs() === 0) return false;
-  if (isForeignHostPayload(input)) return true;
+  const foreignHookFile = foreignHostHookFile(input);
+  try {
+    if (foreignHookFile && hasNativeLoadwiseHook(input?.cwd ?? process.cwd(), foreignHookFile)) return true;
+  } catch {
+    // An unreadable hook file cannot prove the native hook will answer, so this run does.
+  }
   let waitNeeded = false;
   try {
     waitNeeded = hasNativeHookFile(input?.cwd ?? process.cwd());
@@ -573,7 +624,8 @@ async function checkEditedFile(filePath, cwd, deadline) {
   const workspaceRoot = fs.realpathSync.native(suppliedRoot);
   const absoluteFile = fs.realpathSync.native(suppliedFile);
   if (path.relative(workspaceRoot, absoluteFile).split(path.sep).includes('node_modules')) return;
-  const local = findLocalBinary(path.dirname(absoluteFile), findProjectBoundary(workspaceRoot));
+  const boundary = findProjectBoundary(workspaceRoot);
+  const local = findLocalBinary(path.dirname(absoluteFile), boundary) ?? findHoistedBinary(boundary);
   if (!local) {
     diagnostic('no local launcher');
     return;

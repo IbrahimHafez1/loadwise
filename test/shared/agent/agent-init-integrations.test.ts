@@ -392,7 +392,7 @@ test('every supported tool gets a hook and an MCP server from one agent init', (
   const { root } = project;
   const result = init(project);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stdout, /Configured: .*Claude Code \(hook, MCP\).*GitHub Copilot \(hook\).*Cline \(hook, MCP\)/);
+  assert.match(result.stdout, /Configured: .*Claude Code \(hook, MCP\).*GitHub Copilot \(hook\).*Cline \(hook\)/);
 
   const copilot = readJson(root, '.github/hooks/loadwise.json');
   assert.equal(copilot.version, 1);
@@ -413,9 +413,8 @@ test('every supported tool gets a hook and an MCP server from one agent init', (
   }
   assert.match(read(root, '.clinerules/hooks/PostToolUse'), /cancel/);
 
-  // Cline's only MCP file is the user-level one, written because Cline is detected.
-  const cline = readJson(project.home, '.cline/data/settings/cline_mcp_settings.json');
-  assert.deepEqual(cline.mcpServers.loadwise, printedServer(project));
+  // Cline's only MCP file is the user-level one, written only with --global.
+  assert.equal(fs.existsSync(path.join(project.home, '.cline')), false);
 
   const files = [...hookFiles.map(({ file }) => file), '.clinerules/hooks/PostToolUse', '.cursor/mcp.json'];
   const before = snapshot(root, files);
@@ -567,6 +566,18 @@ test('--mcp off --global removes the Cline entry only when it points at this pro
   assert.ok(fs.existsSync(path.join(first.home, settings)));
   assert.equal(init(sharedHome, '--mcp', 'off', '--global').status, 0);
   assert.equal(fs.existsSync(path.join(first.home, settings)), false);
+});
+
+test('a detected Cline gets its home-folder MCP file only with --global, and --mcp off removes it without --global', (context) => {
+  const project = installedProject(context, { folders: ['.clinerules'] });
+  const settings = '.cline/data/settings/cline_mcp_settings.json';
+  assert.equal(init(project, '--tools', 'cline').status, 0);
+  assert.equal(fs.existsSync(path.join(project.home, settings)), false);
+  assert.equal(init(project, '--global').status, 0);
+  assert.deepEqual(readJson(project.home, settings).mcpServers.loadwise, printedServer(project));
+  const removal = init(project, '--mcp', 'off');
+  assert.equal(removal.status, 0, removal.stderr);
+  assert.equal(fs.existsSync(path.join(project.home, settings)), false);
 });
 
 test('--tools is validated before any file is written, and a BOM does not make JSON invalid', (context) => {

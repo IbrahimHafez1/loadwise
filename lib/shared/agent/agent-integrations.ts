@@ -605,9 +605,9 @@ function isSelected(
   action: IntegrationAction,
   part: 'hook' | 'mcp',
 ): boolean {
-  // A file in the user's home folder is only touched by removal when `--global` asks for it.
-  if (part === 'mcp' && tool.mcp?.global)
-    return options.global === true || (action === 'on' && isDetected(root, tool, options));
+  // A file in the user's home folder is only written when `--global` asks for it. Removal always checks it, and
+  // `setUpMcp` removes only an entry that points at this project.
+  if (part === 'mcp' && tool.mcp?.global) return action === 'off' || options.global === true;
   // Removal cleans every project file Loadwise may have written, whether or not the folder is still in use.
   return action === 'off' || isDetected(root, tool, options);
 }

@@ -22,15 +22,10 @@ const startupInputs = [
   'Dockerfile.*',
   '*.Dockerfile',
   '*.Dockerfile.*',
-  ...[
-    'compose',
-    'compose.*',
-    'compose-*',
-    'docker-compose',
-    'docker-compose.*',
-    'docker-compose-*',
-    '*.compose',
-  ].flatMap((name) => [name + '.yml', name + '.yaml']),
+  // The server reads every YAML file as a Compose file by name or a Kubernetes manifest by content
+  // (`yamlFile` and `isKubernetesCandidate` in lib/security/files), so any YAML file is a startup input.
+  '*.yml',
+  '*.yaml',
 ];
 const inputGlob =
   '**/{' +
