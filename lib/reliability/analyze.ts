@@ -65,6 +65,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: P
     ? path.relative(policy.projectDirectory, sourceFile.fileName).split(path.sep).join('/')
     : file;
   const poolBudget = policy?.ruleOptions?.('pool-without-connection-timeout', policyFile)?.connectionTimeoutMillis;
+  const strictNullChecks = Boolean(compilerOptions.strictNullChecks ?? compilerOptions.strict);
   const findings = [
     ...checkSwallowedErrors(sourceFile, file),
     ...checkInsertTerminators(sourceFile, file),
@@ -72,12 +73,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: P
     ...checkBoundaryAccess(sourceFile, file, checker),
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkSameFileStreams(sourceFile, file, checker),
-    ...checkDiscardedWriteCounts(
-      sourceFile,
-      file,
-      checker,
-      Boolean(compilerOptions.strictNullChecks ?? compilerOptions.strict),
-    ),
+    ...checkDiscardedWriteCounts(sourceFile, file, checker, strictNullChecks),
     ...checkTestCleanupAfterAwait(sourceFile, file, checker),
     ...checkChildProcesses(sourceFile, file, checker),
     ...checkErrorValues(
@@ -94,7 +90,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: P
     ...checkParseFailureReset(sourceFile, file, checker),
     ...checkLossyTextRewrite(sourceFile, file, checker),
     ...checkCrlfLineSplit(sourceFile, file, checker),
-    ...checkPromiseUsage(sourceFile, file, checker),
+    ...checkPromiseUsage(sourceFile, file, checker, strictNullChecks),
   ];
   const hasReviewComments = reviewMarkers.some((marker) => sourceFile.text.includes(marker));
   return findings.map((finding) => {

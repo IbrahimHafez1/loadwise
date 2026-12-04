@@ -39,6 +39,26 @@ test('native array predicates report definite asynchronous return types', () => 
   assert.ok(findings.every(({ message, fix }) => /truthy/.test(message) && !fix));
 });
 
+test('without strictNullChecks only async functions prove a promise predicate', () => {
+  const source = `
+    interface Task { pending?: Promise<void>; inflight?: Promise<boolean> }
+    const tasks: Task[] = [];
+    tasks.filter((task) => task.pending);
+    tasks.some((task) => task.inflight);
+    const visible = async (_task: Task) => false;
+    async function ready(_task: Task) { return true; }
+    tasks.filter(visible);
+    tasks.every(ready);
+    tasks.some(async (task) => task.inflight !== undefined);
+  `;
+  const lines = (strict: boolean) =>
+    withProgram(source, {}, analyzeFile, { strict })
+      .filter(({ ruleId }) => ruleId === 'async-array-predicate')
+      .map(({ line }) => line);
+  assert.deepEqual(lines(false), [8, 9, 10]);
+  assert.deepEqual(lines(true), [8, 9, 10]);
+});
+
 test('native array predicates ignore replaced methods by receiver and member identity', () => {
   const findings = scan(
     [
@@ -90,7 +110,7 @@ test('array predicates reuse a long const alias chain when array members have wr
       if (ts.isIdentifier(node) && /^receiver[0-9]+$/.test(node.text)) aliasLookups++;
       return getSymbolAtLocation(node);
     });
-    return checkPromiseUsage(sourceFile, 'main.ts', checker);
+    return checkPromiseUsage(sourceFile, 'main.ts', checker, true);
   });
   assert.deepEqual(
     findings.map(({ ruleId, line }) => [ruleId, line]),
@@ -169,7 +189,7 @@ test('named Promise executors look up each write once and distinguish shadowed b
       if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) lookedUpWrites++;
       return getSymbolAtLocation(node);
     });
-    return checkPromiseUsage(sourceFile, 'main.ts', checker);
+    return checkPromiseUsage(sourceFile, 'main.ts', checker, true);
   });
   assert.deepEqual(
     findings.map(({ line }) => line),
@@ -197,7 +217,7 @@ test('named Promise executors share the declaration write index across referring
         return getSymbolAtLocation(node);
       });
       for (const file of [main, other]) {
-        const findings = checkPromiseUsage(file, file.fileName, checker);
+        const findings = checkPromiseUsage(file, file.fileName, checker, true);
         assert.deepEqual(
           findings.map(({ column }) => column),
           [13],

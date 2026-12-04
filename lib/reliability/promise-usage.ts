@@ -37,13 +37,26 @@ function nativeArrayPredicateMember(call: CallExpression, checker: CheckerAdapte
     return { receiver: member.expression, name };
 }
 
+function declaredAsync(predicate: Expression, checker: CheckerAdapter): boolean {
+  if (isAsyncFunction(predicate)) return true;
+  if (!ts.isIdentifier(predicate)) return false;
+  const initializer = constInitializer(predicate, checker);
+  if (initializer) return isAsyncFunction(initializer);
+  const declaration = checker.getSymbolAtLocation(predicate)?.valueDeclaration;
+  return declaration !== undefined && ts.isFunctionDeclaration(declaration) && isAsyncFunction(declaration);
+}
+
 function asyncArrayPredicate(
   call: CallExpression,
   checker: CheckerAdapter,
   getSourceWrites: GetSourceWrites,
+  strictNullChecks: boolean,
 ): Expression | undefined {
   const predicate = unwrapExpression(call.arguments[0]);
   if (!predicate || ts.isSpreadElement(predicate)) return;
+  // Without strictNullChecks an optional `Promise<T> | undefined` field reads as `Promise<T>`, so
+  // only an async function proves that every call returns a promise.
+  if (!strictNullChecks && !declaredAsync(predicate, checker)) return;
   const member = nativeArrayPredicateMember(call, checker);
   if (!member) return;
   const signatures = checker.getTypeAtLocation(predicate).getCallSignatures();
@@ -224,12 +237,17 @@ function ignoredAsyncExecutor(
   }
 }
 
-function checkPromiseUsage(sourceFile: SourceFile, file: string, checker: CheckerAdapter): Finding[] {
+function checkPromiseUsage(
+  sourceFile: SourceFile,
+  file: string,
+  checker: CheckerAdapter,
+  strictNullChecks: boolean,
+): Finding[] {
   const findings: Finding[] = [];
   const getSourceWrites = sourceWriteLookup(checker);
   walkNodes(sourceFile, (node) => {
     if (ts.isCallExpression(node)) {
-      const predicate = asyncArrayPredicate(node, checker, getSourceWrites);
+      const predicate = asyncArrayPredicate(node, checker, getSourceWrites, strictNullChecks);
       if (predicate)
         findings.push(
           findingAt(
