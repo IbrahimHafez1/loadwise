@@ -526,3 +526,30 @@ test('reassigning a let object with a value of unknown fields taints every field
   const body = 'let record = { other: String(req.query.o) }; record = req.body; exec(record.name);';
   assert.equal(routeLines(body, 'command-injection').length, 1);
 });
+
+test('GraphQL resolver: the parent parameter is not a source, only args is', () => {
+  const code = [
+    "import { exec } from 'node:child_process';",
+    'export const resolvers = {',
+    '  Query: {',
+    '    parentOnly: (root: string, args: { id: string }) => {',
+    '      exec(root);',
+    '    },',
+    '    fromArgs: (root: { id: string }, args: { cmd: string }) => {',
+    '      exec(args.cmd);',
+    '    },',
+    '  },',
+    '};',
+    'export function runIn(root: string, args: string) {',
+    '  exec(root + args);',
+    '}',
+    'export const runWith = (root: string, args: { cmd: string }) => {',
+    '  exec(args.cmd);',
+    '};',
+  ].join('\n');
+  const findings = secRules(code).filter((f) => f.ruleId === 'command-injection' && !f.contextual);
+  assert.deepEqual(
+    findings.map((f) => f.line),
+    [8],
+  );
+});
