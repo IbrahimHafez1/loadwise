@@ -16,6 +16,7 @@ import { withWorkspaceSources } from './native-workspaces.js';
 import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import { noteFlowSkips, recordUnparsedFile } from '../../shared/reporting/flow-skips.js';
 import { existingRootFiles } from '../../shared/config-root-files.js';
+import { remainingSyntaxFailures } from '../../shared/analysis/valid-javascript.js';
 import { withCallNameInventory } from '../../shared/analysis/caller-name-inventory.js';
 import { withPrismaPackageInventory } from '../schema/prisma-owners.js';
 import { withManifestInventory } from '../../reliability/manifest-snapshot.js';
@@ -297,8 +298,12 @@ function scanNative({
         localFiles.add(source);
         const key = canonical(source.fileName);
         const file = relativeToWorkingDirectory(source.fileName);
-        const syntaxErrors = syntaxErrorsByFile.get(key);
-        if (syntaxErrors) {
+        const syntaxErrors = remainingSyntaxFailures(
+          source.fileName,
+          syntaxErrorsByFile.get(key) ?? [],
+          ({ code, startPosition }) => ({ code, position: startPosition }),
+        );
+        if (syntaxErrors.length) {
           const failures = syntaxErrors.map(({ code, startPosition }) => ({ code, line: startPosition.line }));
           recordUnparsedFile(skippedFiles, source.fileName, failures, (index) => {
             const reason = binding.formatDiagnostics([syntaxErrors[index]], api).trim();
