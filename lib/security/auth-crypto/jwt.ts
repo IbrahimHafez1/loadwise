@@ -96,13 +96,14 @@ function isVerifyCall(node: CallExpression, context: SecurityRuleContext): boole
   return name === 'verify' || name === 'verifyAsync';
 }
 
-function isVerifiedInside(scope: Node, tokenText: string, decodeCall: CallExpression, context: SecurityRuleContext) {
+// Whether the token is verified in `scope` before `until`, a source position.
+function isVerifiedInside(scope: Node, tokenText: string, until: number, context: SecurityRuleContext) {
   let verified = false;
   (function visit(node: Node): void {
     if (verified) return;
     if (
       ts.isCallExpression(node) &&
-      node.end <= decodeCall.getStart() &&
+      node.end <= until &&
       isVerifyCall(node, context) &&
       node.arguments[0]?.getText() === tokenText
     )
@@ -133,7 +134,7 @@ function insideAuthFunction(node: Node) {
 interface ValueSite {
   variable?: Identifier;
   assignedTo?: string;
-  claim?: string;
+  claim?: PropertyAccessExpression;
 }
 
 function valueSite(call: CallExpression): ValueSite {
@@ -156,8 +157,7 @@ function valueSite(call: CallExpression): ValueSite {
     parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
   )
     return { assignedTo: parent.left.getText().replaceAll(/\s+/g, '') };
-  if (parent && ts.isPropertyAccessExpression(parent) && parent.expression === current)
-    return { claim: parent.name.text };
+  if (parent && ts.isPropertyAccessExpression(parent) && parent.expression === current) return { claim: parent };
   return {};
 }
 
@@ -203,14 +203,35 @@ function isTruthinessCheck(reference: Node) {
   );
 }
 
+// An auth function that returns or branches on `decoded.exp > now` accepts any unsigned token with a
+// future expiry, so there the expiry is the access decision rather than housekeeping, unless the function
+// also verifies the token.
+function isHousekeepingRead(claim: PropertyAccessExpression, tokenVerified: boolean) {
+  if (!harmlessClaims.has(claim.name.text)) return false;
+  if (claim.name.text === 'header') return true;
+  let current: Node = claim;
+  while (
+    ts.isParenthesizedExpression(current.parent) ||
+    ts.isBinaryExpression(current.parent) ||
+    ts.isPrefixUnaryExpression(current.parent) ||
+    ts.isConditionalExpression(current.parent) ||
+    ts.isAsExpression(current.parent) ||
+    ts.isNonNullExpression(current.parent)
+  )
+    current = current.parent;
+  const decides =
+    ts.isReturnStatement(current.parent) || ts.isArrowFunction(current.parent) || ts.isIfStatement(current.parent);
+  return !decides || tokenVerified || !insideAuthFunction(claim);
+}
+
 // `decode(token, { complete: true })` nests the claims under `payload`: `decoded.payload.exp` reads a
 // housekeeping claim, and `!decoded.payload` only tests that the claims are there.
-function completePayloadUse(reference: Node): 'claim' | 'checked' | undefined {
+function completePayloadUse(reference: Node, tokenVerified: boolean): 'claim' | 'checked' | undefined {
   const parent = reference.parent;
   if (!ts.isPropertyAccessExpression(parent) || parent.expression !== reference || parent.name.text !== 'payload')
     return undefined;
   const outer = parent.parent;
-  if (ts.isPropertyAccessExpression(outer) && outer.expression === parent && harmlessClaims.has(outer.name.text))
+  if (ts.isPropertyAccessExpression(outer) && outer.expression === parent && isHousekeepingRead(outer, tokenVerified))
     return 'claim';
   return isTruthinessCheck(parent) ? 'checked' : undefined;
 }
@@ -219,7 +240,8 @@ function completePayloadUse(reference: Node): 'claim' | 'checked' | undefined {
 // decision.
 function classifyDecode(call: CallExpression, scope: Node, context: SecurityRuleContext) {
   const site = valueSite(call);
-  if (site.claim) return harmlessClaims.has(site.claim) ? 'harmless' : 'other';
+  const tokenVerified = isVerifiedInside(scope, call.arguments[0].getText(), scope.end, context);
+  if (site.claim) return isHousekeepingRead(site.claim, tokenVerified) ? 'harmless' : 'other';
   if (site.assignedTo) return requestUserTarget.test(site.assignedTo) ? 'trusted' : 'other';
   if (!site.variable) return 'other';
   let wholeValueUsed = false;
@@ -231,12 +253,12 @@ function classifyDecode(call: CallExpression, scope: Node, context: SecurityRule
     if (
       ts.isPropertyAccessExpression(parent) &&
       parent.expression === reference &&
-      harmlessClaims.has(parent.name.text)
+      isHousekeepingRead(parent, tokenVerified)
     ) {
       claimRead = true;
       continue;
     }
-    const payloadUse = completePayloadUse(reference);
+    const payloadUse = completePayloadUse(reference, tokenVerified);
     if (payloadUse === 'claim') {
       claimRead = true;
       continue;
@@ -259,7 +281,7 @@ function checkJwtDecode(call: CallExpression, context: SecurityRuleContext) {
   if (/\.[jt]sx$/.test(context.sourceFile.fileName)) return;
   if (!isDecodeCall(call, context)) return;
   const scope = enclosingFunction(call) ?? context.sourceFile;
-  if (isVerifiedInside(scope, call.arguments[0].getText(), call, context)) return;
+  if (isVerifiedInside(scope, call.arguments[0].getText(), call.getStart(), context)) return;
   if (isTokenSignedHere(call.arguments[0], context)) return;
   const usage = classifyDecode(call, scope, context);
   if (usage === 'harmless') return;

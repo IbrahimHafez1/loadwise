@@ -75,36 +75,51 @@ function enclosingHookCallback(node: Node): Node | undefined {
   return undefined;
 }
 
-function hasListenerCleanup(scope: Node, registration?: CallExpression): boolean {
+// Outside a lifecycle hook any removal by handler counts, but `removeAllListeners` must always clear the
+// registration's own emitter, since it takes no handler to match.
+function hasListenerCleanup(scope: Node, registration: CallExpression, matchesHandler: boolean): boolean {
   return containsMatchingNode(
     scope,
-    (node) =>
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      EVENT_REMOVE_METHODS.has(node.expression.name.text) &&
-      (!registration || matchesCleanupTarget(node, registration)),
+    (node) => {
+      if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+      const method = node.expression.name.text;
+      if (method === 'removeAllListeners') return removesAllListeners(node, registration);
+      return EVENT_REMOVE_METHODS.has(method) && (!matchesHandler || matchesCleanupTarget(node, registration));
+    },
     false,
   );
 }
 
-function matchesCleanupTarget(cleanupCall: CallExpression, registration: CallExpression): boolean {
-  const cleanCallee = ts.skipOuterExpressions(cleanupCall.expression);
-  const regCallee = ts.skipOuterExpressions(registration.expression);
-  if (!ts.isPropertyAccessExpression(cleanCallee) || !ts.isPropertyAccessExpression(regCallee)) return false;
-  if (!EVENT_REMOVE_METHODS.has(cleanCallee.name.text)) return false;
-  const cleanReceiver = ts.skipOuterExpressions(cleanCallee.expression).getText();
-  const regReceiver = ts.skipOuterExpressions(regCallee.expression).getText();
-  if (cleanReceiver !== regReceiver) return false;
-  const [cleanEvent, cleanHandler] = cleanupCall.arguments;
-  const [regEvent, regHandler] = registration.arguments;
-  if (!cleanEvent || !regEvent) return false;
+function receiverText(call: CallExpression): string | undefined {
+  const callee = ts.skipOuterExpressions(call.expression);
+  return ts.isPropertyAccessExpression(callee) ? ts.skipOuterExpressions(callee.expression).getText() : undefined;
+}
+
+function isSameEvent(cleanEvent: Expression, regEvent: Expression): boolean {
   const cleanupEvent = ts.skipOuterExpressions(cleanEvent);
   const registrationEvent = ts.skipOuterExpressions(regEvent);
-  const sameEvent =
-    ts.isStringLiteralLike(cleanupEvent) && ts.isStringLiteralLike(registrationEvent)
-      ? cleanupEvent.text === registrationEvent.text
-      : cleanupEvent.getText() === registrationEvent.getText();
-  if (!sameEvent) return false;
+  return ts.isStringLiteralLike(cleanupEvent) && ts.isStringLiteralLike(registrationEvent)
+    ? cleanupEvent.text === registrationEvent.text
+    : cleanupEvent.getText() === registrationEvent.getText();
+}
+
+// `emitter.removeAllListeners()` clears every event, `emitter.removeAllListeners(event)` only that one.
+function removesAllListeners(cleanupCall: CallExpression, registration: CallExpression): boolean {
+  const receiver = receiverText(cleanupCall);
+  if (receiver === undefined || receiver !== receiverText(registration)) return false;
+  const [cleanEvent] = cleanupCall.arguments;
+  const [regEvent] = registration.arguments;
+  return !cleanEvent || (regEvent !== undefined && isSameEvent(cleanEvent, regEvent));
+}
+
+function matchesCleanupTarget(cleanupCall: CallExpression, registration: CallExpression): boolean {
+  const cleanCallee = ts.skipOuterExpressions(cleanupCall.expression);
+  if (!ts.isPropertyAccessExpression(cleanCallee) || !EVENT_REMOVE_METHODS.has(cleanCallee.name.text)) return false;
+  const receiver = receiverText(cleanupCall);
+  if (receiver === undefined || receiver !== receiverText(registration)) return false;
+  const [cleanEvent, cleanHandler] = cleanupCall.arguments;
+  const [regEvent, regHandler] = registration.arguments;
+  if (!cleanEvent || !regEvent || !isSameEvent(cleanEvent, regEvent)) return false;
   if (!cleanHandler || !regHandler) return false;
   const cleanupHandler = ts.skipOuterExpressions(cleanHandler);
   const registrationHandler = ts.skipOuterExpressions(regHandler);
@@ -437,7 +452,7 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   if (callsOwnRegistryMethod(callee)) return;
   if (handler && !loop && !hook && isRequestScopedEmitter(callee)) return;
   const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);
-  if (cleanupScope && hasListenerCleanup(cleanupScope, hook ? call : undefined)) return;
+  if (cleanupScope && hasListenerCleanup(cleanupScope, call, Boolean(hook))) return;
   if (hook) {
     const enclosingFn = ts.findAncestor(hook.parent, ts.isFunctionLike);
     if (enclosingFn && hasUnmountCleanup(enclosingFn, call)) return;

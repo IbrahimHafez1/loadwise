@@ -634,19 +634,17 @@ test('a root config that leaves workspace packages out is checked beside the pac
     'packages/plain/index.js': syncReadSource,
     ...packageFiles('tools/covered', 'covered'),
     'packages/nested/package.json': { name: 'nested' },
-    'packages/nested/server/tsconfig.json': tsconfig,
-    'packages/nested/server/index.ts':
+    'packages/nested/tools/tsconfig.json': tsconfig,
+    'packages/nested/tools/index.ts':
       'export function run(work: () => void) {\n  try {\n    work();\n  } catch {}\n}\n',
   });
   const target = workspaceTarget({ project: root, workspace: [], fix: false }, []);
   assert.ok(target);
   // The root config's scan swept the nested package's sources for swallowed errors before, so they stay swept.
   assert.deepEqual(target.skippedSources, []);
-  // The root config already lists tools/covered, so that package's own config is not added.
-  assert.deepEqual(target.configs, [
-    path.join(root, 'jsconfig.json'),
-    path.join(root, 'packages', 'typed', 'tsconfig.json'),
-  ]);
+  // The root config already lists tools/covered, so that package's own config is not added. The root
+  // joins as its folder, which keeps its config to the files inside it.
+  assert.deepEqual(target.configs, [root, path.join(root, 'packages', 'typed', 'tsconfig.json')]);
   assert.deepEqual(target.standaloneFiles, [path.join(root, 'packages', 'plain', 'index.js')]);
   assert.equal(workspaceTarget({ project: root, workspace: [], fix: false, watch: true }, []), undefined);
 
@@ -660,8 +658,80 @@ test('a root config that leaves workspace packages out is checked beside the pac
   const reliability = loadwise(root, 'rel', '--json');
   assert.deepEqual(
     findingFiles(JSON.parse(reliability.stdout).findings).filter((entry) => entry.endsWith('swallowed-error')),
-    ['packages/nested/server/index.ts swallowed-error'],
+    ['packages/nested/tools/index.ts swallowed-error'],
   );
+});
+
+test('a root tsconfig that excludes configless packages still has their JavaScript checked', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'tsconfig.json': { include: ['**/*.ts'], exclude: ['packages'] },
+    'root.ts': quietSource,
+    'root.js': syncReadSource,
+    'packages/plain/package.json': { name: 'plain' },
+    'packages/plain/index.js': syncReadSource,
+  });
+  const target = workspaceTarget({ project: root, workspace: [], fix: false }, []);
+  assert.ok(target);
+  assert.deepEqual(target.standaloneFiles, [path.join(root, 'packages', 'plain', 'index.js')]);
+  const run = loadwise(root, 'perf', '--json');
+  assert.deepEqual(findingFiles(JSON.parse(run.stdout).findings), [
+    'packages/plain/index.js node-sync-fs-in-async',
+    'root.js node-sync-fs-in-async',
+  ]);
+});
+
+test('a root config checked beside its packages reports only the files inside the project', (context) => {
+  const outer = monorepo(context, {
+    'shared/helper.js': syncReadSource,
+    'project/package.json': { workspaces: ['packages/*'] },
+    'project/jsconfig.json': { compilerOptions: { checkJs: true }, include: ['*.js', '../shared/*.js'] },
+    'project/root.js': syncReadSource,
+    'project/packages/plain/package.json': { name: 'plain' },
+    'project/packages/plain/index.js': syncReadSource,
+  });
+  const root = path.join(outer, 'project');
+  const run = loadwise(root, 'perf', '--json');
+  assert.deepEqual(findingFiles(JSON.parse(run.stdout).findings), [
+    'packages/plain/index.js node-sync-fs-in-async',
+    'root.js node-sync-fs-in-async',
+  ]);
+});
+
+test('a configless package split into admin and server folders is checked through their configs', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/plugin/package.json': { name: 'plugin' },
+    'packages/plugin/index.js': syncReadSource,
+    'packages/plugin/admin/tsconfig.json': tsconfig,
+    'packages/plugin/admin/index.ts': slowSource,
+    'packages/plugin/server/jsconfig.json': { compilerOptions: { checkJs: true } },
+    'packages/plugin/server/index.js': syncReadSource,
+    'packages/plugin/tools/tsconfig.json': tsconfig,
+    'packages/plugin/tools/index.ts': slowSource,
+  });
+  const target = workspaceTarget({ project: root, workspace: [], fix: false }, []);
+  assert.ok(target);
+  const plugin = path.join(root, 'packages', 'plugin');
+  assert.deepEqual(target.configs, [
+    path.join(plugin, 'admin', 'tsconfig.json'),
+    path.join(plugin, 'server', 'jsconfig.json'),
+  ]);
+  assert.deepEqual(target.standaloneFiles, [path.join(plugin, 'index.js')]);
+  // tools/ keeps its own config, which only a scan of that folder applies.
+  assert.deepEqual(target.skippedSources, [path.join(plugin, 'tools', 'index.ts')]);
+  const run = loadwise(root, 'perf', '--json');
+  const files = findingFiles(JSON.parse(run.stdout).findings).map((entry) => entry.split(' ')[0]);
+  assert.deepEqual(
+    [...new Set(files)],
+    ['packages/plugin/admin/index.ts', 'packages/plugin/index.js', 'packages/plugin/server/index.js'],
+  );
+  assert.match(run.stderr, /workspace plugin has no tsconfig\.json or jsconfig\.json, and a sub-folder's own/);
+
+  // Without a nested folder of another name, nothing is left out and nothing is noted.
+  fs.rmSync(path.join(plugin, 'tools'), { recursive: true });
+  const complete = loadwise(root, 'perf', '--json');
+  assert.doesNotMatch(complete.stderr, /sub-folder's own/);
 });
 
 test('a root config that covers its packages or references them keeps the single-project scan', (context) => {

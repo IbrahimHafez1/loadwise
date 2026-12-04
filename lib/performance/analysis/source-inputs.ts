@@ -82,9 +82,11 @@ function companionOf(config: string): string | undefined {
 }
 
 // A workspace package's tsconfig gets its sibling jsconfig as a companion too, keeping the
-// workspace's cross-package scope.
+// workspace's cross-package scope. A folder is the workspace root's own project, which reports only
+// the files inside it, as a single-project scan of that folder does.
 function workspaceEntries(configs: string[]): ScanEntry[] {
   return configs.flatMap((input) => {
+    if (fs.statSync(path.resolve(input), { throwIfNoEntry: false })?.isDirectory()) return projectConfigs(input);
     const config = resolveConfig(input);
     const companion = companionOf(config);
     return companion ? [{ config }, { config: companion, companion: true }] : [{ config }];

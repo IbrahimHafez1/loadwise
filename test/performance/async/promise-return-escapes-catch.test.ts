@@ -100,6 +100,21 @@ async function adopted() {
   );
 });
 
+test('Promise.resolve on a local Promise binding is not treated as already fulfilled', () => {
+  const findings = reported(`async function shadowed() {
+  const Promise = { resolve: (label: string) => globalThis.Promise.reject(new Error(label)) };
+  try {
+    return Promise.resolve('ready');
+  } catch {
+    return recoverFailure();
+  }
+}`);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [8],
+  );
+});
+
 test('awaited returns, nonstandard thenables, generators, and returns outside the guarded try stay quiet', () => {
   assert.deepEqual(
     reported(`declare const unrelated: { then(callback: () => void): void };

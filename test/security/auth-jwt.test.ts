@@ -151,6 +151,42 @@ test('jwt-decode-for-auth treats housekeeping reads under a complete token paylo
   assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
 });
 
+test('jwt-decode-for-auth reports an unverified expiry that decides access in an auth function', () => {
+  const { typed, untyped } = lintBothWays(
+    [
+      "import jwt from 'jsonwebtoken';",
+      'export function isAuthenticated(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  return decoded.payload.exp > Date.now() / 1000;',
+      '}',
+      'export function authenticate(req, res, next) {',
+      '  const decoded = jwt.decode(req.headers.authorization) as any;',
+      '  if (!decoded || decoded.exp < Date.now() / 1000) return res.sendStatus(401);',
+      '  next();',
+      '}',
+      'export const authorized = (token: string) => (jwt.decode(token) as any)?.exp > Date.now() / 1000;',
+      'export function authExpiresAt(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  const expiresAt = decoded.payload.exp * 1000;',
+      '  return { kid: decoded.header.kid, expiresAt };',
+      '}',
+      'export function authenticateVerified(req, res, next) {',
+      '  const decoded = jwt.decode(req.headers.authorization, { complete: true }) as any;',
+      '  if (decoded.payload.exp < Date.now() / 1000) return res.sendStatus(401);',
+      '  jwt.verify(req.headers.authorization, process.env.SECRET);',
+      '  next();',
+      '}',
+    ].join('\n'),
+    jwtTypes,
+  );
+  assert.deepEqual(summary(typed, 'jwt-decode-for-auth'), [
+    [3, false],
+    [7, false],
+    [11, false],
+  ]);
+  assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
+});
+
 test('jwt-decode-for-auth ignores other libraries named decode and front-end files', () => {
   assert.deepEqual(
     lint(

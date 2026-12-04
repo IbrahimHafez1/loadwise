@@ -1,5 +1,6 @@
 import { ts } from '../performance/engine/compiler.js';
 import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
+import { importedFrom } from '../security/bindings.js';
 import { createVerifiedManifestAccess } from './manifest-boundary.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isIgnoredSource, withoutParentheses } from './source-helpers.js';
@@ -292,24 +293,47 @@ function isLookupGuardCall(
   return callee.name.text === 'has' && normalizedArguments(call, sourceFile) === lookup.keys;
 }
 
-const keyTestNames = new Set(['has', 'hasIn', 'hasOwn']);
+const keyTestFunctions = new Set(['has', 'hasIn']);
+const keyTestModules = new Set(['lodash', 'lodash-es', 'underscore']);
+// `lodash/has`, `lodash-es/hasIn` and `lodash.has` export the one function.
+const keyTestFunctionModule = /^(?:lodash(?:-es)?\/(?:has|hasIn)|lodash\.(?:has|hasin))$/;
+const isWholeModule = (exported: string | undefined) => exported === '*' || exported === 'default';
 
-// `_.has(req.body, 'user')` or `Object.hasOwn(req.body, 'user')` tests the key as `'user' in req.body` does.
-function isKeyTestCall(node: Node, member: NonNullable<GuardSubject['member']>, sourceFile: SourceFile): boolean {
-  if (!ts.isCallExpression(node) || node.arguments.length !== 2) return false;
-  const callee = node.expression;
-  const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
-  const [receiver, key] = node.arguments;
-  return (
-    keyTestNames.has(name) &&
-    ts.isStringLiteralLike(key) &&
-    key.text === member.name &&
-    normalized(receiver.getText(sourceFile)) === member.receiver
+// `_.has` from lodash or underscore, an imported lodash `has`, `Object.hasOwn` or `Reflect.has`. Any other
+// function named `has` may answer something else than whether the key is there.
+function isKeyTestCallee(callee: Expression, checker: CheckerAdapter): boolean {
+  if (ts.isIdentifier(callee)) {
+    const binding = importedFrom(callee, checker);
+    if (!binding) return false;
+    if (keyTestFunctionModule.test(binding.module)) return isWholeModule(binding.exported);
+    return keyTestModules.has(binding.module) && keyTestFunctions.has(binding.exported ?? '');
+  }
+  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return false;
+  const method = callee.name.text;
+  if (method === 'hasOwn') return isUnshadowedGlobal(callee.expression, 'Object', checker);
+  if (method === 'has' && isUnshadowedGlobal(callee.expression, 'Reflect', checker)) return true;
+  const binding = importedFrom(callee.expression, checker);
+  return Boolean(
+    binding && isWholeModule(binding.exported) && keyTestModules.has(binding.module) && keyTestFunctions.has(method),
   );
 }
 
-function isMembershipTest(node: Node, member: NonNullable<GuardSubject['member']>, sourceFile: SourceFile): boolean {
-  if (isKeyTestCall(node, member, sourceFile)) return true;
+// `_.has(req.body, 'user')` or `Object.hasOwn(req.body, 'user')` tests the key as `'user' in req.body` does.
+function isKeyTestCall(node: Node, { member, checker }: GuardSubject, sourceFile: SourceFile): boolean {
+  if (!member || !ts.isCallExpression(node) || node.arguments.length !== 2) return false;
+  const [receiver, key] = node.arguments;
+  return (
+    ts.isStringLiteralLike(key) &&
+    key.text === member.name &&
+    normalized(receiver.getText(sourceFile)) === member.receiver &&
+    isKeyTestCallee(node.expression, checker)
+  );
+}
+
+function isMembershipTest(node: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
+  const member = subject.member;
+  if (!member) return false;
+  if (isKeyTestCall(node, subject, sourceFile)) return true;
   return (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
@@ -320,7 +344,7 @@ function isMembershipTest(node: Node, member: NonNullable<GuardSubject['member']
 }
 
 function matchesSubject(node: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
-  if (subject.member && isMembershipTest(node, subject.member, sourceFile)) return true;
+  if (isMembershipTest(node, subject, sourceFile)) return true;
   if (!(ts.isIdentifier(node) || isAccess(node) || ts.isCallExpression(node))) return false;
   if (normalized(node.getText(sourceFile)) === subject.text) return true;
   return (

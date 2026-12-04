@@ -5,6 +5,7 @@ import type { SourceCheckValues } from '../types/source-check-values.js';
 import type { ScanSettings } from '../types/source-scan-values.js';
 import * as ts from 'typescript';
 import { isSourceInput, resolveConfig } from '../analysis/source-inputs.js';
+import { excludedBy } from '../analysis/unscanned-javascript.js';
 import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 import { validateQueryPolicy, loadQueryPolicy } from '../query-loops/query-policy.js';
 import {
@@ -79,25 +80,33 @@ export function noteConfiglessCoverage(directory: string, skippedSources: readon
 interface RootCoverage {
   // Whether a workspace holds none of the sources the root's tsconfig.json and jsconfig.json list.
   leavesOut(workspace: WorkspaceDirectory): boolean;
-  // A root config that allows no JavaScript already checks the JavaScript it leaves out with the standalone defaults.
-  sweepsJavaScript: boolean;
+  // A root config that allows no JavaScript already checks the JavaScript it leaves out with the standalone
+  // defaults, except the JavaScript its `exclude` names.
+  sweepsJavaScript(file: string): boolean;
 }
 
 // A root config with project references names its packages itself, so it leaves none out.
 function rootCoverage(directory: string): RootCoverage {
   const sources: string[] = [];
-  let sweepsJavaScript = true;
+  const configs: string[] = [];
+  let allowsJavaScript = false;
   for (const name of ['tsconfig.json', 'jsconfig.json']) {
     const config = path.join(directory, name);
     if (!fs.existsSync(config)) continue;
     const parsed = readSourceList(config);
-    if (!parsed || parsed.projectReferences?.length) return { leavesOut: () => false, sweepsJavaScript };
+    if (!parsed || parsed.projectReferences?.length) return { leavesOut: () => false, sweepsJavaScript: () => false };
     sources.push(...parsed.fileNames.filter(isSourceInput));
-    if (parsed.options.allowJs ?? parsed.options.checkJs) sweepsJavaScript = false;
+    configs.push(config);
+    if (parsed.options.allowJs ?? parsed.options.checkJs) allowsJavaScript = true;
   }
+  let exclusions: ((file: string) => boolean)[] | undefined;
   return {
     leavesOut: (workspace) => !sources.some((file) => isPathInsideOrEqual(workspace.directory, file)),
-    sweepsJavaScript,
+    sweepsJavaScript(file) {
+      if (allowsJavaScript) return false;
+      exclusions ??= configs.map(excludedBy);
+      return !exclusions.some((isExcluded) => isExcluded(file));
+    },
   };
 }
 
@@ -143,7 +152,7 @@ function workspacesToCheck(
   return {
     packages,
     withoutConfig,
-    keepsSource: (file: string) => !coverage.sweepsJavaScript || !javaScriptFile.test(file),
+    keepsSource: (file: string) => !javaScriptFile.test(file) || !coverage.sweepsJavaScript(file),
   };
 }
 
@@ -175,10 +184,22 @@ export function workspaceTarget(
   const inventory = workspaceFileInventory(directory, withoutConfig.length > 1);
   const selectedPackages: (WorkspacePackage | WorkspaceDirectory)[] = [...packages, ...withoutConfig];
   const selectedDirectories = [...discovered.packages, ...discovered.withoutConfig].map(({ directory }) => directory);
-  const selected = selectedPackages.map((workspace) => {
-    if ('config' in workspace) return workspace;
-    const packageCoverage = workspacePackageCoverage(workspace.directory, selectedDirectories, inventory);
-    return { ...workspace, ...packageCoverage, sources: packageCoverage.sources.filter(keepsSource) };
+  const selected = selectedPackages.flatMap((workspace) => {
+    if ('config' in workspace) return [workspace];
+    const { configs, ...packageCoverage } = workspacePackageCoverage(
+      workspace.directory,
+      selectedDirectories,
+      inventory,
+    );
+    const nestedProjects = configs.map((config) => ({
+      name: `${workspace.name}/${path.basename(path.dirname(config))}`,
+      directory: path.dirname(config),
+      config,
+    }));
+    return [
+      { ...workspace, ...packageCoverage, sources: packageCoverage.sources.filter(keepsSource) },
+      ...nestedProjects,
+    ];
   });
   const unchecked = selected.flatMap((workspace) =>
     'skippedSources' in workspace && workspace.skippedSources.length ? [workspace] : [],
@@ -191,7 +212,8 @@ export function workspaceTarget(
       throw new Error('--workspace found no workspace package with JavaScript or TypeScript.');
     return undefined;
   }
-  if (rootConfig) chosen.unshift({ name: '.', directory, config: rootConfig });
+  // The root joins as its folder, so its config reports only the files inside the chosen project.
+  if (rootConfig) chosen.unshift({ name: '.', directory, config: directory });
   // A publishing root joins the scan when no --workspace selector narrows it.
   const root = values.workspace.length || rootConfig ? undefined : workspaceRootSources(directory, inventory);
   if (root) {

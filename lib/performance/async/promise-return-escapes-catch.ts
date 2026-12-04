@@ -84,11 +84,14 @@ function isResolveOnlyNewPromise(value: Node): boolean {
 const literalKinds = new Set([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword]);
 
 // `Promise.resolve()` or `Promise.resolve('done')` is already fulfilled. Any other argument may be a
-// promise that it adopts, rejection included.
-function isFulfilledPromise(value: Node): boolean {
+// promise that it adopts, rejection included, and a local `Promise` binding may resolve to anything.
+function isFulfilledPromise(value: Node, checker: CheckerAdapter): boolean {
   if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return false;
   const { expression: receiver, name } = value.expression;
   if (!ts.isIdentifier(receiver) || receiver.text !== 'Promise' || name.text !== 'resolve') return false;
+  const declarations = checker.getSymbolAtLocation(receiver)?.declarations ?? [];
+  const isGlobal = (declaration: Node) => isDefaultLibrary(checker, declaration.getSourceFile());
+  if (!declarations.length || !declarations.every(isGlobal)) return false;
   const [argument] = value.arguments;
   return !argument || ts.isLiteralExpression(argument) || literalKinds.has(argument.kind);
 }
@@ -97,7 +100,7 @@ function checkPromiseReturnEscapesCatch(statement: ReturnStatement, { checker, r
   if (!statement.expression) return;
   const value = ts.skipOuterExpressions(statement.expression);
   if (ts.isAwaitExpression(value) || !returnsInsideLocalCatch(statement)) return;
-  if (isResolveOnlyNewPromise(value) || isFulfilledPromise(value)) return;
+  if (isResolveOnlyNewPromise(value) || isFulfilledPromise(value, checker)) return;
   if (!isStandardPromise(checker.getTypeAtLocation(value), checker)) return;
   report(
     statement,

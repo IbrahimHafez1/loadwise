@@ -22,6 +22,7 @@ interface WorkspacePackageSummary {
 
 export interface WorkspaceTarget {
   directory: string;
+  /** Package configs, and the root directory itself when its own config is checked beside them. */
   configs: string[];
   /** Sources of the packages without a config, checked with the standalone defaults. */
   standaloneFiles: string[];
