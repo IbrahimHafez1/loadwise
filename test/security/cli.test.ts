@@ -175,7 +175,7 @@ test('a security finding exits 1 with an id, an example and a fix command for se
   assert.match(text.stdout, /^query\.ts:2:\d+ \[pg-dynamic-query-text #[0-9a-f]{12}\] /);
   assert.match(text.stdout, /1 file\(s\) checked, 1 finding\(s\)\.\n$/);
   const report = JSON.parse(sec(root, '--json').stdout);
-  assert.deepEqual(Object.keys(report), ['scannedFiles', 'findings']);
+  assert.deepEqual(Object.keys(report), ['scannedFiles', 'findings', 'engine']);
   const [finding] = report.findings;
   assert.equal(finding.ruleId, 'pg-dynamic-query-text');
   assert.equal(finding.example.language, 'typescript');
@@ -321,4 +321,24 @@ test('configuration rejects impossible bcrypt floors', (context) => {
   const run = sec(root, 'app.ts', '--json');
   assert.equal(run.code, 2, run.stderr);
   assert.match(run.stderr, /"minCost" for rule "bcrypt-low-cost" in rules must be <= 31/);
+});
+
+test('the early empty reports name the requested engine so parity can compare them', (context) => {
+  const configless = tempProject(context, { Dockerfile: 'FROM node:22\nUSER node\n' }, { isolate: false });
+  for (const engine of ['js', 'native']) {
+    assert.equal(JSON.parse(sec(configless, '--json', '--engine', engine).stdout).engine, engine);
+  }
+  const root = project(context, { 'a.ts': 'export const a = 1;\n' });
+  const identity = ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.com'];
+  for (const args of [
+    ['init', '-q'],
+    ['add', '-f', '.'],
+    [...identity, 'commit', '-qm', 'base'],
+  ]) {
+    spawnSync('git', ['-C', root, ...args]);
+  }
+  for (const engine of ['js', 'native']) {
+    const changed = sec(root, '--changed-since', 'HEAD', '--json', '--engine', engine);
+    assert.deepEqual(JSON.parse(changed.stdout), { scannedFiles: 0, findings: [], engine });
+  }
 });

@@ -151,7 +151,7 @@ interface SourceScan {
   project: string | undefined;
   directory: string;
   filesOnly: boolean;
-  result: SourceReportResult & { sourceScannedFiles?: number };
+  result: SourceReportResult & { sourceScannedFiles?: number; engine?: string };
 }
 
 const pillar: SourceReportPillar = { command: 'sec', contractRules };
@@ -272,7 +272,7 @@ async function scanProjectSources(
   const sourcesWatched = isEditorWatchSecurity() && !filesOnly && !values.fix;
   const result: SourceScan['result'] =
     (filesOnly && !inferredFiles) || sourcesWatched
-      ? { scannedFiles: 0, findings: [] }
+      ? { scannedFiles: 0, findings: [], engine: values.sourceEngine === 'native' ? 'native' : 'js' }
       : await analyzeWithEngine(
           {
             project: inferredFiles ? [] : (workspace?.configs ?? values.project),
@@ -299,17 +299,20 @@ const nativeCoverageNote =
 
 // auto and js use TypeScript 6; native runs only when asked for. Loading the JS
 // engine binds the shared rules to TypeScript 6, so it is required only when native is not chosen.
-async function analyzeWithEngine(options: SourceScanOptions, engine: SourceEngine): Promise<ScanResult> {
+async function analyzeWithEngine(
+  options: SourceScanOptions,
+  engine: SourceEngine,
+): Promise<ScanResult & { engine: string }> {
   if (engine !== 'native') {
     const preRead = await preReadSources(options);
-    return analyzeSources({ ...options, preRead });
+    return { ...analyzeSources({ ...options, preRead }), engine: 'js' };
   }
   console.error(nativeCoverageNote);
   const { analyzeNative } = await import('../performance/engine/native.js');
   const outcome = analyzeNative(options);
   // A fallback is only offered when the caller asks for one, which this scan does not.
   if (outcome.fallback) throw new Error(outcome.reason ?? 'The native engine is unavailable.');
-  return outcome;
+  return { ...outcome, engine: 'native' };
 }
 
 function assertBaselineAndScopeCompatible(
@@ -329,7 +332,12 @@ function assertBaselineAndScopeCompatible(
 // loading the compiler.
 function printEmptyChangedScope(values: SecurityFlags, scope: ChangedScope | undefined, format: string) {
   if (!scope || scope.changedLines.size || values.online || !['text', 'json'].includes(format)) return false;
-  console.log(format === 'json' ? '{"scannedFiles":0,"findings":[]}' : 'No changed JavaScript or TypeScript files.');
+  const engine = values.sourceEngine === 'native' ? 'native' : 'js';
+  console.log(
+    format === 'json'
+      ? JSON.stringify({ scannedFiles: 0, findings: [], engine })
+      : 'No changed JavaScript or TypeScript files.',
+  );
   return true;
 }
 

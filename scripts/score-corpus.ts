@@ -3,6 +3,8 @@
 // a,b]
 //        [--concurrency n] [--min-precision <0..1>] [--write-scores] [--json] [--scorecard]
 // Scans run in parallel, up to 4 at once by default; lower --concurrency when memory is short.
+// Each scanned repo and pillar reports its wall time (text table, or `timings` with --json); with
+// parallel scans the times include contention, so use --concurrency 1 to compare them.
 // --scorecard needs no scan: it reads the label files and bench/corpus/scores.json and writes
 // scorecard.md.
 
@@ -22,6 +24,10 @@ import {
   formatScorecardFile,
 } from './scorecard.js';
 import type { LabelCounts } from './scorecard.js';
+import { parseArgs } from './score-corpus-args.js';
+import type { ScoreOptions } from './score-corpus-args.js';
+import { formatTimings } from './score-corpus-timings.js';
+import type { UnitTiming } from './score-corpus-timings.js';
 
 const CORPUS_DIR = packagePath('bench', 'corpus');
 const MANIFEST_PATH = path.join(CORPUS_DIR, 'manifest.json');
@@ -33,26 +39,8 @@ const PRECISION_FLOOR = 0.8;
 const MINIMUM_LABELS_FOR_FLOOR = 10;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const CORPUS_PATH_MARKER = 'loadwise-corpus/';
-const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'concurrency', 'min-precision']);
-const FLAG_NAMES_BOOLEAN = new Set(['scorecard', 'json', 'write-scores']);
 const RULE_COLUMN_WIDTH = 52;
 const NUMBER_COLUMN_WIDTH = 6;
-
-/**
- * The command-line flags: a flag without a value is `true`, a flag that takes one holds its text.
- */
-interface ScoreOptions {
-  [flag: string]: string | boolean | undefined;
-  from?: string;
-  loadwise?: string;
-  corpus?: string;
-  repos?: string;
-  concurrency?: string;
-  'min-precision'?: string;
-  scorecard?: boolean;
-  json?: boolean;
-  'write-scores'?: boolean;
-}
 
 /** One hand-labelled finding in bench/corpus/labels. */
 interface Label {
@@ -127,30 +115,6 @@ interface ScanJob {
   name: string;
   repoDir: string;
   pillar: string;
-}
-
-function parseArgs(argv: readonly string[]): ScoreOptions {
-  const options: ScoreOptions = {};
-  for (let index = 0; index < argv.length; index++) {
-    const raw = argv[index];
-    if (!raw.startsWith('--')) throw new Error(`Unexpected argument: ${raw}`);
-    const body = raw.slice(2);
-    const eqIndex = body.indexOf('=');
-    const name = eqIndex === -1 ? body : body.slice(0, eqIndex);
-    if (FLAG_NAMES_WITH_VALUE.has(name)) {
-      const value = eqIndex === -1 ? argv[++index] : body.slice(eqIndex + 1);
-      if (value === undefined || value === '' || (eqIndex === -1 && value.startsWith('--'))) {
-        throw new Error(`Missing value for --${name}`);
-      }
-      options[name] = value;
-    } else if (FLAG_NAMES_BOOLEAN.has(name)) {
-      if (eqIndex !== -1) throw new Error(`Option --${name} does not take a value`);
-      options[name] = true;
-    } else {
-      throw new Error(`Unknown option: --${name}`);
-    }
-  }
-  return options;
 }
 
 // Findings carry paths relative to the scan's working directory; labels are relative to the repo
@@ -353,7 +317,7 @@ async function runPool<Result>(tasks: readonly (() => Promise<Result>)[], concur
 async function collectUnits(
   options: ScoreOptions,
   repos: readonly CorpusRepo[],
-): Promise<{ units: ScanUnit[]; skipped: string[] }> {
+): Promise<{ units: ScanUnit[]; skipped: string[]; timings: UnitTiming[] }> {
   const loadwiseDir = path.resolve(options.loadwise ?? packageRoot);
   const corpusDir = path.resolve(options.corpus ?? path.join(loadwiseDir, '..', 'loadwise-corpus'));
   const concurrency = Math.max(1, Number(options.concurrency) || Math.min(4, os.cpus().length || 2));
@@ -373,19 +337,22 @@ async function collectUnits(
   }
   const outputs = await runPool(
     jobs.map(({ name, repoDir, pillar }) => async () => {
+      const started = performance.now();
       const scan = options.from
         ? readFromDirectory(path.resolve(options.from), name, pillar)
         : await runLoadwiseAsync(loadwiseDir, repoDir, pillar);
-      return { name, pillar, scan };
+      return { name, pillar, scan, ms: Math.round(performance.now() - started) };
     }),
     options.from ? 1 : concurrency,
   );
+  // Saved reports are read, not scanned, so their read time says nothing about scan cost.
+  const timings = options.from ? [] : outputs.map(({ name, pillar, ms }) => ({ repo: name, pillar, ms }));
   for (const { name, pillar, scan } of outputs) {
     if (!scan) skipped.push(`${name}.${pillar}: no scan output`);
     else if (scan.incompleteReason) skipped.push(`${name}.${pillar}: ${scan.incompleteReason}`);
     else units.push({ repo: name, pillar, findings: scan.findings });
   }
-  return { units, skipped };
+  return { units, skipped, timings };
 }
 
 function formatRuleTable(rules: StatsByRule): string {
@@ -510,7 +477,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const manifest = parseJsonFile<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
   const wanted = options.repos ? new Set(options.repos.split(',')) : null;
   const repos = manifest.repos.filter((repo) => !wanted || wanted.has(repo.name));
-  const { units, skipped } = await collectUnits(options, repos);
+  const { units, skipped, timings } = await collectUnits(options, repos);
   const current = scoreUnits(units, readLabels(repos.map((repo) => repo.name)));
   const scanned = units.map((unit) => `${unit.repo}.${unit.pillar}`).sort();
   const { belowMinPrecision, insufficientPrecisionEvidence } = precisionGate(current.rules, minPrecision);
@@ -545,6 +512,7 @@ async function main(argv: readonly string[]): Promise<number> {
         {
           scanned,
           skipped,
+          timings,
           rules: current.rules,
           deltas,
           regressions,
@@ -559,6 +527,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return exitCode;
   }
   console.log(formatRuleTable(current.rules));
+  if (timings.length > 0) console.log(formatTimings(timings));
   for (const note of skipped) console.log(`skipped ${note}`);
   if (!compareMetrics)
     console.log('Scanned set differs from the baseline: rule metrics not compared, label checks apply.');
@@ -591,6 +560,7 @@ export {
   parseScan,
   overallPrecision,
   findBelowMinPrecision,
+  formatTimings,
   main,
   PRECISION_FLOOR,
   MINIMUM_LABELS_FOR_FLOOR,

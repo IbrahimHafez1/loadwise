@@ -31,6 +31,7 @@ interface ParityReport {
   findings: Finding[];
   skippedFiles?: unknown;
   scannedFiles?: number;
+  engine?: string;
 }
 
 const files: Record<string, string> = {
@@ -98,6 +99,8 @@ test('sec --engine native reports the JS engine findings', { skip: nativeSkip },
   assert.match(native.stderr, /native engine coverage can differ/);
   assert.doesNotMatch(native.stderr, /cross-file taint through JavaScript constructor functions/);
   assert.equal(native.result.skippedFiles, undefined);
+  assert.equal(native.result.engine, 'native');
+  assert.equal(js.result.engine, 'js');
   assert.deepEqual(keysOf(native.result), keysOf(js.result));
   const expected = [
     'command-injection:app.ts:9',
@@ -228,6 +231,7 @@ test(
     const directory = makeProject(context);
     const auto = runCli(directory, 'auto');
     assert.doesNotMatch(auto.stderr, /native engine coverage can differ/);
+    assert.equal(auto.result.engine, 'js');
     assert.deepEqual(keysOf(auto.result), keysOf(runCli(directory, 'js').result));
   },
 );
