@@ -72,6 +72,41 @@ class SaveRepository {
   );
 });
 
+test('Mongoose repository wrappers may reassign the query and null-check the document before toObject()', () => {
+  assert.deepEqual(
+    leanWarnings(`declare const enhance: ((query: ReturnType<typeof User.findOne>) => ReturnType<typeof User.findOne>) | undefined;
+class BuilderRepository {
+  async findOne() {
+    let query = User.findOne({}).select('name');
+    if (enhance) query = enhance(query);
+    const document = await query;
+    if (!document) return null;
+    return document.toObject();
+  }
+  read() { return this.findOne(); }
+}
+class SavingBuilderRepository {
+  async findOne() {
+    let query = User.findOne({});
+    query = query.select('name');
+    const document = await query;
+    if (!document) return null;
+    await document.save();
+    return document.toObject();
+  }
+  read() { return this.findOne(); }
+}
+class NullCheckOnlyRepository {
+  async findOne() {
+    const document = await User.findOne({});
+    return document === null;
+  }
+  read() { return this.findOne(); }
+}`),
+    [12],
+  );
+});
+
 test('Mongoose lean stays quiet for validate, custom instance methods, and virtual serializers, but flags plain projected reads', () => {
   assert.deepEqual(
     leanWarnings(`async function withValidate() {
