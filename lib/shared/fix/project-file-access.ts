@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { renameWithRetry, unlinkWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
+import { isPathInside, isPathInsideOrEqual } from '../system/path-inside.js';
 import { currentText, readBoundedFixText, readFixText } from './read-fix-text.js';
 import { realTarget } from '../system/real-target.js';
 import type { ProjectEdit } from '../types/fix-run.js';
@@ -23,11 +24,6 @@ interface ProjectFileAccess {
   writeFile(file: string, text: string): void;
 }
 
-function isInside(root: string, file: string): boolean {
-  const relative = path.relative(root, file);
-  return Boolean(relative) && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative);
-}
-
 // `base` is the folder fix paths are relative to: the project root for maint, the working directory for the
 // checkers whose finding paths are relative to it. A run that names files in several projects has a root for each.
 function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFileAccess {
@@ -40,7 +36,7 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
     const real = realTarget(absolute);
     // The working directory can use the canonical spelling of a root supplied through an alias.
     const inside = (root: string, candidate: string) =>
-      isInside(root, candidate) || (directory && path.relative(root, candidate) === '');
+      directory ? isPathInsideOrEqual(root, candidate) : isPathInside(root, candidate);
     const allowed = limits.some(
       ({ root, realRoot }) => (inside(root, absolute) || inside(realRoot, absolute)) && inside(realRoot, real),
     );

@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { collectChangedLines, fileKey } from '../../performance/cli/changed-lines.js';
-import { discoverWorkspaces, isWithin } from '../workspaces.js';
+import { discoverWorkspaces } from '../workspaces.js';
+import { isPathInsideOrEqual } from '../system/path-inside.js';
 import { realTarget } from '../system/real-target.js';
 import type { FixChange } from '../types.js';
 import type { FileUpdate } from '../types/fix-run.js';
@@ -67,7 +68,7 @@ export function fixScopeGuard(scope: FixScope): FixScopeGuard | undefined {
   }
   const ranges = currentRanges();
   function inWorkspace(file: string) {
-    return !roots || roots.some((root) => isWithin(root, file));
+    return !roots || roots.some((root) => isPathInsideOrEqual(root, file));
   }
   return {
     allowsChange(change) {

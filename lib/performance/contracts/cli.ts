@@ -27,7 +27,8 @@ import { loadSettings } from '../../shared/config.js';
 import { annotateImpact, filterMinImpact, parseMinImpact } from '../../shared/reporting/impact-levels.js';
 import { printTerminalLine, terminalSafe } from '../../shared/system/terminal-safe.js';
 import { impactByRule } from '../../reliability/rule-ids.js';
-import { discoverWorkspaces, isWithin } from '../../shared/workspaces.js';
+import { discoverWorkspaces } from '../../shared/workspaces.js';
+import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 import type { Finding } from '../../shared/types.js';
 import type {
   ContractCompare,
@@ -140,7 +141,7 @@ function readProjectDocument(root: string, file: string) {
   if (fs.lstatSync(requested).isSymbolicLink()) throw new OpenApiSymlinkError(file);
   const actual = fs.realpathSync.native(requested);
   if (path.relative(requested, actual)) throw new OpenApiSymlinkError(file);
-  if (!isWithin(root, actual) || !fs.statSync(actual).isFile()) return null;
+  if (!isPathInsideOrEqual(root, actual) || !fs.statSync(actual).isFile()) return null;
   return fs.readFileSync(actual, 'utf8');
 }
 

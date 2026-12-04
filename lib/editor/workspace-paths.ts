@@ -5,18 +5,14 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readBoundedFixText } from '../shared/fix/read-fix-text.js';
+import { isPathInside, isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import { realTarget } from '../shared/system/real-target.js';
-
-function isInside(root: string, filename: string): boolean {
-  const relative = path.relative(root, filename);
-  return relative === '' || (relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative));
-}
 
 /** Whether `filename`, with every link on its path resolved, is inside the real folder `root`. */
 function isRealPathInside(root: string, filename: string): boolean {
-  if (!isInside(root, filename)) return false;
+  if (!isPathInsideOrEqual(root, filename)) return false;
   try {
-    return isInside(realTarget(root), realTarget(filename));
+    return isPathInsideOrEqual(realTarget(root), realTarget(filename));
   } catch {
     // A link loop or an unreadable folder: the target cannot be shown to stay inside.
     return false;
@@ -61,15 +57,8 @@ function samePathSpelling(left: string, right: string): boolean {
 /** Resolve `file` inside `rootPath`, returning `undefined` if it escapes (or equals `rootPath` unless `allowRoot`). */
 function insideRoot(rootPath: string, file: string, allowRoot = false): string | undefined {
   const filename = path.resolve(rootPath, file);
-  const relative = path.relative(rootPath, filename);
-  if (
-    (!allowRoot && !relative) ||
-    relative === '..' ||
-    relative.startsWith('..' + path.sep) ||
-    path.isAbsolute(relative)
-  )
-    return;
-  return filename;
+  const contained = allowRoot ? isPathInsideOrEqual(rootPath, filename) : isPathInside(rootPath, filename);
+  return contained ? filename : undefined;
 }
 
 /** Read open editor text or bounded disk text for source-snapshot verification. */
@@ -97,4 +86,4 @@ function filenameOf(uri: string): string | undefined {
   }
 }
 
-export { fileKey, filenameOf, insideRoot, isInside, isRealPathInside, readEditorSnapshotText, samePathSpelling };
+export { fileKey, filenameOf, insideRoot, isRealPathInside, readEditorSnapshotText, samePathSpelling };

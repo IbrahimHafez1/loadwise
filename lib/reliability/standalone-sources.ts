@@ -8,7 +8,7 @@ import { withSyntax } from '../performance/engine/compiler.js';
 import { relativeToProject, reviewedReason, reviewMarkers } from '../performance/analysis/review-context.js';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { isVendoredMinified } from '../shared/analysis/execution-context.js';
-import { isWithin } from '../shared/workspaces.js';
+import { isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import { checkSwallowedErrors, swallowedErrorApplies } from './swallowed-errors.js';
 import { recordUnparsedFile } from '../shared/reporting/flow-skips.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
@@ -35,7 +35,7 @@ function holdingFolders(files: readonly string[]): string[] {
     (left, right) => left.length - right.length,
   );
   const kept: string[] = [];
-  for (const folder of folders) if (!kept.some((parent) => isWithin(parent, folder))) kept.push(folder);
+  for (const folder of folders) if (!kept.some((parent) => isPathInsideOrEqual(parent, folder))) kept.push(folder);
   return kept;
 }
 
@@ -53,7 +53,7 @@ interface VisitedConfig {
 function sweptFolders({ config, scope, explicit, fileNames }: VisitedConfig): string[] {
   if (explicit) {
     return holdingFolders(
-      fileNames.filter((file) => implementationFile.test(file) && (!scope || isWithin(scope, file))),
+      fileNames.filter((file) => implementationFile.test(file) && (!scope || isPathInsideOrEqual(scope, file))),
     );
   }
   return [scope ?? repositoryRoot(path.dirname(path.resolve(config)))];

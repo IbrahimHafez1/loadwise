@@ -9,7 +9,8 @@ import { unlinkWithRetry, writeResolvedFileAtomic } from '../shared/system/atomi
 import { realTarget } from '../shared/system/real-target.js';
 import { errorCode, errorMessage } from '../shared/system/error-code.js';
 import { isRecord } from '../shared/system/is-record.js';
-import { isInside, samePathSpelling } from './workspace-paths.js';
+import { samePathSpelling } from './workspace-paths.js';
+import { isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import type { DismissalEntry, Dismissals } from './types/dismissal.js';
 
 /** The saved dismissals, or why the file cannot be read; such a file is never overwritten. */
@@ -124,7 +125,7 @@ function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismi
       })
       .then(() => {
         const target = realTarget(filename);
-        if (!isInside(realTarget(root), target)) {
+        if (!isPathInsideOrEqual(realTarget(root), target)) {
           throw new Error(describe('resolves outside the workspace folder') + ' Nothing was written.');
         }
         fs.mkdirSync(path.dirname(target), { recursive: true });

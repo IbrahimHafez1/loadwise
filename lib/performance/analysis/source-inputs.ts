@@ -1,7 +1,8 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import type { Finding } from '../../shared/types.js';
-import { coveringConfig, isWithin } from '../../shared/workspaces.js';
+import { coveringConfig } from '../../shared/workspaces.js';
+import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 
 /**
  * One config to scan; `scope` is the folder whose files it reports, `companion` marks a jsconfig
@@ -100,7 +101,7 @@ function scanEntries(project: string | string[] | undefined): ScanEntry[] {
 }
 
 function isInScope(scope: string | undefined, filename: string): boolean {
-  return !scope || isWithin(scope, filename);
+  return !scope || isPathInsideOrEqual(scope, filename);
 }
 
 // A finding names the file it sits in, which is not the scanned file when a rule follows a call
