@@ -231,27 +231,14 @@ examples/slow.ts:7:48 [array-repeated-find #9ab891a8b8f7] medium: Each item can 
 | --------------------------------------- | ------------------------------------------------------------------ | --------------------------------- |
 | JavaScript or TypeScript                | `-p tsconfig.json`, `--watch -p tsconfig.json` or `src/handler.ts` | No                                |
 | Schema-aware index checks               | `--schema snapshot.json`                                           | No (snapshot)                     |
-| Python, Go, Java, C#, Rust              | `polyglot src`                                                     | No                                |
+| Python, Go, Java, C#, Rust, Ruby, PHP   | `polyglot src`                                                     | No                                |
 | OTLP/JSON from any application language | `traces request.otlp.json --threshold 5`                           | No                                |
 | Executed PostgreSQL or MongoDB plan     | `plan explain.json`                                                | No                                |
 | Live database inspection                | `db`                                                               | Yes, read-only unless `--measure` |
 
 ## Source checks
 
-Run in the directory containing `tsconfig.json` or `jsconfig.json`, pass `-p path/to/config.json`, or give explicit JS/TS files (checked with ES2022 and NodeNext defaults). A project check follows project references. JavaScript files that the found config leaves out because `allowJs` is off are still checked with the standalone defaults and named in a note; a config passed with `-p` is checked exactly as it lists its files. Install the application's driver declarations and generate its Prisma client first: unresolved types, wrappers and deferred callbacks can hide findings. Test, seed and operator-tooling sources (`scripts`, `seeds`, `prisma/seed.ts`, `*.seed.ts`, deployment, migrations) make per-item query, index, serial-await, Redis `KEYS`, pure-JavaScript hashing, Prisma dependent-write and Drizzle whole-table-write findings contextual. `prisma-count-for-existence` findings may carry `idField`, the model's single primary-key field that the fix selects.
-
-Engines: one-shot checks use Microsoft's Go-based [TypeScript 7](https://github.com/microsoft/typescript-go) compiler on Node.js 22.13+ with the optional native package for your platform (same findings; 1.7–2.2 times faster on the 3,200-file benchmark in [PERFORMANCE.md](PERFORMANCE.md), and the gain depends on the project) and fall back to TypeScript 6.0.3 with a stderr note when TypeScript 7 rejects the configuration (for example `baseUrl` or `moduleResolution: "node10"`). `--engine native` (alias `--native`) requires TypeScript 7 and reports incompatible configuration as exit 2; `--engine js` always uses TypeScript 6.0.3. `perf --json` names the engine in `engine` (`"js"` or `"native"`). `--watch` uses TypeScript 6.0.3 on a single project; with `--watch --json` each completed scan writes one JSON line.
-
-If your npm registry omits the optional native TypeScript packages, install with those dependencies omitted and scan with the JavaScript compiler:
-
-```sh
-npm install --save-dev --omit=optional loadwise
-npx loadwise perf --engine js --json
-```
-
-Automatic engine selection also falls back to JavaScript when the optional binary is absent. The report sets `engine` to `"js"`. Explicit native mode (`--engine native` or `--native`) requires the matching TypeScript binary and exits 2 if it is missing.
-
-`--omit=optional` also removes `@ast-grep/cli`. JavaScript and TypeScript source checks still run, but polyglot checks skip Python, Go, Java, C#, and Rust until the optional scanner is installed.
+Run it where `tsconfig.json` or `jsconfig.json` lives, pass `-p path/to/config.json`, or give explicit JS/TS files. One-shot checks use the TypeScript 7 native engine when its optional package is installed and fall back to TypeScript 6.0.3; `--engine js` or `--engine native` (alias `--native`) picks one, and `--watch` rescans after saves. Project discovery, engines and installs without optional packages are in [Source checks](https://loadwise.mintlify.app/checkers/performance#source-checks).
 
 <!-- loadwise:rules:start checker=performance group=source-checks -->
 
@@ -292,7 +279,7 @@ Covered libraries: Prisma, Drizzle ORM (PostgreSQL, MySQL and SQLite core APIs),
 
 ### Project-defined access policy
 
-Put the policy in the `performance` section of `loadwise.config.json` beside the selected project config (in the working directory for explicit source files), or pass `--policy path/to/file.json`. A policy can use just the sections the project needs: `parallelReads` (groups of exports that may start together, used by `known-reads-awaited-serially`), `fireAndForget` (helper names that `floating-promise` accepts without an await), and `prismaScopes`, `drizzleScopes` and `kyselyScopes` (see [Project-defined row scopes](#project-defined-row-scopes)). Duplicate JSON keys within the same object produce a configuration error. [Example policy](examples/query-policy.json)
+Put a policy in the `performance` section of `loadwise.config.json`, or pass `--policy path/to/file.json`. The [access policy guide](https://loadwise.mintlify.app/checkers/performance#project-defined-access-policy) lists its sections, and [examples/query-policy.json](examples/query-policy.json) is a starting point.
 
 ### Async work and sorting
 
@@ -311,7 +298,7 @@ Put the policy in the `performance` section of `loadwise.config.json` beside the
 
 ## Schema-aware index checks
 
-The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Sequelize, Mongoose) and compares declared indexes with the queries it finds. Each suggested index carries one explicit name, used both in the ORM snippet and in the `CREATE INDEX CONCURRENTLY` statement, so building it by hand and then generating a migration does not create a duplicate. Pass `--schema snapshot.json` (written by `perf db --schema-snapshot`) to refine findings with real table sizes and the measured round trip, which also feeds the Impact line of `*-query-in-loop` findings.
+The source checker compares the indexes declared in the project's ORM schema (Prisma, Drizzle, TypeORM, Sequelize, Mongoose) with the queries it finds. Pass `--schema snapshot.json` (written by `perf db --schema-snapshot`) to use real table sizes. Details are in [Schema-aware index checks](https://loadwise.mintlify.app/checkers/performance#schema-aware-index-checks).
 
 <!-- loadwise:rules:start checker=performance group=schema-aware-index-checks -->
 
@@ -321,7 +308,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 ## Polyglot source checks
 
-`npx loadwise perf polyglot src` accepts directories or individual `.py`, `.go`, `.java`, `.cs`, `.rs`, `.rb` and `.php` files and needs the optional [ast-grep](https://ast-grep.github.io/) native binary. `npx loadwise rel polyglot src` runs its reliability patterns for Python, Go, Java, C#, Rust and Kotlin (`.kt` and `.kts`). Language-specific aliases and wrappers can fall outside a pattern.
+`npx loadwise perf polyglot src` checks Python, Go, Java, C#, Rust, Ruby and PHP files with the optional [ast-grep](https://ast-grep.github.io/) binary, and `npx loadwise rel polyglot src` runs the reliability patterns. Details are in [Polyglot source checks](https://loadwise.mintlify.app/checkers/performance#polyglot-source-checks).
 
 <!-- loadwise:rules:start checker=performance group=polyglot-source-checks -->
 
@@ -335,7 +322,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 ## Trace checks in other languages and databases
 
-`npx loadwise perf traces <file>` reads one local OTLP, Jaeger, or Zipkin v2 JSON export. For OpenTelemetry Collector output with multiple JSON lines, pass the export object for the request. `--threshold` sets how many similar sibling calls form a finding. Try `npx loadwise perf traces node_modules/loadwise/examples/repeated-db.otlp.json`. Reports contain span IDs and counts and omit raw SQL, parameters and keys. Check `scannedSpans` and `eligibleDbSpans` when interpreting a clean result.
+`npx loadwise perf traces <file>` reads one local OTLP, Jaeger or Zipkin v2 JSON export, and `--threshold` sets how many similar sibling calls form a finding. Details are in [Trace checks](https://loadwise.mintlify.app/checkers/performance#trace-checks-in-other-languages-and-databases).
 
 <!-- loadwise:rules:start checker=performance group=trace-checks-in-other-languages-and-databases -->
 
@@ -346,7 +333,7 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 ## Executed query plans
 
-`npx loadwise perf plan <file>` reads a JSON file from PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON)` or MongoDB `explain("executionStats")`, for example `node_modules/loadwise/examples/postgres-plan.json`, and reports the stage path and observed counts (MongoDB: classic stages and selected slot-based scan, filter and skip shapes). Planner estimates alone, and layouts where a scan cannot be attributed, exit 2. PostgreSQL's `ANALYZE` option executes the statement when you collect the plan.
+`npx loadwise perf plan <file>` reads PostgreSQL `EXPLAIN (ANALYZE, FORMAT JSON)` or MongoDB `explain("executionStats")` output and reports the stage path and observed counts. Details are in [Executed query plans](https://loadwise.mintlify.app/checkers/performance#executed-query-plans).
 
 <!-- loadwise:rules:start checker=performance group=executed-query-plans -->
 
@@ -359,26 +346,13 @@ The source checker reads the project's ORM schema (Prisma, Drizzle, TypeORM, Seq
 
 `npx loadwise perf db` is the only command that connects to a database. Point it at a staging or read replica database, never a primary you cannot afford to touch. It uses the project's own `pg`, `mysql2` or `mongodb` package.
 
-The connection comes from the environment, never a flag: `DATABASE_URL` (or the variable named by `--url-env`), else `DB_HOST`, `DB_PORT`, `DB_USER` or `DB_USERNAME`, `DB_PASSWORD` and `DB_NAME` or `DB_DATABASE`. `--env-file FILE` reads those variables from a file without loading them into the process environment. `--engine postgres|mysql|mongo` is needed with `DB_HOST` variables when `DB_PORT` is not the engine default. For MySQL without TLS, mysql2 3.26.0 and later refuse to fetch the server's RSA public key, which an account that has not logged in since the server started needs; connect with TLS (preferred), or opt in with `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=1` or `?allowPublicKeyRetrieval=true` on the URL. Opting in lets a man-in-the-middle on an untrusted network read the password. It is off by default.
+The connection comes from the environment, never a flag: `DATABASE_URL` (or the variable named by `--url-env`) or `DB_*` variables, optionally read from `--env-file FILE`.
 
 ```sh
 npx loadwise perf db --env-file .env.staging --schema-snapshot snapshot.json
 npx loadwise perf db --queries queries.sql --analyze
 npx loadwise perf --schema snapshot.json
 ```
-
-| Flag                                         | Effect                                                                                                          |
-| -------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| `--schema-snapshot FILE`                     | Write a schema snapshot (indexes, table sizes, measured round trip) for `--schema`.                             |
-| `--top N`                                    | Explain the N slowest statements (default 20).                                                                  |
-| `--queries FILE`                             | Explain these concrete SELECT statements.                                                                       |
-| `--analyze`                                  | Run `EXPLAIN ANALYZE` on the `--queries` SELECTs inside rolled-back read-only transactions.                     |
-| `--measure --i-understand-this-locks-tables` | PostgreSQL staging only. Time each suggested index for `--queries` by building it in a rolled-back transaction. |
-| `--runs N`                                   | `EXPLAIN ANALYZE` runs per side for `--measure` (default 5).                                                    |
-
-`--include-contextual`, `--ignore RULE` and `--json` work as in the other commands.
-
-For a local SQLite file, use `loadwise perf db --engine sqlite --sqlite-file app.sqlite --queries queries.sql`. Loadwise opens the file read-only with Node's SQLite module and returns `EXPLAIN QUERY PLAN` details for SELECT statements. It skips other statements, leaves the SELECTs unevaluated, and uses no project driver.
 
 <!-- loadwise:rules:start checker=performance group=database-inspection-optional -->
 
@@ -387,9 +361,7 @@ For a local SQLite file, use `loadwise perf db --engine sqlite --sqlite-file app
 
 <!-- loadwise:rules:end -->
 
-**Safety.** Sessions and transactions are read-only, with a 5 s statement timeout on PostgreSQL, and only SELECT, INSERT, UPDATE and DELETE can be explained. `EXPLAIN ANALYZE` runs only for a plain SELECT (a `WITH` that modifies data is refused). MongoDB uses a command allowlist. Error text replaces the connection URL, host, user, password and resolved IP addresses with `[redacted]`. Usage counters come from the node that answered, so an index unused here may still be used on a replica.
-
-**`--measure` blocks writes** to the table while each index builds. It refuses a connection variable or database name matching `/prod/i`, a replica, an unknown table size and any table over 5,000,000 estimated rows, and it needs the long confirmation flag. With the HypoPG extension, suggested indexes are also checked hypothetically. Output labels every figure as _measured_ (timed on your database) or _estimated_ (planner statistics, a model or HypoPG).
+Sessions are read-only. `--measure --i-understand-this-locks-tables` blocks writes while it times each suggested index, so it runs only on PostgreSQL staging databases. The [database inspection guide](https://loadwise.mintlify.app/checkers/performance#database-inspection-optional) covers every flag (`--top`, `--queries`, `--analyze`, `--runs`), SQLite files, MySQL without TLS and the safety limits.
 
 # Reliability checker
 
@@ -429,13 +401,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 
 `npx loadwise rel migrations` reads Prisma, Drizzle, TypeORM, Knex and Sequelize migrations (SQL or code) and flags potentially unsafe schema changes. It reads files only. `--dialect postgres|mysql|sqlite|sqlserver` selects the rule set, `--json` gives structured output, and `--ignore RULE` skips a rule. The older `loadwise perf migrations` and `loadwise perf contracts` still work and print a note pointing to `rel`.
 
-SQLite checks detect drops and renames on existing tables. A rebuild avoids the drop finding when it disables foreign keys before an explicit transaction, uses an unfiltered `INSERT … SELECT *` with an implicit destination column order, swaps the replacement into place, and runs a schema-wide `foreign_key_check` immediately before committing and re-enabling enforcement. Confirm the check results, column mapping, constraints and indexes separately. A rebuild that copies matching column lists (`INSERT INTO new (a, b) SELECT a, b FROM old`), as Prisma and drizzle-kit generate, gets a contextual drop finding instead, since columns left out of the copy are discarded. Index, view and trigger statements, pragmas and `VACUUM` are read as safe. SQLite-specific syntax outside the supported subset is identified as `migration-unparsed`. A project that lists a Postgres or MySQL driver next to a SQLite driver is checked as Postgres or MySQL; pass `--dialect sqlite` to check it as SQLite. Hosted Turso and libSQL are not inferred as SQLite.
-
-SQLite migration contents must resolve inside the project root by default. Pass an external file or directory explicitly to check it. Dialect discovery can still inspect configured directories and provider metadata before applying this content boundary.
-
-Prisma and Drizzle migrations with a known provider use their own dialect. For generic migrations in a project with multiple plausible dialects, pass `--dialect` explicitly.
-
-For SQL Server, use `--dialect sqlserver`. Loadwise checks literal T-SQL and TypeORM query strings for a supported subset of offline rowstore index builds on existing tables. SQL Server migration files resolve inside the selected roots. Pass an external migration file or directory explicitly to check it. Unsupported statements are skipped without a rewrite.
+SQLite rebuilds, SQL Server index builds, dialect discovery and which migration files are read are covered in [Migration safety](https://loadwise.mintlify.app/checkers/reliability#migration-safety).
 
 <!-- loadwise:rules:start checker=reliability group=migration-safety -->
 
@@ -454,7 +420,7 @@ npx loadwise rel migrations                    # new migrations fail; baselined 
 
 ## API contract safety
 
-`npx loadwise rel contracts [--changed-since REF] [--json]` compares the working tree with the merge base of `REF` (default `HEAD`) and flags changes that break API clients; `loadwise check --changed-since REF` includes the same findings in the reliability report. Both respect workspace selection, ignored paths and rules, configured rule levels and minimum impact, and need a full-history checkout so the ref resolves. It compares OpenAPI and Swagger JSON (`openapi.json`, `swagger.json`; YAML is skipped with a note), GraphQL SDL (`*.graphql`, `*.gql`; query documents are skipped) and NestJS classes used as `@Body()` types or controller return types (also `@ApiResponse({ type })`) in `*.controller.ts`, read through relative imports. Only property names, `?`, `@IsOptional()` and the written type text are compared, and properties inherited from a base class in a relative import count as the class's own. A removed request property is flagged only when the project builds a `ValidationPipe` with `forbidNonWhitelisted: true`. Removals point at the line in the old version; a new version next to the old one (`/v2/users` beside `/v1/users`) is not flagged.
+`npx loadwise rel contracts [--changed-since REF] [--json]` compares the working tree with the merge base of `REF` (default `HEAD`) and flags changes that break API clients in OpenAPI and Swagger JSON, GraphQL SDL and NestJS request and response classes. `loadwise check --changed-since REF` includes the same findings. What is compared is in [API contract safety](https://loadwise.mintlify.app/checkers/reliability#api-contract-safety).
 
 <!-- loadwise:rules:start checker=reliability group=api-contract-safety -->
 
@@ -464,7 +430,7 @@ npx loadwise rel migrations                    # new migrations fail; baselined 
 
 # Maintainability checker
 
-`loadwise maint` finds code that would benefit from a design review and enforces the architectural decisions a team has already made. Run it on a project folder with `npx loadwise maint .`, or `npx loadwise maint . --json`. The default `--fail-on contract` exits 1 only for a declared folder, data-access or query contract violation; design advisories stay visible and exit 0 on their own. A non-JavaScript file a native parser cannot read and missing required parser binaries exit 2. Contextual findings include documented independent test oracles, before/after source snapshots with a live counterpart, marked generated code, certain flat data mappings and literal message lists, and a Nest module cycle whose internal eager edges are all explicit `forwardRef` callbacks (not available for graph input).
+`loadwise maint` finds code that would benefit from a design review and enforces the architectural decisions a team has already made. Run it on a project folder with `npx loadwise maint .`, or `npx loadwise maint . --json`. The default `--fail-on contract` exits 1 only for a declared folder, data-access or query contract violation; design advisories stay visible and exit 0 on their own.
 
 ## What gets checked
 
@@ -482,40 +448,21 @@ npx loadwise rel migrations                    # new migrations fail; baselined 
 
 <!-- loadwise:rules:end -->
 
-JS and TS use the TypeScript parser; the optional ast-grep executable supplies parsers for Python, Go, Java, C#, Rust, PHP, Ruby, Kotlin, C and C++ (a `.h` file uses the C grammar). Direct import extraction is provided for JS/TS: it resolves project-local modules and TypeScript paths and ignores type-only imports. Discovery uses tracked and nonignored untracked Git files where available and a directory walk elsewhere, skipping dependency directories and minified files; `build`, `dist`, `coverage`, `target` and `vendor` are skipped only at the scanned root or beside a project manifest such as `package.json`.
+JS and TS use the TypeScript parser, and the optional ast-grep executable supplies parsers for Python, Go, Java, C#, Rust, PHP, Ruby, Kotlin, C and C++. File discovery is described in [What gets checked](https://loadwise.mintlify.app/checkers/maintainability#what-gets-checked).
 
 ## Project rules
 
-Save team decisions in the `maintainability` section of `loadwise.config.json` at the project root, or pass `--config path/to/policy.json`.
-
-```json
-{
-  "boundaries": [{ "from": "src/domain", "disallow": ["src/http"] }],
-  "placement": [{ "suffix": "_adapter.py", "under": ["adapters", "integrations"] }],
-  "dataAccess": { "modules": ["pg", "@prisma/client", "./src/generated"], "allowIn": ["src/data"] },
-  "limits": { "largeModuleLines": 600, "largeClassMembers": 30, "longParameterCount": 5 },
-  "exclude": ["third_party/legacy"]
-}
-```
-
-`limits` sets the thresholds of `large-module`, `large-class` and `long-parameter-list` (positive integers; the values shown are the defaults). `dataAccess` restricts runtime imports of named packages, their subpaths, module aliases (`#models`, `@/db`) or project-local entry points (starting with `./`, matched by resolved file) to the paths in `allowIn`; both lists are required and nonempty, type-only imports are not reported, and findings are contract violations. Paths are project-relative, directory boundaries match complete segments, and the longest matching filename suffix wins.
+Save team decisions (`boundaries`, `placement`, `dataAccess`, `limits` and `exclude`) in the `maintainability` section of `loadwise.config.json` at the project root, or pass `--config path/to/policy.json`. The [project rules guide](https://loadwise.mintlify.app/checkers/maintainability#project-rules) has an example and the meaning of each setting.
 
 ## A module graph in any language
 
-```json
-{
-  "files": ["src/domain/order.ex", "src/http/handler.ex"],
-  "edges": [
-    { "from": "src/domain/order.ex", "to": "src/http/handler.ex", "line": 3, "column": 1 }
-  ]
-}
-```
+For a language without import extraction, pass a module inventory and its edges as JSON with `--graph`:
 
 ```sh
 npx loadwise maint . --graph modules.json --config policy.json
 ```
 
-List each project-relative module once. Edges use one-based source coordinates; set `"kind": "deferred"` for an edge that loads lazily. Graph mode operates entirely on the supplied inventory and edges, for a graph from a compiler, build system or dependency extractor.
+The [module graph guide](https://loadwise.mintlify.app/checkers/maintainability#a-module-graph-in-any-language) describes the file format.
 
 # Security checker
 
@@ -532,7 +479,7 @@ npx loadwise sec polyglot src/        # ast-grep rules for Python, Go, Java, C#,
 
 Run `loadwise sec deps --help` or `loadwise sec polyglot --help` for the options specific to those checks.
 
-It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` both run TypeScript 6, because the native engine finds less; `--engine native` (alias `--native`) prints a note that cross-file taint through JavaScript constructor functions and rate-limit detection are reduced. Rules that need a package's types stay silent until it is installed. Test, fixture, mock, example and story files are contextual (`Test or example source.`). `--fail-on contract` enforces no security rule by default. `--fix --yes` leaves ValidationPipe whitelisting for individual review because it can strip undecorated DTO properties.
+It accepts the source-check flags of `loadwise perf`, including `--format`, `--min-impact`, `--baseline`, `--write-baseline`, `--loadwise-config`, `--workspace`, `--policy`, `--json`, `--include-contextual`, `--ignore`, `--fail-on`, `--fix` with `--yes` or `--only` and `--no-comments` or `--no-format`, `--staged` and `--changed-since`. `--engine auto` (the default) and `--engine js` run TypeScript 6, and `--engine native` (alias `--native`) runs TypeScript 7. Engine coverage, contextual files and fix limits are in the [security guide](https://loadwise.mintlify.app/checkers/security).
 
 ## Rules
 
@@ -565,11 +512,11 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 <!-- loadwise:rules:end -->
 
-`committed-secret`, `compose-hardcoded-secret` and the `dockerfile-` rules read project files rather than TypeScript: `loadwise sec -p <tsconfig>` scans the project folder (not explicit source files) with `git ls-files`, so ignored files are skipped; outside a git repository it walks the folder and never opens `.env*` files. `.env.example`, `.env.sample` and `.env.template` are checked for token formats only, and placeholder values (`changeme`, `example`, `your-...`, `${...}`, test or dummy values) and default credentials for a local service are not reported or are contextual. Rules that moved from the performance checker kept their ids, and `loadwise perf --ignore` still accepts them.
+Secret, Compose and Dockerfile rules read project files rather than TypeScript; [Rules](https://loadwise.mintlify.app/checkers/security#rules) explains which files they read and which placeholder values they accept.
 
 ## Polyglot source checks
 
-`npx loadwise sec polyglot src/` accepts directories or individual `.py`, `.go`, `.java`, `.cs` and `.rs` files and needs the optional ast-grep binary. These are syntactic patterns without taint tracking: confirm that untrusted input can reach the call. They are not `--ignore` rule ids of the TypeScript source checks.
+`npx loadwise sec polyglot src/` checks Python, Go, Java, C# and Rust files with the optional ast-grep binary. These are syntactic patterns without taint tracking: confirm that untrusted input can reach the call. See [Polyglot source checks](https://loadwise.mintlify.app/checkers/security#polyglot-source-checks).
 
 <!-- loadwise:rules:start checker=security group=polyglot-source-checks -->
 
@@ -583,15 +530,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 ## Dependency checks
 
-`loadwise sec deps --online [directory]` reads `npm-shrinkwrap.json` in preference to `package-lock.json` (npm lockfile version 2 or 3), `pnpm-lock.yaml` or `yarn.lock` (version 1 or Berry) from the directory or the nearest parent that has one, and asks the [OSV database](https://osv.dev) (which includes the GitHub Advisory Database) about every pinned package version. It sends package names, ecosystems and versions. Answers are cached for 24 hours in the `loadwise` folder of the OS cache directory. It takes `--format text|json` (or `--json`), `--include-contextual`, `--ignore` and `--fail-on`. A network failure exits 2 rather than passing. The network is opt-in: `loadwise sec --online` and `loadwise check --online` add these findings to their security report, and without `--online` they print one note that dependency checks were skipped.
-
-The dependency check also accepts `Cargo.lock` versions 3 and 4 and includes the ecosystem in OSV queries. The Cargo adapter queries exact crates.io package identities and reports skipped local, patched, Git, private-registry and unresolved entries. Cargo production reachability is unknown. Python requirements and Go checksum files do not establish a supported dependency inventory.
-
-Deno `deno.lock` (version 5) and Bun `bun.lock` (text versions 1–3) contribute exact npm package identities. The scan reports skipped JSR, URL and other unsupported identities, and labels the production reachability of reported Deno and Bun packages as unknown. Deno pins without a tarball and Bun entries with an empty registry are skipped when registry settings make their provenance uncertain. JSON reports include the selected lockfile and the skipped identity count under `dependencyCoverage`. The scanner uses Cargo, Deno, or Bun only when the directory and its parents have no npm, pnpm, or Yarn lockfile. If no identities could be checked in a nonempty inventory, the scan exits 2 and retains its findings. A baseline refresh also exits 2 and preserves the Security section if any identities were skipped. Combined baseline refreshes update each requested checker section independently. Fresh npm answers from the older cache can still serve npm scans against the default OSV origin. New answers are written to a separate ecosystem-aware cache. For legacy Bun binary locks, use `bun install --save-text-lockfile --frozen-lockfile --lockfile-only` to produce a text lock.
-
-Set `LOADWISE_OSV_URL` in the process environment to send opt-in lookups to a trusted HTTPS mirror instead of `https://api.osv.dev`. Use an origin with no URL path or credentials. Each origin gets a separate cache, and lookup requests never follow redirects. Set `LOADWISE_OSV_CACHE_TTL_SECONDS` to a whole number from 0 to 86400 to shorten the cache lifetime. A value of 0 disables the cache. Each initial request has a 30-second timeout. All retries share 30 seconds of elapsed time across the lookup, including backoff and reading retried responses. Successful initial requests do not spend that allowance. Expired cache entries cannot satisfy a failed lookup.
-
-For npm advisories, reports include a complete resolved path to each reachable transitive occurrence. CI jobs that retain full reports should allow for their output size. If advisories affect every level of a deep dependency chain, doubling its depth can roughly quadruple the path data.
+`loadwise sec deps --online [directory]` reads the npm, pnpm, Yarn, Cargo, Deno or Bun lockfile and asks the [OSV database](https://osv.dev) about every pinned package version. It sends package names, ecosystems and versions, and caches answers for 24 hours. The network is opt-in: `loadwise sec --online` and `loadwise check --online` add these findings to their security report. Supported lockfiles, `LOADWISE_OSV_URL` mirrors and cache settings are in [Dependency checks](https://loadwise.mintlify.app/checkers/security#dependency-checks).
 
 <!-- loadwise:rules:start checker=security group=dependency-checks -->
 
@@ -601,11 +540,11 @@ For npm advisories, reports include a complete resolved path to each reachable t
 
 ## Project-defined row scopes
 
-Row-scope checks read `prismaScopes`, `drizzleScopes` and `kyselyScopes` from the `performance` section of `loadwise.config.json` (see [Project-defined access policy](#project-defined-access-policy)) and start only when the project names the model or table, its scoped property and the trusted helper that supplies an authorized scalar; column names such as `tenantId` mean nothing on their own. `prismaScopes` maps each generated model to its protected field and a named export of the project's authorization module, so `db.invoice.findMany({ where: { organizationId: requireOrganization() } })` is scoped; proof requires strict null checks, which the CLI enables for explicit source files with a policy. `drizzleScopes` names an exported table, its schema module, its scoped property (the ORM property, not the column name) and the trusted helper. A later `.where()` replaces the earlier condition, and every OR alternative must keep the scope. If a physical column is named `AND`, `OR` or `NOT`, configure the Prisma property that maps to it; quoted Drizzle properties such as `"org-id"` work with bracket access. Shapes the scanner cannot establish are reported as `prisma-scope-unverified`, `drizzle-scope-unverified` or `kysely-scope-unverified`. Kysely checks package-owned executed selects for an equality predicate using the configured authorization helper. These checks assume the helper authenticates the caller; middleware, injected clients, raw SQL and database row-level policies need separate verification. The import boundary for database modules is the maintainability `dataAccess` setting.
+Row-scope checks read `prismaScopes`, `drizzleScopes` and `kyselyScopes` from the `performance` section of `loadwise.config.json` (see [Project-defined access policy](#project-defined-access-policy)) and start only when the project names the model or table, its scoped property and the trusted helper that supplies an authorized scalar. The [row scopes guide](https://loadwise.mintlify.app/checkers/security#project-defined-row-scopes) shows each setting and what the checks assume.
 
 # Accessibility checker
 
-`loadwise a11y` finds markup that people using screen readers, keyboards or zoom cannot use. It reads JSX and inline Angular templates from the TypeScript program, and `.html`, `.htm`, `.vue` and `.svelte` files from the project folders, leaving out ignored folders, build output, minified and vendored files and the config's `ignore` paths. It shares the source check of `loadwise perf`. A project with no frontend sources (no JSX, HTML, Vue or Svelte files and no frontend package in any `package.json`) is skipped by `loadwise check` with a note; `loadwise a11y` on it reports 0 findings.
+`loadwise a11y` finds markup that people using screen readers, keyboards or zoom cannot use. It reads JSX and inline Angular templates from the TypeScript program and markup files such as `.html`, `.vue` and `.svelte` from the project folders, and shares the source check of `loadwise perf`. `loadwise check` skips it with a note on a project with no frontend sources. Details are in the [accessibility guide](https://loadwise.mintlify.app/checkers/accessibility).
 
 ```sh
 npx loadwise a11y -p tsconfig.json    # JSX, Angular templates and the project's markup files
