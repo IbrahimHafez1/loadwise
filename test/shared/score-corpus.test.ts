@@ -562,18 +562,29 @@ test('corpus runner supports --per-pillar/--save-reports, partitions heavy repos
     maintainability: { findings: [] },
     security: { findings: [{ ruleId: 's1', file: 'b.ts', line: 2 }] },
     accessibility: { findings: [] },
-    _coverage: { maintainability: { status: 'incomplete' } },
+    _coverage: {
+      performance: { status: 'complete' },
+      maintainability: { status: 'incomplete' },
+      security: { status: 'complete' },
+    },
   });
-  const parsed = parseCombinedScan(combined, 1);
+  // Aggregate exit code 2 must not invalidate sibling pillars whose _coverage.status is 'complete'.
+  const parsed = parseCombinedScan(combined, 2);
   assert.equal(parsed.perf?.findings.length, 1);
+  assert.equal(parsed.perf?.incompleteReason, undefined);
   assert.equal(parsed.sec?.findings.length, 1);
+  assert.equal(parsed.sec?.incompleteReason, undefined);
   assert.equal(parsed.maint?.incompleteReason, 'incomplete scan (coverage marked incomplete)');
 
   const savedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-save-reports-'));
   context.after(() => fs.rmSync(savedDir, { recursive: true, force: true }));
-  writeSavedReports(savedDir, 'demo', combined);
+  fs.writeFileSync(path.join(savedDir, 'demo.a11y.json'), '{"accessibility":{"findings":[]}}');
+  writeSavedReports(savedDir, 'demo', JSON.stringify({ performance: { findings: [] } }));
   assert.equal(fs.existsSync(path.join(savedDir, 'demo.perf.json')), true);
-  assert.equal(fs.existsSync(path.join(savedDir, 'demo.sec.json')), true);
-  const loadedMaint = JSON.parse(fs.readFileSync(path.join(savedDir, 'demo.maint.json'), 'utf8'));
-  assert.equal(loadedMaint._coverage.maintainability.status, 'incomplete');
+  assert.equal(fs.existsSync(path.join(savedDir, 'demo.a11y.json')), false);
+
+  assert.equal(
+    formatTimings([{ repo: 'outline', pillar: 'combined', ms: 1234 }]),
+    'wall ms          combined\noutline              1234',
+  );
 });

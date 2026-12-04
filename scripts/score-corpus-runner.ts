@@ -42,7 +42,12 @@ export function partitionRepos(repos: readonly CorpusRepo[]): { light: CorpusRep
   return { light, heavy };
 }
 
-export function parseScan(text: string, pillar: string, status: number | null = 0): ParsedScan | null {
+export function parseScan(
+  text: string,
+  pillar: string,
+  status: number | null = 0,
+  combined = false,
+): ParsedScan | null {
   const scan: Record<string, { findings?: ScoredFinding[]; skippedFiles?: unknown } | undefined> | null = text.trim()
     ? JSON.parse(text)
     : null;
@@ -51,13 +56,15 @@ export function parseScan(text: string, pillar: string, status: number | null = 
   if (!section?.findings) return null;
   const skipped = section.skippedFiles;
   const skippedFiles = Array.isArray(skipped) ? skipped.length : typeof skipped === 'number' ? skipped : 0;
+  const pillarStatus = coverage?._coverage?.[PILLARS[pillar]]?.status;
+  const exitIncomplete = status !== 0 && status !== 1 && (!combined || pillarStatus !== 'complete');
   const incompleteReason =
     skippedFiles > 0
       ? `incomplete scan (${skippedFiles} skipped file${skippedFiles === 1 ? '' : 's'})`
-      : status !== 0 && status !== 1
-        ? `incomplete scan (exit status ${status ?? 'signal'})`
-        : coverage?._coverage?.[PILLARS[pillar]]?.status === 'incomplete'
-          ? 'incomplete scan (coverage marked incomplete)'
+      : pillarStatus === 'incomplete'
+        ? 'incomplete scan (coverage marked incomplete)'
+        : exitIncomplete
+          ? `incomplete scan (exit status ${status ?? 'signal'})`
           : undefined;
   return { findings: section.findings, skippedFiles, incompleteReason };
 }
@@ -65,17 +72,20 @@ export function parseScan(text: string, pillar: string, status: number | null = 
 export function parseCombinedScan(text: string, status: number | null = 0): Record<string, ParsedScan | null> {
   const results: Record<string, ParsedScan | null> = {};
   for (const pillar of Object.keys(PILLARS)) {
-    results[pillar] = parseScan(text, pillar, status);
+    results[pillar] = parseScan(text, pillar, status, true);
   }
   return results;
 }
 
 export function writeSavedReports(directory: string, repo: string, rawJson: string, onlyPillar?: string): void {
+  fs.mkdirSync(directory, { recursive: true });
+  const pillars = onlyPillar ? [onlyPillar] : Object.keys(PILLARS);
+  for (const pillar of pillars) {
+    fs.rmSync(path.join(directory, `${repo}.${pillar}.json`), { force: true });
+  }
   if (!rawJson.trim()) return;
   const parsed: Record<string, unknown> = JSON.parse(rawJson);
   const coverage = parsed._coverage;
-  fs.mkdirSync(directory, { recursive: true });
-  const pillars = onlyPillar ? [onlyPillar] : Object.keys(PILLARS);
   for (const pillar of pillars) {
     const key = PILLARS[pillar];
     const section = parsed[key];
@@ -113,7 +123,7 @@ export async function runLoadwiseCombinedAsync({
   const started = performance.now();
   const { stdout, status } = await spawnCaptured(
     process.execPath,
-    [cliPath, 'check', repoDir, '--json', '--include-contextual'],
+    [cliPath, 'check', repoDir, '--only', Object.keys(PILLARS).join(','), '--json', '--include-contextual'],
     loadwiseDir,
     label,
     maxOutputBytes,
