@@ -295,15 +295,19 @@ function polyglotArgBudget(): number {
   return process.platform === 'win32' ? 24_000 : 100_000;
 }
 
+function argCost(arg: string): number {
+  return (process.platform === 'win32' ? arg.length : Buffer.byteLength(arg, 'utf8')) + 1;
+}
+
 function batchCommandInputs(baseArgs: readonly string[], inputs: readonly string[]): string[][] {
   if (!inputs.length) return [];
-  const baseChars = baseArgs.reduce((sum, arg) => sum + arg.length + 1, 0);
-  const budget = Math.max(1024, polyglotArgBudget() - baseChars);
+  const baseCost = baseArgs.reduce((sum, arg) => sum + argCost(arg), 0);
+  const budget = Math.max(1024, polyglotArgBudget() - baseCost);
   const batches: string[][] = [];
   let current: string[] = [];
   let used = 0;
   for (const input of inputs) {
-    const cost = input.length + 1;
+    const cost = argCost(input);
     if (current.length && used + cost > budget) {
       batches.push(current);
       current = [];
@@ -314,6 +318,27 @@ function batchCommandInputs(baseArgs: readonly string[], inputs: readonly string
   }
   if (current.length) batches.push(current);
   return batches;
+}
+
+function isArgSizeError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = 'code' in error ? String(error.code) : '';
+  return (
+    code === 'E2BIG' ||
+    code === 'ENAMETOOLONG' ||
+    /E2BIG|argument list too long|command line.*too long/i.test(error.message)
+  );
+}
+
+async function runPolyglotBatchWithSplit(options: PolyglotBatchOptions): Promise<void> {
+  try {
+    await runPolyglotBatch(options);
+  } catch (error) {
+    if (options.batchInputs.length <= 1 || !isArgSizeError(error)) throw error;
+    const mid = Math.floor(options.batchInputs.length / 2);
+    await runPolyglotBatchWithSplit({ ...options, batchInputs: options.batchInputs.slice(0, mid) });
+    await runPolyglotBatchWithSplit({ ...options, batchInputs: options.batchInputs.slice(mid) });
+  }
 }
 
 interface PolyglotBatchOptions {
@@ -428,7 +453,7 @@ async function scanPolyglot(
   const skippedFiles: SkippedFile[] = [];
   const skippedPaths = new Set<string>();
   for (const batch of batchCommandInputs(baseArgs, [...inputs])) {
-    await runPolyglotBatch({
+    await runPolyglotBatchWithSplit({
       binary,
       baseArgs,
       batchInputs: batch,

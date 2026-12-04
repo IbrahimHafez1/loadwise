@@ -6,7 +6,7 @@ import type { Expression, Node, ParameterDeclaration } from 'typescript';
  */
 export interface InputSource {
   name: string | undefined;
-  names?: readonly string[];
+  tracedNodes?: readonly Node[];
   node: Node;
   schema?: Expression;
 }

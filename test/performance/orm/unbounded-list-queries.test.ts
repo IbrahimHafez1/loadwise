@@ -326,7 +326,23 @@ export class Capped {
     const limit = Number(request.query.limit);
     return prisma.user.findMany({ take: limit });
   }
+  @Get('minOnly') minOnly(request: { query: { limit: string } }) {
+    const MIN_LIMIT = 10;
+    const limit = Number(request.query.limit);
+    if (limit < MIN_LIMIT) return [];
+    return prisma.user.findMany({ take: limit });
+  }
+  @Get('unrelatedName') unrelatedName(request: { query: { limit: string } }, other: { limit: number }) {
+    const limit = Number(request.query.limit);
+    if (other.limit <= 100) return prisma.user.findMany({ take: limit });
+    return [];
+  }
+  @Get('nonTerminatingAllowlist') nonTerminatingAllowlist(request: { query: { limit: string } }) {
+    const limit = Number(request.query.limit);
+    if ([10, 25, 50].includes(limit)) Math.abs(limit);
+    return prisma.user.findMany({ take: limit });
+  }
 }`;
   const found = lint(source, files).filter((finding: Finding) => finding.ruleId === RULE_ID);
-  assert.equal(found.length, 1);
+  assert.equal(found.length, 4);
 });
