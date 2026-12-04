@@ -26,7 +26,7 @@ import {
   partitionRepos,
   scoreUnits,
 } from '../../scripts/score-corpus.js';
-import { writeSavedReports } from '../../scripts/score-corpus-runner.js';
+import { readFromDirectory, runLoadwiseCombinedAsync, writeSavedReports } from '../../scripts/score-corpus-runner.js';
 
 type ScanUnit = Parameters<typeof scoreUnits>[0][number];
 type ScoredFinding = ScanUnit['findings'][number];
@@ -587,4 +587,48 @@ test('corpus runner supports --per-pillar/--save-reports, partitions heavy repos
     formatTimings([{ repo: 'outline', pillar: 'combined', ms: 1234 }]),
     'wall ms          combined\noutline              1234',
   );
+});
+
+test('replaying saved corpus reports preserves aborted and per-pillar scan outcomes', async (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-save-exit-status-'));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const reports = path.join(root, 'reports');
+  const cli = path.join(root, 'dist', 'bin', 'loadwise.js');
+  const report = JSON.stringify({ performance: { findings: [] }, reliability: { findings: [] } });
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, `process.stdout.write(${JSON.stringify(report)}); process.exitCode = 3;`);
+  const { outputs } = await runLoadwiseCombinedAsync({
+    loadwiseDir: root,
+    repoDir: root,
+    repoName: 'failed',
+    saveReportsDir: reports,
+  });
+  const livePerformance = outputs.find(({ pillar }) => pillar === 'perf')?.scan;
+  assert.equal(livePerformance?.incompleteReason, 'incomplete scan (exit status 3)');
+  assert.deepEqual(readFromDirectory(reports, 'failed', 'perf'), livePerformance);
+
+  writeSavedReports(reports, 'signal', report, { status: null });
+  assert.deepEqual(readFromDirectory(reports, 'signal', 'perf'), parseCombinedScan(report, null).perf);
+
+  writeSavedReports(reports, 'standalone', report, { onlyPillar: 'perf', status: 2 });
+  assert.deepEqual(readFromDirectory(reports, 'standalone', 'perf'), parseScan(report, 'perf', 2));
+
+  const combined = JSON.stringify({
+    performance: { findings: [] },
+    reliability: { findings: [] },
+    _coverage: { reliability: { status: 'incomplete', exitCode: 2 } },
+  });
+  writeSavedReports(reports, 'aggregated', combined, { status: 2 });
+  const expected = parseCombinedScan(combined, 2);
+  assert.deepEqual(readFromDirectory(reports, 'aggregated', 'perf'), expected.perf);
+  assert.deepEqual(readFromDirectory(reports, 'aggregated', 'rel'), expected.rel);
+
+  fs.writeFileSync(
+    path.join(reports, 'invalid.perf.json'),
+    JSON.stringify({ performance: { findings: [] }, _corpusIncompleteReason: null }),
+  );
+  assert.ok(readFromDirectory(reports, 'invalid', 'perf')?.incompleteReason);
+
+  fs.writeFileSync(path.join(reports, 'historical.perf.json'), report);
+  assert.deepEqual(readFromDirectory(reports, 'historical', 'perf'), parseScan(report, 'perf'));
 });
