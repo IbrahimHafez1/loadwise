@@ -1,6 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { consumesPrismaQuery, isGeneratedPrismaFile, prismaModelName } from './prisma.js';
 import { outsideWrappers } from '../query-loops/query-results.js';
+import { isStandardCallback } from '../collections/repeated.js';
 import type {
   CallExpression,
   Expression,
@@ -62,6 +63,17 @@ function sameReference(left: Node, right: Node, checker: CheckerAdapter): boolea
   return Boolean(binding && binding === checker.getSymbolAtLocation(right));
 }
 
+// A standard array or collection iteration callback, or an immediately invoked function, runs
+// before the surrounding expression completes. A function that is only stored or returned may run
+// after the transaction has ended.
+function runsImmediately(node: Node, checker: CheckerAdapter): boolean {
+  if ((!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) || node.asteriskToken) return false;
+  const callee = outsideWrappers(node);
+  const call = callee.parent;
+  if (!ts.isCallExpression(call)) return false;
+  return call.expression === callee || (call.arguments[0] === callee && isStandardCallback(call, checker));
+}
+
 function checkTransaction(call: CallExpression, method: PropertyAccessExpression, context: RuleContext) {
   const callback = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
   if (
@@ -73,14 +85,17 @@ function checkTransaction(call: CallExpression, method: PropertyAccessExpression
   const client = method.expression;
   const callbackBody = callback.body;
   function visit(node: Node): void {
-    if (ts.isFunctionLike(node) || ts.isClassLike(node)) return;
+    if (ts.isClassLike(node) || (ts.isFunctionLike(node) && !runsImmediately(node, context.checker))) return;
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const queryMethod = node.expression;
       const delegate = queryMethod.expression;
       if (ts.isPropertyAccessExpression(delegate) && sameReference(client, delegate.expression, context.checker)) {
         const result = outsideWrappers(node);
-        // The transaction adopts the callback result even when the callback is synchronous.
-        const returned = result === callbackBody || ts.isReturnStatement(result.parent);
+        // The transaction adopts the callback result even when the callback is synchronous. A
+        // nested callback's return value is only consumed when consumesPrismaQuery sees it used.
+        const returned =
+          result === callbackBody ||
+          (ts.isReturnStatement(result.parent) && ts.findAncestor(result.parent, ts.isFunctionLike) === callback);
         if (
           (returned || consumesPrismaQuery(node, context.checker)) &&
           prismaModelName(queryMethod.name, context.checker)
