@@ -570,6 +570,8 @@ npx loadwise a11y --fix --only <id>   # apply one generated fix
 
 Error monitoring, uptime checks, and scheduled-job monitoring for Loadwise are sponsored by **[Sentry](https://sentry.io)** through the Sentry Open Source Program.
 
+Pull requests get free AI code review from **[CodeRabbit](https://coderabbit.ai)**, **[cubic](https://cubic.dev)** and **[Qodo](https://www.qodo.ai)** through their open-source programs.
+
 # License
 
 Licensed under the [Apache License 2.0](LICENSE). Copyright © 2026 Ibrahim Hafez.
