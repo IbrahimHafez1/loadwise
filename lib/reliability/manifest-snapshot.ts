@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { parseJsonFile } from '../shared/system/read-json.js';
 
 const maxManifestBytes = 1 << 20;
 let inventory: Map<string, unknown> | undefined;
@@ -21,8 +22,7 @@ function readManifest(filename: string): unknown {
   try {
     const metadata = fs.statSync(filename);
     if (!metadata.isFile() || metadata.size > maxManifestBytes) return;
-    const manifest: unknown = JSON.parse(fs.readFileSync(filename, 'utf8'));
-    return manifest;
+    return parseJsonFile(filename);
   } catch {
     // A missing, unreadable or invalid manifest provides no evidence about the runtime shape.
   }

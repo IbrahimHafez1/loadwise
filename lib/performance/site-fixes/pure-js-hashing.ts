@@ -1,9 +1,9 @@
-import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { replaceNode, ts } from './helpers.js';
 import type { ImportClause, ImportDeclaration, Statement } from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 // The only bindings whose async API is identical in `bcrypt`.
 const COMPATIBLE_NAMED_IMPORTS = new Set(['hash', 'compare', 'genSalt']);
@@ -23,7 +23,7 @@ const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'optionalDependenc
 
 function readJson(file: string): Record<string, Record<string, unknown> | undefined> | undefined {
   try {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    return parseJsonFile(file);
   } catch {
     return undefined;
   }

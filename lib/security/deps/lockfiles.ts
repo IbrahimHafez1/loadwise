@@ -13,6 +13,7 @@ import type { DependencyPathTrace, Lockfile, LockfilePackage, ManifestDeclaratio
 import type * as TypeScript from 'typescript';
 import { yarnPackages } from './yarn-lock.js';
 import { parseCargoLock } from './cargo-lock.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 /** The dependency groups a manifest or a lockfile entry lists by name. */
 interface DependencyFields {
@@ -140,7 +141,7 @@ function findLockfile(directory: string): LockfileLocation | undefined {
 
 function readManifest(directory: string): DependencyFields | undefined {
   try {
-    return JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+    return parseJsonFile(path.join(directory, 'package.json'));
   } catch (error) {
     if (!(error instanceof Error)) throw error;
     // A directory without package.json is expected; one that cannot be read or parsed loses its

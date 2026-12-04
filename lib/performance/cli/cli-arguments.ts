@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import { parseArgs } from 'node:util';
 import type { ParseArgsConfig } from 'node:util';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 const usage = `Usage:
   loadwise perf [-p <project> | <files...>] [options]
@@ -48,11 +48,11 @@ The traces command reads one OTLP, Jaeger, or Zipkin JSON export. Its threshold 
 Exit codes: 0 passed, 1 findings meeting the exit threshold, 2 invalid input or configuration.`;
 
 export function readJsonFile(filename: string, label: string): unknown {
-  const raw = fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, '');
   try {
-    return JSON.parse(raw);
-  } catch {
-    throw new Error(label + ' file contains invalid JSON.');
+    return parseJsonFile(filename);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new Error(label + ' file contains invalid JSON.');
+    throw error;
   }
 }
 

@@ -51,6 +51,12 @@ test('verifies a batch of private type edits in memory and excludes unnameable d
   assert.equal(fs.readFileSync(path.join(directory, 'src/store.ts'), 'utf8'), source);
 });
 
+test('a private package.json saved with a byte order mark still allows compiler-backed fixes', async (context) => {
+  const { findings, directory } = await application(context, { 'package.json': '\uFEFF{"private":true}' });
+  attachVerifiedPrivateTypes(findings, directory);
+  assert.ok(findings.some((finding) => finding.exportName === 'Options' && finding.fix));
+});
+
 test('an invalid baseline or published package prevents compiler-backed fixes', async (context) => {
   for (const extra of [
     { 'src/broken.ts': 'export const failure: string = 3;' },

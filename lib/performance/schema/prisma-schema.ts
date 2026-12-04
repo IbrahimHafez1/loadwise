@@ -7,6 +7,7 @@ import type { PrismaSchema } from '../types/prisma-schema.js';
 import type { SchemaIndex, SchemaIndexKey, SchemaTable } from '../types/schema-model.js';
 import { declarationLink, foreignKeyFinding } from '../index-rules/index-rules.js';
 import { relativeFile } from './ts-helpers.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 interface PrismaAttribute {
   block: boolean;
@@ -415,7 +416,7 @@ function parsePrismaSchema(sources: SchemaSource[]): PrismaSchema {
 
 function readJson(filename: string): PackageManifest | undefined {
   try {
-    return JSON.parse(fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, ''));
+    return parseJsonFile(filename);
   } catch {
     return undefined;
   }

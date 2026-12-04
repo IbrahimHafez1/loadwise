@@ -1,10 +1,10 @@
 // KEYS walks the whole keyspace in one command.
 import { IOREDIS_PACKAGES, NODE_REDIS_PACKAGES, candidateSymbols, receiverLabel } from './redis-client.js';
-import fs from 'node:fs';
 import { ts } from '../engine/compiler.js';
 import type { CallExpression, Expression, Node, PropertyAccessExpression } from 'typescript';
 import type { CheckerAdapter, RuleContext, SymbolAdapter } from '../../shared/types.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 // Raw-command entry points that take the command name as an argument.
 const RAW_COMMAND_METHODS = new Set(['call', 'send_command', 'sendcommand']);
@@ -26,7 +26,7 @@ function declaringPackageFolder(symbol: SymbolAdapter | undefined, packages: rea
 
 function majorVersion(packageFolder: string): number | undefined {
   try {
-    const { version }: { version: string } = JSON.parse(fs.readFileSync(packageFolder + '/package.json', 'utf8'));
+    const { version }: { version: string } = parseJsonFile(packageFolder + '/package.json');
     return Number.parseInt(version, 10);
   } catch {
     return undefined;

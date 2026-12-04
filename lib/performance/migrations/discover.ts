@@ -10,6 +10,7 @@ import type {
   MigrationGroup,
 } from '../types/migration-files.js';
 import type { MigrationDialect } from '../types/migration-operations.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 interface PackageJson {
   prisma?: { schema?: string };
@@ -234,10 +235,8 @@ function configuredDirectories(root: string) {
 }
 
 function readJson(file: string): PackageJson | null {
-  const text = readText(file);
-  if (text === null) return null;
   try {
-    return JSON.parse(text.replace(/^\uFEFF/, ''));
+    return parseJsonFile(file);
   } catch {
     return null;
   }

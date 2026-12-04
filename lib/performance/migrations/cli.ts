@@ -281,7 +281,7 @@ async function runMigrations(argv: string[]): Promise<number> {
   return enforced.length > 0 ? 1 : 0;
 }
 
-// Editor entry: enforced findings for the migrations under `root`, judged by the baseline only (no
+// Exported for tests: enforced findings for the migrations under `root`, judged by the baseline only (no
 // git, no console output).
 async function checkProjectMigrations({
   root,
