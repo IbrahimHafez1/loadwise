@@ -13,6 +13,7 @@ import type { CheckerAdapter } from '../../shared/types.js';
 import type { DecoratorCall } from '../types/decorator-call.js';
 import type { ModelFallback, ModelFamily } from '../types/model-fallback.js';
 import { queryBuilderChainFamily } from './client-imports.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 
 interface ImportReference {
   module: string;
@@ -144,7 +145,18 @@ function extendsFamilyBase(
   baseNames: ReadonlySet<string>,
   checker: CheckerAdapter,
   depth = 0,
+  excludedStaticMembers?: ReadonlySet<string>,
 ): boolean {
+  if (
+    excludedStaticMembers &&
+    declaration.members.some((member) => {
+      if (ts.isClassStaticBlockDeclaration(member)) return true;
+      if (!(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static)) return false;
+      const name = staticPropertyName(member.name);
+      return name === undefined || excludedStaticMembers.has(name);
+    })
+  )
+    return false;
   const base = depth <= MAX_HERITAGE_DEPTH && extendedExpression(declaration);
   if (!base || !ts.isIdentifier(base)) return false;
   if (importedFrom(base, family, checker, baseNames)) return true;
@@ -152,8 +164,14 @@ function extendsFamilyBase(
   return (
     !!baseDeclaration &&
     ts.isClassDeclaration(baseDeclaration) &&
-    extendsFamilyBase(baseDeclaration, family, baseNames, checker, depth + 1)
+    extendsFamilyBase(baseDeclaration, family, baseNames, checker, depth + 1, excludedStaticMembers)
   );
+}
+
+const sequelizeScopedReadMembers = new Set(['scope', 'findOne']);
+
+function hasInheritedSequelizeScopedRead(declaration: ClassLikeDeclaration, checker: CheckerAdapter): boolean {
+  return extendsFamilyBase(declaration, 'sequelize', SEQUELIZE_BASE_NAMES, checker, 0, sequelizeScopedReadMembers);
 }
 
 function isTypeormEntity(declaration: Node, checker: CheckerAdapter): boolean {
@@ -346,4 +364,4 @@ function modelFallbackInPackages(access: Node, checker: CheckerAdapter, packages
   return !!fallback && packages.some((name: string) => fallback.packages.includes(name));
 }
 
-export { modelFallback, modelFallbackInPackages };
+export { hasInheritedSequelizeScopedRead, modelFallback, modelFallbackInPackages };

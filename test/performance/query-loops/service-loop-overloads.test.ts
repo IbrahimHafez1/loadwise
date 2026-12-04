@@ -51,3 +51,73 @@ export class MemoryCatalog {
     [[7, 19]],
   );
 });
+
+test('a service loop can prove inherited Sequelize scope reads without installed declarations', () => {
+  const source = `import { Catalog, MemoryCatalog, OverrideCatalog, DerivedCatalog, PatchedCatalog, ConfiguredCatalog } from './catalog.js';
+async function run(ids: string[]) {
+  for (const id of ids) {
+    await Catalog.read(id);
+    await MemoryCatalog.read(id);
+    await OverrideCatalog.read(id);
+    await DerivedCatalog.read(id);
+    await PatchedCatalog.read(id);
+    await ConfiguredCatalog.read(id);
+  }
+}`;
+  const catalog = `import { Model as SequelizeModel } from 'sequelize-typescript';
+class Base extends SequelizeModel {}
+class Intermediate extends Base {}
+export class Catalog extends Intermediate {
+  static read(id: string): Promise<object | null>;
+  static read(id: string, scope: string): Promise<object | null>;
+  static async read(id: string, scope = 'active') {
+    const scoped = this.scope(scope);
+    return await scoped.findOne({ where: { id } });
+  }
+}
+class MemoryBase extends SequelizeModel {
+  static findOne(options: object) { return options; }
+}
+export class MemoryCatalog extends MemoryBase {
+  static async read(id: string) {
+    const scoped = this.scope('active');
+    return await scoped.findOne({ where: { id } });
+  }
+}
+export class OverrideCatalog extends Base {
+  static scope(name: string): any { return { findOne: () => name }; }
+  static async read(id: string) {
+    const scoped = this.scope('active');
+    return await scoped.findOne({ where: { id } });
+  }
+}
+export class DerivedCatalog extends Catalog {
+  static scope(name: string): any { return { findOne: () => name }; }
+}
+export class PatchedCatalog extends Base {
+  static async read(id: string) {
+    const scoped = this.scope('active');
+    scoped.findOne = () => id;
+    return await scoped.findOne({ where: { id } });
+  }
+}
+export class ConfiguredCatalog extends Base {
+  static async read(id: string) {
+    const scoped = this.scope('active');
+    scoped.configure();
+    return await scoped.findOne({ where: { id } });
+  }
+}`;
+  const findings = lint(source, { 'catalog.ts': catalog }).filter(
+    (finding) => finding.ruleId === 'service-query-in-loop',
+  );
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [4],
+  );
+  assert.match(findings[0].message, /scoped\.findOne/);
+  assert.deepEqual(
+    relatedOf(findings[0]).map(({ line }) => line),
+    [9],
+  );
+});
