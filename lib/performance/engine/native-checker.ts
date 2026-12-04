@@ -1,6 +1,14 @@
 import { requireNative } from './native-runtime.js';
 import { isSourceInput } from '../analysis/source-inputs.js';
-import type { CompilerOptions, Node, SourceFile } from 'typescript';
+import type {
+  CallExpression,
+  CompilerOptions,
+  ElementAccessExpression,
+  NewExpression,
+  Node,
+  PropertyAccessExpression,
+  SourceFile,
+} from 'typescript';
 import type {
   CheckerAdapter,
   ProgramAdapter,
@@ -34,6 +42,15 @@ const candidateKinds = new Set([
   SyntaxKind.PrefixUnaryExpression,
 ]);
 const callKinds = new Set([SyntaxKind.CallExpression, SyntaxKind.NewExpression]);
+const memberAccessKinds = new Set([SyntaxKind.PropertyAccessExpression, SyntaxKind.ElementAccessExpression]);
+
+function isCallOrNew(node: Node): node is CallExpression | NewExpression {
+  return callKinds.has(node.kind);
+}
+
+function isMemberAccess(node: Node): node is PropertyAccessExpression | ElementAccessExpression {
+  return memberAccessKinds.has(node.kind);
+}
 
 // Frontend and phase 5 entry points inspect these node kinds. Keep the visitor in compiler order.
 const fullFileCandidateKinds = new Set([
@@ -110,7 +127,7 @@ function isNativeSourceFile(sourceFile: SourceFile): sourceFile is NativeSourceF
 
 // One batch is one message to the native process; bounded chunks keep a large file's request size
 // in check.
-const signatureBatchSize = 1000;
+const requestBatchSize = 1000;
 
 // The native adapter hands rules these in place of TypeScript's own symbols, types and nodes.
 function adaptProgram(program: NativeProgram, options: CompilerOptions = {}): ProgramAdapter {
@@ -262,10 +279,29 @@ function adaptProgram(program: NativeProgram, options: CompilerOptions = {}): Pr
       if (!signatures.has(call)) calls.push(call);
     });
     if (!calls.length) return;
-    for (let offset = 0; offset < calls.length; offset += signatureBatchSize) {
-      const slice = calls.slice(offset, offset + signatureBatchSize);
+    for (let offset = 0; offset < calls.length; offset += requestBatchSize) {
+      const slice = calls.slice(offset, offset + requestBatchSize);
       const resolved = native.project.api.batch(...slice.map((call) => native.getResolvedSignature.gen(call)));
       slice.forEach((call, index) => signatures.set(call, adaptSignature(resolved[index])));
+    }
+  }
+
+  // Rules look up the callee of nearly every call and the receiver of many method calls, one round
+  // trip each, so the first symbol request for a file resolves all of those identifiers in batches.
+  const symbolAnswers = new WeakMap<Node, { answer: AdaptedSymbol | undefined }>();
+  const filesWithCalleeSymbols = new WeakSet<SourceFile>();
+  function resolveFileCallees(sourceFile: NativeSourceFile): void {
+    filesWithCalleeSymbols.add(sourceFile);
+    const identifiers: Node[] = [];
+    forEachNodeOfKinds(sourceFile, callKinds, (call) => {
+      if (!isCallOrNew(call)) return;
+      const target = isMemberAccess(call.expression) ? call.expression.expression : call.expression;
+      if (target.kind === SyntaxKind.Identifier && !symbolAnswers.has(target)) identifiers.push(target);
+    });
+    for (let offset = 0; offset < identifiers.length; offset += requestBatchSize) {
+      const slice = identifiers.slice(offset, offset + requestBatchSize);
+      const symbols = native.getSymbolAtLocation(slice);
+      slice.forEach((identifier, index) => symbolAnswers.set(identifier, { answer: adaptSymbol(symbols[index]) }));
     }
   }
 
@@ -289,7 +325,21 @@ function adaptProgram(program: NativeProgram, options: CompilerOptions = {}): Pr
       const type = native.getContextualType(node);
       return type && adaptType(type);
     }),
-    getSymbolAtLocation: cachedByNode((node: Node) => adaptSymbol(native.getSymbolAtLocation(node))),
+    getSymbolAtLocation(node: Node) {
+      let cached = symbolAnswers.get(node);
+      if (!cached) {
+        const sourceFile = node.getSourceFile();
+        if (!filesWithCalleeSymbols.has(sourceFile) && isNativeSourceFile(sourceFile)) {
+          resolveFileCallees(sourceFile);
+          cached = symbolAnswers.get(node);
+        }
+        if (!cached) {
+          cached = { answer: adaptSymbol(native.getSymbolAtLocation(node)) };
+          symbolAnswers.set(node, cached);
+        }
+      }
+      return cached.answer;
+    },
     resolveName: (name, node, meaning, excludeGlobals) =>
       adaptSymbol(native.resolveName(name, meaning, node, excludeGlobals)),
     getBaseTypes: (type) => {
