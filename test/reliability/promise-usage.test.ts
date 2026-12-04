@@ -173,6 +173,53 @@ test('built-in Promise constructors report inline and resolved async executors',
   assert.ok(findings.every(({ message, fix }) => /pending/.test(message) && !fix));
 });
 
+test('async executors whose whole body forwards failures from a try to reject are not reported', () => {
+  const findings = scan(`
+    declare function lookup(): Promise<string>;
+    declare function cleanup(): void;
+    new Promise<string>(async (resolve, reject) => {
+      try { resolve(await lookup()); } catch (error) { reject(error); }
+    });
+    new Promise<string>(async (done, fail) => {
+      try { done(await lookup()); } catch { fail(new Error('lookup failed')); } finally { cleanup(); }
+    });
+    async function execute(resolve: (value: string) => void, reject: (reason: unknown) => void) {
+      try { resolve(await lookup()); } catch (error) { reject(error); }
+    }
+    new Promise<string>(execute);
+    new Promise<string>(async (resolve, reject) => {
+      const value = await lookup();
+      try { resolve(value); } catch (error) { reject(error); }
+    });
+    new Promise<string>(async (resolve, reject) => {
+      try { resolve(await lookup()); } catch (error) { console.log(error); }
+    });
+    new Promise<string>(async (resolve, reject) => {
+      try { resolve(await lookup()); } catch (error) { await lookup(); reject(error); }
+    });
+    new Promise<string>(async (resolve, reject) => {
+      try { resolve(await lookup()); } catch (error) { reject(error); } finally { await lookup(); }
+    });
+    new Promise<string>(async (resolve, reject) => {
+      try { resolve(await lookup()); } catch (error) { const reject = cleanup; reject(); }
+    });
+    new Promise<string>(async (resolve, reject) => {
+      try { resolve(await lookup()); } catch (error) {
+        if (error instanceof TypeError) { return reject(new Error(error.message)); }
+        reject(error);
+      }
+    });
+    new Promise<string>(async (resolve, reject) => {
+      try { resolve(await lookup()); } catch (error) { if (error instanceof TypeError) reject(error); }
+    });
+  `).filter(({ ruleId }) => ruleId === 'async-promise-executor');
+
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [14, 18, 21, 24, 27, 36],
+  );
+});
+
 test('named Promise executors look up each write once and distinguish shadowed bindings', (context) => {
   const source = [
     'async function safe() {}',
