@@ -428,7 +428,7 @@ function superstructShape(name: string, call: CallExpression, checker: CheckerAd
 function closedRefinement(name: string, call: CallExpression, checker: CheckerAdapter, sinkKind?: SinkKind) {
   const [pattern, options] = call.arguments;
   if (patternRefinements.has(name))
-    return !!pattern && keepsMatchMeaning(options) && closesForSink(pattern, sinkKind, checker);
+    return !!pattern && keepsMatchMeaning(options, checker) && closesForSink(pattern, sinkKind, checker);
   if (name === 'valid' || name === 'oneOf' || name === 'equals') return literalArguments(call);
   return closedRefinements.has(name);
 }

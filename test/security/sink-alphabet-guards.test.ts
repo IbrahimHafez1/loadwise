@@ -109,6 +109,9 @@ test('a lookahead consumes nothing, so only the consuming atoms are judged again
       for (const pattern of ['/^(?!root$)[a-z]+$/', '/^(?=[a-z])(?![(])[a-z0-9]+$/'])
         assert.equal(traced(guarded(pattern), sinkKind, stubs.express, typed), false, `${pattern} ${sinkKind}`);
       assert.equal(traced(guarded('/^(?!root$)[a-z()]+$/'), sinkKind, stubs.express, typed), true, sinkKind);
+      // A named group is read from its body, like a non-capturing one.
+      assert.equal(traced(guarded('/^(?<word>[a-z]+)$/'), sinkKind, stubs.express, typed), false, sinkKind);
+      assert.equal(traced(guarded('/^(?<word>[a-z()]+)$/'), sinkKind, stubs.express, typed), true, sinkKind);
     }
   }
 });
@@ -123,4 +126,11 @@ test('an inverted Joi pattern means "must not match" and does not close the valu
     assert.equal(traced(joi(options), 'shell'), true, options);
   const zod = `const parsed = z.string().regex(/^[a-z]+$/, { invert: true } as never).safeParse(req.body.name); if (!parsed.success) ${exit} sink(parsed.data);`;
   assert.equal(traced(zod, 'shell'), true);
+  // A message held in a `const` is still a message; an unknown options value stays open.
+  const named = (declaration: string) =>
+    `${declaration} const parsed = z.string().regex(/^[a-z]+$/, message).safeParse(req.body.name); if (!parsed.success) ${exit} sink(parsed.data);`;
+  assert.equal(traced(named("const message = 'letters only';"), 'shell'), false);
+  assert.equal(traced(named("const message = { message: 'letters only' };"), 'shell'), false);
+  assert.equal(traced(named('const message = { invert: true } as never;'), 'shell'), true);
+  assert.equal(traced(named('let message: any = flag;'), 'shell'), true);
 });

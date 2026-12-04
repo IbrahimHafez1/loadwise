@@ -86,11 +86,13 @@ function groupEnd(source: string, start: number) {
 
 // The index after the `(?` group opening at `start`, or undefined for a group that cannot be read.
 // A lookahead such as `(?!root$)` consumes nothing, so the characters it names never reach the value
-// and the whole group is skipped. Of the rest only a non-capturing group is read; lookbehinds and
-// named groups are not.
+// and the whole group is skipped. A non-capturing or named group is read from its body on;
+// lookbehinds are not read.
 function specialGroupNext(source: string, start: number): number | undefined {
   const kind = source[start + 2];
   if (kind === ':') return start + 3;
+  const name = kind === '<' ? /^\(\?<[A-Za-z_$][\w$]*>/.exec(source.slice(start)) : undefined;
+  if (name) return start + name[0].length;
   if (kind !== '=' && kind !== '!') return;
   const end = groupEnd(source, start);
   return end < 0 ? undefined : end;
@@ -147,8 +149,10 @@ function closesForSink(node: Expression, sinkKind: SinkKind | undefined, checker
 
 // Whether a schema `pattern(regex, options)` call keeps the allowlist meaning: no options, a name or
 // message, or an options object without `invert` (Joi's `{ invert: true }` means "must not match").
-function keepsMatchMeaning(options: Expression | undefined): boolean {
-  const value = options && unwrapExpression(options);
+// A `const` is judged by its initializer.
+function keepsMatchMeaning(options: Expression | undefined, checker: CheckerAdapter): boolean {
+  let value = options && unwrapExpression(options);
+  if (value && ts.isIdentifier(value)) value = constInitializer(value, checker) ?? value;
   if (!value || ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return true;
   if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return true;
   if (!ts.isObjectLiteralExpression(value)) return false;
