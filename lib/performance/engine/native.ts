@@ -9,6 +9,8 @@ import {
   scanEntries,
   resolveConfig,
 } from '../analysis/source-inputs.js';
+import type { ScanEntry, WorkspaceSourceOwnership } from '../analysis/source-inputs.js';
+import { fileKey } from '../../shared/system/file-key.js';
 import { withoutEmitOptions } from '../cli/emit-options.js';
 import { selectNativeSyntax } from './compiler.js';
 import { requireNative, executable } from './native-runtime.js';
@@ -42,6 +44,7 @@ const emptyFilesListCode = 18002;
 
 interface NativeAnalysisOptions {
   project?: string | string[];
+  ownership?: WorkspaceSourceOwnership;
   files?: string[];
   /** Sources of workspace packages without a config, checked with the standalone defaults beside the configs. */
   standaloneFiles?: readonly string[];
@@ -174,6 +177,7 @@ function analyzeNative(options: NativeAnalysisOptions): NativeOutcome {
 
 function scanNative({
   project,
+  ownership,
   files = [],
   standaloneFiles = [],
   standaloneScope,
@@ -357,11 +361,8 @@ function scanNative({
 
   // Collects every config with source inputs, in scan order, after validating its options.
   function visitConfig(
-    filename: string,
+    { config: filename, scope, companion, explicit, excludedRoots }: ScanEntry,
     projects: ScanProject[],
-    scope?: string,
-    companion?: boolean,
-    explicit?: boolean,
   ): void {
     // realpath resolves the reference even before the native API initializes.
     const key = fs.realpathSync.native(filename);
@@ -386,7 +387,7 @@ function scanNative({
     const options = withWorkspaceSources(withoutBaseUrl(withoutEmitOptions(parsed.options)), path.dirname(filename));
     if (parsed.projectReferences?.length) usesReferences = true;
     for (const reference of parsed.projectReferences ?? []) {
-      visitConfig(resolveConfig(reference.path), projects, scope, false, explicit);
+      visitConfig({ config: resolveConfig(reference.path), scope, explicit }, projects);
     }
     // The companion jsconfig names the JavaScript the project checks, so its folder needs no fallback.
     if (companion) scopesWithoutJs.delete(scope ?? path.dirname(filename));
@@ -413,7 +414,11 @@ function scanNative({
     }
     // The companion jsconfig only adds what the tsconfig left out; scans run in visit order.
     const isNew = (filename: string) => !companion || !scanned.has(canonical(filename));
-    projects.push([rootFiles, options, (filename: string) => isInScope(scope, filename) && isNew(filename)]);
+    projects.push([
+      rootFiles,
+      options,
+      (filename: string) => isInScope(scope, filename) && isNew(filename) && !excludedRoots?.has(fileKey(filename)),
+    ]);
   }
 
   function selectSyntax() {
@@ -445,9 +450,7 @@ function scanNative({
       });
       projects.push([roots, standaloneOptions, () => true]);
     } else {
-      for (const { config, scope, companion, explicit } of scanEntries(project)) {
-        visitConfig(config, projects, scope, companion, explicit);
-      }
+      for (const entry of scanEntries(project, ownership)) visitConfig(entry, projects);
     }
     selectSyntax();
     for (const [roots, options, analyzes] of projects) scan(roots, options, analyzes);

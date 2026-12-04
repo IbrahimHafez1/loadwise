@@ -384,6 +384,7 @@ async function scanSource({
     analyzeSourceCode(
       {
         project: inferredFiles ? [] : (workspace?.configs ?? values.project),
+        ownership: workspace?.ownership,
         files: positionals,
         standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
         standaloneScope: workspaceSweepRoots(workspace, values.workspace),
@@ -514,6 +515,7 @@ async function checkWithPillars({
     : withReviewFixes(values.fix || resolveFormat(values) !== 'text', () =>
         analyzeSources({
           project: inferredFiles ? [] : (workspace?.configs ?? values.project),
+          ownership: workspace?.ownership,
           files: positionals,
           standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
           standaloneScope: workspaceSweepRoots(workspace, values.workspace),

@@ -1,3 +1,4 @@
+import type { WorkspaceSourceOwnership } from '../analysis/source-inputs.js';
 import type { Finding } from '../../shared/types.js';
 import type { BaselineRunOptions } from '../../shared/types/baseline.js';
 import type { SourceReportResult, SourceReportValues } from '../../shared/types/source-report.js';
@@ -24,6 +25,7 @@ export interface WorkspaceTarget {
   directory: string;
   /** Package configs, and the root directory itself when its own config is checked beside them. */
   configs: string[];
+  ownership?: WorkspaceSourceOwnership;
   /** Sources of the packages without a config, checked with the standalone defaults. */
   standaloneFiles: string[];
   skippedSources: string[];
@@ -66,6 +68,7 @@ export interface PrintValues extends Omit<SourceReportValues, 'projectDirectory'
 export interface SourceCodeOptions {
   allowNoSourceFiles?: boolean;
   project?: string | string[];
+  ownership?: WorkspaceSourceOwnership;
   files: string[];
   standaloneFiles?: readonly string[];
   /** Folders eligible for the reliability sweep when scanning a workspace. */

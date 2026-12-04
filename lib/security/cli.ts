@@ -276,6 +276,7 @@ async function scanProjectSources(
       : await analyzeWithEngine(
           {
             project: inferredFiles ? [] : (workspace?.configs ?? values.project),
+            ownership: workspace?.ownership,
             files: positionals,
             standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
             policy: {
