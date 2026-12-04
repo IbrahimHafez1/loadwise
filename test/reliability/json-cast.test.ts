@@ -91,6 +91,25 @@ test('unchecked-json-cast accepts route middleware or a route schema that valida
     fastify.post('/', { schema }, (request: { body: unknown }) => request.body as Order);
   `;
   assert.deepEqual(casts(sharedSchema), []);
+  const unrelatedShadow = `
+    interface Order { id: string }
+    declare const fastify: { post(...args: unknown[]): void };
+    declare const OrderBody: unknown;
+    const schema = { body: OrderBody };
+    function unrelated(schema: unknown) {}
+    fastify.post('/', { schema }, (request: { body: unknown }) => request.body as Order);
+  `;
+  assert.deepEqual(casts(unrelatedShadow), []);
+  const shadowedByParameter = `
+    interface Order { id: string }
+    declare const fastify: { post(...args: unknown[]): void };
+    declare const OrderBody: unknown;
+    const schema = { body: OrderBody };
+    function register(schema: unknown) {
+      fastify.post('/', { schema }, (request: { body: unknown }) => request.body as Order);
+    }
+  `;
+  assert.deepEqual(casts(shadowedByParameter), [{ line: 7, level: 'default' }]);
   const querystringOnly = `
     interface Order { id: string }
     declare const fastify: { post(...args: unknown[]): void };
