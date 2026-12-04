@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isAgentSession } from '../agent/agent-session.js';
-import { renameWithRetry } from '../system/atomic-write.js';
+import { renameWithRetry, temporarySibling } from '../system/atomic-write.js';
 import type { Finding, FindingFix, FixChange } from '../types.js';
 import type { HistoryStorage, ReviewOutcome } from '../types/review-history.js';
 import { findProjectRoot } from '../agent/agent-init.js';
@@ -231,7 +231,7 @@ function receiptFinding(finding: Finding, checker?: string, changes?: FixChange[
 }
 
 function publishRecord(file: string, data: object, assertCurrent?: () => void): void {
-  const temporary = file + '.' + randomUUID() + '.tmp';
+  const temporary = temporarySibling(file);
   const fd = fs.openSync(temporary, 'wx', 0o600);
   try {
     try {

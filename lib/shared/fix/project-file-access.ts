@@ -144,6 +144,7 @@ function writeFixUpdates(
       assertCurrentTarget(file, before);
       if (before === undefined) fs.mkdirSync(path.dirname(file), { recursive: true });
       else fs.accessSync(file, fs.constants.W_OK);
+      // Not temporarySibling: a fixed-length name still fits when the target's own name is near the filesystem limit.
       const temporary = path.join(path.dirname(file), '.loadwise-' + randomUUID() + '.tmp');
       const descriptor = fs.openSync(temporary, 'wx', before === undefined ? 0o666 : 0o600);
       staged.push({ ...update, temporary });
