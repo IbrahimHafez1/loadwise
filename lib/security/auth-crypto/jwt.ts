@@ -203,6 +203,18 @@ function isTruthinessCheck(reference: Node) {
   );
 }
 
+// `decode(token, { complete: true })` nests the claims under `payload`: `decoded.payload.exp` reads a
+// housekeeping claim, and `!decoded.payload` only tests that the claims are there.
+function completePayloadUse(reference: Node): 'claim' | 'checked' | undefined {
+  const parent = reference.parent;
+  if (!ts.isPropertyAccessExpression(parent) || parent.expression !== reference || parent.name.text !== 'payload')
+    return undefined;
+  const outer = parent.parent;
+  if (ts.isPropertyAccessExpression(outer) && outer.expression === parent && harmlessClaims.has(outer.name.text))
+    return 'claim';
+  return isTruthinessCheck(parent) ? 'checked' : undefined;
+}
+
 // 'harmless' when only housekeeping claims are read, 'trusted' when the value reaches an access
 // decision.
 function classifyDecode(call: CallExpression, scope: Node, context: SecurityRuleContext) {
@@ -224,7 +236,12 @@ function classifyDecode(call: CallExpression, scope: Node, context: SecurityRule
       claimRead = true;
       continue;
     }
-    if (isTruthinessCheck(reference)) {
+    const payloadUse = completePayloadUse(reference);
+    if (payloadUse === 'claim') {
+      claimRead = true;
+      continue;
+    }
+    if (isTruthinessCheck(reference) || payloadUse === 'checked') {
       truthinessChecked = true;
       continue;
     }

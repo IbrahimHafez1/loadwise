@@ -26,7 +26,7 @@ import type {
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
-const EVENT_REMOVE_METHODS = new Set(['off', 'removeListener', 'removeEventListener']);
+const EVENT_REMOVE_METHODS = new Set(['off', 'removeListener', 'removeEventListener', 'removeAllListeners']);
 const LIFECYCLE_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'onMounted', 'onBeforeMount']);
 const UNMOUNT_HOOKS = new Set(['onBeforeUnmount', 'onUnmounted']);
 const REQUEST_SCOPED_EMITTERS = new Set([

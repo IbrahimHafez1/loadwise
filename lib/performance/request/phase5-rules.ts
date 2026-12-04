@@ -15,6 +15,7 @@ import { isTestSource } from '../analysis/review-context.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import {
   MAX_SOURCE_DEPTH,
   freshSelectedProperty,
@@ -511,7 +512,8 @@ function runsOncePerLoop(node: Node, loop: Node): boolean {
 }
 
 function isEscapingThrow(call: CallExpression, loop: Node): boolean {
-  if (ts.isCallExpression(loop)) return false;
+  // A throw ends a synchronous array callback's whole iteration; an async callback only rejects that item.
+  if (ts.isCallExpression(loop) && isAsyncFunction(loop.arguments[0])) return false;
   const statement = ts.findAncestor(call, (node) => ts.isThrowStatement(node) || ts.isFunctionLike(node));
   if (!statement || !ts.isThrowStatement(statement)) return false;
   for (let child: Node = statement; child.parent && !ts.isFunctionLike(child); child = child.parent) {

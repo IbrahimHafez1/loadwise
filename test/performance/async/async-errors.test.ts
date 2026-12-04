@@ -243,6 +243,30 @@ emitter.on('c', async () => {
   assert.deepEqual(findings, []);
 });
 
+test('ignores a visitor registered under a predicate, which its traversal awaits', () => {
+  const findings = callbackFindings(`interface Visitor {
+  on(predicate: (key: string) => boolean, handler: (key: string) => Promise<void>): Visitor;
+}
+declare const visitor: Visitor;
+declare const emitter: any;
+const isPopulate = (key: string) => key === 'populate';
+visitor
+  .on((key) => key === 'filters', async () => {
+    await load();
+  })
+  .on(isPopulate, async () => {
+    await load();
+  });
+emitter.on('populate', async () => {
+  await load();
+});
+`);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [16],
+  );
+});
+
 test('ignores a worker thread message handler, whose crash the parent receives as an error event', () => {
   const worker = `declare const require: any;
 const { parentPort } = require('node:worker_threads');

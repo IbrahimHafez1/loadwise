@@ -119,6 +119,38 @@ test('jwt-decode-for-auth is contextual outside auth code and silent for verifie
   assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
 });
 
+test('jwt-decode-for-auth treats housekeeping reads under a complete token payload like top-level ones', () => {
+  const { typed, untyped } = lintBothWays(
+    [
+      "import jwt from 'jsonwebtoken';",
+      'export function keyForToken(token: string, keys: any[]) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  if (!decoded?.header?.kid || !decoded.payload) throw new Error("invalid");',
+      '  return keys.find((key) => key.kid === decoded.header.kid);',
+      '}',
+      'export function expiredCompleteToken(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  if (!decoded) return true;',
+      '  return decoded.payload.exp < Date.now() / 1000;',
+      '}',
+      'export function completeRole(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  return decoded.payload.role;',
+      '}',
+      'export function payloadOnlyChecked(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  return !decoded.payload;',
+      '}',
+    ].join('\n'),
+    jwtTypes,
+  );
+  assert.deepEqual(summary(typed, 'jwt-decode-for-auth'), [
+    [13, true],
+    [17, true],
+  ]);
+  assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
+});
+
 test('jwt-decode-for-auth ignores other libraries named decode and front-end files', () => {
   assert.deepEqual(
     lint(
