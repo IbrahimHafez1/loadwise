@@ -85,7 +85,13 @@ function checkTransaction(call: CallExpression, method: PropertyAccessExpression
   const client = method.expression;
   const callbackBody = callback.body;
   function visit(node: Node): void {
-    if (ts.isClassLike(node) || (ts.isFunctionLike(node) && !runsImmediately(node, context.checker))) return;
+    if (ts.isClassLike(node)) return;
+    if (ts.isFunctionLike(node)) {
+      // Parameter defaults run only when the argument is missing, so only the body is followed.
+      if ((ts.isArrowFunction(node) || ts.isFunctionExpression(node)) && runsImmediately(node, context.checker))
+        visit(node.body);
+      return;
+    }
     if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
       const queryMethod = node.expression;
       const delegate = queryMethod.expression;

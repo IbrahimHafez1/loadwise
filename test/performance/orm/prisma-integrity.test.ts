@@ -93,6 +93,7 @@ test('transaction escape follows iteration callbacks and immediately invoked fun
       const deferred = async () => { await db.stock.create({}); };
       const custom = { map: (fn: () => unknown) => fn };
       custom.map(async () => { await db.stock.create({}); });
+      ((value = db.stock.create({}).then(() => {})) => {})(Promise.resolve());
       return () => db.stock.create({});
     });
   }`),
