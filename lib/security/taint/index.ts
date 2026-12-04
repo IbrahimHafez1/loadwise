@@ -187,6 +187,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
   ): TaintResult | undefined {
     const name = propertyName(expression);
     if (name === 'length') return;
+    if (!state.summary && isGuarded(expression, expression, checker, state.sinkKind)) return;
     const accessed = ts.isPropertyAccessExpression(expression) && shapes.resolveAccessor(expression, state);
     if (accessed) return accessed;
     const receiver = next(expression.expression);
