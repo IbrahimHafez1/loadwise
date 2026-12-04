@@ -190,7 +190,7 @@ test('map preparation stays outside npm staging and resumes only from the origin
   assert.doesNotMatch(maps, /continue-on-error|inputs\.source-run-id/);
   assert.match(maps, /name: release-sentry-maps-\$\{\{ steps\.sourcemaps\.outputs\.commit \}\}/);
   assert.doesNotMatch(workflowJob(workflow, 'verify'), /build:sentry|release-sentry-maps/);
-  assert.match(workflowJob(workflow, 'release'), /needs: \[pack-smoke, editor-package, verify\]/);
+  assert.match(workflowJob(workflow, 'release'), /needs: \[pack-smoke, editor-package, verify, main-ci-green\]/);
   const sentryRelease = workflowJob(workflow, 'sentry-release');
   assert.match(sentryRelease, /needs: \[github-release, sentry-maps\]/);
   assert.match(sentryRelease, /if: >-\n      !cancelled\(\) && needs\.github-release\.result == 'success'/);

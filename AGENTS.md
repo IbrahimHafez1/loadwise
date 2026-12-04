@@ -29,3 +29,4 @@ Mode: ask
 - Never treat a corpus or benchmark scan as a rubber-stamp snapshot to overwrite `bench/corpus/scores.json` or `bench/corpus/scorecard.md`.
 - After every corpus scan, inspect all regressions, skipped/incomplete units, rules below the 80% precision floor, large finding-count deltas, and timing outliers.
 - Fix real root causes (false-positive clusters, recall drops, incomplete coverage, or performance bottlenecks) in Loadwise first as focused PRs with tests, re-verify on the corpus, and only then refresh `bench/corpus/scores.json` and `bench/corpus/scorecard.md`.
+- Never tag or publish a release from a commit whose main `check`, `codeql` or `scorecard` run is not green; fix every failed or cancelled main run first. `release.yml` enforces this with the `main-ci-green` job.
