@@ -25,7 +25,7 @@ import {
   isGlobalMethodCall,
   valueSymbol,
 } from './phase5-ast.js';
-import { enclosingText, isPerItemOutput } from './json-stringify-output.js';
+import { consoleDiagnosticCall, enclosingText, isPerItemOutput } from './json-stringify-output.js';
 import { checkUnboundedPromiseAll } from './unbounded-promise-all.js';
 import type {
   ArrowFunction,
@@ -407,8 +407,8 @@ function isEscapingThrow(node: Node, loop: Node): boolean {
   return true;
 }
 
-function precedesEscapingThrow(call: CallExpression, loop: Node): boolean {
-  const statement = ts.findAncestor(call, (node) => ts.isStatement(node) || ts.isFunctionLike(node));
+function diagnosticPrecedesEscapingThrow(call: CallExpression, loop: Node, checker: CheckerAdapter): boolean {
+  const statement = consoleDiagnosticCall(call, checker)?.parent;
   if (!statement || !ts.isExpressionStatement(statement) || !ts.isBlock(statement.parent)) return false;
   const siblings = statement.parent.statements;
   const next = siblings[siblings.indexOf(statement) + 1];
@@ -432,7 +432,7 @@ function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRule
   if (!isGlobalMethodCall(call, 'JSON', 'stringify', context.checker)) return;
   let loop = enclosingLoop(call);
   while (loop && runsOncePerLoop(call, loop)) loop = enclosingLoop(loop);
-  if (!loop || isEscapingThrow(call, loop) || precedesEscapingThrow(call, loop)) return;
+  if (!loop || isEscapingThrow(call, loop) || diagnosticPrecedesEscapingThrow(call, loop, context.checker)) return;
   const [value] = call.arguments;
   if (
     value &&

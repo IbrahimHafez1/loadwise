@@ -1,5 +1,5 @@
 import { ts } from '../engine/compiler.js';
-import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { effectiveProperty, isUnshadowedGlobal, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { identifiersByName, isGlobalMethodCall, valueSymbol } from './phase5-ast.js';
 import type { CallExpression, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
@@ -19,14 +19,21 @@ function enclosingText(node: Node): Node {
 
 const consoleOutputMethods = new Set(['debug', 'error', 'info', 'log', 'warn']);
 
+function isConsoleOutput(call: CallExpression, checker: CheckerAdapter): boolean {
+  const callee = unwrapExpression(call.expression);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    consoleOutputMethods.has(callee.name.text) &&
+    isGlobalMethodCall(call, 'console', callee.name.text, checker)
+  );
+}
+
 function isOutputArgument(value: Node, checker: CheckerAdapter): boolean {
   const parent = value.parent;
   if (!ts.isCallExpression(parent) || !parent.arguments.some((argument) => argument === value)) return false;
-  const output = parent.expression;
-  if (!ts.isPropertyAccessExpression(output)) return false;
+  const output = unwrapExpression(parent.expression);
   return (
-    OUTPUT_METHODS.has(output.name.text) ||
-    (consoleOutputMethods.has(output.name.text) && isGlobalMethodCall(parent, 'console', output.name.text, checker))
+    (ts.isPropertyAccessExpression(output) && OUTPUT_METHODS.has(output.name.text)) || isConsoleOutput(parent, checker)
   );
 }
 
@@ -97,29 +104,43 @@ function enclosingOutputValue(node: Node): Node {
   return value;
 }
 
-// A typed string slot in a call whose result is consumed can require one serialized payload per item.
-function isTypedCallOutput(value: Node, argument: Node, checker: CheckerAdapter): boolean {
-  const call = argument.parent;
-  if (!ts.isCallExpression(call) || !call.arguments.some((candidate) => candidate === argument)) return false;
-  const result = ts.isAwaitExpression(call.parent) ? call.parent : call;
+function isFetchBody(value: Node, checker: CheckerAdapter): boolean {
+  const body = outermostTypeWrapper(value);
+  const property = body.parent;
   if (
-    !ts.isVariableDeclaration(result.parent) &&
-    !ts.isReturnStatement(result.parent) &&
-    (!ts.isCallExpression(result.parent) || !result.parent.arguments.some((candidate) => candidate === result))
+    !ts.isPropertyAssignment(property) ||
+    property.initializer !== body ||
+    !ts.isObjectLiteralExpression(property.parent)
   )
     return false;
-  if (!ts.isExpression(value)) return false;
-  const expected = checker.getContextualType(value);
-  return expected !== undefined && (expected.flags & ts.TypeFlags.StringLike) !== 0;
+  const options = outermostTypeWrapper(property.parent);
+  const send = options.parent;
+  return (
+    ts.isCallExpression(send) &&
+    send.arguments[1] === options &&
+    isUnshadowedGlobal(unwrapExpression(send.expression), 'fetch', checker) &&
+    effectiveProperty(property.parent, 'body', { guardSpreadGetters: true }) === property
+  );
+}
+
+function consoleDiagnosticCall(call: CallExpression, checker: CheckerAdapter): CallExpression | undefined {
+  const argument = enclosingOutputValue(call);
+  const diagnostic = argument.parent;
+  if (
+    ts.isCallExpression(diagnostic) &&
+    diagnostic.arguments.some((candidate) => candidate === argument) &&
+    isConsoleOutput(diagnostic, checker)
+  )
+    return diagnostic;
 }
 
 // Serialization that forms each item's output cannot move out of the loop.
 function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapter): boolean {
   const value = enclosingText(call);
-  if (isQueryParameter(value)) return true;
+  if (isQueryParameter(value) || isFetchBody(value, checker)) return true;
   const output = enclosingOutputValue(call);
   const parent = output.parent;
-  if (isOutputArgument(output, checker) || isTypedCallOutput(value, output, checker)) return true;
+  if (isOutputArgument(output, checker)) return true;
   if (ts.isVariableDeclaration(parent) && parent.initializer === output) return isSavedForOutput(parent, checker);
   if (!ts.isCallExpression(loop) || !ts.isPropertyAccessExpression(loop.expression)) return false;
   if (!MAPPING_METHODS.has(loop.expression.name.text)) return false;
@@ -135,4 +156,4 @@ function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapt
   return ts.isReturnStatement(parent) && ts.findAncestor(parent, ts.isFunctionLike) === callback;
 }
 
-export { enclosingText, isPerItemOutput };
+export { consoleDiagnosticCall, enclosingText, isPerItemOutput };

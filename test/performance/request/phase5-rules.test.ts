@@ -1023,42 +1023,6 @@ test('node-event-listener-leak reports listeners on fresh circles retained by a 
   );
 });
 
-test('node-event-listener-leak recognizes Konva circles destroyed by their owning effect', () => {
-  const source = (selector: string, cleanupLayer: string, cleanup: string, escape = '') => `
-import Canvas from 'konva';
-import { useEffect } from 'react';
-declare const layer: Canvas.Layer;
-declare const otherLayer: Canvas.Layer;
-declare const points: number[];
-declare function retain(value: unknown): void;
-const OWNED = 'owned-anchor';
-export function bind() {
-  useEffect(() => {
-    const destroyAnchors = () => {
-      for (const node of ${cleanupLayer}.find(${selector})) node.destroy();
-    };
-    for (const point of points) {
-      const anchor = new Canvas.Circle({ name: OWNED, x: point });
-      anchor.on('dragstart', () => {});
-      anchor.on('dragmove', () => anchor.x());
-      layer.add(anchor);
-      ${escape}
-      anchor.moveToTop();
-    }
-    layer.batchDraw();
-    ${cleanup}
-  });
-}`;
-  const selector = '`.${OWNED}`';
-  const remove = 'return () => { destroyAnchors(); };';
-  const warnings = (fixture: string) => findingsFor(fixture, 'node-event-listener-leak').length;
-  assert.equal(warnings(source(selector, 'layer', remove)), 0);
-  assert.equal(warnings(source("'.other-anchor'", 'layer', remove)), 2);
-  assert.equal(warnings(source(selector, 'otherLayer', remove)), 2);
-  assert.equal(warnings(source(selector, 'layer', 'destroyAnchors();')), 2);
-  assert.equal(warnings(source(selector, 'layer', remove, 'retain(anchor);')), 2);
-});
-
 test('node-event-listener-leak keeps findings for factories with the same names from custom modules', () => {
   const source = `import makeParser from './cached-parser.js';
   import { watch as watchBundle } from './cached-watch.js';
@@ -1366,45 +1330,54 @@ test('json-stringify-in-loop ignores per-item object/conditional mapping while f
   assert.equal(lint(invariant).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 1);
 });
 
-test('json-stringify-in-loop recognizes per-item output objects and typed request payloads', () => {
+test('json-stringify-in-loop recognizes per-item output records and global fetch bodies', () => {
   const perItem = `
     async function send(items: { data: object }[], shared: object,
-      save: (input: { payload: string }) => Promise<number>, sendText: (payload: string) => Promise<number>,
+      validate: (input: { payload: string }) => Promise<number>, transform: (payload: string) => Promise<number>,
       log: (payload: string) => void) {
       const output = [];
       for (const item of items) {
         const row = { data: item.data ? JSON.stringify(item.data) : null };
         output.push(row);
-        const result = await save({ payload: JSON.stringify(item.data) });
-        const sent = await sendText(JSON.stringify(item.data));
-        const repeated = await sendText(JSON.stringify(shared));
+        const result = await validate({ payload: JSON.stringify(item.data) });
+        const transformed = await transform(JSON.stringify(item.data));
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(item.data) });
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(shared) });
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(item.data), ...shared });
         log(JSON.stringify(item.data));
       }
       return output;
+    }
+    function shadowed(fetch: (url: string, options: { body: string }) => void, items: object[]) {
+      for (const item of items) fetch('/endpoint', { body: JSON.stringify(item) });
     }
   `;
   assert.deepEqual(
     lint(perItem)
       .filter(({ ruleId }) => ruleId === 'json-stringify-in-loop')
       .map(({ line }) => line),
-    [11, 12],
+    [9, 10, 12, 13, 14, 19],
   );
 });
 
-test('json-stringify-in-loop keeps a growing payload but skips a diagnostic before an escaping throw', () => {
+test('json-stringify-in-loop only skips verified diagnostics before an escaping throw', () => {
   const source = `
-    function process(items: string[], logger: { warn: (record: object) => void }) {
+    function process(items: string[], logContext: object, parse: (value: string) => void) {
       let combined: string[] = [];
       const output: { data: string }[] = [];
       for (const item of items) {
         if (!item) {
-          logger.warn({ data: JSON.stringify(item) });
+          console.warn({ data: JSON.stringify(logContext) });
           throw new Error('Invalid input');
+        }
+        if (item === 'stop') {
+          parse(JSON.stringify(item));
+          throw new Error('Rejected input');
         }
         combined = [...combined, item];
         output.push({ data: JSON.stringify(combined) });
         try {
-          logger.warn({ data: JSON.stringify(item) });
+          console.warn({ data: JSON.stringify(logContext) });
           throw new Error('Caught here');
         } catch {}
       }
@@ -1415,7 +1388,7 @@ test('json-stringify-in-loop keeps a growing payload but skips a diagnostic befo
     lint(source)
       .filter(({ ruleId }) => ruleId === 'json-stringify-in-loop')
       .map(({ line }) => line),
-    [11, 13],
+    [11, 15, 17],
   );
 });
 

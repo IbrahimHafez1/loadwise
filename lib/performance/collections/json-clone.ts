@@ -124,9 +124,14 @@ function isProjectionGuard(condition: Expression, parameter: string): boolean {
 
 // A local projection of an aggregation key preserves its wire value; a helper constructing a
 // fresh object does not. Only recognize direct reads guarded by tests that cannot replace the key.
-function mongoGroupInput(value: Expression, checker: CheckerAdapter): Expression {
+function mongoGroupInput(value: Expression, type: TypeAdapter, checker: CheckerAdapter): Expression {
   const candidate = unwrapExpression(value);
-  if (!ts.isCallExpression(candidate) || candidate.arguments.length !== 1 || !ts.isIdentifier(candidate.expression))
+  if (
+    !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) ||
+    !ts.isCallExpression(candidate) ||
+    candidate.arguments.length !== 1 ||
+    !ts.isIdentifier(candidate.expression)
+  )
     return candidate;
   const declaration = checker.getSymbolAtLocation(candidate.expression)?.valueDeclaration;
   if (
@@ -164,8 +169,8 @@ function mongoGroupInput(value: Expression, checker: CheckerAdapter): Expression
   return guarded ? unwrapExpression(candidate.arguments[0]) : candidate;
 }
 
-function isMongoGroupSerialization(node: Node, value: Expression, checker: CheckerAdapter): boolean {
-  const groupId = mongoGroupInput(value, checker);
+function isMongoGroupSerialization(node: Node, value: Expression, type: TypeAdapter, checker: CheckerAdapter): boolean {
+  const groupId = mongoGroupInput(value, type, checker);
   if (!ts.isPropertyAccessExpression(groupId) || groupId.name.text !== '_id') return false;
   const inAggregationResult = ts.findAncestor(node, (parent) => {
     if (
@@ -234,10 +239,11 @@ function check(node: Node, context: PerformanceRuleContext): void {
     (!context.isRepeated(node) || isOneOffPath(node) || isModuleInitialization(node, context.checker))
   )
     return;
+  const inputType = context.checker.getTypeAtLocation(input);
   if (
-    hasSerializer(context.checker.getTypeAtLocation(input), context.checker) ||
+    hasSerializer(inputType, context.checker) ||
     hasConversionComment(node) ||
-    isMongoGroupSerialization(node, input, context.checker)
+    isMongoGroupSerialization(node, input, inputType, context.checker)
   )
     return;
   context.report(node, RULE_ID, MESSAGE);

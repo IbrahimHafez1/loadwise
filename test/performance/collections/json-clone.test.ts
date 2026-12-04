@@ -139,6 +139,23 @@ test('keeps BSON group projection quiet without exempting helpers that create pl
   );
 });
 
+test('reports cloning a known plain-data property projected from a MongoDB group key', () => {
+  const findings = check(`
+    import type { PipelineStage } from 'mongoose';
+    type GroupId = { field: { id: string } };
+    declare const rows: { aggregate(pipeline: PipelineStage[]): Promise<Array<{ _id: GroupId }>> };
+    const project = (id: GroupId) => {
+      return id.field;
+    };
+    export function result() {
+      return rows.aggregate([]).then(items =>
+        items.map(item => JSON.parse(JSON.stringify(project(item._id)))),
+      );
+    }
+  `);
+  assert.equal(findings.length, 1);
+});
+
 test('reports bracket members and a stringified const parsed once', () => {
   const findings = check(
     [
