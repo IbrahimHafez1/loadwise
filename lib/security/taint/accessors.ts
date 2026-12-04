@@ -257,7 +257,7 @@ function shadows(fn: Node, name: string): boolean {
       return;
     }
     if (ts.isVariableDeclaration(node)) {
-      const isVar = !(ts.getCombinedNodeFlags(node) & ts.NodeFlags.BlockScoped);
+      const isVar = !(node.parent.flags & ts.NodeFlags.BlockScoped);
       if ((isVar || direct) && bindsName(node.name, name)) declared = true;
     }
     if (ts.isClassDeclaration(node) && direct && node.name?.text === name) declared = true;

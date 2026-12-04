@@ -51,7 +51,7 @@ function provablyEmpty(receiver: Expression, checker: CheckerAdapter): boolean {
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
   const initializer = strip(declaration.initializer);
   if (!initializer || !ts.isArrayLiteralExpression(initializer) || initializer.elements.length > 0) return false;
-  if (!(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)) return false;
+  if (!(declaration.parent.flags & ts.NodeFlags.Const)) return false;
   let onlyIterated = true;
   (function visit(child: Node): void {
     if (!onlyIterated) return;
