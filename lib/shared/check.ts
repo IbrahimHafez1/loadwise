@@ -450,20 +450,21 @@ async function runCheck(
       options.settings.filename ?? path.join(directory, configFileName),
       options.baselineOptions.baseline && resolveBaselineFile(options.baselineOptions.baseline, directory),
     ];
+    let validInheritedFiles: readonly string[] = [];
     return watchCheck({
       args: scanArgs,
       directory,
       format: format === 'json' ? 'json' : 'text',
       dependencyFiles: inputFiles.filter((item): item is string => typeof item === 'string'),
       inheritedConfigFiles: () => {
+        const attempted: string[] = [];
         try {
-          const files: string[] = [];
-          const loaded = loadConfig({ directory, explicit: options.values.config });
-          for (let parent = loaded?.parent; parent; parent = parent.parent) files.push(parent.filename);
-          return files;
+          loadConfig({ directory, explicit: options.values.config, onParent: (filename) => attempted.push(filename) });
+          validInheritedFiles = attempted;
+          return attempted;
         } catch {
-          // Keep watching the last valid chain. The scan emits the configuration error.
-          return undefined;
+          // Preserve the last valid chain and keep watching new parents so their repair triggers a scan.
+          return [...validInheritedFiles, ...attempted];
         }
       },
     });

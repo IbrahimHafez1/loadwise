@@ -10,7 +10,7 @@ interface WatchInput {
   directory: string;
   format: 'text' | 'json';
   dependencyFiles: readonly string[];
-  inheritedConfigFiles?: () => readonly string[] | undefined;
+  inheritedConfigFiles?: () => readonly string[];
 }
 
 const settleMilliseconds = 150;

@@ -639,4 +639,15 @@ test('watch refreshes when an inherited config outside the project changes', { t
   assert.deepEqual((await report()).accessibility.findings, []);
   fs.writeFileSync(path.join(root, 'other.json'), '{}');
   assert.equal((await report()).accessibility.findings[0]?.ruleId, 'a11y-img-missing-alt');
+
+  fs.writeFileSync(path.join(directory, 'loadwise.config.json'), '{"extends":"../missing.json"}');
+  assert.match((await report()).watchError, /without a JSON report/);
+  fs.writeFileSync(path.join(root, 'missing.json'), '{"rules":{"a11y-img-missing-alt":"off"}}');
+  assert.deepEqual((await report()).accessibility.findings, []);
+
+  fs.writeFileSync(path.join(root, 'invalid.json'), '{"rules":');
+  fs.writeFileSync(path.join(root, 'missing.json'), '{"extends":"./invalid.json"}');
+  assert.match((await report()).watchError, /without a JSON report/);
+  fs.writeFileSync(path.join(root, 'invalid.json'), '{}');
+  assert.equal((await report()).accessibility.findings[0]?.ruleId, 'a11y-img-missing-alt');
 });

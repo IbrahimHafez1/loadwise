@@ -184,9 +184,9 @@ function readInheritedEditorConfig(identity: string): string {
 function loadConfigChain(
   filename: string,
   visited: Set<string>,
-  getEditorRoot?: () => string,
-  source?: string,
+  options: { getEditorRoot?: () => string; source?: string; onParent?: (filename: string) => void },
 ): LoadedConfig {
+  const { getEditorRoot, source, onParent } = options;
   let identity: string | undefined;
   if (visited.size && getEditorRoot) {
     try {
@@ -204,13 +204,16 @@ function loadConfigChain(
     source ?? (identity ? readInheritedEditorConfig(identity) : readConfigFile(filename)),
   );
   if (parsed.parentPath || visited.size) recordConfig(visited, identity ?? fs.realpathSync.native(filename), filename);
-  const parent = parsed.parentPath ? loadConfigChain(parsed.parentPath, visited, getEditorRoot) : undefined;
+  if (parsed.parentPath) onParent?.(parsed.parentPath);
+  const parent = parsed.parentPath
+    ? loadConfigChain(parsed.parentPath, visited, { getEditorRoot, onParent })
+    : undefined;
   return parseLocalConfig(parsed, parent);
 }
 
 function loadEditorConfigFile(filename: string, source: string, directory: string): LoadedConfig {
   let root: string | undefined;
-  return loadConfigChain(filename, new Set(), () => (root ??= editorPolicyRoot(directory)), source);
+  return loadConfigChain(filename, new Set(), { getEditorRoot: () => (root ??= editorPolicyRoot(directory)), source });
 }
 
 type ReadEditorParent = (filename: string) => Promise<{ identity: string; source: string }>;
@@ -330,17 +333,19 @@ function loadConfig({
   directory,
   explicit,
   editorDirectory = isEditorScan() ? directory : undefined,
+  onParent,
 }: {
   directory: string;
   explicit?: string;
   editorDirectory?: string;
+  onParent?: (filename: string) => void;
 }): LoadedConfig | undefined {
   const filename = explicit === undefined ? path.join(directory, configFileName) : path.resolve(explicit);
   if (explicit === undefined && !fs.statSync(filename, { throwIfNoEntry: false })?.isFile()) return undefined;
   let editorRoot: string | undefined;
   const getEditorRoot =
     editorDirectory === undefined ? undefined : () => (editorRoot ??= editorPolicyRoot(editorDirectory));
-  return loadConfigChain(filename, new Set(), getEditorRoot);
+  return loadConfigChain(filename, new Set(), { getEditorRoot, onParent });
 }
 
 function levelOf(setting: RuleSetting | undefined): string | undefined {
