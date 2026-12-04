@@ -817,6 +817,59 @@ test('dom-layout-thrashing reports a layout read next to a DOM write in one loop
   assert.equal(only(source, 'dom-layout-thrashing', 'layout.ts').length, 1);
 });
 
+test('dom-layout-thrashing makes a measured text binary probe contextual without hiding routine thrashing', async () => {
+  const source = `export function locate(text: string, x: number, other: HTMLElement) {
+    const probe = document.createElement('span');
+    let lo = 0;
+    let hi = text.length;
+    let result = 0;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      probe.textContent = text.substring(0, mid);
+      const measured = probe.getBoundingClientRect().width;
+      if (measured <= x) {
+        result = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return result;
+  }`;
+  const [probe] = only(source, 'dom-layout-thrashing', 'layout.ts');
+  assert.match(requireContextualReason(probe), /measurement selects the next/);
+  if (process.env.PERF_CHECK_TEST_NATIVE === '1') {
+    const { withNativeFixture } = await import('../native-fixture.js');
+    withNativeFixture(
+      'layout.ts',
+      { 'layout.ts': source },
+      (program, file) => {
+        const reasons: (string | undefined)[] = [];
+        const context = createRuleContext(program, {
+          report(_node, rule, _message, reason) {
+            if (rule === 'dom-layout-thrashing') reasons.push(reason);
+          },
+        });
+        checkFrontendFile(file, context);
+        assert.equal(reasons.length, 1);
+        assert.match(reasons[0] ?? '', /measurement selects the next/);
+      },
+      ['es2022', 'dom'],
+    );
+  }
+  for (const variant of [
+    source.replace('lo = mid + 1', 'lo = mid'),
+    source.replace('measured <= x', 'mid <= x'),
+    source.replace('probe.getBoundingClientRect()', 'other.getBoundingClientRect()'),
+    source.replace('const measured', 'other.style.width = "1px"; const measured'),
+    source.replace('let result = 0;', 'let result = 0; hi = Infinity;'),
+  ]) {
+    const [firm] = only(variant, 'dom-layout-thrashing', 'layout.ts');
+    assert.ok(firm);
+    assert.equal(firm.contextualReason, undefined);
+  }
+});
+
 test('dom-layout-thrashing reports a nested loop once and ignores non-DOM writes', () => {
   const nested =
     'export function f(rows: HTMLElement[][]) { for (const row of rows) { for (const el of row) { el.classList.add(String(el.clientHeight)); } } }';
