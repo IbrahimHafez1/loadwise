@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { gitRootFromExecutable, buildCleanupScript } from './windows-orphans-script.js';
 
-const cleanupTimeoutMs = 10_000;
+const gitLookupTimeoutMs = 10_000;
+const cleanupTimeoutMs = 20_000;
 /** The Git installation that `git` resolves to on PATH, or undefined when it cannot be determined. */
 function findGitRoot(): string | undefined {
   const whereExecutable = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'where.exe');
@@ -11,7 +12,7 @@ function findGitRoot(): string | undefined {
     encoding: 'utf8',
     stdio: ['ignore', 'pipe', 'ignore'],
     windowsHide: true,
-    timeout: cleanupTimeoutMs,
+    timeout: gitLookupTimeoutMs,
   });
   const firstMatch = lookup.stdout?.split(/\r?\n/).find((line) => line.trim() !== '');
   return firstMatch ? gitRootFromExecutable(firstMatch.trim()) : undefined;

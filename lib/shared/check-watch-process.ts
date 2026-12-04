@@ -6,6 +6,7 @@ import { errorCode } from './system/error-code.js';
 
 const shutdownMilliseconds = 3000;
 const groupPollMilliseconds = 100;
+const windowsTreeShutdownMilliseconds = 10_000;
 
 function signalProcessGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
   try {
@@ -36,7 +37,7 @@ function killWindowsTree(pid: number): boolean {
   const stopped = spawnSync(taskkill, ['/pid', String(pid), '/t', '/f'], {
     stdio: 'ignore',
     windowsHide: true,
-    timeout: shutdownMilliseconds,
+    timeout: windowsTreeShutdownMilliseconds,
   });
   return stopped.status === 0;
 }

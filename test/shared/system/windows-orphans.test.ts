@@ -97,7 +97,10 @@ test('the cleanup script rejects children created after any parent was stopped',
   const script = buildCleanupScript(42, new Date(0), new Date(1000), 'C:\\Git');
   // A stopped process keeps its entry so genuine children stay findable, but records when it was stopped.
   assert.match(script, /\$ended = @\{ \$leader = \$endedAt \}/);
-  assert.match(script, /\$ended\[\[int\]\$process\.ProcessId\] = Get-Date/);
+  assert.match(
+    script,
+    /Stop-Process -InputObject \$live[^\n]*\n\s*\$live\.WaitForExit\(\)[\s\S]*?\$ended\[\[int\]\$process\.ProcessId\] = Get-Date/,
+  );
   assert.match(script, /\$parentEnded = \$ended\[\[int\]\$process\.ParentProcessId\]/);
   assert.match(script, /\$process\.CreationDate -ge \$parentEnded\) \{ continue \}/);
 });

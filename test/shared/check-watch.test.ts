@@ -503,14 +503,16 @@ test(
   'Windows tree shutdown reaches a worker descendant with its own pipes',
   {
     skip: process.platform !== 'win32',
-    timeout: 15000,
+    timeout: 30_000,
   },
   async (context) => {
+    // Keep both processes alive through taskkill and the descendant exit check.
+    const fixtureLifetimeMs = 20_000;
     const script = [
       "const { spawn } = require('node:child_process');",
-      'const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 6500)"], { stdio: "pipe", windowsHide: true });',
+      `const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${fixtureLifetimeMs})"], { stdio: "pipe", windowsHide: true });`,
       "process.stdout.write(String(child.pid) + '\\n');",
-      'setTimeout(() => {}, 7000);',
+      `setTimeout(() => {}, ${fixtureLifetimeMs});`,
     ].join('\n');
     const worker = spawn(process.execPath, ['-e', script], {
       env: { ...process.env, NODE_OPTIONS: '' },

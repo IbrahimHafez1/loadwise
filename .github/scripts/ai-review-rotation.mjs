@@ -3,7 +3,6 @@
 // one failed, hit a quota or posted nothing in time. See CONTRIBUTING.md, "Automatic AI review".
 //
 // To add a reviewer, append an entry to REVIEWERS. To switch one off, set `enabled: false`.
-import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const MARKER_PREFIX = '<!-- ai-review-rotation:v1 ';
@@ -353,16 +352,19 @@ export async function runRotation({
 }
 
 async function main() {
-  const event = JSON.parse(fs.readFileSync(process.env.GITHUB_EVENT_PATH, 'utf8'));
   const repository = process.env.GITHUB_REPOSITORY;
   const client = createClient({ token: process.env.GITHUB_TOKEN, repository });
+  const prNumber = Number(process.env.REVIEW_PR_NUMBER);
+  if (!Number.isSafeInteger(prNumber) || prNumber < 1) throw new Error('A valid REVIEW_PR_NUMBER is required.');
+  const pull = await client.getPull(prNumber);
+  if (pull.head.repo?.full_name !== repository || !isEligible(pull)) return;
   // A personal or app token makes triggers come from a real user, which reviewers that ignore bots require.
   const triggerToken = process.env.AI_REVIEW_TRIGGER_TOKEN || process.env.GITHUB_TOKEN;
   const triggerClient = createClient({ token: triggerToken, repository });
   const state = await runRotation({
     client,
     triggerClient,
-    prNumber: event.pull_request.number,
+    prNumber,
     log: (message) => console.log(message),
   });
   if (state.status === 'exhausted') process.exitCode = 1;
