@@ -106,6 +106,7 @@ function findMigrations(positionals: string[], dialect: MigrationDialect | undef
       `Skipped ${skipped} migrations: only Postgres, MySQL, SQLite, and SQL Server migrations are checked.`,
     );
   }
+  for (const note of found.notes) console.error(note);
   const { migrations, skippedExternal } = readMigrations(found.files, cwd, positionals);
   for (const [dialect, count] of skippedExternal) {
     const label = migrationDialectLabels[dialect];

@@ -1082,7 +1082,11 @@ test('when Copilot runs its own hook and the Claude hook together, the Copilot a
 });
 
 for (const [host, nativeFile, payload] of [
-  ['Cursor', '.cursor/hooks.json', { tool_name: 'Edit', tool_input: { file_path: 'src/a.ts' }, cursor_version: '2.0' }],
+  [
+    'Grok Build',
+    '.cursor/hooks.json',
+    { tool_name: 'Edit', tool_input: { file_path: 'src/a.ts' }, cursor_version: '2.0' },
+  ],
   ['Copilot', '.github/hooks/loadwise.json', { toolName: 'edit', toolArgs: { path: 'src/a.ts' } }],
 ] as const) {
   test(`the Claude mode answers a ${host} payload unless ${nativeFile} holds the Loadwise hook`, async (context) => {

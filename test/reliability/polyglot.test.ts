@@ -127,6 +127,51 @@ def immutable(items=()):
 });
 
 test(
+  'Python mutable defaults named as caches are deliberate, other names are reported',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'caches.py': `def fib(n, memo={}):
+    memo[n] = n
+
+def lookup(key, cache={}):
+    cache.setdefault(key, 1)
+
+def private(key, _cache={}):
+    _cache[key] = 1
+
+def private_memo(key, _memo={}):
+    _memo[key] = 1
+
+def prefixed(key, memo_results={}):
+    memo_results[key] = 1
+
+def suffixed(key, result_cache={}):
+    result_cache[key] = 1
+
+def walk(node, seen={}):
+    seen[node] = True
+
+def visit(node, visited=[]):
+    visited.append(node)
+
+def similar(key, memory={}):
+    memory[key] = 1
+
+def cached(key, cached_values={}):
+    cached_values[key] = 1
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'caches.py:20:python-mutated-mutable-default',
+      'caches.py:23:python-mutated-mutable-default',
+      'caches.py:26:python-mutated-mutable-default',
+      'caches.py:29:python-mutated-mutable-default',
+    ]);
+  },
+);
+
+test(
   'Python mutable default review follows unpacking and only guaranteed loop rebinds',
   nativeOnly,
   async (context) => {
@@ -1735,6 +1780,19 @@ class Service {
         task = other;
         return task.Result;
     }
+    async Task<int> Sum(Task<int> first, Task<int> second) {
+        await Task.WhenAll(first, second);
+        var total = first.Result;
+        return total + second.Result;
+    }
+    async Task<int> SumConfigured(Task<int> first, Task<int> second) {
+        await Task.WhenAll(first, second).ConfigureAwait(false);
+        return first.Result + second.Result;
+    }
+    async Task<int> PartlyAwaited(Task<int> first, Task<int> second) {
+        await Task.WhenAll(first);
+        return second.Result;
+    }
 }
 `,
     'Alias.cs': `using System.Threading.Tasks;
@@ -1759,6 +1817,7 @@ class BlockingTests {
     'Service.cs:6:csharp-sync-task-wait-in-async',
     'Service.cs:9:csharp-sync-task-wait-in-async',
     'Service.cs:27:csharp-sync-task-wait-in-async',
+    'Service.cs:40:csharp-sync-task-wait-in-async',
   ]);
 });
 

@@ -1,4 +1,5 @@
 import { containsPlaceholder, createOperation } from './operations.js';
+import { sqliteStatementEnd } from '../sql/local-statements.js';
 import type { OffsetMapper, SqlExtraction } from '../types/migration-extraction.js';
 import type { MigrationOperation, OperationInit } from '../types/migration-operations.js';
 
@@ -20,7 +21,9 @@ const recognizedPragmas = new Set(['FOREIGN_KEYS', 'DEFER_FOREIGN_KEYS', 'FOREIG
 function sqlitePragma(tokens: Token[]): StatementFields | undefined {
   const nameIndex = tokens[2]?.text === '.' && tokens[1]?.name ? 3 : 1;
   const name = tokens[nameIndex]?.name?.toUpperCase();
-  if (!name || !recognizedPragmas.has(name)) return;
+  if (!name) return;
+  // Other pragmas, such as journal_mode or user_version, configure the connection or file, not rows.
+  if (!recognizedPragmas.has(name)) return { kind: 'other' };
   if (name === 'FOREIGN_KEY_CHECK') {
     const database = nameIndex === 1 ? 'main' : tokens[1].name;
     return tokens.length === nameIndex + 1 ? { kind: 'other', sqliteForeignKeyCheck: database } : { kind: 'other' };
@@ -122,12 +125,43 @@ function sqliteAlter(tokens: Token[]): StatementFields | undefined {
     return { ...identity, kind: 'add-column' };
 }
 
+// `name, name, ...` from `start` up to `end`, folded for comparison, or undefined for anything else.
+function plainColumns(tokens: Token[], start: number, end: number): string[] | undefined {
+  const columns: string[] = [];
+  if ((end - start) % 2 === 0) return;
+  for (let index = start; index < end; index += 2) {
+    const name = tokens[index]?.name;
+    if (!name || (index + 1 < end && tokens[index + 1].text !== ',')) return;
+    columns.push(name.replaceAll(/[A-Z]/g, (letter) => letter.toLowerCase()));
+  }
+  return columns.length > 0 && new Set(columns).size === columns.length ? columns : undefined;
+}
+
+// `INSERT INTO new (a, b) SELECT a, b FROM old`, as Prisma and drizzle-kit write table rebuilds.
+function sqliteNamedCopy(tokens: Token[], target: { table: string; tableSchema?: string; next: number }) {
+  const listEnd = afterColumns(tokens, target.next);
+  if (listEnd === undefined || !keyword(tokens, listEnd, 'SELECT')) return;
+  const destination = plainColumns(tokens, target.next + 1, listEnd - 1);
+  const fromIndex = tokens.findIndex((token, index) => index > listEnd && token.word === 'FROM');
+  const projection = fromIndex === -1 ? undefined : plainColumns(tokens, listEnd + 1, fromIndex);
+  const source = fromIndex === -1 ? undefined : relation(tokens, fromIndex + 1);
+  if (!destination || !projection || !source || source.next !== tokens.length) return;
+  if (destination.join('\0') !== projection.join('\0')) return;
+  return {
+    kind: 'data' as const,
+    table: target.table,
+    tableSchema: target.tableSchema,
+    sqliteCopyFrom: { table: source.table, tableSchema: source.tableSchema },
+    sqliteCopyNamesColumns: true,
+  };
+}
+
 function sqliteCopy(tokens: Token[]): StatementFields {
   if (!keyword(tokens, 0, 'INSERT', 'INTO')) return { kind: 'data' };
   const target = relation(tokens, 2);
   if (!target) return { kind: 'data' };
   const select = target.next;
-  // An explicit destination list can reorder values or discard them through duplicate names.
+  if (tokens[select]?.text === '(') return sqliteNamedCopy(tokens, target) ?? { kind: 'data' };
   if (!keyword(tokens, select, 'SELECT')) return { kind: 'data' };
   // A named projection cannot establish that every source column survives the rebuild.
   if (tokens[select + 1]?.text !== '*' || !keyword(tokens, select + 2, 'FROM')) return { kind: 'data' };
@@ -172,6 +206,24 @@ function sqliteSavepoint(tokens: Token[]): StatementFields | undefined {
   };
 }
 
+// Statements that keep table rows intact: indexes, views and triggers, and database maintenance.
+function sqliteSchemaObject(tokens: Token[]): StatementFields | undefined {
+  const temporary = keyword(tokens, 1, 'TEMP') || keyword(tokens, 1, 'TEMPORARY') ? 1 : 0;
+  if (keyword(tokens, 0, 'CREATE') && keyword(tokens, 1 + temporary, 'VIEW')) {
+    return tokens.some((token) => token.word === 'AS') ? { kind: 'other' } : undefined;
+  }
+  // Trigger bodies may only insert, update, delete or select rows.
+  if (keyword(tokens, 0, 'CREATE') && keyword(tokens, 1 + temporary, 'TRIGGER')) {
+    return tokens.at(-1)?.word === 'END' ? { kind: 'other' } : undefined;
+  }
+  for (const objectType of ['INDEX', 'VIEW', 'TRIGGER']) {
+    if (!keyword(tokens, 0, 'DROP', objectType)) continue;
+    const target = relation(tokens, keyword(tokens, 2, 'IF', 'EXISTS') ? 4 : 2);
+    return target?.next === tokens.length ? { kind: 'other' } : undefined;
+  }
+  if (/^(?:VACUUM|ANALYZE|REINDEX)$/.test(tokens[0]?.word ?? '')) return { kind: 'other' };
+}
+
 function statement(tokens: Token[]): StatementFields | undefined {
   if (keyword(tokens, 0, 'CREATE', 'TABLE')) return sqliteCreate(tokens, 2);
   if (keyword(tokens, 0, 'CREATE', 'TEMP', 'TABLE') || keyword(tokens, 0, 'CREATE', 'TEMPORARY', 'TABLE')) {
@@ -194,13 +246,14 @@ function statement(tokens: Token[]): StatementFields | undefined {
   if (keyword(tokens, 0, 'PRAGMA')) return sqlitePragma(tokens);
   if (keyword(tokens, 0, 'CREATE', 'INDEX')) return sqliteIndex(tokens, 2);
   if (keyword(tokens, 0, 'CREATE', 'UNIQUE', 'INDEX')) return sqliteIndex(tokens, 3);
-  return sqliteSavepoint(tokens);
+  return sqliteSchemaObject(tokens) ?? sqliteSavepoint(tokens);
 }
 
 function extractSqlite(sql: string, file: string, mapOffset: OffsetMapper): SqlExtraction {
   const operations: MigrationOperation[] = [];
   let tokens: Token[] = [];
   let invalid = false;
+  let endsStatement = sqliteStatementEnd();
   const flush = (end: number) => {
     if (!tokens.length) return;
     const start = tokens[0].offset;
@@ -210,21 +263,15 @@ function extractSqlite(sql: string, file: string, mapOffset: OffsetMapper): SqlE
     operations.push(createOperation({ file, sql: text, dynamic, ...mapOffset(start), kind: 'unparsed', ...fields }));
     tokens = [];
     invalid = false;
+    endsStatement = sqliteStatementEnd();
   };
   for (const match of sql.matchAll(sqlTokens)) {
     const [text, trivia, identifier, literal, rawWord, punctuation] = match;
     if (trivia) continue;
     const offset = match.index;
     invalid ||= Boolean(punctuation && ('"\'`[]'.includes(punctuation) || sql.startsWith('/*', offset)));
-    if (text === ';') {
-      // Trigger bodies contain statement terminators. An unsupported trigger makes the remainder
-      // of this SQL literal unsafe to split into statements.
-      if (
-        keyword(tokens, 0, 'CREATE', 'TRIGGER') ||
-        keyword(tokens, 0, 'CREATE', 'TEMP', 'TRIGGER') ||
-        keyword(tokens, 0, 'CREATE', 'TEMPORARY', 'TRIGGER')
-      )
-        break;
+    // Semicolons inside a trigger body do not end the CREATE TRIGGER statement.
+    if (endsStatement(text)) {
       flush(offset);
       continue;
     }

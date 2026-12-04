@@ -139,6 +139,21 @@ test('SQLite explains local SELECTs read-only and flags only the proven large un
   assert.deepEqual(fs.readFileSync(filename), bytes);
 });
 
+test('SQLite reports a file that is not a database as a usage error', async (context) => {
+  const root = temporaryDirectory(context);
+  const filename = path.join(root, 'notes.sqlite');
+  const queries = path.join(root, 'queries.sql');
+  fs.writeFileSync(filename, 'plain text, not a SQLite database\n'.repeat(64));
+  fs.writeFileSync(queries, 'SELECT 1;\n');
+  const errors: string[] = [];
+  const code = await run(['--engine', 'sqlite', '--sqlite-file', filename, '--queries', queries], {
+    stdout: () => {},
+    stderr: (line) => errors.push(line),
+  });
+  assert.equal(code, 2);
+  assert.deepEqual(errors, ['Could not read the SQLite database file. Check that it is a readable SQLite database.']);
+});
+
 function postgresResponses({
   serverInfo = {},
   extensions = ['pg_stat_statements', 'hypopg', 'plpgsql'],

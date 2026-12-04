@@ -33,7 +33,7 @@ function transactionOutcomes(operations: MigrationOperation[]): Map<number, Tran
   return outcomes;
 }
 
-function copiesRowsBeforeSwap(operations: MigrationOperation[], index: number): boolean {
+function copiesRowsBeforeSwap(operations: MigrationOperation[], index: number, namedColumns: boolean): boolean {
   const created = operations[index - 2];
   const copied = operations[index - 1];
   const original = operations[index];
@@ -42,7 +42,8 @@ function copiesRowsBeforeSwap(operations: MigrationOperation[], index: number): 
     created?.kind !== 'create-table' ||
     created.createIfAbsent ||
     swapped?.kind !== 'rename-table' ||
-    !copied?.sqliteTableKeys
+    !copied?.sqliteTableKeys ||
+    Boolean(copied.sqliteCopyNamesColumns) !== namedColumns
   )
     return false;
   if (created.sqliteMayDiscardRows) return false;
@@ -59,7 +60,17 @@ function copiesRowsBeforeSwap(operations: MigrationOperation[], index: number): 
   );
 }
 
-function checkSqliteUnit({ operations }: MigrationUnit): MigrationFinding[] {
+// Prisma and drizzle-kit rebuild tables this way, without an explicit transaction or foreign_key_check.
+const namedRebuildReason =
+  'This drop is part of a table rebuild that copies every row into the replacement before swapping it in. Columns left out of the copy are discarded.';
+
+function checkSqliteUnit(unit: MigrationUnit): MigrationFinding[] {
+  const findings = sqliteUnitFindings(unit);
+  for (const finding of findings) finding.dialect = 'sqlite';
+  return findings;
+}
+
+function sqliteUnitFindings({ operations }: MigrationUnit): MigrationFinding[] {
   const outcomes = transactionOutcomes(operations);
   const findings: MigrationFinding[] = [];
   operations.forEach((operation, index) => {
@@ -88,7 +99,7 @@ function checkSqliteUnit({ operations }: MigrationUnit): MigrationFinding[] {
       check &&
       check.index > index + 1 &&
       tableKey(table, 'sqlite', check.schema) === operation.sqliteTableKeys?.table &&
-      copiesRowsBeforeSwap(operations, index)
+      copiesRowsBeforeSwap(operations, index, false)
     ) {
       return;
     }
@@ -99,13 +110,15 @@ function checkSqliteUnit({ operations }: MigrationUnit): MigrationFinding[] {
           : `column ${quoteIdentifier(operation.columnName, 'sqlite')} of ${tableName}`;
       const suggestion =
         'Keep the old data until a verified migration copies the rows and completes the swap within one transaction.';
-      findings.push(
-        createFinding(operation, 'migration-breaking-drop', {
-          message: `Dropping ${target} can discard existing data. ${suggestion}`,
-          suggestion,
-          example: { before, after: '-- Copy and verify the existing data before dropping it.' },
-        }),
-      );
+      const finding = createFinding(operation, 'migration-breaking-drop', {
+        message: `Dropping ${target} can discard existing data. ${suggestion}`,
+        suggestion,
+        example: { before, after: '-- Copy and verify the existing data before dropping it.' },
+      });
+      if (kind === 'drop-table' && copiesRowsBeforeSwap(operations, index, true)) {
+        finding.contextualReason = namedRebuildReason;
+      }
+      findings.push(finding);
     }
     if (kind === 'rename-table' || kind === 'rename-column') {
       const suggestion = 'Coordinate the rename with readers and writers still using the old name.';

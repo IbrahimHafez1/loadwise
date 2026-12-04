@@ -12,6 +12,7 @@ import { extractSqlText, prepareDialect, sqlFileInTransaction } from '../../lib/
 import { annotateUnit } from '../../lib/performance/migrations/operations.js';
 import { checkMysqlUnit } from '../../lib/performance/migrations/rules-mysql.js';
 import { checkPostgresUnit } from '../../lib/performance/migrations/rules-postgres.js';
+import { checkSqliteUnit } from '../../lib/performance/migrations/rules-sqlite.js';
 import { createFileCache } from '../../lib/performance/site-fix.js';
 import builders from '../../lib/performance/site-fixes/migrations.js';
 import type { Node, SourceFile } from 'typescript';
@@ -33,6 +34,7 @@ function checkSql(sql: string, { dialect = 'postgres', framework = 'sql', file =
   const { operations, statementCount } = extractSqlText(sql, { dialect, file });
   annotateUnit(operations, { inTransaction: sqlFileInTransaction(framework, statementCount), dialect });
   const unit: MigrationUnit = { file, framework, dialect, operations };
+  if (dialect === 'sqlite') return checkSqliteUnit(unit);
   return dialect === 'mysql' ? checkMysqlUnit(unit) : checkPostgresUnit(unit);
 }
 
@@ -382,6 +384,19 @@ describe('breaking changes', () => {
   test('has no fix for a column rename, whose type the finding does not carry', () => {
     const sql = withLockTimeout('ALTER TABLE users RENAME COLUMN name TO full_name;\n');
     assert.equal(build(only(checkSql(sql), 'migration-breaking-rename'), sql), undefined);
+  });
+
+  test('offers no Postgres rewrite for a SQLite rename or rebuild drop', () => {
+    const rename = 'ALTER TABLE users RENAME TO customers;\n';
+    assert.equal(build(only(checkSql(rename, { dialect: 'sqlite' }), 'migration-breaking-rename'), rename), undefined);
+    const rebuild = [
+      'CREATE TABLE new_users (id INTEGER PRIMARY KEY, email TEXT);',
+      'INSERT INTO new_users (id, email) SELECT id, email FROM users;',
+      'DROP TABLE users;',
+      'ALTER TABLE new_users RENAME TO users;',
+      '',
+    ].join('\n');
+    assert.equal(build(only(checkSql(rebuild, { dialect: 'sqlite' }), 'migration-breaking-drop'), rebuild), undefined);
   });
 });
 

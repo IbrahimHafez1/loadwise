@@ -113,6 +113,27 @@ describe('migration discovery', () => {
     assert.equal(discoverMigrations(both, { dialect: 'mysql' }).files[0].dialect, 'mysql');
   });
 
+  test('a SQLite driver next to a Postgres or MySQL driver keeps the server dialect and says so', (context) => {
+    for (const [dependencies, dialect] of [
+      [{ dependencies: { knex: '3', pg: '8', sqlite3: '5' } }, 'postgres'],
+      [{ devDependencies: { pg: '8', 'better-sqlite3': '12' } }, 'postgres'],
+      [{ dependencies: { mysql2: '3', 'better-sqlite3': '12' } }, 'mysql'],
+    ] as const) {
+      const root = project(context, {
+        'package.json': JSON.stringify(dependencies),
+        'migrations/1.js': 'exports.up = () => {};',
+      });
+      const discovered = discoverMigrations(root);
+      assert.deepEqual(relative(root, discovered.files), [['migrations/1.js', 'code', dialect]]);
+      assert.deepEqual(discovered.notes, [
+        `Checked migrations as ${dialect}: package.json lists a ${dialect} driver and a SQLite driver. Pass --dialect sqlite to check them as SQLite.`,
+      ]);
+      const explicit = discoverMigrations(root, { dialect: 'sqlite' });
+      assert.equal(explicit.files[0].dialect, 'sqlite');
+      assert.deepEqual(explicit.notes, []);
+    }
+  });
+
   test('a production SQL Server driver does not resolve ambiguity with another production server', (context) => {
     const root = project(context, {
       'package.json': '{"dependencies":{"pg":"8","mssql":"11"},"devDependencies":{"better-sqlite3":"12"}}',

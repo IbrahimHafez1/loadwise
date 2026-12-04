@@ -18,7 +18,7 @@ The check follows a read promise stored in a local constant before it is awaited
 
 ## How to review or fix
 
-Split on `/\r?\n/`, or normalize the text with `.replaceAll('\r\n', '\n')` before splitting. The review edit replaces the literal delimiter at an unambiguous reported split. Named or dynamic delimiters stay available for manual review.
+Split on `/\r?\n/`, or normalize the text with `.replaceAll('\r\n', '\n')` before splitting. The review edit replaces the literal delimiter at an unambiguous reported split. It is not offered when the split lines, or a variable copied from them, are joined again in the file, because the joined text would lose its CRLF line endings. Named or dynamic delimiters stay available for manual review.
 
 ## Configuration
 

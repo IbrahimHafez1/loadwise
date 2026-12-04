@@ -35,6 +35,8 @@ export interface MigrationGroup {
 export interface MigrationDiscovery {
   files: MigrationFile[];
   skipped: string[];
+  /** How discovery chose a dialect when the project named more than one, for stderr. */
+  notes: string[];
 }
 
 /** Which migrations count ("only new migrations fail") and why the others are contextual. */

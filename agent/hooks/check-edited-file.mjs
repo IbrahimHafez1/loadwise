@@ -555,7 +555,7 @@ function hasNativeLoadwiseHook(startDirectory, hookFile) {
   }
 }
 
-// Copilot, Cursor and Devin also run Claude Code hook files. The run in the host's own mode answers in the format the
+// Copilot, Grok Build (formerly Cursor) and Devin (formerly Windsurf) also run Claude Code hook files. The run in the host's own mode answers in the format the
 // host reads, so the Claude-mode run steps aside: at once for another host's payload when that host's own Loadwise
 // hook is installed, after a short wait otherwise.
 async function yieldsToNativeHook(mode, input) {
