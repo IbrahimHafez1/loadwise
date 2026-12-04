@@ -15,7 +15,12 @@ import type { FormatReport, ReportEntry } from '../../lib/shared/types/report-fo
 import type { SarifLog, SarifResult, SarifRule, SarifRun } from '../types/sarif.js';
 import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
-import { securityRules, polyglotRules as securityPolyglotRules } from '../../lib/security/rule-ids.js';
+import {
+  impactByRule as securityImpactByRule,
+  securityRules,
+  polyglotRules as securityPolyglotRules,
+} from '../../lib/security/rule-ids.js';
+import { securityCwe } from '../../lib/shared/formats/security-cwe.js';
 import { descriptionByRule as securityDescriptions } from '../../lib/security/rule-descriptions.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 import { tempProject } from './temp-project.js';
@@ -214,29 +219,9 @@ test('sarif has one run per reported pillar with rules, levels, locations and fi
   assert.equal(maintainability.results[0].level, 'error');
 });
 
-test('SARIF attaches external CWE tags to mapped security rule descriptors only', () => {
-  const expected = {
-    'command-injection': '078',
-    'dom-xss-sink': '079',
-    'drizzle-sql-raw-dynamic': '089',
-    'knex-raw-dynamic-text': '089',
-    'ldap-filter-injection': '090',
-    'mysql-dynamic-query-text': '089',
-    'open-redirect': '601',
-    'path-traversal': '022',
-    'pg-dynamic-query-text': '089',
-    'reflected-xss-response': '079',
-    'sequelize-dynamic-query-text': '089',
-    'ssrf-request-url': '918',
-    'typeorm-dynamic-query-text': '089',
-    'xml-external-entities': '611',
-  };
-  const findings = [...Object.keys(expected), 'bcrypt-low-cost', 'ssrf-redirect-bypass'].map((ruleId) => ({
-    file: 'app.ts',
-    ruleId,
-    message: 'Finding.',
-    line: 2,
-  }));
+test('SARIF attaches external CWE tags to every security rule descriptor and no other pillar', () => {
+  const securityRuleIds = Object.keys(securityImpactByRule);
+  const findings = securityRuleIds.map((ruleId) => ({ file: 'app.ts', ruleId, message: 'Finding.', line: 2 }));
   const log: SarifLog = JSON.parse(
     formatSarif([
       { pillar: 'security', root, report: { findings } },
@@ -246,13 +231,19 @@ test('SARIF attaches external CWE tags to mapped security rule descriptors only'
   assert.equal(log.version, '2.1.0');
   const [security, performance] = log.runs;
   type TaggedRule = SarifRule & { properties?: { tags?: string[] } };
-  const tagged = security.tool.driver.rules.flatMap(({ id, properties }: TaggedRule) =>
-    properties?.tags ? [[id, properties.tags]] : [],
-  );
-  assert.deepEqual(
-    Object.fromEntries(tagged),
-    Object.fromEntries(Object.entries(expected).map(([id, cwe]) => [id, ['security', `external/cwe/cwe-${cwe}`]])),
-  );
+  const untagged = security.tool.driver.rules
+    .filter(({ properties }: TaggedRule) => !properties?.tags?.some((tag) => /^external\/cwe\/cwe-\d{3,}$/.test(tag)))
+    .map(({ id }: TaggedRule) => id);
+  assert.deepEqual(untagged, [], 'every security rule needs a CWE id in lib/shared/formats/security-cwe.ts');
+  assert.deepEqual(Object.keys(securityCwe).sort(), [...securityRuleIds].sort());
+  const ruleOf = (ruleId: string): TaggedRule | undefined =>
+    security.tool.driver.rules.find(({ id }: TaggedRule) => id === ruleId);
+  assert.deepEqual(ruleOf('command-injection')?.properties?.tags, ['security', 'external/cwe/cwe-078']);
+  assert.deepEqual(ruleOf('cookie-missing-security-flags')?.properties?.tags, [
+    'security',
+    'external/cwe/cwe-1004',
+    'external/cwe/cwe-614',
+  ]);
   assert.deepEqual(
     security.results.map(({ ruleId }) => ruleId),
     findings.map(({ ruleId }) => ruleId),
