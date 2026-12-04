@@ -181,7 +181,14 @@ test('the state comment round-trips', () => {
 });
 
 // A fake GitHub: `script(reviewerId, minutesSinceRequest)` returns the evidence a reviewer produces.
-function simulate({ prNumber, behaviours, existing = [], manualReview }) {
+function simulate({
+  prNumber,
+  behaviours,
+  existing = [],
+  manualReview,
+  failingTriggers = [],
+  pullCreatedAtMs = -60_000,
+}) {
   let clock = START;
   const requested = [];
   const labels = new Set();
@@ -213,20 +220,23 @@ function simulate({ prNumber, behaviours, existing = [], manualReview }) {
       evidence.reviews.push({
         user: { login: manualReview.login },
         state: 'COMMENTED',
-        submitted_at: new Date(clock).toISOString(),
+        submitted_at: new Date(manualReview.submittedAtMs ?? clock).toISOString(),
       });
     }
     evidence.issueComments.push(...comments);
     return evidence;
   };
-  const stampTrigger = (reviewerId) => requested.push({ id: reviewerId, at: clock });
+  const stampTrigger = (reviewerId) => {
+    if (failingTriggers.includes(reviewerId)) throw new Error('GitHub is unavailable');
+    requested.push({ id: reviewerId, at: clock });
+  };
   const client = {
     getPull: async () => ({
       state: 'open',
       draft: false,
       user: { login: 'author', type: 'User' },
       head: { sha: 'abc' },
-      created_at: isoAfter(-60_000),
+      created_at: isoAfter(pullCreatedAtMs),
     }),
     listIssueComments: async () => comments,
     listReviews: async () => evidenceNow().reviews,
@@ -357,7 +367,7 @@ test('a rerun resumes the recorded attempt instead of triggering again', async (
   const state = {
     startedAt: isoAfter(0),
     status: 'running',
-    attempts: [{ id: 'coderabbit', since: isoAfter(-60_000) }],
+    attempts: [{ id: 'coderabbit', since: isoAfter(-60_000), triggered: true }],
   };
   const world = simulate({
     prNumber: 1200,
@@ -385,6 +395,67 @@ test('a finished rotation is not run again', async () => {
   const result = await world.run();
   assert.equal(result.status, 'reviewed');
   assert.equal(world.requested.length, 0);
+});
+
+test('a review by another reviewer releases the pending reviewer label', async () => {
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: silent() },
+    manualReview: { login: 'cubic-dev-ai[bot]', afterMs: 5 * 60_000 },
+  });
+  const state = await world.run();
+  assert.equal(state.reviewedBy, 'cubic');
+  assert.equal(state.attempts[0].id, 'qodo');
+  assert.equal(world.labels.size, 0);
+});
+
+test('a review submitted before the rotation began does not end it', async () => {
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: succeeds('qodo') },
+    pullCreatedAtMs: -60 * 60_000,
+    manualReview: { login: 'cubic-dev-ai[bot]', afterMs: 0, submittedAtMs: START - 30 * 60_000 },
+  });
+  const state = await world.run();
+  assert.equal(state.reviewedBy, 'qodo');
+  assert.deepEqual(
+    world.requested.map((request) => request.id),
+    ['qodo'],
+  );
+});
+
+test('a trigger that fails is skipped and the next reviewer is asked', async () => {
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { cubic: succeeds('cubic') },
+    failingTriggers: ['qodo'],
+  });
+  const state = await world.run();
+  assert.deepEqual(
+    state.attempts.map((attempt) => [attempt.id, attempt.outcome]),
+    [
+      ['qodo', 'untriggered'],
+      ['cubic', 'success'],
+    ],
+  );
+  assert.equal(state.reviewedBy, 'cubic');
+  assert.ok(world.minutes() < 15, 'a failed trigger must not wait out the timeout');
+});
+
+test('a rerun skips an attempt whose trigger never went out', async () => {
+  const state = {
+    startedAt: isoAfter(0),
+    status: 'running',
+    attempts: [{ id: 'qodo', since: isoAfter(-60_000) }],
+  };
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { cubic: succeeds('cubic') },
+    existing: [{ id: 7, body: renderState(state), user: { login: 'github-actions[bot]' } }],
+  });
+  const result = await world.run();
+  assert.equal(result.attempts[0].outcome, 'untriggered');
+  assert.equal(result.reviewedBy, 'cubic');
 });
 
 test('the workflow keeps the security-sensitive shape', () => {

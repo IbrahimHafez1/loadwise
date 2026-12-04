@@ -5,7 +5,8 @@
 
 [config]
 ignore_pr_source_branches = ['^dependabot/']
-# Automatic runs need this label; manual comments do not.
+# Automatic runs need this label. Comment commands do not: pr-agent's webhook handler skips the label filter for
+# comment events (action 'created' in servers/github_app.py), so `/agentic_review` works without the label.
 include_pr_labels = ['ai-review:qodo']
 
 [github]

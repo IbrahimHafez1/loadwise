@@ -280,8 +280,12 @@ export async function runRotation({
   const deadline = Date.parse(state.startedAt) + totalBudgetMinutes * 60_000;
   for (;;) {
     const pull = await client.getPull(prNumber);
+    const current = state.attempts.find((attempt) => !attempt.outcome);
+    const currentReviewer = current && reviewers.find((candidate) => candidate.id === current.id);
     if (!isEligible(pull)) {
       log(`PR ${prNumber} is no longer eligible; stopping.`);
+      // A label left behind would start the review on the next unrelated label event.
+      if (currentReviewer) await releaseLabel(currentReviewer);
       return state;
     }
     const evidence = {
@@ -289,20 +293,29 @@ export async function runRotation({
       reviews: await client.listReviews(prNumber),
       checkRuns: await client.listCheckRuns(pull.head.sha),
     };
-    const createdMs = Date.parse(pull.created_at);
-    const current = state.attempts.find((attempt) => !attempt.outcome);
+    // Reviews from before this rotation began (a manual review of a draft, say) do not cover the PR as it is now.
+    const rotationStartMs = Date.parse(state.startedAt) - CLOCK_SLACK_MS;
 
     // Never two: a completed review from any reviewer, including a manual request, ends the rotation.
     const finished = enabled.find(
-      (reviewer) => reviewer.id !== current?.id && evaluateReviewer(reviewer, evidence, createdMs) === 'success',
+      (reviewer) => reviewer.id !== current?.id && evaluateReviewer(reviewer, evidence, rotationStartMs) === 'success',
     );
     if (finished) {
-      if (current) current.outcome = 'superseded';
+      if (current) {
+        current.outcome = 'superseded';
+        await releaseLabel(currentReviewer);
+      }
       return finish('reviewed', finished.id);
     }
 
-    if (current) {
-      const reviewer = reviewers.find((candidate) => candidate.id === current.id);
+    if (current && !current.triggered) {
+      // The request never went out (the trigger call failed or the job stopped first): move on, do not wait it out.
+      current.outcome = 'untriggered';
+      log(`${currentReviewer.name} was never asked; moving on.`);
+      await releaseLabel(currentReviewer);
+      await save();
+    } else if (current) {
+      const reviewer = currentReviewer;
       const verdict = evaluateReviewer(reviewer, evidence, Date.parse(current.since));
       const timedOut = now() >= Date.parse(current.since) + CLOCK_SLACK_MS + reviewer.timeoutMinutes * 60_000;
       if (verdict === 'success') {
@@ -323,10 +336,19 @@ export async function runRotation({
     const next = nextReviewer(prNumber, state.attempts, reviewers);
     if (!next || now() >= deadline) return finish('exhausted');
     // Record the attempt before triggering, so a rerun never triggers the same reviewer twice.
-    state.attempts.push({ id: next.id, since: new Date(now() - CLOCK_SLACK_MS).toISOString() });
+    const attempt = { id: next.id, since: new Date(now() - CLOCK_SLACK_MS).toISOString() };
+    state.attempts.push(attempt);
     await save();
     log(`Asking ${next.name}.`);
-    await trigger(triggerClient, prNumber, next);
+    try {
+      await trigger(triggerClient, prNumber, next);
+    } catch (error) {
+      // Left untriggered, the next pass records it and asks the next reviewer.
+      log(`Asking ${next.name} failed: ${error.message}`);
+      continue;
+    }
+    attempt.triggered = true;
+    await save();
   }
 }
 
