@@ -21,7 +21,6 @@ import type {
   UnchangedConstant,
   WrittenBindings,
 } from '../types/collections.js';
-import type { MethodCall } from '../types/method-call.js';
 
 export const smallLiteralLimit = 8;
 // A literal list of plain values is as cheap to scan as a Set is to build up to roughly this
@@ -73,9 +72,6 @@ const writesByChecker = new WeakMap<CheckerAdapter, WeakMap<Node, WrittenBinding
 
 export const isAccessExpression = (node: Node): node is PropertyAccessExpression | ElementAccessExpression =>
   ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node);
-
-export const isMethodCall = (node: Node): node is MethodCall =>
-  ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression);
 
 export const listsProperties = (type: TypeAdapter): type is TypeWithProperties =>
   'getProperties' in type && typeof type.getProperties === 'function';

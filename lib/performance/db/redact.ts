@@ -1,3 +1,4 @@
+import { escapeRegExp } from '../../shared/system/text-helpers.js';
 import type { Redactor } from '../types/db-connection.js';
 
 interface RedactorSecrets {
@@ -29,10 +30,6 @@ const ipv4Address = /\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/g;
 const bracketedIpv6Address = /\[[0-9a-fA-F:.]+\](?::\d+)?/g;
 const minimumLabelsForParentDomain = 3;
 const minimumSubstringSecretLength = 4;
-
-function escapeRegExp(text: string) {
-  return text.replaceAll(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
 
 function forms(value: string | undefined): string[] {
   if (typeof value !== 'string' || value === '') return [];

@@ -21,6 +21,7 @@ import type {
   Node,
   ObjectLiteralExpression,
 } from 'typescript';
+import { snakeCase } from '../../shared/system/text-helpers.js';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { DecoratorCall } from '../types/decorator-call.js';
 import type { SchemaColumn, SchemaIndex, SchemaIndexKey, SchemaTable } from '../types/schema-model.js';
@@ -34,10 +35,6 @@ interface ColumnSource {
 
 const sequelizePackages = ['sequelize', 'sequelize-typescript', '@sequelize/core'];
 const tables = new WeakMap<Node, SchemaTable | undefined>();
-
-function snakeCase(name: string): string {
-  return name.replaceAll(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
-}
 
 // Sequelize's default table name is the pluralized model name.
 function pluralize(name: string): string {

@@ -1,5 +1,6 @@
 import { ts } from '../engine/compiler.js';
 import { findRepeatOwner, isStandardArrayCall, outerExpression } from './repeated.js';
+import { isMemberCall } from '../../shared/analysis/ast-helpers.js';
 import {
   constantListLimit,
   constantTableLimit,
@@ -7,7 +8,6 @@ import {
   externalBinding,
   fallbackOperators,
   isAccessExpression,
-  isMethodCall,
   isModuleLevel,
   maxBoundDepth,
   mayChange,
@@ -68,7 +68,7 @@ export function arraySizeBound(
   if (ts.isElementAccessExpression(value) || ts.isPropertyAccessExpression(value)) {
     return constantTableEntryBound(value, checker, bound);
   }
-  if (!isMethodCall(value)) return Infinity;
+  if (!isMemberCall(value)) return Infinity;
   return methodCallSizeBound(value, checker, bound);
 }
 

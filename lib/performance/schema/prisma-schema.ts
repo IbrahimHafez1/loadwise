@@ -6,8 +6,9 @@ import type { Finding } from '../../shared/types.js';
 import type { PrismaSchema } from '../types/prisma-schema.js';
 import type { SchemaIndex, SchemaIndexKey, SchemaTable } from '../types/schema-model.js';
 import { declarationLink, foreignKeyFinding } from '../index-rules/index-rules.js';
-import { relativeFile } from './ts-helpers.js';
+import { relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 import { parseJsonFile } from '../../shared/system/read-json.js';
+import { snakeCase } from '../../shared/system/text-helpers.js';
 
 interface PrismaAttribute {
   block: boolean;
@@ -203,10 +204,6 @@ function listItems(value: string | undefined): string[] {
   const trimmed = value?.trim() ?? '';
   if (!trimmed.startsWith('[') || !trimmed.endsWith(']')) return [];
   return splitTopLevel(trimmed.slice(1, -1));
-}
-
-function snakeCase(name: string): string {
-  return name.replaceAll(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase();
 }
 
 // `name(ops: raw("gin_trgm_ops"))`, `createdAt(sort: Desc)` or a bare field name.
@@ -501,7 +498,7 @@ function checkSchemaFile(root: string): SchemaFileFinding[] {
       const finding = column.foreignKey && foreignKeyFinding(table, column.name, 'prisma');
       if (!finding) continue;
       const { message, suggestion, contextualReason } = finding;
-      const located = { file: relativeFile(column.file ?? ''), line: column.line, column: column.column };
+      const located = { file: relativeToWorkingDirectory(column.file ?? ''), line: column.line, column: column.column };
       findings.push({
         ...located,
         ruleId: 'index-missing-foreign-key',

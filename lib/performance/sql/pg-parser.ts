@@ -1,5 +1,6 @@
 import { createPositionIndex } from './locations.js';
 import { errorMessage } from '../../shared/system/error-code.js';
+import { skipLineComment } from '../../shared/system/text-helpers.js';
 import type { CommonTableExpr, ParseResult, SelectStmt } from '@pgsql/types';
 import type { ExplainCandidate, PgStatement, PgStatementNode } from '../types/pg-statements.js';
 import type { SourcePosition } from '../types/source-position.js';
@@ -57,11 +58,6 @@ function requireLoaded(): LibpgQuery {
 
 const DOLLAR_TAG = /^\$(?:[A-Za-z_\u0080-￿][A-Za-z0-9_\u0080-￿]*)?\$/;
 const DOLLAR_TAG_MAX_LENGTH = 80;
-
-function skipLineComment(text: string, index: number) {
-  const newline = text.indexOf('\n', index);
-  return newline === -1 ? text.length : newline;
-}
 
 function skipBlockComment(text: string, index: number) {
   // PostgreSQL block comments nest.
