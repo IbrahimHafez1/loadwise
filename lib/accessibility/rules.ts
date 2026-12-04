@@ -22,6 +22,7 @@ import {
   contentSettingAttributes,
   finding,
   hasAttribute,
+  hasHiddenInlineStyle,
   isHiddenFromAssistiveTechnology,
   isPossiblyHidden,
   isPresentationalRole,
@@ -385,14 +386,16 @@ const htmlInvalidLang: ElementRule = (element, { document }) => {
   ];
 };
 
-const iframeMissingTitle: ElementRule = (element, { document }) => {
+const iframeMissingTitle: ElementRule = (element, { document, staticMediaDocument }) => {
   if (element.tagName !== 'iframe' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   const title = attributeNamed(element, 'title');
   if (
     title?.value.kind === 'dynamic' ||
     Boolean(title?.value.text.trim()) ||
     hasAccessibleNameAttribute(element) ||
-    isHiddenFromAssistiveTechnology(element)
+    isHiddenFromAssistiveTechnology(element) ||
+    // A stylesheet's !important rules can override normal inline declarations.
+    hasHiddenInlineStyle(element, !staticMediaDocument)
   ) {
     return [];
   }

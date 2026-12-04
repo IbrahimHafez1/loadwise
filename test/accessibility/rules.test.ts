@@ -242,6 +242,64 @@ test('iframe-missing-title flags an iframe without a name', () => {
   ]);
 });
 
+test('iframe-missing-title skips frames hidden by literal inline CSS', () => {
+  const source = [
+    '<!doctype html><html lang="en"><body>',
+    '<noscript><iframe width="0" height="0" style="display: none; visibility: hidden"></iframe></noscript>',
+    '<iframe style="color: red; VISIBILITY: hidden"></iframe>',
+    '<iframe width="0" height="0" tabindex="-1"></iframe>',
+    '<iframe style="display: none; display: block"></iframe>',
+    '<iframe style="visibility: hidden; all: initial"></iframe>',
+    '<iframe style="--iframe-display: none"></iframe>',
+    '<iframe style="display: none; display: block !important"></iframe>',
+    '</body></html>',
+  ].join('\n');
+  const frames = checkTemplateFile('frames.html', source).filter(
+    ({ ruleId }) => ruleId === 'a11y-iframe-missing-title',
+  );
+  assert.deepEqual(
+    frames.map(({ line }) => line),
+    [4, 5, 6, 7, 8],
+  );
+});
+
+test('iframe-missing-title honors direct display hiding and priorities in static HTML', () => {
+  const source = [
+    '<!doctype html><html lang="en"><body>',
+    '<iframe style="display: none"></iframe>',
+    '<iframe style="display: none !important; display: block"></iframe>',
+    '<iframe style="display: none !important; display: block !important"></iframe>',
+    '<iframe style="display: none !important; all: initial !important"></iframe>',
+    '<iframe style="visibility: collapse"></iframe>',
+    '<iframe style="visibility: hidden; visibility: typo"></iframe>',
+    '<iframe style="display: none; all: typo"></iframe>',
+    '</body></html>',
+  ].join('\n');
+  const frames = checkTemplateFile('frames.html', source).filter(
+    ({ ruleId }) => ruleId === 'a11y-iframe-missing-title',
+  );
+  assert.deepEqual(
+    frames.map(({ line }) => line),
+    [4, 5],
+  );
+});
+
+test('iframe-missing-title keeps findings when stylesheet priority can override normal inline hiding', () => {
+  const source = [
+    '<!doctype html><html lang="en"><head><style>iframe { display: block !important }</style></head><body>',
+    '<iframe style="display: none"></iframe>',
+    '<iframe style="display: none !important"></iframe>',
+    '</body></html>',
+  ].join('\n');
+  const frames = checkTemplateFile('frames.html', source).filter(
+    ({ ruleId }) => ruleId === 'a11y-iframe-missing-title',
+  );
+  assert.deepEqual(
+    frames.map(({ line }) => line),
+    [2],
+  );
+});
+
 test('the JSX analyzer distinguishes the global undefined from a local binding', () => {
   withProgram(
     '',
