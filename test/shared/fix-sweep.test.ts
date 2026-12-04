@@ -1,0 +1,177 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  appliedChanges,
+  checkFindings,
+  findingBaseline,
+  findingChanges,
+  sweepExitCode,
+} from '../../scripts/fix-sweep.js';
+import type { RepoSweep } from '../../scripts/fix-sweep.js';
+import { newTypeErrors, parseHunks, rulesForLine } from '../../scripts/fix-sweep-types.js';
+import { createTempDirectory, removeTempDirectory } from './temp-project.js';
+
+const emptySweep: RepoSweep = {
+  repo: 'demo',
+  applied: {},
+  pendingReview: {},
+  manual: 0,
+  skippedFixes: [],
+  newTypeErrors: [],
+  newFindings: [],
+  persistingFindings: [],
+  notes: [],
+  ms: 0,
+};
+
+function writeFiles(root: string, files: Record<string, string>) {
+  for (const [name, text] of Object.entries(files)) {
+    fs.mkdirSync(path.dirname(path.join(root, name)), { recursive: true });
+    fs.writeFileSync(path.join(root, name), text);
+  }
+}
+
+test('checkFindings reads every checker section, skips underscore metadata keys and tags each finding', () => {
+  const findings = checkFindings({
+    performance: { findings: [{ ruleId: 'a', file: 'x.ts', line: 1 }] },
+    security: { findings: [] },
+    _meta: { findings: [{ ruleId: 'not-a-checker' }] },
+  });
+  assert.deepEqual(findings, [{ ruleId: 'a', file: 'x.ts', line: 1, checker: 'perf' }]);
+});
+
+test('findingChanges lists a finding a fix added, not one a fix comment pushed down', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-');
+  context.after(() => removeTempDirectory(root));
+  writeFiles(root, { 'a.ts': 'const value = 1;\nconsole.log(value);\n' });
+  const baseline = findingBaseline([{ checker: 'perf', ruleId: 'r', file: 'a.ts', line: 2 }], root);
+  writeFiles(root, { 'a.ts': '// Loadwise note\nconst value = 1;\nconsole.log(value);\nconsole.log(1);\n' });
+  const moved = { checker: 'perf', ruleId: 'r', file: 'a.ts', line: 3 };
+  const added = { checker: 'perf', ruleId: 'r', file: 'a.ts', line: 4 };
+  assert.deepEqual(findingChanges(baseline, [moved, added], [], root), {
+    introduced: [{ rule: 'perf/r', file: 'a.ts', line: 4 }],
+    persisting: [],
+  });
+});
+
+test('findingChanges does not list a finding whose line another rule rewrote', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-');
+  context.after(() => removeTempDirectory(root));
+  writeFiles(root, { 'a.ts': 'load(readFileSync(name));\n' });
+  const baseline = findingBaseline([{ checker: 'sec', ruleId: 'path', file: 'a.ts', line: 1 }], root);
+  writeFiles(root, { 'a.ts': '// Loadwise sync-fs\nload(await readFile(name));\n' });
+  const rewritten = { checker: 'sec', ruleId: 'path', file: 'a.ts', line: 2 };
+  const fixedByOtherRule = { checker: 'perf', ruleId: 'sync-fs', file: 'a.ts', line: 1 };
+  assert.deepEqual(findingChanges(baseline, [rewritten], [fixedByOtherRule], root), { introduced: [], persisting: [] });
+});
+
+test('findingChanges reports a fix that leaves its own finding as persisting, not new', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-');
+  context.after(() => removeTempDirectory(root));
+  writeFiles(root, { 'a.ts': 'res.redirect(to);\n' });
+  const finding = { checker: 'sec', ruleId: 'open-redirect', file: 'a.ts', line: 1 };
+  const baseline = findingBaseline([finding], root);
+  writeFiles(root, { 'a.ts': '// Loadwise open-redirect\nres.redirect(safe(to));\n' });
+  assert.deepEqual(findingChanges(baseline, [{ ...finding, line: 2 }], [finding], root), {
+    introduced: [],
+    persisting: [{ rule: 'sec/open-redirect', file: 'a.ts', line: 2 }],
+  });
+});
+
+test('parseHunks reads unified diff headers, including the single-line short form', () => {
+  assert.deepEqual(parseHunks('@@ -3 +3,2 @@\n-a\n+b\n+c\n@@ -10,0 +11 @@\n+d\n'), [
+    { oldStart: 3, oldCount: 1, newStart: 3, newCount: 2 },
+    { oldStart: 10, oldCount: 0, newStart: 11, newCount: 1 },
+  ]);
+});
+
+test('rulesForLine names the rules whose change the hunk covers, and none for an unchanged line', () => {
+  const hunks = [{ oldStart: 4, oldCount: 1, newStart: 4, newCount: 3 }];
+  const changes = [
+    { rule: 'performance/a', file: 'f', line: 4, lineCount: 1 },
+    { rule: 'reliability/b', file: 'f', line: 9, lineCount: 1 },
+  ];
+  assert.deepEqual(rulesForLine(5, hunks, changes), ['performance/a']);
+  assert.equal(rulesForLine(8, hunks, changes), undefined);
+});
+
+test('newTypeErrors reports an error a fix added, with its line and rule, and ignores existing ones', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-copy-');
+  const originals = createTempDirectory('loadwise-fix-sweep-original-');
+  context.after(() => {
+    removeTempDirectory(root);
+    removeTempDirectory(originals);
+  });
+  const tsconfig = JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ['src'] });
+  const original =
+    'const broken: number = "already";\nexport function total(values: number[]) {\n  return values.length;\n}\n';
+  writeFiles(originals, { 'tsconfig.json': tsconfig, 'src/a.ts': original });
+  writeFiles(root, {
+    'tsconfig.json': tsconfig,
+    'src/a.ts': original.replace('return values.length;', 'return values.size;'),
+  });
+  const fixed = path.join(root, 'src', 'a.ts');
+  const result = newTypeErrors(root, [{ rule: 'performance/demo', file: fixed, line: 3, lineCount: 1 }], (file) =>
+    path.join(originals, path.relative(root, file)),
+  );
+  assert.deepEqual(result.notes, []);
+  assert.equal(result.newErrors.length, 1);
+  const [error] = result.newErrors;
+  assert.equal(error.file, 'src/a.ts');
+  assert.equal(error.line, 3);
+  assert.equal(error.code, 2339);
+  assert.deepEqual(error.rules, ['performance/demo']);
+  assert.equal(error.inChangedLine, true);
+});
+
+test('newTypeErrors notes a changed file no tsconfig.json or jsconfig.json covers', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-untyped-');
+  context.after(() => removeTempDirectory(root));
+  writeFiles(root, { 'a.js': 'module.exports = 1;\n' });
+  const result = newTypeErrors(
+    root,
+    [{ rule: 'performance/demo', file: path.join(root, 'a.js'), line: 1, lineCount: 1 }],
+    () => undefined,
+  );
+  assert.deepEqual(result.newErrors, []);
+  assert.match(result.notes[0], /no tsconfig\.json or jsconfig\.json covers a\.js/);
+});
+
+test('appliedChanges resolves change files inside the copy and counts the replaced lines', () => {
+  const root = path.resolve('copy');
+  const changes = appliedChanges(
+    [
+      {
+        checker: 'reliability',
+        ruleId: 'r',
+        fix: {
+          changes: [
+            { file: 'src/a.ts', line: 2, before: 'one\ntwo' },
+            { file: 'src/new.ts', line: 1, before: '', create: true },
+          ],
+        },
+      },
+    ],
+    root,
+  );
+  assert.deepEqual(changes, [
+    { rule: 'reliability/r', file: path.join(root, 'src/a.ts'), line: 2, lineCount: 2 },
+    { rule: 'reliability/r', file: path.join(root, 'src/new.ts'), line: 1, lineCount: 0 },
+  ]);
+});
+
+test('the sweep fails on a new type error or finding and is incomplete when a repo was not swept', () => {
+  assert.equal(sweepExitCode([emptySweep]), 0);
+  assert.equal(sweepExitCode([{ ...emptySweep, error: 'HEAD differs' }]), 2);
+  assert.equal(sweepExitCode([{ ...emptySweep, newFindings: [{ rule: 'r', file: 'a.ts', line: 1 }] }]), 1);
+  const typeError = { file: 'a.ts', line: 1, code: 2339, message: 'm', rules: ['r'], inChangedLine: true };
+  assert.equal(
+    sweepExitCode([
+      { ...emptySweep, error: 'x' },
+      { ...emptySweep, newTypeErrors: [typeError] },
+    ]),
+    1,
+  );
+});
