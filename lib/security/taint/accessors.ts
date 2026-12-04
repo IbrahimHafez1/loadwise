@@ -5,6 +5,7 @@ import { ts } from '../../performance/engine/compiler.js';
 import { isProjectSource, returnedExpressions } from './summaries.js';
 import { declarationOf } from './trace-nodes.js';
 import type {
+  CallExpression,
   ClassLikeDeclaration,
   ConstructorDeclaration,
   Expression,
@@ -119,6 +120,23 @@ function isThisField(node: Node, name: string): node is PropertyAccessExpression
   );
 }
 
+// `this.name = this.name.bind(this)`: rebinding the method keeps the value, so the `this` it passes
+// does not let other code replace the field, and the assignment stores the same value, so neither
+// counts as a write.
+function isSelfBind(call: CallExpression, name: string): boolean {
+  const callee = strip(call.expression);
+  const assignment = call.parent;
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'bind' &&
+    isThisField(strip(callee.expression), name) &&
+    ts.isBinaryExpression(assignment) &&
+    assignment.right === call &&
+    assignment.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    isThisField(strip(assignment.left), name)
+  );
+}
+
 // A write to `this.name`: a plain assignment stores `value`; a compound assignment (`this.name
 // &&= 'ls'`) or an update (`this.name++`) stores something other than its operand, so it has none,
 // and neither does a destructuring target or a call given `this` (`Object.assign(this, patch)`).
@@ -126,9 +144,11 @@ function thisFieldWrite(node: Node, name: string): { value?: Expression } | unde
   if (isThisField(node, name) && isDestructuringTarget(node)) return {};
   if (
     (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+    !(ts.isCallExpression(node) && isSelfBind(node, name)) &&
     node.arguments?.some((argument) => strip(argument).kind === ts.SyntaxKind.ThisKeyword)
   )
     return {};
+  if (ts.isBinaryExpression(node) && ts.isCallExpression(node.right) && isSelfBind(node.right, name)) return;
   if (
     ts.isBinaryExpression(node) &&
     ts.isAssignmentOperator(node.operatorToken.kind) &&
