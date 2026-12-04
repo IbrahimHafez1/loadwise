@@ -1040,6 +1040,50 @@ test('ordinary watch stderr keeps valid diagnostics while a failed refresh clear
   );
 });
 
+test('a watcher that reports security leaves only the project files to the security checker', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    Dockerfile: 'FROM alpine:3.20\nUSER root\n',
+  });
+  seedOrders(workspace);
+  // This checker reports security from the watcher when asked, and then checks only the project files.
+  const watchesSecurity = "process.env.LOADWISE_EDITOR_WATCH_SECURITY === '1'";
+  fs.writeFileSync(
+    workspace.cli,
+    fakeCli
+      .replace(
+        "[checker, ...rest].join(' ')",
+        `[checker, ...rest, ...(${watchesSecurity} ? ['(watched)'] : [])].join(' ')`,
+      )
+      .replace(
+        "{ findings: read('watch.json') }",
+        `{ findings: read('watch.json'), ...(${watchesSecurity} && { security: { findings: read('watch-sec.json') } }) }`,
+      )
+      .replace(": checker) + '.json'", `: checker === 'sec' && ${watchesSecurity} ? 'sec-files' : checker) + '.json'`),
+  );
+  writeReport(workspace, 'watch-sec.json', [
+    { file: 'orders.ts', line: 3, column: 1, ruleId: 'command-injection', message: 'Command text.' },
+  ]);
+  writeReport(workspace, 'sec-files.json', [
+    { file: 'Dockerfile', line: 1, column: 1, ruleId: 'dockerfile-root-user', message: 'Runs as root.' },
+  ]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  const security = await until(
+    () => (client.diagnostics.get(uri) ?? []).map(record).find((diagnostic) => diagnostic.code === 'command-injection'),
+    'the watcher security finding',
+  );
+  assert.equal(security.source, 'loadwise sec');
+  await until(
+    () => codes(client.diagnostics.get(fileUri(workspace, 'Dockerfile'))).includes('dockerfile-root-user'),
+    'the project file finding',
+  );
+  assert.ok(!codes(client.diagnostics.get(uri)).includes('pg-dynamic-query-text'));
+  assert.match(runLog(workspace), /^perf -p tsconfig\.json --watch --json \(watched\)$/m);
+  assert.match(runLog(workspace), /^sec -p tsconfig\.json --json \(watched\)$/m);
+});
+
 test('alternate configuration casing restarts the watcher on case-insensitive filesystems', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'src/app.ts': 'run();' });
   const insensitive = fs.existsSync(path.join(workspace.root, 'TSCONFIG.JSON'));
