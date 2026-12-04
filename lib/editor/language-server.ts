@@ -3,7 +3,7 @@
 // lenses over the Language Server Protocol on stdin and stdout.
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { packageManifest, packagePath } from '../shared/package-root.js';
+import { cliEntryPath, packageManifest } from '../shared/package-root.js';
 import type { Finding } from '../shared/types.js';
 import {
   CodeActionKind,
@@ -71,7 +71,6 @@ export interface ServerContext {
 }
 
 const usage = 'Usage: loadwise lsp [--stdio]';
-const defaultCli = packagePath('dist/bin/loadwise.js');
 const severities = new Set(['default', 'error', 'warning', 'information', 'hint']);
 const defaultSettings: LoadwiseSettings = {
   enabled: true,
@@ -463,7 +462,7 @@ function startServer(connection: Connection): void {
       session: createScanSession({
         root,
         name,
-        defaultCli,
+        defaultCli: cliEntryPath,
         settings: () => settingsFor(folder),
         log: (text) => connection.console.info(text),
         logError: (text) => connection.console.error(text),

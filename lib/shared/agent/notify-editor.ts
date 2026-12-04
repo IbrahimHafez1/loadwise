@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
+import { isEditorScan } from '../system/environment.js';
 
 // Both standalone CLIs use the same empty-file refresh protocol.
 function signalDirectory(root: string) {
@@ -31,7 +32,7 @@ function requestRefresh(root: string) {
 }
 
 function notifyEditor(input: string) {
-  if (process.env.LOADWISE_EDITOR_SCAN === '1') return;
+  if (isEditorScan()) return;
   try {
     const canonical = fs.realpathSync.native(input);
     const root = fs.statSync(canonical).isDirectory() ? canonical : path.dirname(canonical);
