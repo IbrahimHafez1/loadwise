@@ -2,7 +2,8 @@
 # cubic reads this file from the default branch only. It mirrors .coderabbit.yaml: comment only on problems that matter.
 version: 1
 reviews:
-  enabled: true
+  # The ai-review-rotation workflow requests one review per PR with a comment; `@cubic-dev-ai review this PR` still works.
+  enabled: false
   sensitivity: low
   # One review when a PR opens keeps the open-source review allowance for new PRs; comment `@cubic-dev-ai incremental review` to re-check a push.
   incremental_commits: false

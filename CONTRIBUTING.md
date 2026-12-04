@@ -146,6 +146,18 @@ Split larger work into independently reviewable PRs. Base independent branches o
 
 When branches touch the same behavior, coordinate the order of edits. Resolve overlapping source and test changes together to preserve both intended behaviors. For rule index conflicts, reconcile the rule pages and sorted registries, then run `npm run docs:rules`. Keep each PR's changelog fragment. Review the resulting diff against its base and rerun the affected tests.
 
+## Automatic AI review
+
+Each ready, non-bot pull request gets one automatic AI review, in practice. The `ai-review-rotation` workflow (`.github/scripts/ai-review-rotation.mjs`) asks one reviewer from the `REVIEWERS` list (CodeRabbit, Qodo, cubic, Sourcery, Greptile). The first one rotates with the PR number over the enabled reviewers. If a reviewer fails, hits its quota, or posts nothing within its timeout (15 minutes), the next one in order is asked, wrapping around, until one completes or all have failed. A hidden comment on the PR records the attempts, so a rerun never asks the same reviewer twice. A review that any reviewer posts after the rotation began, including a manual request, ends the rotation. A reviewer cannot be cancelled, so one that is only slow can still post after its timeout, and a pull request can then get two reviews. A reviewer that could not be asked at all is skipped at once. Later pushes trigger nothing. Manual commands (`@coderabbitai review`, `/agentic_review`, `@cubic-dev-ai review this PR`, `@sourcery-ai review`, `@greptileai`) keep working.
+
+To add a reviewer, append an entry to `REVIEWERS` and turn off the tool's own auto review. To switch one off, set `enabled: false`. Greptile is disabled until the repository has the 50 stars its open-source program requires; then enable it in the list.
+
+Settings the repository files cannot hold (a portal setting is not overridden by a missing file):
+
+- Sourcery has no repository config file. In its dashboard (Review Settings, Labels filter) allow only the `sourcery-review` label, so it stops reviewing every PR on open and every push.
+- Qodo's portal "Code review trigger" must not be set to run on every PR, because it would run alongside `.pr_agent.toml`.
+- Optional secret `AI_REVIEW_TRIGGER_TOKEN`: a fine-grained personal access token or GitHub App token with pull requests write access. Without it the trigger label or comment comes from `github-actions[bot]`, which some reviewers ignore. Set it if a reviewer never reacts to the trigger.
+
 ## Review comments
 
 Loadwise is precision-first: a false alarm costs more than a missed detection. These block a merge until fixed: false positives, crashes, wrong output, wrong fixes, and docs that misstate behavior. A missed case (recall widening) or a new syntax family does not block. Reply to it, open an issue or a tracked follow-up, and resolve the thread.
