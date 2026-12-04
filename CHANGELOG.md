@@ -6,7 +6,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-12-04
+## [0.9.0] - 2026-12-05
 
 ### Corpus validation
 
@@ -201,6 +201,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
+- Update the VS Code extension's bundled `minimatch` dependency to 11.0.10 to address [CVE-2026-141514](https://github.com/advisories/GHSA-3924-r96c-gp9w).
 - `a11y-button-missing-name` no longer reports a `<button />` template passed to a Base UI style `render` prop, written as `render={<button />}`, as `{ render: <button /> }` in story args, or returned by a local function called as `render={owner()}`. The component fills the button with its own children and label.
 - Form-label and heading-order checks now follow children through same-file JSX wrappers that pass them unchanged into a native container.
 - `loadwise agent history` accepts `--json` as a no-op, and unknown flags or checker names report a usage error with exit code 2 instead of the unexpected-error crash-report text.
