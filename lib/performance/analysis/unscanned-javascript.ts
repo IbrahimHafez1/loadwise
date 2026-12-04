@@ -7,6 +7,7 @@ import ts from 'typescript';
 import { listFiles } from '../../maintainability/cli/inputs.js';
 import { isVendoredMinified } from '../../shared/analysis/execution-context.js';
 import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 
 // A folder scanned with configs that have `allowJs` off, and whether the JavaScript they leave out is checked.
 interface LeftOutScope {
@@ -83,8 +84,8 @@ function noteLeftOutJavaScript(scope: string, filenames: readonly string[], chec
   const key = `${scope}\0${checked}`;
   if (!filenames.length || notedScopes.has(key)) return;
   notedScopes.add(key);
-  const relative = filenames.map((filename) => path.relative(scope, filename).split(path.sep).join('/'));
-  const folder = path.relative(process.cwd(), scope).split(path.sep).join('/') || '.';
+  const relative = filenames.map((filename) => relativePosix(scope, filename));
+  const folder = relativePosix(process.cwd(), scope) || '.';
   const examples = relative.slice(0, shownExamples).join(', ') + (relative.length > shownExamples ? ', ...' : '');
   const files = `${filenames.length} JavaScript file(s) (${examples})`;
   console.error(

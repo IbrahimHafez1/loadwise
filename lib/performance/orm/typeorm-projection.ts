@@ -2,6 +2,7 @@ import { ts } from '../engine/compiler.js';
 import { isStandardArrayCall } from '../collections/repeated.js';
 import type { CallExpression, ClassDeclaration, Expression, Node } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 /**
  * Whether a `@Column` is loaded by default, and whether its type is a wide one (text, json, blob).
@@ -74,8 +75,7 @@ function decoratorName(call: CallExpression, checker: CheckerAdapter): string | 
     declarations.every((node: Node) => {
       const file = node.getSourceFile();
       return (
-        file.isDeclarationFile &&
-        file.fileName.replaceAll('\\', '/').split('/node_modules/').at(-1)?.startsWith('typeorm/')
+        file.isDeclarationFile && normalizeSlashes(file.fileName).split('/node_modules/').at(-1)?.startsWith('typeorm/')
       );
     })
   )

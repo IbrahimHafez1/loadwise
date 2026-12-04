@@ -7,6 +7,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import type { BaselineDocument, MigrationPolicy, MigrationSource } from '../types/migration-files.js';
 import type { MigrationFinding } from '../types/migration-operations.js';
+import { toPosixPath } from '../../shared/system/posix-path.js';
 
 const BASELINE_VERSION = 1;
 const DEFAULT_BASELINE_NAME = 'loadwise.migrations-baseline.json';
@@ -23,10 +24,7 @@ function hashMigration(text: string) {
 }
 
 function baselineKey(baselineFile: string, migrationPath: string) {
-  return path
-    .relative(path.dirname(path.resolve(baselineFile)), migrationPath)
-    .split(path.sep)
-    .join('/');
+  return toPosixPath(path.relative(path.dirname(path.resolve(baselineFile)), migrationPath));
 }
 
 function isBaselineDocument(value: unknown): value is BaselineDocument {

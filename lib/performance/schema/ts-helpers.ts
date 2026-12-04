@@ -1,4 +1,3 @@
-import path from 'node:path';
 import { ts } from '../engine/compiler.js';
 import type {
   CallExpression,
@@ -15,6 +14,7 @@ import type { CheckerAdapter, SymbolAdapter } from '../../shared/types.js';
 import { receiverFromModel } from '../analysis/package-types.js';
 import type { DecoratorCall } from '../types/decorator-call.js';
 import type { FileLocation } from '../types/source-position.js';
+import { normalizeSlashes, relativePosix } from '../../shared/system/posix-path.js';
 
 // Following `const a = b` chains further than this means the value is not a plain declaration.
 const maxAliasHops = 4;
@@ -26,7 +26,7 @@ function packageOf(declaration: Node): string | undefined {
   const sourceFile = declaration.getSourceFile();
   const cached = packageBySourceFile.get(sourceFile);
   if (cached !== undefined) return cached ?? undefined;
-  const filename = sourceFile.fileName.replaceAll('\\', '/');
+  const filename = normalizeSlashes(sourceFile.fileName);
   const start = filename.lastIndexOf(NODE_MODULES_MARKER);
   let result: string | null = null;
   if (start >= 0) {
@@ -144,7 +144,7 @@ function location(node: Node): FileLocation {
 
 // Findings name files relative to the working directory, like the scanned file itself.
 function relativeFile(filename: string): string {
-  return path.relative(process.cwd(), filename).split(path.sep).join('/');
+  return relativePosix(process.cwd(), filename);
 }
 
 export {

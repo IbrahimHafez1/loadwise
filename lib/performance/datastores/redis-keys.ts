@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import { ts } from '../engine/compiler.js';
 import type { CallExpression, Expression, Node, PropertyAccessExpression } from 'typescript';
 import type { CheckerAdapter, RuleContext, SymbolAdapter } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // Raw-command entry points that take the command name as an argument.
 const RAW_COMMAND_METHODS = new Set(['call', 'send_command', 'sendcommand']);
@@ -13,7 +14,7 @@ const NODE_REDIS_ARRAY_ITERATOR_MAJOR = 5;
 // `packages`.
 function declaringPackageFolder(symbol: SymbolAdapter | undefined, packages: readonly string[]): string | undefined {
   for (const declaration of symbol?.declarations ?? []) {
-    const filename = declaration.getSourceFile().fileName.replaceAll('\\', '/');
+    const filename = normalizeSlashes(declaration.getSourceFile().fileName);
     const marker = '/node_modules/';
     const start = filename.lastIndexOf(marker);
     if (start < 0) continue;

@@ -7,6 +7,7 @@ import {
 } from '../../shared/analysis/execution-context.js';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { CallExpression, SourceFile, Statement } from 'typescript';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 interface FetchRead {
   call: CallExpression;
@@ -36,7 +37,7 @@ function awaitedGet(statement: Statement, checker: CheckerAdapter): FetchRead | 
 }
 
 function checkNextPageFetches(sourceFile: SourceFile, { checker, report }: PerformanceRuleContext): void {
-  if (!/\/page\.[cm]?[jt]sx?$/i.test(sourceFile.fileName.replaceAll('\\', '/')) || hasUseClientDirective(sourceFile))
+  if (!/\/page\.[cm]?[jt]sx?$/i.test(normalizeSlashes(sourceFile.fileName)) || hasUseClientDirective(sourceFile))
     return;
   if (
     !/^(?:src\/)?app\/(?:.*\/)?page\.[cm]?[jt]sx?$/i.test(workspaceScopedPath(sourceFile.fileName)) ||

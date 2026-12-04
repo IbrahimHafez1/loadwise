@@ -16,6 +16,7 @@ import type {
   SourceFile,
 } from 'typescript';
 import type { PerformanceRuleContext, ProgramAdapter, SymbolAdapter } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const RULE_ID = 'guard-query-per-request';
 const ENTRY_INTERFACES = new Map([
@@ -207,7 +208,7 @@ function registrationScope(
 }
 
 function declaredFiles(symbol: SymbolAdapter | undefined): string[] | undefined {
-  return symbol?.declarations?.map((declaration: Node) => declaration.getSourceFile().fileName.replaceAll('\\', '/'));
+  return symbol?.declarations?.map((declaration: Node) => normalizeSlashes(declaration.getSourceFile().fileName));
 }
 
 function isDatabaseQuery(access: PropertyAccessExpression, context: PerformanceRuleContext): boolean {

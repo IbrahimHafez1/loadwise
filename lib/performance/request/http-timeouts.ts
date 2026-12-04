@@ -32,6 +32,7 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, RuleContext, TypeAdapter } from '../../shared/types.js';
 import type { HttpCallDescription } from '../types/http-call.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const rule = 'http-call-without-timeout';
 const axiosMethods: Record<string, { optionsIndex: number }> = {
@@ -205,7 +206,7 @@ function isClientFile(sourceFile: SourceFile, checker: CheckerAdapter): boolean 
   if (testPathKindInProject(sourceFile.fileName, testRelativePath) !== undefined) return true;
   const known = clientFiles.get(sourceFile);
   if (known !== undefined) return known;
-  const fileName = sourceFile.fileName.replaceAll('\\', '/');
+  const fileName = normalizeSlashes(sourceFile.fileName);
   const isClient =
     clientExtensions.test(fileName) ||
     clientOnlyDirectory.test(fileName) ||
