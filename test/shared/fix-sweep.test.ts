@@ -7,6 +7,8 @@ import {
   checkFindings,
   findingBaseline,
   findingChanges,
+  incompleteCheckers,
+  requireCompleteChecks,
   sweepExitCode,
 } from '../../scripts/fix-sweep.js';
 import type { RepoSweep } from '../../scripts/fix-sweep.js';
@@ -78,6 +80,45 @@ test('findingChanges reports a fix that leaves its own finding as persisting, no
     introduced: [],
     persisting: [{ rule: 'sec/open-redirect', file: 'a.ts', line: 2 }],
   });
+});
+
+test('findingChanges reports a fixed rule that left more findings than its baseline as new', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-');
+  context.after(() => removeTempDirectory(root));
+  writeFiles(root, { 'a.ts': 'res.redirect(to);\n' });
+  const finding = { checker: 'sec', ruleId: 'open-redirect', file: 'a.ts', line: 1 };
+  const baseline = findingBaseline([finding], root);
+  writeFiles(root, { 'a.ts': 'res.redirect(safe(to));\nres.redirect(other);\n' });
+  const after = [
+    { ...finding, line: 1 },
+    { ...finding, line: 2 },
+  ];
+  const changes = findingChanges(baseline, after, [finding], root);
+  assert.equal(changes.introduced.length, 1);
+  assert.equal(changes.persisting.length, 1);
+  assert.equal(sweepExitCode([{ ...emptySweep, newFindings: changes.introduced }]), 1);
+});
+
+test('incompleteCheckers names a crashed checker, an incomplete coverage entry and a failed exit', () => {
+  const crashed = { performance: null, security: { findings: [] }, accessibility: null };
+  assert.deepEqual(incompleteCheckers(crashed, 0), ['performance', 'accessibility']);
+  assert.deepEqual(incompleteCheckers({ ...crashed, _coverage: { accessibility: { status: 'not-applicable' } } }, 1), [
+    'performance',
+  ]);
+  assert.deepEqual(
+    incompleteCheckers({ security: { findings: [] }, _coverage: { security: { status: 'incomplete' } } }, 2),
+    ['security', 'exit 2'],
+  );
+  assert.deepEqual(incompleteCheckers({ security: { findings: [] } }, 1), []);
+});
+
+test('requireCompleteChecks fails the repo when either run is incomplete, naming the run and checker', () => {
+  const complete = { report: { security: { findings: [] } }, status: 0 };
+  assert.doesNotThrow(() => requireCompleteChecks({ before: complete, after: complete }));
+  assert.throws(
+    () => requireCompleteChecks({ before: complete, after: { report: { security: null }, status: 0 } }),
+    /incomplete check \(after: security\)/,
+  );
 });
 
 test('parseHunks reads unified diff headers, including the single-line short form', () => {

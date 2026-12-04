@@ -175,7 +175,7 @@ test('a security finding exits 1 with an id, an example and a fix command for se
   assert.match(text.stdout, /^query\.ts:2:\d+ \[pg-dynamic-query-text #[0-9a-f]{12}\] /);
   assert.match(text.stdout, /1 file\(s\) checked, 1 finding\(s\)\.\n$/);
   const report = JSON.parse(sec(root, '--json').stdout);
-  assert.deepEqual(Object.keys(report), ['scannedFiles', 'findings']);
+  assert.deepEqual(Object.keys(report), ['scannedFiles', 'findings', 'engine']);
   const [finding] = report.findings;
   assert.equal(finding.ruleId, 'pg-dynamic-query-text');
   assert.equal(finding.example.language, 'typescript');
