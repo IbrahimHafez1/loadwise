@@ -12,6 +12,7 @@ import { isRecord } from '../shared/system/is-record.js';
 import { samePathSpelling } from './workspace-paths.js';
 import { isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import type { DismissalEntry, Dismissals } from './types/dismissal.js';
+import { relativePosix, toPosixPath } from '../shared/system/posix-path.js';
 
 /** The saved dismissals, or why the file cannot be read; such a file is never overwritten. */
 type StoredDismissals = { entries: DismissalEntry[]; problem?: undefined } | { problem: string; entries?: undefined };
@@ -90,7 +91,7 @@ function readEntries(filename: string, root: string): StoredDismissals {
 
 function serialize(root: string, entries: readonly DismissalEntry[]): string {
   const stored = entries.map(({ file, ruleId, lineText, occurrence }) => ({
-    file: path.relative(root, file).split(path.sep).join('/'),
+    file: relativePosix(root, file),
     ruleId,
     ...(typeof lineText === 'string'
       ? { lineText: occurrence ? lineText + occurrenceMarker + occurrence : lineText }
@@ -101,7 +102,7 @@ function serialize(root: string, entries: readonly DismissalEntry[]): string {
 
 function createDismissals(root: string, { onProblem }: DismissalsOptions): Dismissals {
   const filename = path.join(root, dismissalsPath);
-  const describe = (problem: string) => dismissalsPath.split(path.sep).join('/') + ' in ' + root + ' ' + problem + '.';
+  const describe = (problem: string) => toPosixPath(dismissalsPath) + ' in ' + root + ' ' + problem + '.';
   let current: DismissalEntry[] = [];
   let matches = dismissalIndex([]);
   let pendingWrite: Promise<void> = Promise.resolve();

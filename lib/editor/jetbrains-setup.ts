@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
 import { editorDataDirectory, ensureEditorServer } from './setup-server.js';
+import { toPosixPath } from '../shared/system/posix-path.js';
 
 const languageExtensions: Record<string, string[]> = {
   javascript: ['js', 'mjs', 'cjs'],
@@ -25,7 +26,7 @@ const languageExtensions: Record<string, string[]> = {
 
 // LSP4IJ accepts a command line, and starts it directly. Quote paths for IntelliJ's argument parser.
 function quotePath(filename: string): string {
-  const portable = filename.split(path.sep).join('/');
+  const portable = toPosixPath(filename);
   return '"' + portable.replaceAll('"', '\\"') + '"';
 }
 
