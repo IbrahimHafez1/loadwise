@@ -13,7 +13,7 @@ import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { isEditorScan } from '../../shared/system/environment.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
-import type { Finding } from '../../shared/types.js';
+import type { Finding, SkippedFile } from '../../shared/types.js';
 import type { BaselineFlagOptions } from '../../shared/types/baseline.js';
 import type { SourceAnalyzer } from '../types/source-analyzer.js';
 import type { scanDependencies } from '../../security/deps/scan.js';
@@ -506,6 +506,7 @@ async function checkWithPillars({
         project: workspace?.configs ?? values.project,
         files: inferredFiles ?? positionals,
       });
+  const standaloneReliabilitySkips: SkippedFile[] = [];
   const result: PerformanceScanResult = skipProgram
     ? { scannedFiles: 0, findings: [] }
     : withReviewFixes(values.fix || resolveFormat(values) !== 'text', () =>
@@ -515,6 +516,7 @@ async function checkWithPillars({
           standaloneFiles: inferredFiles ?? workspace?.standaloneFiles,
           standaloneScope: workspaceSweepRoots(workspace, values.workspace),
           standaloneExcluded: workspace?.skippedSources,
+          standaloneReliabilitySkips,
           policy,
           onlyFiles: scanFilter(values.settings, scope),
           analyzers: sharedAnalyzers(commands),
@@ -550,6 +552,9 @@ async function checkWithPillars({
     const findings = takePillar(result.findings, jsonKey);
     if (isSecurity) findings.push(...(securityFiles?.findings ?? []), ...(dependencies?.findings ?? []));
     const reportResult: PerformanceScanResult = { ...result, findings };
+    if (command === 'rel' && standaloneReliabilitySkips.length) {
+      reportResult.skippedFiles = [...(result.skippedFiles ?? []), ...standaloneReliabilitySkips];
+    }
     if (command === 'perf' && performanceMarkup) appendMarkupFindings(reportResult, performanceMarkup);
     if (command === 'a11y') appendMarkupFindings(reportResult, markupScan(markupInput, command));
     if (isSecurity && securityFiles?.skippedFiles?.length) {

@@ -173,6 +173,9 @@ function codes(diagnostics: readonly unknown[] | undefined): unknown[] {
   return (diagnostics ?? []).map((diagnostic) => record(diagnostic).code);
 }
 
+// Bounds one full real-CLI scan, so a server that never finishes still fails the test.
+const rescanTimeoutMs = 120_000;
+
 test('the editor publishes project rule diagnostics and refreshes after a pack edit', async (context) => {
   const packFile = 'team.loadwise-rules.json';
   const ruleId = 'project-example--no-legacy';
@@ -194,14 +197,15 @@ test('the editor publishes project rule diagnostics and refreshes after a pack e
     initializationOptions: { loadwise: { cli: packagePath('dist/bin/loadwise.js'), useProjectCheckers: true } },
   });
   const file = fileUri(workspace, 'main.ts');
-  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a project rule diagnostic');
+  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a project rule diagnostic', rescanTimeoutMs);
   fs.writeFileSync(path.join(workspace.root, packFile), pack('other'));
   client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, packFile), type: 2 }] });
-  await until(() => client.diagnostics.get(file)?.length === 0, 'the old project rule diagnostic to clear');
+  await until(
+    () => client.diagnostics.get(file)?.length === 0,
+    'the old project rule diagnostic to clear',
+    rescanTimeoutMs,
+  );
 });
-
-// Bounds one full real-CLI rescan, so a server that never finishes still fails the test.
-const rescanTimeoutMs = 120_000;
 
 test('a parent policy edit rescans a nested workspace with its default checkers', async (context) => {
   const base = temporaryBase();
@@ -1184,7 +1188,17 @@ test('edits known to affect only existing JS or TS files keep completed polyglot
   const pythonRule = 'python-copy-growing-list';
   writeReport(workspace, 'perf-polyglot.json', [finding('queue.py', pythonRule)]);
   writeReport(workspace, 'watch.json', [finding('orders.ts', 'array-repeated-find')]);
-  const client = await startServer(context, workspace);
+  // Exercise successful cache verification independently of runner I/O latency. The stalled-probe
+  // test below keeps the production deadline and covers the fallback behavior.
+  const probeDeadline = path.join(workspace.base, 'polyglot-probe-deadline.cjs');
+  fs.writeFileSync(
+    probeDeadline,
+    `const timeout = AbortSignal.timeout;
+const productionProbeMs = 600;
+const fixtureProbeMs = 5_000;
+AbortSignal.timeout = (delay) => timeout(delay === productionProbeMs ? fixtureProbeMs : delay);`,
+  );
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probeDeadline] });
   const finishes = () =>
     client.notifications.filter(({ method, params }) => method === '$/progress' && /"end"/.test(JSON.stringify(params)))
       .length;

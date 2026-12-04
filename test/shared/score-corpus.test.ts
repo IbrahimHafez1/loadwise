@@ -563,18 +563,18 @@ test('corpus runner supports --per-pillar/--save-reports, partitions heavy repos
     security: { findings: [{ ruleId: 's1', file: 'b.ts', line: 2 }] },
     accessibility: { findings: [] },
     _coverage: {
-      performance: { status: 'complete' },
       maintainability: { status: 'incomplete' },
-      security: { status: 'complete' },
     },
   });
-  // Aggregate exit code 2 must not invalidate sibling pillars whose _coverage.status is 'complete'.
+  // Aggregate exit code 2 must not invalidate sibling pillars without a _coverage entry.
   const parsed = parseCombinedScan(combined, 2);
   assert.equal(parsed.perf?.findings.length, 1);
   assert.equal(parsed.perf?.incompleteReason, undefined);
   assert.equal(parsed.sec?.findings.length, 1);
   assert.equal(parsed.sec?.incompleteReason, undefined);
   assert.equal(parsed.maint?.incompleteReason, 'incomplete scan (coverage marked incomplete)');
+  assert.equal(parseCombinedScan(combined, null).perf?.incompleteReason, 'incomplete scan (exit status signal)');
+  assert.equal(parseCombinedScan(combined, 3).perf?.incompleteReason, 'incomplete scan (exit status 3)');
 
   const savedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-save-reports-'));
   context.after(() => fs.rmSync(savedDir, { recursive: true, force: true }));

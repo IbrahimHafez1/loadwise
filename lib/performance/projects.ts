@@ -63,6 +63,8 @@ interface SourceScanOptions {
   standaloneFiles?: readonly string[];
   standaloneScope?: readonly string[];
   standaloneExcluded?: readonly string[];
+  /** Collect standalone reliability skips separately when reporting more than one checker. */
+  standaloneReliabilitySkips?: SkippedFile[];
   policy?: PerformancePolicy;
   onlyFiles?: (filename: string) => boolean;
   analyzers?: SourceAnalyzer[];
@@ -401,6 +403,7 @@ function scanSources({
   standaloneFiles = [],
   standaloneScope,
   standaloneExcluded,
+  standaloneReliabilitySkips,
   policy,
   onlyFiles,
   analyzers,
@@ -615,6 +618,7 @@ function scanSources({
   for (const finding of referenceFindings.values()) findings.push(finding);
   schemaTooling.clear(findings);
   const standaloneChecked = new Set<string>();
+  const firstStandaloneReliabilitySkip = skippedFiles.length;
   if (!files.length && !onlyFiles)
     findings.push(
       ...standaloneReliabilityFindings({
@@ -629,6 +633,8 @@ function scanSources({
   noteFlowSkips(skippedFiles);
   if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length && !allowNoSourceFiles)
     throw new Error('No JavaScript or TypeScript source files to check.');
+  if (standaloneReliabilitySkips)
+    standaloneReliabilitySkips.push(...skippedFiles.splice(firstStandaloneReliabilitySkip));
   return {
     scannedFiles: scanned.size,
     findings: findings.sort(compareFindings),
