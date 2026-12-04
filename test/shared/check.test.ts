@@ -237,6 +237,36 @@ test('a combined folder check includes standalone reliability sources', (context
   );
 });
 
+test('combined check reports standalone syntax skips only for reliability', (context) => {
+  const root = project(context, {
+    'tsconfig.json': '{"compilerOptions":{"allowJs":true},"include":["src"]}',
+    'src/valid.ts': quietSource,
+    'src/broken.ts': 'export const configured = ;',
+    'tools/broken.ts': 'export const standalone = ;',
+    'frontend/index.html': '<!doctype html><html lang="en"><title>Fixture</title></html>',
+  });
+  const run = loadwise(root, 'check', '--only', 'perf,rel,sec,a11y', '--json');
+  assert.equal(run.code, 2, run.stderr);
+  const combined = JSON.parse(run.stdout);
+  for (const [name, key] of [
+    ['perf', 'performance'],
+    ['rel', 'reliability'],
+    ['sec', 'security'],
+    ['a11y', 'accessibility'],
+  ]) {
+    const standalone = loadwise(root, 'check', '--only', name, '--json');
+    assert.equal(standalone.code, 2, standalone.stderr);
+    const { skippedFiles } = JSON.parse(standalone.stdout)[key];
+    const fileNames = (entries: { file: string }[]) => entries.map(({ file }) => file).sort();
+    assert.deepEqual(fileNames(combined[key].skippedFiles), fileNames(skippedFiles), key);
+    assert.deepEqual(
+      fileNames(skippedFiles),
+      name === 'rel' ? ['src/broken.ts', 'tools/broken.ts'] : ['src/broken.ts'],
+      key,
+    );
+  }
+});
+
 test('--json prints one key per checker', (context) => {
   const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
   const run = loadwise(root, '--json');
