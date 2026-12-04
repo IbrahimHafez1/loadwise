@@ -671,4 +671,20 @@ test('editor quick fix and fix-all reject dirty buffers where the flagged line c
   const shiftedResult = fixEdit(fix, { ...workspace, documentFor: () => shifted });
   assert.equal(shiftedResult.error, undefined);
   assert.ok(shiftedResult.edit);
+
+  // A duplicate inserted right before the target plus a separate later edit must be rejected as ambiguous.
+  const dupPlusLaterEdit = [
+    'export async function sync(items: Item[]) {',
+    '  for (const item of items) {',
+    '    await save(item);',
+    '    await save(item);',
+    '  }',
+    '  const item = items[0];',
+    '  if (item) {',
+    '    await save(item); // edited later',
+    '  }',
+    '}',
+  ].join('\n');
+  const dupDoc = createEditorDocument(filename, dupPlusLaterEdit, { version: 9, isDirty: true });
+  assert.match(String(fixEdit(fix, { ...workspace, documentFor: () => dupDoc }).error), /changed since the last scan/);
 });

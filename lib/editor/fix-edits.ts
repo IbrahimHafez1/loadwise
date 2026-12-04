@@ -110,9 +110,20 @@ function mappedDirtyLine(savedText: string, liveLines: readonly string[], line: 
   const mappedPrefix = prefix - overlap;
   const mappedSavedEnd = savedEnd + overlap;
   const mappedLiveEnd = liveEnd + overlap;
-  if (line <= mappedPrefix) return line;
-  if (line > savedLines.length) return;
-  if (line > mappedSavedEnd) return line + mappedLiveEnd - mappedSavedEnd;
+  const targetText = savedLines[line - 1];
+  if (targetText === undefined) return;
+  if (line <= mappedPrefix) {
+    for (let i = mappedPrefix; i < mappedLiveEnd; i++) {
+      if (liveLines[i] === targetText) return;
+    }
+    return line;
+  }
+  if (line > mappedSavedEnd) {
+    for (let i = mappedPrefix; i < mappedSavedEnd; i++) {
+      if (savedLines[i] === targetText) return;
+    }
+    return line + mappedLiveEnd - mappedSavedEnd;
+  }
   return undefined;
 }
 
@@ -122,8 +133,7 @@ function planReplace(change: WorkspaceFix['changes'][number], workspace: FixWork
   const lines = document.getText().split(/\r?\n/);
   let targetLine = change.line;
   if (document.isDirty) {
-    const read = workspace.snapshotText ?? readBoundedFixText;
-    const savedText = read(change.filename, maxFixTextBytes);
+    const savedText = readBoundedFixText(change.filename, maxFixTextBytes);
     if (savedText === undefined) return { error: staleFixMessage };
     const mapped = mappedDirtyLine(savedText, lines, change.line);
     if (mapped === undefined) return { error: staleFixMessage };
