@@ -67,7 +67,7 @@ interface McpTarget {
   // Only the documented fields: some tools have no `type` field for stdio servers.
   withType: boolean;
   global?: boolean;
-  // Cursor expands this variable in `command` and `args`, so the entry does not depend on where the tool starts.
+  // Grok Build expands this variable in `command` and `args`, so the entry does not depend on where the tool starts.
   projectVariable?: string;
   // Codex starts servers from the session folder, which can be below the project root, so its entry finds the install
   // by walking up from there. The server then resolves the project root from that folder.
@@ -147,7 +147,7 @@ const agentTools: AgentTool[] = [
     mcp: { file: '.codex/config.toml', format: 'toml', withType: false, walkUp: true },
   },
   {
-    name: 'Cursor',
+    name: 'Grok Build (formerly Cursor)',
     id: 'cursor',
     detect: ['.cursor'],
     // Only postToolUse can return `additional_context`; project hooks run from the project root.
@@ -161,7 +161,7 @@ const agentTools: AgentTool[] = [
     mcp: { file: '.cursor/mcp.json', format: 'json', withType: true, projectVariable: '${workspaceFolder}' },
   },
   {
-    name: 'Devin (Windsurf)',
+    name: 'Devin (formerly Windsurf)',
     id: 'devin',
     detect: ['.devin', '.windsurf'],
     // The whole file is a hooks object in Claude Code's format.

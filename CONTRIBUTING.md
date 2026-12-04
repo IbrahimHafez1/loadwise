@@ -37,7 +37,7 @@ For the language server and editor module tests:
 node --import ./dist/test/manual-session.js --test dist/test/editor/*.test.js
 ```
 
-Open this repository folder as a trusted workspace in VS Code or Cursor and enable the recommended Prettier extension; `.vscode/settings.json` formats supported files on save. Run `npm run format` to format files, `npm run lint` for correctness checks, or `npm run check` to verify formatting, lint and tests together.
+Open this repository folder as a trusted workspace in VS Code or Grok Build (formerly Cursor) and enable the recommended Prettier extension; `.vscode/settings.json` formats supported files on save. Run `npm run format` to format files, `npm run lint` for correctness checks, or `npm run check` to verify formatting, lint and tests together.
 
 To scan Loadwise itself, run `node dist/bin/loadwise.js check --config scripts/self-scan/loadwise.config.json`. That config excludes vendored files, tests, examples and benchmark workloads so they keep their intended behavior. `node dist/bin/loadwise.js perf -p examples` scans the bundled examples.
 
