@@ -454,18 +454,18 @@ function selectWorkspaces<Workspace extends WorkspaceDirectory>(
 
 const implementationSource = /(?<!\.d)\.[cm]?[jt]sx?$/i;
 
-// Whether a source sits under a sub-folder's own tsconfig.json or jsconfig.json, found on disk so a
-// git-ignored config counts too.
-function hasNestedSourceConfig(directory: string, file: string): boolean {
+// The nearest sub-folder of the package holding a source with its own tsconfig.json or jsconfig.json, found
+// on disk so a git-ignored config counts too.
+function nestedConfigFolder(directory: string, file: string): string | undefined {
   const packageRoot = path.resolve(directory);
   for (
     let folder = path.dirname(path.resolve(packageRoot, file));
     folder !== packageRoot && folder !== path.dirname(folder);
     folder = path.dirname(folder)
   ) {
-    if (isFile(path.join(folder, 'tsconfig.json')) || isFile(path.join(folder, 'jsconfig.json'))) return true;
+    if (isFile(path.join(folder, 'tsconfig.json')) || isFile(path.join(folder, 'jsconfig.json'))) return folder;
   }
-  return false;
+  return undefined;
 }
 
 // Whether the package publishes code of its own, rather than only holding its workspace packages.
@@ -503,7 +503,7 @@ function configlessCoverage(directory: string, inventory: WorkspaceFileInventory
   const skippedSources: string[] = [];
   for (const file of inventory(directory, packageFolders)) {
     if (!implementationSource.test(file)) continue;
-    const destination = hasNestedSourceConfig(directory, file) ? skippedSources : sources;
+    const destination = nestedConfigFolder(directory, file) ? skippedSources : sources;
     destination.push(path.resolve(directory, file));
   }
   return { sources, skippedSources };
@@ -538,7 +538,14 @@ function workspaceRootSources(root: string, inventory: WorkspaceFileInventory = 
 // Whether a monorepo root has a package the source checkers can read, with its own config or without.
 function hasWorkspaceSources(root: string): boolean {
   const { packages, withoutConfig } = discoverWorkspaces(root);
-  return packages.length > 0 || withoutConfig.some(({ directory }) => configlessSources(directory) !== undefined);
+  return packages.length > 0 || withoutConfig.some(({ directory }) => hasConfiglessProjects(directory));
+}
+
+// A package without a config that has loose sources, or admin/server folders with configs of their own.
+function hasConfiglessProjects(directory: string): boolean {
+  const coverage = configlessCoverage(directory);
+  if (!coverage) return false;
+  return coverage.sources.length > 0 || nestedProjectCoverage(directory, coverage.skippedSources).configs.length > 0;
 }
 
 // Why the source checkers find nothing to read in a folder without a config, which has no workspace
@@ -593,10 +600,29 @@ function workspacePackageCoverage(
               (!coverage || children.some((child) => isPathInsideOrEqual(child, file))),
           )
       : [];
+  const skippedSources = (coverage?.skippedSources ?? []).filter(outsideSelectedChildren);
+  const nested = nestedProjectCoverage(directory, skippedSources);
   return {
     container: nestedWorkspaceSkips.length > 0,
     sources: (coverage?.sources ?? []).filter(outsideSelectedChildren),
-    skippedSources: [...(coverage?.skippedSources ?? []).filter(outsideSelectedChildren), ...nestedWorkspaceSkips],
+    skippedSources: [...nested.skippedSources, ...nestedWorkspaceSkips],
+    configs: nested.configs,
+  };
+}
+
+// A package without a config of its own, split into `admin` and `server` folders that each have one, as
+// Strapi plugins are, is checked through those folders' configs. Their sources are then theirs to check, as a
+// package's own config decides which of its sources are checked; a source under a deeper config stays skipped.
+const nestedProjectFolders = ['admin', 'server'];
+
+function nestedProjectCoverage(directory: string, skippedSources: readonly string[]) {
+  const owners = skippedSources.map((file) => nestedConfigFolder(directory, file));
+  const covered = nestedProjectFolders
+    .map((folder) => path.resolve(directory, folder))
+    .filter((folder) => owners.includes(folder));
+  return {
+    configs: covered.flatMap((folder) => projectConfig(folder) ?? []),
+    skippedSources: skippedSources.filter((_file, index) => !covered.includes(owners[index] ?? '')),
   };
 }
 

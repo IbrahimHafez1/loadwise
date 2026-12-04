@@ -98,5 +98,5 @@ function noteLeftOutJavaScript(scope: string, filenames: readonly string[], chec
   );
 }
 
-export { unscannedJavaScript };
+export { excludedBy, unscannedJavaScript };
 export type { LeftOutScope };

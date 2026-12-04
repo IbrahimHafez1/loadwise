@@ -3,9 +3,12 @@ import { ts } from '../performance/engine/compiler.js';
 import { testPathKind, testPathKindInProject } from '../shared/analysis/execution-context.js';
 import { generatedSource } from '../maintainability/quality/duplicates.js';
 import { withoutParentheses } from '../shared/analysis/ast-helpers.js';
-import type { ElementAccessExpression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
-import type { Finding } from '../shared/types.js';
+import type { ElementAccessExpression, Expression, Node, PropertyAccessExpression, SourceFile } from 'typescript';
+import type { CheckerAdapter, Finding } from '../shared/types.js';
 import { normalizeSlashes } from '../shared/system/posix-path.js';
+
+// How many `const` aliases are followed before giving up.
+const MAX_ALIAS_DEPTH = 3;
 
 type AccessExpression = PropertyAccessExpression | ElementAccessExpression;
 
@@ -48,7 +51,22 @@ function isNegatedEquality(kind: number): boolean {
 }
 
 export type { AccessExpression };
+function constInitializerOf(declaration: Node | undefined): Expression | undefined {
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
+  // The native compiler has no getCombinedNodeFlags; a const declaration's list carries the flag.
+  const declarationList = declaration.parent;
+  if (!ts.isIdentifier(declaration.name) || !(declarationList.flags & ts.NodeFlags.Const)) return;
+  return declaration.initializer;
+}
+
+function constInitializer(node: Node, checker: CheckerAdapter): Expression | undefined {
+  return constInitializerOf(checker.getSymbolAtLocation(node)?.valueDeclaration);
+}
+
 export {
+  MAX_ALIAS_DEPTH,
+  constInitializer,
+  constInitializerOf,
   findingAt,
   isAccess,
   isAssignmentOperator,
