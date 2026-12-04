@@ -24,6 +24,10 @@ import {
   formatScorecardFile,
 } from './scorecard.js';
 import type { LabelCounts } from './scorecard.js';
+import { parseArgs } from './score-corpus-args.js';
+import type { ScoreOptions } from './score-corpus-args.js';
+import { formatTimings } from './score-corpus-timings.js';
+import type { UnitTiming } from './score-corpus-timings.js';
 
 const CORPUS_DIR = packagePath('bench', 'corpus');
 const MANIFEST_PATH = path.join(CORPUS_DIR, 'manifest.json');
@@ -35,28 +39,8 @@ const PRECISION_FLOOR = 0.8;
 const MINIMUM_LABELS_FOR_FLOOR = 10;
 const GIT_TIMEOUT_MS = 30 * 1000;
 const CORPUS_PATH_MARKER = 'loadwise-corpus/';
-const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'concurrency', 'min-precision']);
-const FLAG_NAMES_BOOLEAN = new Set(['scorecard', 'json', 'write-scores']);
 const RULE_COLUMN_WIDTH = 52;
 const NUMBER_COLUMN_WIDTH = 6;
-const TIMING_REPO_COLUMN_WIDTH = 16;
-const TIMING_COLUMN_WIDTH = 9;
-
-/**
- * The command-line flags: a flag without a value is `true`, a flag that takes one holds its text.
- */
-interface ScoreOptions {
-  [flag: string]: string | boolean | undefined;
-  from?: string;
-  loadwise?: string;
-  corpus?: string;
-  repos?: string;
-  concurrency?: string;
-  'min-precision'?: string;
-  scorecard?: boolean;
-  json?: boolean;
-  'write-scores'?: boolean;
-}
 
 /** One hand-labelled finding in bench/corpus/labels. */
 interface Label {
@@ -127,41 +111,10 @@ interface CorpusRepo {
   commit: string;
 }
 
-/** Wall time of one repo and pillar scan, in milliseconds. */
-interface UnitTiming {
-  repo: string;
-  pillar: string;
-  ms: number;
-}
-
 interface ScanJob {
   name: string;
   repoDir: string;
   pillar: string;
-}
-
-function parseArgs(argv: readonly string[]): ScoreOptions {
-  const options: ScoreOptions = {};
-  for (let index = 0; index < argv.length; index++) {
-    const raw = argv[index];
-    if (!raw.startsWith('--')) throw new Error(`Unexpected argument: ${raw}`);
-    const body = raw.slice(2);
-    const eqIndex = body.indexOf('=');
-    const name = eqIndex === -1 ? body : body.slice(0, eqIndex);
-    if (FLAG_NAMES_WITH_VALUE.has(name)) {
-      const value = eqIndex === -1 ? argv[++index] : body.slice(eqIndex + 1);
-      if (value === undefined || value === '' || (eqIndex === -1 && value.startsWith('--'))) {
-        throw new Error(`Missing value for --${name}`);
-      }
-      options[name] = value;
-    } else if (FLAG_NAMES_BOOLEAN.has(name)) {
-      if (eqIndex !== -1) throw new Error(`Option --${name} does not take a value`);
-      options[name] = true;
-    } else {
-      throw new Error(`Unknown option: --${name}`);
-    }
-  }
-  return options;
 }
 
 // Findings carry paths relative to the scan's working directory; labels are relative to the repo
@@ -415,25 +368,6 @@ function formatRuleTable(rules: StatsByRule): string {
       return line(key, [tp, fp, missed, unlabelled, contextual, percent(precision), percent(recall)]);
     });
   return [line('rule', columns), ...rows].join('\n');
-}
-
-// One row per repo with the wall time of each pillar scan and the repo total.
-function formatTimings(timings: readonly UnitTiming[]): string {
-  const pillars = Object.keys(PILLARS);
-  const line = (name: string, cells: readonly (string | number)[]) =>
-    name.padEnd(TIMING_REPO_COLUMN_WIDTH) + cells.map((cell) => String(cell).padStart(TIMING_COLUMN_WIDTH)).join('');
-  const msByRepo = new Map<string, Map<string, number>>();
-  for (const { repo, pillar, ms } of timings) {
-    const byPillar = msByRepo.get(repo) ?? new Map<string, number>();
-    byPillar.set(pillar, ms);
-    msByRepo.set(repo, byPillar);
-  }
-  const rows = [...msByRepo.keys()].sort().map((repo) => {
-    const byPillar = msByRepo.get(repo) ?? new Map<string, number>();
-    const total = [...byPillar.values()].reduce((sum, ms) => sum + ms, 0);
-    return line(repo, [...pillars.map((pillar) => byPillar.get(pillar) ?? '-'), total]);
-  });
-  return [line('wall ms', [...pillars, 'total']), ...rows].join('\n');
 }
 
 function readAllLabels(): Label[] {
