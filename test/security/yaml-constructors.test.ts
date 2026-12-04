@@ -121,6 +121,36 @@ test('js-yaml reviews the constructor schema of the resolved installed package',
   }
 });
 
+test('without an installed js-yaml only the v4 js-types schema is reported', async (context) => {
+  const source = [
+    "import yaml from 'js-yaml';",
+    "import { all as legacyTypes } from 'js-yaml-js-types';",
+    'declare const input: string;',
+    'yaml.load(input);',
+    'yaml.load(input, { schema: yaml.DEFAULT_FULL_SCHEMA });',
+    'yaml.load(input, { schema: yaml.JSON_SCHEMA });',
+    'yaml.load(input, { schema: yaml.DEFAULT_SCHEMA.extend(legacyTypes) });',
+    'yaml.safeLoad(input, { schema: yaml.DEFAULT_SCHEMA.extend(legacyTypes) });',
+  ].join('\n');
+  const commonJsSource = [
+    "const jsYaml = require('js-yaml');",
+    "const jsYamlJsTypes = require('js-yaml-js-types');",
+    'const text = "title: Preview";',
+    'jsYaml.load(text, { schema: jsYaml.DEFAULT_SCHEMA.extend(jsYamlJsTypes.all) });',
+    'jsYaml.load(text, { schema: jsYaml.CORE_SCHEMA });',
+  ].join('\n');
+  const log = context.mock.method(console, 'log', () => {});
+  const root = tempProject(context, { 'app.ts': source, 'reader.cjs': commonJsSource });
+  const status = await securityMain(['-p', root, '--json', '--include-contextual']);
+  assert.ok(status === 0 || status === 1);
+  const report: Awaited<ReturnType<typeof scanProjectFiles>> = JSON.parse(log.mock.calls.at(-1)?.arguments[0] ?? '');
+  const findings = report.findings.filter(({ ruleId }) => ruleId === 'js-yaml-unsafe-schema');
+  assert.deepEqual(
+    findings.map(({ file, line }) => `${path.basename(file ?? '')}:${line}`),
+    ['app.ts:7', 'reader.cjs:4'],
+  );
+});
+
 test('disabling the js-yaml rule skips semantic analysis and respects file overrides', (context) => {
   const rule = 'js-yaml-unsafe-schema';
   const root = tempProject(context, {

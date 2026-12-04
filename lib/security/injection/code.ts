@@ -1,6 +1,7 @@
 // `code-injection`: request data evaluated as JavaScript or loaded as a module.
 // `template-injection`: request data compiled as a server-side template, whose expressions run with
 // the server's privileges.
+// `insecure-deserialization`: request data revived by a serializer that rebuilds functions from it.
 import { ts } from '../../performance/engine/compiler.js';
 import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { reportTraced, isGlobalName, calledExport, initializerOf, positionalArguments } from './shared.js';
@@ -10,7 +11,6 @@ import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js'
 const evaluatingGlobals = new Set(['eval', 'Function', 'setTimeout', 'setInterval', 'require']);
 const globalObjects = ['globalThis', 'window', 'global', 'self'];
 const vmFunctions = new Set(['runInNewContext', 'runInContext', 'runInThisContext', 'compileFunction', 'Script']);
-const vmAndSerializeMethods = new Set([...vmFunctions, 'unserialize']);
 const parameterEvaluators = new Set(['eval', 'Function']);
 const parameterReason =
   'Contextual: the evaluated text comes from a function parameter; confirm callers never pass untrusted input.';
@@ -26,9 +26,21 @@ const templateCompilers: Record<string, ReadonlySet<string>> = {
   'lodash/template': new Set(['default']),
 };
 const templateMethodNames = new Set(['render', 'compile', 'precompile', 'renderString', 'template', 'default']);
+// Module -> exports that evaluate function source found in their input, so a crafted payload runs
+// code while it is parsed (node-serialize's `_$$ND_FUNC$$_` IIFE, for one).
+const functionRevivers: Record<string, ReadonlySet<string>> = {
+  'node-serialize': new Set(['unserialize']),
+  'serialize-to-js': new Set(['deserialize']),
+  funcster: new Set(['deepDeserialize']),
+};
+const reviverMethodNames = new Set(['unserialize', 'deserialize', 'deepDeserialize']);
 
 function codeMessage(label: string) {
   return `\`${label}\` is evaluated as code here. Parse the input as data (\`JSON.parse\`, a schema) or map it to a fixed set of functions.`;
+}
+
+function deserializationMessage(label: string) {
+  return `\`${label}\` is deserialized by a library that can rebuild and run functions from it. Parse it with \`JSON.parse\` or a schema instead.`;
 }
 
 function templateMessage(label: string) {
@@ -79,11 +91,10 @@ function codeInputs(node: CallExpression | NewExpression, context: SecurityRuleC
     // A function passed to a timer is not evaluated as text.
     return first && !ts.isFunctionLike(first) ? [first] : [];
   }
-  if (ts.isPropertyAccessExpression(callee) && !vmAndSerializeMethods.has(callee.name.text)) return [];
+  if (ts.isPropertyAccessExpression(callee) && !vmFunctions.has(callee.name.text)) return [];
   const library = context.libraryCall(node);
   const name = calledExport(library);
   if (library?.module === 'vm' && name !== undefined && vmFunctions.has(name)) return [args[0]];
-  if (library?.module === 'node-serialize' && name === 'unserialize') return [args[0]];
   return [];
 }
 
@@ -95,6 +106,16 @@ function templateInput(call: CallExpression, context: SecurityRuleContext) {
   const compiler = library?.module === undefined ? undefined : templateCompilers[library.module];
   const name = calledExport(library);
   return name !== undefined && compiler?.has(name) ? call.arguments[0] : undefined;
+}
+
+function revivedInput(call: CallExpression, context: SecurityRuleContext) {
+  if (!call.arguments.length) return undefined;
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (ts.isPropertyAccessExpression(callee) && !reviverMethodNames.has(callee.name.text)) return undefined;
+  const library = context.libraryCall(call);
+  const revivers = library?.module === undefined ? undefined : functionRevivers[library.module];
+  const name = calledExport(library);
+  return name !== undefined && revivers?.has(name) ? call.arguments[0] : undefined;
 }
 
 // Whether any identifier in `expression` is a function parameter, such as the value of a
@@ -139,4 +160,11 @@ function checkTemplate(call: CallExpression, context: SecurityRuleContext) {
   if (trace) reportTraced(context, input, 'template-injection', templateMessage(trace.label), trace);
 }
 
-export { checkCode, checkTemplate };
+function checkDeserialization(call: CallExpression, context: SecurityRuleContext) {
+  const input = revivedInput(call, context);
+  if (!input || ts.isStringLiteralLike(input) || ts.isSpreadElement(input)) return;
+  const trace = context.taint.trace(input, 'code');
+  if (trace) reportTraced(context, input, 'insecure-deserialization', deserializationMessage(trace.label), trace);
+}
+
+export { checkCode, checkDeserialization, checkTemplate };

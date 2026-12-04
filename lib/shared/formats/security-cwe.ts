@@ -41,6 +41,7 @@ const securityCwe: Readonly<Record<string, readonly string[]>> = {
   'graphql-query-depth-unbounded': ['770'],
   'hardcoded-secret': ['798'],
   'insecure-cipher': ['327'],
+  'insecure-deserialization': ['502'],
   'insecure-random-for-secret': ['338'],
   'java-des-cipher': ['327'],
   'java-objectinputstream-request-deserialization': ['502'],
@@ -104,6 +105,7 @@ const securityCwe: Readonly<Record<string, readonly string[]>> = {
   'weak-password-hash': ['916'],
   'webhook-body-without-verification': ['347'],
   'xml-external-entities': ['611'],
+  'xpath-injection': ['643'],
   'zip-slip-extraction': ['022'],
 };
 

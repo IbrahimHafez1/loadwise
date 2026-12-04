@@ -19,6 +19,10 @@ const examples: RuleExamples = {
     "const cell = text.replaceAll('\\\\', '\\\\\\\\').replaceAll('|', '\\\\|');",
     'Escape every match, and escape backslashes before any delimiter you escape with a backslash.',
   ],
+  'insecure-deserialization': [
+    'const profile = ProfileSchema.parse(JSON.parse(req.cookies.profile));',
+    'Parse the input as data and validate it with a schema; never revive functions from client text.',
+  ],
   'knex-raw-dynamic-text': [
     "const rows = await knex('users').whereRaw('lower(email) = ?', [email]).orderByRaw('?? desc', [column]);",
     'Bind values with `?` and identifiers with `??`; choose identifiers from an allowlist.',
@@ -62,6 +66,10 @@ const examples: RuleExamples = {
   'typeorm-dynamic-query-text': [
     "const users = await repo.createQueryBuilder('user')\n  .where('user.email = :email', { email })\n  .orderBy(SORT_COLUMNS[sort] ?? 'user.createdAt')\n  .getMany();",
     'Bind values as `:name` parameters and choose columns and directions from a fixed map.',
+  ],
+  'xpath-injection': [
+    "const users = xpath.parse('//user[name=$name]').select({ node: doc, variables: { name: req.query.name } });",
+    'Pass request values as XPath variables so they are compared as strings, never parsed as expression text.',
   ],
 };
 

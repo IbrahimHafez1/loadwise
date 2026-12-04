@@ -1,4 +1,4 @@
-// Request data of Next.js, Hono, Fastify and tRPC handlers reaches SQL text; the same code outside
+// Request data of Next.js, Hono, Fastify, Koa and tRPC handlers reaches SQL text; the same code outside
 // a handler does not.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -97,6 +97,38 @@ test('Fastify request fields are request data in route calls and route options',
     "server.get('/c', async (incoming: any) => prisma.$queryRawUnsafe(`SELECT ${incoming.user.id}`));",
   ].join('\n');
   assert.deepEqual(taintedLines('main.ts', body), [3, 4]);
+});
+
+test('Koa middleware exported from a route module reads ctx.request, ctx.params and cookies', () => {
+  const body = [
+    'export const show = async (ctx: any) => {',
+    '  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE a = ${ctx.request.body.a}`);',
+    '  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE b = ${ctx.params.b}`);',
+    "  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE c = ${ctx.cookies.get('c')}`);",
+    '  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE d = ${ctx.request.querystring}`);',
+    '  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE e = ${ctx.state.user.id}`);',
+    '  ctx.body = { ok: true };',
+    '};',
+    'export async function list(ctx: any, next: any) {',
+    "  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE f = ${ctx.query.f + ctx.get('x-f')}`);",
+    '  ctx.status = 204;',
+    '  await next();',
+    '}',
+  ].join('\n');
+  assert.deepEqual(taintedLines('routes/users.ts', body), [2, 3, 4, 5, 10]);
+});
+
+test('a ctx parameter without a Koa-only use is not request data', () => {
+  const body = [
+    'export function draw(ctx: any) {',
+    '  return prisma.$queryRawUnsafe(`SELECT * FROM t WHERE a = ${ctx.query.a}`);',
+    '}',
+    'export async function reply(ctx: any, other: any) {',
+    '  ctx.body = other;',
+    '  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE b = ${ctx.params.b}`);',
+    '}',
+  ].join('\n');
+  assert.deepEqual(taintedLines('routes/users.ts', body), []);
 });
 
 test('tRPC procedure input is request data', () => {

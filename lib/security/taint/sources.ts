@@ -54,6 +54,8 @@ const koaRequest: TaintContainer = {
     originalUrl: scalar,
     path: scalar,
     querystring: scalar,
+    search: scalar,
+    rawBody: scalar,
     href: scalar,
     host: scalar,
     hostname: scalar,
@@ -262,6 +264,36 @@ function isRouteCallback(fn: SignatureDeclaration, withPath: boolean) {
   return !withPath || (ts.isStringLiteralLike(route) && route.text.startsWith('/'));
 }
 
+const koaResponseFields = new Set(['body', 'status', 'type']);
+const koaContextCalls = new Set(['redirect', 'throw', 'assert']);
+
+// `ctx.request.x`, `ctx.body = x`, `ctx.status = n`, `ctx.redirect(...)` or `ctx.throw(...)`:
+// a use only a Koa context has, unlike a canvas or bot context also called `ctx`.
+function isKoaContextUse(node: Node, context: string): boolean {
+  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== context)
+    return false;
+  const member = node.name.text;
+  if (member === 'request') return true;
+  const parent = node.parent;
+  if (koaResponseFields.has(member))
+    return (
+      ts.isBinaryExpression(parent) && parent.left === node && parent.operatorToken.kind === ts.SyntaxKind.EqualsToken
+    );
+  return koaContextCalls.has(member) && ts.isCallExpression(parent) && parent.expression === node;
+}
+
+// A Koa middleware declared apart from its registration, as route modules export them:
+// `(ctx)` or `(ctx, next)` whose body uses the context the way only Koa does.
+function isDetachedKoaMiddleware(fn: SignatureDeclaration): boolean {
+  const [context, next] = fn.parameters;
+  if (!context || !ts.isIdentifier(context.name) || context.name.text !== 'ctx') return false;
+  if (fn.parameters.length > 2 || (next && !(ts.isIdentifier(next.name) && next.name.text === 'next'))) return false;
+  const body = 'body' in fn ? fn.body : undefined;
+  const contextName = context.name.text;
+  const visit = (node: Node): boolean => isKoaContextUse(node, contextName) || !!ts.forEachChild(node, visit);
+  return !!body && visit(body);
+}
+
 function isOakRouterHandler(fn: SignatureDeclaration, checker: CheckerAdapter): boolean {
   const call = fn.parent;
   if (!isRouteCallback(fn, true) || !ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression))
@@ -391,7 +423,8 @@ function shapeSource(
   const secondName = second && ts.isIdentifier(second) ? second.text : undefined;
   if (/^(?:req|request)$/.test(name ?? '') && /^(?:res|response|reply)$/.test(secondName ?? ''))
     return { container: expressRequest, label };
-  if (name === 'ctx' && isRouteCallback(fn, false)) return { container: koaContext, label };
+  if (name === 'ctx' && (isRouteCallback(fn, false) || isDetachedKoaMiddleware(fn)))
+    return { container: koaContext, label };
   if (fn.parameters.length >= 2 && isRouteCallback(fn, true) && name) return { container: expressRequest, label };
   if (isTrpcResolver(fn)) return { container: trpcOptions, label: ts.isIdentifier(parameter.name) ? label : 'tRPC' };
   if (exported && isNextRouteFile(fn) && routeHandlerNames.has(exported)) return { container: webRequest, label };

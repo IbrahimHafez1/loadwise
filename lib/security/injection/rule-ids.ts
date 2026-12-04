@@ -6,6 +6,7 @@ export default {
   'command-injection': { needs: 'import' },
   'drizzle-sql-raw-dynamic': { needs: 'import' },
   'escape-replace-incomplete': { needs: 'types' },
+  'insecure-deserialization': { needs: 'import' },
   'knex-raw-dynamic-text': { needs: 'import' },
   'ldap-filter-injection': { needs: 'import' },
   'mysql-dynamic-query-text': { needs: 'import' },
@@ -17,4 +18,5 @@ export default {
   'sequelize-dynamic-query-text': { needs: 'import' },
   'template-injection': { needs: 'import' },
   'typeorm-dynamic-query-text': { needs: 'import' },
+  'xpath-injection': { needs: 'import' },
 };

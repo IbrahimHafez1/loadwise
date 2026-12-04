@@ -19,6 +19,7 @@ import type { CheckerAdapter, ProgramAdapter, SecurityRuleContext } from '../../
 const ruleId = 'js-yaml-unsafe-schema';
 const loaders = new Set(['load', 'loadAll', 'safeLoad', 'safeLoadAll']);
 const versions = new WeakMap<SecurityRuleContext, number | undefined>();
+const schemaApiMajor = 4;
 const optionAliasIndexes = new WeakMap<SecurityRuleContext, Map<Node, Node[]>>();
 
 function resolvedMajor(context: SecurityRuleContext): number | undefined {
@@ -28,14 +29,15 @@ function resolvedMajor(context: SecurityRuleContext): number | undefined {
   if (!program.getResolvedModule || !program.getModeForUsageLocation) return;
   let version: number | undefined;
   // Reuse the compiler cache. Dependency ranges, @types packages and unavailable resolution do not
-  // establish the installed loader version.
+  // establish the installed loader version. Without it, judge the call as js-yaml 4: then only an
+  // explicit `DEFAULT_SCHEMA.extend(jsTypes.all)` schema reports, an API that exists only in 4.
   for (const specifier of sourceFile.imports ?? []) {
     if (specifier.text !== 'js-yaml') continue;
     const mode = program.getModeForUsageLocation(sourceFile, specifier);
     const id = program.getResolvedModule(sourceFile, specifier.text, mode)?.resolvedModule?.packageId;
-    if (id?.name !== 'js-yaml' || !valid(id.version)) return;
+    if (id?.name !== 'js-yaml' || !valid(id.version)) return schemaApiMajor;
     const resolvedVersion = major(id.version);
-    if (version !== undefined && version !== resolvedVersion) return;
+    if (version !== undefined && version !== resolvedVersion) return schemaApiMajor;
     version = resolvedVersion;
   }
   return version;
