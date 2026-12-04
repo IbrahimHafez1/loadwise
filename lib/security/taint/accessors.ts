@@ -274,13 +274,29 @@ function bindsName(binding: Node, name: string): boolean {
   return binding.elements.some((element) => ts.isBindingElement(element) && bindsName(element.name, name));
 }
 
+// The parts of a shadowing function that still run in the enclosing scope: a computed method key
+// and decorators. Parameter defaults are visited too, conservatively (a miss only bails out).
+function visitOuterParts(fn: Node, visit: (node: Node) => void): void {
+  if (ts.isMethodDeclaration(fn) || ts.isGetAccessorDeclaration(fn) || ts.isSetAccessorDeclaration(fn)) {
+    if (ts.isComputedPropertyName(fn.name)) visit(fn.name);
+  }
+  if (ts.canHaveDecorators(fn)) ts.getDecorators(fn)?.forEach(visit);
+  if (ts.isFunctionLike(fn)) {
+    for (const parameter of fn.parameters) if (parameter.initializer) visit(parameter.initializer);
+  }
+}
+
 // Whether the constructor body assigns `name` or declares another binding with that name. A nested
-// function that declares its own `name` is skipped: nothing inside it touches the constructor's.
+// function that declares its own `name` is skipped except for the parts that run in the
+// constructor's scope: its body cannot touch the constructor's binding.
 function rebinds(body: Node, name: string): boolean {
   let found = false;
   (function visit(node: Node): void {
     if (found) return;
-    if (node !== body && shadows(node, name)) return;
+    if (node !== body && shadows(node, name)) {
+      visitOuterParts(node, visit);
+      return;
+    }
     const parent = node.parent;
     if (ts.isIdentifier(node) && node.text === name) {
       const declared =

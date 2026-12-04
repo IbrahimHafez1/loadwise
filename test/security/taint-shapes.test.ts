@@ -158,6 +158,15 @@ test('a nested function that shadows a constructor flag does not make the flag r
   assertTraced(route('sink(new Box(String(req.query.id), false).value);', written), 1);
 });
 
+test('a shadowing method still rebinds the flag through its computed key or parameter default', () => {
+  const computedKey =
+    "class Box { value = 'ls'; constructor(raw: string, flag: boolean) { const helper = { [(flag = true, 'reset')]() { const flag = false; return flag; } }; if (flag) this.value = raw; } }";
+  assertTraced(route('sink(new Box(String(req.query.id), false).value);', computedKey), 1);
+  const defaultValue =
+    "class Box { value = 'ls'; constructor(raw: string, flag: boolean) { const helper = { reset(other = (flag = true)) { const flag = false; return flag; } }; helper.reset(); if (flag) this.value = raw; } }";
+  assertTraced(route('sink(new Box(String(req.query.id), false).value);', defaultValue), 1);
+});
+
 test('an iterator callback on a provably empty array never appends', () => {
   const input = 'const input = String(req.query.id);';
   const finish = "const parts: string[] = []; source.forEach(() => parts.push(input)); sink(parts.join(','));";
