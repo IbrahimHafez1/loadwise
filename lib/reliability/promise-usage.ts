@@ -8,7 +8,17 @@ import {
 } from '../shared/analysis/ast-semantics.js';
 import { findingAt } from './source-helpers.js';
 import { walkNodes } from './walk.js';
-import type { CallExpression, Expression, FunctionDeclaration, NewExpression, Node, SourceFile } from 'typescript';
+import type {
+  ArrowFunction,
+  CallExpression,
+  Expression,
+  FunctionDeclaration,
+  FunctionExpression,
+  NewExpression,
+  Node,
+  SourceFile,
+  Statement,
+} from 'typescript';
 import type { CheckerAdapter, Finding, SymbolAdapter, TypeAdapter } from '../shared/types.js';
 
 const predicates = new Set(['every', 'filter', 'find', 'findIndex', 'some']);
@@ -193,7 +203,13 @@ function sourceWriteLookup(checker: CheckerAdapter): GetSourceWrites {
   };
 }
 
-function asyncExecutor(executor: Expression, checker: CheckerAdapter, getSourceWrites: GetSourceWrites): boolean {
+type ExecutorFunction = ArrowFunction | FunctionDeclaration | FunctionExpression;
+
+function asyncExecutor(
+  executor: Expression,
+  checker: CheckerAdapter,
+  getSourceWrites: GetSourceWrites,
+): ExecutorFunction | undefined {
   let definition = executor;
   if (ts.isIdentifier(executor)) {
     const initializer = constInitializer(executor, checker);
@@ -208,11 +224,54 @@ function asyncExecutor(executor: Expression, checker: CheckerAdapter, getSourceW
         !declaration.body ||
         !isAsyncFunction(declaration)
       )
-        return false;
-      return !getSourceWrites(declaration.getSourceFile()).bindings.has(binding);
+        return;
+      return getSourceWrites(declaration.getSourceFile()).bindings.has(binding) ? undefined : declaration;
     }
   }
-  return isAsyncFunction(definition);
+  if ((ts.isArrowFunction(definition) || ts.isFunctionExpression(definition)) && isAsyncFunction(definition))
+    return definition;
+}
+
+function containsAwait(node: Node): boolean {
+  if (ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier)) return true;
+  // A nested function's awaits reject that function's own promise, not the executor's.
+  if (ts.isFunctionLike(node)) return false;
+  return ts.forEachChild(node, containsAwait) ?? false;
+}
+
+function callsBinding(statement: Statement, binding: SymbolAdapter, checker: CheckerAdapter): boolean {
+  const expression =
+    ts.isExpressionStatement(statement) || ts.isReturnStatement(statement) ? statement.expression : undefined;
+  if (!expression) return false;
+  const call = unwrapExpression(expression);
+  if (!ts.isCallExpression(call)) return false;
+  const callee = unwrapExpression(call.expression);
+  return ts.isIdentifier(callee) && checker.getSymbolAtLocation(callee) === binding;
+}
+
+// Every path must reach the reject call before any other statement that could throw first.
+function rejectsFirst(statements: readonly Statement[], binding: SymbolAdapter, checker: CheckerAdapter): boolean {
+  for (const statement of statements) {
+    if (callsBinding(statement, binding, checker)) return true;
+    if (ts.isBlock(statement)) return rejectsFirst(statement.statements, binding, checker);
+    if (!ts.isIfStatement(statement) || !rejectsFirst([statement.thenStatement], binding, checker)) return false;
+    if (statement.elseStatement) return rejectsFirst([statement.elseStatement], binding, checker);
+  }
+  return false;
+}
+
+// A body that is one try whose catch calls the reject parameter on every path settles the outer promise on
+// every rejection, so the ignored async promise cannot leave callers pending.
+function forwardsErrorsToReject(executor: ExecutorFunction, checker: CheckerAdapter): boolean {
+  const rejectName = executor.parameters[1]?.name;
+  const body = executor.body;
+  if (!rejectName || !ts.isIdentifier(rejectName) || !body || !ts.isBlock(body)) return false;
+  const [tryStatement, ...rest] = body.statements;
+  if (!tryStatement || rest.length || !ts.isTryStatement(tryStatement)) return false;
+  const { catchClause, finallyBlock } = tryStatement;
+  if (!catchClause || containsAwait(catchClause.block) || (finallyBlock && containsAwait(finallyBlock))) return false;
+  const binding = checker.getSymbolAtLocation(rejectName);
+  return binding !== undefined && rejectsFirst(catchClause.block.statements, binding, checker);
 }
 
 function ignoredAsyncExecutor(
@@ -228,9 +287,10 @@ function ignoredAsyncExecutor(
     declaration &&
     ts.isInterfaceDeclaration(declaration.parent) &&
     declaration.parent.name.text === 'PromiseConstructor' &&
-    isDefaultLibrary(checker, declaration.getSourceFile()) &&
-    asyncExecutor(executor, checker, getSourceWrites)
+    isDefaultLibrary(checker, declaration.getSourceFile())
   ) {
+    const definition = asyncExecutor(executor, checker, getSourceWrites);
+    if (!definition || forwardsErrorsToReject(definition, checker)) return;
     const writes = getSourceWrites(node.getSourceFile());
     const binding = checker.getSymbolAtLocation(constructor);
     if (!writes.globalPromiseProperty && (!binding || !writes.bindings.has(binding))) return executor;
