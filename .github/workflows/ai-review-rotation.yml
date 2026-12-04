@@ -2,10 +2,11 @@ name: AI review rotation
 
 # Each ready pull request gets one automatic AI review. The reviewers' own auto reviews are off; this workflow asks
 # one at a time (see .github/scripts/ai-review-rotation.mjs) and falls through to the next on failure or timeout.
-# It runs only on same-repository pull requests (`pull_request`) and checks out only trusted scripts from the default branch.
+# The default-branch workflow runs after a PR check is requested. It never consumes PR artifacts or code.
 on:
-  pull_request:
-    types: [opened, ready_for_review]
+  workflow_run:
+    workflows: [check]
+    types: [requested]
 
 permissions:
   contents: read
@@ -15,14 +16,14 @@ permissions:
 jobs:
   rotate:
     if: >-
-      github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.draft == false &&
-      github.event.pull_request.user.type != 'Bot'
+      github.event.workflow_run.event == 'pull_request' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.pull_requests[0].number != null
     runs-on: ubuntu-latest
     # 90 minutes of reviewer time plus setup; the script stops asking new reviewers when its own budget is spent.
     timeout-minutes: 100
     concurrency:
-      group: ai-review-rotation-${{ github.event.pull_request.number }}
+      group: ai-review-rotation-${{ github.event.workflow_run.pull_requests[0].number }}
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,6 +34,7 @@ jobs:
       - name: Ask one AI reviewer at a time
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          REVIEW_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
           # Optional. A personal access token or GitHub App token that makes the trigger label or comment come
           # from a real user, for reviewers that ignore github-actions[bot]. Falls back to GITHUB_TOKEN when unset.
           AI_REVIEW_TRIGGER_TOKEN: ${{ secrets.AI_REVIEW_TRIGGER_TOKEN }}

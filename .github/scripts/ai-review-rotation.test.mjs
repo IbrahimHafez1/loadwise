@@ -459,14 +459,16 @@ test('a rerun skips an attempt whose trigger never went out', async () => {
 });
 
 test('the workflow keeps the security-sensitive shape', () => {
-  assert.match(workflow, /pull_request:\s*\n\s*types: \[opened, ready_for_review\]/);
+  assert.match(workflow, /workflow_run:\s*\n\s*workflows: \[check\]\s*\n\s*types: \[requested\]/);
   assert.doesNotMatch(workflow, /pull_request_target/);
   assert.doesNotMatch(workflow, /synchronize/);
-  assert.match(workflow, /head\.repo\.full_name == github\.repository/);
+  assert.match(workflow, /workflow_run\.head_repository\.full_name == github\.repository/);
   assert.match(workflow, /ref: \$\{\{ github\.event\.repository\.default_branch \}\}/);
   assert.doesNotMatch(workflow, /ref:.*pull_request\.head/);
-  assert.match(workflow, /group: ai-review-rotation-\$\{\{ github\.event\.pull_request\.number \}\}/);
+  assert.match(
+    workflow,
+    /group: ai-review-rotation-\$\{\{ github\.event\.workflow_run\.pull_requests\[0\]\.number \}\}/,
+  );
   assert.match(workflow, /actions\/checkout@[0-9a-f]{40} # v/);
-  assert.match(workflow, /pull_request\.draft == false/);
-  assert.match(workflow, /user\.type != 'Bot'/);
+  assert.match(workflow, /workflow_run\.event == 'pull_request'/);
 });

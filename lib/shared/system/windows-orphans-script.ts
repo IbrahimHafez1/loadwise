@@ -3,6 +3,7 @@ import path from 'node:path';
 
 // Each round stops the descendants it found, then looks again for children they started in the meantime.
 const maxCleanupRounds = 5;
+const inventorySettleMs = 100;
 const gitLauncherDirectories = new Set(['cmd', 'bin']);
 const gitPlatformDirectories = new Set(['mingw64', 'mingw32', 'clangarm64']);
 
@@ -27,8 +28,9 @@ function buildCleanupScript(leaderPid: number, startedAt: Date, endedAt: Date, g
     `$root = '${rootPrefix.replaceAll("'", "''")}'`,
     `$leader = ${leaderPid}; $endedAt = [datetime]'${endedAt.toISOString()}'`,
     `$known = @{ $leader = [datetime]'${startedAt.toISOString()}' }; $ended = @{ $leader = $endedAt }`,
+    '$quietRound = $false',
     `for ($round = 0; $round -lt ${maxCleanupRounds}; $round++) {`,
-    "  $all = @(Get-CimInstance Win32_Process | Where-Object { $_.CreationDate -ge $known[$leader] -and $_.ExecutablePath -and $_.ExecutablePath.Replace('/', '\\').ToLowerInvariant().StartsWith($root) })",
+    "  $all = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,ExecutablePath | Where-Object { $_.CreationDate -ge $known[$leader] -and $_.ExecutablePath -and $_.ExecutablePath.Replace('/', '\\').ToLowerInvariant().StartsWith($root) })",
     '  $found = @()',
     '  do {',
     '    $added = $false',
@@ -42,10 +44,22 @@ function buildCleanupScript(leaderPid: number, startedAt: Date, endedAt: Date, g
     '      $known[$id] = $process.CreationDate; $found += $process; $added = $true',
     '    }',
     '  } while ($added)',
-    '  if ($found.Count -eq 0) { break }',
+    // A new process may take another snapshot to appear with an executable path.
+    '  if ($found.Count -eq 0) {',
+    '    if ($round -eq 0 -or $quietRound) { break }',
+    '    $quietRound = $true',
+    `    Start-Sleep -Milliseconds ${inventorySettleMs}`,
+    '    continue',
+    '  }',
+    '  $quietRound = $false',
     '  foreach ($process in $found) {',
     '    $live = Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue',
-    '    if ($live -and [math]::Abs(($live.StartTime - $process.CreationDate).TotalSeconds) -lt 1) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }',
+    '    if ($live -and [math]::Abs(($live.StartTime - $process.CreationDate).TotalSeconds) -lt 1) {',
+    '      try {',
+    '        Stop-Process -InputObject $live -Force -ErrorAction Stop',
+    '        $live.WaitForExit()',
+    '      } catch { }',
+    '    }',
     '    $ended[[int]$process.ProcessId] = Get-Date',
     '  }',
     '}',
