@@ -46,7 +46,7 @@ function planBatches({ inputs, sizeOf, packageOf, limit, retainedBytes = 0 }: Ba
   let total = 0;
   for (const size of sizes.values()) total += size;
   if (total + retainedBytes <= limit) return [[...inputs]];
-  const batchLimit = retainedBytes < limit ? limit - retainedBytes : Math.max(1, Math.floor(limit / 4));
+  const batchLimit = Math.max(1, Math.floor(limit / 4), limit - retainedBytes);
 
   const byPackage = new Map<string, string[]>();
   for (const file of inputs) {
@@ -160,12 +160,13 @@ function planConfigBatches({
     limit,
     retainedBytes,
   });
+  const batchLimit = Math.max(1, Math.floor(limit / 4), limit - retainedBytes);
   const notes: string[] = [];
   if (batches.length > 1) {
     notes.push(
       `Note: ${configName}: analysed in ${batches.length} batches to fit memory; cross-file findings between batches may be missing.`,
     );
-    if (retainedBytes >= limit) {
+    if (retainedBytes + batchLimit > limit) {
       const retainedMb = (retainedBytes / (1024 * 1024)).toFixed(1);
       const limitMb = (limit / (1024 * 1024)).toFixed(1);
       notes.push(

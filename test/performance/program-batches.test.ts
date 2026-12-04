@@ -134,6 +134,10 @@ test('a forced low threshold batches the config, notes it and keeps the findings
 test('planBatches accounts for retainedBytes and splits inputs to stay within the budget', () => {
   const inputs = ['/repo/a/one.ts', '/repo/b/one.ts'];
   assert.deepEqual(plan(inputs, 25, 15), [['/repo/a/one.ts'], ['/repo/b/one.ts']]);
+  assert.deepEqual(plan(['/repo/a/one.ts', '/repo/a/two.ts', '/repo/b/one.ts'], 80, 79), [
+    ['/repo/a/one.ts', '/repo/a/two.ts'],
+    ['/repo/b/one.ts'],
+  ]);
 });
 
 test('batched configs include project-wide fact files in every batch as non-reporting roots and warn on oversized retained roots', (context) => {
