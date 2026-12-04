@@ -129,8 +129,9 @@ function confirms(node: Expression, guard: Guard): boolean {
   if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken)
     return rejects(condition.operand, guard);
   if (guard.filename) {
-    const filename = filenameValidation(condition, guard.isSubject, guard.checker);
-    if (filename !== undefined) return filename;
+    // A pattern that is not a filename shape can still close the value for the sink: a class with no
+    // path separator (see sink-alphabets), so only a confirmed filename returns early.
+    if (filenameValidation(condition, guard.isSubject, guard.checker)) return true;
   }
   return (
     isNumberCheck(condition, guard.isSubject, guard.checker) ||

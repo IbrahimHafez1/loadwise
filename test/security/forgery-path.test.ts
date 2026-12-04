@@ -91,8 +91,9 @@ test('an anchored filename may require a nonempty ASCII alphanumeric extension',
     findings(expressRoute(body, 'const allowedName = ' + pattern + ';')).map(({ line }) => line);
 
   assert.deepEqual(findingLines('/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]+$/'), []);
+  // A stem of at least one character and no path separator in the class cannot leave the directory.
+  assert.deepEqual(findingLines('/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]*$/'), []);
   for (const pattern of [
-    '/^[a-zA-Z0-9_-]+\\.[a-zA-Z0-9]*$/',
     '/^[a-zA-Z0-9_-]+\\.[a-z.-]+$/',
     '/^[a-zA-Z0-9_-]+\\.[^a-z]+$/',
     '/^[a-zA-Z0-9_-]+\\.[A-z]+$/',
@@ -115,7 +116,9 @@ test('a filename guard must establish a closed format for the exact value reachi
     );
   assert.equal(findings(byTest('/^[a-z]+$/')).length, 0);
   assert.equal(findings(byTest('/^[A-z]+$/')).length, 1);
-  assert.equal(findings(byTest('/^[a-z.]+$/')).length, 1);
+  // No separator can match, so the value stays one path segment even when it is only dots.
+  assert.equal(findings(byTest('/^[a-z.]+$/')).length, 0);
+  assert.equal(findings(byTest('/^[a-z./]+$/')).length, 1);
   assert.equal(findings(byTest('/^[a-z.]+\\.png$/')).length, 0);
   for (const pattern of ['/^[A-z]+$/', '/^[a-z]+.pdf$/', '/^[a-z]+$/m', '/[a-z]+$/', '/^a|b$/']) {
     assert.equal(findings(guarded(pattern)).length, 1, pattern);

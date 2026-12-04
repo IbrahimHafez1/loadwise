@@ -16,15 +16,23 @@ const ldapFilterSyntax = '*()\\\0';
 // Calls and template literals in evaluated code.
 const codeSyntax = '()`';
 // A value stored in application-wide state has no syntax: any readable anchored allowlist bounds it.
+// Path separators and NUL: without them a value stays one path segment, so it cannot leave the directory
+// it is appended to (a lone `..` names a directory, not a file).
+const pathSyntax = '/\\\0';
+// Quotes end a string literal, and brackets, parentheses, operators, union, attribute and variable
+// markers start new expression syntax. Spaces and letters stay allowed.
+const xpathSyntax = '\'"[]()/@=|<>$,*!:';
 const sinkSyntax: Partial<Record<SinkKind, string>> = {
   shell: shellSyntax,
   ldap: ldapFilterSyntax,
   code: codeSyntax,
   'trust-boundary': '',
+  path: pathSyntax,
+  xpath: xpathSyntax,
 };
 // Sinks whose listed syntax is complete, so a single class that leaves it out closes the value even
 // with a dot or a space. Evaluated code has more syntax than its list (property access, operators).
-const singleClassSinks = new Set<SinkKind>(['shell', 'ldap', 'trust-boundary']);
+const singleClassSinks = new Set<SinkKind>(['shell', 'ldap', 'trust-boundary', 'path', 'xpath']);
 
 // `^[class]+$`, `^[class]*$` or `^[class]{n,m}$`, with no flag other than `i`.
 const singleClassPattern = /^\/\^\[([^\]^][^\]]*)\](?:[+*]|\{\d+(?:,\d*)?\})\$\/i?$/;

@@ -91,6 +91,7 @@ const sinkKinds = new Set<string>([
   'url',
   'redirect',
   'path',
+  'xpath',
   'archive-path',
   'html',
   'header',

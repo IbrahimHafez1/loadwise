@@ -330,6 +330,7 @@ export type SinkKind =
   | 'url'
   | 'redirect'
   | 'path'
+  | 'xpath'
   | 'archive-path'
   | 'html'
   | 'header'
