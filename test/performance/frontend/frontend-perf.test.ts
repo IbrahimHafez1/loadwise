@@ -817,6 +817,85 @@ test('dom-layout-thrashing reports a layout read next to a DOM write in one loop
   assert.equal(only(source, 'dom-layout-thrashing', 'layout.ts').length, 1);
 });
 
+test('dom-layout-thrashing makes a measured text binary probe contextual without hiding routine thrashing', async () => {
+  const source = `export function locate(text: string, x: number, other: HTMLElement) {
+    const probe = document.createElement('span');
+    let lo = 0;
+    let hi = text.length;
+    let result = 0;
+    while (lo <= hi) {
+      const mid = Math.floor((lo + hi) / 2);
+      probe.textContent = text.substring(0, mid);
+      const measured = probe.getBoundingClientRect().width;
+      if (measured <= x) {
+        result = mid;
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return result;
+  }`;
+  const halfOpen = source.replace('lo <= hi', 'lo < hi').replace('hi = mid - 1', 'hi = mid');
+  const contextual = [
+    source,
+    source.replace('let lo = 0;\n    let hi = text.length;', 'let lo = 0, hi = text.length;'),
+    source.replace('while (lo <= hi)', 'const setup = 12; while (lo <= hi)'),
+    ...['offsetWidth', 'clientWidth', 'scrollWidth'].map((metric) =>
+      source.replace('getBoundingClientRect().width', metric),
+    ),
+    halfOpen,
+  ];
+  const firm = [
+    source.replace('lo = mid + 1', 'lo = mid'),
+    source.replace('hi = mid - 1', 'hi = mid'),
+    source.replace('measured <= x', 'mid <= x'),
+    source.replace('probe.getBoundingClientRect()', 'other.getBoundingClientRect()'),
+    source.replace('probe.getBoundingClientRect().width', 'other.offsetWidth'),
+    source.replace('const measured', 'other.style.width = "1px"; const measured'),
+    source.replace('let result = 0;', 'let result = 0; hi = Infinity;'),
+    source.replace('let result = 0;', 'let result = 0; const setup = (hi = Infinity);'),
+    source.replace('let result = 0;', 'let result = 0; const setup = other.offsetWidth;'),
+  ];
+  const cases = [
+    ...contextual.map((code) => ({ code, expected: true })),
+    ...firm.map((code) => ({ code, expected: false })),
+  ];
+  const native = process.env.PERF_CHECK_TEST_NATIVE === '1' ? await import('../native-fixture.js') : undefined;
+
+  function assertDiagnostic(findings: readonly Pick<NodeFinding, 'message' | 'contextualReason'>[], expected: boolean) {
+    assert.equal(findings.length, 1);
+    const [finding] = findings;
+    if (expected) {
+      assert.match(finding.contextualReason ?? '', /measurement selects the next/);
+      assert.match(finding.message, /binary text search/i);
+      assert.doesNotMatch(finding.message, /Batch all DOM reads/);
+    } else {
+      assert.equal(finding.contextualReason, undefined);
+      assert.match(finding.message, /Batch all DOM reads/);
+    }
+  }
+
+  for (const { code, expected } of cases) {
+    assertDiagnostic(only(code, 'dom-layout-thrashing', 'layout.ts'), expected);
+    native?.withNativeFixture(
+      'layout.ts',
+      { 'layout.ts': code },
+      (program, file) => {
+        const findings: Pick<NodeFinding, 'message' | 'contextualReason'>[] = [];
+        const context = createRuleContext(program, {
+          report(_node, rule, message, contextualReason) {
+            if (rule === 'dom-layout-thrashing') findings.push({ message, contextualReason });
+          },
+        });
+        checkFrontendFile(file, context);
+        assertDiagnostic(findings, expected);
+      },
+      ['es2022', 'dom'],
+    );
+  }
+});
+
 test('dom-layout-thrashing reports a nested loop once and ignores non-DOM writes', () => {
   const nested =
     'export function f(rows: HTMLElement[][]) { for (const row of rows) { for (const el of row) { el.classList.add(String(el.clientHeight)); } } }';

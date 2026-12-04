@@ -41,6 +41,7 @@ import type {
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import { proveBarrelSubpaths } from './barrel-subpaths.js';
+import { isMeasuredTextBinaryProbe } from './layout-binary-probe.js';
 import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
 
 type LoopStatement = ForStatement | ForOfStatement | ForInStatement | WhileStatement;
@@ -191,10 +192,16 @@ function checkLayoutThrashing(loopNode: LoopStatement, context: PerformanceRuleC
   });
   const { layoutRead, domWrite } = found;
   if (!layoutRead || !domWrite) return;
+  const measuredProbe = isMeasuredTextBinaryProbe(loopNode, layoutRead, context.checker);
   context.report(
     layoutRead,
     'dom-layout-thrashing',
-    `Reading layout metric \`${layoutRead.getText()}\` inside a loop that also mutates DOM styles/classes forces synchronous layout recalculation (reflow) on every iteration. Batch all DOM reads before DOM writes.`,
+    measuredProbe
+      ? 'A binary text search forces layout while probing each candidate prefix.'
+      : `Reading layout metric \`${layoutRead.getText()}\` inside a loop that also mutates DOM styles/classes forces synchronous layout recalculation (reflow) on every iteration. Batch all DOM reads before DOM writes.`,
+    measuredProbe
+      ? 'In this binary search, each layout measurement selects the next text prefix. Review whether an off-DOM metric can preserve the same result.'
+      : undefined,
   );
 }
 
