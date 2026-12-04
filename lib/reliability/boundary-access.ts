@@ -292,7 +292,24 @@ function isLookupGuardCall(
   return callee.name.text === 'has' && normalizedArguments(call, sourceFile) === lookup.keys;
 }
 
+const keyTestNames = new Set(['has', 'hasIn', 'hasOwn']);
+
+// `_.has(req.body, 'user')` or `Object.hasOwn(req.body, 'user')` tests the key as `'user' in req.body` does.
+function isKeyTestCall(node: Node, member: NonNullable<GuardSubject['member']>, sourceFile: SourceFile): boolean {
+  if (!ts.isCallExpression(node) || node.arguments.length !== 2) return false;
+  const callee = node.expression;
+  const name = ts.isIdentifier(callee) ? callee.text : ts.isPropertyAccessExpression(callee) ? callee.name.text : '';
+  const [receiver, key] = node.arguments;
+  return (
+    keyTestNames.has(name) &&
+    ts.isStringLiteralLike(key) &&
+    key.text === member.name &&
+    normalized(receiver.getText(sourceFile)) === member.receiver
+  );
+}
+
 function isMembershipTest(node: Node, member: NonNullable<GuardSubject['member']>, sourceFile: SourceFile): boolean {
+  if (isKeyTestCall(node, member, sourceFile)) return true;
   return (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.InKeyword &&

@@ -402,6 +402,9 @@ test('skips lookups guarded by get-or-create, fallback assignment and in-checks'
     'export function e(req: Req) { if (!req.body.user) req.body.user = {}; return req.body.user.email; }',
     "export function f(req: Req) { if (!('user' in req.body)) return; return req.body.user.email; }",
     "export function g(req: Req) { if ('user' in req.body) { return req.body.user.email; } }",
+    'declare const _: { has(value: unknown, key: string): boolean };',
+    "export function h(req: Req) { if (_.has(req.body, 'user')) { return req.body.user.email; } }",
+    "export function i(req: Req) { if (!Object.hasOwn(req.body, 'user')) return; return req.body.user.email; }",
   ].join('\n');
   assert.deepEqual(analyze(context, body, false).findings, []);
 });
@@ -411,8 +414,10 @@ test('get-or-create on another key or a plain non-exiting check still reports', 
     'export function a(key: string, other: string) { if (!registry.has(key)) registry.set(other, { label: "" }); return registry.get(key).label; }',
     'export function b(key: string) { if (!registry.has(key)) { respond(404); } return registry.get(key).label; }',
     "export function c(req: Req) { if (!('other' in req.body)) return; return req.body.user.email; }",
+    'declare const _: { has(value: unknown, key: string): boolean };',
+    "export function d(req: Req) { if (_.has(req.body, 'other')) { return req.body.user.email; } }",
   ].join('\n');
-  assert.equal(analyze(context, body, false).findings.length, 3);
+  assert.equal(analyze(context, body, false).findings.length, 4);
 });
 
 test('rel --json reports the finding through the CLI', (context) => {

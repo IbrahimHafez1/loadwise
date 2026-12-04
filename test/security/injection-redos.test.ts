@@ -22,6 +22,7 @@ const catastrophicPatterns = [
   String.raw`^(\w+\s?)*$`,
   String.raw`(?:[^,]+,?)+$`,
   String.raw`^(?<word>\d+)*$`,
+  String.raw`(a{0,3}a)*`,
 ];
 
 const safePatterns = [
@@ -37,6 +38,9 @@ const safePatterns = [
   String.raw`(([a-z\-])+\.)+`,
   String.raw`[(a+)+]`,
   String.raw`\(a+\)+`,
+  String.raw`^(?:x(?:a{0,3}a)?)*$`,
+  // A domain whose labels end in a fixed character and start after a dot no label can hold.
+  String.raw`^[a-z0-9.+-]+@[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*$`,
 ];
 
 // Backreferences, property escapes and malformed text are not modelled, so they are skipped rather

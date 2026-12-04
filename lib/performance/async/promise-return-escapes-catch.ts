@@ -81,11 +81,23 @@ function isResolveOnlyNewPromise(value: Node): boolean {
   return !throwsSync;
 }
 
+const literalKinds = new Set([ts.SyntaxKind.TrueKeyword, ts.SyntaxKind.FalseKeyword, ts.SyntaxKind.NullKeyword]);
+
+// `Promise.resolve()` or `Promise.resolve('done')` is already fulfilled. Any other argument may be a
+// promise that it adopts, rejection included.
+function isFulfilledPromise(value: Node): boolean {
+  if (!ts.isCallExpression(value) || !ts.isPropertyAccessExpression(value.expression)) return false;
+  const { expression: receiver, name } = value.expression;
+  if (!ts.isIdentifier(receiver) || receiver.text !== 'Promise' || name.text !== 'resolve') return false;
+  const [argument] = value.arguments;
+  return !argument || ts.isLiteralExpression(argument) || literalKinds.has(argument.kind);
+}
+
 function checkPromiseReturnEscapesCatch(statement: ReturnStatement, { checker, report }: PerformanceRuleContext) {
   if (!statement.expression) return;
   const value = ts.skipOuterExpressions(statement.expression);
   if (ts.isAwaitExpression(value) || !returnsInsideLocalCatch(statement)) return;
-  if (isResolveOnlyNewPromise(value)) return;
+  if (isResolveOnlyNewPromise(value) || isFulfilledPromise(value)) return;
   if (!isStandardPromise(checker.getTypeAtLocation(value), checker)) return;
   report(
     statement,

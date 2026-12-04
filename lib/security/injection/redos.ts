@@ -92,9 +92,13 @@ function hasAmbiguousRepeat(node: PatternNode, follow: readonly CodePointRange[]
       return node.alternatives.some((alternative) => hasAmbiguousRepeat(alternative, follow));
     case 'seq': {
       let after = follow;
+      // The single characters that close the sequence after the current item, or undefined once another item intervenes.
+      let closingRun: CodePointRange[] | undefined = [];
       for (let index = node.items.length - 1; index >= 0; index--) {
         const item = node.items[index];
-        if (hasAmbiguousRepeat(item, after)) return true;
+        if (isAmbiguousItem(item, after, closingRun, follow)) return true;
+        const single = unwrapGroups(item);
+        closingRun = closingRun && single.kind === 'char' ? [...closingRun, ...single.ranges] : undefined;
         after = nullable(item) ? normalize([...firstSet(item), ...after]) : firstSet(item);
       }
       return false;
@@ -102,11 +106,39 @@ function hasAmbiguousRepeat(node: PatternNode, follow: readonly CodePointRange[]
     case 'quant': {
       const start = firstSet(node.body);
       if (isVariableRepeat(node) && overlaps(start, follow)) return true;
-      return hasAmbiguousRepeat(node.body, normalize([...start, ...follow]));
+      // A body that runs at most once is never followed by itself.
+      return hasAmbiguousRepeat(node.body, node.max > 1 ? normalize([...start, ...follow]) : follow);
     }
     default:
       return false;
   }
+}
+
+// `x{0,61}y` closing a sequence: the closing characters take the end of whatever text the sequence
+// spans, and each turn of the repeat takes one character, so the repeat has one way to match it. Only a choice of where the sequence ends is left, and
+// that needs the repeat or the closing characters to take a character that can follow the sequence.
+function hasAmbiguousClosedRepeat(
+  repeat: PatternNode & { kind: 'quant' },
+  after: readonly CodePointRange[],
+  closingRun: readonly CodePointRange[],
+  follow: readonly CodePointRange[],
+): boolean {
+  const start = firstSet(repeat.body);
+  if (overlaps(start, after) && overlaps(normalize([...start, ...closingRun]), follow)) return true;
+  return hasAmbiguousRepeat(repeat.body, normalize([...start, ...after]));
+}
+
+// One item of a sequence, read from the end: `after` is what follows it, `closingRun` the single
+// characters between it and the end of the sequence, and `follow` what follows the sequence.
+function isAmbiguousItem(
+  item: PatternNode,
+  after: readonly CodePointRange[],
+  closingRun: readonly CodePointRange[] | undefined,
+  follow: readonly CodePointRange[],
+): boolean {
+  if (closingRun?.length && item.kind === 'quant' && isVariableRepeat(item) && unwrapGroups(item.body).kind === 'char')
+    return hasAmbiguousClosedRepeat(item, after, closingRun, follow);
+  return hasAmbiguousRepeat(item, after);
 }
 
 function unwrapGroups(node: PatternNode): PatternNode {

@@ -3,7 +3,9 @@ import path from 'node:path';
 import { loadConfig } from '../../shared/config.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
 import type { ScanSettings } from '../types/source-scan-values.js';
-import { resolveConfig } from '../analysis/source-inputs.js';
+import * as ts from 'typescript';
+import { isSourceInput, resolveConfig } from '../analysis/source-inputs.js';
+import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 import { validateQueryPolicy, loadQueryPolicy } from '../query-loops/query-policy.js';
 import {
   workspacePackageCoverage,
@@ -74,10 +76,88 @@ export function noteConfiglessCoverage(directory: string, skippedSources: readon
   );
 }
 
+interface RootCoverage {
+  // Whether a workspace holds none of the sources the root's tsconfig.json and jsconfig.json list.
+  leavesOut(workspace: WorkspaceDirectory): boolean;
+  // A root config that allows no JavaScript already checks the JavaScript it leaves out with the standalone defaults.
+  sweepsJavaScript: boolean;
+}
+
+// A root config with project references names its packages itself, so it leaves none out.
+function rootCoverage(directory: string): RootCoverage {
+  const sources: string[] = [];
+  let sweepsJavaScript = true;
+  for (const name of ['tsconfig.json', 'jsconfig.json']) {
+    const config = path.join(directory, name);
+    if (!fs.existsSync(config)) continue;
+    const parsed = readSourceList(config);
+    if (!parsed || parsed.projectReferences?.length) return { leavesOut: () => false, sweepsJavaScript };
+    sources.push(...parsed.fileNames.filter(isSourceInput));
+    if (parsed.options.allowJs ?? parsed.options.checkJs) sweepsJavaScript = false;
+  }
+  return {
+    leavesOut: (workspace) => !sources.some((file) => isPathInsideOrEqual(workspace.directory, file)),
+    sweepsJavaScript,
+  };
+}
+
+function readSourceList(config: string) {
+  // An uninstalled base config still leaves the include list readable.
+  return ts.getParsedCommandLineOfConfigFile(config, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic() {} });
+}
+
+// A left-out package config that lists no sources, such as one for a folder not checked out, adds nothing to check.
+function listsSources({ config }: WorkspacePackage): boolean {
+  const parsed = readSourceList(config);
+  return Boolean(parsed?.projectReferences?.length || parsed?.fileNames.some(isSourceInput));
+}
+
+const javaScriptFile = /\.[cm]?jsx?$/i;
+
+function reportUncheckedWorkspaces(unchecked: readonly (WorkspaceDirectory & { container: boolean })[], fix?: boolean) {
+  if (fix) requireCompleteWorkspaceSources(unchecked);
+  noteUncheckedWorkspaces(unchecked);
+}
+
+// Sources under a sub-folder's own config, which the swallowed-error sweep leaves to that config. Under a
+// root config they stay swept, because the root config's own scan swept every file under it.
+function sweepExclusions(
+  unchecked: readonly { skippedSources: readonly string[] }[],
+  rootSkipped: readonly string[] = [],
+): string[] {
+  return [...unchecked.flatMap(({ skippedSources }) => skippedSources), ...rootSkipped];
+}
+
+// The workspaces to check beside a root config, and which sources of a configless one it does not already check.
+function workspacesToCheck(
+  directory: string,
+  rootConfig: string | undefined,
+  discovered: ReturnType<typeof discoverWorkspaces>,
+) {
+  if (!rootConfig) return { ...discovered, keepsSource: () => true };
+  if (!discovered.packages.length && !discovered.withoutConfig.length) return undefined;
+  const coverage = rootCoverage(directory);
+  const packages = discovered.packages.filter((workspace) => coverage.leavesOut(workspace) && listsSources(workspace));
+  const withoutConfig = discovered.withoutConfig.filter(coverage.leavesOut);
+  if (!packages.length && !withoutConfig.length) return undefined;
+  return {
+    packages,
+    withoutConfig,
+    keepsSource: (file: string) => !coverage.sweepsJavaScript || !javaScriptFile.test(file),
+  };
+}
+
+// The root's own config, which a --workspace selection replaces. Watch mode follows that config alone.
+function ownRootConfig(directory: string, values: Pick<SourceCheckValues, 'workspace' | 'watch'>) {
+  const config = values.workspace.length ? undefined : projectConfig(directory);
+  return { config, alone: Boolean(config && values.watch) };
+}
+
 // A directory without its own config, or an explicit --workspace, means a monorepo: one config per
-// package, and the sources of each package without one, checked with the standalone defaults.
+// package, and the sources of each package without one, checked with the standalone defaults. A root
+// config that leaves workspace packages out, such as one excluding `packages`, is checked beside them.
 export function workspaceTarget(
-  values: Pick<SourceCheckValues, 'project' | 'workspace' | 'fix'>,
+  values: Pick<SourceCheckValues, 'project' | 'workspace' | 'fix' | 'watch'>,
   positionals: readonly string[],
 ): WorkspaceTarget | undefined {
   const directory = path.resolve(values.project ?? '.');
@@ -86,30 +166,34 @@ export function workspaceTarget(
     if (values.workspace.length) throw new Error('--workspace needs a monorepo directory.');
     return undefined;
   }
-  if (!values.workspace.length && projectConfig(directory)) return undefined;
-  const { packages, withoutConfig } = discoverWorkspaces(directory, values.workspace);
+  const { config: rootConfig, alone } = ownRootConfig(directory, values);
+  if (alone) return undefined;
+  const discovered = discoverWorkspaces(directory, values.workspace);
+  const toCheck = workspacesToCheck(directory, rootConfig, discovered);
+  if (!toCheck) return undefined;
+  const { packages, withoutConfig, keepsSource } = toCheck;
   const inventory = workspaceFileInventory(directory, withoutConfig.length > 1);
   const selectedPackages: (WorkspacePackage | WorkspaceDirectory)[] = [...packages, ...withoutConfig];
-  const selectedDirectories = selectedPackages.map(({ directory }) => directory);
-  const selected = selectedPackages.map((workspace) =>
-    'config' in workspace
-      ? workspace
-      : { ...workspace, ...workspacePackageCoverage(workspace.directory, selectedDirectories, inventory) },
-  );
+  const selectedDirectories = [...discovered.packages, ...discovered.withoutConfig].map(({ directory }) => directory);
+  const selected = selectedPackages.map((workspace) => {
+    if ('config' in workspace) return workspace;
+    const packageCoverage = workspacePackageCoverage(workspace.directory, selectedDirectories, inventory);
+    return { ...workspace, ...packageCoverage, sources: packageCoverage.sources.filter(keepsSource) };
+  });
   const unchecked = selected.flatMap((workspace) =>
     'skippedSources' in workspace && workspace.skippedSources.length ? [workspace] : [],
   );
-  if (values.fix) requireCompleteWorkspaceSources(unchecked);
-  noteUncheckedWorkspaces(unchecked);
-
   const chosen = selected.filter((workspace) => 'config' in workspace || workspace.sources.length);
+  // A root config the scan falls back to keeps its single-project notes.
+  if (!rootConfig || chosen.length) reportUncheckedWorkspaces(unchecked, values.fix);
   if (!chosen.length) {
     if (values.workspace.length)
       throw new Error('--workspace found no workspace package with JavaScript or TypeScript.');
     return undefined;
   }
+  if (rootConfig) chosen.unshift({ name: '.', directory, config: rootConfig });
   // A publishing root joins the scan when no --workspace selector narrows it.
-  const root = values.workspace.length ? undefined : workspaceRootSources(directory, inventory);
+  const root = values.workspace.length || rootConfig ? undefined : workspaceRootSources(directory, inventory);
   if (root) {
     if (values.fix) requireCompleteConfiglessSources(directory, root.skippedSources);
     noteConfiglessCoverage(directory, root.skippedSources);
@@ -118,7 +202,7 @@ export function workspaceTarget(
   return {
     directory,
     configs: chosen.flatMap((workspace) => ('config' in workspace ? [workspace.config] : [])),
-    skippedSources: [...unchecked.flatMap(({ skippedSources }) => skippedSources), ...(root?.skippedSources ?? [])],
+    skippedSources: rootConfig ? [] : sweepExclusions(unchecked, root?.skippedSources),
     standaloneFiles: chosen.flatMap((workspace) => ('sources' in workspace ? workspace.sources : [])),
     packages: chosen.map(({ name, directory: packageDirectory }) => ({
       name,

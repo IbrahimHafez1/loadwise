@@ -345,9 +345,20 @@ function isWorkerPortHandler(callee: Expression, sourceFile: SourceFile): boolea
   return ts.isIdentifier(receiver) && receiver.text === 'parentPort' && WORKER_THREADS_MODULE.test(sourceFile.text);
 }
 
+// `traverse.on(predicate, handler)` registers a visitor whose caller awaits it, not an event listener:
+// an emitter names its event with a string or symbol, never a function.
+function registersPredicate(node: CallExpression, callee: Expression, checker: CheckerAdapter | undefined): boolean {
+  if (!ts.isPropertyAccessExpression(callee) || !EMITTER_METHODS.has(callee.name.text) || !node.arguments.length)
+    return false;
+  const eventName = ts.skipOuterExpressions(node.arguments[0]);
+  if (ts.isArrowFunction(eventName) || ts.isFunctionExpression(eventName)) return true;
+  return (checker?.getTypeAtLocation(eventName).getCallSignatures().length ?? 0) > 0;
+}
+
 function checkCallback(node: CallExpression, context: PerformanceRuleContext): void {
   const callee = ts.skipOuterExpressions(node.expression);
   if (!isCallbackTaker(callee) || isWorkerPortHandler(callee, node.getSourceFile())) return;
+  if (registersPredicate(node, callee, context.checker)) return;
   const testReason =
     classifyExecutionContext(node.getSourceFile()).runtime === 'test-fixture'
       ? 'Runs in a test fixture rather than a production process.'

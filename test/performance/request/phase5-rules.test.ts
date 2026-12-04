@@ -902,6 +902,20 @@ test('node-event-listener-leak stays quiet for req/res listeners, cleanup, or { 
     }, []);
   }`;
   assert.equal(findingsFor(withOnce, 'node-event-listener-leak').length, 0);
+
+  const replacesSignalHandlers = `export function setSignalHandler(handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      process.removeAllListeners(signal);
+      process.on(signal, handler);
+    });
+  }`;
+  assert.equal(findingsFor(replacesSignalHandlers, 'node-event-listener-leak').length, 0);
+  const addsSignalHandlers = `export function addSignalHandler(handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      process.on(signal, handler);
+    });
+  }`;
+  assert.equal(findingsFor(addsSignalHandlers, 'node-event-listener-leak').length, 1);
 });
 
 test('node-event-listener-leak distinguishes a request-local parser from a shared receiver', () => {
@@ -1486,6 +1500,27 @@ test('json-stringify-in-loop ignores serialization on a path that throws out of 
     }
   }`;
   assert.equal(findingsFor(source, 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop ignores a throw out of a synchronous array callback but not an async one', () => {
+  const synchronous = `export function connect(relations: { position: unknown }[], insert: (value: unknown) => void) {
+    relations.forEach((relation) => {
+      try {
+        insert(relation);
+      } catch {
+        throw new Error('Bad position ' + JSON.stringify(relation.position));
+      }
+    });
+  }`;
+  assert.equal(findingsFor(synchronous, 'json-stringify-in-loop').length, 0);
+  const asynchronous = `export async function connectAll(relations: { position: unknown }[]) {
+    await Promise.all(
+      relations.map(async (relation) => {
+        if (!relation.position) throw new Error(JSON.stringify(relation));
+      }),
+    );
+  }`;
+  assert.equal(findingsFor(asynchronous, 'json-stringify-in-loop').length, 1);
 });
 
 test('json-stringify-in-loop follows aliases indexed by the iteration for equality', () => {
