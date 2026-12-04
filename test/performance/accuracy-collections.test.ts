@@ -176,7 +176,7 @@ test('lookups are default findings over known data sources and contextual when t
   assert.equal(reasonFor('const ids = await opaque();'), unknown);
 });
 
-test('lookups on receivers named like small configuration lists are contextual only when the size is unknown', () => {
+test('configuration-like names do not make independent array arguments small', () => {
   const smallList = "The receiver's name suggests a small configuration list; dismiss if it stays a handful of items.";
   const membershipReason = (name: string, declaration = `const ${name} = param;`) =>
     lintAs(
@@ -194,6 +194,6 @@ test('lookups on receivers named like small configuration lists are contextual o
       'service.ts',
       `export function link(${name}: { id: string }[], rows: { id: string }[]) {\n  return rows.map((row) => ${name}.find((item) => item.id === row.id));\n}`,
     ).find((finding: Finding) => finding.ruleId === 'array-repeated-find')?.contextualReason;
-  assert.equal(findReason('columns'), smallList);
+  assert.equal(findReason('columns'), undefined);
   assert.equal(findReason('items'), undefined);
 });
