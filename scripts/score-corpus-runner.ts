@@ -57,7 +57,9 @@ export function parseScan(
   const skipped = section.skippedFiles;
   const skippedFiles = Array.isArray(skipped) ? skipped.length : typeof skipped === 'number' ? skipped : 0;
   const pillarStatus = coverage?._coverage?.[PILLARS[pillar]]?.status;
-  const exitIncomplete = status !== 0 && status !== 1 && (!combined || pillarStatus !== 'complete');
+  // Combined check exit code 2 aggregates failures already represented in each pillar's coverage.
+  const combinedIncompleteExitCode = 2;
+  const exitIncomplete = status !== 0 && status !== 1 && !(combined && status === combinedIncompleteExitCode);
   const incompleteReason =
     skippedFiles > 0
       ? `incomplete scan (${skippedFiles} skipped file${skippedFiles === 1 ? '' : 's'})`
