@@ -1,13 +1,11 @@
 // Stable finding ids let an agent or a script name one finding across runs. The id hashes the rule,
 // the file and the flagged line's text, never the line number, so it survives edits above the
 // finding.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { disambiguateFindingIds } from '../../performance/cli/finding-ids.js';
+import { hashParts } from '../../shared/reporting/finding-id-hash.js';
 import type { Finding } from '../../shared/types.js';
-
-const idLength = 12;
 
 // Finding files are relative to the scanned root.
 type LineReader = (file: string, line: number) => string;
@@ -27,10 +25,6 @@ function createLineReader(root: string): LineReader {
     }
     return (files.get(absolute)?.[line - 1] ?? '').trim();
   };
-}
-
-function hashParts(parts: readonly string[]): string {
-  return crypto.createHash('sha1').update(parts.join('\0')).digest('hex').slice(0, idLength);
 }
 
 function baseFindingId(finding: Finding, root: string, lineText: LineReader): string {

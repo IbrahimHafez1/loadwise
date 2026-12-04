@@ -6,7 +6,7 @@ import type { WrittenByFile } from './apply-fix.js';
 import { applyFixSafely } from '../../shared/fix/fix-safety.js';
 import { projectFileAccess } from '../../shared/fix/project-file-access.js';
 import { diffLines } from './fix-text.js';
-import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-presentation.js';
+import { createWriteTracker, withoutComments } from '../../shared/fix/fix-presentation.js';
 import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
 import type { ChangeCapture, FixRunOptions } from '../types/fix-files.js';
 import { applyBulkFixes } from '../../shared/fix.js';
@@ -47,12 +47,6 @@ function captureFor(tracker: WriteTracker, root: string, history: CheckerHistory
     );
   };
   return capture;
-}
-
-// `--no-comments`: drops the why-comment from each fix.
-function withoutComments(findings: Finding[], comments = true): void {
-  if (comments) return;
-  for (const finding of findings) if (finding.fix) finding.fix = withoutWhyComment(finding.fix, finding.ruleId);
 }
 
 // What applying one fix needs besides the fix itself.
