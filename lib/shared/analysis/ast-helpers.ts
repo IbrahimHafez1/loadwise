@@ -12,6 +12,7 @@ import type {
   Identifier,
   Node,
   SignatureDeclaration,
+  VariableDeclaration,
   WhileStatement,
 } from 'typescript';
 import type { MethodCall } from '../../performance/types/method-call.js';
@@ -74,11 +75,20 @@ function ancestor(node: Node, predicate: (candidate: Node) => boolean): Node | u
   for (let current: Node | undefined = node; current; current = current.parent) if (predicate(current)) return current;
 }
 
+// `await using` carries the const flag too.
+function isConstDeclaration(declaration: VariableDeclaration): boolean {
+  return (
+    ts.isVariableDeclarationList(declaration.parent) &&
+    (declaration.parent.flags & ts.NodeFlags.BlockScoped) === ts.NodeFlags.Const
+  );
+}
+
 export type { LoopStatement };
 export {
   ancestor,
   enclosingFunction,
   isAsyncFunction,
+  isConstDeclaration,
   isGlobalIdentifier,
   isGlobalNamed,
   isLoopStatement,
