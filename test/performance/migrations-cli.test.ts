@@ -871,6 +871,35 @@ describe('loadwise rel migrations', { concurrency: true }, () => {
     );
   });
 
+  test('SQL Server keeps earlier creations after a CATCH rollback of a committed TRY transaction', async (context) => {
+    const root = tempDirectory(context, 'loadwise-sqlserver-catch-rollback-');
+    write(
+      root,
+      'catch.sql',
+      [
+        'CREATE TABLE dbo.fresh (id INT);',
+        'BEGIN TRY',
+        '  BEGIN TRANSACTION;',
+        '  INSERT INTO dbo.fresh VALUES (1);',
+        '  COMMIT TRANSACTION;',
+        'END TRY',
+        'BEGIN CATCH',
+        '  ROLLBACK TRANSACTION;',
+        '  THROW;',
+        'END CATCH',
+        'CREATE INDEX fresh_idx ON dbo.fresh(id);',
+        'CREATE INDEX orders_idx ON dbo.orders(id);',
+      ].join('\n'),
+    );
+    const result = await migrations(root, '--dialect', 'sqlserver', '--json', '--include-contextual', 'catch.sql');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map(({ ruleId, line }) => [ruleId, line]),
+      [['migration-sqlserver-offline-index', 12]],
+    );
+  });
+
   test('SQL Server resolves qualified creation against known and unknown database context', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlserver-databases-');
     write(
