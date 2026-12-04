@@ -19,13 +19,21 @@ import type {
   WhileStatement,
 } from 'typescript';
 
-// `0 < queue.length` reads as `queue.length > 0` once the operands swap sides.
-const mirroredComparisons = new Map([
-  [ts.SyntaxKind.LessThanToken, ts.SyntaxKind.GreaterThanToken],
-  [ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanEqualsToken],
-  [ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsToken],
-  [ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken],
-]);
+// `0 < queue.length` reads as `queue.length > 0` once the operands swap sides. The kinds are read per call because
+// the native engine swaps `ts` after modules load and numbers its SyntaxKind values differently.
+function mirroredComparison(operator: SyntaxKind): SyntaxKind | undefined {
+  switch (operator) {
+    case ts.SyntaxKind.LessThanToken:
+      return ts.SyntaxKind.GreaterThanToken;
+    case ts.SyntaxKind.LessThanEqualsToken:
+      return ts.SyntaxKind.GreaterThanEqualsToken;
+    case ts.SyntaxKind.ExclamationEqualsToken:
+    case ts.SyntaxKind.ExclamationEqualsEqualsToken:
+      return operator;
+    default:
+      return undefined;
+  }
+}
 
 function drainedLength(condition: Expression): Expression | undefined {
   const test = ts.skipOuterExpressions(condition);
@@ -35,7 +43,7 @@ function drainedLength(condition: Expression): Expression | undefined {
   let operator: SyntaxKind | undefined = test.operatorToken.kind;
   if (ts.isNumericLiteral(measured)) {
     [measured, threshold] = [threshold, measured];
-    operator = mirroredComparisons.get(operator);
+    operator = mirroredComparison(operator);
   }
   if (!ts.isNumericLiteral(threshold)) return;
   const minimum = Number(threshold.text);

@@ -13,8 +13,6 @@ interface FetchRead {
   url: string;
 }
 
-const defaultAsync = ts.ModifierFlags.Default | ts.ModifierFlags.Async;
-
 function awaitedGet(statement: Statement, checker: CheckerAdapter): FetchRead | undefined {
   if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return;
   const [binding] = statement.declarationList.declarations;
@@ -45,6 +43,8 @@ function asyncArrowBody(expression: Expression | undefined): Block | undefined {
 
 // A default export names the page through an exported function, an inline arrow or a top-level const arrow.
 function defaultAsyncPageBody(sourceFile: SourceFile): Block | undefined {
+  // Read per call: the native engine swaps `ts` after modules load.
+  const defaultAsync = ts.ModifierFlags.Default | ts.ModifierFlags.Async;
   for (const statement of sourceFile.statements) {
     if (ts.isFunctionDeclaration(statement)) {
       const flags = ts.getCombinedModifierFlags(statement);
