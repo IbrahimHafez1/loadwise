@@ -41,6 +41,8 @@ Open this repository folder as a trusted workspace in VS Code or Grok Build (for
 
 To scan Loadwise itself, run `node dist/bin/loadwise.js check --config scripts/self-scan/loadwise.config.json`. That config excludes vendored files, tests, examples and benchmark workloads so they keep their intended behavior. `node dist/bin/loadwise.js perf -p examples` scans the bundled examples.
 
+Baseline fingerprints come from the text of each finding's line, so a refactor that rewrites a baselined line moves its fingerprint. Only in that case, run `npm run selfscan:baseline` to rewrite `scripts/self-scan/loadwise-baseline.json`. Never use it to hide a new finding; fix the code instead. [scripts/self-scan/README.md](scripts/self-scan/README.md) records the current baseline audit.
+
 ## Source conventions
 
 The CLI, checkers and security example tables are TypeScript (`.ts`) compiled by `npm run build` to ES modules (`.js`) under `dist/`. `npm test` builds first and `npm run typecheck` checks without emitting. Import with the runtime extension (`.js` or `.cjs`). The compiler runs in `strict` mode.
