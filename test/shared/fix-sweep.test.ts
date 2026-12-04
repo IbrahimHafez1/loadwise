@@ -167,6 +167,24 @@ test('newTypeErrors reports an error a fix added, with its line and rule, and ig
   assert.equal(error.inChangedLine, true);
 });
 
+test('newTypeErrors attributes an error in a file a fix created to that fix, not an empty rule list', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-created-');
+  context.after(() => removeTempDirectory(root));
+  const tsconfig = JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ['src'] });
+  writeFiles(root, {
+    'tsconfig.json': tsconfig,
+    'src/created.ts': 'export const ok = 1;\nexport const broken: number = "created";\n',
+  });
+  const created = path.join(root, 'src', 'created.ts');
+  const result = newTypeErrors(root, [{ rule: 'perf/demo', file: created, line: 1, lineCount: 0 }], () => undefined);
+  assert.equal(result.newErrors.length, 1);
+  const [error] = result.newErrors;
+  assert.equal(error.file, 'src/created.ts');
+  assert.equal(error.line, 2);
+  assert.deepEqual(error.rules, ['perf/demo']);
+  assert.equal(error.inChangedLine, false);
+});
+
 test('newTypeErrors ignores imports the uninstalled copy cannot resolve but reports a missing relative module', (context) => {
   const root = createTempDirectory('loadwise-fix-sweep-copy-');
   const originals = createTempDirectory('loadwise-fix-sweep-original-');
