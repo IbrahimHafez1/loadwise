@@ -13,8 +13,11 @@ const FOCUSABLE_RUNNERS = new Set(['describe', 'it', 'test', 'suite']);
 const BENCHMARK_FILE = /\.bench\.[cm]?[jt]sx?$/i;
 // Jasmine's focused forms, which are plain functions rather than `.only` members.
 const JASMINE_FOCUSED = new Set(['fit', 'fdescribe']);
-// The compiler reads a directive from the last line of a comment, where a block comment's `*` gutter may precede it.
-const SUPPRESSION_DIRECTIVE = /^\s*(?:[/*]\s*)*@ts-(ignore|expect-error|nocheck)\b(.*)$/s;
+// The compiler accepts two or three contiguous slashes in a line comment, not a directive nested in commented-out code.
+const LINE_SUPPRESSION_DIRECTIVE = /^\/\/\/?\s*@ts-(ignore|expect-error|nocheck)\b(.*)$/s;
+// The last line of a block comment can put a `*` gutter before the directive.
+const BLOCK_SUPPRESSION_DIRECTIVE = /^\s*(?:[/*]\s*)*@ts-(ignore|expect-error|nocheck)\b(.*)$/s;
+const INVALID_TEST_CASE_REASON = /^\s*\/\/\s*invalid:\s*(.*)$/i;
 const WORD_CHARACTER = /[\p{L}\p{N}]/u;
 const WATCHED_DIRECTIVE = /@ts-(?:ignore|expect-error|nocheck)/;
 const CANONICAL_INTEGER = /^(?:0|[1-9]\d*)$/;
@@ -575,7 +578,8 @@ function checkFocusedTests(sourceFile: SourceFile, file: string): Finding[] {
 
 function suppressionReason(commentText: string): { directive: string; hasReason: boolean } | undefined {
   const lastNewline = commentText.lastIndexOf('\n');
-  const match = SUPPRESSION_DIRECTIVE.exec(commentText.slice(lastNewline + 1));
+  const directive = commentText.startsWith('//') ? LINE_SUPPRESSION_DIRECTIVE : BLOCK_SUPPRESSION_DIRECTIVE;
+  const match = directive.exec(commentText.slice(lastNewline + 1));
   if (!match) return;
   // Text after the directive counts as a reason only when it holds a word, so `-` or `*/` alone do not.
   const afterDirective = match[2].replace(/\*\/\s*$/, '');
@@ -605,12 +609,24 @@ function commentRangesOf(sourceFile: SourceFile): ts.CommentRange[] {
   return ranges;
 }
 
+function hasInvalidTestCaseReason(sourceFile: SourceFile, file: string, position: number): boolean {
+  const { line } = sourceFile.getLineAndCharacterOfPosition(position);
+  if (line === 0) return false;
+  const starts = sourceFile.getLineStarts();
+  const lineStart = starts[line];
+  if (sourceFile.text.slice(lineStart, position).trim()) return false;
+  const previousLine = sourceFile.text.slice(starts[line - 1], lineStart).trimEnd();
+  const reason = INVALID_TEST_CASE_REASON.exec(previousLine)?.[1];
+  return Boolean(reason && WORD_CHARACTER.test(reason) && isTestFile(sourceFile, file));
+}
+
 function checkSuppressionReasons(sourceFile: SourceFile, file: string): Finding[] {
   if (!WATCHED_DIRECTIVE.test(sourceFile.text)) return [];
   const findings: Finding[] = [];
   for (const range of commentRangesOf(sourceFile)) {
     const result = suppressionReason(sourceFile.text.slice(range.pos, range.end));
     if (!result || result.hasReason) continue;
+    if (result.directive === 'expect-error' && hasInvalidTestCaseReason(sourceFile, file, range.pos)) continue;
     findings.push(
       findingAt(sourceFile, file, range.pos, {
         ruleId: 'ts-suppression-without-reason',

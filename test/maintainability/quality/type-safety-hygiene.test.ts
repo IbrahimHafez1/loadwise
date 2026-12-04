@@ -90,6 +90,29 @@ test('ts-suppression-without-reason accepts a reason and ignores look-alikes', (
   assert.deepEqual(lines('src/a.ts', source, 'ts-suppression-without-reason'), []);
 });
 
+test('ts-suppression-without-reason ignores inactive nested line comments', () => {
+  const source = ['// if (dead) {', '//   // @ts-ignore', '// }', '/// @ts-expect-error', 'broken();'].join('\n');
+  assert.deepEqual(lines('src/handler.ts', source, 'ts-suppression-without-reason'), [4]);
+});
+
+test('ts-suppression-without-reason accepts an adjacent invalid-case explanation in tests', () => {
+  const source = [
+    '// invalid: non-json field as first argument',
+    '// @ts-expect-error',
+    "assertType<CollectionFields>(['json(id, color)']);",
+    '// eslint-disable-next-line @typescript-eslint/ban-ts-comment',
+    '// @ts-expect-error',
+    'broken();',
+    '// invalid: no reason attached to this directive because of the empty line',
+    '',
+    '// @ts-expect-error',
+    'broken();',
+  ].join('\n');
+  const rule = 'ts-suppression-without-reason';
+  assert.deepEqual(lines('sdk/tests/fields.test-d.ts', source, rule), [5, 9]);
+  assert.deepEqual(lines('src/fields.ts', source, rule), [2, 5, 9]);
+});
+
 test('ts-suppression-without-reason skips declaration files and fixtures', () => {
   assert.deepEqual(lines('types/a.d.ts', '// @ts-ignore\nexport {};', 'ts-suppression-without-reason'), []);
   assert.deepEqual(lines('test/fixtures/a.ts', '// @ts-ignore\nexport {};', 'ts-suppression-without-reason'), []);

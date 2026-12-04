@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-`@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` with no explanatory text after the directive. Text after the directive counts as the reason. Declaration files, fixtures, docs, examples, generated and vendored code are skipped.
+`@ts-ignore`, `@ts-expect-error` or `@ts-nocheck` with no explanation. A reason can follow the directive or appear earlier in the same block comment. In tests, a `// invalid: <reason>` comment immediately above `@ts-expect-error` also explains an intentionally invalid case. A directive nested in a commented-out line is ignored. Declaration files, fixtures, docs, examples, generated and vendored code are skipped.
 
 ## Configuration
 
