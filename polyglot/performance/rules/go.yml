@@ -72,6 +72,10 @@ rule:
         - pattern:
             context: 'func check() { _ = $DB.ExecContext($$$ARGS) }'
             selector: call_expression
+    - not:
+        pattern:
+          context: 'func check() { _ = $DB.$METHOD() }'
+          selector: call_expression
     - inside:
         kind: for_statement
         field: body
