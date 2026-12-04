@@ -15,6 +15,10 @@ const workloadPath: Readonly<Record<string, { group: string; path: string[] }>> 
 const containers = ['containers', 'initContainers', 'ephemeralContainers'];
 const kubernetesRule = 'kubernetes-privileged-container';
 const helmMarker = /^\{\{\s*-?\s*(?:\.[\w$]|(?:include|template|if|with|range|end|else|define)\b)/;
+const workloadKindLine = new RegExp(
+  `^\\s*["']?kind["']?\\s*:\\s*["']?(?:${Object.keys(workloadPath).join('|')})["']?\\s*(?:#.*)?$`,
+  'm',
+);
 
 function isKubernetesCandidate(text: string): boolean {
   return /(?:^|[\n{,])\s*["']?apiVersion["']?\s*:/.test(text) && /(?:^|[\n{,])\s*["']?kind["']?\s*:/.test(text);
@@ -53,7 +57,19 @@ function isTemplatedValue(value: unknown): boolean {
   return typeof value === 'string' && helmMarker.test(value.trimStart());
 }
 
-function checkKubernetes(text: string): { findings: FileFinding[]; skipReason?: string } {
+function isWorkloadKind(kind: unknown): boolean {
+  return typeof kind === 'string' && Object.hasOwn(workloadPath, kind);
+}
+
+// An unparsed or unrendered document can still name its kind on a plain line, even when a
+// template action folds into the parsed kind value.
+function namesWorkload(document: Document, source: string): boolean {
+  return isWorkloadKind(mapValue(document.contents, 'kind')) || workloadKindLine.test(source);
+}
+
+// Coverage gaps are notes, not skipped files: Helm charts and other templated YAML are common,
+// and an unrendered template must not change the exit code, the baseline or bulk fixes.
+function checkKubernetes(text: string): { findings: FileFinding[]; coverageNote?: string } {
   if (!isKubernetesCandidate(text)) return { findings: [] };
   const lineCounter = new LineCounter();
   // Operate only on the parse tree. Alias expansion and construction of tagged objects are unnecessary.
@@ -85,7 +101,7 @@ function checkKubernetes(text: string): { findings: FileFinding[]; skipReason?: 
   function visit(node: unknown) {
     const kind = mapValue(node, 'kind');
     const version = mapValue(node, 'apiVersion');
-    if (isTemplatedValue(kind) || isTemplatedValue(version)) needsRendering = true;
+    if (isWorkloadKind(kind) && isTemplatedValue(version)) needsRendering = true;
     if (typeof kind !== 'string' || typeof version !== 'string') return;
     if (kind === 'List' && version === 'v1') {
       const items = at(node, ['items']);
@@ -97,21 +113,25 @@ function checkKubernetes(text: string): { findings: FileFinding[]; skipReason?: 
     if (version !== (definition.group ? definition.group + '/v1' : 'v1')) return;
     inspectPod(at(node, definition.path), kind);
   }
-  for (const document of documents) {
+  for (const [index, document] of documents.entries()) {
     const templated = mayContainTemplate && hasUnrenderedHelmMap(document, text);
-    needsRendering ||= templated;
-    if (document.errors.length) hasInvalidDocument ||= !templated;
-    else visit(document.contents);
+    // A parse error can end the document range early, so read its source up to the next document.
+    const source = text.slice(document.range?.[0] ?? 0, documents[index + 1]?.range?.[0] ?? text.length);
+    if ((templated || document.errors.length) && namesWorkload(document, source)) {
+      needsRendering ||= templated;
+      hasInvalidDocument ||= !templated;
+    }
+    if (!document.errors.length) visit(document.contents);
   }
-  const skipReason = [
-    needsRendering && 'A Kubernetes template needs rendering before review.',
-    hasInvalidDocument && 'A Kubernetes YAML document could not be parsed.',
+  const coverageNote = [
+    needsRendering && 'A Kubernetes workload template needs rendering before review.',
+    hasInvalidDocument && 'A Kubernetes workload YAML document could not be parsed.',
   ]
     .filter(Boolean)
     .join(' ');
   return {
     findings,
-    ...(skipReason && { skipReason }),
+    ...(coverageNote && { coverageNote }),
   };
 }
 

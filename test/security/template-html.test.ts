@@ -59,11 +59,12 @@ test('Vue Options API imports are module-local, while script setup exposes impor
   );
 });
 
-test('unsupported Vue templates report incomplete security coverage without raw HTML tokens', (context) => {
+test('unsupported Vue templates report incomplete security coverage only with raw HTML tokens', (context) => {
   const root = tempProject(context, {
     'tsconfig.json': JSON.stringify({ include: ['app.ts'] }),
     'app.ts': 'export const preview = "example";',
-    'Preview.vue': '<template lang="pug">p Preview</template>',
+    'Preview.vue': '<template lang="pug">div(v-html="preview")</template>',
+    'Plain.vue': '<template lang="pug">p Preview</template>',
   });
   const bin = path.resolve('dist/bin/loadwise.js');
   for (const args of [['sec'], ['perf', '--with', 'sec']]) {
@@ -145,7 +146,7 @@ test('excessive element nesting leaves component coverage incomplete', () => {
 
 test('tracked components without other file checks are admitted only when the template rule is enabled', (context) => {
   const root = tempProject(context, {
-    'Preview.vue': '<template lang="pug">p Preview</template>',
+    'Preview.vue': '<template lang="pug">div(v-html="preview")</template>',
     'Snippet.svelte': '<p>Preview</p>',
   });
   for (const args of [
@@ -189,7 +190,7 @@ test('disabled raw HTML rule leaves unsupported template coverage out of direct 
   const root = tempProject(context, {
     'tsconfig.json': JSON.stringify({ include: ['app.ts'] }),
     'app.ts': 'export const preview = "example";',
-    'Preview.vue': '<template lang="pug">p Preview</template>',
+    'Preview.vue': '<template lang="pug">div(v-html="preview")</template>',
     'loadwise.config.json': JSON.stringify({
       overrides: [{ files: ['Preview.vue'], rules: { 'template-raw-html-binding': 'off' } }],
     }),

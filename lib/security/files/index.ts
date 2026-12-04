@@ -235,7 +235,7 @@ function scanFiles(
     const kubernetes = shouldCheckKubernetes(absolute) ? checkKubernetes(text) : undefined;
     if (kubernetes) {
       fileFindings.push(...kubernetes.findings);
-      if (kubernetes.skipReason) recordFileSkip(skippedFiles, file, kubernetes.skipReason);
+      if (kubernetes.coverageNote) console.error(terminalSafe(`Note: ${file}: ${kubernetes.coverageNote}`));
     }
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);
