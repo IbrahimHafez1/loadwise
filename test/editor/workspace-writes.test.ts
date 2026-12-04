@@ -623,3 +623,68 @@ test('separately listed case-variant parent folders are not one spelling', (cont
   }
   assert.equal(samePathSpelling(path.join(root, 'Src', 'orders.ts'), path.join(root, 'src', 'orders.ts')), false);
 });
+
+test('editor quick fix and fix-all reject dirty buffers where the flagged line changed even if an identical line exists nearby', (context) => {
+  const root = tempDirectory(context, 'loadwise-stale-dirty-');
+  const filename = path.join(root, 'loop.ts');
+  const saved = [
+    'export async function sync(items: Item[]) {',
+    '  for (const item of items) {',
+    '    await save(item);',
+    '  }',
+    '  const item = items[0];',
+    '  if (item) {',
+    '    await save(item);',
+    '  }',
+    '}',
+  ].join('\n');
+  fs.writeFileSync(filename, saved);
+  const edited = saved.replace('    await save(item);\n  }\n  const item', '    queue.push(item);\n  }\n  const item');
+  const dirty = createEditorDocument(filename, edited, { version: 7, isDirty: true });
+  const fix = {
+    note: 'Batch save',
+    requiresReview: false,
+    changes: [
+      {
+        file: 'loop.ts',
+        filename,
+        line: 3,
+        before: '    await save(item);',
+        after: '    pending.push(save(item));',
+      },
+    ],
+  };
+  const workspace = {
+    documentFor: () => dirty,
+    snapshotText: () => saved,
+    uriFor: (file: string) => file,
+    keyOf: (file: string) => file,
+    canCreateFiles: true,
+    supportsDocumentChanges: true,
+    failureHandling: undefined,
+  };
+  assert.match(String(fixEdit(fix, workspace).error), /changed since the last scan/);
+  assert.equal(fixAllEdit([fix], workspace).applied, 0);
+
+  // Inserting lines above the flagged line still maps cleanly to the shifted row.
+  const shifted = createEditorDocument(filename, '// header\n' + saved, { version: 8, isDirty: true });
+  const shiftedResult = fixEdit(fix, { ...workspace, documentFor: () => shifted });
+  assert.equal(shiftedResult.error, undefined);
+  assert.ok(shiftedResult.edit);
+
+  // A duplicate inserted right before the target plus a separate later edit must be rejected as ambiguous.
+  const dupPlusLaterEdit = [
+    'export async function sync(items: Item[]) {',
+    '  for (const item of items) {',
+    '    await save(item);',
+    '    await save(item);',
+    '  }',
+    '  const item = items[0];',
+    '  if (item) {',
+    '    await save(item); // edited later',
+    '  }',
+    '}',
+  ].join('\n');
+  const dupDoc = createEditorDocument(filename, dupPlusLaterEdit, { version: 9, isDirty: true });
+  assert.match(String(fixEdit(fix, { ...workspace, documentFor: () => dupDoc }).error), /changed since the last scan/);
+});
