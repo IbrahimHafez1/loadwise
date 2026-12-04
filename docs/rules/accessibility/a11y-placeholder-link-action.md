@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-An anchor has a click handler and a missing, empty or no-op destination. A bare `#` also needs an explicit button role to show action intent.
+An anchor has a click handler and a missing, empty or no-op destination. An anchor with `href="#"` is reported only when it also declares `role="button"`; `href="#"` alone is left alone.
 
 An anchor with `download` or a router directive that renders its destination stays quiet: Angular `routerLink`, UI-Router `uiSref` and `ui-sref`, ng-bootstrap `ngbNavLink`, and a router `to`.
 

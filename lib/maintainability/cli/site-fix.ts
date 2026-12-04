@@ -226,7 +226,8 @@ function buildFix(
     finding.file === 'tsconfig.json' &&
     load.projectRoot
   ) {
-    if (!fs.lstatSync(path.join(load.projectRoot, finding.file)).isFile()) return;
+    // The file may be gone since the scan; that leaves no fix rather than an error.
+    if (!fs.lstatSync(path.join(load.projectRoot, finding.file), { throwIfNoEntry: false })?.isFile()) return;
     entry = load(finding.file) ?? undefined;
     if (entry) result = strictnessPreview(finding, load.projectRoot, entry);
   }

@@ -155,6 +155,15 @@ test('SVG images require nonblank direct titles in HTML and JSX', () => {
   }
 });
 
+test('a nonblank title attribute names an SVG image', () => {
+  assert.deepEqual(referenceFindings('<svg role="img" title="Company logo"></svg>'), []);
+  assert.deepEqual(jsxNameFindings('<svg role="img" title={logoTitle} />'), []);
+  assert.deepEqual(
+    referenceFindings('<svg role="img" title=" "></svg>').map(({ ruleId }) => ruleId),
+    [svgNameRule],
+  );
+});
+
 test('SVG naming stays uncertain when a JSX prop can render the title', () => {
   assert.deepEqual(
     jsxNameFindings('<svg role="img" dangerouslySetInnerHTML={{ __html: "<title>Orders</title>" }} />'),

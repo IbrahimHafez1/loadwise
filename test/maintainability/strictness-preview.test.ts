@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
-import { attachSiteFixes } from '../../lib/maintainability/cli/site-fix.js';
+import { attachSiteFixes, buildFix, createFileCache } from '../../lib/maintainability/cli/site-fix.js';
 import { checkTsconfigStrictness } from '../../lib/maintainability/quality/tsconfig-strict.js';
 import { tempProject } from '../shared/temp-project.js';
 import { parseReport } from '../types/cli-report.js';
@@ -157,6 +157,17 @@ test('strictness diagnostics are omitted for external, oversized, or referenced 
     '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"],"references":[{"path":"./child"}]}',
   );
   assertNoPreview();
+});
+
+test('buildFix returns no strictness preview when the tsconfig is gone', (context) => {
+  const root = tempProject(context, {
+    'tsconfig.json': '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"]}',
+    'main.ts': 'export const value = 1;',
+  });
+  const [finding] = checkTsconfigStrictness(root, ['tsconfig.json']);
+  assert.ok(finding);
+  fs.rmSync(path.join(root, 'tsconfig.json'));
+  assert.equal(buildFix(finding, createFileCache(root)), undefined);
 });
 
 test('the maint CLI builds the strictness preview only when a fix is requested', (context) => {

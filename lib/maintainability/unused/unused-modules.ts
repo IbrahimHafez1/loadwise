@@ -8,6 +8,7 @@ import type {
   ModuleUsage,
   UnresolvedImport,
 } from '../types/module-usage.js';
+import { withoutListEntries } from './module-usage-named-exports.js';
 
 const everything = Symbol('every export');
 
@@ -52,6 +53,27 @@ interface MakePrivateFix {
   changes: FixChange[];
   requiresReview: boolean;
   note: string;
+}
+
+// Unused entries of one `export { a, b, c }` line share one edit that removes them all. Separate edits would each
+// rewrite the whole line, so after one is applied the others no longer match it.
+function shareListRemovals(listFixes: readonly { exported: ExportedName; fix: MakePrivateFix }[]): void {
+  const groups = new Map<string, { exported: ExportedName; fix: MakePrivateFix }[]>();
+  for (const item of listFixes) {
+    const { makePrivate, namedList } = item.exported;
+    if (!makePrivate || !namedList) continue;
+    const key = `${makePrivate.line}:${namedList.spans[0][0]}`;
+    groups.set(key, [...(groups.get(key) ?? []), item]);
+  }
+  for (const group of groups.values()) {
+    const [{ exported: first }] = group;
+    if (group.length < 2 || !first.makePrivate || !first.namedList) continue;
+    const removed = new Set(group.map(({ exported }) => exported.namedList?.index ?? -1));
+    const after = withoutListEntries(first.makePrivate.before, first.namedList.spans, removed);
+    if (after === undefined) continue;
+    const change = { ...first.makePrivate, after };
+    for (const { fix } of group) fix.changes = [change];
+  }
 }
 
 function createUsageIndex(files: readonly string[], usages: readonly ModuleUsage[]): UsageIndex {
@@ -239,6 +261,7 @@ function checkUnusedModules({
       return;
     }
     const reported = new Set<string>();
+    const listFixes: { exported: ExportedName; fix: MakePrivateFix }[] = [];
     const exportsByName = new Map(usages[position].exports.map((exported) => [exported.name, exported]));
     // A type named in the signature of a used export is needed by whoever calls that export.
     function exposedByUsedExport(exported: ExportedName, visited = new Set<string>()): boolean {
@@ -290,7 +313,9 @@ function checkUnusedModules({
           contextualReason: 'This module uses the declaration, so only its export keyword is unused.',
         }),
       });
+      if (fix && !exported.needsCompiler && exported.namedList) listFixes.push({ exported, fix });
     }
+    shareListRemovals(listFixes);
   });
   return findings;
 }
