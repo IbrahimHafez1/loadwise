@@ -47,7 +47,10 @@ function directiveCovers(ruleList: string, rules: readonly string[]): boolean {
  * Lines (1-based) on which ESLint directives switch off any of `rules`. A bare `eslint-disable`
  * covers every rule, and a block disable lasts until a matching `eslint-enable`.
  */
-function eslintDisabledLines(sourceFile: SourceFile, rules: readonly string[]): (line: number) => boolean {
+function eslintDisabledLines(
+  sourceFile: Pick<SourceFile, 'text' | 'getLineAndCharacterOfPosition'>,
+  rules: readonly string[],
+): (line: number) => boolean {
   const { text } = sourceFile;
   if (!text.includes('eslint-')) return () => false;
   const singleLines = new Set<number>();

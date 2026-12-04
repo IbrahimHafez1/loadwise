@@ -305,6 +305,7 @@
                   "rules/reliability/typeorm-transaction-client-escape",
                   "rules/reliability/unbounded-promise-all",
                   "rules/reliability/uncaught-exception-continues",
+                  "rules/reliability/unchecked-json-cast",
                   "rules/reliability/unguarded-boundary-access",
                   "rules/reliability/unreachable-code",
                   "rules/reliability/upload-without-size-limit",
@@ -354,6 +355,7 @@
               "rules/maintainability/deprecated-node-api",
               "rules/maintainability/double-type-assertion",
               "rules/maintainability/duplicate-implementation",
+              "rules/maintainability/explicit-any",
               "rules/maintainability/file-placement",
               "rules/maintainability/focused-test-committed",
               "rules/maintainability/folder-boundary",
@@ -367,6 +369,7 @@
               "rules/maintainability/ts-suppression-without-reason",
               "rules/maintainability/tsconfig-strict-disabled",
               "rules/maintainability/unreferenced-file",
+              "rules/maintainability/unsafe-wide-type",
               "rules/maintainability/unused-export",
               "rules/maintainability/unused-import",
               "rules/maintainability/unused-local-function",
@@ -959,6 +962,10 @@
     {
       "source": "/rules/escape-replace-incomplete",
       "destination": "/rules/security/escape-replace-incomplete"
+    },
+    {
+      "source": "/rules/explicit-any",
+      "destination": "/rules/maintainability/explicit-any"
     },
     {
       "source": "/rules/express-cookie-auth-missing-csrf",
@@ -2009,6 +2016,10 @@
       "destination": "/rules/reliability/uncaught-exception-continues"
     },
     {
+      "source": "/rules/unchecked-json-cast",
+      "destination": "/rules/reliability/unchecked-json-cast"
+    },
+    {
       "source": "/rules/unguarded-boundary-access",
       "destination": "/rules/reliability/unguarded-boundary-access"
     },
@@ -2019,6 +2030,10 @@
     {
       "source": "/rules/unreferenced-file",
       "destination": "/rules/maintainability/unreferenced-file"
+    },
+    {
+      "source": "/rules/unsafe-wide-type",
+      "destination": "/rules/maintainability/unsafe-wide-type"
     },
     {
       "source": "/rules/unused-export",

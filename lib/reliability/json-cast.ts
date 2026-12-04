@@ -1,0 +1,237 @@
+import { ts } from '../performance/engine/compiler.js';
+import { walkNodes } from './walk.js';
+import { findingAt, isIgnoredSource } from './source-helpers.js';
+import type {
+  BindingName,
+  AsExpression,
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  SourceFile,
+  TypeAssertion,
+  TypeNode,
+} from 'typescript';
+import type { Finding } from '../shared/types.js';
+
+const RULE_ID = 'unchecked-json-cast';
+const TYPESCRIPT_FILE = /\.[cm]?tsx?$/i;
+const REQUEST_NAME = /^req(?:uest)?$/;
+// Methods that check a value against a schema: zod, valibot, yup, joi, superstruct, io-ts, typia, ajv, TypeBox.
+const VALIDATING_METHODS = new Set([
+  'parse',
+  'parseAsync',
+  'safeParse',
+  'safeParseAsync',
+  'validate',
+  'validateSync',
+  'validateAsync',
+  'assert',
+  'assertEquals',
+  'is',
+  'check',
+  'Check',
+  'decode',
+  'cast',
+]);
+// class-validator and class-transformer functions, plus named guards such as `isUser(value)` or `parseUser(value)`.
+const VALIDATING_FUNCTIONS = new Set([
+  'validate',
+  'validateSync',
+  'validateOrReject',
+  'plainToInstance',
+  'plainToClass',
+]);
+const VALIDATING_FUNCTION_NAME = /^(?:is|assert|validate|parse|ensure)[A-Z]/;
+const NUMBER_PARSERS = new Set(['parseInt', 'parseFloat']);
+const NARROWING_CHECK = /\btypeof\b|\binstanceof\b|\bisArray\(|\bisBuffer\(/;
+// Targets that claim nothing beyond what the parser already guarantees.
+const UNCLAIMED_TARGETS = new Set([
+  ts.SyntaxKind.UnknownKeyword,
+  ts.SyntaxKind.AnyKeyword,
+  ts.SyntaxKind.StringKeyword,
+  ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+  ts.SyntaxKind.ObjectKeyword,
+]);
+const LOCAL_REASON =
+  'The value comes from parsed text or a response body, not directly from a request; check whether its source is trusted.';
+const GENERIC_REASON = 'The cast is to a type parameter, so the caller chooses the type and owns the check.';
+
+type JsonSource = 'request body' | 'parsed JSON' | 'response body';
+
+function isJsonCall(call: CallExpression, method: string): boolean {
+  const callee = call.expression;
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    ts.isIdentifier(callee.expression) &&
+    callee.expression.text === 'JSON' &&
+    callee.name.text === method
+  );
+}
+
+// The receiver of a body read such as `response.json()`.
+function jsonBodyReceiver(node: Node): Expression | undefined {
+  if (!ts.isCallExpression(node) || node.arguments.length > 0) return undefined;
+  const callee = node.expression;
+  return ts.isPropertyAccessExpression(callee) && callee.name.text === 'json' ? callee.expression : undefined;
+}
+
+function bindsName(name: BindingName, text: string): boolean {
+  if (ts.isIdentifier(name)) return name.text === text;
+  return name.elements.some((element) => !ts.isOmittedExpression(element) && bindsName(element.name, text));
+}
+
+// A handler receives its request as a parameter; a local `req` is usually a fetch response.
+function isParameterName(identifier: Identifier): boolean {
+  for (let ancestor: Node | undefined = identifier.parent; ancestor; ancestor = ancestor.parent) {
+    if (ts.isFunctionLike(ancestor) && ancestor.parameters.some(({ name }) => bindsName(name, identifier.text))) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isRequestReceiver(node: Expression): boolean {
+  const receiver = ts.skipOuterExpressions(node);
+  if (ts.isIdentifier(receiver)) return REQUEST_NAME.test(receiver.text) && isParameterName(receiver);
+  // Koa keeps the request one level down: `ctx.request.body`.
+  return ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'request';
+}
+
+// `req.body`, `ctx.request.body`, and a Lambda `event.body` string.
+function isRequestBody(node: Expression): boolean {
+  const body = ts.skipOuterExpressions(node);
+  if (!ts.isPropertyAccessExpression(body) || body.name.text !== 'body') return false;
+  const receiver = ts.skipOuterExpressions(body.expression);
+  return (
+    isRequestReceiver(receiver) || (ts.isIdentifier(receiver) && receiver.text === 'event' && isParameterName(receiver))
+  );
+}
+
+function jsonSourceOf(
+  expression: Expression,
+  target: TypeNode,
+): { source: JsonSource; fromRequest: boolean } | undefined {
+  const value = ts.skipOuterExpressions(expression);
+  if (ts.isCallExpression(value) && isJsonCall(value, 'parse')) {
+    const text = value.arguments[0] && ts.skipOuterExpressions(value.arguments[0]);
+    // `JSON.parse(JSON.stringify(value))` clones a value the program already typed.
+    if (text && ts.isCallExpression(text) && isJsonCall(text, 'stringify')) return undefined;
+    return { source: 'parsed JSON', fromRequest: text !== undefined && isRequestBody(text) };
+  }
+  if (isRequestBody(value)) return { source: 'request body', fromRequest: true };
+  const awaited = ts.isAwaitExpression(value) ? ts.skipOuterExpressions(value.expression) : undefined;
+  const isPromiseTarget =
+    ts.isTypeReferenceNode(target) && ts.isIdentifier(target.typeName) && target.typeName.text === 'Promise';
+  const bodyCall = awaited ?? (isPromiseTarget ? value : undefined);
+  const receiver = bodyCall && jsonBodyReceiver(bodyCall);
+  if (!receiver) return undefined;
+  const fromRequest = isRequestReceiver(receiver);
+  return { source: fromRequest ? 'request body' : 'response body', fromRequest };
+}
+
+function isUnknownRecord(target: TypeNode): boolean {
+  if (ts.isArrayTypeNode(target)) return target.elementType.kind === ts.SyntaxKind.UnknownKeyword;
+  if (!ts.isTypeReferenceNode(target) || !ts.isIdentifier(target.typeName)) return false;
+  const name = target.typeName.text;
+  const values = target.typeArguments ?? [];
+  if (name === 'Promise' && values.length === 1) return claimsNothing(values[0]);
+  // `Partial<T>` announces that every field is checked before use.
+  if (name === 'Partial') return true;
+  return name === 'Record' && values.length === 2 && values[1].kind === ts.SyntaxKind.UnknownKeyword;
+}
+
+function claimsNothing(target: TypeNode): boolean {
+  const type = ts.isParenthesizedTypeNode(target) ? target.type : target;
+  if (ts.isUnionTypeNode(type)) return type.types.every((member) => isNullish(member) || claimsNothing(member));
+  // `{ id?: unknown }` names fields without claiming their types.
+  if (ts.isTypeLiteralNode(type)) {
+    return type.members.every(
+      (member) => ts.isPropertySignature(member) && member.type?.kind === ts.SyntaxKind.UnknownKeyword,
+    );
+  }
+  return UNCLAIMED_TARGETS.has(type.kind) || isUnknownRecord(type);
+}
+
+function isNullish(type: TypeNode): boolean {
+  if (type.kind === ts.SyntaxKind.UndefinedKeyword) return true;
+  return ts.isLiteralTypeNode(type) && type.literal.kind === ts.SyntaxKind.NullKeyword;
+}
+
+function isTypeParameterTarget(target: TypeNode, at: Node): boolean {
+  if (!ts.isTypeReferenceNode(target) || !ts.isIdentifier(target.typeName)) return false;
+  const name = target.typeName.text;
+  for (let ancestor: Node | undefined = at.parent; ancestor; ancestor = ancestor.parent) {
+    if (!ts.isFunctionLike(ancestor) && !ts.isClassLike(ancestor)) continue;
+    if (ancestor.typeParameters?.some((parameter) => parameter.name.text === name)) return true;
+  }
+  return false;
+}
+
+function isValidatingCall(call: CallExpression): boolean {
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (ts.isPropertyAccessExpression(callee)) {
+    if (ts.isIdentifier(callee.expression) && callee.expression.text === 'JSON') return false;
+    return VALIDATING_METHODS.has(callee.name.text);
+  }
+  if (!ts.isIdentifier(callee) || NUMBER_PARSERS.has(callee.text)) return false;
+  return VALIDATING_FUNCTIONS.has(callee.text) || VALIDATING_FUNCTION_NAME.test(callee.text);
+}
+
+const validatedScopes = new WeakMap<Node, boolean>();
+
+function scopeValidates(scope: Node): boolean {
+  const cached = validatedScopes.get(scope);
+  if (cached !== undefined) return cached;
+  let validates = false;
+  walkNodes(scope, (node) => {
+    validates = ts.isCallExpression(node) && isValidatingCall(node);
+    return validates;
+  });
+  validatedScopes.set(scope, validates);
+  return validates;
+}
+
+// `if (typeof req.body === 'string') return req.body as string` casts a value the condition already checked.
+function isNarrowedBranch(cast: AsExpression | TypeAssertion): boolean {
+  const castText = ts.skipOuterExpressions(cast.expression).getText();
+  for (let child: Node = cast, parent = cast.parent; parent; child = parent, parent = parent.parent) {
+    if (ts.isFunctionLike(parent)) return false;
+    const condition =
+      (ts.isIfStatement(parent) && parent.thenStatement === child && parent.expression) ||
+      (ts.isConditionalExpression(parent) && parent.whenTrue === child && parent.condition);
+    if (condition && NARROWING_CHECK.test(condition.getText()) && condition.getText().includes(castText)) return true;
+  }
+  return false;
+}
+
+function checkJsonCasts(sourceFile: SourceFile, file: string): Finding[] {
+  if (!TYPESCRIPT_FILE.test(file) || isIgnoredSource(sourceFile, file)) return [];
+  if (!/\bJSON\.parse\b|\.json\(\)|\.body\b/.test(sourceFile.text)) return [];
+  const findings: Finding[] = [];
+  walkNodes(sourceFile, (node) => {
+    if (!ts.isAsExpression(node) && !ts.isTypeAssertionExpression(node)) return;
+    if (claimsNothing(node.type)) return;
+    const origin = jsonSourceOf(node.expression, node.type);
+    if (!origin || isNarrowedBranch(node)) return;
+    const scope = ts.findAncestor(node.parent, ts.isFunctionLike) ?? sourceFile;
+    if (scopeValidates(scope)) return;
+    const finding = findingAt(
+      sourceFile,
+      file,
+      node,
+      RULE_ID,
+      `The ${origin.source} is cast to \`${node.type.getText(sourceFile)}\` without being checked, so a missing or wrongly typed field passes the compiler and fails later, far from here. Validate it with a schema (zod, valibot, joi, typia) or a type guard before use.`,
+    );
+    const contextualReason = isTypeParameterTarget(node.type, node)
+      ? GENERIC_REASON
+      : origin.fromRequest
+        ? undefined
+        : LOCAL_REASON;
+    findings.push(contextualReason ? { ...finding, contextualReason } : finding);
+  });
+  return findings;
+}
+
+export { checkJsonCasts };

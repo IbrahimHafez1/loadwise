@@ -90,6 +90,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`typeorm-transaction-client-escape`](/rules/reliability/typeorm-transaction-client-escape) (critical): A write inside a TypeORM transaction goes through a repository not bound to it.
 - [`unbounded-promise-all`](/rules/reliability/unbounded-promise-all) (high): Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.
 - [`uncaught-exception-continues`](/rules/reliability/uncaught-exception-continues) (high): An uncaughtException handler neither exits nor rethrows, so the process keeps running in an undefined state.
+- [`unchecked-json-cast`](/rules/reliability/unchecked-json-cast) (medium): Parsed JSON, a response body or a request body is cast to a type without a schema check or type guard.
 - [`unguarded-boundary-access`](/rules/reliability/unguarded-boundary-access) (medium): A nested property is read from outside input or a lookup that can be missing, so absent data throws a TypeError.
 - [`unreachable-code`](/rules/reliability/unreachable-code) (medium): Statements follow a return, throw, break or continue in the same block and never run.
 - [`upload-without-size-limit`](/rules/reliability/upload-without-size-limit) (high): A multer or Nest upload interceptor has no file size limit.

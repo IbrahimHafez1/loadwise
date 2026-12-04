@@ -64,6 +64,7 @@ const sourceRules = [
   'typeorm-transaction-client-escape',
   'unbounded-promise-all',
   'uncaught-exception-continues',
+  'unchecked-json-cast',
   'unguarded-boundary-access',
   'unreachable-code',
   'upload-without-size-limit',
@@ -240,6 +241,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'typeorm-transaction-client-escape': 'critical',
   'unbounded-promise-all': 'high',
   'uncaught-exception-continues': 'high',
+  'unchecked-json-cast': 'medium',
   'unguarded-boundary-access': 'medium',
   'unreachable-code': 'medium',
   'upload-without-size-limit': 'high',
@@ -393,6 +395,8 @@ const descriptionByRule: Readonly<Record<string, string>> = {
     'Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.',
   'uncaught-exception-continues':
     'An uncaughtException handler neither exits nor rethrows, so the process keeps running in an undefined state.',
+  'unchecked-json-cast':
+    'Parsed JSON, a response body or a request body is cast to a type without a schema check or type guard.',
   'unguarded-boundary-access':
     'A nested property is read from outside input or a lookup that can be missing, so absent data throws a TypeError.',
   'unreachable-code': 'Statements follow a return, throw, break or continue in the same block and never run.',
