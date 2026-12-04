@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { loadPolicy } from '../../lib/maintainability/project.js';
+import { loadQueryPolicy } from '../../lib/performance/query-loops/query-policy.js';
 import { loadConfig, parseConfigFile } from '../../lib/shared/config.js';
 import { tempDirectory } from './temp-project.js';
 
@@ -53,4 +55,26 @@ test('JSONC config diagnoses syntax at its original location', () => {
       new RegExp('Invalid JSONC in policy\\.jsonc:' + location),
     );
   }
+});
+
+test('policy files named .jsonc accept comments and other policy files stay strict JSON', (context) => {
+  const directory = tempDirectory(context, 'loadwise-policy-jsonc-');
+  const maintainability = path.join(directory, 'policy.jsonc');
+  fs.writeFileSync(maintainability, '{ // Layering\n  "boundaries": [{ "from": "domain", "disallow": ["http"] }] }');
+  assert.deepEqual(loadPolicy(maintainability).boundaries, [{ from: 'domain', disallow: ['http'] }]);
+
+  const query = path.join(directory, 'query-policy.jsonc');
+  const byteOrderMark = String.fromCodePoint(0xfeff);
+  fs.writeFileSync(query, byteOrderMark + '{ /* tenant */ "fireAndForget": ["track"] }');
+  assert.deepEqual(loadQueryPolicy(query), { fireAndForget: ['track'] });
+  fs.writeFileSync(query, '{ "fireAndForget": ["track"], /* again */ "fireAndForget": ["log"] }');
+  assert.throws(() => loadQueryPolicy(query), /Duplicate query policy key/);
+  fs.writeFileSync(query, '{\n  /* note */ "fireAndForget": nope\n}');
+  assert.throws(() => loadQueryPolicy(query), /Invalid JSONC in .*query-policy\.jsonc:2:/);
+
+  const strict = path.join(directory, 'policy.json');
+  fs.writeFileSync(strict, '{ // Layering\n  "boundaries": [] }');
+  assert.throws(() => loadPolicy(strict), /Invalid JSON in /);
+  fs.writeFileSync(strict, '{ // tenant\n  "fireAndForget": ["track"] }');
+  assert.throws(() => loadQueryPolicy(strict), /Query policy file contains invalid JSON/);
 });
