@@ -27,10 +27,12 @@ import {
   isLdapFilterEscape,
   isLdapFilterTag,
 } from './sanitizers.js';
-import { validatedField, schemaCall, schemaShape } from './validators.js';
-import { createSummaries, argumentValidations } from './summaries.js';
+import { schemaCall, schemaShape } from './validators.js';
+import { createSummaries } from './summaries.js';
 import { createShapeFlows } from './shape-flows.js';
 import { assignmentsTo, fieldWritesTo, alwaysOverwrites } from './guards.js';
+import { boundField, fieldOf, isSanitizingCall, maxLabelLength, objectField, resolveBinary } from './field-access.js';
+import type { ResolveNext } from './field-access.js';
 import { createUrlControl, isUrlConstructor } from './url-parts.js';
 import {
   argumentsRecord,
@@ -67,7 +69,6 @@ import type {
 import type {
   ParameterSource,
   ProgramAdapter,
-  SchemaShape,
   SinkKind,
   TaintApi,
   TaintResult,
@@ -90,6 +91,7 @@ const sinkKinds = new Set<string>([
   'url',
   'redirect',
   'path',
+  'xpath',
   'archive-path',
   'html',
   'header',
@@ -98,18 +100,7 @@ const sinkKinds = new Set<string>([
   'template',
   'trust-boundary',
 ]);
-// Validation kinds (lib/shared/analysis/function-summaries.ts) whose sanitizing helpers leave a clean value
-// for a sink kind.
-const sanitizedKinds = new Map<string, string[]>([
-  ['redirect', ['url']],
-  ['url', ['url']],
-  ['path', ['path', 'id']],
-]);
-const maxLabelLength = 60;
-
 const summariesByProgram = new WeakMap<ProgramAdapter, TaintSummaries>();
-
-type ResolveNext = (node: Expression | undefined) => TaintResult | undefined;
 
 function summariesOf(program: ProgramAdapter): TaintSummaries {
   let summaries = summariesByProgram.get(program);
@@ -171,7 +162,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       if (state.sinkKind !== 'ldap' || isLdapFilterTag(expression.tag, checker)) return;
       return next(expression.template);
     }
-    if (ts.isBinaryExpression(expression)) return resolveBinary(expression, next);
+    if (ts.isBinaryExpression(expression)) return resolveBinary(expression, next, first);
     if (ts.isConditionalExpression(expression)) return first([expression.whenTrue, expression.whenFalse], next, true);
     if (ts.isPropertyAccessExpression(expression) || ts.isElementAccessExpression(expression))
       return resolveAccess(expression, next, state);
@@ -189,26 +180,6 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (ts.isSpreadElement(expression)) return next(expression.expression);
   }
 
-  function resolveBinary(expression: BinaryExpression, next: ResolveNext): TaintResult | undefined {
-    const operator = expression.operatorToken.kind;
-    if (operator === ts.SyntaxKind.PlusToken) return first([expression.left, expression.right], next);
-    if (operator === ts.SyntaxKind.PlusEqualsToken) return first([expression.left, expression.right], next);
-    if (
-      operator === ts.SyntaxKind.QuestionQuestionToken ||
-      operator === ts.SyntaxKind.BarBarToken ||
-      operator === ts.SyntaxKind.QuestionQuestionEqualsToken ||
-      operator === ts.SyntaxKind.BarBarEqualsToken
-    )
-      return first([expression.left, expression.right], next, true);
-    if (
-      operator === ts.SyntaxKind.AmpersandAmpersandToken ||
-      operator === ts.SyntaxKind.AmpersandAmpersandEqualsToken ||
-      operator === ts.SyntaxKind.CommaToken ||
-      operator === ts.SyntaxKind.EqualsToken
-    )
-      return next(expression.right);
-  }
-
   function resolveAccess(
     expression: PropertyAccessExpression | ElementAccessExpression,
     next: ResolveNext,
@@ -220,7 +191,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (accessed) return accessed;
     const receiver = next(expression.expression);
     if (!receiver) return;
-    if (receiver.wrapper) return withStep(fieldOf(receiver, name, state.sinkKind), expression);
+    if (receiver.wrapper) return withStep(fieldOf(receiver, name, state.sinkKind, program), expression);
     if (receiver.objectFields) return withStep(objectField(receiver, name), expression);
     if (receiver.container) {
       const field =
@@ -237,7 +208,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     }
     // `req.body` read as `req.body.name`, `@Body() dto` read as `@Body() dto.name`.
     const receiverText = strip(expression.expression).getText();
-    const field = fieldOf(receiver, name, state.sinkKind);
+    const field = fieldOf(receiver, name, state.sinkKind, program);
     if (!field || !receiver.label) return field;
     if (receiver.label.endsWith(receiverText)) {
       const label = oneLine(receiver.label.slice(0, -receiverText.length) + expression.getText(), maxLabelLength);
@@ -246,37 +217,6 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (!receiver.hops) return field;
     const suffix = expression.getText().slice(expression.expression.getText().length);
     return withStep({ ...field, label: oneLine(receiver.label + suffix, maxLabelLength) }, expression);
-  }
-
-  // A field of a tainted value: clean when validation pinned it (a class-validator DTO property, a
-  // closed schema field), the parsed value for a `safeParse(...).data` style wrapper, otherwise a
-  // scalar part of the value.
-  function fieldOf(receiver: TaintResult, name: string | undefined, sinkKind: SinkKind): TaintResult | undefined {
-    if (receiver.wrapper) return name === receiver.wrapper ? { ...receiver, wrapper: undefined } : undefined;
-    if (
-      receiver.dto &&
-      receiver.taint === 'whole' &&
-      name !== undefined &&
-      validatedField(receiver.dto, name, sinkKind, program, checker)
-    )
-      return;
-    let schema: SchemaShape | undefined;
-    if (receiver.schema?.kind === 'object') {
-      const fieldSchema = name === undefined ? undefined : receiver.schema.fields?.get(name);
-      schema = fieldSchema && schemaShape(fieldSchema, checker, 0, sinkKind);
-      if ((!fieldSchema && !receiver.schema.keepsUnknownFields) || schema?.kind === 'closed') return;
-    }
-    const part = partOf(receiver);
-    return part && { ...part, schema, dto: undefined };
-  }
-
-  // A field of an object literal result, with the steps taken since the literal (call, parameter)
-  // appended.
-  function objectField(receiver: TaintResult, name: string | undefined): TaintResult | undefined {
-    if (name === undefined) return partOf(receiver);
-    if (receiver.cleanObjectFields?.has(name) && !receiver.objectFields?.has(name)) return;
-    const field = receiver.objectFields?.get(name) ?? receiver.unknownObjectField;
-    return field && { ...field, steps: [...field.steps, ...receiver.steps.slice(receiver.objectSteps)] };
   }
 
   function resolveIdentifier(identifier: Identifier, state: TaintState): TaintResult | undefined {
@@ -327,7 +267,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
         value && write.field !== undefined
           ? value.objectFields
             ? objectField(value, write.field)
-            : boundField(value, write.field, state.sinkKind)
+            : boundField(value, write.field, state.sinkKind, program)
           : value;
       return withStep(projected, write.assignment);
     }
@@ -414,19 +354,9 @@ function createTaint(program: ProgramAdapter): TaintApi {
             }
           : { ...result, container: field };
       } else if (result.objectFields && !result.wrapper) result = objectField(result, name);
-      else result = boundField(result, name, state.sinkKind);
+      else result = boundField(result, name, state.sinkKind, program);
     }
     return withStep(result, element);
-  }
-
-  // A destructured field of a value that crossed a call: the helper's parameter name means nothing
-  // at the source, so the label keeps the request path (`save(req.body)` into `({ name })` reads
-  // `req.body.name`), as a property read does. A `safeParse(...)` wrapper's `data` is the parsed
-  // value itself, so its label stays.
-  function boundField(receiver: TaintResult, name: string | undefined, sinkKind: SinkKind): TaintResult | undefined {
-    const field = fieldOf(receiver, name, sinkKind);
-    if (!field || !receiver.hops || !receiver.label || receiver.wrapper || name === undefined) return field;
-    return { ...field, label: oneLine(`${receiver.label}.${name}`, maxLabelLength) };
   }
 
   // `for (const item of items)`: an element of the iterated value.
@@ -561,7 +491,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (h3) return { ...source(h3.taint, h3.label, call, state.hops), steps: [step(call)] };
     const validated = schemaCall(call, checker);
     if (validated) return resolveValidated(call, validated, state);
-    if (isSanitizingCall(call, state.sinkKind)) return;
+    if (isSanitizingCall(call, state.sinkKind, program)) return;
     const propagated = propagation(call, checker);
     if (propagated) return resolvePropagation(call, callee, propagated, state);
     if (state.summary) return;
@@ -576,15 +506,6 @@ function createTaint(program: ProgramAdapter): TaintApi {
       if (result) return withStep(result, call);
     }
     return shapes.resolveCaptured(call, fn, state);
-  }
-
-  // A project helper that returns its validated argument, or a literal fallback, returns clean
-  // data.
-  function isSanitizingCall(call: CallExpression, sinkKind: SinkKind) {
-    const kinds = sanitizedKinds.get(sinkKind);
-    return Boolean(
-      kinds && argumentValidations(call, program).some(({ kind, mode }) => mode === 'returns' && kinds.includes(kind)),
-    );
   }
 
   // A schema that only admits numbers, booleans, dates, fixed values or a closed alphabet returns

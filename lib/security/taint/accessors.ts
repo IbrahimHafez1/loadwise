@@ -5,6 +5,7 @@ import { ts } from '../../performance/engine/compiler.js';
 import { isProjectSource, returnedExpressions } from './summaries.js';
 import { declarationOf } from './trace-nodes.js';
 import type {
+  CallExpression,
   ClassLikeDeclaration,
   ConstructorDeclaration,
   Expression,
@@ -119,16 +120,57 @@ function isThisField(node: Node, name: string): node is PropertyAccessExpression
   );
 }
 
+function isBuiltinFunctionBind(callee: PropertyAccessExpression, checker?: CheckerAdapter): boolean {
+  if (!checker) return false;
+  const declarations = checker.getSymbolAtLocation(callee.name)?.declarations;
+  if (declarations?.some((declaration) => !declaration.getSourceFile().isDeclarationFile)) return false;
+  const receiverType = checker.getTypeAtLocation(callee.expression);
+  return (
+    (receiverType.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0 ||
+    receiverType.getCallSignatures().length > 0
+  );
+}
+
+// `this.m = this.m.bind(this)`: rebinding a method via `Function.prototype.bind` keeps the value,
+// so the `this` it passes does not let other code replace fields; the assignment only writes `m`.
+function boundThisFieldName(call: CallExpression, checker?: CheckerAdapter): string | undefined {
+  const callee = strip(call.expression);
+  const assignment = call.parent;
+  if (
+    !ts.isPropertyAccessExpression(callee) ||
+    callee.name.text !== 'bind' ||
+    callee.expression.kind === ts.SyntaxKind.ThisKeyword
+  )
+    return;
+  const receiver = strip(callee.expression);
+  if (!ts.isPropertyAccessExpression(receiver) || receiver.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
+  if (
+    !ts.isBinaryExpression(assignment) ||
+    assignment.right !== call ||
+    assignment.operatorToken.kind !== ts.SyntaxKind.EqualsToken ||
+    !isThisField(strip(assignment.left), receiver.name.text)
+  )
+    return;
+  return isBuiltinFunctionBind(callee, checker) ? receiver.name.text : undefined;
+}
+
 // A write to `this.name`: a plain assignment stores `value`; a compound assignment (`this.name
 // &&= 'ls'`) or an update (`this.name++`) stores something other than its operand, so it has none,
 // and neither does a destructuring target or a call given `this` (`Object.assign(this, patch)`).
-function thisFieldWrite(node: Node, name: string): { value?: Expression } | undefined {
+function thisFieldWrite(node: Node, name: string, checker?: CheckerAdapter): { value?: Expression } | undefined {
   if (isThisField(node, name) && isDestructuringTarget(node)) return {};
   if (
     (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+    !(ts.isCallExpression(node) && boundThisFieldName(node, checker) !== undefined) &&
     node.arguments?.some((argument) => strip(argument).kind === ts.SyntaxKind.ThisKeyword)
   )
     return {};
+  if (
+    ts.isBinaryExpression(node) &&
+    ts.isCallExpression(node.right) &&
+    boundThisFieldName(node.right, checker) === name
+  )
+    return;
   if (
     ts.isBinaryExpression(node) &&
     ts.isAssignmentOperator(node.operatorToken.kind) &&
@@ -144,13 +186,13 @@ function thisFieldWrite(node: Node, name: string): { value?: Expression } | unde
 
 // Every write to `this.name` in the class's own methods. A nested class or non-arrow function has
 // its own `this`; a write inside an arrow is `deferred`, as it runs only if the arrow is called.
-function thisWrites(classNode: ClassLikeDeclaration, name: string) {
+function thisWrites(classNode: ClassLikeDeclaration, name: string, checker?: CheckerAdapter) {
   const writes: { node: Node; value?: Expression; member: Node; topLevel: boolean; deferred: boolean }[] = [];
   for (const member of classNode.members) {
     (function visit(node: Node, deferred: boolean): void {
       if (node !== member && (classOf(node) || (ts.isFunctionLike(node) && !ts.isArrowFunction(node)))) return;
       const inArrow = deferred || ts.isArrowFunction(node);
-      const write = thisFieldWrite(node, name);
+      const write = thisFieldWrite(node, name, checker);
       if (write) {
         const statement = node.parent;
         const topLevel =
@@ -170,12 +212,17 @@ function thisWrites(classNode: ClassLikeDeclaration, name: string) {
 // everything stored before it, and a branch the creating call disables stores nothing. With
 // `readAt` inside a constructor write's value (`this.name = this.name.trim()`), only what was
 // stored before that write counts.
-export function instanceFieldInputs(instance: TaintInstance, name: string, readAt?: Node): readonly FieldInput[] {
+export function instanceFieldInputs(
+  instance: TaintInstance,
+  name: string,
+  readAt?: Node,
+  checker?: CheckerAdapter,
+): readonly FieldInput[] {
   const { classNode } = instance;
   const constructor = classNode.members.find(
     (member): member is ConstructorDeclaration => ts.isConstructorDeclaration(member) && member.body !== undefined,
   );
-  const allWrites = thisWrites(classNode, name);
+  const allWrites = thisWrites(classNode, name, checker);
   if (allWrites.some((write) => write.member !== constructor || write.deferred || !write.value)) return [];
   const reading = readAt
     ? allWrites.findIndex(({ value }) => value && value.pos <= readAt.pos && readAt.end <= value.end)
@@ -358,13 +405,17 @@ export function accessorRead(access: PropertyAccessExpression, checker: CheckerA
   }
   if (!instance) return;
   if (ts.isPropertyDeclaration(declaration) || ts.isParameter(declaration) || isThisAssignment(declaration))
-    return { fieldInputs: instanceFieldInputs(instance, access.name.text), instance };
+    return { fieldInputs: instanceFieldInputs(instance, access.name.text, undefined, checker), instance };
 }
 
 // `this.name` inside the class of the instance being read.
-export function thisFieldRead(access: PropertyAccessExpression, instance: TaintInstance | undefined) {
+export function thisFieldRead(
+  access: PropertyAccessExpression,
+  instance: TaintInstance | undefined,
+  checker?: CheckerAdapter,
+) {
   if (!instance || access.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
   return enclosingClass(access) === instance.classNode
-    ? instanceFieldInputs(instance, access.name.text, access)
+    ? instanceFieldInputs(instance, access.name.text, access, checker)
     : undefined;
 }

@@ -526,3 +526,65 @@ test('reassigning a let object with a value of unknown fields taints every field
   const body = 'let record = { other: String(req.query.o) }; record = req.body; exec(record.name);';
   assert.equal(routeLines(body, 'command-injection').length, 1);
 });
+
+test('a segment allowlist test with an early return or throw closes a path sink', () => {
+  const guard = (check: string, exit: string, read = "fs.readFileSync('/data/' + name)") =>
+    `const name = String(req.query.name); if (${check}) { ${exit} } ${read};`;
+  const segment = '/^[a-zA-Z0-9 _#~-]+$/';
+  assert.equal(routeLines(guard(`!${segment}.test(name)`, 'return;'), 'path-traversal').length, 0);
+  assert.equal(routeLines(guard(`!${segment}.test(name)`, "throw new Error('bad');"), 'path-traversal').length, 0);
+  assert.equal(
+    routeLines(guard(`!${segment}.test(name)`, 'res.status(400).end(); return;'), 'path-traversal').length,
+    0,
+  );
+  // Negative: a class that admits a path separator, drive colon, or lone dot segment, a mutated regex, a guard that does not stop the flow, a mismatched check.
+  assert.equal(routeLines(guard('!/^[a-zA-Z0-9 _.#~-]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
+  assert.equal(routeLines(guard('!/^[a-z0-9_./-]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
+  assert.equal(routeLines(guard('!/^[\\w:]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
+  assert.equal(
+    routeLines(
+      "const name = String(req.query.name); const pattern = /^[a-z]+$/; pattern.compile('^.*$'); if (!pattern.test(name)) { return; } fs.readFileSync('/data/' + name);",
+      'path-traversal',
+    ).length,
+    1,
+  );
+  assert.equal(routeLines(guard(`!${segment}.test(name)`, 'console.log(1);'), 'path-traversal').length, 1);
+  assert.equal(routeLines(guard(`${segment}.test(name)`, 'return;'), 'path-traversal').length, 1);
+});
+
+test('a joi pattern validation closes an XPath sink only when it leaves out quotes', () => {
+  const preamble = ["import * as xpath from 'xpath';", "import * as joi from 'joi';"];
+  const validated = (pattern: string) =>
+    `const { error, value } = joi.string().pattern(${pattern}).required().validate(String(req.query.name)); if (error) { return; } xpath.select("//user[name='" + value + "']", doc);`;
+  assert.equal(routeLines(validated('/^[a-zA-Z0-9_.%~-]+$/'), 'xpath-injection', preamble).length, 0);
+  assert.equal(routeLines(validated("/^[a-zA-Z0-9_.%~'-]+$/"), 'xpath-injection', preamble).length, 1);
+  assert.equal(routeLines(validated('/^[\\w ]+$/'), 'xpath-injection', preamble).length, 1);
+  assert.equal(routeLines(validated('/[a-z]+/'), 'xpath-injection', preamble).length, 1);
+});
+
+test('GraphQL resolver: the parent parameter is not a source, only args is', () => {
+  const code = [
+    "import { exec } from 'node:child_process';",
+    'export const resolvers = {',
+    '  Query: {',
+    '    parentOnly: (root: string, args: { id: string }) => {',
+    '      exec(root);',
+    '    },',
+    '    fromArgs: (root: { id: string }, args: { cmd: string }) => {',
+    '      exec(args.cmd);',
+    '    },',
+    '  },',
+    '};',
+    'export function runIn(root: string, args: string) {',
+    '  exec(root + args);',
+    '}',
+    'export const runWith = (root: string, args: { cmd: string }) => {',
+    '  exec(args.cmd);',
+    '};',
+  ].join('\n');
+  const findings = secRules(code).filter((f) => f.ruleId === 'command-injection' && !f.contextual);
+  assert.deepEqual(
+    findings.map((f) => f.line),
+    [8],
+  );
+});

@@ -78,7 +78,7 @@ export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlo
   // A getter's return, or a field a constructor assigned, of an instance created in view. A getter
   // that traces to nothing leaves the read to the receiver's own fields.
   function resolveAccessor(expression: PropertyAccessExpression, state: TaintState): TaintResult | undefined {
-    const thisInputs = thisFieldRead(expression, state.instance);
+    const thisInputs = thisFieldRead(expression, state.instance, checker);
     if (thisInputs && state.instance)
       return withStep(resolveFieldInputs(thisInputs, state.instance, state), expression);
     const read = accessorRead(expression, checker);
