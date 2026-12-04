@@ -159,7 +159,7 @@ test('strictness diagnostics are omitted for external, oversized, or referenced 
   assertNoPreview();
 });
 
-test('the maint CLI reports a clean strictness preview and skips it in bulk fix mode', (context) => {
+test('the maint CLI builds the strictness preview only when a fix is requested', (context) => {
   const config = '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"]}';
   const root = tempProject(context, {
     'tsconfig.json': config,
@@ -168,13 +168,21 @@ test('the maint CLI reports a clean strictness preview and skips it in bulk fix 
   const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
   const scan = spawnSync(process.execPath, [bin, 'maint', '--json'], { cwd: root, encoding: 'utf8' });
   assert.equal(scan.error, undefined);
-  const findings = parseReport(scan.stdout).findings;
-  const fix = findings.find(({ ruleId }) => ruleId === 'tsconfig-strict-disabled')?.fix;
-  assert.equal(fix?.requiresReview, true, scan.stderr);
-  assert.match(fix.note ?? '', /0 before, 0 after/);
+  const finding = parseReport(scan.stdout).findings.find(({ ruleId }) => ruleId === 'tsconfig-strict-disabled');
+  assert.ok(finding?.id, scan.stderr);
+  // An ordinary scan does not typecheck the project to preview the edit.
+  assert.equal(finding.fix, undefined);
 
   const bulk = spawnSync(process.execPath, [bin, 'maint', '--fix', '--yes'], { cwd: root, encoding: 'utf8' });
   assert.equal(bulk.status, 0, bulk.stderr);
   assert.match(bulk.stdout, /1 fix\(es\) require individual review/);
   assert.equal(fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf8'), config);
+
+  const chosen = spawnSync(process.execPath, [bin, 'maint', '--fix', '--only', finding.id], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(chosen.status, 0, chosen.stderr);
+  assert.match(chosen.stdout, /0 before, 0 after/);
+  assert.equal(fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf8'), config.replace('false', 'true'));
 });

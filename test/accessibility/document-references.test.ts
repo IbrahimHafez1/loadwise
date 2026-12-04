@@ -163,6 +163,27 @@ test('SVG naming stays uncertain when a JSX prop can render the title', () => {
   assert.equal(jsxNameFindings('<svg role="img" />').length, 1);
 });
 
+test('a bare JSX aria-hidden reads as true', () => {
+  assert.deepEqual(
+    jsxNameFindings(
+      '<svg role="img" aria-hidden focusable="false" viewBox="0 0 16 16"><path d="M0 0h16v16H0z" /></svg>',
+    ),
+    [],
+  );
+  const file = 'App.tsx';
+  const sourceFile = ts.createSourceFile(
+    file,
+    'const view = <div aria-hidden><button>Go</button></div>;',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  assert.deepEqual(
+    checkMarkup(jsxDocument(sourceFile, file)).map(({ ruleId }) => ruleId),
+    ['a11y-aria-hidden-focus'],
+  );
+});
+
 test('SVG naming stays uncertain when Vue can supply markup containing a title', () => {
   const vueFindings = (markup: string) =>
     checkTemplateFile('Orders.vue', `<template>${markup}</template>`).filter(({ ruleId }) => ruleId === svgNameRule);

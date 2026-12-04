@@ -34,6 +34,11 @@ interface SiteFixOptions {
   identifierIndex?: Map<string, string>;
   /** `false` leaves out the why-comment above the fixed statement. */
   comments?: boolean;
+  /**
+   * `false` skips the tsconfig strictness preview, which typechecks the project twice. Ordinary scans pass it; a
+   * requested fix leaves it on.
+   */
+  strictnessPreview?: boolean;
 }
 
 // The registry also passes the offset of the finding, which the shared input does not declare.
@@ -206,7 +211,7 @@ function collectChanges({
 function buildFix(
   finding: Finding,
   load: ProjectLoad,
-  { comments = true }: SiteFixOptions = {},
+  { comments = true, strictnessPreview: previewStrictness = true }: SiteFixOptions = {},
 ): FindingFix | undefined {
   if (typeof finding.file !== 'string') return;
   const build = buildersByRule().get(finding.ruleId);
@@ -215,7 +220,12 @@ function buildFix(
   let result: ModuleCreatingFix | undefined;
   if (input && build) {
     result = build(input);
-  } else if (finding.ruleId === 'tsconfig-strict-disabled' && finding.file === 'tsconfig.json' && load.projectRoot) {
+  } else if (
+    previewStrictness &&
+    finding.ruleId === 'tsconfig-strict-disabled' &&
+    finding.file === 'tsconfig.json' &&
+    load.projectRoot
+  ) {
     if (!fs.lstatSync(path.join(load.projectRoot, finding.file)).isFile()) return;
     entry = load(finding.file) ?? undefined;
     if (entry) result = strictnessPreview(finding, load.projectRoot, entry);

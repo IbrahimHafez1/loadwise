@@ -15,6 +15,7 @@ import { syntaxError, compatibilityMatch, retryCompatibility } from '../shared/a
 import { resolveAstGrepBinary } from '../performance/polyglot.js';
 import { packagePath } from '../shared/package-root.js';
 import { defaultLimits } from './quality/limits.js';
+import { testPathKind } from '../shared/analysis/execution-context.js';
 import type { AstGrepMatch } from '../performance/types/ast-grep-match.js';
 import type { LocatedFinding } from './types/module-graph.js';
 import type { DuplicateIndex, PolyglotAnalysis, SpannedMatch, UnparsableFile } from './types/polyglot-scan.js';
@@ -255,6 +256,80 @@ function countSlotsPerSignature(signatures: readonly AstGrepMatch[], slots: read
   return counts;
 }
 
+// Test files in the languages the parameter limit covers: pytest modules and conftest, Go `_test.go`, JUnit and
+// xUnit classes, Maven and Gradle test roots. Test functions take fixtures by name rather than from a caller.
+const polyglotTestFile =
+  /(?:^|\/)(?:test_[^/]*\.py|[^/]*_test\.(?:py|go)|conftest\.py|[^/]+(?:Tests?|IT)\.(?:java|cs))$|(?:^|\/)src\/test\//;
+// FastAPI fills `Depends(...)` and `Security(...)` parameters, whatever function declares them.
+const injectedPythonParameter = /\b(?:Depends|Security)\s*\(/;
+
+function isPolyglotTestFile(file: string): boolean {
+  return Boolean(testPathKind(file)) || polyglotTestFile.test(file);
+}
+
+// Java annotations (`@RequestParam`) and C# attributes (`[FromQuery]`) hand the parameter to a framework.
+function isCallerSuppliedSlot(file: string, slot: AstGrepMatch): boolean {
+  if (file.endsWith('.java')) return !slot.text.includes('@');
+  if (file.endsWith('.cs')) return !slot.text.trimStart().startsWith('[');
+  if (file.endsWith('.py')) return !injectedPythonParameter.test(slot.text);
+  return true;
+}
+
+/** The byte offset of the first top-level `*` or `**` in a Python parameter list; keyword-only parameters follow it. */
+function pythonStarOffset(signature: AstGrepMatch): number | undefined {
+  const { text } = signature;
+  let depth = 0;
+  let quote = '';
+  let previous = '';
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (quote) {
+      if (character === '\\') index++;
+      else if (character === quote) quote = '';
+      continue;
+    }
+    if (character === '"' || character === "'") quote = character;
+    else if ('([{'.includes(character)) depth++;
+    else if (')]}'.includes(character)) depth--;
+    else if (character === '*' && depth === 1 && (previous === '(' || previous === ','))
+      return signature.range.byteOffset.start + Buffer.byteLength(text.slice(0, index));
+    if (!/\s/.test(character)) previous = character;
+  }
+  return undefined;
+}
+
+function leadingWhitespace(line: string): number {
+  return line.length - line.trimStart().length;
+}
+
+/**
+ * Whether the Python function whose parameter list starts on `defLine` has a decorator. Walks up past blank lines,
+ * comments, deeper-indented lines and bracket closers (a multi-line decorator call) to the previous line at the
+ * function's own indentation.
+ */
+function hasPythonDecorator(lines: readonly string[], defLine: number): boolean {
+  const indentation = leadingWhitespace(lines[defLine] ?? '');
+  for (let index = defLine - 1; index >= 0; index--) {
+    const line = lines[index];
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const lineIndentation = leadingWhitespace(line);
+    if (lineIndentation > indentation || (lineIndentation === indentation && /^[)\]}]/.test(trimmed))) continue;
+    return lineIndentation === indentation && trimmed.startsWith('@');
+  }
+  return false;
+}
+
+async function withoutDecoratedPythonSignatures(
+  root: string,
+  file: string,
+  signatures: LocatedFinding[],
+): Promise<LocatedFinding[]> {
+  if (!file.endsWith('.py') || !signatures.length) return signatures;
+  const lines = (await fs.promises.readFile(path.resolve(root, file), 'utf8')).split(/\r?\n/);
+  return signatures.filter(({ line }) => !hasPythonDecorator(lines, line - 1));
+}
+
 async function recordParameterLists(
   root: string,
   file: string,
@@ -262,21 +337,36 @@ async function recordParameterLists(
   limit: number,
   findings: LocatedFinding[],
 ): Promise<void> {
-  const slots = matches
-    .filter(({ ruleId }) => ruleId === parameterSlotId)
-    .map(({ range }) => range.byteOffset.start)
-    .sort((left, right) => left - right);
-  if (slots.length <= limit || generatedName.test(file)) return;
-
+  if (generatedName.test(file) || isPolyglotTestFile(file)) return;
   const signatures = matches
     .filter(({ ruleId }) => ruleId === parameterListId)
     .sort((left, right) => left.range.byteOffset.start - right.range.byteOffset.start);
-  const longSignatures: LocatedFinding[] = [];
+  // Keyword-only Python parameters are named at each call, so they cannot be passed in the wrong order.
+  const keywordOnlyRanges = file.endsWith('.py')
+    ? signatures.flatMap((signature) => {
+        const start = pythonStarOffset(signature);
+        return start === undefined ? [] : [{ start, end: signature.range.byteOffset.end }];
+      })
+    : [];
+  const slots = matches
+    .filter(
+      (match) =>
+        match.ruleId === parameterSlotId &&
+        isCallerSuppliedSlot(file, match) &&
+        !keywordOnlyRanges.some(
+          ({ start, end }) => match.range.byteOffset.start >= start && match.range.byteOffset.start < end,
+        ),
+    )
+    .map(({ range }) => range.byteOffset.start)
+    .sort((left, right) => left - right);
+  if (slots.length <= limit) return;
+
+  const candidates: LocatedFinding[] = [];
   const counts = countSlotsPerSignature(signatures, slots);
   for (const [signatureIndex, { range }] of signatures.entries()) {
     const count = counts[signatureIndex];
     if (count <= limit) continue;
-    longSignatures.push({
+    candidates.push({
       file,
       line: range.start.line + 1,
       column: range.start.column + 1,
@@ -289,6 +379,9 @@ async function recordParameterLists(
         '). Group related parameters if callers can name them more clearly.',
     });
   }
+  // A decorator (`@router.get`, `@click.command`, `@pytest.fixture`) registers the function with a framework that
+  // supplies its arguments.
+  const longSignatures = await withoutDecoratedPythonSignatures(root, file, candidates);
   if (longSignatures.length && !(await hasGeneratedHeader(path.resolve(root, file), file.endsWith('.rs'))))
     findings.push(...longSignatures);
 }

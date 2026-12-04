@@ -219,6 +219,86 @@ test('polyglot parameter counts use the caller-visible signature threshold', nat
   );
 });
 
+test(
+  'polyglot parameter counts leave out test files and framework-supplied parameters',
+  nativeOnly,
+  async (context) => {
+    const { root, files, write } = fixture(context);
+    for (const directory of ['tests', 'pkg']) fs.mkdirSync(path.join(root, directory));
+    const sixFixtures = 'def test_checkout(client, db, user, cart, mailer, monkeypatch):\n    assert client\n';
+    write('tests/test_checkout.py', sixFixtures);
+    write('test_orders.py', sixFixtures);
+    write('conftest.py', '@pytest.fixture\ndef order(client, db, user, cart, mailer, monkeypatch):\n    return 1\n');
+    write('pkg/service_test.go', 'package pkg\nfunc helper(a,b,c,d,e,f int) {}\n');
+    write(
+      'api.py',
+      [
+        '@router.get("/items")',
+        'def list_items(q: str = None, skip: int = 0, limit: int = 10, db: Session = Depends(get_db), user: User = Depends(current_user), sort: str = "id"):',
+        '    return []',
+        '',
+        '@click.command()',
+        '@click.option("--name")',
+        '# a comment between decorator and function',
+        'async def cli(a, b, c, d, e, f):',
+        '    return 1',
+        '',
+        '@app.route(',
+        '    "/x",',
+        ')',
+        'def routed(a, b, c, d, e, f):',
+        '    return 1',
+        '',
+        'def current_user(token: str = Depends(scheme), db: Session = Depends(get_db), a=1, b=2, c=3, d=4):',
+        '    return 1',
+        '',
+        'def train(model, data, *, lr=0.1, epochs=10, batch_size=32, seed=0):',
+        '    return 1',
+        '',
+        'def gather(a, b, c, *args, flag=False, **kwargs):',
+        '    return 1',
+        '',
+        'value = compute(',
+        '    1,',
+        ')',
+        'def plain(a, b, c, d, e, f):',
+        '    return 1',
+      ].join('\n') + '\n',
+    );
+    write(
+      'Controller.java',
+      [
+        'class Controller {',
+        'Object list(@RequestParam String a, @RequestParam String b, @PathVariable long c, @RequestParam int d, @RequestParam int e, @RequestHeader String f) { return null; }',
+        'Object mixed(@RequestParam String a, int b, int c, int d, int e, int f, int g) { return null; }',
+        '}',
+      ].join('\n') + '\n',
+    );
+    write(
+      'Controller.cs',
+      [
+        'class Controller {',
+        'object List([FromQuery] int a, [FromQuery] int b, [FromQuery] int c, [FromRoute] int d, [FromServices] object e, [FromQuery] int f) { return null; }',
+        'object Mixed([FromQuery] int a, int b, int c, int d, int e, int f, int g) { return null; }',
+        '}',
+      ].join('\n') + '\n',
+    );
+
+    const { findings } = await analyzePolyglot({ root, files });
+    assert.deepEqual(
+      findings
+        .filter(({ ruleId }) => ruleId === 'long-parameter-list')
+        .map(({ file, line }) => [file, line])
+        .sort(),
+      [
+        ['Controller.cs', 3],
+        ['Controller.java', 3],
+        ['api.py', 29],
+      ],
+    );
+  },
+);
+
 test('maintainability applies a config-relative polyglot parameter limit override', nativeOnly, (context) => {
   const { root, write } = fixture(context);
   write('narrow.py', 'def narrow(a, b, c): return 1\n');

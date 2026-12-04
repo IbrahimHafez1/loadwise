@@ -253,6 +253,8 @@ test('Svelte bindings, spreads and blocks', () => {
     'src=<dynamic>',
     'onclick=<dynamic>',
     'value=<dynamic>',
+    // An action can set the element's text or attributes, so it stays as a dynamic attribute.
+    'use:tip=<dynamic>',
     'title=plain',
   ]);
   assert.equal(element.hasSpreadAttributes, true);

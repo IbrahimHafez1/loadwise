@@ -482,6 +482,8 @@ async function main(args: string[]): Promise<number> {
     const { attachSiteFixes } = await import('./cli/site-fix.js');
     attachSiteFixes(report.findings, root, {
       identifierIndex,
+      // The preview typechecks the project twice, so only a requested fix pays for it; `--only <id>` builds it above.
+      strictnessPreview: Boolean(values.fix),
     });
   }
   if (values.fix) {

@@ -38,6 +38,39 @@ function hidesDetailsBranch(ancestor: MarkupElement, branch: MarkupElement): boo
   return firstPossibleSummary !== branch;
 }
 
+// Library and template attributes that render a button's text at runtime: PrimeNG `label`, Thymeleaf, AngularJS,
+// Knockout and Fluent bindings. A label the rule cannot read is still a label.
+const nameSupplyingAttributes: readonly string[] = [
+  'label',
+  'th:text',
+  'th:utext',
+  'data-th-text',
+  'data-th-utext',
+  'ng-bind',
+  'ng-bind-html',
+  'ng-bind-template',
+  'data-ng-bind',
+  'data-ng-bind-html',
+  'data-ng-bind-template',
+  'data-bind',
+  'data-l10n-id',
+];
+// Custom Vue directives (`v-t`, `v-safe-html`), Svelte actions and `data-i18n*` keys can fill the element as well.
+const nameSupplyingPrefixes: readonly string[] = ['v-', 'use:', 'data-i18n'];
+// The native `translate` attribute only takes these values; anything else is an ngx-translate key.
+const nativeTranslateValues: ReadonlySet<string> = new Set(['', 'yes', 'no']);
+
+function mayRenderNameFromAttribute(element: MarkupElement): boolean {
+  if (nameSupplyingAttributes.some((name) => maySupplyName(element, name))) return true;
+  if (element.attributes.some(({ name }) => nameSupplyingPrefixes.some((prefix) => name.startsWith(prefix))))
+    return true;
+  const translate = attributeNamed(element, 'translate')?.value;
+  return (
+    translate !== undefined &&
+    (translate.kind === 'dynamic' || !nativeTranslateValues.has(translate.text.trim().toLowerCase()))
+  );
+}
+
 const buttonMissingName: ElementRule = (element, context) => {
   const { document, ancestors, includesOtherTemplates, svgVisibility } = context;
   if (element.tagName !== 'button' || !element.hasOnlyElementChildren || includesOtherTemplates) return [];
@@ -62,6 +95,7 @@ const buttonMissingName: ElementRule = (element, context) => {
   if (['aria-label', 'aria-labelledby', 'title'].some((name) => maySupplyName(element, name))) return [];
   if (['children', 'dangerouslysetinnerhtml', ...contentSettingAttributes].some((name) => hasAttribute(element, name)))
     return [];
+  if (mayRenderNameFromAttribute(element)) return [];
   const id = attributeNamed(element, 'id');
   if (id && labelMayTargetId(id, context)) return [];
   if (element.children.some((child) => isUncertainInteractiveMarkup(child) || !isCertainlyHidden(child))) return [];

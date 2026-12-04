@@ -12,6 +12,8 @@ fixable: manual
 
 An anchor has a click handler and a missing, empty or no-op destination. A bare `#` also needs an explicit button role to show action intent.
 
+An anchor with `download` or a router directive that renders its destination stays quiet: Angular `routerLink`, UI-Router `uiSref` and `ui-sref`, ng-bootstrap `ngbNavLink`, and a router `to`.
+
 ## How to review or fix
 
 Use a button for an action and a link with a meaningful destination for navigation.

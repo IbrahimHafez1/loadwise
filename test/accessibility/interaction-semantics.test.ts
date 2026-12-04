@@ -14,6 +14,19 @@ function htmlFindings(source: string, rule: string) {
   return checkTemplateFile('page.html', source).filter(({ ruleId }) => ruleId === rule);
 }
 
+// The parse an inline `@Component({ template })` string gets, without the TypeScript program around it.
+function angularFindings(source: string, rule: string) {
+  return checkMarkup(templateDocument('app.component.ts', source, 'angular')).filter(({ ruleId }) => ruleId === rule);
+}
+
+function angularExternalFindings(source: string, rule: string) {
+  return checkTemplateFile('app.component.html', source).filter(({ ruleId }) => ruleId === rule);
+}
+
+function svelteFindings(source: string, rule: string) {
+  return checkTemplateFile('Page.svelte', source).filter(({ ruleId }) => ruleId === rule);
+}
+
 function jsxFindings(source: string, rule: string) {
   const file = 'App.tsx';
   return checkMarkup(jsxDocument(ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true), file)).filter(
@@ -93,6 +106,75 @@ test('anchors with click actions and unusable destinations are reviewed as actio
     jsxFindings(jsx, placeholderLink).map(({ line }) => line),
     [2],
   );
+});
+
+test('router directives that render a destination count as one for placeholder links', () => {
+  for (const source of [
+    '<a uiSref="orders.detail" (click)="track()">Order</a>',
+    '<a [uiSref]="state" (click)="track()">Order</a>',
+    '<a ngbNavLink (click)="select()">Tab</a>',
+  ]) {
+    assert.deepEqual(angularFindings(source, placeholderLink), [], source);
+    assert.deepEqual(angularExternalFindings(source, placeholderLink), [], source);
+  }
+  for (const source of [
+    '<a ui-sref="home" onclick="track()">Home</a>',
+    '<a uiSref="home" onclick="track()">Home</a>',
+    '<a ngbNavLink onclick="select()">Tab</a>',
+  ])
+    assert.deepEqual(htmlFindings(source, placeholderLink), [], source);
+});
+
+test('Angular and Svelte idioms that supply names, states or destinations keep the new rules quiet', () => {
+  const svgName = 'a11y-svg-image-missing-name';
+  const buttonName = 'a11y-button-missing-name';
+  const angularQuiet: [string, string][] = [
+    [buttonName, '<button mat-icon-button [attr.aria-label]="closeLabel"><mat-icon>close</mat-icon></button>'],
+    [buttonName, '<button [ariaLabel]="closeLabel"></button>'],
+    [buttonName, '<button [innerHTML]="label"></button>'],
+    [buttonName, '<button *ngIf="show"></button>'],
+    [placeholderLink, '<a routerLink="/orders" (click)="track()">Orders</a>'],
+    [placeholderLink, '<a [href]="url" (click)="track()">Orders</a>'],
+    [placeholderLink, '<a (click)="$event.stopPropagation()">Orders</a>'],
+    [missingChecked, '<div role="checkbox" [attr.aria-checked]="checked"></div>'],
+    [missingChecked, '<div role="switch" [ariaChecked]="on"></div>'],
+    [missingChecked, '<div [attr.role]="role"></div>'],
+    [svgName, '<svg role="img" [attr.aria-label]="label"></svg>'],
+    [svgName, '<svg role="img" aria-hidden="true"></svg>'],
+  ];
+  for (const [rule, source] of angularQuiet) {
+    assert.deepEqual(angularFindings(source, rule), [], source);
+    assert.deepEqual(angularExternalFindings(source, rule), [], source);
+  }
+  for (const [rule, source] of [
+    [buttonName, '<button></button>'],
+    [placeholderLink, '<a (click)="open()">Open</a>'],
+    [missingChecked, '<div role="checkbox"></div>'],
+    [svgName, '<svg role="img"></svg>'],
+  ]) {
+    assert.equal(angularFindings(source, rule).length, 1, source);
+    assert.equal(angularExternalFindings(source, rule).length, 1, source);
+  }
+
+  const svelteQuiet: [string, string][] = [
+    [buttonName, '<button aria-label={label}></button>'],
+    [buttonName, '<button {...$$restProps}></button>'],
+    [buttonName, '<button>{label}</button>'],
+    [buttonName, '<button use:tooltip></button>'],
+    [buttonName, '{#if show}<button>{label}</button>{/if}'],
+    [placeholderLink, '<a href={url} on:click={track}>Orders</a>'],
+    [placeholderLink, '<a on:click={(event) => event.stopPropagation()}>Orders</a>'],
+    [missingChecked, '<div role="switch" aria-checked={on}></div>'],
+    [svgName, '<svg role="img" aria-label={label}></svg>'],
+  ];
+  for (const [rule, source] of svelteQuiet) assert.deepEqual(svelteFindings(source, rule), [], source);
+  for (const [rule, source] of [
+    [buttonName, '<button></button>'],
+    [placeholderLink, '<a on:click={open}>Open</a>'],
+    [missingChecked, '<div role="checkbox"></div>'],
+    [svgName, '<svg role="img"></svg>'],
+  ])
+    assert.equal(svelteFindings(source, rule).length, 1, source);
 });
 
 test('placeholder links reuse ancestor visibility within one markup scan', () => {
