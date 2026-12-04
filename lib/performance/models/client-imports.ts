@@ -140,20 +140,20 @@ function isAnyAssertion(expression: Expression): boolean {
   return false;
 }
 
-function isPrismaConstruction(value: Expression, checker: CheckerAdapter): boolean {
-  if (!ts.isNewExpression(value)) return false;
-  return calleeBinding(value.expression, checker)?.module === PRISMA_PACKAGE;
-}
-
 function clientOfInitializer(
   initializer: Expression,
   checker: CheckerAdapter,
   depth: number,
 ): ImportedClient | undefined {
   const value = ts.skipOuterExpressions(initializer);
-  // `new PrismaClient() as any` is the project widening a client whose declarations may exist, so
-  // its untyped look is not evidence of a missing generated client.
-  if (value !== initializer && isPrismaConstruction(value, checker) && isAnyAssertion(initializer)) return;
+  // `new PrismaClient() as any` (directly or through an alias) is the project widening a client whose
+  // declarations may exist, so its untyped look is not evidence of a missing generated client.
+  if (
+    value !== initializer &&
+    isAnyAssertion(initializer) &&
+    clientOfInitializer(value, checker, depth)?.packageName === PRISMA_PACKAGE
+  )
+    return;
   if (ts.isNewExpression(value))
     return clientOf(calleeBinding(value.expression, checker), 'constructed', value, checker);
   if (ts.isCallExpression(value)) return clientOf(calleeBinding(value.expression, checker), 'called', value, checker);
@@ -287,7 +287,18 @@ function prismaClientReceiver(node: Node, checker: CheckerAdapter): boolean {
   if (!ts.isExpression(node)) return false;
   const value = ts.skipOuterExpressions(node);
   if (!ts.isIdentifier(value) && !ts.isPropertyAccessExpression(value)) return false;
+  if (isReplaceableProperty(value, checker)) return false;
   return clientOfName(value, checker, 0)?.packageName === PRISMA_PACKAGE;
+}
+
+// A public, mutable, unannotated property: a file the analysis never reads could replace it with a
+// lookalike object. `readonly`, `private`, `#private` and an explicit annotation (which a replacement
+// must satisfy) make it safe to trust the initializer. Precision over recall.
+function isReplaceableProperty(name: Expression, checker: CheckerAdapter): boolean {
+  const symbol = resolvedSymbol(name, checker);
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  if (!declaration || !ts.isPropertyDeclaration(declaration)) return false;
+  return declaredTypeOf(declaration) === undefined && !isWrittenOnlyInDeclaringFile(declaration);
 }
 
 // `knex('users').where(...).first` or `db.selectFrom('users')...executeTakeFirst`: the query builder

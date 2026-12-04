@@ -158,8 +158,35 @@ test('a public property reassigned in the consuming file is not reported', () =>
   );
 });
 
-test('a public property no file reassigns is recognised', () => {
-  assert.deepEqual(ruleLines(storeLoop(''), storeFile('')), ['prisma-query-in-loop:6']);
+// A third file could replace a public mutable property, so only readonly, private or annotated ones count.
+test('an unannotated public mutable property is not recognised', () => {
+  assert.deepEqual(ruleLines(storeLoop(''), storeFile('')), []);
+});
+
+test('a public property annotated as PrismaClient is recognised', () => {
+  const annotated = {
+    'db.ts': `import { PrismaClient } from '@prisma/client';
+export class Store { client: PrismaClient = new PrismaClient(); }
+`,
+  };
+  assert.deepEqual(ruleLines(storeLoop(''), annotated), ['prisma-query-in-loop:6']);
+});
+
+test('a private property is recognised', () => {
+  assert.deepEqual(
+    ruleLines(
+      `import { PrismaClient } from '@prisma/client';
+      class Store {
+        #client = new PrismaClient();
+        async load(ids: string[]) {
+          for (const id of ids) {
+            await this.#client.user.findUnique({ where: { id } });
+          }
+        }
+      }`,
+    ),
+    ['prisma-query-in-loop:6'],
+  );
 });
 
 test('a readonly property is recognised', () => {
@@ -196,6 +223,20 @@ test('a client explicitly widened to any is not recognised from its construction
       export async function load(ids: string[]) {
         for (const id of ids) {
           await prisma.user.findUnique({ where: { id } });
+        }
+      }`),
+    [],
+  );
+});
+
+test('a client widened to any through an alias is not recognised', () => {
+  assert.deepEqual(
+    ruleLines(`import { PrismaClient } from '@prisma/client';
+      const original = new PrismaClient();
+      const prisma = original as any;
+      export async function load(ids: string[]) {
+        for (const id of ids) {
+          await prisma.ghost.findUnique({ where: { id } });
         }
       }`),
     [],
