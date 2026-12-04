@@ -11,6 +11,7 @@ import { unlinkWithRetry, writeFileAtomic } from '../system/atomic-write.js';
 import { hasUneditableServers, ownTomlTable, tomlBlock, tomlLines, withTomlTable } from './agent-toml.js';
 import { isRecord } from '../system/is-record.js';
 import { parseJsonFile } from '../system/read-json.js';
+import { relativePosix } from '../system/posix-path.js';
 
 type JsonObject = Record<string, unknown>;
 type IntegrationAction = 'on' | 'off';
@@ -204,7 +205,7 @@ function mcpServerConfig(directory: string): JsonObject {
 // starts in the project folder, and `agent mcp` without a directory uses it.
 function portableServerConfig(root: string, target: McpTarget): JsonObject {
   const installed = findInstalledPackage(root) ?? path.join(root, 'node_modules/loadwise');
-  const relative = path.relative(root, path.join(installed, installedCliScript)).split(path.sep).join('/');
+  const relative = relativePosix(root, path.join(installed, installedCliScript));
   const script = target.projectVariable ? `${target.projectVariable}/${relative}` : relative;
   const args = [script, 'agent', 'mcp'];
   return { type: 'stdio', command: 'node', args: target.projectVariable ? [...args, target.projectVariable] : args };

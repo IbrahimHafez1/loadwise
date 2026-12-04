@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { disambiguateFindingIds } from '../../performance/cli/finding-ids.js';
 import { hashParts } from '../../shared/reporting/finding-id-hash.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 import type { Finding } from '../../shared/types.js';
 
 // Finding files are relative to the scanned root.
@@ -29,7 +30,7 @@ function createLineReader(root: string): LineReader {
 
 function baseFindingId(finding: Finding, root: string, lineText: LineReader): string {
   const file = finding.file ?? '';
-  const relative = path.relative(root, path.resolve(root, file)).split(path.sep).join('/');
+  const relative = relativePosix(root, path.resolve(root, file));
   return hashParts([finding.ruleId, relative, lineText(file, finding.line ?? 0)]);
 }
 

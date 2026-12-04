@@ -14,7 +14,7 @@ import type { CheckerAdapter, SymbolAdapter } from '../../shared/types.js';
 import { receiverFromModel } from '../analysis/package-types.js';
 import type { DecoratorCall } from '../types/decorator-call.js';
 import type { FileLocation } from '../types/source-position.js';
-import { normalizeSlashes, relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // Following `const a = b` chains further than this means the value is not a plain declaration.
 const maxAliasHops = 4;
@@ -157,5 +157,4 @@ export {
   decoratorsOf,
   decoratorCall,
   location,
-  relativeToWorkingDirectory as relativeFile,
 };

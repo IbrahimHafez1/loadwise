@@ -14,6 +14,7 @@ import type * as TypeScript from 'typescript';
 import { yarnPackages } from './yarn-lock.js';
 import { parseCargoLock } from './cargo-lock.js';
 import { parseJsonFile } from '../../shared/system/read-json.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 
 /** The dependency groups a manifest or a lockfile entry lists by name. */
 interface DependencyFields {
@@ -246,7 +247,7 @@ function npmDependencyTraces(
     }
   };
   for (const [location, [directory]] of owners) {
-    const project = path.relative(root, directory).split(path.sep).join('/') || '.';
+    const project = relativePosix(root, directory) || '.';
     record(location, project);
   }
   // Visit each installed location once. Retain predecessors so only findings need to expand a path.
