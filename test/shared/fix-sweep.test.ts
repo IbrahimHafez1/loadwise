@@ -126,6 +126,36 @@ test('newTypeErrors reports an error a fix added, with its line and rule, and ig
   assert.equal(error.inChangedLine, true);
 });
 
+test('newTypeErrors ignores imports the uninstalled copy cannot resolve but reports a missing relative module', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-copy-');
+  const originals = createTempDirectory('loadwise-fix-sweep-original-');
+  context.after(() => {
+    removeTempDirectory(root);
+    removeTempDirectory(originals);
+  });
+  const tsconfig = JSON.stringify({ compilerOptions: { strict: true, noEmit: true, types: [] }, include: ['src'] });
+  writeFiles(originals, { 'tsconfig.json': tsconfig, 'src/a.ts': 'export const one = 1;\n' });
+  writeFiles(root, {
+    'tsconfig.json': tsconfig,
+    'src/a.ts': [
+      "import { readFile } from 'node:fs/promises';",
+      "import logger from '@scope/logger';",
+      "import { missing } from './missing.js';",
+      'export const one = [readFile, logger, missing].length;',
+      '',
+    ].join('\n'),
+  });
+  const result = newTypeErrors(
+    root,
+    [{ rule: 'perf/demo', file: path.join(root, 'src', 'a.ts'), line: 1, lineCount: 1 }],
+    (file) => path.join(originals, path.relative(root, file)),
+  );
+  assert.deepEqual(
+    result.newErrors.map(({ code, message }) => `TS${code} ${message}`),
+    ["TS2307 Cannot find module './missing.js' or its corresponding type declarations."],
+  );
+});
+
 test('newTypeErrors notes a changed file no tsconfig.json or jsconfig.json covers', (context) => {
   const root = createTempDirectory('loadwise-fix-sweep-untyped-');
   context.after(() => removeTempDirectory(root));

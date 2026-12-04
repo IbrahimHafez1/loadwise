@@ -301,7 +301,9 @@ async function sweepRepo(corpusDir: string, repo: CorpusRepo, options: SweepOpti
     sweep.error = `HEAD ${head ?? 'unavailable'} differs from pin ${repo.commit}`;
     return sweep;
   }
-  const copyDir = fs.mkdtempSync(path.join(os.tmpdir(), `loadwise-fix-sweep-${repo.name}-`));
+  // Loadwise reports resolved paths; the resolved spelling keeps them matching (a Windows short
+  // name or a macOS /var link would not).
+  const copyDir = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), `loadwise-fix-sweep-${repo.name}-`)));
   try {
     await sweepCopy(repoDir, copyDir, options.verifyTypes, sweep);
   } catch (error) {
@@ -346,24 +348,31 @@ function formatSweeps(sweeps: readonly RepoSweep[]): string {
   }
   lines.push('', 'Fixes applied per rule:');
   for (const rule of Object.keys(appliedTotals).sort()) lines.push(`  ${rule}: ${appliedTotals[rule]}`);
-  for (const sweep of sweeps) {
-    for (const error of sweep.newTypeErrors) {
-      const where = error.inChangedLine ? 'fixed line' : 'unchanged line';
-      lines.push(
-        `NEW TYPE ERROR ${sweep.repo} ${error.file}:${error.line} TS${error.code} ${error.message} [${where}; ${error.rules.join(', ')}]`,
-      );
-    }
-    for (const finding of sweep.newFindings) {
-      lines.push(`NEW FINDING ${sweep.repo} ${finding.rule} ${finding.file}:${finding.line}`);
-    }
-    for (const finding of sweep.persistingFindings) {
-      lines.push(`still reported after its fix ${sweep.repo} ${finding.rule} ${finding.file}:${finding.line}`);
-    }
-    for (const skipped of sweep.skippedFixes) {
-      lines.push(`skipped fix ${sweep.repo} ${skipped.rule} ${skipped.location}: ${skipped.reason}`);
-    }
-    for (const note of sweep.notes) lines.push(`note ${sweep.repo}: ${note}`);
+  return lines.join('\n');
+}
+
+// Printed as soon as a repo is swept, so a long run that is stopped keeps what it found.
+function formatSweepDetails(sweep: RepoSweep): string {
+  const lines: string[] = [];
+  for (const error of sweep.newTypeErrors) {
+    const where = error.inChangedLine ? 'fixed line' : 'unchanged line';
+    lines.push(
+      `NEW TYPE ERROR ${sweep.repo} ${error.file}:${error.line} TS${error.code} ${error.message} [${where}; ${error.rules.join(', ')}]`,
+    );
   }
+  for (const finding of sweep.newFindings) {
+    lines.push(`NEW FINDING ${sweep.repo} ${finding.rule} ${finding.file}:${finding.line}`);
+  }
+  for (const finding of sweep.persistingFindings) {
+    lines.push(`still reported after its fix ${sweep.repo} ${finding.rule} ${finding.file}:${finding.line}`);
+  }
+  for (const skipped of sweep.skippedFixes) {
+    lines.push(`skipped fix ${sweep.repo} ${skipped.rule} ${skipped.location}: ${skipped.reason}`);
+  }
+  for (const note of sweep.notes) lines.push(`note ${sweep.repo}: ${note}`);
+  const applied = Object.entries(sweep.applied).map(([rule, count]) => `${rule} ${count}`);
+  lines.push(`swept ${sweep.repo} in ${sweep.ms} ms${sweep.error ? ` (not swept: ${sweep.error})` : ''}`);
+  if (applied.length) lines.push(`  applied: ${applied.join(', ')}`);
   return lines.join('\n');
 }
 
@@ -413,10 +422,10 @@ async function main(argv: readonly string[]): Promise<number> {
   const sweeps: RepoSweep[] = [];
   for (const repo of manifest.repos.filter(({ name }) => !wanted || wanted.has(name))) {
     const sweep = await sweepRepo(options.corpus, repo, options);
-    if (!options.json) console.error(`swept ${repo.name} in ${sweep.ms} ms${sweep.error ? ` (${sweep.error})` : ''}`);
+    if (!options.json) console.log(formatSweepDetails(sweep));
     sweeps.push(sweep);
   }
-  console.log(options.json ? JSON.stringify(sweeps, null, 2) : formatSweeps(sweeps));
+  console.log(options.json ? JSON.stringify(sweeps, null, 2) : `\n${formatSweeps(sweeps)}`);
   return sweepExitCode(sweeps);
 }
 
@@ -432,6 +441,7 @@ export {
   appliedChanges,
   sweepExitCode,
   formatSweeps,
+  formatSweepDetails,
   parseSweepArgs,
   main,
 };

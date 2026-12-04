@@ -11,6 +11,12 @@ const CONFIG_NAMES = ['tsconfig.json', 'jsconfig.json'];
 const TYPED_SOURCE = /\.[cm]?[jt]sx?$/;
 const DIFF_TIMEOUT_MS = 60 * 1000;
 const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/gm;
+const MAX_NOTE_EXAMPLES = 3;
+const CANNOT_FIND_MODULE = 2307;
+// Cannot find a Node global or module without @types/node (2580, 2591, 2592), no declaration file
+// for a package (7016), a type library missing (2688), and a file outside rootDir because a package
+// path resolved to sources (6059).
+const MISSING_DEPENDENCY_CODES = new Set([2580, 2591, 2592, 7016, 2688, 6059]);
 
 /** One type error, its file relative to the swept copy. */
 interface TypeDiagnostic {
@@ -106,15 +112,27 @@ function programDiagnostics(
   return ts.getPreEmitDiagnostics(program).flatMap((diagnostic) => {
     const { file } = diagnostic;
     if (diagnostic.category !== ts.DiagnosticCategory.Error || !file || !isInside(file.fileName, root)) return [];
+    // The head of a message chain names the error; the rest lists how a file joined the program.
+    const message =
+      typeof diagnostic.messageText === 'string' ? diagnostic.messageText : diagnostic.messageText.messageText;
+    if (isMissingDependency(diagnostic.code, message)) return [];
     return [
       {
         file: path.relative(root, file.fileName).split(path.sep).join('/'),
         line: file.getLineAndCharacterOfPosition(diagnostic.start ?? 0).line + 1,
         code: diagnostic.code,
-        message: ts.flattenDiagnosticMessageText(diagnostic.messageText, ' '),
+        message,
       },
     ];
   });
+}
+
+// The corpus copies have no installed packages, so a fix that adds an import of a package, or of a
+// Node module without `@types/node`, gets an error the real project would not have. A missing
+// relative module is still reported: that file should exist in the copy.
+function isMissingDependency(code: number, message: string): boolean {
+  if (MISSING_DEPENDENCY_CODES.has(code)) return true;
+  return code === CANNOT_FIND_MODULE && !/^Cannot find module '\.{1,2}\//.test(message);
 }
 
 const diagnosticKey = ({ file, code, message }: TypeDiagnostic): string => `${file} TS${code} ${message}`;
@@ -180,19 +198,25 @@ function newTypeErrors(
   const relative = (file: string) => path.relative(root, file).split(path.sep).join('/');
   const notes = untyped.map((file) => `no tsconfig.json or jsconfig.json covers ${relative(file)}; not type-checked`);
   const newErrors: NewTypeError[] = [];
+  // Every changed file reads as its original text in the baseline, including ones a program
+  // imports from outside its own config.
+  const originals = new Map(
+    changedFiles.map((file) => {
+      const original = originalOf(file);
+      return [file, original === undefined ? undefined : fs.readFileSync(original, 'utf8')] as const;
+    }),
+  );
   for (const [configPath, files] of byConfig) {
     const parsed = parseConfig(configPath);
     const included = new Set(parsed?.fileNames.map((file) => path.resolve(file)));
     const outside = files.filter((file) => !included.has(file));
-    for (const file of outside)
-      notes.push(`${relative(file)} is not part of ${relative(configPath)}; not type-checked`);
+    if (outside.length > 0) {
+      const examples = outside.slice(0, MAX_NOTE_EXAMPLES).map(relative).join(', ');
+      notes.push(
+        `${outside.length} changed files are not part of ${relative(configPath)}; not type-checked (${examples})`,
+      );
+    }
     if (!parsed || outside.length === files.length) continue;
-    const originals = new Map(
-      files.map((file) => {
-        const original = originalOf(file);
-        return [file, original === undefined ? undefined : fs.readFileSync(original, 'utf8')] as const;
-      }),
-    );
     const before = programDiagnostics(parsed, root, originals);
     const after = programDiagnostics(parsed, root);
     newErrors.push(...attributeNewErrors(root, before, after, changes, originalOf));
