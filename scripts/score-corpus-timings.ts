@@ -18,6 +18,10 @@ export function formatTimings(timings: readonly UnitTiming[]): string {
   const pillars = Object.keys(PILLARS);
   const line = (name: string, cells: readonly (string | number)[]) =>
     name.padEnd(TIMING_REPO_COLUMN_WIDTH) + cells.map((cell) => String(cell).padStart(TIMING_COLUMN_WIDTH)).join('');
+  if (timings.length > 0 && timings.every((entry) => entry.pillar === 'combined')) {
+    const rows = [...timings].sort((a, b) => a.repo.localeCompare(b.repo)).map((entry) => line(entry.repo, [entry.ms]));
+    return [line('wall ms', ['combined']), ...rows].join('\n');
+  }
   const msByRepo = new Map<string, Map<string, number>>();
   for (const { repo, pillar, ms } of timings) {
     const byPillar = msByRepo.get(repo) ?? new Map<string, number>();
