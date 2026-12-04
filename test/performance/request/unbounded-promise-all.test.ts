@@ -130,6 +130,56 @@ test('unbounded-promise-all leaves a fresh literal alias quiet and reports an al
   );
 });
 
+test('unbounded-promise-all accepts fixed local appends and retains potentially growing lists', () => {
+  const source = `export function collect(
+    condition: boolean,
+    work: Promise<number>,
+    input: Promise<number>[],
+    expose: (promises: Promise<number>[]) => void,
+  ) {
+    const bounded: Promise<number>[] = [];
+    if (condition) {
+      bounded.push(work, work, work);
+    } else {
+      bounded.push(work, work, work);
+    }
+    void Promise.all(bounded).finally(() => {});
+
+    const spread: Promise<number>[] = [];
+    if (condition) spread.push(...input);
+    Promise.all(spread);
+
+    const loop: Promise<number>[] = [];
+    for (const task of input) loop.push(task);
+    Promise.all(loop);
+
+    const callback: Promise<number>[] = [];
+    input.forEach((task) => callback.push(task));
+    Promise.all(callback);
+
+    const exposed: Promise<number>[] = [];
+    expose(exposed);
+    exposed.push(work);
+    Promise.all(exposed);
+
+    const many: Promise<number>[] = [];
+    many.push(work, work, work, work, work);
+    many.push(work, work, work, work, work);
+    Promise.all(many);
+  }`;
+  const findings = lint(source).filter((finding) => finding.ruleId === 'unbounded-promise-all');
+  assert.deepEqual(
+    findings.map(({ line }) => source.split('\n')[line - 1].trim()),
+    [
+      'Promise.all(spread);',
+      'Promise.all(loop);',
+      'Promise.all(callback);',
+      'Promise.all(exposed);',
+      'Promise.all(many);',
+    ],
+  );
+});
+
 test('unbounded-promise-all skips empty flatMap output but reports per-item work', () => {
   const source = `export function collect(
     request: { body: { labels: string[] } },

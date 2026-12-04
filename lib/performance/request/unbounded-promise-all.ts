@@ -293,6 +293,40 @@ function isFreshLiteralAlias(identifier: Identifier, checker: CheckerAdapter): b
   );
 }
 
+function fixedPushCount(reference: Identifier, scope: Node, checker: CheckerAdapter): number | undefined {
+  const member = reference.parent;
+  if (!ts.isPropertyAccessExpression(member) || member.expression !== reference || member.name.text !== 'push') return;
+  const call = member.parent;
+  if (!ts.isCallExpression(call) || call.expression !== member || !ts.isExpressionStatement(call.parent)) return;
+  // A direct statement in a block or an if branch runs at most once per entry into the declaring block.
+  for (let owner = call.parent.parent; owner !== scope; owner = owner.parent) {
+    if (!ts.isBlock(owner) && !ts.isIfStatement(owner)) return;
+  }
+  if (call.arguments.some(ts.isSpreadElement) || standardInterface(call, checker) !== 'Array') return;
+  return call.arguments.length;
+}
+
+function isSmallLiteralWithFixedPushes(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const source = constSource(identifier, checker);
+  if (!source || !ts.isArrayLiteralExpression(source) || source.elements.some(ts.isSpreadElement)) return false;
+  const binding = valueSymbol(identifier, checker);
+  const declaration = binding?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  const scope = declaration.parent.parent.parent;
+  if (!ts.isBlock(scope)) return false;
+  let count = source.elements.length;
+  // Count every append site, even in exclusive branches, for a conservative upper bound.
+  for (const reference of identifiersByName(scope).get(identifier.text) ?? []) {
+    if (reference === declaration.name || reference === identifier || valueSymbol(reference, checker) !== binding)
+      continue;
+    const appended = fixedPushCount(reference, scope, checker);
+    if (appended === undefined) return false;
+    count += appended;
+    if (count > smallLiteralLimit) return false;
+  }
+  return count <= smallLiteralLimit;
+}
+
 function directlyTruncatedBeforeUse(identifier: Identifier, checker: CheckerAdapter): boolean {
   const previous = precedingCollectionStatement(identifier, checker);
   if (!previous || !ts.isExpressionStatement(previous)) return false;
@@ -570,7 +604,9 @@ function checkUnboundedPromiseAll(call: CallExpression, context: PerformanceRule
   if (isAlreadyResolvedCollection(arg, context.checker)) return;
   if (
     ts.isIdentifier(arg) &&
-    (isFreshLiteralAlias(arg, context.checker) || directlyTruncatedBeforeUse(arg, context.checker))
+    (isFreshLiteralAlias(arg, context.checker) ||
+      directlyTruncatedBeforeUse(arg, context.checker) ||
+      isSmallLiteralWithFixedPushes(arg, context.checker))
   )
     return;
   const loop = enclosingLoop(call);
