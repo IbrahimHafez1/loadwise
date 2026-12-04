@@ -2,7 +2,6 @@ import { ts } from '../../performance/engine/compiler.js';
 import { stripExpression } from '../bindings.js';
 import { isHttpResponse } from '../express-registration.js';
 import { initializerOf, reportTraced } from '../injection/shared.js';
-import { isBuiltinReference } from '../taint/guards.js';
 import type { CallExpression, Expression } from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
 
@@ -40,17 +39,6 @@ function currentParameter(prefix: string): string {
   return prefix.slice(start);
 }
 
-function encodedQuotedValue(expression: Expression, context: SecurityRuleContext): boolean {
-  let value = stripExpression(expression);
-  for (let depth = 0; depth < maxAliasDepth && ts.isIdentifier(value); depth++) {
-    const initializer = initializerOf(value, context.checker);
-    if (!initializer) return false;
-    value = stripExpression(initializer);
-  }
-  if (!ts.isCallExpression(value) || !ts.isIdentifier(value.expression)) return false;
-  return value.expression.text === 'encodeURIComponent' && isBuiltinReference(value.expression, context.checker);
-}
-
 function check(call: CallExpression, context: SecurityRuleContext) {
   const callee = stripExpression(call.expression);
   const [name, value] = call.arguments;
@@ -73,8 +61,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     if (parameter) {
       const openQuote = /^"(?:[^"\\]|\\.)*$/.test(parameter[2]);
       const alreadyClosed = parameter[2].startsWith('"') && !openQuote;
-      const encoded = !parameter[1] && openQuote && encodedQuotedValue(part, context);
-      const trace = alreadyClosed || encoded ? undefined : context.taint.trace(part, 'header');
+      const trace = alreadyClosed ? undefined : context.taint.trace(part, 'header');
       if (trace) {
         reportTraced(
           context,

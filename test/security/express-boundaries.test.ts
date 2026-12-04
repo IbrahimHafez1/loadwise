@@ -34,6 +34,7 @@ test('raw Content-Disposition checks request data within the filename parameter 
     '  res.setHeader("Content-Disposition", `attachment; filename="${encodeURIComponent(filename)}"`);',
     '  const encoded = encodeURIComponent(filename);',
     '  res.setHeader("Content-Disposition", `attachment; filename="${encoded}"`);',
+    '  res.setHeader("Content-Disposition", `attachment; filename*=UTF-8\'\'${encodeURIComponent(filename)}`);',
     '  res.attachment(filename);',
     '  const e = { setHeader(_name: string, _value: string) {} };',
     '  e.setHeader(header, headerValue);',
