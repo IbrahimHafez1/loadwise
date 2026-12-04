@@ -18,7 +18,8 @@ function commentEnd(text: string, start: number, nested: boolean): number {
   return text.length;
 }
 
-function sqliteStatementEnd() {
+// Feed each token of a statement; returns true for the `;` that ends it, skipping trigger body semicolons.
+export function sqliteStatementEnd() {
   const head: string[] = [];
   let trigger = false;
   let startsBodyStatement = false;

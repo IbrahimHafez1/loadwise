@@ -30,6 +30,9 @@ function withContext(rule: MigrationRule): (input: SiteFixInput) => FixResult | 
   return requireReview(
     'Rewrites SQL that runs against the database, so the schema, locking and transaction behaviour change.',
     (input: SiteFixInput) => {
+      // The rewrites target Postgres and MySQL. SQLite views are read-only, and deferring the drop
+      // in a table rebuild would leave the rename to collide with the original table.
+      if (input.finding.dialect === 'sqlite') return;
       const context = migrationContext(input);
       return context && rule(context);
     },
