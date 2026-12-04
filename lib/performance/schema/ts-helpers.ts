@@ -14,7 +14,7 @@ import type { CheckerAdapter, SymbolAdapter } from '../../shared/types.js';
 import { receiverFromModel } from '../analysis/package-types.js';
 import type { DecoratorCall } from '../types/decorator-call.js';
 import type { FileLocation } from '../types/source-position.js';
-import { normalizeSlashes, relativePosix } from '../../shared/system/posix-path.js';
+import { normalizeSlashes, relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 
 // Following `const a = b` chains further than this means the value is not a plain declaration.
 const maxAliasHops = 4;
@@ -142,11 +142,6 @@ function location(node: Node): FileLocation {
   return { file: file.fileName, line: line + 1, column: character + 1 };
 }
 
-// Findings name files relative to the working directory, like the scanned file itself.
-function relativeFile(filename: string): string {
-  return relativePosix(process.cwd(), filename);
-}
-
 export {
   declaredTypeOf,
   declarationInitializer,
@@ -162,5 +157,5 @@ export {
   decoratorsOf,
   decoratorCall,
   location,
-  relativeFile,
+  relativeToWorkingDirectory as relativeFile,
 };

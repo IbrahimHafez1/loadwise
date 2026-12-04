@@ -3,7 +3,6 @@ import path from 'node:path';
 import type { Finding } from '../../shared/types.js';
 import { coveringConfig } from '../../shared/workspaces.js';
 import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
-import { relativePosix } from '../../shared/system/posix-path.js';
 
 /**
  * One config to scan; `scope` is the folder whose files it reports, `companion` marks a jsconfig
@@ -105,19 +104,4 @@ function isInScope(scope: string | undefined, filename: string): boolean {
   return !scope || isPathInsideOrEqual(scope, filename);
 }
 
-// A finding names the file it sits in, which is not the scanned file when a rule follows a call
-// into another one.
-function relativeToWorkingDirectory(filename: string): string {
-  return relativePosix(process.cwd(), filename);
-}
-
-export {
-  compareFindings,
-  isInScope,
-  isSourceInput,
-  scopedProjectRoots,
-  mergeFinding,
-  relativeToWorkingDirectory,
-  resolveConfig,
-  scanEntries,
-};
+export { compareFindings, isInScope, isSourceInput, scopedProjectRoots, mergeFinding, resolveConfig, scanEntries };

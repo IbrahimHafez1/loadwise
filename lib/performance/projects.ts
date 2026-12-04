@@ -27,9 +27,9 @@ import {
   scopedProjectRoots,
   mergeFinding,
   scanEntries,
-  relativeToWorkingDirectory,
   resolveConfig,
 } from './analysis/source-inputs.js';
+import { relativeToWorkingDirectory } from '../shared/system/posix-path.js';
 import { recordSkippedFile } from '../shared/reporting/coverage-notes.js';
 import { noteFlowSkips, recordUnparsedFile } from '../shared/reporting/flow-skips.js';
 import { withCallNameInventory } from '../shared/analysis/caller-name-inventory.js';
