@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { normalizeSlashes } from '../shared/system/posix-path.js';
-import { parseJsonFile } from '../shared/system/read-json.js';
+import { readPolicyJsonFile } from '../shared/system/jsonc-config.js';
 import { checkPlacement } from './architecture/layout.js';
 import { checkGraph } from './architecture/graph.js';
 import { validateDataAccess } from './architecture/data-access.js';
@@ -69,7 +69,7 @@ function relativeName(value: unknown, allowRoot = false): string {
 
 function readJson(filename: string): unknown {
   try {
-    return parseJsonFile(filename);
+    return readPolicyJsonFile(filename).value;
   } catch (error) {
     if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
     throw error;
