@@ -530,14 +530,15 @@ test('reassigning a let object with a value of unknown fields taints every field
 test('a segment allowlist test with an early return or throw closes a path sink', () => {
   const guard = (check: string, exit: string, read = "fs.readFileSync('/data/' + name)") =>
     `const name = String(req.query.name); if (${check}) { ${exit} } ${read};`;
-  const segment = '/^[a-zA-Z0-9 _.#~-]+$/';
+  const segment = '/^[a-zA-Z0-9 _#~-]+$/';
   assert.equal(routeLines(guard(`!${segment}.test(name)`, 'return;'), 'path-traversal').length, 0);
   assert.equal(routeLines(guard(`!${segment}.test(name)`, "throw new Error('bad');"), 'path-traversal').length, 0);
   assert.equal(
     routeLines(guard(`!${segment}.test(name)`, 'res.status(400).end(); return;'), 'path-traversal').length,
     0,
   );
-  // Negative: a class that admits a path separator, a guard that does not stop the flow, a mismatched check.
+  // Negative: a class that admits a path separator or a lone dot segment, a guard that does not stop the flow, a mismatched check.
+  assert.equal(routeLines(guard('!/^[a-zA-Z0-9 _.#~-]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
   assert.equal(routeLines(guard('!/^[a-z0-9_./-]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
   assert.equal(routeLines(guard(`!${segment}.test(name)`, 'console.log(1);'), 'path-traversal').length, 1);
   assert.equal(routeLines(guard(`${segment}.test(name)`, 'return;'), 'path-traversal').length, 1);

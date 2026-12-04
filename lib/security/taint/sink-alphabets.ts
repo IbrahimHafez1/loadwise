@@ -158,7 +158,20 @@ function closesForSink(node: Expression, sinkKind: SinkKind | undefined, checker
   const literal = pattern.text;
   const readable =
     isClosedAnchoredRegex(pattern, checker) || (singleClassSinks.has(sinkKind) && singleClassPattern.test(literal));
-  return readable && sourceAllows(literal.slice(1, literal.lastIndexOf('/')), forbidden) === false;
+  if (!readable || sourceAllows(literal.slice(1, literal.lastIndexOf('/')), forbidden) !== false) return false;
+  return sinkKind !== 'path' || matchesNoDotSegment(literal);
+}
+
+// A lone `.` or `..` is a path segment that climbs or stays, so `path.join(base, '..')` escapes one
+// level. A pattern that cannot be built, or that matches either, does not close the value.
+function matchesNoDotSegment(literal: string): boolean {
+  const flagStart = literal.lastIndexOf('/');
+  try {
+    const pattern = new RegExp(literal.slice(1, flagStart), literal.slice(flagStart + 1).replaceAll(/[gy]/g, ''));
+    return !pattern.test('.') && !pattern.test('..');
+  } catch {
+    return false;
+  }
 }
 
 // Whether a schema `pattern(regex, options)` call keeps the allowlist meaning: no options, a name or
