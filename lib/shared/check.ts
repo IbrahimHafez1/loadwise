@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkOptions } from './check-options.js';
-import { configFileName, loadSettings } from './config.js';
+import { configFileName, loadConfig, loadSettings } from './config.js';
 import { isRecord } from './system/is-record.js';
 import { runGit } from './system/git.js';
 import { realTarget } from './system/real-target.js';
@@ -450,11 +450,23 @@ async function runCheck(
       options.settings.filename ?? path.join(directory, configFileName),
       options.baselineOptions.baseline && resolveBaselineFile(options.baselineOptions.baseline, directory),
     ];
+    let validInheritedFiles: readonly string[] = [];
     return watchCheck({
       args: scanArgs,
       directory,
       format: format === 'json' ? 'json' : 'text',
       dependencyFiles: inputFiles.filter((item): item is string => typeof item === 'string'),
+      inheritedConfigFiles: () => {
+        const attempted: string[] = [];
+        try {
+          loadConfig({ directory, explicit: options.values.config, onParent: (filename) => attempted.push(filename) });
+          validInheritedFiles = attempted;
+          return attempted;
+        } catch {
+          // Preserve the last valid chain and keep watching new parents so their repair triggers a scan.
+          return [...validInheritedFiles, ...attempted];
+        }
+      },
     });
   }
   if (format === 'text') printScanScope(options);
