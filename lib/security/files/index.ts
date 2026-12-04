@@ -17,6 +17,7 @@ import type { ScanResult, SkippedFile } from '../../shared/types.js';
 import type { FileFinding } from '../types/file-finding.js';
 import type { PathPredicate } from '../types/project-files.js';
 import type { LoadwiseSettings } from '../../shared/types/settings.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 
 const maxFileBytes = 1 << 20;
 const binarySniffBytes = 8000;
@@ -147,7 +148,7 @@ function filesToRead(
 }
 
 function reportPath(absolute: string): string {
-  return path.relative(process.cwd(), absolute).split(path.sep).join('/');
+  return relativePosix(process.cwd(), absolute);
 }
 
 function recordFileSkip(skippedFiles: Map<string, SkippedFile>, file: string, reason: string): void {

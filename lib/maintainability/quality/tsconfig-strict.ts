@@ -5,6 +5,7 @@ import ts from 'typescript';
 import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
 import { isPathInside } from '../../shared/system/path-inside.js';
 import type { Finding, FixResult, LoadedFile } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const TSCONFIG_FILE = /(?:^|\/)tsconfig(?:\.[\w-]+)*\.json$/i;
 // Configs that exist to compile tests, tooling or sample projects are allowed to be looser.
@@ -78,7 +79,7 @@ function checkTsconfig(root: string, file: string): Finding[] {
 }
 
 function isProductionTsconfig(root: string, file: string): boolean {
-  const normalized = file.replaceAll('\\', '/');
+  const normalized = normalizeSlashes(file);
   return (
     TSCONFIG_FILE.test(normalized) &&
     !isVendoredOrSamplePath(normalized) &&
@@ -121,7 +122,7 @@ function isSharedConfig(root: string, filename: string, readFile: typeof ts.sys.
     return (Array.isArray(parents) ? parents : [parents]).some((parent: unknown) => {
       if (typeof parent !== 'string') return false;
       // TypeScript normalizes separators in extends before resolving the config, including on POSIX.
-      const normalized = parent.replaceAll('\\', '/');
+      const normalized = normalizeSlashes(parent);
       if (!normalized.startsWith('.') && !path.isAbsolute(normalized)) return false;
       const target = path.resolve(path.dirname(config), normalized);
       return samePath(target, filename) || samePath(target + '.json', filename);

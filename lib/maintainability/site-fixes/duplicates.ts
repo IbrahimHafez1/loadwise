@@ -27,6 +27,7 @@ import type { FileTarget, Finding, FixResult, TextEdit } from '../../shared/type
 import type { ProjectSiteFixInput } from '../types/site-fix-loader.js';
 import type { ModuleCreatingFix } from '../types/created-module.js';
 import type { DuplicateSite } from '../types/duplicate-sites.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // Importing one decorated class module from the other can introduce a cycle or execute decorators
 // earlier. A new, independent module is an alternative for identical private helpers whose only
@@ -53,9 +54,9 @@ function shareSiblingHelper(
   const neighbors = fs.readdirSync(path.dirname(first.sourceFile.fileName));
   const stem = moduleStem(helper, neighbors);
   const header = sharedLicense(sites.map((site) => site.sourceFile));
-  const occupiedNames = [...neighbors, ...claimedModuleNames(folder.replaceAll('\\', '/'), claimedModules)];
+  const occupiedNames = [...neighbors, ...claimedModuleNames(normalizeSlashes(folder), claimedModules)];
   if (header === undefined || occupiedModuleName(stem, occupiedNames)) return;
-  const file = path.posix.join(folder.replaceAll('\\', '/'), stem + '.ts');
+  const file = path.posix.join(normalizeSlashes(folder), stem + '.ts');
   const targets: FileTarget[] = [];
   for (const site of sites) {
     const { fn, sourceFile } = site;

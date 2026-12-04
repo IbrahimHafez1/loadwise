@@ -16,6 +16,7 @@ import type { ModuleResolver } from '../types/module-resolver.js';
 import { coveringConfig, missingPackageBase } from '../../shared/workspaces.js';
 import { listWorkingTree } from './git-inventory.js';
 import type { GitEntrySource } from '../types/git-entry-source.js';
+import { normalizeSlashes, toPosixPath } from '../../shared/system/posix-path.js';
 
 // The compiler settings that apply to one folder, with the caches that make resolving under them
 // cheap.
@@ -42,7 +43,6 @@ const ignoredFolders = new Set([
   '.pytest_cache',
 ]);
 const implementation = /(?<!\.d)\.[cm]?[jt]sx?$/i;
-const slash = (value: string): string => value.split(path.sep).join('/');
 const notedBases = new Set<string | undefined>();
 
 // Projects usually share their bases, so each missing base is noted once.
@@ -66,9 +66,7 @@ function listFiles(
   gitEntries?: GitEntrySource,
 ): string[] {
   const directory = path.resolve(root);
-  const exclusions = new Set(
-    exclude.map((value) => path.posix.normalize(value.replaceAll('\\', '/')).replace(/\/$/, '')),
-  );
+  const exclusions = new Set(exclude.map((value) => path.posix.normalize(normalizeSlashes(value)).replace(/\/$/, '')));
   const files = new Set<string>();
   const folders = new Map<string, boolean>([['.', true]]);
 
@@ -153,7 +151,7 @@ function createResolver(
     const absolute = path.resolve(directory, file);
     const relative = path.relative(directory, absolute);
     if (relative && relative !== '..' && !relative.startsWith('..' + path.sep) && !path.isAbsolute(relative)) {
-      indexed.set(canonical(absolute), slash(relative));
+      indexed.set(canonical(absolute), toPosixPath(relative));
     }
   }
   const containers = new Set(declarationFiles.map((file) => canonical(path.resolve(directory, file))));
@@ -203,14 +201,14 @@ function createResolver(
         allowJs: true,
       };
       if (config) {
-        const configFile = slash(config);
+        const configFile = toPosixPath(config);
         const loaded = ts.readConfigFile(configFile, configHost.readFile);
         const parsed = loaded.error
           ? undefined
           : ts.parseJsonConfigFileContent(
               loaded.config,
               configHost,
-              slash(path.dirname(config)),
+              toPosixPath(path.dirname(config)),
               undefined,
               configFile,
               undefined,

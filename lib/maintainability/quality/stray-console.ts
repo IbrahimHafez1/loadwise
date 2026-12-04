@@ -14,6 +14,7 @@ import {
 } from '../analysis/source-exclusions.js';
 import type { CallExpression, CompilerOptions, Expression, Node, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const CONSOLE_METHODS = new Set<string>(strayConsoleMethods);
 // Output of these methods goes to stderr; the rest goes to stdout.
@@ -147,8 +148,7 @@ function loggerCandidateName(node: Node): string | undefined {
 // A file that defines a logger is the one place allowed to reach the console.
 function definesLogger(sourceFile: SourceFile, file: string): boolean {
   const baseName =
-    file
-      .replaceAll('\\', '/')
+    normalizeSlashes(file)
       .split('/')
       .pop()
       ?.replace(/\.[^.]+$/, '') ?? '';
@@ -457,7 +457,7 @@ function checkStrayConsole(
   options: CompilerOptions,
   allowedMethods: readonly string[] = [],
 ): Finding[] {
-  const normalized = file.replaceAll('\\', '/');
+  const normalized = normalizeSlashes(file);
   if (
     testPathKindInProject(sourceFile.fileName, () => file) ||
     NON_PRODUCTION_PATH.test(normalized) ||

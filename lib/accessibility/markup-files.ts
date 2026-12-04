@@ -10,6 +10,7 @@ import type { Finding, ScanResult, SkippedFile } from '../shared/types.js';
 import { listFrontendCandidateFiles } from './frontend-detect.js';
 import { jinjaHtmlFile } from './jinja-template.js';
 import { analyzeTemplateFile } from './template-file.js';
+import { relativePosix } from '../shared/system/posix-path.js';
 
 const markupFilePattern = /\.(?:html?|vue|svelte|astro)$/i;
 
@@ -38,7 +39,7 @@ function listedMarkupFiles(
   try {
     files = listFrontendCandidateFiles(root);
   } catch (error) {
-    const file = path.relative(process.cwd(), root).split(path.sep).join('/') || '.';
+    const file = relativePosix(process.cwd(), root) || '.';
     const reason = `Could not list markup files: ${error instanceof Error ? error.message : String(error)}`;
     recordSkippedFile(skippedFiles, { file, reason }, `The ${checker} analysis of ${file} was incomplete (${reason}).`);
     return [];
@@ -56,7 +57,7 @@ function findingsOfFile(
   analyze: typeof analyzeTemplateFile,
   checker: string,
 ): Finding[] {
-  const file = path.relative(process.cwd(), absolute).split(path.sep).join('/');
+  const file = relativePosix(process.cwd(), absolute);
   try {
     // The absolute path lets Angular .html templates find their component's sibling .ts file; findings report the path
     // relative to the working directory, as program findings do.

@@ -19,6 +19,7 @@ import { testPathKind } from '../shared/analysis/execution-context.js';
 import type { AstGrepMatch } from '../performance/types/ast-grep-match.js';
 import type { LocatedFinding } from './types/module-graph.js';
 import type { DuplicateIndex, PolyglotAnalysis, SpannedMatch, UnparsableFile } from './types/polyglot-scan.js';
+import { relativePosix } from '../shared/system/posix-path.js';
 
 // What one language's scan needs besides its files.
 interface LanguageScan {
@@ -449,7 +450,7 @@ async function scanBatch(
   const languageRules = byLanguage.get(language);
   if (!languageRules) throw new Error('Unsupported non-JavaScript language: ' + language);
   const { parser } = languageRules;
-  const relative = (filename: string) => path.relative(root, path.resolve(root, filename)).split(path.sep).join('/');
+  const relative = (filename: string) => relativePosix(root, path.resolve(root, filename));
   const expected = new Set(files);
   const scanned = new Set<string>();
   const matchesByFile = new Map<string, AstGrepMatch[]>();

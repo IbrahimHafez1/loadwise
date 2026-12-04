@@ -18,6 +18,7 @@ import type {
   SourceFile,
 } from 'typescript';
 import type { CheckerAdapter, ProgramAdapter, SecurityRuleContext } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const ruleId = 'auth-route-without-rate-limit';
 const message =
@@ -472,11 +473,7 @@ function checkNestRoute(call: CallExpression, context: SecurityRuleContext) {
 }
 
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
-  if (
-    registeredTestSource.test(
-      workspaceScopedPath(call.getSourceFile().fileName, testRelativePath).replaceAll('\\', '/'),
-    )
-  )
+  if (registeredTestSource.test(normalizeSlashes(workspaceScopedPath(call.getSourceFile().fileName, testRelativePath))))
     return;
   if (call.parent && ts.isDecorator(call.parent)) checkNestRoute(call, context);
   else checkRoute(call, context);

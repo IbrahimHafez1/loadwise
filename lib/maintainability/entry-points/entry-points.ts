@@ -19,6 +19,7 @@ import type { EntryPoints } from '../types/entry-points.js';
 import type { ImportedNames, ModuleImport } from '../types/module-usage.js';
 import type { SourceFacts } from '../types/source-facts.js';
 import { isRecord } from '../../shared/system/is-record.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // The parts of a package.json the entry-point search reads.
 interface PackageManifest {
@@ -118,7 +119,7 @@ function exportTargetMatcher(pattern: string): (stem: string) => boolean {
 }
 
 function addWildcardEntry(directory: string, entry: string, known: ReadonlySet<string>, explicit: Set<string>): void {
-  const relative = path.posix.normalize(entry.replaceAll('\\', '/'));
+  const relative = path.posix.normalize(normalizeSlashes(entry));
   const extension = sourceExtensions.find((candidate) => relative.endsWith(candidate));
   const pattern = extension ? relative.slice(0, -extension.length) : relative;
   const [first, ...rest] = pattern.split('/');
@@ -322,8 +323,8 @@ function recordSiblingImport(imports: Map<string, ImportedNames>, subpath: strin
 // `./dist/api/*.js`, as the path it takes from the scanned folder. The scanned `src` is what builds
 // into that output folder.
 function entryBelowScanRoot(entry: string, ancestorFolder: string, root: string): string | undefined {
-  const relative = path.posix.normalize(entry.replaceAll('\\', '/'));
-  const scannedPrefix = path.relative(ancestorFolder, root).replaceAll('\\', '/') + '/';
+  const relative = path.posix.normalize(normalizeSlashes(entry));
+  const scannedPrefix = normalizeSlashes(path.relative(ancestorFolder, root)) + '/';
   if (relative.startsWith(scannedPrefix)) return relative.slice(scannedPrefix.length);
   const [first, ...rest] = relative.split('/');
   if (outputFolders.has(first)) return rest.join('/');
@@ -351,7 +352,7 @@ function createEntryPoints(
   // The analysed files that a package entry such as `dist/main.js` or `queue/worker` can name.
   function entryFiles(directory: string, entry: string): string[] {
     if (entry.includes('*')) return [];
-    const relative = path.posix.normalize(entry.replaceAll('\\', '/'));
+    const relative = path.posix.normalize(normalizeSlashes(entry));
     const extension = path.posix.extname(relative);
     const stem = sourceExtensions.includes(extension) ? relative.slice(0, -extension.length) : relative;
     const [firstSegment, ...rest] = stem.split('/');
@@ -424,7 +425,7 @@ function createEntryPoints(
   // Mocha loads every file in a folder named as a spec; other tools resolve a folder to its index,
   // so only mocha paths expand.
   function addFolderFiles(directory: string, entry: string, excluded: readonly RegExp[] = []): void {
-    const folder = path.posix.normalize(path.posix.join(directory, entry.replaceAll('\\', '/'))).replace(/\/$/, '');
+    const folder = path.posix.normalize(path.posix.join(directory, normalizeSlashes(entry))).replace(/\/$/, '');
     if (folder === '.' || folder.startsWith('..')) return;
     for (const file of known)
       if (file.startsWith(folder + '/') && !excluded.some((pattern) => pattern.test(file))) explicit.add(file);
@@ -436,7 +437,7 @@ function createEntryPoints(
     loadsFolder = false,
     excluded: readonly RegExp[] = [],
   ): void {
-    const normalized = entry.replaceAll('\\', '/');
+    const normalized = normalizeSlashes(entry);
     if (normalized.startsWith('!')) return;
     // A bracketed name may be a literal file or a glob class, so it gets both.
     const literalFiles = entryFiles(directory, normalized);
@@ -459,7 +460,7 @@ function createEntryPoints(
 
   function addConfigPaths(directory: string, entries: readonly string[], loadsFolder = false): void {
     const excluded = entries
-      .map((entry) => entry.replaceAll('\\', '/'))
+      .map((entry) => normalizeSlashes(entry))
       .filter((entry) => entry.startsWith('!') && entry.length > 1)
       .map((entry) =>
         globExpression(path.posix.normalize(path.posix.join(directory, entry.slice(1))), toolGlobOptions),
@@ -517,7 +518,7 @@ function createEntryPoints(
 
   // Drizzle configs often sit above the scanned folder, at the package or repository root.
   function addPathOrGlob(configFolder: string, entry: string): void {
-    const relative = path.relative(root, path.resolve(configFolder, entry)).replaceAll('\\', '/');
+    const relative = normalizeSlashes(path.relative(root, path.resolve(configFolder, entry)));
     if (!relative || relative.startsWith('..')) return;
     if (/[*?{]/.test(entry)) {
       const patterns = toolGlobExpressions(relative);

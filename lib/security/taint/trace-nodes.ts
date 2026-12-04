@@ -1,8 +1,8 @@
-import path from 'node:path';
 import { stripExpression as strip } from '../bindings.js';
 import { ts } from '../../performance/engine/compiler.js';
 import type { ElementAccessExpression, Expression, Identifier, Node, PropertyAccessExpression } from 'typescript';
 import type { CheckerAdapter, TaintResult, TraceStep } from '../../shared/types.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 
 const maxStepTextLength = 80;
 
@@ -39,7 +39,7 @@ export function eitherField(earlier: TaintResult | undefined, written: TaintResu
 export function step(node: Node): TraceStep {
   const sourceFile = node.getSourceFile();
   const { line } = sourceFile.getLineAndCharacterOfPosition(node.getStart(sourceFile));
-  const file = path.relative(process.cwd(), sourceFile.fileName).split(path.sep).join('/');
+  const file = relativePosix(process.cwd(), sourceFile.fileName);
   return { file, line: line + 1, text: oneLine(node.getText(sourceFile), maxStepTextLength) };
 }
 

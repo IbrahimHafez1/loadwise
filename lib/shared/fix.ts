@@ -21,6 +21,7 @@ import { writeFixUpdates } from './fix/project-file-access.js';
 import { stylePatchLine } from './system/terminal-style.js';
 import { printTerminalLine, terminalSafe } from './system/terminal-safe.js';
 import { optionArguments, quoteArgument } from './system/shell-argument.js';
+import { relativePosix } from './system/posix-path.js';
 
 interface BulkFixOptions {
   reviewReservations?: readonly Finding[];
@@ -414,7 +415,7 @@ function withoutFixComment(finding: Finding): Finding {
 function printDryRunDiff(updates: readonly FileUpdate[], directory: string): void {
   const printPatch = (line: string) => console.log(stylePatchLine(terminalSafe(line)));
   for (const { file, before, after } of updates) {
-    const rel = path.relative(directory, file).split(path.sep).join('/');
+    const rel = relativePosix(directory, file);
     printPatch(before === undefined ? '--- /dev/null' : `--- a/${rel}`);
     printPatch(`+++ b/${rel}`);
     for (const line of previewDiff(before ?? '', after)) printPatch(line);
