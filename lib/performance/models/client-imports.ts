@@ -136,27 +136,48 @@ function clientOfInitializer(
     return clientOfName(value, checker, depth + 1);
 }
 
-// The client a name (`pool`, `this.redis`, an imported `db`) is declared or initialized as.
-function clientOfName(name: Expression, checker: CheckerAdapter, depth: number): ImportedClient | undefined {
-  const symbol = resolvedSymbol(name, checker);
-  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
-  if (!declaration) return;
+function clientOfDeclaration(declaration: Node, checker: CheckerAdapter, depth: number): ImportedClient | undefined {
   const declaredType = declaredTypeOf(declaration);
   if (declaredType) {
     if (!ts.isTypeReferenceNode(declaredType) || !ts.isIdentifier(declaredType.typeName)) return;
     return clientOf(resolveImportedBinding(declaredType.typeName, checker), 'declared', declaredType, checker);
   }
   if (!ts.isVariableDeclaration(declaration) && !ts.isPropertyDeclaration(declaration)) return;
-  if (!declaration.initializer || isWritten(declaration, checker)) return;
+  if (!declaration.initializer) return;
   return clientOfInitializer(declaration.initializer, checker, depth);
 }
 
-// The variables and properties its file assigns to (`pool = ...`, `this.redis = ...`), cached per
-// checker and file. Such a binding may no longer hold the client its initializer built.
-const writtenDeclarationsByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, WeakSet<Node>>>();
+// The client a name (`pool`, `this.redis`, an imported `db`) is declared or initialized as. An
+// annotation naming an uninstalled type does not constrain assignments (the type is `any`), so a
+// binding the file assigns to stays a client only while every assignment builds the same driver's
+// client (`this.pool = new Pool()` in a constructor).
+function clientOfName(name: Expression, checker: CheckerAdapter, depth: number): ImportedClient | undefined {
+  const symbol = resolvedSymbol(name, checker);
+  const declaration = symbol?.valueDeclaration ?? symbol?.declarations?.[0];
+  if (!declaration) return;
+  const client = clientOfDeclaration(declaration, checker, depth);
+  if (!client) return;
+  const writes = writesOf(declaration, checker);
+  if (!writes) return client;
+  const keepsClient = (value: Expression | undefined) =>
+    value !== undefined && clientOfInitializer(value, checker, depth)?.packageName === client.packageName;
+  return writes.every(keepsClient) ? client : undefined;
+}
 
-function collectWrittenDeclarations(source: SourceFile, checker: CheckerAdapter): WeakSet<Node> {
-  const written = new WeakSet<Node>();
+// The values its file assigns to each variable and property (`pool = ...`, `this.redis = ...`),
+// cached per checker and file; `undefined` stands for a write whose value is unknown (`+=`,
+// destructuring, `++`).
+type WrittenValues = WeakMap<Node, (Expression | undefined)[]>;
+const writtenValuesByChecker = new WeakMap<CheckerAdapter, WeakMap<SourceFile, WrittenValues>>();
+
+function assignedValue(target: Expression): Expression | undefined {
+  const parent = target.parent;
+  if (!ts.isBinaryExpression(parent) || parent.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
+  return parent.left === target ? parent.right : undefined;
+}
+
+function collectWrittenValues(source: SourceFile, checker: CheckerAdapter): WrittenValues {
+  const written: WrittenValues = new WeakMap();
   const pending: Node[] = [source];
   for (let node = pending.pop(); node; node = pending.pop()) {
     if ((ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) && ts.isAssignmentTarget(node)) {
@@ -164,7 +185,12 @@ function collectWrittenDeclarations(source: SourceFile, checker: CheckerAdapter)
       const symbol = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(target);
-      for (const declaration of symbol?.declarations ?? []) written.add(declaration);
+      const value = assignedValue(node);
+      for (const declaration of symbol?.declarations ?? []) {
+        const values = written.get(declaration);
+        if (values) values.push(value);
+        else written.set(declaration, [value]);
+      }
     }
     ts.forEachChild(node, (child) => {
       pending.push(child);
@@ -173,19 +199,19 @@ function collectWrittenDeclarations(source: SourceFile, checker: CheckerAdapter)
   return written;
 }
 
-function isWritten(declaration: Node, checker: CheckerAdapter): boolean {
-  let writtenBySource = writtenDeclarationsByChecker.get(checker);
+function writesOf(declaration: Node, checker: CheckerAdapter): (Expression | undefined)[] | undefined {
+  let writtenBySource = writtenValuesByChecker.get(checker);
   if (!writtenBySource) {
     writtenBySource = new WeakMap();
-    writtenDeclarationsByChecker.set(checker, writtenBySource);
+    writtenValuesByChecker.set(checker, writtenBySource);
   }
   const source = declaration.getSourceFile();
   let written = writtenBySource.get(source);
   if (!written) {
-    written = collectWrittenDeclarations(source, checker);
+    written = collectWrittenValues(source, checker);
     writtenBySource.set(source, written);
   }
-  return written.has(declaration);
+  return written.get(declaration);
 }
 
 // The driver client `node` names when the driver's package is not installed, so its type is

@@ -145,6 +145,44 @@ test('a variable or property reassigned after its driver initializer is not a cl
   );
 });
 
+test('an annotated variable or property reassigned to a non-driver value is not a client', () => {
+  assert.deepEqual(
+    loopRules(`import { Pool } from 'pg';
+      import Redis from 'ioredis';
+      let pool: Pool;
+      pool = { query: async (text: string) => [text] };
+      class Cache {
+        private redis: Redis = new Redis();
+        reset() { this.redis = { get: async (key: string) => key }; }
+        async load(ids: string[]) {
+          for (const id of ids) {
+            await pool.query(id);
+            await this.redis.get(id);
+          }
+        }
+      }
+      export { Cache };`),
+    [],
+  );
+});
+
+test('an annotated property assigned a driver client in its constructor is a client', () => {
+  assert.deepEqual(
+    loopRules(`import { Pool } from 'pg';
+      class Repository {
+        private readonly pool: Pool;
+        constructor() { this.pool = new Pool(); }
+        async load(ids: string[]) {
+          for (const id of ids) {
+            await this.pool.query('SELECT id FROM users WHERE id = $1', [id]);
+          }
+        }
+      }
+      export { Repository };`),
+    ['pg-query-in-loop:7'],
+  );
+});
+
 test('an untyped value from an unrelated package with a driver-like name is not a client', () => {
   assert.deepEqual(
     loopRules(`import { Pool } from 'generic-pool';
