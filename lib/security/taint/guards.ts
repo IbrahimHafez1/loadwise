@@ -4,8 +4,9 @@
 // project syntax, so it applies the same with or without types.
 import { ts } from '../../performance/engine/compiler.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import { isValidation } from '../pg-identifier-guards.js';
+import { stringConversionOperand } from '../pg-identifier-guards.js';
 import { filenameValidation, excludedFilenameParts, excludesFilenamePart } from './filename-guard.js';
+import { sinkValidation } from './sink-alphabets.js';
 import type {
   BinaryExpression,
   CaseClause,
@@ -16,7 +17,7 @@ import type {
   SyntaxKind,
   VariableDeclaration,
 } from 'typescript';
-import type { CheckerAdapter, SymbolAdapter } from '../../shared/types.js';
+import type { CheckerAdapter, SinkKind, SymbolAdapter } from '../../shared/types.js';
 import type { EvidenceTest, SubjectTest } from '../types/condition-guards.js';
 
 const scalarTypeofResults = new Set(['number', 'boolean', 'bigint']);
@@ -26,13 +27,14 @@ type ConditionTest = (condition: Expression) => boolean;
 
 /**
  * What a guard needs to recognise the protected value; `filename` is set when the value is used as
- * a file name.
+ * a file name, and `sinkKind` names the sink whose syntax the value must not carry.
  */
 interface Guard {
   name: string;
   checker: CheckerAdapter;
   isSubject: SubjectTest;
   filename?: boolean;
+  sinkKind?: SinkKind;
 }
 
 function isLiteral(node: Expression) {
@@ -55,10 +57,10 @@ function equalityKind(operator: SyntaxKind): 'equal' | 'unequal' | undefined {
     return 'unequal';
 }
 
-// The guarded value is `name` and nothing else.
+// The guarded value is `name`, or `String(name)`, and nothing else.
 function createSubject(symbol: SymbolAdapter, checker: CheckerAdapter): SubjectTest {
   return (node) => {
-    const value = unwrapExpression(node);
+    const value = unwrapExpression(stringConversionOperand(node, checker) ?? node);
     return ts.isIdentifier(value) && checker.getSymbolAtLocation(value) === symbol;
   };
 }
@@ -132,7 +134,7 @@ function confirms(node: Expression, guard: Guard): boolean {
   }
   return (
     isNumberCheck(condition, guard.isSubject, guard.checker) ||
-    (checksSubject(condition, guard.isSubject) && isValidation(condition, guard.name, guard.checker))
+    (checksSubject(condition, guard.isSubject) && sinkValidation(condition, guard.name, guard.sinkKind, guard.checker))
   );
 }
 
@@ -361,14 +363,26 @@ function rewriteScope(declaration: Node, useBody: Node): Node {
 
 // The use of `identifier` runs only after a guard pinned its value, and the value is not rewritten
 // in the function.
-function isGuardedUse(identifier: Identifier, use: Node, checker: CheckerAdapter, filename?: boolean): boolean {
+function isGuardedUse(
+  identifier: Identifier,
+  use: Node,
+  checker: CheckerAdapter,
+  filename?: boolean,
+  sinkKind?: SinkKind,
+): boolean {
   const symbol = checker.getSymbolAtLocation(identifier);
   const declaration = symbol?.valueDeclaration;
   if (!declaration || !isStableDeclaration(declaration)) return false;
   const fn = ts.findAncestor(use, ts.isFunctionLike);
   const body = fn && 'body' in fn ? fn.body : undefined;
   if (!fn || !body) return false;
-  const guard: Guard = { name: identifier.text, checker, isSubject: createSubject(symbol, checker), filename };
+  const guard: Guard = {
+    name: identifier.text,
+    checker,
+    isSubject: createSubject(symbol, checker),
+    filename,
+    sinkKind,
+  };
   // The guard is looked for first: the rewrite check walks the whole function, and most uses have
   // no guard.
   for (let child = use, parent = use.parent; parent && child !== fn; child = parent, parent = parent.parent) {

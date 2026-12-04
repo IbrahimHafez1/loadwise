@@ -54,8 +54,8 @@ function isPrunedType(node: Node, checker: CheckerAdapter) {
 
 // The identifier passed a guard that pins its value before `use` (see guards.cjs), and is not
 // reassigned.
-function isGuarded(identifier: Identifier, use: Node, checker: CheckerAdapter, filename?: boolean) {
-  return isGuardedUse(identifier, use, checker, filename);
+function isGuarded(identifier: Identifier, use: Node, checker: CheckerAdapter, sinkKind?: SinkKind) {
+  return isGuardedUse(identifier, use, checker, sinkKind === 'path', sinkKind);
 }
 
 // Sink kinds where a string can do no harm, only an object (`{ "$ne": null }`).

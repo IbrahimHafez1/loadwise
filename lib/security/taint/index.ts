@@ -265,7 +265,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     let schema: SchemaShape | undefined;
     if (receiver.schema?.kind === 'object') {
       const fieldSchema = name === undefined ? undefined : receiver.schema.fields?.get(name);
-      schema = fieldSchema && schemaShape(fieldSchema, checker);
+      schema = fieldSchema && schemaShape(fieldSchema, checker, 0, sinkKind);
       if ((!fieldSchema && !receiver.schema.keepsUnknownFields) || schema?.kind === 'closed') return;
     }
     const part = partOf(receiver);
@@ -287,7 +287,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (
       !state.summary &&
       (ts.isParameter(declaration) || ts.isVariableDeclaration(declaration) || ts.isBindingElement(declaration)) &&
-      isGuarded(identifier, identifier, checker, state.sinkKind === 'path')
+      isGuarded(identifier, identifier, checker, state.sinkKind)
     )
       return;
     if (ts.isParameter(declaration)) return resolveParameter(declaration, state);
@@ -589,7 +589,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     { input, schema, wrapper }: SchemaCall,
     state: TaintState,
   ): TaintResult | undefined {
-    const shape = schema && schemaShape(schema, checker);
+    const shape = schema && schemaShape(schema, checker, 0, state.sinkKind);
     if (shape?.kind === 'closed' || !input) return;
     const result = partOf(resolve(input, state), true);
     return result && withStep({ ...result, schema: shape, wrapper, dto: undefined }, call);

@@ -80,6 +80,24 @@ function clientCall(call: CallExpression, context: SecurityRuleContext) {
   return { client: binding.module, method };
 }
 
+// An options object written inline or held in a `const` object literal. A named object only counts
+// when every other use passes it straight to an HTTP client, so no write or helper can change it.
+function configObject(expression: Expression | undefined, context: SecurityRuleContext) {
+  const value = expression && unwrapExpression(expression);
+  if (!value || ts.isObjectLiteralExpression(value)) return value;
+  if (!ts.isIdentifier(value)) return value;
+  const initializer = constInitializer(value, context.checker);
+  if (!initializer || !ts.isObjectLiteralExpression(initializer)) return value;
+  const declaration = ts.findAncestor(initializer, ts.isVariableDeclaration);
+  if (!declaration || !ts.isIdentifier(declaration.name)) return value;
+  const passedToClient = (reference: Expression) => {
+    const call = reference.parent;
+    return ts.isCallExpression(call) && call.arguments.includes(reference) && clientCall(call, context) !== undefined;
+  };
+  const uses = referencesOf(declaration.name, value.getSourceFile(), context.checker);
+  return uses.every(passedToClient) ? initializer : value;
+}
+
 function encodedQueryObject(expression: Expression, context: SecurityRuleContext): QueryField[] | undefined {
   const value = unwrapExpression(expression);
   const { checker } = context;
@@ -145,14 +163,15 @@ function encodedQueryFields(expression: Expression, context: SecurityRuleContext
 export function checkSsrfRedirectCall(call: CallExpression, context: SecurityRuleContext) {
   const target = clientCall(call, context);
   if (!target || !call.arguments[0]) return;
-  const first = unwrapExpression(call.arguments[0]);
-  const configFirst = (target.client === 'axios' || target.client === 'got') && ts.isObjectLiteralExpression(first);
+  const first = configObject(call.arguments[0], context);
+  const configFirst =
+    first && (target.client === 'axios' || target.client === 'got') && ts.isObjectLiteralExpression(first);
   const url = configFirst ? option(first, 'url') : first;
   if (!url || ts.isStringLiteralLike(url)) return;
   const index = target.client === 'axios' && axiosBodyMethods.has(target.method) ? 2 : 1;
   const secondArgument = call.arguments[configFirst && target.client === 'got' ? 1 : index];
   // Got merges the second options object after the first, so it takes precedence.
-  const configs = [secondArgument && unwrapExpression(secondArgument), configFirst ? first : undefined];
+  const configs = [configObject(secondArgument, context), configFirst ? first : undefined];
   const setting = (key: string) => {
     for (const config of configs) {
       const value = config && ts.isObjectLiteralExpression(config) ? option(config, key) : undefined;
