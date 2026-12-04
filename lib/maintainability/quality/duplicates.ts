@@ -1,6 +1,7 @@
 import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import ts from 'typescript';
 import { childBuffer, bufferChildren } from './child-buffer.js';
+import { compareLocations } from '../polyglot-duplicates.js';
 import type { Block, FunctionLikeDeclaration, Node, NonNullExpression, SourceFile, Statement } from 'typescript';
 import type { LocatedFinding } from '../types/module-graph.js';
 import type { ExtractedImplementations, ImplementationIndex } from '../types/duplicates.js';
@@ -270,14 +271,6 @@ function canonicalKey(fn: FunctionLikeDeclaration, file: SourceFile): string | u
   }
   for (const parameter of fn.parameters) if (!encode(parameter)) return;
   if (fn.body && encode(fn.body)) return parts.join('');
-}
-
-function compareLocations(first: SourceLocation, second: SourceLocation): number {
-  return first.file < second.file
-    ? -1
-    : first.file > second.file
-      ? 1
-      : first.line - second.line || first.column - second.column;
 }
 
 // Reads one parsed file into plain data (safe to send between threads); undefined for files that
