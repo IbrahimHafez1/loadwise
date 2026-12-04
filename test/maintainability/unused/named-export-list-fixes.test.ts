@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
@@ -79,4 +79,28 @@ test('loadwise fix --id with every unused name of an export list removes them in
   const result = run(directory, 'fix', '--only', 'maint', '--id', ids.join(','), '--json');
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(exportLine(directory), 'export { keep };');
+});
+
+test('maint --fix keeps an export list name whose prompt was declined', async (context) => {
+  const directory = project(context, 'export { first, second, keep };', 'keep');
+  const simulateTerminal = path.join(directory, 'tty.cjs');
+  fs.writeFileSync(simulateTerminal, "Object.defineProperty(process.stdin, 'isTTY', { value: true });");
+  const child = spawn(process.execPath, ['--require', simulateTerminal, cli, 'maint', '.', '--fix', '--no-format'], {
+    cwd: directory,
+  });
+  context.after(() => child.kill());
+  const answers = ['y', 'n'];
+  let output = '';
+  child.stdout.setEncoding('utf8').on('data', (chunk: string) => {
+    output += chunk;
+    if (!output.includes('uit: ')) return;
+    output = '';
+    child.stdin.write(`${answers.shift() ?? 'q'}\n`);
+  });
+  await new Promise((resolve, reject) => {
+    child.on('error', reject);
+    child.on('close', resolve);
+  });
+  assert.deepEqual(answers, []);
+  assert.equal(exportLine(directory), 'export { second, keep };');
 });

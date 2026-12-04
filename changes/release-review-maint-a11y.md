@@ -9,7 +9,7 @@ section: Fixed
 - `a11y-placeholder-link-action` treats UI-Router `uiSref`/`ui-sref` and ng-bootstrap `ngbNavLink` as link destinations.
 - The polyglot `long-parameter-list` check skips test files and decorated Python functions, and does not count annotated Java parameters, C# parameters with attributes, FastAPI `Depends(...)` parameters or Python keyword-only parameters.
 - The `tsconfig-strict-disabled` preview, which typechecks the project twice, is built only when a fix is requested with `loadwise maint --fix` or `loadwise fix`, not on every scan. A `tsconfig.json` deleted after the scan now gives no preview instead of an error.
-- Unused names from one single-line `export { … }` list share one edit when several of them are selected, so `loadwise maint --fix --only` and `loadwise fix --id` apply them together instead of failing all but the first. Selecting one name still removes only that name.
+- Unused names from one single-line `export { … }` list share one edit when several of them are selected, so `loadwise maint --fix --only` and `loadwise fix --id` apply them together instead of failing all but the first. Selecting one name still removes only that name. Interactive `loadwise maint --fix` keeps one edit per name, so declining a name's prompt keeps it in the list.
 - `a11y-svg-image-missing-name` accepts a nonblank `title` attribute as a name, as axe-core does.
 - A tool-config glob such as `src/app/[locale]/**/*.spec.ts` also matches a real `[locale]` folder, so its files are entry points.
 - `focused-test-committed` no longer builds a type checker for `.only` on an unknown receiver in a file that never names vitest or mocha.

@@ -492,7 +492,8 @@ async function main(args: string[]): Promise<number> {
       strictnessPreview: Boolean(values.fix) || fixSelection !== undefined,
     });
   }
-  if (values.fix || fixSelection !== undefined) {
+  // `--fix` asks before each list entry, so a shared edit would also remove names the user declined.
+  if (fixSelection !== undefined) {
     const { shareListRemovals } = await import('./unused/unused-modules.js');
     const selectedIds =
       fixSelection === undefined || fixSelection === 'all' ? undefined : new Set(fixSelection.split(','));
