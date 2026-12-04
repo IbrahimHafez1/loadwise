@@ -77,6 +77,7 @@ export function releases(acquisition: Node, method: string, release: Expression,
 }
 
 export interface EffectCleanup {
+  body: Node;
   alwaysReturns: boolean;
   returns: ReturnStatement[];
 }
@@ -131,8 +132,21 @@ function returnedDisposes(expression: Expression | undefined, matches: (release:
   return ts.isBlock(disposer.body) ? disposesOnEveryPath(disposer.body, false, matches) : matches(disposer.body);
 }
 
+// A top-level effect branch can fall through when it did not acquire the resource.
+function directBranchDisposer(body: Node, site: Node): Expression | undefined {
+  const acquisition = site.parent;
+  if (!ts.isExpressionStatement(acquisition)) return;
+  const branch = acquisition.parent;
+  if (!ts.isBlock(branch) || !ts.isIfStatement(branch.parent) || branch.parent.parent !== body) return;
+  const following = branch.statements.slice(branch.statements.indexOf(acquisition) + 1);
+  const nextControl = following.find((statement) => !ts.isExpressionStatement(statement));
+  if (!nextControl || !ts.isReturnStatement(nextControl) || !nextControl.expression) return;
+  const disposer = ts.skipOuterExpressions(nextControl.expression);
+  return ts.isArrowFunction(disposer) || ts.isFunctionExpression(disposer) ? disposer : undefined;
+}
+
 export function effectCleanup(body: Node): EffectCleanup {
-  const cleanup: EffectCleanup = { alwaysReturns: alwaysReturns(body), returns: [] };
+  const cleanup: EffectCleanup = { body, alwaysReturns: alwaysReturns(body), returns: [] };
   if (cleanup.alwaysReturns)
     walkSkippingFunctions(body, (node) => {
       if (ts.isReturnStatement(node)) cleanup.returns.push(node);
@@ -146,7 +160,8 @@ export function effectDisposes(
   checker: CheckerAdapter,
   matches: (expression: Expression) => boolean,
 ): boolean {
-  if (!cleanup.alwaysReturns) return false;
+  const branchDisposer = cleanup.alwaysReturns ? undefined : directBranchDisposer(cleanup.body, site);
+  if (!cleanup.alwaysReturns && !branchDisposer) return false;
   const activeHelpers = new Set<Node>();
   function matchesCleanup(expression: Expression): boolean {
     if (matches(expression)) return true;
@@ -173,6 +188,7 @@ export function effectDisposes(
     activeHelpers.delete(helper);
     return result;
   }
+  if (branchDisposer) return returnedDisposes(branchDisposer, matchesCleanup);
   const exits = cleanup.returns.filter((exit) => exit.end > site.end);
   return exits.length > 0 && exits.every((exit) => returnedDisposes(exit.expression, matchesCleanup));
 }
