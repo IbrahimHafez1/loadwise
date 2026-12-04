@@ -372,3 +372,22 @@ test('media-type matching prefers the previous media type when new content adds 
     ['api-type-changed'],
   );
 });
+
+test('a response alternative without a schema does not hide changes to the existing media type', () => {
+  const response = (content: Record<string, unknown>) =>
+    JSON.stringify({
+      openapi: '3.1.0',
+      paths: { '/orders': { get: { responses: { 200: { description: 'OK', content } } } } },
+    });
+  const previousJson = { schema: { type: 'object', properties: { id: { type: 'string' } } } };
+  const changedJson = { schema: { type: 'object', properties: { id: { type: 'integer' } } } };
+  const before = response({ 'application/json': previousJson });
+  const alternative = { 'application/problem+json': {} };
+
+  assert.deepEqual(compareOpenApi(before, response({ ...alternative, 'application/json': previousJson })), []);
+  assert.deepEqual(compareOpenApi(before, response({ ...alternative, 'application/json': {} })), []);
+  assert.deepEqual(
+    compareOpenApi(before, response({ ...alternative, 'application/json': changedJson })).map(({ ruleId }) => ruleId),
+    ['api-type-changed'],
+  );
+});
