@@ -11,7 +11,7 @@ import {
 } from './finding-location.js';
 import type { FindingFileLookup } from './finding-location.js';
 import { conflictingFixes, createFixVerification, proposeFixes } from './sarif-fixes.js';
-import type { Finding, SkippedFile } from '../types.js';
+import type { BatchedConfig, Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
 import type { VerifiedChange, VerifiedFix } from './sarif-fixes.js';
 import { rulesByPillar } from '../rule-registry.js';
@@ -185,10 +185,15 @@ function resultFor(
   };
 }
 
-// A skipped file is coverage the run lacks, so the run is marked unsuccessful and names each file.
-function invocationsFor(repositoryPath: RepositoryPath, skippedFiles: readonly SkippedFile[] | undefined) {
-  if (!skippedFiles?.length) return {};
-  const notifications = skippedFiles.map(({ file, reason }) => {
+// A skipped file is coverage the run lacks, so the run is marked unsuccessful and names each file. A batched
+// config is only a caveat on cross-file findings, so it stays a successful run with a note.
+function invocationsFor(
+  repositoryPath: RepositoryPath,
+  skippedFiles: readonly SkippedFile[] | undefined,
+  batchedConfigs: readonly BatchedConfig[] | undefined,
+) {
+  if (!skippedFiles?.length && !batchedConfigs?.length) return {};
+  const skipNotifications = (skippedFiles ?? []).map(({ file, reason }) => {
     const location = repositoryFilePath(repositoryPath, file);
     return {
       level: 'error',
@@ -198,7 +203,20 @@ function invocationsFor(repositoryPath: RepositoryPath, skippedFiles: readonly S
       }),
     };
   });
-  return { invocations: [{ executionSuccessful: false, toolExecutionNotifications: notifications }] };
+  const batchNotifications = (batchedConfigs ?? []).map(({ config, batches }) => ({
+    level: 'note',
+    message: {
+      text: `${config}: analysed in ${batches} batches to fit memory; cross-file findings between batches may be missing.`,
+    },
+  }));
+  return {
+    invocations: [
+      {
+        executionSuccessful: !skippedFiles?.length,
+        toolExecutionNotifications: [...skipNotifications, ...batchNotifications],
+      },
+    ],
+  };
 }
 
 function runFor(
@@ -242,7 +260,7 @@ function runFor(
     originalUriBaseIds: { [sourceRootId]: { description: { text: 'Root of the checked repository or project.' } } },
     ...(artifacts.size && { artifacts: [...artifacts.values()] }),
     results: findings.map((finding, index) => resultFor(pillar, repositoryPath, findingFile, finding, fixes[index])),
-    ...invocationsFor(repositoryPath, report.skippedFiles),
+    ...invocationsFor(repositoryPath, report.skippedFiles, report.batchedConfigs),
   };
 }
 
