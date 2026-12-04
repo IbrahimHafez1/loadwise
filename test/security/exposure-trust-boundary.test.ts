@@ -78,6 +78,24 @@ test('an app parameter typed as an Express application is reported', () => {
   assert.deepEqual(findingLines(source), [4]);
 });
 
+test('an app parameter typed as a local or unrelated Application is silent', () => {
+  const mount = (imports: string) =>
+    [
+      "import express from 'express';",
+      "import type { Request } from 'express';",
+      imports,
+      'const server = express();',
+      'export function mount(app: Application) {',
+      "  server.post('/banner', (req: Request) => {",
+      '    app.locals.banner = req.body.banner;',
+      '  });',
+      '}',
+    ].join('\n');
+  assert.deepEqual(findingLines(mount('class Application { locals: Record<string, unknown> = {}; }')), []);
+  assert.deepEqual(findingLines(mount("import type { Application } from './models';")), []);
+  assert.deepEqual(findingLines(mount("import type { Application } from 'express';")), [7]);
+});
+
 test('LDAP filter escaping does not clear a value stored in app-wide state', () => {
   const source = route(
     'const escaped = String(req.query.text).replace(/[\\\\*()\\0]/g, (char: string) => `\\\\${char.charCodeAt(0).toString(16)}`);',

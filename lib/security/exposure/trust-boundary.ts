@@ -3,7 +3,7 @@
 // `app.context`. Per-user stores such as the session are left alone: storing the caller's own input
 // there is routine.
 import { ts } from '../../performance/engine/compiler.js';
-import { importedFrom } from '../bindings.js';
+import { declaredTypeImport, declaringModule, importedFrom } from '../bindings.js';
 import type {
   BinaryExpression,
   CallExpression,
@@ -17,7 +17,8 @@ import type { SecurityRuleContext } from '../../shared/types.js';
 const ruleId = 'trust-boundary-violation';
 const sharedStores = new Set(['locals', 'context']);
 const appModules = new Set(['express', 'koa']);
-const appTypePattern = /\b(?:Express|Application|Koa)\b/;
+// `@types/express` and `@types/koa` normalize to these names.
+const appTypeModules = new Set(['express', 'express-serve-static-core', 'koa']);
 
 function declarationOf(identifier: Identifier, context: SecurityRuleContext) {
   return context.checker.getSymbolAtLocation(identifier)?.declarations?.[0];
@@ -30,12 +31,24 @@ function isAppFactory(initializer: Expression | undefined, context: SecurityRule
   return appModules.has(importedFrom(ts.skipOuterExpressions(created.expression), context.checker)?.module ?? '');
 }
 
+// The annotated type is declared by Express or Koa. When the checker cannot resolve it (package not
+// installed), the annotation's name must be imported from one of them; a local or unrelated type named
+// `Application` is not an app.
+function hasAppType(app: Identifier, context: SecurityRuleContext) {
+  const type = context.checker.getTypeAtLocation(app);
+  const typeDeclaration = (type.getSymbol() ?? type.aliasSymbol)?.declarations?.[0];
+  const module = typeDeclaration
+    ? declaringModule(typeDeclaration, context.checker)
+    : declaredTypeImport(app, context.checker)?.module;
+  return appTypeModules.has(module ?? '');
+}
+
 // An `app` binding created by Express or Koa, or declared with an Express or Koa application type.
 // A fresh `{ locals: {} }` object named `app` lives only as long as the request.
 function isAppBinding(app: Identifier, context: SecurityRuleContext) {
   const declaration = declarationOf(app, context);
   if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isParameter(declaration))) return false;
-  if (declaration.type) return appTypePattern.test(declaration.type.getText());
+  if (declaration.type) return hasAppType(app, context);
   return ts.isVariableDeclaration(declaration) && isAppFactory(declaration.initializer, context);
 }
 
