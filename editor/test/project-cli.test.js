@@ -42,7 +42,7 @@ test('selects the nearest compatible project installation, including hoisted dep
 
   for (const overrides of [
     { version: '0.5.1' },
-    { version: '0.9.0' },
+    { version: '0.10.0' },
     { engines: { node: '>999' } },
     { bin: { loadwise: 'missing.js' } },
   ]) {
