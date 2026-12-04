@@ -166,7 +166,7 @@ function clientOfName(name: Expression, checker: CheckerAdapter, depth: number):
   if (!declaration) return;
   const client = clientOfDeclaration(declaration, checker, depth);
   if (!client) return;
-  const writes = writesOf(declaration, checker);
+  const writes = writesOf(declaration, name.getSourceFile(), checker);
   if (!writes) return client;
   const keepsClient = (value: Expression | undefined) =>
     value !== undefined && clientOfInitializer(value, checker, depth)?.packageName === client.packageName;
@@ -211,13 +211,39 @@ function collectWrittenValues(source: SourceFile, checker: CheckerAdapter): Writ
   return written;
 }
 
-function writesOf(declaration: Node, checker: CheckerAdapter): (Expression | undefined)[] | undefined {
+// Whether a property can only be written from its own class, so the declaring file shows every write.
+function isWrittenOnlyInDeclaringFile(declaration: Node): boolean {
+  if (!ts.isPropertyDeclaration(declaration)) return true;
+  if (ts.isPrivateIdentifier(declaration.name)) return true;
+  return (ts.getCombinedModifierFlags(declaration) & (ts.ModifierFlags.Readonly | ts.ModifierFlags.Private)) !== 0;
+}
+
+// The writes to `declaration` in its own file and, for a property other files can assign, in the file
+// using it. A third file's write stays unseen, so such a property is a client only as far as these
+// two files show.
+function writesOf(
+  declaration: Node,
+  usingSource: SourceFile,
+  checker: CheckerAdapter,
+): (Expression | undefined)[] | undefined {
+  const declaringSource = declaration.getSourceFile();
+  const declaringWrites = writesInSource(declaration, declaringSource, checker);
+  if (usingSource === declaringSource || isWrittenOnlyInDeclaringFile(declaration)) return declaringWrites;
+  const usingWrites = writesInSource(declaration, usingSource, checker);
+  if (!usingWrites) return declaringWrites;
+  return declaringWrites ? [...declaringWrites, ...usingWrites] : usingWrites;
+}
+
+function writesInSource(
+  declaration: Node,
+  source: SourceFile,
+  checker: CheckerAdapter,
+): (Expression | undefined)[] | undefined {
   let writtenBySource = writtenValuesByChecker.get(checker);
   if (!writtenBySource) {
     writtenBySource = new WeakMap();
     writtenValuesByChecker.set(checker, writtenBySource);
   }
-  const source = declaration.getSourceFile();
   let written = writtenBySource.get(source);
   if (!written) {
     written = collectWrittenValues(source, checker);

@@ -134,6 +134,38 @@ test('a client reassigned to a non-Prisma value is not reported', () => {
   );
 });
 
+const storeLoop = (assignment: string) => `import { Store } from './db.js';
+      const store = new Store();
+      ${assignment}
+      export async function load(ids: string[]) {
+        for (const id of ids) {
+          await store.client.user.findUnique({ where: { id } });
+        }
+      }`;
+const storeFile = (modifier: string) => ({
+  'db.ts': `import { PrismaClient } from '@prisma/client';
+export class Store { ${modifier}client = new PrismaClient(); }
+`,
+});
+
+test('a public property reassigned in the consuming file is not reported', () => {
+  assert.deepEqual(
+    ruleLines(
+      storeLoop('store.client = { user: { findUnique: async (args: unknown) => args } } as any;'),
+      storeFile(''),
+    ),
+    [],
+  );
+});
+
+test('a public property no file reassigns is recognised', () => {
+  assert.deepEqual(ruleLines(storeLoop(''), storeFile('')), ['prisma-query-in-loop:6']);
+});
+
+test('a readonly property is recognised', () => {
+  assert.deepEqual(ruleLines(storeLoop(''), storeFile('readonly ')), ['prisma-query-in-loop:6']);
+});
+
 test('a project with a generated client keeps its typed result', () => {
   const generated = {
     'node_modules/@prisma/client/index.d.ts': "export * from '.prisma/client';",
