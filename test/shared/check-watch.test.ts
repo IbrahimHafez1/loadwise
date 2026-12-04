@@ -503,14 +503,16 @@ test(
   'Windows tree shutdown reaches a worker descendant with its own pipes',
   {
     skip: process.platform !== 'win32',
-    timeout: 15000,
+    timeout: 30_000,
   },
   async (context) => {
+    // Keep both processes alive through taskkill and the descendant exit check.
+    const fixtureLifetimeMs = 20_000;
     const script = [
       "const { spawn } = require('node:child_process');",
-      'const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 6500)"], { stdio: "pipe", windowsHide: true });',
+      `const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${fixtureLifetimeMs})"], { stdio: "pipe", windowsHide: true });`,
       "process.stdout.write(String(child.pid) + '\\n');",
-      'setTimeout(() => {}, 7000);',
+      `setTimeout(() => {}, ${fixtureLifetimeMs});`,
     ].join('\n');
     const worker = spawn(process.execPath, ['-e', script], {
       env: { ...process.env, NODE_OPTIONS: '' },
@@ -583,4 +585,71 @@ test('watch follows the implicit config linked after startup', { timeout: 30000 
   fs.writeFileSync(target, '{"checkers":');
   assert.match((await report()).watchError, /without a JSON report/);
   lines.close();
+});
+
+test('watch refreshes when an inherited config outside the project changes', { timeout: 60000 }, async (context) => {
+  const cleanups: (() => void)[] = [];
+  const root = tempProject(
+    { after: (cleanup) => cleanups.push(cleanup) },
+    {
+      'project/loadwise.config.json': '{"extends":"../shared.json"}',
+      'project/page.html': '<img src="photo.png">',
+      'shared.json': '{"rules":{"a11y-img-missing-alt":"off"}}',
+      'other.json': '{"rules":{"a11y-img-missing-alt":"off"}}',
+    },
+  );
+  const directory = path.join(root, 'project');
+  const child = spawn(process.execPath, [cli, 'check', '--watch', '--json', '--only', 'a11y'], {
+    cwd: directory,
+    env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    windowsHide: true,
+  });
+  const exited = once(child, 'exit');
+  assert.ok(child.stdout && child.stderr);
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const lines = readline.createInterface({ input: child.stdout });
+  context.after(async () => {
+    lines.close();
+    if (child.connected) child.disconnect();
+    await exited;
+    for (const cleanup of cleanups) cleanup();
+  });
+  const snapshots = lines[Symbol.asyncIterator]();
+  async function report() {
+    const deadline = new AbortController();
+    try {
+      const result = await Promise.race([
+        snapshots.next(),
+        delay(12000, undefined, { signal: deadline.signal }).then(() => assert.fail('No watch update: ' + stderr)),
+      ]);
+      assert.equal(result.done, false, stderr);
+      return JSON.parse(result.value);
+    } finally {
+      deadline.abort();
+    }
+  }
+
+  assert.deepEqual((await report()).accessibility.findings, []);
+  fs.writeFileSync(path.join(root, 'shared.json'), '{}');
+  assert.equal((await report()).accessibility.findings[0]?.ruleId, 'a11y-img-missing-alt');
+
+  fs.writeFileSync(path.join(directory, 'loadwise.config.json'), '{"extends":"../other.json"}');
+  assert.deepEqual((await report()).accessibility.findings, []);
+  fs.writeFileSync(path.join(root, 'other.json'), '{}');
+  assert.equal((await report()).accessibility.findings[0]?.ruleId, 'a11y-img-missing-alt');
+
+  fs.writeFileSync(path.join(directory, 'loadwise.config.json'), '{"extends":"../missing.json"}');
+  assert.match((await report()).watchError, /without a JSON report/);
+  fs.writeFileSync(path.join(root, 'missing.json'), '{"rules":{"a11y-img-missing-alt":"off"}}');
+  assert.deepEqual((await report()).accessibility.findings, []);
+
+  fs.writeFileSync(path.join(root, 'invalid.json'), '{"rules":');
+  fs.writeFileSync(path.join(root, 'missing.json'), '{"extends":"./invalid.json"}');
+  assert.match((await report()).watchError, /without a JSON report/);
+  fs.writeFileSync(path.join(root, 'invalid.json'), '{}');
+  assert.equal((await report()).accessibility.findings[0]?.ruleId, 'a11y-img-missing-alt');
 });

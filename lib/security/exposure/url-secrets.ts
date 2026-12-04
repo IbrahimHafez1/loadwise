@@ -204,11 +204,8 @@ function checkOutgoingRequest(call: CallExpression, context: SecurityRuleContext
   if (!isRequestCall(call)) return;
   const [target, options] = call.arguments;
   if (!target) return;
-  const paramsCandidate = options ?? target;
-  const canHaveParams =
-    context.sourceFile.text.includes('params') &&
-    !isLiteralValue(paramsCandidate) &&
-    !ts.isTemplateExpression(unwrap(paramsCandidate));
+  const paramsCandidate = unwrap(options ?? target);
+  const canHaveParams = ts.isObjectLiteralExpression(paramsCandidate) || ts.isIdentifier(paramsCandidate);
   if (!hasCredentialInUrl(target) && (!canHaveParams || !hasCredentialInParams(paramsCandidate, context.checker)))
     return;
   const thirdParty = thirdPartyHostPattern.test(call.getText());
