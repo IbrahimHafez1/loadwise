@@ -31,6 +31,7 @@ import { isGeneratedPrismaFile } from '../orm/prisma.js';
 import { packageOf, resolvedSymbol } from '../schema/ts-helpers.js';
 import { relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 import { declaredTypeormOwner } from '../orm/orm-queries.js';
+import { stableModelBinding } from '../models/index.js';
 import {
   executingTagPackages,
   prismaRawTags,
@@ -255,7 +256,7 @@ function markInnerQueryCalls(access: PropertyAccessExpression, chained: Set<Node
 
 function doesWork(declaration: FunctionWithBody, checker: CheckerAdapter): boolean {
   const summary = summarize(declaration, checker);
-  return summary.operations.length > 0 || summary.callees.length > 0;
+  return summary.operations.length > 0 || summary.scopedReads.length > 0 || summary.callees.length > 0;
 }
 
 // The callee's own operations, plus those of the project functions a short wrapper calls (two
@@ -270,17 +271,23 @@ function isDirectCallOnDeclaringClass(
   if (!ts.isMethodDeclaration(callee) || !ts.isClassDeclaration(callee.parent)) return false;
   if (!ts.isPropertyAccessExpression(call.expression)) return false;
   const receiver = ts.skipOuterExpressions(call.expression.expression);
-  return ts.isIdentifier(receiver) && resolvedSymbol(receiver, checker)?.valueDeclaration === callee.parent;
+  return (
+    ts.isIdentifier(receiver) &&
+    resolvedSymbol(receiver, checker)?.valueDeclaration === callee.parent &&
+    stableModelBinding(receiver, checker)
+  );
 }
 
 function calleeOperations(call: CallExpression, callee: FunctionWithBody, checker: CheckerAdapter): ReachedOperations {
   const summary = summarize(callee, checker);
   const operations: LoopOperation[] = [...summary.operations];
-  if (summary.scopedReads.length && isDirectCallOnDeclaringClass(call, callee, checker))
-    operations.push(...summary.scopedReads);
+  let complete = true;
+  if (summary.scopedReads.length) {
+    if (isDirectCallOnDeclaringClass(call, callee, checker)) operations.push(...summary.scopedReads);
+    else complete = false;
+  }
   const statements = ts.isBlock(callee.body) ? callee.body.statements.length : 1;
   const followed = statements <= MAX_WRAPPER_STATEMENTS;
-  let complete = true;
   for (const nested of new Set(summary.callees)) {
     if (nested === callee) continue;
     if (!followed) {
@@ -289,7 +296,9 @@ function calleeOperations(call: CallExpression, callee: FunctionWithBody, checke
     }
     const inner = summarize(nested, checker);
     operations.push(...inner.operations);
-    if (inner.callees.some((deeper) => deeper !== nested && doesWork(deeper, checker))) complete = false;
+    // Nested summaries do not retain the receiver needed to prove a source-only scoped read.
+    if (inner.scopedReads.length || inner.callees.some((deeper) => deeper !== nested && doesWork(deeper, checker)))
+      complete = false;
   }
   // One entry per distinct operation keeps branches that run the same query from inflating the
   // count.

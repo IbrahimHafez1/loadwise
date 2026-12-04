@@ -4,6 +4,7 @@ import type {
   CallExpression,
   ClassLikeDeclaration,
   Expression,
+  Identifier,
   Node,
   ParameterDeclaration,
   PropertyAccessExpression,
@@ -14,6 +15,7 @@ import type { DecoratorCall } from '../types/decorator-call.js';
 import type { ModelFallback, ModelFamily } from '../types/model-fallback.js';
 import { queryBuilderChainFamily } from './client-imports.js';
 import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
+import { mayChange } from '../collections/collection-bindings.js';
 
 interface ImportReference {
   module: string;
@@ -139,6 +141,21 @@ function extendedExpression(declaration: ClassLikeDeclaration): Expression | und
     ?.expression;
 }
 
+function stableModelBinding(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = checker.getSymbolAtLocation(identifier);
+  return !!symbol && !mayChange(symbol, identifier.getSourceFile(), checker);
+}
+
+function isRuntimeNamedImport(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return (
+    !!declaration &&
+    ts.isImportSpecifier(declaration) &&
+    !declaration.isTypeOnly &&
+    !declaration.parent.parent.isTypeOnly
+  );
+}
+
 function extendsFamilyBase(
   declaration: ClassLikeDeclaration,
   family: 'sequelize' | 'typeorm',
@@ -158,8 +175,15 @@ function extendsFamilyBase(
     return false;
   const base = depth <= MAX_HERITAGE_DEPTH && extendedExpression(declaration);
   if (!base || !ts.isIdentifier(base)) return false;
+  if (
+    excludedStaticMembers &&
+    (!declaration.name || !stableModelBinding(declaration.name, checker) || !stableModelBinding(base, checker))
+  )
+    return false;
   const baseNames = family === 'sequelize' ? SEQUELIZE_BASE_NAMES : TYPEORM_BASE_NAMES;
-  if (importedFrom(base, family, checker, baseNames)) return true;
+  // The scoped-read proof depends on the package binding itself, unlike model-family classification.
+  if (importedFrom(base, family, checker, baseNames))
+    return !excludedStaticMembers || isRuntimeNamedImport(base, checker);
   const baseDeclaration = projectDeclaration(base, checker);
   return (
     !!baseDeclaration &&
@@ -363,4 +387,4 @@ function modelFallbackInPackages(access: Node, checker: CheckerAdapter, packages
   return !!fallback && packages.some((name: string) => fallback.packages.includes(name));
 }
 
-export { hasInheritedSequelizeScopedRead, modelFallback, modelFallbackInPackages };
+export { hasInheritedSequelizeScopedRead, modelFallback, modelFallbackInPackages, stableModelBinding };
