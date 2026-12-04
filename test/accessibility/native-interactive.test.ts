@@ -349,3 +349,20 @@ test('buttons inside unrendered Svelte snippets and Angular ng-templates are not
     [],
   );
 });
+
+test('a button template passed to a render prop gets its name from the component', () => {
+  const source = `const args = { 'aria-label': 'Open profile', render: <button type="button" /> };
+const view = <Avatar render={<button type="button" />} />;
+function Card({ onClick }) {
+  const getContentOwner = () => <button type="button" onClick={onClick} />;
+  return <Card.Content render={getContentOwner()}>Open</Card.Content>;
+}
+const standalone = <button type="button"><svg aria-hidden="true" /></button>;
+const other = { content: <button type="button" /> };
+const unrelated = () => <button type="button" />;
+const slotted = <Card.Content slot={unrelated()} />;`;
+  assert.deepEqual(
+    jsxFindings(source, missingName).map(({ line }) => line),
+    [7, 8, 9],
+  );
+});
