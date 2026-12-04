@@ -165,11 +165,19 @@ function isPathSeparator(node: Expression, checker: CheckerAdapter): boolean {
 }
 
 // A forward slash literal establishes a boundary on POSIX and cannot match native Windows output.
-// A backslash can be part of a POSIX filename. Use the separate path.sep proof for native separators.
+// A root written only with backslashes, checked against itself plus a backslash, is the Windows
+// boundary; on POSIX the resolved path starts with '/' and never passes it, so the check fails
+// closed. A backslash can be part of a POSIX filename, so a root that mixes both separators is
+// not a boundary. Use the separate path.sep proof for native separators.
 function isRootWithSeparator(prefixText: string, root: Expression): boolean {
-  if (!ts.isStringLiteralLike(root) || root.text.includes('\\')) return false;
-  const directory = root.text.replaceAll(/\/+/g, '/').replace(/\/$/, '');
-  return directory !== '' && prefixText === `${directory}/`;
+  if (!ts.isStringLiteralLike(root)) return false;
+  const windowsRoot = root.text.includes('\\');
+  if (windowsRoot && root.text.includes('/')) return false;
+  const separator = windowsRoot ? '\\' : '/';
+  const directory = windowsRoot
+    ? root.text.replaceAll(/\\+/g, '\\').replace(/\\$/, '')
+    : root.text.replaceAll(/\/+/g, '/').replace(/\/$/, '');
+  return directory !== '' && prefixText === `${directory}${separator}`;
 }
 
 // `left + right` or the template `${left}${right}`.
