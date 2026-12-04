@@ -56,3 +56,11 @@ test('validated values, constants, sessions and per-request locals are silent', 
   );
   assert.deepEqual(findingLines(source), []);
 });
+
+test('LDAP filter escaping does not clear a value stored in app-wide state', () => {
+  const source = route(
+    'const escaped = String(req.query.text).replace(/[\\\\*()\\0]/g, (char: string) => `\\\\${char.charCodeAt(0).toString(16)}`);',
+    'req.app.locals.announcement = escaped;',
+  );
+  assert.deepEqual(findingLines(source), [5]);
+});

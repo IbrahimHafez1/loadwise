@@ -93,6 +93,7 @@ const sinkKinds = new Set<string>([
   'proto-key',
   'mass-assignment',
   'template',
+  'trust-boundary',
 ]);
 // Validation kinds (lib/shared/analysis/function-summaries.ts) whose sanitizing helpers leave a clean value
 // for a sink kind.

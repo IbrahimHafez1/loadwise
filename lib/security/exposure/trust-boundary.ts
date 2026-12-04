@@ -19,9 +19,9 @@ function isSharedStore(node: Expression) {
 }
 
 function report(node: Node, value: Expression, context: SecurityRuleContext) {
-  // Any anchored allowlist validates a stored value; the LDAP sink kind is the one whose closed-alphabet
-  // check accepts a single character class with spaces and dots, as schema validators write them.
-  const trace = context.taint.trace(value, 'ldap');
+  // Any anchored allowlist validates a stored value, including a single character class with spaces
+  // and dots as schema validators write them; escaping for another sink's syntax does not.
+  const trace = context.taint.trace(value, 'trust-boundary');
   if (!trace) return;
   context.report(
     node,
