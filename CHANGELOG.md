@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [0.9.0] - 2026-12-04
 
+### Corpus validation
+
+- This release has a one-time exception to the full corpus and per-rule precision gates. The pre-release benchmark completed 81 of 85 repository and checker combinations. The published corpus scorecard uses the previous baseline.
+- Juice Shop reliability and maintainability skipped 39 incomplete challenge snippets. Medusa maintainability skipped 22 API documentation examples with JavaScript syntax errors. Infisical maintainability skipped two Go 1.27 files that use generic methods and one generated Go file that exceeds the parser size limit.
+- Labelled performance precision was 87.3% across the 17 completed performance runs. `reduce-copy-accumulator` reported 7 true positives and 4 false positives, giving 63.6% precision against an 80% floor. The benchmark also recorded one contextual miss for that rule.
+
 ### Added
 
 - The standalone accessibility checker can preview removing autoplay from static HTML media with visible playback controls. The contextual preview is opt-in and bulk automatic fixes leave the media unchanged.
