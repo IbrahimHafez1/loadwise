@@ -187,6 +187,38 @@ syncBuiltinESMExports();`,
   }
 });
 
+test('test processes get a heap cap unless NODE_OPTIONS already sets one', (context) => {
+  const { directory, fixtures } = runnerFixture(context);
+  const reporter = fixtures[0];
+  fs.writeFileSync(
+    path.join(directory, reporter.file),
+    `require('node:test')('heap', (t) => t.diagnostic('heap ' + require('node:v8').getHeapStatistics().heap_size_limit));`,
+  );
+  // V8 adds a platform-dependent overhead to --max-old-space-size, so compare against reference
+  // children started with the same explicit flag instead of asserting absolute numbers.
+  const heapLimit = (nodeArguments: string[], nodeOptions: string, configured: string) => {
+    const run = spawnSync(process.execPath, [...nodeArguments, '--test-reporter=tap', reporter.file], {
+      cwd: directory,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        NODE_TEST_CONTEXT: undefined,
+        NODE_OPTIONS: nodeOptions,
+        LOADWISE_TEST_HEAP_MB: configured,
+      },
+      timeout: 30_000,
+    });
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    return Number(/^# heap (\d+)$/m.exec(run.stdout)?.[1]);
+  };
+  const runner = path.join(directory, 'linked-scripts', 'run-tests.js');
+  const reference = (megabytes: number) => heapLimit(['--test', `--max-old-space-size=${megabytes}`], '', '');
+  assert.equal(heapLimit([runner], '', ''), reference(4096), 'default cap');
+  assert.equal(heapLimit([runner], '', '300'), reference(300), 'env override');
+  assert.equal(heapLimit([runner], '--max-old-space-size=400', '300'), reference(400), 'existing NODE_OPTIONS wins');
+});
+
 test('an incremental build ignores orphaned tests and reports missing output for current sources', (context) => {
   const { directory, fixtures, runTests } = runnerFixture(context);
   for (const { file } of fixtures) {

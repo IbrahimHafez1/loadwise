@@ -34,6 +34,10 @@ const examples: Record<string, RuleExample> = {
     before: ['const okA = (n) => n >= 1 && n <= 9;', 'const okB = (n) => n >= 1 && n <= 9;'],
     after: ['export const inRange = (n) => n >= 1 && n <= 9;', '// call inRange(n) from both sites'],
   },
+  'explicit-any': {
+    before: ['export function total(order: any): number {', '  return order.items.length;', '}'],
+    after: ['export function total(order: Order): number {', '  return order.items.length;', '}'],
+  },
   'file-placement': {
     before: ['// outside the declared folder', 'src/user.controller.ts'],
     after: ['// moved, imports updated', 'src/http/user.controller.ts'],
@@ -121,6 +125,14 @@ const examples: Record<string, RuleExample> = {
   'unreferenced-file': {
     before: ['// src/legacy-export.ts', '// imported by nothing, not an entry point', 'export const run = () => {};'],
     after: ['// delete src/legacy-export.ts, or import it', '// from the file that really uses it'],
+  },
+  'unsafe-wide-type': {
+    before: ['export function on(name: string, handler: Function) {', '  handlers.set(name, handler);', '}'],
+    after: [
+      'export function on(name: string, handler: (event: AppEvent) => void) {',
+      '  handlers.set(name, handler);',
+      '}',
+    ],
   },
   'unused-export': {
     before: ['// helpers.ts', 'export const used = () => 1;', 'export const neverImported = () => 2;'],

@@ -4,6 +4,7 @@ import { checkSwallowedErrors } from './swallowed-errors.js';
 import { checkInsertTerminators } from './sql-insert-terminator.js';
 import { checkSuspiciousLogic } from './suspicious-logic.js';
 import { checkBoundaryAccess } from './boundary-access.js';
+import { checkJsonCasts } from './json-cast.js';
 import { checkResourceLeaks } from './resource-leaks.js';
 import { checkSameFileStreams } from './same-file-io.js';
 import { checkDiscardedWriteCounts } from './short-write.js';
@@ -70,6 +71,7 @@ function analyzeFile(program: ProgramAdapter, sourceFile: SourceFile, policy?: P
     ...checkInsertTerminators(sourceFile, file),
     ...checkSuspiciousLogic(sourceFile, file, compilerOptions, checker),
     ...checkBoundaryAccess(sourceFile, file, checker),
+    ...checkJsonCasts(sourceFile, file),
     ...checkResourceLeaks(sourceFile, file, checker),
     ...checkSameFileStreams(sourceFile, file, checker),
     ...checkDiscardedWriteCounts(sourceFile, file, checker, strictNullChecks),

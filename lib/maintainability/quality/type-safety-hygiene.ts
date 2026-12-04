@@ -1,19 +1,13 @@
 import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
-import { generatedSource } from './duplicates.js';
 import { targetsEnclosingTypeParameter } from './generic-assertion-target.js';
-import {
-  hasTestCaseFileName,
-  isVendoredMinified,
-  testPathKindInProject,
-} from '../../shared/analysis/execution-context.js';
-import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
+import { checkTypeEscapeHatches } from './type-escape-hatches.js';
+import { isExcludedSource } from './unowned-source.js';
+import { hasTestCaseFileName, testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import { originalProgram } from '../site-fixes/isolated-program.js';
 import type { Node, SourceFile } from 'typescript';
 import type { Finding } from '../../shared/types.js';
 
-// Code generators (GraphQL codegen, Prisma, OpenAPI clients) write casts and directives the team cannot edit.
-const GENERATED_PATH = /(?:^|\/)(?:__generated__|generated[\w-]*|gen)\/|\.(?:generated|gen)\.[cm]?[jt]sx?$/i;
 const TYPESCRIPT_FILE = /\.[cm]?tsx?$/i;
 const FOCUSABLE_RUNNERS = new Set(['describe', 'it', 'test', 'suite']);
 const BENCHMARK_FILE = /\.bench\.[cm]?[jt]sx?$/i;
@@ -550,17 +544,6 @@ function findingAt(
   return { file, line: line + 1, column: character + 1, ruleId, message };
 }
 
-function isExcludedSource(file: string, sourceFile: SourceFile): boolean {
-  const normalized = file.replaceAll('\\', '/');
-  return (
-    isVendoredOrSamplePath(normalized) ||
-    GENERATED_PATH.test(normalized) ||
-    /\.d\.[cm]?ts$/i.test(normalized) ||
-    isVendoredMinified(file) ||
-    Boolean(generatedSource(sourceFile, file))
-  );
-}
-
 function isTestFile(sourceFile: SourceFile, file: string): boolean {
   return Boolean(testPathKindInProject(sourceFile.fileName, () => file));
 }
@@ -680,6 +663,7 @@ function checkTypeSafetyHygiene(sourceFile: SourceFile, file: string): Finding[]
     ...checkFocusedTests(sourceFile, file),
     ...checkSuppressionReasons(sourceFile, file),
     ...checkDoubleTypeAssertions(sourceFile, file),
+    ...checkTypeEscapeHatches(sourceFile, file),
   ];
 }
 
