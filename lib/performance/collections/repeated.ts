@@ -191,6 +191,7 @@ export {
   findRepeatOwner,
   isRepeated,
   isStandardArrayCall,
+  isStandardCallback,
   outerExpression,
   promiseCombinatorOf,
   standardInterface,
