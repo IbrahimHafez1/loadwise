@@ -149,6 +149,27 @@ test('a field write in a nested class, a deferred arrow or before an overwrite l
   assertTraced(route('sink(new Box(String(req.query.id), true).value);', conditional), 1);
 });
 
+test('a nested function that shadows a constructor flag does not make the flag rebound', () => {
+  const shadowed =
+    "class Box { value = 'ls'; constructor(raw: string, flag: boolean) { function helper(flag: boolean) { return flag; } if (flag) this.value = raw; } }";
+  assertClean(route('sink(new Box(String(req.query.id), false).value);', shadowed));
+  const written =
+    "class Box { value = 'ls'; constructor(raw: string, flag: boolean) { const enable = () => { flag = true; }; enable(); if (flag) this.value = raw; } }";
+  assertTraced(route('sink(new Box(String(req.query.id), false).value);', written), 1);
+});
+
+test('an iterator callback on a provably empty array never appends', () => {
+  const input = 'const input = String(req.query.id);';
+  const finish = "const parts: string[] = []; source.forEach(() => parts.push(input)); sink(parts.join(','));";
+  assertClean(route(`${input} const source: string[] = []; ${finish}`));
+  assertClean(
+    route(`${input} const parts: string[] = []; [].forEach(() => parts.push(input)); sink(parts.join(','));`),
+  );
+  assertTraced(route(`${input} const source: string[] = []; source.push('a'); ${finish}`));
+  const escaping = 'declare function fill(items: string[]): void;';
+  assertTraced(route(`${input} const source: string[] = []; fill(source); ${finish}`, escaping));
+});
+
 test('a field written or escaped outside the class leaves the instance untraced', () => {
   const box = 'class Box { constructor(public value: string) {} }';
   assertTraced(route('const box = new Box(String(req.query.id)); sink(box.value);', box));

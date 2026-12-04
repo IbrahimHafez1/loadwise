@@ -37,7 +37,38 @@ function runsInPlace(fn: Node, checker: CheckerAdapter): boolean {
   const callee = strip(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || !iteratingMethods.has(callee.name.text)) return false;
   const receiver = checker.getTypeAtLocation(callee.expression);
-  return checker.isArrayType(receiver) || Boolean(checker.isTupleType?.(receiver));
+  if (!checker.isArrayType(receiver) && !checker.isTupleType?.(receiver)) return false;
+  return !provablyEmpty(callee.expression, checker);
+}
+
+// `[]` itself, or a `const` initialised to `[]` whose every other use is an iterating-method call
+// (`source.forEach(...)`): nothing can push, write, alias or leak it, so its callbacks never run.
+function provablyEmpty(receiver: Expression, checker: CheckerAdapter): boolean {
+  const node = strip(receiver);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.length === 0;
+  if (!ts.isIdentifier(node)) return false;
+  const declaration = declarationOf(node, checker);
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
+  const initializer = strip(declaration.initializer);
+  if (!initializer || !ts.isArrayLiteralExpression(initializer) || initializer.elements.length > 0) return false;
+  if (!(ts.getCombinedNodeFlags(declaration) & ts.NodeFlags.Const)) return false;
+  let onlyIterated = true;
+  (function visit(child: Node): void {
+    if (!onlyIterated) return;
+    if (ts.isIdentifier(child) && child.text === node.text && child !== declaration.name) {
+      if (declarationOf(child, checker) === declaration) {
+        const access = child.parent;
+        onlyIterated =
+          ts.isPropertyAccessExpression(access) &&
+          access.expression === child &&
+          iteratingMethods.has(access.name.text) &&
+          ts.isCallExpression(access.parent) &&
+          access.parent.expression === access;
+      }
+    }
+    ts.forEachChild(child, visit);
+  })(declaration.getSourceFile());
+  return onlyIterated;
 }
 
 function collectWrites(declaration: VariableDeclaration, checker: CheckerAdapter): ArrayWrites {

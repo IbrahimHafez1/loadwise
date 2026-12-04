@@ -241,11 +241,46 @@ function literalCondition(
   if (argument?.kind === ts.SyntaxKind.FalseKeyword) return false;
 }
 
-// Whether the constructor body assigns `name` or declares another binding with that name.
+// Whether a nested function declares its own `name` (parameter, own name, `var`, or a declaration
+// directly in its body), so every use of the name inside it refers to that binding, not the outer one.
+function shadows(fn: Node, name: string): boolean {
+  if (!ts.isFunctionLike(fn)) return false;
+  if ((ts.isFunctionExpression(fn) || ts.isFunctionDeclaration(fn)) && fn.name?.text === name) return true;
+  if (fn.parameters.some((parameter) => bindsName(parameter.name, name))) return true;
+  const body = 'body' in fn ? fn.body : undefined;
+  if (!body || !ts.isBlock(body)) return false;
+  let declared = false;
+  (function visit(node: Node, direct: boolean): void {
+    if (declared) return;
+    if (node !== body && ts.isFunctionLike(node)) {
+      declared = direct && ts.isFunctionDeclaration(node) && node.name?.text === name;
+      return;
+    }
+    if (ts.isVariableDeclaration(node)) {
+      const isVar = !(ts.getCombinedNodeFlags(node) & ts.NodeFlags.BlockScoped);
+      if ((isVar || direct) && bindsName(node.name, name)) declared = true;
+    }
+    if (ts.isClassDeclaration(node) && direct && node.name?.text === name) declared = true;
+    const keepsScope =
+      node === body || (direct && (ts.isVariableStatement(node) || ts.isVariableDeclarationList(node)));
+    ts.forEachChild(node, (child) => visit(child, keepsScope));
+  })(body, true);
+  return declared;
+}
+
+function bindsName(binding: Node, name: string): boolean {
+  if (ts.isIdentifier(binding)) return binding.text === name;
+  if (!ts.isObjectBindingPattern(binding) && !ts.isArrayBindingPattern(binding)) return false;
+  return binding.elements.some((element) => ts.isBindingElement(element) && bindsName(element.name, name));
+}
+
+// Whether the constructor body assigns `name` or declares another binding with that name. A nested
+// function that declares its own `name` is skipped: nothing inside it touches the constructor's.
 function rebinds(body: Node, name: string): boolean {
   let found = false;
   (function visit(node: Node): void {
     if (found) return;
+    if (node !== body && shadows(node, name)) return;
     const parent = node.parent;
     if (ts.isIdentifier(node) && node.text === name) {
       const declared =
