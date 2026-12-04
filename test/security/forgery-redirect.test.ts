@@ -100,3 +100,30 @@ test('Remix, Next.js and NestJS redirects are recognised without installed types
     [3],
   );
 });
+
+test('open-redirect keeps host-allowlisted URL.href and URL.toString() quiet but flags unguarded or mutated URLs', () => {
+  const source = [
+    'app.get("/r1", (req, res) => {',
+    '  const target = new URL(String(req.query.next));',
+    '  if (!new Set(["app.example.com"]).has(target.hostname)) return res.status(400).end();',
+    '  res.redirect(target.toString());',
+    '});',
+    'app.get("/r2", (req, res) => {',
+    '  const target = new URL(String(req.query.next));',
+    '  if (!["app.example.com"].includes(target.hostname)) return res.status(400).end();',
+    '  res.redirect(target.href);',
+    '});',
+    'app.get("/bad", (req, res) => {',
+    '  const target = new URL(String(req.query.next));',
+    '  if (!new Set(["app.example.com"]).has(target.hostname)) return res.status(400).end();',
+    '  target.hostname = String(req.query.override);',
+    '  res.redirect(target.href);',
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    lintWithoutTypes(source)
+      .filter((finding: LocatedFinding) => finding.ruleId === ruleId)
+      .map((finding: LocatedFinding) => finding.line),
+    [15],
+  );
+});

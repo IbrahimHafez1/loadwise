@@ -230,3 +230,36 @@ test('NestJS HttpService requests with a query URL are reported without installe
     [5],
   );
 });
+
+test('ssrf-request-url keeps host-allowlisted URL.href, URL.toString(), String(url) and `${url}` quiet', () => {
+  const source = [
+    "import axios from 'axios';",
+    "const allowedHosts = new Set(['api.example.com', 'cdn.example.com']);",
+    'app.get("/p1", async (req, res) => {',
+    '  const target = new URL(String(req.query.url));',
+    '  if (!allowedHosts.has(target.hostname)) return res.status(400).end();',
+    '  console.log(target.toString());',
+    '  await axios.get(target.toString(), { maxRedirects: 0 });',
+    '  await axios.get(target.href, { maxRedirects: 0 });',
+    '  await axios.get(String(target), { maxRedirects: 0 });',
+    '  await axios.get(`${target}`, { maxRedirects: 0 });',
+    '});',
+    'app.get("/bad1", async (req, res) => {',
+    '  const target = new URL(String(req.query.url));',
+    '  if (!allowedHosts.has(target.hostname)) return res.status(400).end();',
+    '  target.hostname = String(req.query.override);',
+    '  await axios.get(target.href, { maxRedirects: 0 });',
+    '});',
+    'app.get("/bad2", async (req, res) => {',
+    '  const target = new URL(String(req.query.url));',
+    '  const other = new URL(String(req.query.other));',
+    '  if (!allowedHosts.has(target.hostname)) return res.status(400).end();',
+    '  await axios.get(other.href, { maxRedirects: 0 });',
+    '});',
+  ].join('\n');
+  const result = lintWithoutTypes(source).filter((finding: LocatedFinding) => finding.ruleId === ruleId);
+  assert.deepEqual(
+    result.map((finding: LocatedFinding) => finding.line),
+    [16, 22],
+  );
+});

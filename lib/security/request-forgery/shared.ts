@@ -1,6 +1,7 @@
 // Helpers shared by the request-forgery rules: argument and option lookup, response receivers, hop
 // tiering, and the validation evidence that keeps a traced value quiet.
 import { ts } from '../../performance/engine/compiler.js';
+import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom, stripExpression as strip } from '../bindings.js';
 import { isLiteralList } from '../pg-identifier-guards.js';
 import { isGuardedByCondition, isReassigned } from '../taint/guards.js';
@@ -397,6 +398,29 @@ function isProjectValidated(
 const hostFields = new Set(['hostname', 'host', 'origin']);
 const urlValueProperties = new Set([...hostFields, 'href', 'protocol', 'port', 'pathname', 'search', 'hash']);
 
+function isNonEscapingUrlRead(node: Identifier, checker: CheckerAdapter): boolean {
+  const parent = node.parent;
+  if (ts.isPropertyAccessExpression(parent) && parent.expression === node) {
+    if (urlValueProperties.has(parent.name.text)) return true;
+    const call = parent.parent;
+    return (
+      parent.name.text === 'toString' &&
+      ts.isCallExpression(call) &&
+      call.expression === parent &&
+      call.arguments.length === 0
+    );
+  }
+  if (
+    ts.isCallExpression(parent) &&
+    parent.arguments.length === 1 &&
+    parent.arguments[0] === node &&
+    isUnshadowedGlobal(strip(parent.expression), 'String', checker)
+  )
+    return true;
+  if (ts.isTemplateSpan(parent) && parent.expression === node) return true;
+  return false;
+}
+
 function urlReferenceEscapes(sink: Node, target: Identifier, checker: CheckerAdapter): boolean {
   const scope = scopeOf(sink);
   const declaration = checker.getSymbolAtLocation(target)?.valueDeclaration;
@@ -408,12 +432,30 @@ function urlReferenceEscapes(sink: Node, target: Identifier, checker: CheckerAda
     (function visit(node: Node): boolean | undefined {
       if (node.getStart() >= sinkStart) return false;
       if (node !== declaredName && ts.isIdentifier(node) && sameValue(node, target, checker)) {
-        const parent = node.parent;
-        return !ts.isPropertyAccessExpression(parent) || !urlValueProperties.has(parent.name.text);
+        return !isNonEscapingUrlRead(node, checker);
       }
       return ts.forEachChild(node, visit);
     })(scope),
   );
+}
+
+function unwrapUrlString(expression: Expression, checker: CheckerAdapter): Expression {
+  const value = strip(expression);
+  if (ts.isPropertyAccessExpression(value) && value.name.text === 'href') return value.expression;
+  if (ts.isCallExpression(value)) {
+    const callee = strip(value.expression);
+    if (value.arguments.length === 0 && ts.isPropertyAccessExpression(callee) && callee.name.text === 'toString')
+      return callee.expression;
+    if (value.arguments.length === 1 && isUnshadowedGlobal(callee, 'String', checker)) return value.arguments[0];
+  }
+  if (
+    ts.isTemplateExpression(value) &&
+    value.head.text === '' &&
+    value.templateSpans.length === 1 &&
+    value.templateSpans[0].literal.text === ''
+  )
+    return value.templateSpans[0].expression;
+  return expression;
 }
 
 function isAllowedHost(
@@ -424,7 +466,12 @@ function isAllowedHost(
   acceptsCollection?: (condition: CallExpression, checker: CheckerAdapter) => boolean,
 ): boolean {
   const { checker } = context;
-  const target = stableIdentifier(expression, sink, checker, !hostOnly);
+  const target = stableIdentifier(
+    hostOnly ? expression : unwrapUrlString(expression, checker),
+    sink,
+    checker,
+    !hostOnly,
+  );
   if (!target) return false;
   if (!hostOnly) {
     const parsed = strip(constantDeclaration(target, checker)?.initializer);

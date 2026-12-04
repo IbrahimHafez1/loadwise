@@ -4,7 +4,7 @@
 // project syntax, so it applies the same with or without types.
 import { ts } from '../../performance/engine/compiler.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import { stringConversionOperand } from '../pg-identifier-guards.js';
+import { staticAccessPath, stringConversionOperand } from '../pg-identifier-guards.js';
 import { filenameValidation, excludedFilenameParts, excludesFilenamePart } from './filename-guard.js';
 import { sinkValidation } from './sink-alphabets.js';
 import type {
@@ -57,11 +57,14 @@ function equalityKind(operator: SyntaxKind): 'equal' | 'unequal' | undefined {
     return 'unequal';
 }
 
-// The guarded value is `name`, or `String(name)`, and nothing else.
-function createSubject(symbol: SymbolAdapter, checker: CheckerAdapter): SubjectTest {
+// The guarded value is `root[.path]`, or `String(root[.path])`, and nothing else.
+function createSubject(symbol: SymbolAdapter, path: readonly string[], checker: CheckerAdapter): SubjectTest {
   return (node) => {
     const value = unwrapExpression(stringConversionOperand(node, checker) ?? node);
-    return ts.isIdentifier(value) && checker.getSymbolAtLocation(value) === symbol;
+    const access = staticAccessPath(value);
+    if (!access || access.path.length !== path.length) return false;
+    if (checker.getSymbolAtLocation(access.root) !== symbol) return false;
+    return access.path.every((segment, index) => segment === path[index]);
   };
 }
 
@@ -362,28 +365,31 @@ function rewriteScope(declaration: Node, useBody: Node): Node {
   return ts.isParameter(current) ? current.parent : useBody;
 }
 
-// The use of `identifier` runs only after a guard pinned its value, and the value is not rewritten
+// The use of `subject` runs only after a guard pinned its value, and the value is not rewritten
 // in the function.
 function isGuardedUse(
-  identifier: Identifier,
+  subject: Expression,
   use: Node,
   checker: CheckerAdapter,
   filename?: boolean,
   sinkKind?: SinkKind,
 ): boolean {
-  const symbol = checker.getSymbolAtLocation(identifier);
+  const access = staticAccessPath(subject);
+  if (!access) return false;
+  const symbol = checker.getSymbolAtLocation(access.root);
   const declaration = symbol?.valueDeclaration;
   if (!declaration || !isStableDeclaration(declaration)) return false;
   const fn = ts.findAncestor(use, ts.isFunctionLike);
   const body = fn && 'body' in fn ? fn.body : undefined;
   if (!fn || !body) return false;
   const guard: Guard = {
-    name: identifier.text,
+    name: access.path.length ? `${access.root.text}.${access.path.join('.')}` : access.root.text,
     checker,
-    isSubject: createSubject(symbol, checker),
+    isSubject: createSubject(symbol, access.path, checker),
     filename,
     sinkKind,
   };
+  const checkProperties = access.path.length > 0;
   // The guard is looked for first: the rewrite check walks the whole function, and most uses have
   // no guard.
   for (let child = use, parent = use.parent; parent && child !== fn; child = parent, parent = parent.parent) {
@@ -396,7 +402,7 @@ function isGuardedUse(
         (node) => rejects(node, guard),
       )
     )
-      return !isReassigned(rewriteScope(declaration, body), symbol, checker);
+      return !isReassigned(rewriteScope(declaration, body), symbol, checker, checkProperties);
   }
   if (
     filename &&
@@ -404,7 +410,7 @@ function isGuardedUse(
       isGuardedByCondition(use, (condition, truth) => excludesFilenamePart(condition, truth, part, guard.isSubject)),
     )
   )
-    return !isReassigned(rewriteScope(declaration, body), symbol, checker);
+    return !isReassigned(rewriteScope(declaration, body), symbol, checker, checkProperties);
   return false;
 }
 

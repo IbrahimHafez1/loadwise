@@ -588,3 +588,38 @@ test('GraphQL resolver: the parent parameter is not a source, only args is', () 
     [8],
   );
 });
+
+test('taint guards recognise allowlist and equality checks on stable member expressions', () => {
+  const guarded = [
+    "import { exec } from 'node:child_process';",
+    "const allowedDirs = ['logs', 'tmp'];",
+    "const allowedThemes = new Set(['light', 'dark']);",
+    'app.get("/a", (req, res) => {',
+    '  if (allowedDirs.includes(req.query.dir as string)) exec(`ls ${req.query.dir}`);',
+    '  if (req.query.dir === "logs") exec(`ls ${req.query.dir}`);',
+    '  if (allowedThemes.has(req.body.theme)) app.locals.theme = req.body.theme;',
+    '  if (!allowedThemes.has(req.body.theme2)) return res.status(400).end();',
+    '  app.locals.theme2 = req.body.theme2;',
+    '  if (req.body.theme3 === "dark") app.locals.theme3 = req.body.theme3;',
+    '  res.end();',
+    '});',
+    'app.get("/bad", (req, res) => {',
+    '  if (allowedDirs.includes(req.query.dir as string)) exec(`ls ${req.query.other}`);',
+    '  if (allowedDirs.includes(req.query.dir as string)) {',
+    '    req.query.dir = req.body.x;',
+    '    exec(`ls ${req.query.dir}`);',
+    '  }',
+    '  res.end();',
+    '});',
+  ].join('\n');
+  const findings = secRules(guarded);
+  const commandFindings = findings.filter((finding) => finding.ruleId === 'command-injection' && !finding.contextual);
+  const trustFindings = findings.filter(
+    (finding) => finding.ruleId === 'trust-boundary-violation' && !finding.contextual,
+  );
+  assert.deepEqual(
+    commandFindings.map((finding) => finding.line),
+    [14, 17],
+  );
+  assert.deepEqual(trustFindings, []);
+});
