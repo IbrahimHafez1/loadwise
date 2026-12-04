@@ -47,7 +47,9 @@ const usage = `Usage: loadwise perf db [options]
 
 Inspects a live or staging database read-only. The connection comes from an environment variable, never a flag:
 DATABASE_URL (or the variable named by --url-env), else DB_HOST, DB_PORT, DB_USER|DB_USERNAME, DB_PASSWORD and
-DB_NAME|DB_DATABASE. The driver is the project's own pg, mysql2 or mongodb package.
+DB_NAME|DB_DATABASE. The driver is the project's own pg, mysql2 or mongodb package. For MySQL without TLS,
+DB_ALLOW_PUBLIC_KEY_RETRIEVAL=1 lets mysql2 fetch the server's public key (a man-in-the-middle can then read the
+password); prefer TLS.
 
 Options:
   --url-env NAME              Variable holding the connection URL (default DATABASE_URL)

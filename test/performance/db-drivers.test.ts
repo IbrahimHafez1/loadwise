@@ -5,7 +5,30 @@ import test from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import type { TestContext } from 'node:test';
 import { createRequire } from 'node:module';
-import { DbUsageError, resolveConnection, loadDriver, findProjectRoot } from '../../lib/performance/db/drivers.js';
+import {
+  DbUsageError,
+  resolveConnection,
+  loadDriver,
+  findProjectRoot,
+  connect,
+} from '../../lib/performance/db/drivers.js';
+import type { MysqlDriver } from '../../lib/performance/types/db-connection.js';
+
+type MysqlSettings = Parameters<MysqlDriver['createConnection']>[0];
+
+const mysqlParts = { DB_HOST: 'h', DB_PORT: '3306', DB_USER: 'u', DB_PASSWORD: 'p', DB_NAME: 'app' };
+
+function fakeMysql(failure?: unknown) {
+  const calls: MysqlSettings[] = [];
+  const driver: MysqlDriver = {
+    createConnection: async (settings) => {
+      calls.push(settings);
+      if (failure !== undefined) throw failure;
+      return { query: async () => [[], undefined], end: async () => {}, destroy: () => {} };
+    },
+  };
+  return { driver, calls };
+}
 
 const sentinelUrl = 'postgresql://sentinel_user:sentinel_password@sentinel-host:5432/shop';
 
@@ -129,4 +152,51 @@ test('a missing driver is a usage error naming the package', (t) => {
         "`pg` is not installed in this project. `db` uses the project's own driver; install it there or run from the project root.",
   );
   assert.throws(() => loadDriver('mysql', root), /`mysql2` is not installed/);
+});
+
+test('passes allowPublicKeyRetrieval to mysql2 only when DB_ALLOW_PUBLIC_KEY_RETRIEVAL=1', async () => {
+  const cases: [optIn: string | undefined, expected: boolean][] = [
+    [undefined, false],
+    ['0', false],
+    ['true', false],
+    ['1', true],
+  ];
+  for (const [optIn, expected] of cases) {
+    const env = optIn === undefined ? mysqlParts : { ...mysqlParts, DB_ALLOW_PUBLIC_KEY_RETRIEVAL: optIn };
+    const { driver, calls } = fakeMysql();
+    await connect(driver, resolveConnection({ env }));
+    assert.equal('allowPublicKeyRetrieval' in calls[0], expected, `opt-in value ${String(optIn)}`);
+    if (expected) assert.equal(calls[0].allowPublicKeyRetrieval, true);
+  }
+  const { driver, calls } = fakeMysql();
+  await connect(
+    driver,
+    resolveConnection({ env: { DATABASE_URL: 'mysql://u:p@h/app', DB_ALLOW_PUBLIC_KEY_RETRIEVAL: '1' } }),
+  );
+  assert.deepEqual(calls[0], {
+    uri: 'mysql://u:p@h/app',
+    allowPublicKeyRetrieval: true,
+    connectTimeout: 10_000,
+    multipleStatements: false,
+  });
+});
+
+test('a refused public key retrieval explains TLS, the opt-in and the risk', async () => {
+  const refusal = Object.assign(new Error('Authentication requires secure connection'), {
+    code: 'PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED',
+  });
+  await assert.rejects(
+    connect(fakeMysql(refusal).driver, resolveConnection({ env: mysqlParts })),
+    (error) =>
+      error instanceof DbUsageError &&
+      /Connect with TLS \(preferred\)/.test(error.message) &&
+      /DB_ALLOW_PUBLIC_KEY_RETRIEVAL=1/.test(error.message) &&
+      /\?allowPublicKeyRetrieval=true/.test(error.message) &&
+      /man-in-the-middle/.test(error.message),
+  );
+  const other = Object.assign(new Error('Access denied'), { code: 'ER_ACCESS_DENIED_ERROR' });
+  await assert.rejects(
+    connect(fakeMysql(other).driver, resolveConnection({ env: mysqlParts })),
+    (error) => error === other,
+  );
 });
