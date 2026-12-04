@@ -415,6 +415,7 @@ function stateSetterCalledBy(call: CallExpression, checker: CheckerAdapter): Sta
 
 export {
   assignedIdentifiers,
+  isLoopStatement,
   isReboundBeforeReaction,
   isReboundOnlyFurtherAlong,
   isStableBinding,

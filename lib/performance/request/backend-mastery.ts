@@ -19,24 +19,17 @@ import { createReferenceChecks } from '../engine/reference-checks.js';
 import { topLevelSelectStar } from './sql-select-star.js';
 import type {
   CallExpression,
-  DoStatement,
   Expression,
-  ForInStatement,
-  ForOfStatement,
-  ForStatement,
   Identifier,
   Node,
   ObjectLiteralExpression,
   PropertyAccessExpression,
   VariableDeclaration,
-  WhileStatement,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
-import { isLoopStatement } from '../../shared/analysis/ast-helpers.js';
-
-type StatementLoop = ForStatement | ForOfStatement | ForInStatement | WhileStatement | DoStatement;
+import { isLoopStatement, type LoopStatement } from '../../shared/analysis/ast-helpers.js';
 
 /**
  * The call a query chain starts at, with the proxy methods (`session`, `lean`, ...) the chain went
@@ -196,7 +189,7 @@ function collectAssignedNames(node: Node, names: Set<string>): void {
 
 // A variable the loop reassigns and the request reads (a cursor, a token) carries one iteration
 // into the next.
-function readsLoopCarriedValue(call: CallExpression, loop: StatementLoop): boolean {
+function readsLoopCarriedValue(call: CallExpression, loop: LoopStatement): boolean {
   const assigned = new Set<string>();
   collectAssignedNames(loop.statement, assigned);
   return [...assigned].some((name) => call.arguments.some((argument) => mentionsIdentifier(argument, name)));

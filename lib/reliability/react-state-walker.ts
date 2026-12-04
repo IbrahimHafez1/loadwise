@@ -38,7 +38,7 @@ import {
   settlementMayThrowBeforeEffect,
 } from './react-state-order.js';
 import type { ExclusiveBranches } from './react-state-order.js';
-import { mayThrow } from './react-state-setter.js';
+import { isLoopStatement, mayThrow } from './react-state-setter.js';
 import {
   addExit,
   exitPaths,
@@ -75,7 +75,6 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter } from '../shared/types.js';
-import { isLoopStatement } from '../shared/analysis/ast-helpers.js';
 
 // --- react-state-mutated-in-place ---
 

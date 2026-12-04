@@ -1,9 +1,9 @@
 // The paths running code can take: what each one holds, and where a jump carries it.
 import { ts } from '../performance/engine/compiler.js';
 import { unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { isLoopStatement } from './react-state-setter.js';
 import type { CaseValue } from './switch-fallthrough.js';
 import type { IterationStatement, Node } from 'typescript';
-import { isLoopStatement } from '../shared/analysis/ast-helpers.js';
 
 // What a path has changed so far, and which values of the running `switch` can be on it.
 interface Path {
