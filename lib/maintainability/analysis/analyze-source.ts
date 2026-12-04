@@ -13,6 +13,7 @@ import { checkUnusedBindings } from '../unused/unused-bindings.js';
 import { checkStrayConsole } from '../quality/stray-console.js';
 import { checkDeprecatedApis } from '../quality/deprecated-apis.js';
 import { checkTypeSafetyHygiene } from '../quality/type-safety-hygiene.js';
+import { locateDiagnostic, remainingSyntaxFailures } from '../../shared/analysis/valid-javascript.js';
 import type {
   DiskFacts,
   AnalysisOptions,
@@ -66,7 +67,7 @@ function analyzeSource(
   const disk: DiskFacts = options.disk?.size === undefined ? { size: Buffer.byteLength(text) } : options.disk;
   const filename = path.join(root, file);
   const source = ts.createSourceFile(filename, text, ts.ScriptTarget.Latest, true);
-  const errors = source.parseDiagnostics ?? [];
+  const errors = remainingSyntaxFailures(filename, source.parseDiagnostics ?? [], locateDiagnostic, text);
   if (errors.length) {
     // One broken file, such as a deliberately invalid fixture, must not cost the report on the rest
     // of the project. Its imports are still read from the recovered tree, so the modules it uses

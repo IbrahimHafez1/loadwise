@@ -1,0 +1,129 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import ts from 'typescript';
+
+/** Where a compiler diagnostic points: an offset, or a zero-based line and character. */
+type DiagnosticPosition = number | { line: number; character: number };
+
+interface LocatedFailure {
+  code: number;
+  position: DiagnosticPosition;
+}
+
+const javaScript = /\.[cm]?jsx?$/i;
+// The compiler parses every file as strict code, so it rejects the legacy octal forms a sloppy-mode
+// script may use: `0777`, `08`, and octal or `\8` escapes in a string.
+const legacyOctalCodes = new Set([1121, 1487, 1488, 1489]);
+
+function readSource(filename: string): string {
+  try {
+    return fs.readFileSync(filename, 'utf8');
+  } catch {
+    return '';
+  }
+}
+
+// Clamped to the line, since a position from another compiler may count characters differently.
+function offsetOf(source: ts.SourceFile, { line, character }: { line: number; character: number }): number {
+  const lineStarts = source.getLineStarts();
+  const lineEnd = lineStarts[line + 1] ?? source.text.length;
+  return Math.min((lineStarts[line] ?? source.text.length) + character, lineEnd);
+}
+
+function isJSDocNode(node: ts.Node): boolean {
+  return node.kind >= ts.SyntaxKind.FirstJSDocNode && node.kind <= ts.SyntaxKind.LastJSDocNode;
+}
+
+// The nodes and tokens that hold `offset`, outermost first. A JSDoc comment ends the walk.
+function ancestorsAt(source: ts.SourceFile, offset: number): ts.Node[] {
+  const ancestors: ts.Node[] = [];
+  let node: ts.Node | undefined = source;
+  while (node) {
+    ancestors.push(node);
+    if (isJSDocNode(node)) break;
+    node = node
+      .getChildren(source)
+      .find((child) => child.pos <= offset && (offset < child.end || child.kind === ts.SyntaxKind.EndOfFileToken));
+  }
+  return ancestors;
+}
+
+function insideComment(source: ts.SourceFile, token: ts.Node, offset: number): boolean {
+  if (isJSDocNode(token)) return true;
+  if (offset >= token.getStart(source)) return false;
+  const comments = ts.getLeadingCommentRanges(source.text, token.pos) ?? [];
+  return comments.some(({ pos, end }) => pos <= offset && offset < end);
+}
+
+function hasUseStrictDirective(statements: readonly ts.Statement[]): boolean {
+  for (const statement of statements) {
+    if (!ts.isExpressionStatement(statement) || !ts.isStringLiteral(statement.expression)) return false;
+    if (statement.expression.text === 'use strict') return true;
+  }
+  return false;
+}
+
+function entersStrictCode(node: ts.Node): boolean {
+  if (ts.isClassLike(node)) return true;
+  if (ts.isSourceFile(node)) return hasUseStrictDirective(node.statements);
+  return ts.isBlock(node) && ts.isFunctionLike(node.parent) && hasUseStrictDirective(node.statements);
+}
+
+function nearestPackageIsModule(filename: string): boolean {
+  let folder = path.dirname(path.resolve(filename));
+  for (;;) {
+    const manifest = path.join(folder, 'package.json');
+    if (fs.existsSync(manifest)) {
+      try {
+        const manifestFields: { type?: unknown } | null = JSON.parse(readSource(manifest));
+        return manifestFields?.type === 'module';
+      } catch {
+        return false;
+      }
+    }
+    const parent = path.dirname(folder);
+    if (parent === folder) return false;
+    folder = parent;
+  }
+}
+
+// Node runs `.cjs` files, and `.js` files outside a `"type": "module"` package that have no
+// `import` or `export`, as scripts; everything else is an ES module, which is always strict.
+function isModuleCode(filename: string, source: ts.SourceFile): boolean {
+  if (/\.cjs$/i.test(filename)) return false;
+  if (/\.mjs$/i.test(filename)) return true;
+  return ts.isExternalModule(source) || nearestPackageIsModule(filename);
+}
+
+/**
+ * The syntax diagnostics that still mean a JavaScript file is invalid. The others are a malformed type
+ * inside a JSDoc comment, which the native compiler reports as a syntax error, and a legacy octal form
+ * in sloppy-mode code, which the compiler rejects because it treats every file as strict.
+ * Other files keep every diagnostic.
+ */
+function remainingSyntaxFailures<Failure>(
+  filename: string,
+  failures: readonly Failure[],
+  locate: (failure: Failure) => LocatedFailure,
+  text?: string,
+): Failure[] {
+  if (!failures.length || !javaScript.test(filename)) return [...failures];
+  const source = ts.createSourceFile(filename, text ?? readSource(filename), ts.ScriptTarget.Latest, true);
+  let moduleCode: boolean | undefined;
+  return failures.filter((failure) => {
+    const { code, position } = locate(failure);
+    const offset = typeof position === 'number' ? position : offsetOf(source, position);
+    const ancestors = ancestorsAt(source, offset);
+    const token = ancestors[ancestors.length - 1];
+    if (insideComment(source, token, offset)) return false;
+    if (!legacyOctalCodes.has(code) || !(ts.isStringLiteral(token) || ts.isNumericLiteral(token))) return true;
+    moduleCode ??= isModuleCode(filename, source);
+    return moduleCode || ancestors.some(entersStrictCode);
+  });
+}
+
+function locateDiagnostic({ code, start }: ts.Diagnostic): LocatedFailure {
+  return { code, position: start ?? 0 };
+}
+
+export { locateDiagnostic, remainingSyntaxFailures };

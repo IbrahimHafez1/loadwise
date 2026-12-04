@@ -31,6 +31,7 @@ import { noteFlowSkips, recordUnparsedFile } from '../shared/reporting/flow-skip
 import { withCallNameInventory } from '../shared/analysis/caller-name-inventory.js';
 import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } from '../shared/workspaces.js';
 import { existingRootFiles } from '../shared/config-root-files.js';
+import { locateDiagnostic, remainingSyntaxFailures } from '../shared/analysis/valid-javascript.js';
 import { packageNameOf } from '../shared/system/text-helpers.js';
 import type {
   CompilerHost,
@@ -384,7 +385,12 @@ function scanProgram({
     const source = program.getSourceFile(filename);
     if (!source) throw new Error('Unable to load source: ' + filename);
     if (localFiles.has(source)) continue;
-    const syntaxErrors = program.getSyntacticDiagnostics(source);
+    const syntaxErrors = remainingSyntaxFailures(
+      source.fileName,
+      program.getSyntacticDiagnostics(source),
+      locateDiagnostic,
+      source.text,
+    );
     const file = relativeToWorkingDirectory(source.fileName);
     // Without a list to record skips in (watch mode), invalid input still surfaces as an error.
     if (syntaxErrors.length) {

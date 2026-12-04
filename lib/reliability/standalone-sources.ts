@@ -11,6 +11,7 @@ import { isVendoredMinified } from '../shared/analysis/execution-context.js';
 import { isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import { checkSwallowedErrors, swallowedErrorApplies } from './swallowed-errors.js';
 import { recordUnparsedFile } from '../shared/reporting/flow-skips.js';
+import { locateDiagnostic, remainingSyntaxFailures } from '../shared/analysis/valid-javascript.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
 import { normalizeSlashes, relativePosix } from '../shared/system/posix-path.js';
 
@@ -68,7 +69,12 @@ function checkStandaloneFile(absolute: string, skippedFiles: SkippedFile[]): Fin
     true,
   );
   const relative = normalizeSlashes(relativeToProject(absolute));
-  const diagnostics = sourceFile.parseDiagnostics ?? [];
+  const diagnostics = remainingSyntaxFailures(
+    absolute,
+    sourceFile.parseDiagnostics ?? [],
+    locateDiagnostic,
+    sourceFile.text,
+  );
   if (diagnostics.length) {
     if (!withSyntax(bundled, () => swallowedErrorApplies(sourceFile, relative))) return [];
     const file = relativePosix(process.cwd(), absolute);
