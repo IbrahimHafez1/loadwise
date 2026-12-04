@@ -5,6 +5,7 @@
 
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import type { SpawnSyncReturns } from 'node:child_process';
 import type { Finding } from '../lib/shared/types.js';
 import { packageRoot } from '../lib/shared/package-root.js';
 import { parseJsonFile } from '../lib/shared/system/read-json.js';
@@ -77,6 +78,10 @@ function difference(left: ReadonlySet<string>, right: ReadonlySet<string>): Pars
 const normalizeList = (value: unknown): string =>
   JSON.stringify(Array.isArray(value) ? value.map((entry) => JSON.stringify(entry)).sort() : (value ?? null));
 
+// The two engines word a parse failure differently, so skipped files are compared by file alone.
+const skippedFileNames = (value: unknown): unknown =>
+  Array.isArray(value) ? value.map((entry) => (typeof entry?.file === 'string' ? entry.file : entry)) : value;
+
 // A scan that skips a file it cannot parse exits 2 but still reports every other file, so it is
 // compared too; the skipped lists must then match like the findings do.
 function completedExit(run: EngineRun): boolean {
@@ -124,7 +129,9 @@ function compareRuns(jsRun: EngineRun, nativeRun: EngineRun, requireScannedFiles
   const onlyJs = difference(jsKeys, nativeKeys);
   const onlyNative = difference(nativeKeys, jsKeys);
   const scannedDiffers = jsRun.result.scannedFiles !== nativeRun.result.scannedFiles;
-  const skippedDiffers = normalizeList(jsRun.result.skippedFiles) !== normalizeList(nativeRun.result.skippedFiles);
+  const skippedDiffers =
+    normalizeList(skippedFileNames(jsRun.result.skippedFiles)) !==
+    normalizeList(skippedFileNames(nativeRun.result.skippedFiles));
   const same = !onlyJs.length && !onlyNative.length && !scannedDiffers && !skippedDiffers;
   return { kind: same ? 'same' : 'different', onlyJs, onlyNative, scannedDiffers, skippedDiffers };
 }
@@ -176,10 +183,18 @@ function runEngine(projectDir: string, engine: string, command: string): EngineR
     timeout: RUN_TIMEOUT_MS,
     maxBuffer: MAX_OUTPUT_BYTES,
   });
+  return engineRunOf(engine, spawned);
+}
+
+function engineRunOf(
+  engine: string,
+  spawned: Pick<SpawnSyncReturns<string>, 'error' | 'status' | 'stdout' | 'stderr'>,
+): EngineRun {
   const timedOut = spawned.error ? `${engine} engine: ${spawned.error.message}` : '';
   const stderrFirstLine = timedOut || (spawned.stderr ?? '').split(/\r?\n/).find((line) => line.trim()) || '';
   const exitCode = spawned.error ? NOT_COMPARABLE_EXIT_CODE : spawned.status;
-  const result = exitCode === NOT_COMPARABLE_EXIT_CODE ? null : parseJson(spawned.stdout ?? '');
+  // A scan that skipped files exits 2 yet still prints its report; the report decides comparability.
+  const result = spawned.error ? null : parseJson(spawned.stdout ?? '');
   return { exitCode, stderrFirstLine, result };
 }
 
@@ -212,4 +227,4 @@ function main(argv: readonly string[]): number {
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename)
   process.exitCode = main(process.argv.slice(2));
 
-export { compareRuns };
+export { compareRuns, engineRunOf };

@@ -17,8 +17,8 @@ import { spawnSync } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { spawnCaptured } from './bounded-spawn.js';
 import { countBy, newEntries } from './count-delta.js';
-import { newTypeErrors } from './fix-sweep-types.js';
-import type { AppliedChange, NewTypeError } from './fix-sweep-types.js';
+import { diffHunks, newTypeErrors, originalLine } from './fix-sweep-types.js';
+import type { AppliedChange, Hunk, NewTypeError } from './fix-sweep-types.js';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
 import { parseJsonFile } from '../lib/shared/system/read-json.js';
 
@@ -234,16 +234,42 @@ function skippedFixes(report: FixReport): SkippedFix[] {
   }));
 }
 
+// Each checker's change lines count lines of the file as the earlier checkers left it. The type
+// check attributes errors by lines of the original text, so they are mapped back before use.
+function inOriginalLines(
+  finding: ReportedFinding,
+  root: string,
+  earlierHunks: ReadonlyMap<string, Hunk[]>,
+): ReportedFinding {
+  if (!finding.fix) return finding;
+  const changes = finding.fix.changes.map((change) => {
+    const hunks = earlierHunks.get(path.resolve(root, change.file));
+    return hunks ? { ...change, line: originalLine(change.line, hunks) } : change;
+  });
+  return { ...finding, fix: { ...finding.fix, changes } };
+}
+
 // The checkers are fixed one at a time: `loadwise fix` refuses every edit when one selected checker
 // cannot run, which would hide the fixes of the others.
-async function fixEachChecker(copyDir: string, verifyTypes: boolean, notes: string[]): Promise<FixReport> {
+async function fixEachChecker(
+  copyDir: string,
+  verifyTypes: boolean,
+  notes: string[],
+  originalOf: (file: string) => string | undefined,
+): Promise<FixReport> {
   const combined: FixReport = { applied: [], manual: [], pendingReview: [], notApplied: [] };
+  const editedFiles = new Set<string>();
   for (const checker of CHECKERS) {
     const args = ['fix', '.', '--all', checker, '--json', ...(verifyTypes ? [] : ['--no-verify-types'])];
+    const earlierHunks = new Map([...editedFiles].map((file) => [file, diffHunks(originalOf(file), file)]));
     try {
       const { report: fix, status } = await runLoadwise<Partial<FixReport>>(args, copyDir);
       if (status !== 0) notes.push(`loadwise fix ${checker} exited ${status}`);
-      combined.applied.push(...(fix.applied ?? []));
+      const applied = (fix.applied ?? []).map((finding) => inOriginalLines(finding, copyDir, earlierHunks));
+      for (const change of applied.flatMap((finding) => finding.fix?.changes ?? [])) {
+        editedFiles.add(path.resolve(copyDir, change.file));
+      }
+      combined.applied.push(...applied);
       combined.manual.push(...(fix.manual ?? []));
       combined.pendingReview.push(...(fix.pendingReview ?? []));
       combined.notApplied.push(...(fix.notApplied ?? []));
@@ -294,16 +320,16 @@ async function sweepCopy(repoDir: string, copyDir: string, verifyTypes: boolean,
   copyTrackedFiles(repoDir, copyDir);
   const before = await runLoadwise<CheckReport>(['check', '.', '--json'], copyDir);
   const baseline = findingBaseline(checkFindings(before.report), copyDir);
-  const fix = await fixEachChecker(copyDir, verifyTypes, sweep.notes);
+  const originalOf = (file: string) => {
+    const original = path.join(repoDir, path.relative(copyDir, file));
+    return fs.existsSync(original) ? original : undefined;
+  };
+  const fix = await fixEachChecker(copyDir, verifyTypes, sweep.notes, originalOf);
   sweep.applied = tally(fix.applied);
   sweep.pendingReview = tally(fix.pendingReview);
   sweep.manual = fix.manual.length;
   sweep.skippedFixes = skippedFixes(fix);
   const changes = appliedChanges(fix.applied, copyDir);
-  const originalOf = (file: string) => {
-    const original = path.join(repoDir, path.relative(copyDir, file));
-    return fs.existsSync(original) ? original : undefined;
-  };
   const types = newTypeErrors(copyDir, changes, originalOf);
   sweep.newTypeErrors = types.newErrors;
   sweep.notes.push(...types.notes);

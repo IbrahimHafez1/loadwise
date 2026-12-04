@@ -272,7 +272,7 @@ async function scanProjectSources(
   const sourcesWatched = isEditorWatchSecurity() && !filesOnly && !values.fix;
   const result: SourceScan['result'] =
     (filesOnly && !inferredFiles) || sourcesWatched
-      ? { scannedFiles: 0, findings: [], engine: 'js' }
+      ? { scannedFiles: 0, findings: [], engine: values.sourceEngine === 'native' ? 'native' : 'js' }
       : await analyzeWithEngine(
           {
             project: inferredFiles ? [] : (workspace?.configs ?? values.project),
@@ -332,7 +332,12 @@ function assertBaselineAndScopeCompatible(
 // loading the compiler.
 function printEmptyChangedScope(values: SecurityFlags, scope: ChangedScope | undefined, format: string) {
   if (!scope || scope.changedLines.size || values.online || !['text', 'json'].includes(format)) return false;
-  console.log(format === 'json' ? '{"scannedFiles":0,"findings":[]}' : 'No changed JavaScript or TypeScript files.');
+  const engine = values.sourceEngine === 'native' ? 'native' : 'js';
+  console.log(
+    format === 'json'
+      ? JSON.stringify({ scannedFiles: 0, findings: [], engine })
+      : 'No changed JavaScript or TypeScript files.',
+  );
   return true;
 }
 

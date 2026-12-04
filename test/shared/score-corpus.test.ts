@@ -487,14 +487,14 @@ test('incomplete corpus scans are excluded from recall and fail precision/write 
   assert.ok(errors.mock.calls.length > 0);
 });
 
-test('formatTimings prints one row per repo with each pillar and the total wall time', () => {
+test('formatTimings prints one row per repo with each pillar and the summed scan time', () => {
   const text = formatTimings([
     { repo: 'medusa', pillar: 'perf', ms: 1200 },
     { repo: 'cal.com', pillar: 'sec', ms: 40 },
     { repo: 'medusa', pillar: 'rel', ms: 300 },
   ]);
   const [header, first, second] = text.split('\n');
-  assert.match(header, /^wall ms\s+perf\s+rel\s+maint\s+sec\s+a11y\s+total$/);
+  assert.match(header, /^wall ms\s+perf\s+rel\s+maint\s+sec\s+a11y\s+sum$/);
   assert.match(first, /^cal\.com\s+-\s+-\s+-\s+40\s+-\s+40$/);
   assert.match(second, /^medusa\s+1200\s+300\s+-\s+-\s+-\s+1500$/);
 });
