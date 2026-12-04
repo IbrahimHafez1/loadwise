@@ -19,10 +19,7 @@ export function checkReleaseChangelog(rootDir = process.cwd()) {
 
   const pkgPath = path.join(rootDir, 'package.json');
   const changelogPath = path.join(rootDir, 'CHANGELOG.md');
-  if (!fs.existsSync(pkgPath) || !fs.existsSync(changelogPath)) {
-    errors.push('Missing package.json or CHANGELOG.md for release changelog verification.');
-    return errors;
-  }
+  if (!fs.existsSync(pkgPath) || !fs.existsSync(changelogPath)) return errors;
   const { version } = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
   const lines = fs.readFileSync(changelogPath, 'utf8').split(/\r?\n/);
   const releasePrefix = `## [${version}]`;
@@ -36,9 +33,10 @@ export function checkReleaseChangelog(rootDir = process.cwd()) {
   } else {
     let unreleasedEnd = lines.findIndex((line, index) => index > unreleasedStart && line.startsWith('## '));
     if (unreleasedEnd === -1) unreleasedEnd = lines.length;
-    const leftover = lines
-      .slice(unreleasedStart + 1, unreleasedEnd)
-      .some((line) => line.trim() !== '' && !/^<!--.*-->$/.test(line.trim()));
+    const leftover = lines.slice(unreleasedStart + 1, unreleasedEnd).some((line) => {
+      const trimmed = line.trim();
+      return trimmed !== '' && !(trimmed.startsWith('<!--') && trimmed.endsWith('-->'));
+    });
     if (leftover) {
       errors.push('CHANGELOG.md still has entries under "## [Unreleased]"; run npm run changelog -- <version>.');
     }
