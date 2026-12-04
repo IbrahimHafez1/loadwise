@@ -298,14 +298,10 @@ function dedupeMissingBaseNotes(runs: readonly CheckRun[]): CheckRun[] {
   });
 }
 
-async function scanCheck({
-  values,
-  format,
-  directory,
-  selected,
-  settings,
-  baselineOptions,
-}: CheckOptions): Promise<CheckRun[]> {
+async function scanCheck(
+  { values, format, directory, selected, settings, baselineOptions }: CheckOptions,
+  maintFlags: readonly string[] = [],
+): Promise<CheckRun[]> {
   // Relative paths keep the fix commands the checkers print short and runnable from the same
   // folder. The working directory is already resolved, so resolve the target too: otherwise a
   // symlinked parent (macOS /var -> /private/var) turns a sibling folder into a chain of "../".
@@ -316,7 +312,7 @@ async function scanCheck({
   const optionsFor = (pillar: PillarDefinition): PillarRunOptions => ({
     directory,
     contractFlags,
-    flags: [...flags, ...ignoreArgs(pillar, values.ignore, settings)],
+    flags: [...flags, ...ignoreArgs(pillar, values.ignore, settings), ...(pillar.name === 'maint' ? maintFlags : [])],
     online: pillar.name === 'sec' && values.online,
     workspaces: values.workspace,
     relative,
@@ -349,11 +345,13 @@ async function scanForFixes(
   checkers?: readonly string[],
   scopeArgs: readonly string[] = [],
   action?: string,
+  selectedIds?: ReadonlySet<string>,
 ): Promise<Finding[]> {
   const options = parseCheckArgs(['--json', ...scopeArgs, ...(checkers ? ['--only', checkers.join(',')] : [])]);
   if (action) printScanScope(options, action);
   requireFixCoverage(options);
-  const runs = await scanCheck(options);
+  // Tells maint that a fix was requested, so it builds the edits only a fix pays for, scoped to the chosen ids.
+  const runs = await scanCheck(options, ['--fix-selection', selectedIds ? [...selectedIds].join(',') : 'all']);
   for (const run of runs) process.stderr.write(terminalSafe(run?.stderr ?? ''));
   const projectRoot = realTarget(options.directory);
   return options.selected.flatMap((pillar, index) => {

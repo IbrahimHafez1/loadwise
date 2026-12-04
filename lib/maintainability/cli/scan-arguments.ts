@@ -22,6 +22,8 @@ export function parseMaintainabilityArguments(args: readonly string[]) {
       fix: { type: 'boolean' },
       yes: { type: 'boolean' },
       only: { type: 'string', multiple: true, default: [] },
+      // Internal: `loadwise fix` scans with --json and applies the edits itself; `all` or the ids it will apply.
+      'fix-selection': { type: 'string' },
       comments: { type: 'boolean' },
       'no-comments': { type: 'boolean' },
       'no-format': { type: 'boolean' },

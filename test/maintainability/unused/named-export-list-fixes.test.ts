@@ -55,3 +55,28 @@ test('two unused names from one export list apply together in one run', (context
     assert.equal(helpers.split('\n')[3], expected, exportLine);
   }
 });
+
+function exportLine(directory: string): string {
+  return fs.readFileSync(path.join(directory, 'src', 'helpers.mjs'), 'utf8').split('\n')[3];
+}
+
+test('choosing one unused name from an export list removes only that name', (context) => {
+  for (const command of [
+    ['maint', '.', '--fix', '--only'],
+    ['fix', '--only', 'maint', '--id'],
+  ]) {
+    const directory = project(context, 'export { first, second, keep };', 'keep');
+    const [first] = unusedExportIds(directory, ['first', 'second']);
+    const result = run(directory, ...command, first, '--json');
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.equal(exportLine(directory), 'export { second, keep };', command.join(' '));
+  }
+});
+
+test('loadwise fix --id with every unused name of an export list removes them in one edit', (context) => {
+  const directory = project(context, 'export { first, second, keep };', 'keep');
+  const ids = unusedExportIds(directory, ['first', 'second']);
+  const result = run(directory, 'fix', '--only', 'maint', '--id', ids.join(','), '--json');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(exportLine(directory), 'export { keep };');
+});

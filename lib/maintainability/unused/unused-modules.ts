@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { Finding, FixChange } from '../../shared/types.js';
+import type { Finding, FindingFix, FixChange } from '../../shared/types.js';
 import type {
   DeclarationUsage,
   ExportedName,
@@ -55,15 +55,22 @@ interface MakePrivateFix {
   note: string;
 }
 
-// Unused entries of one `export { a, b, c }` line share one edit that removes them all. Separate edits would each
-// rewrite the whole line, so after one is applied the others no longer match it.
-function shareListRemovals(listFixes: readonly { exported: ExportedName; fix: MakePrivateFix }[]): void {
-  const groups = new Map<string, { exported: ExportedName; fix: MakePrivateFix }[]>();
-  for (const item of listFixes) {
-    const { makePrivate, namedList } = item.exported;
-    if (!makePrivate || !namedList) continue;
-    const key = `${makePrivate.line}:${namedList.spans[0][0]}`;
-    groups.set(key, [...(groups.get(key) ?? []), item]);
+// The list entry behind each fix that removes one name from a one-line `export { a, b, c }`.
+const listEntryFixes = new WeakMap<FindingFix, ExportedName>();
+
+/**
+ * Selected unused entries of one `export { a, b, c }` line share one edit that removes them all. Separate edits would
+ * each rewrite the whole line, so after one is applied the others no longer match it. Only the selected ids share it,
+ * so choosing one id still removes only that name; without `selectedIds` every entry is selected.
+ */
+function shareListRemovals(findings: readonly Finding[], selectedIds?: ReadonlySet<string>): void {
+  const groups = new Map<string, { exported: ExportedName; fix: FindingFix }[]>();
+  for (const { fix, id } of findings) {
+    const exported = fix && listEntryFixes.get(fix);
+    if (!fix || !exported?.makePrivate || !exported.namedList) continue;
+    if (selectedIds && (id === undefined || !selectedIds.has(id))) continue;
+    const key = `${exported.makePrivate.file}:${exported.makePrivate.line}:${exported.namedList.spans[0][0]}`;
+    groups.set(key, [...(groups.get(key) ?? []), { exported, fix }]);
   }
   for (const group of groups.values()) {
     const [{ exported: first }] = group;
@@ -261,7 +268,6 @@ function checkUnusedModules({
       return;
     }
     const reported = new Set<string>();
-    const listFixes: { exported: ExportedName; fix: MakePrivateFix }[] = [];
     const exportsByName = new Map(usages[position].exports.map((exported) => [exported.name, exported]));
     // A type named in the signature of a used export is needed by whoever calls that export.
     function exposedByUsedExport(exported: ExportedName, visited = new Set<string>()): boolean {
@@ -313,9 +319,8 @@ function checkUnusedModules({
           contextualReason: 'This module uses the declaration, so only its export keyword is unused.',
         }),
       });
-      if (fix && !exported.needsCompiler && exported.namedList) listFixes.push({ exported, fix });
+      if (fix && !exported.needsCompiler && exported.namedList) listEntryFixes.set(fix, exported);
     }
-    shareListRemovals(listFixes);
   });
   return findings;
 }
@@ -334,4 +339,4 @@ function markPotentialTypeConsumers(
   }
 }
 
-export { checkUnusedModules };
+export { checkUnusedModules, shareListRemovals };

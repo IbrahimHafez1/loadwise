@@ -51,6 +51,7 @@ interface ScanValues {
   fix?: boolean;
   yes?: boolean;
   only: string[];
+  'fix-selection'?: string;
   comments?: boolean;
   'no-comments'?: boolean;
   'no-format'?: boolean;
@@ -205,6 +206,8 @@ function parseScanOptions(args: string[]): HelpRequest | ParsedScanOptions {
   if (values.fix && (values.graph !== undefined || (format === 'json' && !onlyIds.length)))
     throw new Error('--fix cannot be combined with --graph, or with --json unless --only is given.');
   if (values.yes && !values.fix) throw new Error('--yes is only valid with --fix.');
+  if (values['fix-selection'] !== undefined && (values.fix || format !== 'json'))
+    throw new Error('--fix-selection is only valid with --json and without --fix.');
   if ((values.comments || values['no-comments'] || values['no-format']) && !values.fix)
     throw new Error('--comments, --no-comments and --no-format are only valid with --fix.');
   if ((baselineOptions.baseline || baselineOptions.writeBaseline) && values.fix) {
@@ -457,16 +460,18 @@ async function main(args: string[]): Promise<number> {
   const { report, policy, settings, identifierIndex } = await scanProject(root, values, { changes, inScope });
   // Named ids are explicit, so they reach contextual findings too.
   if (onlyIds.length) {
-    const [{ attachSiteFixes }, { applyChosenFixes }, { fixPresentation }] = await Promise.all([
+    const [{ attachSiteFixes }, { applyChosenFixes }, { fixPresentation }, { shareListRemovals }] = await Promise.all([
       import('./cli/site-fix.js'),
       import('./cli/fix-cli.js'),
       import('../shared/fix/fix-presentation.js'),
+      import('./unused/unused-modules.js'),
     ]);
     attachSiteFixes(
       report.findings.filter((finding) => finding.id !== undefined && onlyIds.includes(finding.id)),
       root,
       { identifierIndex },
     );
+    shareListRemovals(report.findings, new Set(onlyIds));
     return exitCodeWithSkips(
       report,
       await applyChosenFixes(report.findings, onlyIds, root, {
@@ -478,13 +483,20 @@ async function main(args: string[]): Promise<number> {
   filterAdvisories(report, minImpact, values['include-contextual']);
   const baseline = await processBaseline(report, { baselineOptions, root, values, format });
   if (baseline && 'written' in baseline) return exitCodeWithSkips(report, 0);
+  const fixSelection = values['fix-selection'];
   if (report.mode === 'source') {
     const { attachSiteFixes } = await import('./cli/site-fix.js');
     attachSiteFixes(report.findings, root, {
       identifierIndex,
       // The preview typechecks the project twice, so only a requested fix pays for it; `--only <id>` builds it above.
-      strictnessPreview: Boolean(values.fix),
+      strictnessPreview: Boolean(values.fix) || fixSelection !== undefined,
     });
+  }
+  if (values.fix || fixSelection !== undefined) {
+    const { shareListRemovals } = await import('./unused/unused-modules.js');
+    const selectedIds =
+      fixSelection === undefined || fixSelection === 'all' ? undefined : new Set(fixSelection.split(','));
+    shareListRemovals(report.findings, selectedIds);
   }
   if (values.fix) {
     const [{ applyFixes }, { fixPresentation }] = await Promise.all([

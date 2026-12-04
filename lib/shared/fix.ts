@@ -513,6 +513,7 @@ async function runFix(args: string[]): Promise<number> {
     polyglotPreview ? ['maint'] : selected,
     scopeArgs,
     json || handoff || patch || polyglotPreview ? undefined : action,
+    ids,
   );
   const scanned = selectFindingIds(rules ? scannedAll.filter((finding) => rules.has(finding.ruleId)) : scannedAll, ids);
   if (polyglotPreview) {

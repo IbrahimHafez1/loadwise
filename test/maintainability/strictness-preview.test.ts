@@ -7,6 +7,7 @@ import { attachSiteFixes, buildFix, createFileCache } from '../../lib/maintainab
 import { checkTsconfigStrictness } from '../../lib/maintainability/quality/tsconfig-strict.js';
 import { tempProject } from '../shared/temp-project.js';
 import { parseReport } from '../types/cli-report.js';
+import type { Finding } from '../../lib/shared/types.js';
 
 const config = [
   '{',
@@ -195,5 +196,33 @@ test('the maint CLI builds the strictness preview only when a fix is requested',
   });
   assert.equal(chosen.status, 0, chosen.stderr);
   assert.match(chosen.stdout, /0 before, 0 after/);
+  assert.equal(fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf8'), config.replace('false', 'true'));
+});
+
+test('loadwise fix builds the strictness preview again, while a plain check does not', (context) => {
+  const config = '{"compilerOptions":{"types":[],"strict":false},"files":["main.ts"]}';
+  const root = tempProject(context, {
+    'tsconfig.json': config,
+    'main.ts': 'export const value: number = 1;',
+  });
+  const bin = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
+  const run = (...args: string[]) => spawnSync(process.execPath, [bin, ...args], { cwd: root, encoding: 'utf8' });
+  const strictness = (findings: readonly Finding[]) =>
+    findings.find(({ ruleId }) => ruleId === 'tsconfig-strict-disabled');
+
+  const check = run('check', '--only', 'maint', '--json');
+  const checked: { maintainability: { findings: Finding[] } } = JSON.parse(check.stdout);
+  const finding = strictness(checked.maintainability.findings);
+  assert.ok(finding?.id, check.stderr);
+  assert.equal(finding.fix, undefined);
+
+  const preview = run('fix', '--only', 'maint', '--json');
+  assert.equal(preview.status, 0, preview.stderr);
+  const previewed: { pendingReview: Finding[] } = JSON.parse(preview.stdout);
+  assert.match(strictness(previewed.pendingReview)?.fix?.note ?? '', /0 before, 0 after/);
+  assert.equal(fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf8'), config);
+
+  const chosen = run('fix', '--only', 'maint', '--id', finding.id, '--json');
+  assert.equal(chosen.status, 0, chosen.stdout + chosen.stderr);
   assert.equal(fs.readFileSync(path.join(root, 'tsconfig.json'), 'utf8'), config.replace('false', 'true'));
 });
