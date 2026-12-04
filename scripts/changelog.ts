@@ -59,10 +59,11 @@ function readFragments(changesDir: string): { name: string; fragment: Fragment }
     .map((name) => ({ name, fragment: parseFragment(name, fs.readFileSync(path.join(changesDir, name), 'utf8')) }));
 }
 
-// Inserts the entries after the last entry of the section's first heading, creating the heading in order if missing.
-function addToUnreleased(lines: string[], { section, entries }: Fragment): void {
-  const start = lines.indexOf(UNRELEASED_HEADING);
-  if (start === -1) throw new Error(`CHANGELOG.md has no "${UNRELEASED_HEADING}" heading`);
+// Inserts the entries after the last entry of the section's first heading under `targetPrefix`,
+// creating the heading in Keep a Changelog order if missing.
+function addToHeading(lines: string[], targetPrefix: string, { section, entries }: Fragment): void {
+  const start = lines.findIndex((line) => line === targetPrefix || line.startsWith(`${targetPrefix} `));
+  if (start === -1) throw new Error(`CHANGELOG.md has no "${targetPrefix}" heading`);
   let end = lines.findIndex((line, index) => index > start && line.startsWith('## '));
   if (end === -1) end = lines.length;
 
@@ -95,6 +96,35 @@ function addToUnreleased(lines: string[], { section, entries }: Fragment): void 
   lines.splice(insertAt, 0, ...block);
 }
 
+// Extracts any existing subsections from [Unreleased] so they can be folded into an existing release.
+function extractUnreleasedFragments(lines: string[]): Fragment[] {
+  const start = lines.indexOf(UNRELEASED_HEADING);
+  if (start === -1) return [];
+  let end = lines.findIndex((line, index) => index > start && line.startsWith('## '));
+  if (end === -1) end = lines.length;
+  const extracted: Fragment[] = [];
+  let currentSection: Section | undefined;
+  let currentLines: string[] = [];
+  const flush = () => {
+    const body = currentLines.join('\n').trim();
+    if (currentSection && body) extracted.push({ section: currentSection, entries: body });
+    currentLines = [];
+  };
+  for (let index = start + 1; index < end; index++) {
+    const line = lines[index];
+    if (line.startsWith('### ')) {
+      flush();
+      const name = line.slice(4).trim();
+      currentSection = isSection(name) ? name : undefined;
+    } else if (currentSection) {
+      currentLines.push(line);
+    }
+  }
+  flush();
+  if (extracted.length > 0) lines.splice(start + 1, end - start - 1, '');
+  return extracted;
+}
+
 // Starts the release heading below [Unreleased], so the folded notes become the release's notes.
 function startRelease(lines: string[], { version, date }: Release): void {
   if (lines.some((line) => line.startsWith(`## [${version}]`))) return;
@@ -111,8 +141,18 @@ function foldFragments(rootDir: string, release?: Release): string[] {
 
   const original = fs.readFileSync(changelogPath, 'utf8');
   const lines = original.split(/\r?\n/);
-  for (const { fragment } of fragments) addToUnreleased(lines, fragment);
-  if (release) startRelease(lines, release);
+  const releasePrefix = release ? `## [${release.version}]` : undefined;
+  const existingReleaseIndex = releasePrefix
+    ? lines.findIndex((line) => line === releasePrefix || line.startsWith(`${releasePrefix} `))
+    : -1;
+  if (release && releasePrefix && existingReleaseIndex !== -1) {
+    lines[existingReleaseIndex] = `${releasePrefix} - ${release.date}`;
+    for (const stranded of extractUnreleasedFragments(lines)) addToHeading(lines, releasePrefix, stranded);
+    for (const { fragment } of fragments) addToHeading(lines, releasePrefix, fragment);
+  } else {
+    for (const { fragment } of fragments) addToHeading(lines, UNRELEASED_HEADING, fragment);
+    if (release) startRelease(lines, release);
+  }
   const tags = spawnSync('git', ['tag', '--list', 'v*'], { cwd: rootDir, encoding: 'utf8', windowsHide: true });
   const text = lines.join('\n');
   let updated = text;

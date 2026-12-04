@@ -13,6 +13,7 @@ import {
   findBelowFloor,
   findBelowMinPrecision,
   findRegressions,
+  findStaleLabelKeys,
   formatTimings,
   labelStates,
   main,
@@ -275,7 +276,7 @@ test('score refresh honours requested precision with a partial set of scanned un
   assert.ok(truePositive);
   const reportPath = path.join(reports, repo + '.maint.json');
   const writeReport = fs.writeFileSync;
-  const args = ['--from', reports, '--repos', repo, '--min-precision', '1', '--write-scores'];
+  const args = ['--from', reports, '--repos', repo, '--min-precision', '1', '--write-scores', '--allow-partial'];
   context.mock.method(console, 'log', () => {});
   context.mock.method(console, 'error', () => {});
   const writes = context.mock.method(fs, 'writeFileSync', () => {});
@@ -506,4 +507,29 @@ test('main reports no timings for saved reports', async (context) => {
   const output = context.mock.method(console, 'log', () => {});
   await main(['--from', reports, '--repos', 'cal.com', '--json']);
   assert.deepEqual(JSON.parse(output.mock.calls.at(-1)?.arguments[0]).timings, []);
+});
+
+test('--write-scores rejects partial scans unless --allow-partial is passed and findStaleLabelKeys flags drift', async (context) => {
+  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-partial-'));
+  context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
+  const repo = 'cal.com';
+  const labels: Label[] = JSON.parse(fs.readFileSync(packagePath('bench/corpus/labels/cal.com.json'), 'utf8'));
+  const truePositive = labels.find(({ pillar, verdict }) => pillar === 'maint' && verdict === 'tp');
+  assert.ok(truePositive);
+  fs.writeFileSync(
+    path.join(reports, `${repo}.maint.json`),
+    JSON.stringify({ maintainability: { findings: [truePositive] } }),
+  );
+  context.mock.method(console, 'log', () => {});
+  const errors = context.mock.method(console, 'error', () => {});
+  const writes = context.mock.method(fs, 'writeFileSync', () => {});
+
+  assert.equal(await main(['--from', reports, '--repos', repo, '--write-scores']), 1);
+  assert.equal(writes.mock.callCount(), 0);
+  const errorText = errors.mock.calls.map(({ arguments: [msg] }) => String(msg)).join('\n');
+  assert.match(errorText, /skipped cal\.com\.perf: no scan output/);
+  assert.match(errorText, /partial scan \(1\/\d+ units scanned, 4 skipped\)/);
+
+  assert.deepEqual(findStaleLabelKeys(['a', 'b'], { b: true, c: false }), { missing: ['a'], extra: ['c'] });
+  assert.deepEqual(findStaleLabelKeys(['a', 'b'], { a: true, b: false }), { missing: [], extra: [] });
 });

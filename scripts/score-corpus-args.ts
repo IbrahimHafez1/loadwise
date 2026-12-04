@@ -1,7 +1,7 @@
 // Command-line parsing for score-corpus.
 
 const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'concurrency', 'min-precision']);
-const FLAG_NAMES_BOOLEAN = new Set(['scorecard', 'json', 'write-scores']);
+const FLAG_NAMES_BOOLEAN = new Set(['scorecard', 'json', 'write-scores', 'allow-partial']);
 
 /**
  * The command-line flags: a flag without a value is `true`, a flag that takes one holds its text.
@@ -17,6 +17,7 @@ export interface ScoreOptions {
   scorecard?: boolean;
   json?: boolean;
   'write-scores'?: boolean;
+  'allow-partial'?: boolean;
 }
 
 export function parseArgs(argv: readonly string[]): ScoreOptions {

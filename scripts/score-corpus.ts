@@ -386,6 +386,17 @@ function countLabels(labels: readonly Label[]): Record<string, LabelCounts> {
   return counts;
 }
 
+function findStaleLabelKeys(
+  diskKeys: Iterable<string>,
+  storedLabels: Readonly<Record<string, boolean>>,
+): { missing: string[]; extra: string[] } {
+  const onDisk = new Set(diskKeys);
+  const inScores = new Set(Object.keys(storedLabels));
+  const missing = [...onDisk].filter((key) => !inScores.has(key)).sort();
+  const extra = [...inScores].filter((key) => !onDisk.has(key)).sort();
+  return { missing, extra };
+}
+
 async function writeScorecard(): Promise<number> {
   const registry = registeredRules();
   const entries = await Promise.all(
@@ -395,6 +406,17 @@ async function writeScorecard(): Promise<number> {
   const stored = parseJsonFile<StoredScores>(SCORES_PATH);
   const manifest = parseJsonFile<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
   const repoNames = manifest.repos.map((repo) => repo.name);
+  if (stored.labels) {
+    const labelsByRepo = readLabels(repoNames);
+    const diskKeys = repoNames.flatMap((repo) => (labelsByRepo[repo] ?? []).map((entry) => labelKey(repo, entry)));
+    const { missing, extra } = findStaleLabelKeys(diskKeys, stored.labels);
+    if (missing.length > 0 || extra.length > 0) {
+      console.error(
+        `Cannot write scorecard: scores.json labels are stale (${missing.length} missing, ${extra.length} extra vs bench/corpus/labels). Run npm run bench:corpus -- --write-scores first.`,
+      );
+      return 1;
+    }
+  }
   const scanned = stored.scanned ?? [];
   const scorecard = buildScorecard(registry, countLabels(readAllLabels()), stored.rules, fixIdsByPillar, scanned);
   fs.writeFileSync(SCORECARD_PATH, formatScorecard(scorecard, { repoNames, scanned }));
@@ -484,9 +506,17 @@ async function main(argv: readonly string[]): Promise<number> {
   const precisionFailed = insufficientPrecisionEvidence || belowMinPrecision.length > 0;
 
   if (options['write-scores']) {
+    for (const note of skipped) console.error(`skipped ${note}`);
+    const expectedUnits = manifest.repos.length * Object.keys(PILLARS).length;
     if (!scanned.length || precisionFailed) {
       const reason = !scanned.length ? 'no corpus units were scanned' : 'the requested precision gate did not pass';
       console.error(`Cannot write scores: ${reason}.`);
+      return 1;
+    }
+    if ((skipped.length > 0 || scanned.length < expectedUnits) && !options['allow-partial']) {
+      console.error(
+        `Cannot write scores: partial scan (${scanned.length}/${expectedUnits} units scanned, ${skipped.length} skipped). Pass --allow-partial to override.`,
+      );
       return 1;
     }
     fs.writeFileSync(
@@ -554,6 +584,8 @@ export {
   findRegressions,
   countDeltas,
   labelStates,
+  labelKey,
+  findStaleLabelKeys,
   findBelowFloor,
   parseArgs,
   parseMinPrecision,
