@@ -387,6 +387,38 @@ test('SARIF falls back to the Loadwise config, then the repository package.json'
   assert.equal(uriFor(path.join('packages', 'other')), 'package.json');
 });
 
+test('a fallback candidate that cannot be inspected is skipped for the next one', (context) => {
+  const repository = project(context, {
+    'package.json': '{}',
+    'packages/app/Gemfile': '',
+    'packages/app/loadwise.config.json': '{}',
+  });
+  fs.mkdirSync(path.join(repository, '.git'));
+  const loopingGemfile = path.join(repository, 'packages', 'app', 'Gemfile');
+  const stat = fs.statSync;
+  // throwIfNoEntry does not suppress ELOOP, which a symlink loop raises.
+  context.mock.method(fs, 'statSync', (file: fs.PathLike, options?: fs.StatSyncOptions) => {
+    if (file === loopingGemfile) {
+      throw Object.assign(new Error('ELOOP: too many symbolic links encountered'), { code: 'ELOOP' });
+    }
+    return stat(file, options);
+  });
+  const entries: ReportEntry[] = [
+    {
+      pillar: 'performance',
+      root: path.join(repository, 'packages', 'app'),
+      report: { findings: [{ ruleId: 'pg-query-in-loop', message: 'No file.', id: 'nofile' }] },
+    },
+  ];
+  const sarifUri = JSON.parse(formatSarif(entries)).runs[0].results[0].locations[0].physicalLocation.artifactLocation
+    .uri;
+  assert.equal(sarifUri, 'packages/app/loadwise.config.json');
+  assert.equal(
+    formatGithub(entries),
+    '::warning file=packages/app/loadwise.config.json,line=1,title=pg-query-in-loop::No file.',
+  );
+});
+
 test('SARIF preserves ordered evidence, sourced rule metadata and exact multi-file replacements', (context) => {
   const source = "const label = '😀old';";
   const helper = 'export const old = 1;';

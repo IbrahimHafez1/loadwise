@@ -5,7 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import test from 'node:test';
-import { enableHistory, saveReviewOutcomes, historyReport, recordBulk } from '../../../lib/shared/fix/fix-history.js';
+import {
+  enableHistory,
+  saveReviewOutcomes,
+  historyReport,
+  readReversalReceipt,
+  recordBulk,
+} from '../../../lib/shared/fix/fix-history.js';
 import { runReverse } from '../../../lib/shared/fix/fix-reverse.js';
 import { applyBulkFixes } from '../../../lib/shared/fix.js';
 import type { FixChange, Finding } from '../../../lib/shared/types.js';
@@ -185,11 +191,15 @@ test('a recorded apply has private recovery evidence before the first project fi
 });
 
 function twoFileReversalFixture(context: TestContext) {
+  const fixture = twoFileProjectFixture(context);
+  return { ...fixture, directory: enableHistory(fixture.root) };
+}
+
+function twoFileProjectFixture(context: TestContext) {
   const root = tempDirectory(context, 'loadwise-failed-apply-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
   const files = ['first.txt', 'second.txt'].map((name) => path.join(root, name));
   for (const file of files) fs.writeFileSync(file, 'original\n');
-  const directory = enableHistory(root);
   const finding: FixableFinding = {
     id: 'test',
     checker: 'perf',
@@ -199,7 +209,7 @@ function twoFileReversalFixture(context: TestContext) {
       changes: ['first.txt', 'second.txt'].map((file) => ({ file, line: 1, before: 'original', after: 'updated' })),
     },
   };
-  return { root, files, directory, finding };
+  return { root, files, finding };
 }
 
 test('a one-off recorded apply does not turn history on for a project that never opted in', (context) => {
@@ -216,7 +226,10 @@ test('a one-off recorded apply does not turn history on for a project that never
   assert.equal(historyReport(root, []).enabled, false);
   applyBulkFixes([finding], root, { recordReversal: true, verifyTypes: false });
   assert.equal(fs.readFileSync(path.join(root, 'first.txt'), 'utf8'), 'updated\n');
-  assert.deepEqual(historyReport(root, []), { enabled: false, runs: [], reviews: [] });
+  const disabled = historyReport(root, []);
+  assert.equal(disabled.enabled, false);
+  assert.equal(disabled.runs.length, 1);
+  assert.deepEqual(disabled.reviews, []);
   assert.throws(
     () => saveReviewOutcomes(root, [{ checker: 'perf', id: 'test', status: 'verified', evidence: 'Checked.' }]),
     /Initialize local review history/,
@@ -264,6 +277,29 @@ test('a recorded apply that cannot restore a file keeps its recovery receipt', (
   const receipts = fs.readdirSync(directory).filter((name) => name.endsWith('.json'));
   assert.equal(receipts.length, 1);
   assert.equal(JSON.parse(fs.readFileSync(path.join(directory, receipts[0]), 'utf8')).reversalState, 'applying');
+});
+
+test('history lists the receipt of a failed recorded apply in a project that never opted in', (context) => {
+  const { root, files, finding } = twoFileProjectFixture(context);
+  const rename = fs.renameSync;
+  context.mock.method(fs, 'renameSync', (source: string, destination: string) => {
+    if (destination === files[1]) {
+      fs.writeFileSync(files[0], 'owner edit\n');
+      throw new Error('simulated write failure');
+    }
+    rename(source, destination);
+  });
+  assert.throws(
+    () => applyBulkFixes([finding], root, { recordReversal: true, verifyTypes: false }),
+    /could not be restored/,
+  );
+  const report = historyReport(root, []);
+  assert.equal(report.enabled, false);
+  assert.equal(report.runs.length, 1);
+  assert.equal(report.runs[0].reversalState, 'applying');
+  const runId = report.runs[0].reversalId;
+  assert.ok(runId);
+  assert.equal(readReversalReceipt(root, runId).state, 'applying');
 });
 
 test('a competing reversal must wait until the active run commits and releases its claim', (context) => {

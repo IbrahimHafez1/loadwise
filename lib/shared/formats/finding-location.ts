@@ -53,8 +53,13 @@ function repositoryFilePath(repositoryPath: RepositoryPath, file: string | undef
 // Project manifests (npm, then Ruby) and the Loadwise config, looked up in the scanned project.
 const scanRootFallbackFiles = ['package.json', 'Gemfile', 'loadwise.config.json'];
 
+// throwIfNoEntry only covers ENOENT; a symlink loop or unreadable candidate must not abort the lookup.
 function isFile(file: string): boolean {
-  return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+  try {
+    return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
 }
 
 // GitHub code scanning drops a result without a location, so a finding with no file in the repository

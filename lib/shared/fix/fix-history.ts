@@ -518,10 +518,11 @@ function historyReport(project: string, args: readonly string[]): HistoryReport 
         return pillar.name;
       }),
   );
-  // Only the opt-in from agent init or an agent session turns history on. A disabled history lists no
-  // records, so a one-off reversal receipt stays out of the report until then.
+  // Only the opt-in from agent init or an agent session turns history on. Receipts of one-off
+  // `fix --record-reversal` runs are still listed while it is off, so a failed or interrupted apply
+  // keeps a findable run ID for recovery.
   const enabled = recordingHistory(project).length > 0 || isAgentSession();
-  const histories = enabled ? readableHistory(project) : [];
+  const histories = readableHistory(project);
   const runs: HistoryRecord[] = [];
   for (const record of records(histories, runFile)) {
     const run = selectOutcomes(record, selected);
