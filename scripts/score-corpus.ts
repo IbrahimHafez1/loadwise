@@ -417,7 +417,8 @@ function formatRuleTable(rules: StatsByRule): string {
   return [line('rule', columns), ...rows].join('\n');
 }
 
-// One row per repo with the wall time of each pillar scan and the repo total.
+// One row per repo with the wall time of each pillar scan and their sum. Scans overlap under a
+// concurrent pool, so the sum is aggregate scan time, not the repo's elapsed time.
 function formatTimings(timings: readonly UnitTiming[]): string {
   const pillars = Object.keys(PILLARS);
   const line = (name: string, cells: readonly (string | number)[]) =>
@@ -433,7 +434,7 @@ function formatTimings(timings: readonly UnitTiming[]): string {
     const total = [...byPillar.values()].reduce((sum, ms) => sum + ms, 0);
     return line(repo, [...pillars.map((pillar) => byPillar.get(pillar) ?? '-'), total]);
   });
-  return [line('wall ms', [...pillars, 'total']), ...rows].join('\n');
+  return [line('wall ms', [...pillars, 'sum']), ...rows].join('\n');
 }
 
 function readAllLabels(): Label[] {

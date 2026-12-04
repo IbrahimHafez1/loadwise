@@ -115,7 +115,7 @@ function programDiagnostics(
     // The head of a message chain names the error; the rest lists how a file joined the program.
     const message =
       typeof diagnostic.messageText === 'string' ? diagnostic.messageText : diagnostic.messageText.messageText;
-    if (isMissingDependency(diagnostic.code, message)) return [];
+    if (isMissingDependency(diagnostic.code, message, options.paths)) return [];
     return [
       {
         file: path.relative(root, file.fileName).split(path.sep).join('/'),
@@ -129,10 +129,26 @@ function programDiagnostics(
 
 // The corpus copies have no installed packages, so a fix that adds an import of a package, or of a
 // Node module without `@types/node`, gets an error the real project would not have. A missing
-// relative module is still reported: that file should exist in the copy.
-function isMissingDependency(code: number, message: string): boolean {
+// relative module is still reported: that file should exist in the copy. So is one that a `paths`
+// alias maps into the project, which a fix may have broken.
+function isMissingDependency(code: number, message: string, paths: ts.MapLike<string[]> | undefined): boolean {
   if (MISSING_DEPENDENCY_CODES.has(code)) return true;
-  return code === CANNOT_FIND_MODULE && !/^Cannot find module '\.{1,2}\//.test(message);
+  if (code !== CANNOT_FIND_MODULE || /^Cannot find module '\.{1,2}\//.test(message)) return false;
+  const specifier = /^Cannot find module '([^']*)'/.exec(message)?.[1];
+  return !(specifier !== undefined && matchesPathAlias(specifier, paths));
+}
+
+// A `paths` key holds at most one `*`, which matches any text between its prefix and suffix.
+function matchesPathAlias(specifier: string, paths: ts.MapLike<string[]> | undefined): boolean {
+  return Object.keys(paths ?? {}).some((pattern) => {
+    const star = pattern.indexOf('*');
+    if (star === -1) return pattern === specifier;
+    const prefix = pattern.slice(0, star);
+    const suffix = pattern.slice(star + 1);
+    return (
+      specifier.length >= prefix.length + suffix.length && specifier.startsWith(prefix) && specifier.endsWith(suffix)
+    );
+  });
 }
 
 const diagnosticKey = ({ file, code, message }: TypeDiagnostic): string => `${file} TS${code} ${message}`;
@@ -254,5 +270,16 @@ function attributeNewErrors(
   return newErrors;
 }
 
-export { newTypeErrors, parseHunks, rulesForLine, nearestConfig };
-export type { AppliedChange, NewTypeError, TypeCheckResult };
+// Maps a line of a file as earlier fixes left it back to the same line of the original text. A line
+// inside an earlier hunk maps to where that hunk began in the original.
+function originalLine(line: number, hunks: readonly Hunk[]): number {
+  let shift = 0;
+  for (const { oldStart, oldCount, newStart, newCount } of hunks) {
+    if (newCount > 0 && line >= newStart && line < newStart + newCount) return oldCount === 0 ? oldStart + 1 : oldStart;
+    if (newStart + newCount <= line && (newCount > 0 || newStart < line)) shift += newCount - oldCount;
+  }
+  return line - shift;
+}
+
+export { newTypeErrors, parseHunks, rulesForLine, nearestConfig, originalLine, diffHunks };
+export type { AppliedChange, Hunk, NewTypeError, TypeCheckResult };

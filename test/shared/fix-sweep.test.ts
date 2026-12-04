@@ -12,7 +12,7 @@ import {
   sweepExitCode,
 } from '../../scripts/fix-sweep.js';
 import type { RepoSweep } from '../../scripts/fix-sweep.js';
-import { newTypeErrors, parseHunks, rulesForLine } from '../../scripts/fix-sweep-types.js';
+import { newTypeErrors, originalLine, parseHunks, rulesForLine } from '../../scripts/fix-sweep-types.js';
 import { createTempDirectory, removeTempDirectory } from './temp-project.js';
 
 const emptySweep: RepoSweep = {
@@ -195,6 +195,48 @@ test('newTypeErrors ignores imports the uninstalled copy cannot resolve but repo
     result.newErrors.map(({ code, message }) => `TS${code} ${message}`),
     ["TS2307 Cannot find module './missing.js' or its corresponding type declarations."],
   );
+});
+
+test('newTypeErrors reports an unresolved import that a tsconfig paths alias maps into the project', (context) => {
+  const root = createTempDirectory('loadwise-fix-sweep-copy-');
+  const originals = createTempDirectory('loadwise-fix-sweep-original-');
+  context.after(() => {
+    removeTempDirectory(root);
+    removeTempDirectory(originals);
+  });
+  const tsconfig = JSON.stringify({
+    compilerOptions: { strict: true, noEmit: true, types: [], baseUrl: '.', paths: { '@/*': ['src/*'] } },
+    include: ['src'],
+  });
+  writeFiles(originals, { 'tsconfig.json': tsconfig, 'src/a.ts': 'export const one = 1;\n' });
+  writeFiles(root, {
+    'tsconfig.json': tsconfig,
+    'src/a.ts':
+      "import { gone } from '@/gone';\nimport logger from '@scope/logger';\nexport const one = [gone, logger];\n",
+  });
+  const result = newTypeErrors(
+    root,
+    [{ rule: 'perf/demo', file: path.join(root, 'src', 'a.ts'), line: 1, lineCount: 1 }],
+    (file) => path.join(originals, path.relative(root, file)),
+  );
+  assert.deepEqual(
+    result.newErrors.map(({ code, message }) => `TS${code} ${message}`),
+    ["TS2307 Cannot find module '@/gone' or its corresponding type declarations."],
+  );
+});
+
+test('originalLine maps a line of an edited file back through the earlier hunks', () => {
+  // One comment line inserted above line 3 (original), and original line 8 replaced by three lines.
+  const hunks = [
+    { oldStart: 2, oldCount: 0, newStart: 3, newCount: 1 },
+    { oldStart: 8, oldCount: 1, newStart: 10, newCount: 3 },
+  ];
+  assert.equal(originalLine(2, hunks), 2);
+  assert.equal(originalLine(4, hunks), 3);
+  assert.equal(originalLine(9, hunks), 8);
+  assert.equal(originalLine(11, hunks), 8);
+  assert.equal(originalLine(14, hunks), 11);
+  assert.equal(originalLine(3, [{ oldStart: 3, oldCount: 2, newStart: 2, newCount: 0 }]), 5);
 });
 
 test('newTypeErrors notes a changed file no tsconfig.json or jsconfig.json covers', (context) => {
