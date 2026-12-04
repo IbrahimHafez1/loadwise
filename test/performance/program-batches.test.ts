@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
-import { batchRoots, packageDirectoryFinder, planBatches } from '../../lib/performance/program-batches.js';
+import { batchRoots, packageDirectoryFinder, planConfigBatches } from '../../lib/performance/program-batches.js';
 import { analyzeSources } from '../../lib/performance/projects.js';
 import type { SourceAnalyzer } from '../../lib/performance/types/source-analyzer.js';
 
@@ -15,8 +15,18 @@ const sizes: Record<string, number> = {
   '/repo/c/one.ts': 30,
 };
 const packageOf = (file: string) => path.posix.dirname(file);
-const plan = (inputs: string[], limit: number) =>
-  planBatches({ inputs, sizeOf: (file) => sizes[file] ?? 0, packageOf, limit });
+const plan = (inputs: string[], limit: number, retainedBytes = 0) =>
+  planConfigBatches({
+    roots: inputs,
+    inputs,
+    allInputs: new Set(inputs),
+    configName: 'tsconfig.json',
+    packageOf,
+    readFile: () => undefined,
+    sizeOf: (file) => sizes[file] ?? 0,
+    limit,
+    retainedBytes,
+  }).batches;
 
 test('input under the threshold stays one batch in its original order', () => {
   const inputs = ['/repo/b/two.ts', '/repo/a/one.ts'];
@@ -123,14 +133,7 @@ test('a forced low threshold batches the config, notes it and keeps the findings
 
 test('planBatches accounts for retainedBytes and splits inputs to stay within the budget', () => {
   const inputs = ['/repo/a/one.ts', '/repo/b/one.ts'];
-  const batches = planBatches({
-    inputs,
-    sizeOf: (file) => sizes[file] ?? 0,
-    packageOf,
-    limit: 25,
-    retainedBytes: 15,
-  });
-  assert.deepEqual(batches, [['/repo/a/one.ts'], ['/repo/b/one.ts']]);
+  assert.deepEqual(plan(inputs, 25, 15), [['/repo/a/one.ts'], ['/repo/b/one.ts']]);
 });
 
 test('batched configs include project-wide fact files in every batch as non-reporting roots and warn on oversized retained roots', (context) => {

@@ -111,4 +111,69 @@ function sourceBytes(file: string): number {
   return ts.sys.getFileSize?.(file) ?? 0;
 }
 
-export { batchRoots, batchSourceBytes, isProjectFactFile, packageDirectoryFinder, planBatches, sourceBytes };
+interface ConfigBatchPlanInput {
+  roots: readonly string[];
+  inputs: readonly string[];
+  allInputs: ReadonlySet<string>;
+  configName: string;
+  packageOf(file: string): string;
+  readFile(filename: string): string | undefined;
+  sizeOf?(file: string): number;
+  limit?: number;
+  retainedBytes?: number;
+}
+
+function planConfigBatches({
+  roots,
+  inputs,
+  allInputs,
+  configName,
+  packageOf,
+  readFile,
+  sizeOf = sourceBytes,
+  limit = batchSourceBytes(),
+  retainedBytes: extraRetainedBytes,
+}: ConfigBatchPlanInput): {
+  batches: string[][];
+  retainedFacts: Set<string>;
+  notes: string[];
+} {
+  const retainedFacts = new Set<string>();
+  let inputBytes = 0;
+  let nonInputBytes = 0;
+  for (const file of roots) {
+    const bytes = sizeOf(file);
+    if (allInputs.has(file)) inputBytes += bytes;
+    else nonInputBytes += bytes;
+  }
+  if (inputBytes + nonInputBytes > limit) {
+    for (const file of inputs) {
+      if (isProjectFactFile(file, readFile)) retainedFacts.add(file);
+    }
+  }
+  let retainedBytes = extraRetainedBytes ?? nonInputBytes;
+  for (const file of retainedFacts) retainedBytes += sizeOf(file);
+  const batches = planBatches({
+    inputs,
+    sizeOf,
+    packageOf,
+    limit,
+    retainedBytes,
+  });
+  const notes: string[] = [];
+  if (batches.length > 1) {
+    notes.push(
+      `Note: ${configName}: analysed in ${batches.length} batches to fit memory; cross-file findings between batches may be missing.`,
+    );
+    if (retainedBytes >= limit) {
+      const retainedMb = (retainedBytes / (1024 * 1024)).toFixed(1);
+      const limitMb = (limit / (1024 * 1024)).toFixed(1);
+      notes.push(
+        `Note: ${configName}: retained declarations and project-wide roots (${retainedMb} MB) exceed the ${limitMb} MB batch budget; memory use may exceed the target.`,
+      );
+    }
+  }
+  return { batches, retainedFacts, notes };
+}
+
+export { batchRoots, packageDirectoryFinder, planConfigBatches };

@@ -10,14 +10,7 @@ import { analyzeFile as analyzeAccessibilityFile } from '../accessibility/analyz
 import { sourcePillarOf } from '../shared/rule-registry.js';
 import { withoutEmitOptions } from './cli/emit-options.js';
 import { cacheFileText, cachePathTest, canonicalFileName, maximumCachedCharacters } from './probe-caches.js';
-import {
-  batchRoots,
-  batchSourceBytes,
-  isProjectFactFile,
-  packageDirectoryFinder,
-  planBatches,
-  sourceBytes,
-} from './program-batches.js';
+import { batchRoots, packageDirectoryFinder, planConfigBatches } from './program-batches.js';
 import { analyzesSchemaTooling, schemaToolingTracker } from './analysis/schema-tooling.js';
 import {
   collectUninstalledDependencies,
@@ -523,44 +516,17 @@ function scanSources({
     allInputs: ReadonlySet<string>,
     config: string,
   ): { batches: string[][]; retainedFacts: Set<string> } {
-    const limit = batchSourceBytes();
-    const readText = probes.readFile ?? ts.sys.readFile;
-    const retainedFacts = new Set<string>();
-    let inputBytes = 0;
-    let nonInputBytes = 0;
-    for (const file of roots) {
-      const bytes = sourceBytes(file);
-      if (allInputs.has(file)) inputBytes += bytes;
-      else nonInputBytes += bytes;
-    }
-    if (inputBytes + nonInputBytes > limit) {
-      for (const file of inputs) {
-        if (isProjectFactFile(file, readText)) retainedFacts.add(file);
-      }
-    }
-    let retainedBytes = nonInputBytes;
-    for (const file of retainedFacts) retainedBytes += sourceBytes(file);
-    const batches = planBatches({
+    const configName = relativeToWorkingDirectory(config);
+    const { batches, retainedFacts, notes } = planConfigBatches({
+      roots,
       inputs,
-      sizeOf: sourceBytes,
+      allInputs,
+      configName,
       packageOf: findPackageDirectory,
-      limit,
-      retainedBytes,
+      readFile: probes.readFile ?? ts.sys.readFile,
     });
-    if (batches.length > 1) {
-      const name = relativeToWorkingDirectory(config);
-      batchedConfigs.push({ config: name, batches: batches.length });
-      console.error(
-        `Note: ${name}: analysed in ${batches.length} batches to fit memory; cross-file findings between batches may be missing.`,
-      );
-      if (retainedBytes >= limit) {
-        const retainedMb = (retainedBytes / (1024 * 1024)).toFixed(1);
-        const limitMb = (limit / (1024 * 1024)).toFixed(1);
-        console.error(
-          `Note: ${name}: retained declarations and project-wide roots (${retainedMb} MB) exceed the ${limitMb} MB batch budget; memory use may exceed the target.`,
-        );
-      }
-    }
+    if (batches.length > 1) batchedConfigs.push({ config: configName, batches: batches.length });
+    for (const note of notes) console.error(note);
     return { batches, retainedFacts };
   }
 
