@@ -277,10 +277,10 @@ test('rule pages have no bare < or { outside code', () => {
   assert.deepEqual(bareMarkup, []);
 });
 
-test('the README demo points to a release-tagged public GIF', () => {
+test('the README demo points to a public GIF tagged with its recorded version', () => {
   assert.match(
     readme,
-    /!\[[^\]\n]+\]\(https:\/\/raw\.githubusercontent\.com\/IbrahimHafez1\/loadwise\/refs\/tags\/v\d+\.\d+\.\d+\/docs\/assets\/cli-workflow\.gif\)/,
+    /!\[Loadwise (\d+\.\d+\.\d+) [^\]\n]+\]\(https:\/\/raw\.githubusercontent\.com\/IbrahimHafez1\/loadwise\/refs\/tags\/v\1\/docs\/assets\/cli-workflow\.gif\)/,
   );
 });
 
