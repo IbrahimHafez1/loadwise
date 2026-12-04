@@ -16,6 +16,7 @@ import {
 } from './phase5-ast.js';
 import type {
   CallExpression,
+  ClassLikeDeclaration,
   Expression,
   Identifier,
   Node,
@@ -365,6 +366,64 @@ function isFreshReceiver(
   );
 }
 
+function isStatic(node: Node): boolean {
+  return (
+    ts.canHaveModifiers(node) &&
+    (ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false)
+  );
+}
+
+// The class member whose body supplies `this`; arrow functions keep the outer `this`, other functions rebind it.
+function thisClassMember(receiver: Node): { owner: ClassLikeDeclaration; member: Node } | undefined {
+  const member = ts.findAncestor(receiver.parent, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
+  if (
+    !member ||
+    !(
+      ts.isMethodDeclaration(member) ||
+      ts.isConstructorDeclaration(member) ||
+      ts.isGetAccessorDeclaration(member) ||
+      ts.isSetAccessorDeclaration(member)
+    ) ||
+    !ts.isClassLike(member.parent)
+  )
+    return undefined;
+  return { owner: member.parent, member };
+}
+
+// `this.addListener(...)` in a class with no base class that implements that method itself calls the
+// class's own registry API, not an EventEmitter or DOM target.
+function callsOwnRegistryMethod(callee: PropertyAccessExpression): boolean {
+  if (callee.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  const context = thisClassMember(callee.expression);
+  if (!context) return false;
+  const { owner, member } = context;
+  if (owner.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)) return false;
+  return owner.members.some(
+    (declaration) =>
+      ts.isMethodDeclaration(declaration) &&
+      declaration.body !== undefined &&
+      propertyName(declaration) === callee.name.text &&
+      isStatic(declaration) === isStatic(member),
+  );
+}
+
+function isBoundedLoopRegistration(
+  call: CallExpression,
+  callee: PropertyAccessExpression,
+  loop: Node,
+  checker: CheckerAdapter,
+): boolean {
+  return (
+    isBulkListenerRegistration(call, loop, checker) ||
+    isFixedEmitterLoop(loop, call, checker) ||
+    (callee.name.text !== 'addEventListener' && isFreshLoopSocket(callee.expression, call, loop, checker))
+  );
+}
+
+function isRequestScopedEmitter(callee: PropertyAccessExpression): boolean {
+  return ts.isIdentifier(callee.expression) && REQUEST_SCOPED_EMITTERS.has(callee.expression.text);
+}
+
 function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRuleContext): void {
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || !EVENT_ADD_METHODS.has(callee.name.text)) return;
@@ -373,22 +432,10 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   const loop = repeatingLoop(call, context.checker);
   const handler = enclosingRequestHandler(call);
   if (!hook && !loop && !handler) return;
-  if (loop && !hook && !handler) {
-    if (isBulkListenerRegistration(call, loop, context.checker)) return;
-    if (isFixedEmitterLoop(loop, call, context.checker)) return;
-    if (callee.name.text !== 'addEventListener' && isFreshLoopSocket(callee.expression, call, loop, context.checker))
-      return;
-  }
+  if (loop && !hook && !handler && isBoundedLoopRegistration(call, callee, loop, context.checker)) return;
   if (isFreshReceiver(callee, call, hook, handler, context.checker)) return;
-  if (
-    handler &&
-    !loop &&
-    !hook &&
-    ts.isIdentifier(callee.expression) &&
-    REQUEST_SCOPED_EMITTERS.has(callee.expression.text)
-  ) {
-    return;
-  }
+  if (callsOwnRegistryMethod(callee)) return;
+  if (handler && !loop && !hook && isRequestScopedEmitter(callee)) return;
   const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);
   if (cleanupScope && hasListenerCleanup(cleanupScope, hook ? call : undefined)) return;
   if (hook) {
