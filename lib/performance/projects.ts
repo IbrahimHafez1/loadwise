@@ -85,13 +85,17 @@ const preReadConcurrency = 32;
 async function preReadSources({
   project,
   files = [],
+  onlyFiles,
 }: {
   project?: string | string[];
   files?: readonly string[];
+  onlyFiles?: SourceScanOptions['onlyFiles'];
 }): Promise<Map<string, string | undefined>> {
   const candidates = new Map<string, string>();
   const addCandidate = (filename: string) => {
     const resolved = path.resolve(filename);
+    // A filtered file can still supply types through the compiler host's on-demand reads.
+    if (onlyFiles && !onlyFiles(resolved)) return;
     const canonical = canonicalFileName(resolved);
     if (!candidates.has(canonical)) candidates.set(canonical, resolved);
   };
