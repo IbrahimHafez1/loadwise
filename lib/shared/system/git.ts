@@ -2,6 +2,7 @@
 // fixes the shared parts: UTF-8 text, a hidden Windows console and a clear signal when git is missing.
 import { spawnSync } from 'node:child_process';
 import { errorCode } from './error-code.js';
+import { killOrphanedDescendants } from './windows-orphans.js';
 
 interface GitRunOptions {
   /** Kills git after this long. Undefined keeps Node's default of no timeout. */
@@ -32,6 +33,7 @@ interface GitResult {
 
 function runGit(directory: string, args: readonly string[], options: GitRunOptions = {}): GitResult {
   const { timeoutMs, maxBuffer, input, useCwd = false } = options;
+  const startedAt = new Date();
   const run = spawnSync('git', useCwd ? args : ['-C', directory, ...args], {
     cwd: useCwd ? directory : undefined,
     encoding: 'utf8',
@@ -40,6 +42,8 @@ function runGit(directory: string, args: readonly string[], options: GitRunOptio
     timeout: timeoutMs,
     windowsHide: true,
   });
+  // On Windows `git` is often a wrapper that starts the real git; Node's kill reaches only the wrapper.
+  if (process.platform === 'win32' && run.error && run.pid) killOrphanedDescendants(run.pid, startedAt);
   return {
     ok: !run.error && run.status === 0,
     status: run.status,
