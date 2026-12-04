@@ -2,8 +2,9 @@
 // `none`, no expiry.
 import { calleeName } from '../../performance/analysis/call-syntax.js';
 import { ts } from '../../performance/engine/compiler.js';
-import { isEffectivelySet, isUnshadowedGlobal, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { isEffectivelySet, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { signingAlgorithm, signingSourceHash } from './signing-algorithm.js';
+import { isClientSideFile, isVerifiedForClaim, isVerifiedInside, isWithin } from './jwt-decode-helpers.js';
 import { importedFrom } from '../bindings.js';
 import {
   fileMentions,
@@ -27,8 +28,6 @@ import type {
   PropertyAccessExpression,
   PropertyAssignment,
   SignatureDeclaration,
-  SourceFile,
-  Statement,
 } from 'typescript';
 import type { CheckerAdapter, ProgramAdapter, SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
 import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
@@ -43,7 +42,6 @@ const expiryClaims = ['exp', 'expiresAt'];
 // Whether the module a provider belongs to registers a JwtService that signs with an expiry;
 // undefined when unknown.
 const moduleExpiryCache = new WeakMap<ProgramAdapter, Map<SymbolAdapter, boolean | undefined>>();
-const verifyNames = new Set(['verify', 'verifyAsync', 'jwtVerify']);
 const authFunctionName = /auth|guard|authenticate|authorize/i;
 const authMethodNames = new Set(['canActivate', 'validate']);
 const requestUserTarget = /^(?:req|request|ctx\.state|context\.state)\.user$/;
@@ -71,22 +69,6 @@ const databaseMethodNames = new Set([
 const harmlessClaims = new Set(['exp', 'iat', 'nbf', 'header']);
 const noneAlgorithm = 'none';
 const asymmetricKeyName = /public|pem|cert|jwk/i;
-const clientFrameworkModules = new Set([
-  'react',
-  'react-dom',
-  'preact',
-  'vue',
-  'svelte',
-  'solid-js',
-  'lit',
-  '@angular/core',
-  '@angular/common',
-  '@angular/router',
-  '@remix-run/react',
-  'next/navigation',
-  'next/router',
-]);
-const browserGlobals = ['localStorage', 'sessionStorage', 'window', 'document'];
 const messages = {
   decode:
     '`decode` does not check the signature, so anyone can forge this payload. Use `verify` with the expected algorithms before trusting any claim.',
@@ -103,134 +85,6 @@ function isDecodeCall(call: CallExpression, context: SecurityRuleContext) {
   if (info.module === 'jwt-decode') return !info.method;
   if (info.module !== 'jsonwebtoken' && info.module !== '@nestjs/jwt') return false;
   return (info.method ?? info.exported) === 'decode';
-}
-
-function isVerifyCall(node: CallExpression, context: SecurityRuleContext): boolean {
-  if (verifyNames.has(calleeName(node) ?? '')) return true;
-  const info = libraryInfo(node, context);
-  if (!info?.module) return false;
-  if (info.module !== 'jsonwebtoken' && info.module !== '@nestjs/jwt') return false;
-  const name = info.method ?? info.exported;
-  return name === 'verify' || name === 'verifyAsync';
-}
-
-// Whether the token is verified in `scope` before `until`, a source position, without descending
-// into nested functions.
-function isVerifiedInside(scope: Node, tokenText: string, until: number, context: SecurityRuleContext) {
-  let verified = false;
-  (function visit(node: Node): void {
-    if (verified) return;
-    if (node !== scope && ts.isFunctionLike(node)) return;
-    if (
-      ts.isCallExpression(node) &&
-      node.end <= until &&
-      isVerifyCall(node, context) &&
-      node.arguments[0]?.getText() === tokenText
-    )
-      verified = true;
-    ts.forEachChild(node, visit);
-  })(scope);
-  return verified;
-}
-
-function isClientSideFile(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
-  const first = sourceFile.statements[0];
-  if (
-    first &&
-    ts.isExpressionStatement(first) &&
-    ts.isStringLiteralLike(first.expression) &&
-    first.expression.text === 'use client'
-  )
-    return true;
-  for (const statement of sourceFile.statements) {
-    if (
-      ts.isImportDeclaration(statement) &&
-      ts.isStringLiteralLike(statement.moduleSpecifier) &&
-      clientFrameworkModules.has(statement.moduleSpecifier.text)
-    )
-      return true;
-  }
-  if (!fileMentions(sourceFile, browserGlobals)) return false;
-  let found = false;
-  (function visit(node: Node): void {
-    if (found) return;
-    if (ts.isIdentifier(node) && browserGlobals.some((name) => isUnshadowedGlobal(node, name, checker))) {
-      found = true;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  })(sourceFile);
-  return found;
-}
-
-function isRejectionReturnValue(expression: Expression | undefined): boolean {
-  if (!expression) return true;
-  let inner = ts.skipOuterExpressions(expression);
-  if (
-    inner.kind === ts.SyntaxKind.FalseKeyword ||
-    inner.kind === ts.SyntaxKind.NullKeyword ||
-    (ts.isIdentifier(inner) && inner.text === 'undefined')
-  )
-    return true;
-  while (ts.isCallExpression(inner)) {
-    const name = calleeName(inner);
-    if (name === 'sendStatus' || name === 'status') return true;
-    if (!ts.isPropertyAccessExpression(inner.expression)) break;
-    inner = ts.skipOuterExpressions(inner.expression.expression);
-  }
-  return false;
-}
-
-function isRejectionOnlyBranch(branch: Statement): boolean {
-  let rejectsOnly = true;
-  (function visit(node: Node): void {
-    if (!rejectsOnly) return;
-    if (ts.isFunctionLike(node)) return;
-    if (ts.isReturnStatement(node) && !isRejectionReturnValue(node.expression)) {
-      rejectsOnly = false;
-      return;
-    }
-    if (ts.isCallExpression(node) && calleeName(node) === 'next') {
-      rejectsOnly = false;
-      return;
-    }
-    ts.forEachChild(node, visit);
-  })(branch);
-  return rejectsOnly;
-}
-
-function isVerifiedForClaim(
-  claim: PropertyAccessExpression,
-  scope: Node,
-  tokenText: string,
-  isClientJwtDecode: boolean,
-  context: SecurityRuleContext,
-): boolean {
-  if (isClientJwtDecode) return true;
-  if (isVerifiedInside(scope, tokenText, claim.getStart(), context)) return true;
-  let current: Node | undefined = claim;
-  while (current && current !== scope) {
-    if (ts.isReturnStatement(current) || ts.isArrowFunction(current)) return false;
-    const parent: Node | undefined = current.parent;
-    if (parent && (ts.isBlock(parent) || ts.isSourceFile(parent) || ts.isCaseClause(parent))) {
-      if (ts.isIfStatement(current) && isWithin(claim, current.expression)) {
-        if (!isRejectionOnlyBranch(current.thenStatement)) return false;
-        if (current.elseStatement && !isRejectionOnlyBranch(current.elseStatement)) return false;
-      }
-      const statements = parent.statements;
-      if (!ts.isStatement(current)) return false;
-      const index = statements.indexOf(current);
-      if (index === -1) return false;
-      for (let i = index + 1; i < statements.length; i++) {
-        const stmt = statements[i];
-        if (isVerifiedInside(stmt, tokenText, stmt.end, context)) return true;
-        if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) break;
-      }
-      return false;
-    }
-    current = parent;
-  }
-  return false;
 }
 
 function isExpressMiddlewareShape(fn: SignatureDeclaration) {
@@ -285,10 +139,6 @@ function isInsideFunctionBetween(node: Node, boundary: Node) {
   for (let current: Node | undefined = node.parent; current && current !== boundary; current = current.parent)
     if (ts.isFunctionLike(current)) return true;
   return false;
-}
-
-function isWithin(node: Node, container: Node) {
-  return container.pos <= node.pos && node.end <= container.end;
 }
 
 function isDatabaseFilterUse(reference: Node) {
