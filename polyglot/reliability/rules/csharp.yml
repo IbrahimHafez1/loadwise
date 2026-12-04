@@ -154,5 +154,23 @@ rule:
           stopBy: { kind: block }
           any: [{ kind: return_statement }, { kind: expression_statement }, { kind: local_declaration_statement }]
           follows: { pattern: 'await $TASK;', stopBy: neighbor }
+    # An earlier `await Task.WhenAll(..., task, ...)` in the same block has completed the task.
+    - not:
+        inside:
+          stopBy: { kind: block }
+          any: [{ kind: return_statement }, { kind: expression_statement }, { kind: local_declaration_statement }]
+          follows:
+            stopBy: end
+            any: [{ kind: expression_statement }, { kind: local_declaration_statement }]
+            has:
+              stopBy: end
+              kind: await_expression
+              has:
+                stopBy: end
+                kind: invocation_expression
+                regex: '^(global::)?(System\.Threading\.Tasks\.)?Task\.WhenAll\s*\('
+                has:
+                  field: arguments
+                  has: { kind: argument, has: { pattern: $TASK } }
 constraints:
   TASK: { kind: identifier }

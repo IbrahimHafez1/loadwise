@@ -216,7 +216,8 @@ rule:
                       not:
                         any: [{ kind: list_splat }, { kind: comment }]
 constraints:
-  PARAM: { kind: identifier }
+  # A parameter named as a cache, such as `memo={}`, shares its default on purpose. Names like `seen` stay reported.
+  PARAM: { kind: identifier, not: { regex: '^(memo|_memo|cache|_cache|memo_\w+|\w+_cache)$' } }
   MUTATOR:
     {
       regex: '^(append|extend|insert|remove|pop|clear|reverse|sort|update|setdefault|popitem|add|discard|difference_update|intersection_update|symmetric_difference_update)$',

@@ -246,6 +246,8 @@ function readJson(file: string): PackageJson | null {
 interface PackageDialectHints {
   dialects: MigrationDialect[];
   replacesDevSqlite?: boolean;
+  // A SQLite driver next to a Postgres or MySQL driver is usually the local or test database.
+  setAsideSqlite?: boolean;
 }
 
 // Dialects declared by the nearest package.json that names a database driver.
@@ -264,7 +266,9 @@ function packageDialectHints(startDirectory: string, allowDevSqlServer = true): 
       const hasProductionSqlServer = SQL_SERVER_PACKAGES.some((name) => name in production);
       const hasProductionServer = hasProductionPgOrMysql || hasProductionSqlServer;
       const sqliteDrivers = hasProductionServer ? production : dependencies;
-      if (SQLITE_PACKAGES.some((name) => name in sqliteDrivers)) dialects.add('sqlite');
+      const listsSqlite = SQLITE_PACKAGES.some((name) => name in sqliteDrivers);
+      const setAsideSqlite = listsSqlite && dialects.size > 0;
+      if (listsSqlite && !setAsideSqlite) dialects.add('sqlite');
       if (hasProductionSqlServer) dialects.add('sqlserver');
       if (dialects.size > 0) {
         const replacesDevSqlite =
@@ -272,7 +276,7 @@ function packageDialectHints(startDirectory: string, allowDevSqlServer = true): 
           !hasProductionPgOrMysql &&
           !dialects.has('sqlite') &&
           SQLITE_PACKAGES.some((name) => name in dependencies);
-        return { dialects: [...dialects], replacesDevSqlite };
+        return { dialects: [...dialects], replacesDevSqlite, setAsideSqlite };
       }
       devSqlServer ||= allowDevSqlServer && SQL_SERVER_PACKAGES.some((name) => name in dependencies);
     }
@@ -283,16 +287,25 @@ function packageDialectHints(startDirectory: string, allowDevSqlServer = true): 
 
 type DialectSelection = Pick<MigrationFile, 'dialect' | 'requireContainedRead'>;
 
-function resolveProjectDialect(root: string, groups: MigrationGroup[]): DialectSelection {
+function resolveProjectDialect(root: string, groups: MigrationGroup[], notes: string[]): DialectSelection {
   const fromConfigs = new Set(
     groups.map((group) => group.dialect).filter((dialect): dialect is MigrationDialect => dialect !== null),
   );
-  const { dialects: fromPackages, replacesDevSqlite } = packageDialectHints(root, fromConfigs.size === 0);
+  const {
+    dialects: fromPackages,
+    replacesDevSqlite,
+    setAsideSqlite,
+  } = packageDialectHints(root, fromConfigs.size === 0);
   const sqlServerOnly = fromPackages.length === 1 && fromPackages[0] === 'sqlserver';
   const usePackageHints = fromPackages.length > 0 && (!sqlServerOnly || fromConfigs.size === 0);
   const candidates = usePackageHints ? new Set(fromPackages) : fromConfigs;
   if (candidates.size === 1) {
     const [dialect] = candidates;
+    if (usePackageHints && setAsideSqlite) {
+      notes.push(
+        `Checked migrations as ${dialect}: package.json lists a ${dialect} driver and a SQLite driver. Pass --dialect sqlite to check them as SQLite.`,
+      );
+    }
     // A framework fallback can change the parser, but it does not authorize a wider file read.
     return !usePackageHints && replacesDevSqlite ? { dialect, requireContainedRead: true } : { dialect };
   }
@@ -329,6 +342,7 @@ function groupFiles(
   root: string,
   groups: MigrationGroup[],
   explicitDialect: MigrationDialect | undefined,
+  notes: string[],
   hintGroups = groups,
 ): MigrationFile[] {
   const drizzleDirectories = new Set(
@@ -345,7 +359,7 @@ function groupFiles(
       const knownDialect = explicitDialect ?? prismaDialect ?? group.dialect;
       const selection = knownDialect
         ? { dialect: knownDialect }
-        : (projectDialect ??= resolveProjectDialect(root, hintGroups));
+        : (projectDialect ??= resolveProjectDialect(root, hintGroups, notes));
       files.set(file, { path: file, framework, ...selection });
     }
   }
@@ -376,7 +390,8 @@ function discoverMigrations(root: string, { dialect }: DiscoverOptions = {}): Mi
   const groups = allGroups.filter((group) => group.files.length > 0);
   const skipped = dialect ? [] : unsupportedProviders(groups);
   const supported = groups.filter((group) => dialect || !group.provider || group.dialect);
-  return { files: groupFiles(root, supported, dialect, allGroups), skipped };
+  const notes: string[] = [];
+  return { files: groupFiles(root, supported, dialect, notes, allGroups), skipped, notes };
 }
 
 // Explicit file and directory arguments; a directory is discovered as a project or read as a
@@ -387,12 +402,14 @@ function collectPaths(
 ): MigrationDiscovery {
   const files: MigrationFile[] = [];
   const skipped: string[] = [];
+  const notes: string[] = [];
   for (const input of paths) {
     const target = path.resolve(cwd, input);
     if (!fs.existsSync(target)) throw new Error('Migration path does not exist: ' + input);
     if (isDirectory(target)) {
       const discovered = discoverMigrations(target, { dialect });
       skipped.push(...discovered.skipped);
+      notes.push(...discovered.notes);
       if (discovered.files.length > 0) files.push(...discovered.files);
       else {
         const group: MigrationGroup = {
@@ -401,7 +418,7 @@ function collectPaths(
           dialect: null,
           files: listFilesRecursively(target),
         };
-        files.push(...groupFiles(target, [group], dialect));
+        files.push(...groupFiles(target, [group], dialect, notes));
       }
     } else {
       const group: MigrationGroup = {
@@ -410,11 +427,11 @@ function collectPaths(
         dialect: null,
         files: [target],
       };
-      files.push(...groupFiles(path.dirname(target), [group], dialect));
+      files.push(...groupFiles(path.dirname(target), [group], dialect, notes));
     }
   }
   const unique = new Map<string, MigrationFile>(files.map((file) => [file.path, file]));
-  return { files: [...unique.values()], skipped };
+  return { files: [...unique.values()], skipped, notes: [...new Set(notes)] };
 }
 
 export { discoverMigrations, collectPaths, readConfigStrings };
