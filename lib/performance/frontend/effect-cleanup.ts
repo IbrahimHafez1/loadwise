@@ -25,9 +25,8 @@ function sameValue(
   checker: CheckerAdapter,
 ): boolean {
   if (!leftExpression || !rightExpression) return false;
-  const wrappers = ts.OuterExpressionKinds.Parentheses | ts.OuterExpressionKinds.Assertions;
-  const left = ts.skipOuterExpressions(leftExpression, wrappers);
-  const right = ts.skipOuterExpressions(rightExpression, wrappers);
+  const left = ts.skipOuterExpressions(leftExpression);
+  const right = ts.skipOuterExpressions(rightExpression);
   if (ts.isStringLiteralLike(left) && ts.isStringLiteralLike(right)) return left.text === right.text;
   if (ts.isIdentifier(left) && ts.isIdentifier(right)) {
     const symbol = checker.getSymbolAtLocation(left);
