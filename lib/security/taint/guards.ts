@@ -369,7 +369,45 @@ function isPathPrefix(prefix: readonly string[], full: readonly string[]): boole
   return prefix.length <= full.length && prefix.every((segment, index) => segment === full[index]);
 }
 
-function isObjectAssignTarget(node: Node, matchesPrefix: (expr: Expression) => boolean): boolean {
+function accessPathPrefix(
+  node: Expression,
+): { root: Identifier; path: readonly string[]; hasDynamic: boolean } | undefined {
+  const staticPath = staticAccessPath(node);
+  if (staticPath) return { ...staticPath, hasDynamic: false };
+  let current = unwrapExpression(node);
+  const path: string[] = [];
+  let hasDynamic = false;
+  while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
+    if (ts.isPropertyAccessExpression(current)) {
+      path.unshift(current.name.text);
+    } else {
+      const key = ts.skipOuterExpressions(current.argumentExpression);
+      if (ts.isStringLiteralLike(key)) path.unshift(key.text);
+      else {
+        path.length = 0;
+        hasDynamic = true;
+      }
+    }
+    current = unwrapExpression(current.expression);
+  }
+  return ts.isIdentifier(current) ? { root: current, path, hasDynamic } : undefined;
+}
+
+function objectLiteralCopiesKey(source: Expression, key: string): boolean {
+  const value = unwrapExpression(source);
+  if (!ts.isObjectLiteralExpression(value)) return true;
+  return value.properties.some((property) => {
+    if (ts.isSpreadAssignment(property)) return true;
+    const name = property.name;
+    if (!name || (!ts.isIdentifier(name) && !ts.isStringLiteralLike(name))) return true;
+    return name.text === key;
+  });
+}
+
+function isObjectAssignTarget(
+  node: Node,
+  remainingForTarget: (expr: Expression) => readonly string[] | undefined,
+): boolean {
   if (!ts.isCallExpression(node) || node.arguments.length < 2) return false;
   const callee = unwrapExpression(node.expression);
   if (
@@ -379,7 +417,11 @@ function isObjectAssignTarget(node: Node, matchesPrefix: (expr: Expression) => b
     callee.expression.text !== 'Object'
   )
     return false;
-  return matchesPrefix(node.arguments[0]);
+  const remaining = remainingForTarget(node.arguments[0]);
+  if (!remaining) return false;
+  if (!remaining.length) return true;
+  const targetKey = remaining[0];
+  return node.arguments.slice(1).some((arg) => objectLiteralCopiesKey(arg, targetKey));
 }
 
 function isPathRewritten(
@@ -393,7 +435,12 @@ function isPathRewritten(
   (function collectAliases(node: Node): void {
     if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
       const rhs = staticAccessPath(unwrapExpression(node.initializer));
-      if (rhs && checker.getSymbolAtLocation(rhs.root) === symbol && isPathPrefix(rhs.path, path)) {
+      if (
+        rhs &&
+        rhs.path.length < path.length &&
+        checker.getSymbolAtLocation(rhs.root) === symbol &&
+        isPathPrefix(rhs.path, path)
+      ) {
         const aliasSymbol = checker.getSymbolAtLocation(node.name);
         if (aliasSymbol) aliases.set(aliasSymbol, path.slice(rhs.path.length));
       }
@@ -401,15 +448,21 @@ function isPathRewritten(
     ts.forEachChild(node, collectAliases);
   })(scope);
 
-  const matchesGuardedPrefix = (expr: Expression): boolean => {
-    const access = staticAccessPath(unwrapExpression(expr));
-    if (!access) return false;
+  const remainingForTarget = (expr: Expression): readonly string[] | undefined => {
+    const access = accessPathPrefix(unwrapExpression(expr));
+    if (!access) return;
     const rootSymbol = checker.getSymbolAtLocation(access.root);
-    if (!rootSymbol) return false;
-    if (rootSymbol === symbol) return isPathPrefix(access.path, path);
-    const remaining = aliases.get(rootSymbol);
-    return remaining !== undefined && isPathPrefix(access.path, remaining);
+    if (!rootSymbol) return;
+    const targetPath = rootSymbol === symbol ? path : aliases.get(rootSymbol);
+    if (!targetPath) return;
+    if (rootSymbol !== symbol && access.path.length === 0 && !access.hasDynamic) return;
+    if (access.hasDynamic) {
+      return access.path.length < targetPath.length && isPathPrefix(access.path, targetPath) ? [] : undefined;
+    }
+    return isPathPrefix(access.path, targetPath) ? targetPath.slice(access.path.length) : undefined;
   };
+
+  const matchesGuardedPrefix = (expr: Expression): boolean => remainingForTarget(expr) !== undefined;
 
   return !!(function visit(node: Node): boolean | undefined {
     if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
@@ -431,7 +484,7 @@ function isPathRewritten(
       matchesGuardedPrefix(node.operand)
     )
       return true;
-    if (isObjectAssignTarget(node, matchesGuardedPrefix)) return true;
+    if (isObjectAssignTarget(node, remainingForTarget)) return true;
     return ts.forEachChild(node, visit);
   })(scope);
 }
