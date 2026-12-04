@@ -127,6 +127,51 @@ def immutable(items=()):
 });
 
 test(
+  'Python mutable defaults named as caches are deliberate, other names are reported',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'caches.py': `def fib(n, memo={}):
+    memo[n] = n
+
+def lookup(key, cache={}):
+    cache.setdefault(key, 1)
+
+def private(key, _cache={}):
+    _cache[key] = 1
+
+def private_memo(key, _memo={}):
+    _memo[key] = 1
+
+def prefixed(key, memo_results={}):
+    memo_results[key] = 1
+
+def suffixed(key, result_cache={}):
+    result_cache[key] = 1
+
+def walk(node, seen={}):
+    seen[node] = True
+
+def visit(node, visited=[]):
+    visited.append(node)
+
+def similar(key, memory={}):
+    memory[key] = 1
+
+def cached(key, cached_values={}):
+    cached_values[key] = 1
+`,
+    });
+    assert.deepEqual(await reliabilityIds(directory), [
+      'caches.py:20:python-mutated-mutable-default',
+      'caches.py:23:python-mutated-mutable-default',
+      'caches.py:26:python-mutated-mutable-default',
+      'caches.py:29:python-mutated-mutable-default',
+    ]);
+  },
+);
+
+test(
   'Python mutable default review follows unpacking and only guaranteed loop rebinds',
   nativeOnly,
   async (context) => {
