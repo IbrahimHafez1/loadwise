@@ -1,2 +1,6 @@
 * text=auto eol=lf
 lib/performance/vendor/** -text
+lib/performance/vendor/** linguist-vendored
+/package-lock.json linguist-generated
+/editor/package-lock.json linguist-generated
+/bench/corpus/scores.json linguist-generated
