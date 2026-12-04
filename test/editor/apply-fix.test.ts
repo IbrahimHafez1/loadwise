@@ -75,6 +75,17 @@ test('a change shared with an applied fix is skipped while the fix applies its o
   assert.equal(result.text, [...applied.slice(0, 2), 'await idsMany(xs);'].join('\n'));
 });
 
+test('applyChangesToText refuses two changes that replace overlapping lines', () => {
+  const first = { file: 'source.ts', line: 1, before: 'one();\ntwo();', after: 'both();' };
+  const second = { file: 'source.ts', line: 2, before: 'two();', after: 'await two();' };
+  assert.equal(applyChangesToText('one();\ntwo();\nthree();', [first, second]).error, 'overlapping changes');
+});
+
+test('applyChangesToText keeps an unterminated last line unterminated when it is replaced', () => {
+  const change = { file: 'source.ts', line: 2, before: 'two();', after: 'await two();' };
+  assert.equal(applyChangesToText('one();\r\ntwo();', [change]).text, 'one();\r\nawait two();');
+});
+
 test('every file of a fix is checked before any file is written', () => {
   const files = new Map([
     ['a.ts', 'const one = 1;'],
