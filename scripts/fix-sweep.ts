@@ -63,7 +63,7 @@ interface FixReport {
 }
 
 /** `loadwise check --json`: one section per checker, plus metadata keys. */
-type CheckReport = Record<string, { findings?: ReportedFinding[] } | undefined>;
+type CheckReport = Record<string, { findings?: ReportedFinding[] } | null | undefined>;
 
 interface NewFinding {
   rule: string;
@@ -206,7 +206,11 @@ function findingChanges(
       .sort((left, right) => Number(newTexts.has(keyOf(right))) - Number(newTexts.has(keyOf(left))))
       .slice(0, count - expected)
       .map((finding) => ({ rule: ruleName(finding), file: relativeFile(root, finding.file), line: finding.line ?? 0 }));
-    (fixed.has(group) ? persisting : introduced).push(...excess);
+    // In a fixed group only the findings above the earlier count are new; the rest are the fixed
+    // findings that remain.
+    const addedCount = fixed.has(group) ? Math.max(count - (baseline.groups.get(group) ?? 0), 0) : excess.length;
+    introduced.push(...excess.slice(0, addedCount));
+    persisting.push(...excess.slice(addedCount));
   }
   return { introduced, persisting };
 }
@@ -258,6 +262,34 @@ function failureSummary(error: unknown): string {
   return reason.slice(0, FAILURE_SUMMARY_LENGTH);
 }
 
+// A checker that crashed or skipped files leaves a null or partial section, which would read as
+// findings removed (or added) by the fixes. A check exits 0 or 1 when it completed.
+function incompleteCheckers(report: Record<string, unknown>, status: number | null): string[] {
+  // `_coverage` maps a checker name to its status, unlike the checker sections around it.
+  const rawCoverage = report._coverage;
+  const coverage: Record<string, { status?: string } | undefined> =
+    typeof rawCoverage === 'object' && rawCoverage !== null ? Object.fromEntries(Object.entries(rawCoverage)) : {};
+  const incomplete = Object.entries(coverage)
+    .filter(([, entry]) => entry?.status === 'incomplete')
+    .map(([checker]) => checker);
+  const missing = Object.entries(report)
+    .filter(([checker, section]) => !checker.startsWith('_') && section === null)
+    .map(([checker]) => checker)
+    .filter((checker) => coverage[checker]?.status !== 'not-applicable');
+  const failed = status === 0 || status === 1 ? [] : [`exit ${status}`];
+  return [...new Set([...incomplete, ...missing, ...failed])];
+}
+
+function requireCompleteChecks(
+  runs: Record<'before' | 'after', { report: Record<string, unknown>; status: number | null }>,
+) {
+  const problems = Object.entries(runs).flatMap(([name, run]) => {
+    const checkers = incompleteCheckers(run.report, run.status);
+    return checkers.length ? [`${name}: ${checkers.join(', ')}`] : [];
+  });
+  if (problems.length) throw new Error(`incomplete check (${problems.join('; ')})`);
+}
+
 async function sweepCopy(repoDir: string, copyDir: string, verifyTypes: boolean, sweep: RepoSweep): Promise<void> {
   copyTrackedFiles(repoDir, copyDir);
   const before = await runLoadwise<CheckReport>(['check', '.', '--json'], copyDir);
@@ -276,6 +308,7 @@ async function sweepCopy(repoDir: string, copyDir: string, verifyTypes: boolean,
   sweep.newTypeErrors = types.newErrors;
   sweep.notes.push(...types.notes);
   const after = await runLoadwise<CheckReport>(['check', '.', '--json'], copyDir);
+  requireCompleteChecks({ before, after });
   const { introduced, persisting } = findingChanges(baseline, checkFindings(after.report), fix.applied, copyDir);
   sweep.newFindings = introduced;
   sweep.persistingFindings = persisting;
@@ -440,6 +473,8 @@ export {
   findingChanges,
   appliedChanges,
   sweepExitCode,
+  incompleteCheckers,
+  requireCompleteChecks,
   formatSweeps,
   formatSweepDetails,
   parseSweepArgs,
