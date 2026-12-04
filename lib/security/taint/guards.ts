@@ -365,6 +365,77 @@ function rewriteScope(declaration: Node, useBody: Node): Node {
   return ts.isParameter(current) ? current.parent : useBody;
 }
 
+function isPathPrefix(prefix: readonly string[], full: readonly string[]): boolean {
+  return prefix.length <= full.length && prefix.every((segment, index) => segment === full[index]);
+}
+
+function isObjectAssignTarget(node: Node, matchesPrefix: (expr: Expression) => boolean): boolean {
+  if (!ts.isCallExpression(node) || node.arguments.length < 2) return false;
+  const callee = unwrapExpression(node.expression);
+  if (
+    !ts.isPropertyAccessExpression(callee) ||
+    callee.name.text !== 'assign' ||
+    !ts.isIdentifier(callee.expression) ||
+    callee.expression.text !== 'Object'
+  )
+    return false;
+  return matchesPrefix(node.arguments[0]);
+}
+
+function isPathRewritten(
+  scope: Node,
+  symbol: SymbolAdapter,
+  path: readonly string[],
+  checker: CheckerAdapter,
+): boolean {
+  if (!path.length) return isReassigned(scope, symbol, checker);
+  const aliases = new Map<SymbolAdapter, readonly string[]>();
+  (function collectAliases(node: Node): void {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const rhs = staticAccessPath(unwrapExpression(node.initializer));
+      if (rhs && checker.getSymbolAtLocation(rhs.root) === symbol && isPathPrefix(rhs.path, path)) {
+        const aliasSymbol = checker.getSymbolAtLocation(node.name);
+        if (aliasSymbol) aliases.set(aliasSymbol, path.slice(rhs.path.length));
+      }
+    }
+    ts.forEachChild(node, collectAliases);
+  })(scope);
+
+  const matchesGuardedPrefix = (expr: Expression): boolean => {
+    const access = staticAccessPath(unwrapExpression(expr));
+    if (!access) return false;
+    const rootSymbol = checker.getSymbolAtLocation(access.root);
+    if (!rootSymbol) return false;
+    if (rootSymbol === symbol) return isPathPrefix(access.path, path);
+    const remaining = aliases.get(rootSymbol);
+    return remaining !== undefined && isPathPrefix(access.path, remaining);
+  };
+
+  return !!(function visit(node: Node): boolean | undefined {
+    if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
+      const assigned = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
+      if (assigned === symbol) return true;
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+      matchesGuardedPrefix(node.left)
+    )
+      return true;
+    if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
+      matchesGuardedPrefix(node.operand)
+    )
+      return true;
+    if (isObjectAssignTarget(node, matchesGuardedPrefix)) return true;
+    return ts.forEachChild(node, visit);
+  })(scope);
+}
+
 // The use of `subject` runs only after a guard pinned its value, and the value is not rewritten
 // in the function.
 function isGuardedUse(
@@ -389,7 +460,6 @@ function isGuardedUse(
     filename,
     sinkKind,
   };
-  const checkProperties = access.path.length > 0;
   // The guard is looked for first: the rewrite check walks the whole function, and most uses have
   // no guard.
   for (let child = use, parent = use.parent; parent && child !== fn; child = parent, parent = parent.parent) {
@@ -402,7 +472,7 @@ function isGuardedUse(
         (node) => rejects(node, guard),
       )
     )
-      return !isReassigned(rewriteScope(declaration, body), symbol, checker, checkProperties);
+      return !isPathRewritten(rewriteScope(declaration, body), symbol, access.path, checker);
   }
   if (
     filename &&
@@ -410,7 +480,7 @@ function isGuardedUse(
       isGuardedByCondition(use, (condition, truth) => excludesFilenamePart(condition, truth, part, guard.isSubject)),
     )
   )
-    return !isReassigned(rewriteScope(declaration, body), symbol, checker, checkProperties);
+    return !isPathRewritten(rewriteScope(declaration, body), symbol, access.path, checker);
   return false;
 }
 
