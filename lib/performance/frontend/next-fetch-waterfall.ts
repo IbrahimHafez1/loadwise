@@ -6,12 +6,14 @@ import {
   workspaceScopedPath,
 } from '../../shared/analysis/execution-context.js';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
-import type { CallExpression, SourceFile, Statement } from 'typescript';
+import type { Block, CallExpression, Expression, SourceFile, Statement } from 'typescript';
 
 interface FetchRead {
   call: CallExpression;
   url: string;
 }
+
+const defaultAsync = ts.ModifierFlags.Default | ts.ModifierFlags.Async;
 
 function awaitedGet(statement: Statement, checker: CheckerAdapter): FetchRead | undefined {
   if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return;
@@ -35,6 +37,36 @@ function awaitedGet(statement: Statement, checker: CheckerAdapter): FetchRead | 
   return { call, url: url.text };
 }
 
+function asyncArrowBody(expression: Expression | undefined): Block | undefined {
+  const arrow = unwrapExpression(expression);
+  if (!arrow || !ts.isArrowFunction(arrow) || !ts.isBlock(arrow.body)) return;
+  if (ts.getCombinedModifierFlags(arrow) & ts.ModifierFlags.Async) return arrow.body;
+}
+
+// A default export names the page through an exported function, an inline arrow or a top-level const arrow.
+function defaultAsyncPageBody(sourceFile: SourceFile): Block | undefined {
+  for (const statement of sourceFile.statements) {
+    if (ts.isFunctionDeclaration(statement)) {
+      const flags = ts.getCombinedModifierFlags(statement);
+      if ((flags & defaultAsync) === defaultAsync) return statement.body;
+      continue;
+    }
+    if (!ts.isExportAssignment(statement) || statement.isExportEquals) continue;
+    const exported = unwrapExpression(statement.expression);
+    if (!ts.isIdentifier(exported)) return asyncArrowBody(exported);
+    return asyncArrowBody(topLevelConstInitializer(sourceFile, exported.text));
+  }
+}
+
+function topLevelConstInitializer(sourceFile: SourceFile, name: string): Expression | undefined {
+  for (const statement of sourceFile.statements) {
+    if (!ts.isVariableStatement(statement) || !(statement.declarationList.flags & ts.NodeFlags.Const)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (ts.isIdentifier(declaration.name) && declaration.name.text === name) return declaration.initializer;
+    }
+  }
+}
+
 function checkNextPageFetches(sourceFile: SourceFile, { checker, report }: PerformanceRuleContext): void {
   if (!/\/page\.[cm]?[jt]sx?$/i.test(sourceFile.fileName.replaceAll('\\', '/')) || hasUseClientDirective(sourceFile))
     return;
@@ -43,15 +75,10 @@ function checkNextPageFetches(sourceFile: SourceFile, { checker, report }: Perfo
     !packageUsesNext(sourceFile.fileName)
   )
     return;
-  const page = sourceFile.statements.find(
-    (statement) =>
-      ts.isFunctionDeclaration(statement) &&
-      (ts.getCombinedModifierFlags(statement) & (ts.ModifierFlags.Default | ts.ModifierFlags.Async)) ===
-        (ts.ModifierFlags.Default | ts.ModifierFlags.Async),
-  );
-  if (!page || !ts.isFunctionDeclaration(page) || !page.body) return;
+  const body = defaultAsyncPageBody(sourceFile);
+  if (!body) return;
   let previous: FetchRead | undefined;
-  for (const statement of page.body.statements) {
+  for (const statement of body.statements) {
     const read = awaitedGet(statement, checker);
     if (read && previous && read.url !== previous.url)
       report(

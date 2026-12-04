@@ -52,3 +52,35 @@ test('reports independent GETs in known Next Server Component pages', (context) 
   assert.ok('findings' in unrelated);
   assert.equal(unrelated.findings.filter(({ ruleId }) => ruleId === 'next-server-fetch-waterfall').length, 0);
 });
+
+test('reports independent GETs in default-exported async arrow pages', (context) => {
+  const body = `{
+      const products = await fetch('https://example.test/products');
+      const reviews = await fetch('https://example.test/reviews');
+      return [products, reviews];
+    }`;
+  const helper = `async function load() ${body}`;
+  const files = {
+    'tsconfig.json': config,
+    'package.json': '{"dependencies":{"next":"*"}}',
+    'app/inline/page.tsx': `export default async () => ${body};`,
+    'app/named/page.tsx': `const Page = async () => ${body};\nexport default Page;`,
+    'app/client/page.tsx': `'use client';\nexport default async () => ${body};`,
+    'app/not-default/page.tsx': `export const Page = async () => ${body};\nexport default function Fallback() { return null; }`,
+    'app/sync-arrow/page.tsx': `${helper}\nconst Page = () => load();\nexport default Page;`,
+    'app/reassignable/page.tsx': `let Page = async () => ${body};\nexport default Page;`,
+  };
+  const root = tempProject(context, files);
+  const output = analyze({ project: path.join(root, 'tsconfig.json'), files: [] });
+  assert.ok('findings' in output);
+  assert.deepEqual(
+    output.findings
+      .filter(({ ruleId }) => ruleId === 'next-server-fetch-waterfall')
+      .map(({ file, line }) => [path.relative(root, file ?? '').replaceAll('\\', '/'), line])
+      .sort(),
+    [
+      ['app/inline/page.tsx', 3],
+      ['app/named/page.tsx', 3],
+    ],
+  );
+});
