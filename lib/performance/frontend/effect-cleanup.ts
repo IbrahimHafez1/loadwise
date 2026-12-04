@@ -19,8 +19,14 @@ export function listenerCapture(options?: Expression): boolean | undefined {
   return capture;
 }
 
-function sameValue(left: Expression | undefined, right: Expression | undefined, checker: CheckerAdapter): boolean {
-  if (!left || !right) return false;
+function sameValue(
+  leftExpression: Expression | undefined,
+  rightExpression: Expression | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  if (!leftExpression || !rightExpression) return false;
+  const left = ts.skipOuterExpressions(leftExpression);
+  const right = ts.skipOuterExpressions(rightExpression);
   if (ts.isStringLiteralLike(left) && ts.isStringLiteralLike(right)) return left.text === right.text;
   if (ts.isIdentifier(left) && ts.isIdentifier(right)) {
     const symbol = checker.getSymbolAtLocation(left);
@@ -70,6 +76,7 @@ export function releases(acquisition: Node, method: string, release: Expression,
 }
 
 export interface EffectCleanup {
+  body: Node;
   alwaysReturns: boolean;
   returns: ReturnStatement[];
 }
@@ -121,11 +128,26 @@ function returnedDisposes(expression: Expression | undefined, matches: (release:
       ts.isPropertyAccessExpression(disposer)
     );
   }
+  if (disposer.asteriskToken) return false;
   return ts.isBlock(disposer.body) ? disposesOnEveryPath(disposer.body, false, matches) : matches(disposer.body);
 }
 
+// A top-level effect branch can fall through when it did not acquire the resource.
+function directBranchDisposer(body: Node, site: Node): Expression | undefined {
+  const acquisition = site.parent;
+  if (!ts.isExpressionStatement(acquisition)) return;
+  const branch = acquisition.parent;
+  if (!ts.isBlock(branch) || !ts.isIfStatement(branch.parent) || branch.parent.parent !== body) return;
+  const following = branch.statements.slice(branch.statements.indexOf(acquisition) + 1);
+  // An intervening operation can fail before React receives the cleanup.
+  const next = following.find((statement) => !ts.isEmptyStatement(statement));
+  if (!next || !ts.isReturnStatement(next) || !next.expression) return;
+  const disposer = ts.skipOuterExpressions(next.expression);
+  return ts.isArrowFunction(disposer) || ts.isFunctionExpression(disposer) ? disposer : undefined;
+}
+
 export function effectCleanup(body: Node): EffectCleanup {
-  const cleanup: EffectCleanup = { alwaysReturns: alwaysReturns(body), returns: [] };
+  const cleanup: EffectCleanup = { body, alwaysReturns: alwaysReturns(body), returns: [] };
   if (cleanup.alwaysReturns)
     walkSkippingFunctions(body, (node) => {
       if (ts.isReturnStatement(node)) cleanup.returns.push(node);
@@ -139,7 +161,10 @@ export function effectDisposes(
   checker: CheckerAdapter,
   matches: (expression: Expression) => boolean,
 ): boolean {
-  if (!cleanup.alwaysReturns) return false;
+  const callback = cleanup.body.parent;
+  if (ts.isFunctionLike(callback) && ts.getCombinedModifierFlags(callback) & ts.ModifierFlags.Async) return false;
+  const branchDisposer = cleanup.alwaysReturns ? undefined : directBranchDisposer(cleanup.body, site);
+  if (!cleanup.alwaysReturns && !branchDisposer) return false;
   const activeHelpers = new Set<Node>();
   function matchesCleanup(expression: Expression): boolean {
     if (matches(expression)) return true;
@@ -166,6 +191,7 @@ export function effectDisposes(
     activeHelpers.delete(helper);
     return result;
   }
+  if (branchDisposer) return returnedDisposes(branchDisposer, matchesCleanup);
   const exits = cleanup.returns.filter((exit) => exit.end > site.end);
   return exits.length > 0 && exits.every((exit) => returnedDisposes(exit.expression, matchesCleanup));
 }
