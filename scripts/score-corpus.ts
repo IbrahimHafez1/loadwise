@@ -13,7 +13,17 @@ import path from 'node:path';
 import os from 'node:os';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { MAX_OUTPUT_BYTES, spawnCaptured } from './bounded-spawn.js';
+import {
+  HEAVY_REPOS,
+  parseCombinedScan,
+  parseScan,
+  partitionRepos,
+  readFromDirectory,
+  runLoadwiseCombinedAsync,
+  runLoadwisePillarAsync,
+  runPool,
+} from './score-corpus-runner.js';
+import type { CorpusRepo, ScoredFinding, UnitOutput } from './score-corpus-runner.js';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
 import { parseJsonFile } from '../lib/shared/system/read-json.js';
 import {
@@ -51,14 +61,6 @@ interface Label {
   line: number;
   verdict: string;
   note: string;
-}
-
-/** A finding as the scan prints it; only these fields are scored. */
-interface ScoredFinding {
-  ruleId: string;
-  file: string;
-  line: number;
-  contextualReason?: string;
 }
 
 /** One scanned repo and pillar. */
@@ -106,17 +108,6 @@ interface CountDelta {
   before: number;
   after: number;
   delta: number;
-}
-
-interface CorpusRepo {
-  name: string;
-  commit: string;
-}
-
-interface ScanJob {
-  name: string;
-  repoDir: string;
-  pillar: string;
 }
 
 // Findings carry paths relative to the scan's working directory; labels are relative to the repo
@@ -248,72 +239,9 @@ function readLabels(repoNames: readonly string[]): Record<string, Label[]> {
   return labelsByRepo;
 }
 
-interface ParsedScan {
-  findings: ScoredFinding[];
-  skippedFiles: number;
-  incompleteReason?: string;
-}
-
-function parseScan(text: string, pillar: string, status: number | null = 0): ParsedScan | null {
-  const scan: Record<string, { findings?: ScoredFinding[]; skippedFiles?: unknown } | undefined> | null = text.trim()
-    ? JSON.parse(text)
-    : null;
-  const coverage: { _coverage?: Record<string, { status?: unknown } | undefined> } | null = scan;
-  const section = scan?.[PILLARS[pillar]];
-  if (!section?.findings) return null;
-  const skipped = section.skippedFiles;
-  const skippedFiles = Array.isArray(skipped) ? skipped.length : typeof skipped === 'number' ? skipped : 0;
-  const incompleteReason =
-    skippedFiles > 0
-      ? `incomplete scan (${skippedFiles} skipped file${skippedFiles === 1 ? '' : 's'})`
-      : status !== 0 && status !== 1
-        ? `incomplete scan (exit status ${status ?? 'signal'})`
-        : coverage?._coverage?.[PILLARS[pillar]]?.status === 'incomplete'
-          ? 'incomplete scan (coverage marked incomplete)'
-          : undefined;
-  return { findings: section.findings, skippedFiles, incompleteReason };
-}
-
-function readFromDirectory(directory: string, repo: string, pillar: string): ParsedScan | null {
-  const file = path.join(directory, `${repo}.${pillar}.json`);
-  return fs.existsSync(file) ? parseScan(fs.readFileSync(file, 'utf8'), pillar) : null;
-}
-
 function gitHead(repoDir: string): string | null {
   const result = spawnSync('git', ['-C', repoDir, 'rev-parse', 'HEAD'], { encoding: 'utf8', timeout: GIT_TIMEOUT_MS });
   return result.status === 0 ? result.stdout.trim() : null;
-}
-
-async function runLoadwiseAsync(
-  loadwiseDir: string,
-  repoDir: string,
-  pillar: string,
-  maxOutputBytes = MAX_OUTPUT_BYTES,
-): Promise<ParsedScan | null> {
-  const cliPath = path.join(loadwiseDir, 'dist', 'bin', 'loadwise.js');
-  const label = `loadwise ${pillar} on ${repoDir}`;
-  const { stdout, status } = await spawnCaptured(
-    process.execPath,
-    [cliPath, 'check', repoDir, '--only', pillar, '--json', '--include-contextual'],
-    loadwiseDir,
-    label,
-    maxOutputBytes,
-  );
-  return parseScan(stdout, pillar, status);
-}
-
-async function runPool<Result>(tasks: readonly (() => Promise<Result>)[], concurrency: number): Promise<Result[]> {
-  const results: Result[] = [];
-  let next = 0;
-  async function worker(): Promise<void> {
-    while (next < tasks.length) {
-      const index = next++;
-      results[index] = await tasks[index]();
-    }
-  }
-  const count = Math.max(1, Math.min(concurrency, tasks.length));
-  await Promise.all(Array.from({ length: count }, worker));
-  return results;
 }
 
 async function collectUnits(
@@ -323,32 +251,75 @@ async function collectUnits(
   const loadwiseDir = path.resolve(options.loadwise ?? packageRoot);
   const corpusDir = path.resolve(options.corpus ?? path.join(loadwiseDir, '..', 'loadwise-corpus'));
   const concurrency = Math.max(1, Number(options.concurrency) || Math.min(4, os.cpus().length || 2));
+  const saveReportsDir = options['save-reports'] ? path.resolve(options['save-reports']) : undefined;
   const units: ScanUnit[] = [];
   const skipped: string[] = [];
-  const jobs: ScanJob[] = [];
-  for (const { name, commit } of repos) {
-    const repoDir = path.join(corpusDir, name);
-    const head = options.from ? commit : gitHead(repoDir);
-    if (head !== commit) {
-      skipped.push(`${name}: HEAD ${head ?? 'unavailable'} differs from pin ${commit}`);
+  const eligible: CorpusRepo[] = [];
+  for (const repo of repos) {
+    const repoDir = path.join(corpusDir, repo.name);
+    const head = options.from ? repo.commit : gitHead(repoDir);
+    if (head !== repo.commit) {
+      skipped.push(`${repo.name}: HEAD ${head ?? 'unavailable'} differs from pin ${repo.commit}`);
       continue;
     }
-    for (const pillar of Object.keys(PILLARS)) {
-      jobs.push({ name, repoDir, pillar });
+    eligible.push(repo);
+  }
+  const outputs: UnitOutput[] = [];
+  const timings: UnitTiming[] = [];
+
+  if (options.from) {
+    const fromDir = path.resolve(options.from);
+    for (const { name } of eligible) {
+      for (const pillar of Object.keys(PILLARS)) {
+        outputs.push({ name, pillar, scan: readFromDirectory(fromDir, name, pillar) });
+      }
+    }
+  } else if (options['per-pillar']) {
+    const { light, heavy } = partitionRepos(eligible);
+    const makePillarTasks = (list: readonly CorpusRepo[]) =>
+      list.flatMap(({ name }) =>
+        Object.keys(PILLARS).map(
+          (pillar) => () =>
+            runLoadwisePillarAsync({
+              loadwiseDir,
+              repoDir: path.join(corpusDir, name),
+              repoName: name,
+              pillar,
+              saveReportsDir,
+            }),
+        ),
+      );
+    const settled = [
+      ...(await runPool(makePillarTasks(light), concurrency)),
+      ...(await runPool(makePillarTasks(heavy), 1)),
+    ];
+    for (const { output, timing } of settled) {
+      outputs.push(output);
+      timings.push(timing);
+    }
+  } else {
+    const { light, heavy } = partitionRepos(eligible);
+    const makeCombinedTasks = (list: readonly CorpusRepo[]) =>
+      list.map(
+        ({ name }) =>
+          () =>
+            runLoadwiseCombinedAsync({
+              loadwiseDir,
+              repoDir: path.join(corpusDir, name),
+              repoName: name,
+              saveReportsDir,
+            }),
+      );
+    const settled = [
+      ...(await runPool(makeCombinedTasks(light), concurrency)),
+      ...(await runPool(makeCombinedTasks(heavy), 1)),
+    ];
+    for (const { outputs: repoOutputs, timing } of settled) {
+      outputs.push(...repoOutputs);
+      timings.push(timing);
     }
   }
-  const outputs = await runPool(
-    jobs.map(({ name, repoDir, pillar }) => async () => {
-      const started = performance.now();
-      const scan = options.from
-        ? readFromDirectory(path.resolve(options.from), name, pillar)
-        : await runLoadwiseAsync(loadwiseDir, repoDir, pillar);
-      return { name, pillar, scan, ms: Math.round(performance.now() - started) };
-    }),
-    options.from ? 1 : concurrency,
-  );
-  // Saved reports are read, not scanned, so their read time says nothing about scan cost.
-  const timings = options.from ? [] : outputs.map(({ name, pillar, ms }) => ({ repo: name, pillar, ms }));
+
   for (const { name, pillar, scan } of outputs) {
     if (!scan) skipped.push(`${name}.${pillar}: no scan output`);
     else if (scan.incompleteReason) skipped.push(`${name}.${pillar}: ${scan.incompleteReason}`);
@@ -605,6 +576,9 @@ export {
   parseArgs,
   parseMinPrecision,
   parseScan,
+  parseCombinedScan,
+  partitionRepos,
+  HEAVY_REPOS,
   overallPrecision,
   findBelowMinPrecision,
   formatTimings,

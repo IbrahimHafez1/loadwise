@@ -20,10 +20,13 @@ import {
   normalizeFile,
   overallPrecision,
   parseArgs,
+  parseCombinedScan,
   parseMinPrecision,
   parseScan,
+  partitionRepos,
   scoreUnits,
 } from '../../scripts/score-corpus.js';
+import { writeSavedReports } from '../../scripts/score-corpus-runner.js';
 
 type ScanUnit = Parameters<typeof scoreUnits>[0][number];
 type ScoredFinding = ScanUnit['findings'][number];
@@ -532,4 +535,45 @@ test('--write-scores rejects partial scans unless --allow-partial is passed and 
 
   assert.deepEqual(findStaleLabelKeys(['a', 'b'], { b: true, c: false }), { missing: ['a'], extra: ['c'] });
   assert.deepEqual(findStaleLabelKeys(['a', 'b'], { a: true, b: false }), { missing: [], extra: [] });
+});
+
+test('corpus runner supports --per-pillar/--save-reports, partitions heavy repos, and splits combined JSON', async (context) => {
+  const args = parseArgs(['--per-pillar', '--save-reports', 'tmp/reports']);
+  assert.equal(args['per-pillar'], true);
+  assert.equal(args['save-reports'], 'tmp/reports');
+
+  const { light, heavy } = partitionRepos([
+    { name: 'medusa', commit: '1' },
+    { name: 'outline', commit: '2' },
+    { name: 'n8n', commit: '3' },
+  ]);
+  assert.deepEqual(
+    light.map((r) => r.name),
+    ['outline'],
+  );
+  assert.deepEqual(
+    heavy.map((r) => r.name),
+    ['medusa', 'n8n'],
+  );
+
+  const combined = JSON.stringify({
+    performance: { findings: [{ ruleId: 'p1', file: 'a.ts', line: 1 }] },
+    reliability: { findings: [] },
+    maintainability: { findings: [] },
+    security: { findings: [{ ruleId: 's1', file: 'b.ts', line: 2 }] },
+    accessibility: { findings: [] },
+    _coverage: { maintainability: { status: 'incomplete' } },
+  });
+  const parsed = parseCombinedScan(combined, 1);
+  assert.equal(parsed.perf?.findings.length, 1);
+  assert.equal(parsed.sec?.findings.length, 1);
+  assert.equal(parsed.maint?.incompleteReason, 'incomplete scan (coverage marked incomplete)');
+
+  const savedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-save-reports-'));
+  context.after(() => fs.rmSync(savedDir, { recursive: true, force: true }));
+  writeSavedReports(savedDir, 'demo', combined);
+  assert.equal(fs.existsSync(path.join(savedDir, 'demo.perf.json')), true);
+  assert.equal(fs.existsSync(path.join(savedDir, 'demo.sec.json')), true);
+  const loadedMaint = JSON.parse(fs.readFileSync(path.join(savedDir, 'demo.maint.json'), 'utf8'));
+  assert.equal(loadedMaint._coverage.maintainability.status, 'incomplete');
 });
