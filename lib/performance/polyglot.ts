@@ -31,6 +31,11 @@ const configByPillar = {
 const extensions = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const performanceExtensions = new Set([...extensions, '.php', '.rb']);
 const reliabilityExtensions = new Set([...extensions, '.kt', '.kts']);
+const skipOnlyParseErrors = new Set([
+  'polyglot-parse-error-kotlin',
+  'polyglot-parse-error-php',
+  'polyglot-parse-error-ruby',
+]);
 const excludedDirectories =
   '!**/{node_modules,dist,build,coverage,.next,.nuxt,.venv,venv,__pycache__,.cache,.turbo,target,vendor,.worktrees}';
 const excludedDirectoryNames = new Set([
@@ -242,8 +247,8 @@ async function finalizePolyglotFindings(
     const error = matches.find(syntaxError);
     if (!error) continue;
     replacedFiles.add(file);
-    // Kotlin has no compatibility retry. Its syntax error only invalidates evidence from this file.
-    if (error.ruleId === 'polyglot-parse-error-kotlin') {
+    // These languages have no compatibility retry. Their syntax error only invalidates evidence from this file.
+    if (skipOnlyParseErrors.has(error.ruleId)) {
       const { line, column, message } = finding(file, error);
       skippedFiles.push({ file, reason: `Line ${line}, column ${column}: ${message}` });
       continue;

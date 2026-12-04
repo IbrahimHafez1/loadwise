@@ -1,0 +1,12 @@
+# Coverage probes. PHP and Ruby parser errors become skipped-file metadata.
+id: polyglot-parse-error-php
+language: Php
+severity: warning
+message: The parser encountered invalid or unsupported syntax.
+rule: { kind: ERROR }
+---
+id: polyglot-parse-error-ruby
+language: Ruby
+severity: warning
+message: The parser encountered invalid or unsupported syntax.
+rule: { kind: ERROR }
