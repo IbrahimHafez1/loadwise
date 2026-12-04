@@ -239,7 +239,7 @@ npx loadwise perf --schema snapshot.json
 
 `--include-contextual`, `--ignore RULE` and `--json` work as in the other commands.
 
-For a local SQLite file, use `loadwise perf db --engine sqlite --sqlite-file app.sqlite --queries queries.sql`. Loadwise opens the file read-only with Node's SQLite module and returns `EXPLAIN QUERY PLAN` details for SELECT statements. It skips other statements, leaves the SELECTs unevaluated, and uses no project driver.
+For a local SQLite file, use `loadwise perf db --engine sqlite --sqlite-file app.sqlite --queries queries.sql`. Loadwise opens the file read-only with Node's SQLite module and returns `EXPLAIN QUERY PLAN` details for SELECT statements. It skips other statements, leaves the SELECTs unevaluated, and uses no project driver. On Node 22, Node prints an `ExperimentalWarning` for its SQLite module on each run; the warning does not affect the result.
 
 {/* loadwise:rules:start checker=performance group=database-inspection-optional */}
 
