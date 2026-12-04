@@ -161,3 +161,51 @@ test('intentionally script-readable noncredential metadata cookies omit httpOnly
   `;
   assert.equal(defaultFindingsOf(ruleId, safeSpreadCookie).length, 0);
 });
+
+test('a hand-built Set-Cookie header is assessed like res.cookie', () => {
+  const definite = [
+    "res.setHeader('Set-Cookie', 'session=' + token + '; Path=/; Secure; SameSite=Lax');",
+    "res.setHeader('Set-Cookie', `sid=${token}; Path=/`);",
+    "res.append('set-cookie', 'access_token=' + token);",
+    "ctx.set('Set-Cookie', ['theme=dark', 'session=' + token + '; Secure']);",
+    "res.writeHead(200, { 'Set-Cookie': 'session=' + token + '; Secure; SameSite=Strict' });",
+  ];
+  for (const body of definite) assert.equal(defaultFindingsOf(ruleId, handler(body)).length, 1, body);
+
+  const [contextual] = findingsOf(
+    ruleId,
+    handler(
+      "res.setHeader('Set-Cookie', 'session=' + encodeURIComponent(token) + '; Path=/; HttpOnly; SameSite=Strict');",
+    ),
+  );
+  assert.ok(contextual?.contextualReason);
+  assert.match(contextual.message, /without secure\./);
+});
+
+test('complete, cleared, non-session and partly dynamic Set-Cookie headers are clean', () => {
+  const clean = [
+    "res.setHeader('Set-Cookie', 'session=' + token + '; Path=/; HttpOnly; Secure; SameSite=Lax');",
+    "res.setHeader('Set-Cookie', `sid=${token}; HttpOnly; Secure; SameSite=Strict`);",
+    "res.setHeader('Set-Cookie', 'session=; Path=/; Max-Age=0');",
+    "res.setHeader('Set-Cookie', 'session=deleted; Expires=Thu, 01 Jan 1970 00:00:00 GMT');",
+    "res.setHeader('Set-Cookie', 'theme=dark; Path=/');",
+    "res.setHeader('Set-Cookie', 'session=' + token + '; Path=/' + flags);",
+    "res.setHeader('Set-Cookie', header);",
+    "res.setHeader('Set-Cookie', 'XSRF-TOKEN=' + token + '; Secure; SameSite=Lax');",
+    "res.setHeader('Content-Type', 'session=text/plain');",
+    "headers.set('Set-Cookie', 'session=' + token);",
+  ];
+  for (const body of clean) {
+    const source = `${handler(body)}\ndeclare const flags: string; declare const header: string; declare const headers: any;`;
+    assert.equal(findingsOf(ruleId, source).length, 0, body);
+  }
+});
+
+test('cookie.stringifySetCookie is checked', () => {
+  const source = (flags: string) =>
+    `import { stringifySetCookie } from 'cookie';\ndeclare const token: string;\nstringifySetCookie({ name: 'session', value: token, path: '/'${flags} });`;
+  assert.equal(defaultFindingsOf(ruleId, source('')).length, 1);
+  const [contextual] = findingsOf(ruleId, source(", httpOnly: true, sameSite: 'strict'"));
+  assert.ok(contextual?.contextualReason);
+  assert.equal(findingsOf(ruleId, source(", httpOnly: true, secure: true, sameSite: 'strict'")).length, 0);
+});

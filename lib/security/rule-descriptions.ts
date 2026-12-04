@@ -123,11 +123,13 @@ const descriptionByRule = {
   'template-injection': 'Request data is interpreted as template source rather than a template value.',
   'template-raw-html-binding': 'A Vue or Svelte template inserts a dynamic value as raw HTML.',
   'tls-verification-disabled': 'A TLS client skips certificate or server hostname verification.',
+  'trust-boundary-violation': 'Request data is stored in application-wide state that later requests trust.',
   'typeorm-dynamic-query-text': 'A dynamic SQL fragment reaches TypeORM without parameter binding.',
   'upload-client-filename': 'A file upload is stored under the original name supplied by the client.',
   'vm-sandbox-escape':
     'Node `vm` or `vm2` executes dynamic code or an untrusted context, risking sandbox escape and host RCE.',
   'vue-v-html-unsanitized': 'A Vue render function binds unsanitized dynamic HTML to innerHTML.',
+  'weak-hash': 'A request credential is hashed with MD5 or SHA-1.',
   'weak-password-hash': 'A password is hashed with an algorithm unsuitable for password storage.',
   'webhook-body-without-verification':
     'A Stripe webhook writes request-body data before visible signature verification.',

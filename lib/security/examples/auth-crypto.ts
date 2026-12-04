@@ -55,6 +55,10 @@ const examples: RuleExamples = {
     'const ssl = { rejectUnauthorized: true, ca: fs.readFileSync(caBundlePath) };\nconst pool = mysql.createPool({ host: databaseHost, ssl: { ...ssl, verifyIdentity: true } });',
     'For mysql2, verify both the certificate and the server name. Supply the private CA when needed. Check the certificate name, trust chain and connectivity before rollout.',
   ],
+  'weak-hash': [
+    "const tokenHash = crypto.createHash('sha256').update(req.cookies.session_token).digest('hex');",
+    'Hash credentials with SHA-256 or stronger; use HMAC-SHA-256 with a server key when the digest is stored for lookup.',
+  ],
   'weak-password-hash': [
     'const passwordHash = await bcrypt.hash(password, 12);\nconst matches = await bcrypt.compare(attempt, passwordHash);',
     'Hash passwords with bcrypt, argon2 or crypto.scrypt. Existing hashes need a migration: re-hash each password at its next successful login.',

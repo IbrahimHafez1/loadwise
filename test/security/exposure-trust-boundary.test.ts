@@ -1,0 +1,58 @@
+// trust-boundary-violation: request data written into application-wide state (Express app.locals,
+// Koa app.context). Validated values, constants and per-user stores such as the session are silent.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { lintBothWays, stubs } from './helpers.js';
+import type { LocatedFinding } from '../types/security.js';
+
+const ruleId = 'trust-boundary-violation';
+
+function route(...body: string[]) {
+  return [
+    "import express from 'express';",
+    'const app = express();',
+    "app.post('/banner', (req: any, res) => {",
+    ...body,
+    '});',
+  ].join('\n');
+}
+
+function findingLines(source: string) {
+  const { typed } = lintBothWays(source, stubs.express);
+  return typed.filter((finding: LocatedFinding) => finding.ruleId === ruleId).map((finding) => finding.line);
+}
+
+test('request data stored in app.locals or Koa app.context is reported', () => {
+  const source = route(
+    'req.app.locals.announcement = String(req.query.text);',
+    "res.app.locals['banner'] = req.body.banner;",
+    'Object.assign(req.app.locals, { motd: req.body.motd, fixed: 1 });',
+    'const text = `${req.headers.referer}`;',
+    'app.locals.announcement = text;',
+  );
+  assert.deepEqual(findingLines(source), [4, 5, 6, 8]);
+});
+
+test('Koa middleware storing request data in app.context is reported', () => {
+  const source = [
+    'export const banner = async (ctx: any) => {',
+    '  ctx.app.context.announcement = String(ctx.query.text);',
+    '  ctx.body = { ok: true };',
+    '};',
+  ].join('\n');
+  assert.deepEqual(findingLines(source), [2]);
+});
+
+test('validated values, constants, sessions and per-request locals are silent', () => {
+  const source = route(
+    'const value = String(req.query.text);',
+    "if (!/^[a-zA-Z0-9 _.-]+$/.test(value)) { res.send('invalid'); return; }",
+    'req.app.locals.announcement = value;',
+    'req.app.locals.count = parseFloat(String(req.query.count));',
+    "req.app.locals.updatedAt = 'now';",
+    'req.session.data = String(req.query.text);',
+    'res.locals.banner = req.body.banner;',
+    'Object.assign(req.session, { banner: req.body.banner });',
+  );
+  assert.deepEqual(findingLines(source), []);
+});
