@@ -9,11 +9,7 @@ import { standaloneFindings, sweptFolders } from '../reliability/standalone-sour
 import { analyzeFile as analyzeAccessibilityFile } from '../accessibility/analyze.js';
 import { sourcePillarOf } from '../shared/rule-registry.js';
 import { withoutEmitOptions } from './cli/emit-options.js';
-import {
-  clearMultiProgramSchemaToolingReason,
-  enableSchemaTooling,
-  recordProgramFiles,
-} from './analysis/schema-tooling.js';
+import { analyzesSchemaTooling, schemaToolingTracker } from './analysis/schema-tooling.js';
 import {
   collectUninstalledDependencies,
   collectUnresolvedPackages,
@@ -492,7 +488,10 @@ function scanSources({
   // Several configs can include the same file, which must report once.
   const sharesFilesAcrossConfigs = [project].flat().length > 1;
   const mergesFindings = sharesFilesAcrossConfigs || entries.some(({ companion }) => companion);
-  const programsForFile = new Map<string, Map<string, number>>();
+  const schemaTooling = schemaToolingTracker(
+    !files.length && !onlyFiles && !sharesFilesAcrossConfigs && analyzesSchemaTooling(analyzers),
+    (file) => canonicalFileName(path.resolve(file)),
+  );
 
   function createSharedLibs(): SharedLibs {
     return {
@@ -513,8 +512,7 @@ function scanSources({
       settings,
       createHost(settings, sharedLibs, probes, workspacePackages, findWorkspaceEntry),
     );
-    recordProgramFiles(program, programsForFile, (file) => canonicalFileName(path.resolve(file)));
-    if (!files.length && !onlyFiles && !usesReferences && !sharesFilesAcrossConfigs) enableSchemaTooling(program);
+    schemaTooling.record(program, usesReferences);
     const { findings: programFindings } = analyzeProgram({
       program,
       inputs,
@@ -639,7 +637,7 @@ function scanSources({
     if (!unresolvedPackages.has(packageName)) console.error(formatUninstalledDependencyNote(packageName));
   }
   for (const finding of referenceFindings.values()) findings.push(finding);
-  clearMultiProgramSchemaToolingReason(findings, programsForFile, (file) => canonicalFileName(path.resolve(file)));
+  schemaTooling.clear(findings);
   const standaloneChecked = new Set<string>();
   if (!files.length && !onlyFiles)
     findings.push(

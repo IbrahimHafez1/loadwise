@@ -276,9 +276,19 @@ function scanNative({
         canonical(diagnostic.fileName),
       );
       const adapter = adaptProgram(program, options);
-      recordProgramFiles(adapter, programsForFile, (file) => canonical(path.resolve(file)));
-      if (!files.length && !onlyFiles && visitedConfigs.size > 0 && !usesReferences && !multipleProjects)
+      // Every config is visited before the first scan, so a run that never enables schema tooling skips the
+      // per-program inventory that only that check reads.
+      if (
+        !files.length &&
+        !onlyFiles &&
+        visitedConfigs.size > 0 &&
+        !usesReferences &&
+        !multipleProjects &&
+        schemaTooling.analyzesSchemaTooling(selectedAnalyzers)
+      ) {
+        recordProgramFiles(adapter, programsForFile, (file) => canonical(path.resolve(file)));
         enableSchemaTooling(adapter);
+      }
       const localFiles = new Set<SourceFile>();
       for (const filename of inputs) {
         const source = program.getSourceFile(filename);
