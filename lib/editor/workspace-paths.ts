@@ -5,6 +5,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { readBoundedFixText } from '../shared/fix/read-fix-text.js';
+import { fileKey } from '../shared/system/file-key.js';
 import { isPathInside, isPathInsideOrEqual } from '../shared/system/path-inside.js';
 import { realTarget } from '../shared/system/real-target.js';
 
@@ -69,12 +70,6 @@ function readEditorSnapshotText(
 ): string | undefined {
   if (openText !== undefined) return openText.length <= maximumBytes ? openText : undefined;
   return readBoundedFixText(filename, maximumBytes);
-}
-
-// Windows paths compare case-insensitively, and editors spell drive letters differently.
-function fileKey(filename: string): string {
-  const resolved = path.resolve(filename);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 function filenameOf(uri: string): string | undefined {

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isSourceInput } from '../analysis/source-inputs.js';
 import { overlapsChangedRange, readChangedRanges, runGit } from '../../shared/changed-lines.js';
+import { fileKey } from '../../shared/system/file-key.js';
 import type { Finding } from '../../shared/types.js';
 import type { LineRange } from '../../shared/types/changed-lines.js';
 
@@ -17,13 +18,6 @@ interface ChangeOptions {
   staged?: boolean;
   ref?: string;
   allFiles?: boolean;
-}
-
-// Files are compared by resolved path; Windows paths differ only by case between git and the
-// compiler.
-function fileKey(filename: string): string {
-  const resolved = path.resolve(filename);
-  return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
 }
 
 // Returns Map<fileKey, [start, end][]> for source files only, or for every file with allFiles (the
