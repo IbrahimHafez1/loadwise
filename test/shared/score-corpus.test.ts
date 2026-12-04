@@ -13,6 +13,7 @@ import {
   findBelowFloor,
   findBelowMinPrecision,
   findRegressions,
+  formatTimings,
   labelStates,
   main,
   normalizeFile,
@@ -484,4 +485,25 @@ test('incomplete corpus scans are excluded from recall and fail precision/write 
   assert.equal(await main(['--from', reports, '--repos', repo, '--write-scores']), 1);
   assert.equal(writes.mock.callCount(), 0);
   assert.ok(errors.mock.calls.length > 0);
+});
+
+test('formatTimings prints one row per repo with each pillar and the total wall time', () => {
+  const text = formatTimings([
+    { repo: 'medusa', pillar: 'perf', ms: 1200 },
+    { repo: 'cal.com', pillar: 'sec', ms: 40 },
+    { repo: 'medusa', pillar: 'rel', ms: 300 },
+  ]);
+  const [header, first, second] = text.split('\n');
+  assert.match(header, /^wall ms\s+perf\s+rel\s+maint\s+sec\s+a11y\s+total$/);
+  assert.match(first, /^cal\.com\s+-\s+-\s+-\s+40\s+-\s+40$/);
+  assert.match(second, /^medusa\s+1200\s+300\s+-\s+-\s+-\s+1500$/);
+});
+
+test('main reports no timings for saved reports', async (context) => {
+  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-timing-'));
+  context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(reports, 'cal.com.maint.json'), JSON.stringify({ maintainability: { findings: [] } }));
+  const output = context.mock.method(console, 'log', () => {});
+  await main(['--from', reports, '--repos', 'cal.com', '--json']);
+  assert.deepEqual(JSON.parse(output.mock.calls.at(-1)?.arguments[0]).timings, []);
 });

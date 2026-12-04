@@ -3,6 +3,8 @@
 // a,b]
 //        [--concurrency n] [--min-precision <0..1>] [--write-scores] [--json] [--scorecard]
 // Scans run in parallel, up to 4 at once by default; lower --concurrency when memory is short.
+// Each scanned repo and pillar reports its wall time (text table, or `timings` with --json); with
+// parallel scans the times include contention, so use --concurrency 1 to compare them.
 // --scorecard needs no scan: it reads the label files and bench/corpus/scores.json and writes
 // scorecard.md.
 
@@ -37,6 +39,8 @@ const FLAG_NAMES_WITH_VALUE = new Set(['from', 'loadwise', 'corpus', 'repos', 'c
 const FLAG_NAMES_BOOLEAN = new Set(['scorecard', 'json', 'write-scores']);
 const RULE_COLUMN_WIDTH = 52;
 const NUMBER_COLUMN_WIDTH = 6;
+const TIMING_REPO_COLUMN_WIDTH = 16;
+const TIMING_COLUMN_WIDTH = 9;
 
 /**
  * The command-line flags: a flag without a value is `true`, a flag that takes one holds its text.
@@ -121,6 +125,13 @@ interface CountDelta {
 interface CorpusRepo {
   name: string;
   commit: string;
+}
+
+/** Wall time of one repo and pillar scan, in milliseconds. */
+interface UnitTiming {
+  repo: string;
+  pillar: string;
+  ms: number;
 }
 
 interface ScanJob {
@@ -353,7 +364,7 @@ async function runPool<Result>(tasks: readonly (() => Promise<Result>)[], concur
 async function collectUnits(
   options: ScoreOptions,
   repos: readonly CorpusRepo[],
-): Promise<{ units: ScanUnit[]; skipped: string[] }> {
+): Promise<{ units: ScanUnit[]; skipped: string[]; timings: UnitTiming[] }> {
   const loadwiseDir = path.resolve(options.loadwise ?? packageRoot);
   const corpusDir = path.resolve(options.corpus ?? path.join(loadwiseDir, '..', 'loadwise-corpus'));
   const concurrency = Math.max(1, Number(options.concurrency) || Math.min(4, os.cpus().length || 2));
@@ -373,19 +384,22 @@ async function collectUnits(
   }
   const outputs = await runPool(
     jobs.map(({ name, repoDir, pillar }) => async () => {
+      const started = performance.now();
       const scan = options.from
         ? readFromDirectory(path.resolve(options.from), name, pillar)
         : await runLoadwiseAsync(loadwiseDir, repoDir, pillar);
-      return { name, pillar, scan };
+      return { name, pillar, scan, ms: Math.round(performance.now() - started) };
     }),
     options.from ? 1 : concurrency,
   );
+  // Saved reports are read, not scanned, so their read time says nothing about scan cost.
+  const timings = options.from ? [] : outputs.map(({ name, pillar, ms }) => ({ repo: name, pillar, ms }));
   for (const { name, pillar, scan } of outputs) {
     if (!scan) skipped.push(`${name}.${pillar}: no scan output`);
     else if (scan.incompleteReason) skipped.push(`${name}.${pillar}: ${scan.incompleteReason}`);
     else units.push({ repo: name, pillar, findings: scan.findings });
   }
-  return { units, skipped };
+  return { units, skipped, timings };
 }
 
 function formatRuleTable(rules: StatsByRule): string {
@@ -401,6 +415,25 @@ function formatRuleTable(rules: StatsByRule): string {
       return line(key, [tp, fp, missed, unlabelled, contextual, percent(precision), percent(recall)]);
     });
   return [line('rule', columns), ...rows].join('\n');
+}
+
+// One row per repo with the wall time of each pillar scan and the repo total.
+function formatTimings(timings: readonly UnitTiming[]): string {
+  const pillars = Object.keys(PILLARS);
+  const line = (name: string, cells: readonly (string | number)[]) =>
+    name.padEnd(TIMING_REPO_COLUMN_WIDTH) + cells.map((cell) => String(cell).padStart(TIMING_COLUMN_WIDTH)).join('');
+  const msByRepo = new Map<string, Map<string, number>>();
+  for (const { repo, pillar, ms } of timings) {
+    const byPillar = msByRepo.get(repo) ?? new Map<string, number>();
+    byPillar.set(pillar, ms);
+    msByRepo.set(repo, byPillar);
+  }
+  const rows = [...msByRepo.keys()].sort().map((repo) => {
+    const byPillar = msByRepo.get(repo) ?? new Map<string, number>();
+    const total = [...byPillar.values()].reduce((sum, ms) => sum + ms, 0);
+    return line(repo, [...pillars.map((pillar) => byPillar.get(pillar) ?? '-'), total]);
+  });
+  return [line('wall ms', [...pillars, 'total']), ...rows].join('\n');
 }
 
 function readAllLabels(): Label[] {
@@ -510,7 +543,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const manifest = parseJsonFile<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
   const wanted = options.repos ? new Set(options.repos.split(',')) : null;
   const repos = manifest.repos.filter((repo) => !wanted || wanted.has(repo.name));
-  const { units, skipped } = await collectUnits(options, repos);
+  const { units, skipped, timings } = await collectUnits(options, repos);
   const current = scoreUnits(units, readLabels(repos.map((repo) => repo.name)));
   const scanned = units.map((unit) => `${unit.repo}.${unit.pillar}`).sort();
   const { belowMinPrecision, insufficientPrecisionEvidence } = precisionGate(current.rules, minPrecision);
@@ -545,6 +578,7 @@ async function main(argv: readonly string[]): Promise<number> {
         {
           scanned,
           skipped,
+          timings,
           rules: current.rules,
           deltas,
           regressions,
@@ -559,6 +593,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return exitCode;
   }
   console.log(formatRuleTable(current.rules));
+  if (timings.length > 0) console.log(formatTimings(timings));
   for (const note of skipped) console.log(`skipped ${note}`);
   if (!compareMetrics)
     console.log('Scanned set differs from the baseline: rule metrics not compared, label checks apply.');
@@ -591,6 +626,7 @@ export {
   parseScan,
   overallPrecision,
   findBelowMinPrecision,
+  formatTimings,
   main,
   PRECISION_FLOOR,
   MINIMUM_LABELS_FOR_FLOOR,
