@@ -308,6 +308,14 @@ function escapeRuleOf(typeText: string): { ruleId: EscapeRule } {
   return typeText === 'any' ? { ruleId: 'explicit-any' } : { ruleId: 'unsafe-wide-type' };
 }
 
+function isMixinConstructorRestAny(node: Node): boolean {
+  const arrayType = node.parent;
+  if (!ts.isArrayTypeNode(arrayType) || arrayType.elementType !== node) return false;
+  const parameter = arrayType.parent;
+  if (!ts.isParameter(parameter) || !parameter.dotDotDotToken || parameter.type !== arrayType) return false;
+  return ts.isConstructorTypeNode(parameter.parent) || ts.isConstructSignatureDeclaration(parameter.parent);
+}
+
 function collectEscapes(sourceFile: SourceFile): Escape[] {
   const escapes = new Map<string, Escape>();
   const shadowCache = new Map<string, boolean>();
@@ -316,6 +324,7 @@ function collectEscapes(sourceFile: SourceFile): Escape[] {
     return shadowCache.get(name) ?? false;
   };
   walkNodes(sourceFile, (node) => {
+    if (node.kind === ts.SyntaxKind.AnyKeyword && isMixinConstructorRestAny(node)) return;
     const typeText = node.kind === ts.SyntaxKind.AnyKeyword ? 'any' : wideTypeText(node, sourceFile, shadowed);
     if (typeText === undefined) return;
     const owner = ownerOf(node);

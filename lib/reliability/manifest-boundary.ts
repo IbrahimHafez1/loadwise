@@ -229,10 +229,56 @@ function storedExpressions(node: Node): readonly Expression[] {
   return exported || !ts.isIdentifier(node.name) || !(node.parent.flags & ts.NodeFlags.Const) ? [node.initializer] : [];
 }
 
-function escapingExpressions(node: Node): readonly Expression[] {
+const nonMutatingMemberCalls = new Set([
+  'join',
+  'includes',
+  'indexOf',
+  'lastIndexOf',
+  'slice',
+  'map',
+  'filter',
+  'some',
+  'every',
+  'find',
+  'findIndex',
+  'at',
+  'concat',
+  'flatMap',
+  'keys',
+  'values',
+  'entries',
+  'split',
+  'trim',
+  'toLowerCase',
+  'toUpperCase',
+  'startsWith',
+  'endsWith',
+  'replace',
+  'replaceAll',
+  'match',
+]);
+
+const nonMutatingGlobalCalls: Record<string, ReadonlySet<string>> = {
+  Object: new Set(['keys', 'values', 'entries']),
+  JSON: new Set(['stringify']),
+  Array: new Set(['isArray']),
+};
+
+function isNonMutatingCall(callee: Expression, checker: CheckerAdapter): boolean {
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  const method = callee.name.text;
+  const receiver = unwrapExpression(callee.expression);
+  for (const [globalName, methods] of Object.entries(nonMutatingGlobalCalls)) {
+    if (methods.has(method) && isUnshadowedGlobal(receiver, globalName, checker)) return true;
+  }
+  return nonMutatingMemberCalls.has(method);
+}
+
+function escapingExpressions(node: Node, checker: CheckerAdapter): readonly Expression[] {
   if (!ts.isCallExpression(node) && !ts.isNewExpression(node)) return storedExpressions(node);
   const callee = unwrapExpression(node.expression);
   const argumentsList = node.arguments ?? [];
+  if (ts.isCallExpression(node) && isNonMutatingCall(callee, checker)) return [];
   return isAccess(callee) ? [callee.expression, ...argumentsList] : argumentsList;
 }
 
@@ -315,7 +361,7 @@ function possibleMutations(sourceFile: SourceFile, checker: CheckerAdapter): Map
     }
     const exported = namedExportValue(node, checker);
     if (exported) record(exported, true);
-    for (const escaped of escapingExpressions(node)) record(escaped, true);
+    for (const escaped of escapingExpressions(node, checker)) record(escaped, true);
   });
   return mutations;
 }
@@ -366,7 +412,14 @@ function couldPrecede(mutation: Node, access: Expression, origin: CallExpression
 
 function verifiedField(field: unknown, keys: readonly string[]): unknown {
   for (const key of keys) {
-    if (!field || typeof field !== 'object' || !Object.hasOwn(field, key)) return;
+    if (field === null || field === undefined) return;
+    if (typeof field !== 'object' || (Array.isArray(field) && !Object.hasOwn(field, key))) {
+      const boxed = Object(field);
+      if (!(key in boxed)) return;
+      field = Reflect.get(boxed, key);
+      continue;
+    }
+    if (!Object.hasOwn(field, key)) return;
     field = Reflect.get(field, key);
   }
   return field;
@@ -381,7 +434,7 @@ function writeReaches(use: ManifestUse, keys: readonly string[]): boolean {
 function mutableEscape(manifest: unknown, escape: ManifestUse): boolean {
   if (!escape.escapedField) return true;
   const field = verifiedField(manifest, escape.escapedField);
-  return field === undefined || (field !== null && typeof field === 'object');
+  return field !== undefined && field !== null && typeof field === 'object';
 }
 
 function createVerifiedManifestAccess(sourceFile: SourceFile, checker: CheckerAdapter) {
