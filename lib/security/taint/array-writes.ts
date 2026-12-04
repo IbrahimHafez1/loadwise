@@ -14,23 +14,30 @@ import type {
 import type { CheckerAdapter } from '../../shared/types.js';
 
 const appendingMethods = new Set(['push', 'unshift']);
+// Methods that remove elements, which may be the appended ones.
+const removingMethods = new Set(['splice', 'pop', 'shift']);
 // Array methods that call their callback before returning, so an append inside it runs in place.
 const iteratingMethods = new Set(['forEach', 'map', 'flatMap', 'filter', 'find', 'findIndex', 'some', 'every']);
 
 interface ArrayWrites {
   appends: readonly CallExpression[];
-  /** `parts.length = 0`, `parts.splice(...)` or `parts = ...`: writes that can drop earlier appends. */
+  /** `parts.length = 0`, `parts.splice(...)`, `parts.pop()` or `parts = ...`: writes that can drop earlier appends. */
   resets: readonly Node[];
 }
 
 const writesByDeclaration = new WeakMap<VariableDeclaration, ArrayWrites>();
 
-// A nested function runs where it is written only as the callback of an iterating array method.
-function runsInPlace(fn: Node): boolean {
+// A nested function runs where it is written only as the callback (first argument) of an iterating
+// method on an array. An async or generator callback may run its body after the call returns.
+function runsInPlace(fn: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isArrowFunction(fn) && !ts.isFunctionExpression(fn)) return false;
+  if (fn.asteriskToken || fn.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return false;
   const call = fn.parent;
-  if (!ts.isCallExpression(call) || !call.arguments.some((argument) => argument === fn)) return false;
+  if (!ts.isCallExpression(call) || call.arguments[0] !== fn) return false;
   const callee = strip(call.expression);
-  return ts.isPropertyAccessExpression(callee) && iteratingMethods.has(callee.name.text);
+  if (!ts.isPropertyAccessExpression(callee) || !iteratingMethods.has(callee.name.text)) return false;
+  const receiver = checker.getTypeAtLocation(callee.expression);
+  return checker.isArrayType(receiver) || Boolean(checker.isTupleType?.(receiver));
 }
 
 function collectWrites(declaration: VariableDeclaration, checker: CheckerAdapter): ArrayWrites {
@@ -47,12 +54,12 @@ function collectWrites(declaration: VariableDeclaration, checker: CheckerAdapter
     declarationOf(node, checker) === declaration;
   if (scope) {
     (function visit(node: Node): void {
-      if (node !== scope && ts.isFunctionLike(node) && !runsInPlace(node)) return;
+      if (node !== scope && ts.isFunctionLike(node) && !runsInPlace(node, checker)) return;
       if (ts.isCallExpression(node)) {
         const callee = strip(node.expression);
         if (ts.isPropertyAccessExpression(callee) && isArray(callee.expression)) {
           if (appendingMethods.has(callee.name.text)) appends.push(node);
-          else if (callee.name.text === 'splice') resets.push(node);
+          else if (removingMethods.has(callee.name.text)) resets.push(node);
         }
       }
       if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)) {
@@ -97,11 +104,19 @@ function readsLiteralElement(
 ): boolean {
   const access = use.parent;
   if (!ts.isElementAccessExpression(access) || access.expression !== use) return false;
-  const index = strip(access.argumentExpression);
-  if (!index || !ts.isNumericLiteral(index) || initializer.elements.some(ts.isSpreadElement)) return false;
+  const index = literalIndex(strip(access.argumentExpression));
+  if (index === undefined || initializer.elements.some(ts.isSpreadElement)) return false;
   const onlyPushes = appends.every((call) => {
     const callee = strip(call.expression);
     return ts.isPropertyAccessExpression(callee) && callee.name.text === 'push';
   });
-  return onlyPushes && Number(index.text) < initializer.elements.length;
+  return onlyPushes && index < initializer.elements.length;
+}
+
+// `parts[0]` or `parts['0']`: a quoted index names the same element only in canonical form.
+function literalIndex(index: Expression | undefined): number | undefined {
+  if (!index || !(ts.isNumericLiteral(index) || ts.isStringLiteral(index))) return;
+  const value = Number(index.text);
+  if (!Number.isInteger(value) || value < 0) return;
+  return ts.isNumericLiteral(index) || String(value) === index.text ? value : undefined;
 }

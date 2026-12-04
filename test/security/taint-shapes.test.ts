@@ -179,14 +179,17 @@ function assertClean(source: string) {
   assert.equal(traced(source)?.label, undefined);
 }
 
-// A self-read that re-entered the constructor once recursed until the call stack ran out.
-test('a constructor that reads its own field terminates and leaves the field clean', { timeout: 10_000 }, () => {
+// A self-read that re-entered the constructor once recursed until the call stack ran out. It reads
+// what the constructor stored before that write.
+test('a constructor that reads its own field terminates and reads the earlier value', { timeout: 10_000 }, () => {
   assertClean(
     route('sink(new Box().value);', "class Box { value = 'ls'; constructor() { this.value = this.value; } }"),
   );
   const trimmed =
     'class Box { value: string; constructor(raw: string) { this.value = raw; this.value = this.value.trim(); } }';
-  assertClean(route('sink(new Box(String(req.query.id)).value);', trimmed));
+  assertTraced(route('sink(new Box(String(req.query.id)).value);', trimmed), 1);
+  const property = 'class Box { constructor(public value: string) { this.value = this.value.trim(); } }';
+  assertTraced(route('sink(new Box(String(req.query.id)).value);', property));
   const parameterFed = 'class Box { value: string; constructor(raw: string) { this.value = raw; } }';
   assertTraced(route('sink(new Box(String(req.query.id)).value);', parameterFed), 1);
 });
@@ -205,4 +208,81 @@ test('a push leaves the array literal elements it does not reach clean', () => {
   assertTraced(route("const parts: string[] = ['ls']; parts.push(String(req.query.id)); sink(parts[1]);"));
   assertTraced(route("const parts: string[] = ['ls']; parts.unshift(String(req.query.id)); sink(parts[0]);"));
   assertTraced(route("const parts: string[] = ['ls']; parts.push(String(req.query.id)); sink(parts.join(' '));"));
+});
+
+test('a callback that is not run in place, or runs after a suspension, leaves the array clean', () => {
+  const thisArgument = route(
+    "const parts: string[] = []; const input = String(req.query.id); ['a'].forEach(() => {}, function () { parts.push(input); }); sink(parts.join(''));",
+  );
+  assertClean(thisArgument);
+  const customMap = route(
+    "const parts: string[] = []; const input = String(req.query.id); store.map(() => parts.push(input)); sink(parts.join(''));",
+    'declare const store: { map(callback: () => void): void };',
+  );
+  assertClean(customMap);
+  const asynchronous = route(
+    "const parts: string[] = []; const input = String(req.query.id); [1].map(async () => { await Promise.resolve(); parts.push(input); }); sink(parts.join(''));",
+  );
+  assertClean(asynchronous);
+  assertTraced(
+    route(
+      "const parts: string[] = []; const input = String(req.query.id); ['a'].map(() => parts.push(input)); sink(parts.join(''));",
+    ),
+  );
+});
+
+test('a popped append or a quoted literal index leaves the array clean', () => {
+  assertClean(
+    route("const parts: string[] = []; parts.push(String(req.query.id)); parts.pop(); sink(parts.join(''));"),
+  );
+  assertClean(
+    route("const parts: string[] = []; parts.push(String(req.query.id)); parts.shift(); sink(parts.join(''));"),
+  );
+  assertClean(route("const parts: string[] = ['ls']; parts.push(String(req.query.id)); sink(parts['0']);"));
+  assertTraced(route("const parts: string[] = ['ls']; parts.push(String(req.query.id)); sink(parts['1']);"));
+  assertTraced(route("const parts: string[] = ['ls']; parts.push(String(req.query.id)); sink(parts['01']);"));
+});
+
+test('a branch the creating call disables stores nothing in the field', () => {
+  const conditional =
+    "class Box { value: string; constructor(raw: string, flag: boolean) { this.value = 'ls'; if (flag) this.value = raw; } }";
+  assertClean(route('sink(new Box(String(req.query.id), false).value);', conditional));
+  const negated =
+    "class Box { value: string; constructor(raw: string, flag: boolean) { this.value = 'ls'; if (!flag) {} else { this.value = raw; } } }";
+  assertClean(route('sink(new Box(String(req.query.id), false).value);', negated));
+  const reassigned =
+    "class Box { value: string; constructor(raw: string, flag: boolean) { this.value = 'ls'; flag = !flag; if (flag) this.value = raw; } }";
+  assertTraced(route('sink(new Box(String(req.query.id), false).value);', reassigned), 1);
+});
+
+test('a method that destructures into a field or passes `this` leaves the field untraced', () => {
+  const destructured = "class Box { constructor(public value: string) {} reset() { [this.value] = ['ls']; } }";
+  assertClean(route('const box = new Box(String(req.query.id)); box.reset(); sink(box.value);', destructured));
+  const assigned =
+    'class Box { constructor(public value: string) {} reset(patch: { value: string }) { Object.assign(this, patch); } }';
+  assertClean(
+    route("const box = new Box(String(req.query.id)); box.reset({ value: 'ls' }); sink(box.value);", assigned),
+  );
+});
+
+test('a closure whose creating call is not in view does not read another call', () => {
+  const capture = 'const capture = (value: string) => (): string => String(value).trim();';
+  assertClean(route("let safe = capture('ls'); const other = capture(String(req.query.id)); sink(safe());", capture));
+  const aliased =
+    "const first = capture('ls'); const safe = first; const other = capture(String(req.query.id)); sink(safe());";
+  assertClean(route(aliased, capture));
+  assertTraced(route('const first = capture(String(req.query.id)); const read = first; sink(read());', capture));
+});
+
+test('an instance created without parentheses reads its default constructor argument', () => {
+  const box =
+    'const input = String(req.query.id); class Box { value: string; constructor(raw: string = input) { this.value = raw; } } sink((new Box).value);';
+  assertTraced(route(box), 1);
+});
+
+// Two instances whose constructor reads the other's field once re-entered without bound.
+test('constructors that read each other through alternating instances terminate', { timeout: 10_000 }, () => {
+  const alternating =
+    'function example(choose: boolean) { class Box { value: string; constructor() { this.value = choose ? left.value : right.value; } } const left = new Box(); const right = new Box(); sink(left.value); } example(true);';
+  assertClean(route(alternating));
 });

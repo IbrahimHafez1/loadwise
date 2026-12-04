@@ -47,7 +47,7 @@ function creationOf(
     if (!onlyReadsMembers(declaration, checker)) return;
     node = strip(declaration.initializer);
   }
-  if (!node || !ts.isNewExpression(node) || !node.arguments) return;
+  if (!node || !ts.isNewExpression(node)) return;
   let symbol = checker.getSymbolAtLocation(node.expression);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
   const declaration = symbol?.valueDeclaration;
@@ -120,8 +120,15 @@ function isThisField(node: Node, name: string): node is PropertyAccessExpression
 }
 
 // A write to `this.name`: a plain assignment stores `value`; a compound assignment (`this.name
-// &&= 'ls'`) or an update (`this.name++`) stores something other than its operand, so it has none.
+// &&= 'ls'`) or an update (`this.name++`) stores something other than its operand, so it has none,
+// and neither does a destructuring target or a call given `this` (`Object.assign(this, patch)`).
 function thisFieldWrite(node: Node, name: string): { value?: Expression } | undefined {
+  if (isThisField(node, name) && isDestructuringTarget(node)) return {};
+  if (
+    (ts.isCallExpression(node) || ts.isNewExpression(node)) &&
+    node.arguments?.some((argument) => strip(argument).kind === ts.SyntaxKind.ThisKeyword)
+  )
+    return {};
   if (
     ts.isBinaryExpression(node) &&
     ts.isAssignmentOperator(node.operatorToken.kind) &&
@@ -138,7 +145,7 @@ function thisFieldWrite(node: Node, name: string): { value?: Expression } | unde
 // Every write to `this.name` in the class's own methods. A nested class or non-arrow function has
 // its own `this`; a write inside an arrow is `deferred`, as it runs only if the arrow is called.
 function thisWrites(classNode: ClassLikeDeclaration, name: string) {
-  const writes: { value?: Expression; member: Node; topLevel: boolean; deferred: boolean }[] = [];
+  const writes: { node: Node; value?: Expression; member: Node; topLevel: boolean; deferred: boolean }[] = [];
   for (const member of classNode.members) {
     (function visit(node: Node, deferred: boolean): void {
       if (node !== member && (classOf(node) || (ts.isFunctionLike(node) && !ts.isArrowFunction(node)))) return;
@@ -148,7 +155,7 @@ function thisWrites(classNode: ClassLikeDeclaration, name: string) {
         const statement = node.parent;
         const topLevel =
           ts.isExpressionStatement(statement) && ts.isBlock(statement.parent) && statement.parent.parent === member;
-        writes.push({ value: write.value, member, topLevel, deferred: inArrow });
+        writes.push({ node, value: write.value, member, topLevel, deferred: inArrow });
       }
       ts.forEachChild(node, (child) => visit(child, inArrow));
     })(member, false);
@@ -160,14 +167,22 @@ function thisWrites(classNode: ClassLikeDeclaration, name: string) {
 // in the constructor body. A write in any other method can replace it after construction, so the
 // field is then left untraced, as it is when an arrow that may run later writes it, or when a
 // compound assignment or update writes it. The last unconditional constructor write replaces
-// everything stored before it.
-export function instanceFieldInputs(instance: TaintInstance, name: string): readonly FieldInput[] {
+// everything stored before it, and a branch the creating call disables stores nothing. With
+// `readAt` inside a constructor write's value (`this.name = this.name.trim()`), only what was
+// stored before that write counts.
+export function instanceFieldInputs(instance: TaintInstance, name: string, readAt?: Node): readonly FieldInput[] {
   const { classNode } = instance;
   const constructor = classNode.members.find(
     (member): member is ConstructorDeclaration => ts.isConstructorDeclaration(member) && member.body !== undefined,
   );
-  const writes = thisWrites(classNode, name);
-  if (writes.some((write) => write.member !== constructor || write.deferred || !write.value)) return [];
+  const allWrites = thisWrites(classNode, name);
+  if (allWrites.some((write) => write.member !== constructor || write.deferred || !write.value)) return [];
+  const reading = readAt
+    ? allWrites.findIndex(({ value }) => value && value.pos <= readAt.pos && readAt.end <= value.end)
+    : -1;
+  const writes = (reading === -1 ? allWrites : allWrites.slice(0, reading)).filter(
+    (write) => !constructor || !disabledFor(write.node, constructor, instance.creation),
+  );
   const constructorInputs = (from: number) =>
     writes
       .slice(from)
@@ -189,6 +204,67 @@ export function instanceFieldInputs(instance: TaintInstance, name: string): read
   const argument = instance.creation.arguments?.[parameterIndex];
   if (argument) inputs.push({ expression: argument });
   return [...inputs, ...constructorInputs(0)];
+}
+
+// `if (flag) this.value = raw` after `new Box(input, false)`: a branch on a boolean constructor
+// parameter that the creating call set to the literal that skips it cannot run for this instance.
+function disabledFor(write: Node, constructor: ConstructorDeclaration, creation: NewExpression): boolean {
+  for (let child = write, parent = write.parent; parent !== constructor; child = parent, parent = parent.parent) {
+    if (!ts.isIfStatement(parent) || child === parent.expression) continue;
+    const condition = literalCondition(parent.expression, constructor, creation);
+    if (condition !== undefined && condition !== (child === parent.thenStatement)) return true;
+  }
+  return false;
+}
+
+// The value of `flag` or `!flag` when `flag` is a constructor parameter the body never rebinds and
+// the creating call passed `true` or `false` for it.
+function literalCondition(
+  condition: Expression,
+  constructor: ConstructorDeclaration,
+  creation: NewExpression,
+): boolean | undefined {
+  const node = strip(condition);
+  if (ts.isPrefixUnaryExpression(node) && node.operator === ts.SyntaxKind.ExclamationToken) {
+    const operand = literalCondition(node.operand, constructor, creation);
+    return operand === undefined ? undefined : !operand;
+  }
+  if (!ts.isIdentifier(node)) return;
+  const index = constructor.parameters.findIndex(
+    (parameter) => ts.isIdentifier(parameter.name) && parameter.name.text === node.text,
+  );
+  const list = creation.arguments ?? [];
+  const body = constructor.body;
+  if (index === -1 || !body || list.slice(0, index + 1).some(ts.isSpreadElement) || rebinds(body, node.text)) return;
+  const argument = list[index] && strip(list[index]);
+  if (argument?.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (argument?.kind === ts.SyntaxKind.FalseKeyword) return false;
+}
+
+// Whether the constructor body assigns `name` or declares another binding with that name.
+function rebinds(body: Node, name: string): boolean {
+  let found = false;
+  (function visit(node: Node): void {
+    if (found) return;
+    const parent = node.parent;
+    if (ts.isIdentifier(node) && node.text === name) {
+      const declared =
+        (ts.isVariableDeclaration(parent) ||
+          ts.isParameter(parent) ||
+          ts.isBindingElement(parent) ||
+          ts.isFunctionDeclaration(parent) ||
+          ts.isClassDeclaration(parent)) &&
+        parent.name === node;
+      const assigned =
+        (ts.isBinaryExpression(parent) && parent.left === node && ts.isAssignmentOperator(parent.operatorToken.kind)) ||
+        ((ts.isPrefixUnaryExpression(parent) || ts.isPostfixUnaryExpression(parent)) &&
+          (parent.operator === ts.SyntaxKind.PlusPlusToken || parent.operator === ts.SyntaxKind.MinusMinusToken)) ||
+        isDestructuringTarget(node);
+      found = declared || assigned;
+    }
+    ts.forEachChild(node, visit);
+  })(body);
+  return found;
 }
 
 // The class that declares a member: a getter or field sits in the class body, a parameter property
@@ -237,5 +313,7 @@ export function accessorRead(access: PropertyAccessExpression, checker: CheckerA
 // `this.name` inside the class of the instance being read.
 export function thisFieldRead(access: PropertyAccessExpression, instance: TaintInstance | undefined) {
   if (!instance || access.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
-  return enclosingClass(access) === instance.classNode ? instanceFieldInputs(instance, access.name.text) : undefined;
+  return enclosingClass(access) === instance.classNode
+    ? instanceFieldInputs(instance, access.name.text, access)
+    : undefined;
 }

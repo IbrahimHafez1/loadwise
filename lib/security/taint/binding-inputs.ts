@@ -15,12 +15,8 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, TaintResult } from '../../shared/types.js';
 
-/** A call or a `new` expression with an argument list. */
-type ArgumentList = Pick<CallExpression, 'arguments'>;
-
-function hasArguments(call: CallExpression | NewExpression): call is CallExpression | (NewExpression & ArgumentList) {
-  return call.arguments !== undefined;
-}
+/** A call, or a `new` expression whose argument list may be omitted (`new Box`). */
+type ArgumentList = Pick<CallExpression | NewExpression, 'arguments'>;
 
 function usesUndefined(value: Expression, checker: CheckerAdapter) {
   const node = ts.skipOuterExpressions(value);
@@ -34,7 +30,7 @@ function parameterInput(
   checker: CheckerAdapter,
 ) {
   const omitted = !argument || usesUndefined(argument, checker);
-  return omitted && !call.arguments.some(ts.isSpreadElement) ? parameter.initializer : argument;
+  return omitted && !call.arguments?.some(ts.isSpreadElement) ? parameter.initializer : argument;
 }
 
 // Only select the default when the literal itself establishes that the field is absent or undefined.
@@ -254,8 +250,9 @@ function collectRestArguments(
   fields: Map<string, TaintResult>,
   trace: (item: Expression) => TaintResult | undefined,
 ) {
-  if (call.arguments.slice(0, index).some(ts.isSpreadElement)) return;
-  for (const [offset, item] of call.arguments.slice(index).entries()) {
+  const list = call.arguments ?? [];
+  if (list.slice(0, index).some(ts.isSpreadElement)) return;
+  for (const [offset, item] of list.slice(index).entries()) {
     if (ts.isSpreadElement(item)) break;
     const field = trace(item);
     if (field) fields.set(String(offset), field);
@@ -267,7 +264,6 @@ export {
   bindingPath,
   bindingWritesBefore,
   collectRestArguments,
-  hasArguments,
   restProjection,
   selectedBindingDefault,
   parameterInput,

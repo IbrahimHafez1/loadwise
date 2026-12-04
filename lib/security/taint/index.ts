@@ -37,7 +37,6 @@ import {
   bindingPath,
   bindingWritesBefore,
   collectRestArguments,
-  hasArguments,
   restProjection,
   selectedBindingDefault,
   parameterInput,
@@ -370,12 +369,11 @@ function createTaint(program: ProgramAdapter): TaintApi {
     while (pinned && pinned.fn !== fn) pinned = pinned.outer;
     const calls = pinned ? [pinned.call] : summaries.callSites(fn);
     for (const call of calls) {
-      if (!hasArguments(call)) continue;
       if (parameter.dotDotDotToken) {
         collectRestArguments(call, index, restFields, (item) => withStep(partOf(resolve(item, nextState), true), call));
         continue;
       }
-      const input = parameterInput(parameter, call.arguments[index], call, checker);
+      const input = parameterInput(parameter, call.arguments?.[index], call, checker);
       const result = resolve(
         input,
         input && input === parameter.initializer

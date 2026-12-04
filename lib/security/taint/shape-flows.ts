@@ -40,11 +40,14 @@ export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlo
   // link would decide nothing new, and a constructor that reads its own field (`this.value =
   // this.value`) would grow the chain on every re-entry, so the resolution cache never saw the
   // repeat and the analyzer recursed until the stack ran out. Reusing the chain lets the cache
-  // stop the cycle.
+  // stop the cycle. A farther link for the same call means re-entry through alternating calls
+  // (`left.value` reading `right.value` and back), so the chain returns to that link.
   function pin(fn: Node, call: CallExpression | NewExpression, outer: TaintDefaultCall | undefined) {
     let nearest = outer;
     while (nearest && nearest.fn !== fn) nearest = nearest.outer;
-    return nearest?.call === call ? outer : { fn, call, outer };
+    if (nearest?.call === call) return outer;
+    for (let link = nearest?.outer; link; link = link.outer) if (link.fn === fn && link.call === call) return link;
+    return { fn, call, outer };
   }
 
   function withStep(result: TaintResult | undefined, node: Node): TaintResult | undefined {
@@ -106,17 +109,23 @@ export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlo
   // `const read = capture(input); read()`: a nested function returns what it captured from the
   // function that created it. Its own parameters were covered by the return summary. When the call
   // that created it is in view, a creator parameter that reaches the return reads that call's
-  // argument, as a return summary would, and other captured values resolve where they live.
+  // argument, as a return summary would, and other captured values resolve where they live. When
+  // the closure is called outside its creator and that call is not in view, such a parameter could
+  // only resolve through other calls, which created other closures, so the closure is left untraced.
   function resolveCaptured(call: CallExpression, fn: SignatureDeclaration, state: TaintState) {
     const creator = ts.findAncestor(fn.parent, ts.isFunctionLike);
     if (!creator) return;
     const returned = returnedExpressions(fn) ?? [];
     const creation = creatingCall(call, creator);
-    for (const [index, argument] of creation?.arguments.entries() ?? []) {
+    const calledInside = creator.pos <= call.pos && call.end <= creator.end;
+    for (const index of calledInside ? [] : creator.parameters.keys()) {
       const summary: TaintState = { sinkKind: state.sinkKind, hops: 0, summary: { fn: creator, index } };
       if (!returned.some((node) => resolve(node, summary))) continue;
+      if (!creation) return;
+      const argument = creation.arguments[index];
+      if (!argument || creation.arguments.slice(0, index + 1).some(ts.isSpreadElement)) continue;
       const result = partOf(resolve(argument, state), true);
-      if (result && creation) return withStep(withStep(result, creation), call);
+      if (result) return withStep(withStep(result, creation), call);
     }
     const captured: TaintState = {
       ...state,
@@ -126,13 +135,17 @@ export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlo
     return withStep(firstOf(returned, captured, true), call);
   }
 
-  // `capture(input)()` or `const read = capture(input); read()`, when that call runs `creator`.
+  // `capture(input)()`, or `const read = capture(input); read()` through const aliases, when that
+  // call runs `creator`.
   function creatingCall(call: CallExpression, creator: Node): CallExpression | undefined {
     let callee: Expression | undefined = strip(call.expression);
-    if (ts.isIdentifier(callee)) {
+    const seen = new Set<Node>();
+    while (callee && ts.isIdentifier(callee)) {
       const declaration = declarationOf(callee, checker);
       if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
         return;
+      if (seen.has(declaration)) return;
+      seen.add(declaration);
       callee = strip(declaration.initializer);
     }
     return callee && ts.isCallExpression(callee) && summaries.localCallee(callee) === creator ? callee : undefined;
