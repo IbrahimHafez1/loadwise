@@ -130,11 +130,14 @@ export function withoutListEntries(
   if (removed.size === spans.length) {
     const suffix = text.slice(spans[spans.length - 1][1]);
     const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, suffix);
+    const token = scanner.scan();
+    const trailingComma = token === ts.SyntaxKind.CommaToken;
     // Keep comments around the list while removing any trailing comma with its entries.
-    const close =
-      scanner.scan() === ts.SyntaxKind.CommaToken
-        ? suffix.slice(0, scanner.getTokenStart()) + suffix.slice(scanner.getTokenEnd())
-        : suffix;
+    const close = trailingComma
+      ? suffix.slice(0, scanner.getTokenStart()) + suffix.slice(scanner.getTokenEnd())
+      : suffix;
+    // An empty list requires the trailing comma and closing brace to be in the editable line.
+    if ((trailingComma ? scanner.scan() : token) !== ts.SyntaxKind.CloseBraceToken) return undefined;
     return text.slice(0, spans[0][0]) + close;
   }
   let after = text;
