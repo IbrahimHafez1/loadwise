@@ -194,11 +194,12 @@ A release published before signing existed has no `loadwise-<version>.sigstore.j
 
 The desktop extension is not published to the Visual Studio Marketplace or Open VSX. GitHub Releases is the only distribution channel, and `loadwise editor setup` installs from it. The preflight below is for a maintainer who later decides to publish to a registry. Before publishing, confirm access to the `IbrahimHafez1` publisher or namespace and the `IbrahimHafez1.loadwise` listing on each registry. Keep the same extension ID, license, description and repository link as the packaged extension. [Visual Studio Marketplace publishing](https://code.visualstudio.com/api/working-with-extensions/publishing-extension) · [Open VSX publishing](https://github.com/eclipse-openvsx/openvsx/wiki/Publishing-Extensions) · [Open VSX namespace access](https://github.com/eclipse-openvsx/openvsx/wiki/Namespace-Access)
 
-Use GitHub CLI 2.75.0 or later (which includes asset digests in `gh release view --json assets`) and Python 3.11 or later to check the six assets from one verified GitHub release before any registry upload. Replace `v0.8.0` with the release under review.
+Use GitHub CLI 2.75.0 or later (which includes asset digests in `gh release view --json assets`) and Python 3.11 or later to check the six assets from one verified GitHub release before any registry upload. Set `release_tag` to the release under review.
 
 ```sh
-gh release view v0.8.0 --json tagName,isPrerelease,assets > editor-release.json
-gh release download v0.8.0 --pattern '*.vsix' --dir editor-assets --clobber
+release_tag=v0.9.0
+gh release view "$release_tag" --json tagName,isPrerelease,assets > editor-release.json
+gh release download "$release_tag" --pattern '*.vsix' --dir editor-assets --clobber
 python scripts/plan-editor-registry.py editor-release.json editor-assets
 ```
 
