@@ -46,6 +46,10 @@ function isVisibleSanitizer(name: string, sanitizers: ReadonlySet<string>, scope
 }
 
 function checkComponentMarkup(file: string, text: string): { findings: FileFinding[]; skipReason?: string } {
+  // A component without a raw HTML token has nothing to review, so an unsupported template
+  // preprocessor in it is not a coverage gap.
+  const rawHtmlToken = file.toLowerCase().endsWith('.svelte') ? '{@html' : 'v-html';
+  if (!text.includes(rawHtmlToken)) return { findings: [] };
   const { bindings, scripts, skipReason } = readComponentBindings(file, text);
   const sanitizers = provenSanitizers(scripts);
   const findings = bindings

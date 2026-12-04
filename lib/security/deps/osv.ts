@@ -177,8 +177,20 @@ interface OsvBatchBody {
   results?: OsvBatchResult[];
 }
 
+function isBatchResult(value: unknown): value is OsvBatchResult {
+  return (
+    isRecord(value) &&
+    (value.vulns === undefined ||
+      (Array.isArray(value.vulns) && value.vulns.every((entry) => isRecord(entry) && typeof entry.id === 'string'))) &&
+    (value.next_page_token === undefined || typeof value.next_page_token === 'string')
+  );
+}
+
 function isBatchBody(value: unknown): value is OsvBatchBody {
-  return isRecord(value) && (value.results === undefined || Array.isArray(value.results));
+  return (
+    isRecord(value) &&
+    (value.results === undefined || (Array.isArray(value.results) && value.results.every(isBatchResult)))
+  );
 }
 
 function isVulnerabilityRecord(value: unknown): value is OsvRecord {

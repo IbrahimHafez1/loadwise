@@ -11,8 +11,8 @@ const ruleId = 'kysely-scope-unverified';
 const packageNames = ['kysely'];
 const selectBuilderTypes = ['SelectQueryBuilder'];
 const executors = new Set(['execute', 'executeTakeFirst', 'executeTakeFirstOrThrow']);
-const simpleName = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const joinedTableName = /^([a-z_]\w*)(?:\s+as\s+[a-z_]\w*)?$/i;
+// `'invoice'` or `'invoice as i'`: the table and its optional alias.
+const joinedTableName = /^([a-z_]\w*)(?:\s+as\s+([a-z_]\w*))?$/i;
 const joins = new Set([
   'crossJoin',
   'crossJoinLateral',
@@ -126,8 +126,10 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     return;
   }
 
-  const table = chain.root.arguments.length === 1 ? stringValue(chain.root.arguments[0]) : undefined;
-  if (!table || !simpleName.test(table)) {
+  const root =
+    chain.root.arguments.length === 1 ? joinedTableName.exec(stringValue(chain.root.arguments[0]) ?? '') : null;
+  const table = root?.[1];
+  if (!table) {
     context.report(access.name, ruleId, message, dynamicTableReason);
     return;
   }
@@ -139,14 +141,15 @@ function check(call: CallExpression, context: SecurityRuleContext) {
     return;
   }
   const scope = scopes[table];
+  // An aliased table is referenced through its alias; the bare column also resolves to it.
+  const scopeFields = new Set([scope.field, `${table}.${scope.field}`, `${root?.[2] ?? table}.${scope.field}`]);
 
   let opaque = chain.opaque || !context.strictNullChecks;
   let verified = false;
   for (const predicate of chain.predicates) {
     const [column, comparison, argument] = predicate.arguments;
     const field = stringValue(column);
-    if (predicate.arguments.length === 3 && field && field !== scope.field && field !== table + '.' + scope.field)
-      continue;
+    if (predicate.arguments.length === 3 && field && !scopeFields.has(field)) continue;
     const value = plain(argument);
     if (
       predicate.arguments.length !== 3 ||
@@ -160,7 +163,7 @@ function check(call: CallExpression, context: SecurityRuleContext) {
       opaque = true;
       continue;
     }
-    verified ||= (field === scope.field || field === table + '.' + scope.field) && trustedValue(value, scope, checker);
+    verified ||= scopeFields.has(field) && trustedValue(value, scope, checker);
   }
   if (verified && !opaque && !nestedRead()) return;
   context.report(access.name, ruleId, message, opaque || verified ? complexQueryReason : undefined);

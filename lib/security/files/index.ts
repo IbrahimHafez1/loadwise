@@ -156,7 +156,11 @@ function recordFileSkip(skippedFiles: Map<string, SkippedFile>, file: string, re
   console.error(terminalSafe(`Note: ${file}: ${reason}`));
 }
 
-function readScannedFile(absolute: string, noteComponentSkip?: (reason: string) => void) {
+function readScannedFile(
+  absolute: string,
+  noteUnreadable: (reason: string) => void,
+  noteComponentSkip?: (reason: string) => void,
+) {
   try {
     const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
     if (!stat?.isFile()) return undefined;
@@ -166,13 +170,20 @@ function readScannedFile(absolute: string, noteComponentSkip?: (reason: string) 
     }
     const buffer = fs.readFileSync(absolute);
     return buffer.subarray(0, binarySniffBytes).includes(0) ? undefined : buffer.toString('utf8');
-  } catch (error) {
-    if (!noteComponentSkip) throw error;
-    const reason = 'Component could not be read during raw HTML template analysis.';
-    noteComponentSkip(reason);
+  } catch {
+    // One locked or unreadable file is reported as skipped instead of stopping the whole scan.
+    noteUnreadable(
+      noteComponentSkip
+        ? 'Component could not be read during raw HTML template analysis.'
+        : 'File could not be read during security file analysis.',
+    );
     return undefined;
   }
 }
+
+// The probe only decides whether Security has files to scan, so an unreadable YAML file counts as
+// no Kubernetes candidate instead of failing the editor or pillar probe.
+function ignoreUnreadable(): void {}
 
 function hasInfrastructureFiles(root: string) {
   const { files, topLevelFiles, unverifiedTrackedFiles = [] } = listProjectFiles(root);
@@ -181,7 +192,7 @@ function hasInfrastructureFiles(root: string) {
       !isSkippedFile(file) &&
       (isNamedConfigFile(file) ||
         componentFile.test(file) ||
-        (yamlFile.test(file) && isKubernetesCandidate(readScannedFile(file) ?? ''))),
+        (yamlFile.test(file) && isKubernetesCandidate(readScannedFile(file, ignoreUnreadable) ?? ''))),
   );
 }
 
@@ -221,8 +232,8 @@ function scanFiles(
   for (const [absolute, readPath] of new Map(entries)) {
     const file = reportPath(absolute);
     const checkMarkup = includesMarkupCheck(absolute, shouldCheckMarkup);
-    const noteComponentSkip = checkMarkup ? (reason: string) => recordFileSkip(skippedFiles, file, reason) : undefined;
-    const text = readScannedFile(readPath, noteComponentSkip);
+    const noteSkip = (reason: string) => recordFileSkip(skippedFiles, file, reason);
+    const text = readScannedFile(readPath, noteSkip, checkMarkup ? noteSkip : undefined);
     if (text === undefined) continue;
     unverifiedPaths.delete(file);
     scannedFiles++;
@@ -235,7 +246,7 @@ function scanFiles(
     const kubernetes = shouldCheckKubernetes(absolute) ? checkKubernetes(text) : undefined;
     if (kubernetes) {
       fileFindings.push(...kubernetes.findings);
-      if (kubernetes.skipReason) recordFileSkip(skippedFiles, file, kubernetes.skipReason);
+      if (kubernetes.coverageNote) console.error(terminalSafe(`Note: ${file}: ${kubernetes.coverageNote}`));
     }
     if (!fileFindings.length) continue;
     const review = fileReviewReason(file, text);

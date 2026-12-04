@@ -285,6 +285,30 @@ test('an immutable local copy keeps a proven containment check', () => {
   const literalPrefix = "if (!full.startsWith('/srv/files/')) return;";
   assert.deepEqual(findings(expressRoute([resolve, literalPrefix, copy, read].join(' '))), []);
   assert.deepEqual(findings(expressRoute([resolve, copy, relative, read].join(' '))), []);
+  const windowsGuard = [
+    String.raw`const full = path.resolve('C:\\data', req.params.name);`,
+    String.raw`if (!full.startsWith('C:\\data\\')) return;`,
+    copy,
+    read,
+  ];
+  assert.deepEqual(findings(expressRoute(windowsGuard.join(' '))), []);
+});
+
+test('a backslash containment prefix needs a backslash-only root', () => {
+  const read = 'const filename = full; await readFile(filename);';
+  for (const [root, prefix] of [
+    [String.raw`C:\\data`, 'C:/data/'],
+    [String.raw`C:\\data`, String.raw`C:\\other\\`],
+    [String.raw`/srv\\data`, String.raw`/srv\\data\\`],
+    ['/srv/data', String.raw`/srv/data\\`],
+  ]) {
+    const source = `const full = path.resolve('${root}', req.params.name); if (!full.startsWith('${prefix}')) return; ${read}`;
+    assert.deepEqual(
+      findings(expressRoute(source)).map(({ ruleId, line }) => ({ ruleId, line })),
+      [{ ruleId, line: 7 }],
+      source,
+    );
+  }
 });
 
 test('unproven copies and guards stay reportable', () => {

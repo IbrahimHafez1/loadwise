@@ -24,6 +24,7 @@ utils:
       - kind: assignment
       - kind: augmented_assignment
       - kind: for_statement
+    not: { matches: import-fallback-none }
     has:
       field: left
       any:
@@ -38,6 +39,23 @@ utils:
                 pattern: $LOADER
   loader-binding-scope:
     any: [{ kind: function_definition }, { kind: class_definition }, { kind: lambda }]
+  # `except ImportError: yaml = None` leaves no loader to call, so it does not replace a safe import.
+  import-fallback-none:
+    kind: assignment
+    all:
+      - has: { field: left, kind: identifier }
+      - has: { field: right, kind: none }
+      - inside:
+          kind: expression_statement
+          inside:
+            kind: block
+            inside:
+              kind: except_clause
+              inside:
+                kind: try_statement
+                has:
+                  field: body
+                  has: { matches: binds-loader-import }
   bare-loader-parameter:
     any:
       - all: [{ kind: identifier }, { pattern: $BINDING }]
@@ -121,6 +139,13 @@ utils:
                   has: { matches: root-import-binding }
       - kind: import_from_statement
         has: { kind: wildcard_import }
+  # A try statement binds the name through every import in its try and except blocks, such as the
+  # documented `except ImportError` fallback from CSafeLoader to SafeLoader.
+  try-binds-loader:
+    kind: try_statement
+    has:
+      stopBy: { matches: loader-binding-scope }
+      matches: binds-loader-import
   # Capture the effective binding before classifying it so an earlier safe import cannot hide a replacement.
   nearest-loader-import:
     inside:
@@ -128,14 +153,24 @@ utils:
       follows:
         stopBy: end
         all:
-          - matches: binds-loader-import
+          - any: [{ matches: binds-loader-import }, { matches: try-binds-loader }]
           - pattern: $LOADER_IMPORT
+  pyyaml-module-binding:
+    any:
+      - matches: pyyaml-module-import
+      - all:
+          - matches: try-binds-loader
+          - has: { stopBy: { matches: loader-binding-scope }, matches: pyyaml-module-import }
+          - not:
+              has:
+                stopBy: { matches: loader-binding-scope }
+                all: [{ matches: binds-loader-import }, { not: { matches: pyyaml-module-import } }]
   follows-pyyaml-module-import:
     follows:
       stopBy: end
       all:
         - pattern: $LOADER_IMPORT
-        - matches: pyyaml-module-import
+        - matches: pyyaml-module-binding
   imported-pyyaml-module:
     kind: identifier
     pattern: $BINDING
@@ -162,7 +197,7 @@ utils:
   pyyaml-loader-import:
     kind: import_from_statement
     all:
-      - has: { field: module_name, regex: '^yaml$' }
+      - has: { field: module_name, regex: '^yaml(?:\.loader|\.cyaml)?$' }
       - has:
           any:
             - kind: dotted_name
@@ -173,6 +208,16 @@ utils:
               all:
                 - has: { field: name, matches: safe-loader-name }
                 - has: { field: alias, pattern: $BINDING }
+  pyyaml-loader-binding:
+    any:
+      - matches: pyyaml-loader-import
+      - all:
+          - matches: try-binds-loader
+          - has: { stopBy: { matches: loader-binding-scope }, matches: pyyaml-loader-import }
+          - not:
+              has:
+                stopBy: { matches: loader-binding-scope }
+                all: [{ matches: binds-loader-import }, { not: { matches: pyyaml-loader-import } }]
   safe-loader-value:
     any:
       - kind: attribute
@@ -184,7 +229,12 @@ utils:
                 - pattern: $LOADER
           - has:
               field: object
-              matches: imported-pyyaml-module
+              any:
+                - matches: imported-pyyaml-module
+                - kind: attribute
+                  all:
+                    - has: { field: attribute, regex: '^(?:loader|cyaml)$' }
+                    - has: { field: object, matches: imported-pyyaml-module }
       - kind: identifier
         all:
           - pattern: $BINDING
@@ -195,7 +245,7 @@ utils:
                 stopBy: end
                 all:
                   - pattern: $LOADER_IMPORT
-                  - matches: pyyaml-loader-import
+                  - matches: pyyaml-loader-binding
           - not:
               matches: shadowed-loader
   safe-loader-expression:

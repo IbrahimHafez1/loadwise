@@ -62,6 +62,29 @@ test('credentials are quiet only inside a proven development branch', () => {
   }
 });
 
+test('a local const development flag proves development only through its initializer', () => {
+  const flagged = (initializer: string, condition = 'isDev') =>
+    corsImport +
+    [
+      `const isDev = ${initializer};`,
+      `if (${condition}) app.use(cors({ origin: true, credentials: true }));`,
+      "else app.use(cors({ origin: 'https://app.example.com', credentials: true }));",
+    ].join('\n');
+  const development = "process.env.NODE_ENV === 'development'";
+  assert.equal(defaultFindingsOf(ruleId, flagged(development)).length, 0);
+  assert.equal(defaultFindingsOf(ruleId, flagged(`(${development})`, '!!isDev')).length, 0);
+  for (const source of [
+    flagged("process.env.NODE_ENV !== 'production'"),
+    flagged(development, '!isDev'),
+    flagged(`!(${development})`),
+    corsImport.replace('declare const app', 'declare let isDev: boolean;\ndeclare const app') +
+      ['if (isDev) app.use(cors({ origin: true, credentials: true }));'].join('\n'),
+    `import { isDev } from './mode';\n${corsImport}if (isDev) app.use(cors({ origin: true, credentials: true }));`,
+  ]) {
+    assert.equal(defaultFindingsOf(ruleId, source).length, 1, source);
+  }
+});
+
 test('options declared inside a development branch stay quiet when used through a callback', () => {
   const declaration = [
     '  const options = { origin: true, credentials: true };',

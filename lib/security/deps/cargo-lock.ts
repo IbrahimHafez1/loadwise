@@ -55,6 +55,8 @@ function parseCargoLock(
   const packages = new Map<string, LockfilePackage>();
   let skipped = 0;
   for (const { name, version, source, replaced, line } of pins) {
+    // Workspace members, the root crate and path dependencies have no source and no registry advisories.
+    if (!source && !replaced) continue;
     if (
       replaced ||
       !name ||
@@ -82,7 +84,7 @@ function parseCargoLock(
     onSkipped?.(skipped);
     noteOnce(
       `${filename}:cargo-advisory-inputs`,
-      `Note: ${skipped} unqueried Cargo identities in ${filename} were local, replaced, non-public or unresolved.`,
+      `Note: ${skipped} unqueried Cargo identities in ${filename} were replaced, non-public or unresolved.`,
     );
   }
   return [...packages.values()];

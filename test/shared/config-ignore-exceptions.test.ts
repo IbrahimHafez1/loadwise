@@ -313,7 +313,7 @@ test('overlapping roots clear a parent omission only when one actually reads tha
   assert.equal(oversized.skippedFiles?.length, 1);
   assert.match(oversized.skippedFiles?.[0]?.reason ?? '', /exceeds the 1 MiB analysis limit/);
 
-  fs.writeFileSync(readable, '<template lang="pug">p Preview</template>');
+  fs.writeFileSync(readable, '<template lang="pug">div(v-html="preview")</template>');
   const unsupported = scanProjectFiles([nested, directory], { isChangedFile: inScope });
   assert.equal(unsupported.scannedFiles, 1);
   assert.equal(unsupported.skippedFiles?.length, 1);

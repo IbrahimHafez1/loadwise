@@ -374,7 +374,8 @@ source = "registry+https://example.test/index"
   assert.equal((await findVulnerabilities([{ name: 'fixture-leaf', version: '1.0.0' }], options)).size, 0);
   const { findings, scannedPackages, dependencyCoverage } = await scanDependencies(root, options);
   assert.equal(scannedPackages, 1);
-  assert.equal(dependencyCoverage.skippedIdentities, 4);
+  // The source-less root crate is local; the replaced, git and private-registry crates are skipped.
+  assert.equal(dependencyCoverage.skippedIdentities, 3);
   assert.deepEqual(queries, [
     { package: { name: 'fixture-leaf', ecosystem: 'npm' }, version: '1.0.0' },
     { package: { name: 'fixture-leaf', ecosystem: 'crates.io' }, version: '1.0.0' },
@@ -389,7 +390,7 @@ source = "registry+https://example.test/index"
       .map(({ arguments: args }) => args)
       .flat()
       .join(' '),
-    /4 unqueried/,
+    /3 unqueried/,
   );
   fs.writeFileSync(path.join(root, 'Cargo.lock'), 'version = 20');
   await assert.rejects(scanDependencies(root, options), /Cargo\.lock version 20 is not supported/);
@@ -514,11 +515,13 @@ for (const version of [1, 2, 3]) {
   }`;
     const root = project(context, { 'bun.lock': lock });
     const { fetchImpl, calls } = fakeOsv({ 'is-number@7.0.0': [vulnerability('LOCAL-BUN')] });
-    const { findings, scannedPackages } = await scanDependencies(root, {
+    const { findings, scannedPackages, dependencyCoverage } = await scanDependencies(root, {
       fetchImpl,
       cacheDirectory: cacheDirectory(context),
     });
     assert.equal(scannedPackages, 2);
+    // Only the private registry package is skipped; the workspace package is local.
+    assert.equal(dependencyCoverage.skippedIdentities, 1);
     assert.deepEqual(calls[0].body?.queries, [
       { package: { name: 'is-number', ecosystem: 'npm' }, version: '7.0.0' },
       { package: { name: '@types/node', ecosystem: 'npm' }, version: '22.1.0' },
@@ -598,6 +601,74 @@ test('partially checked advisories preserve the existing baseline and do not mar
   assert.equal(refresh.code, 2);
   assert.equal(JSON.parse(refresh.lines[0]).scannedPackages, 1);
   assert.equal(fs.readFileSync(baseline, 'utf8'), recorded);
+});
+
+test('local Cargo and Bun workspace identities do not block a dependency baseline', async (context) => {
+  const cargoLock = [
+    'version = 4',
+    '',
+    '[[package]]',
+    'name = "demo"',
+    'version = "0.1.0"',
+    'dependencies = ["serde"]',
+    '',
+    '[[package]]',
+    'name = "serde"',
+    'version = "1.0.0"',
+    'source = "registry+https://github.com/rust-lang/crates.io-index"',
+    '',
+  ].join('\n');
+  const bunLock = JSON.stringify({
+    lockfileVersion: 1,
+    packages: {
+      shared: ['shared@workspace:packages/shared'],
+      linked: ['linked@link:../linked'],
+      vendored: ['vendored@file:vendor/vendored.tgz'],
+      alpha: ['alpha@1.0.0', 'https://registry.npmjs.org/', {}, 'sha512-example'],
+    },
+  });
+  context.mock.method(console, 'error', () => {});
+  const lockfiles: [string, string][] = [
+    ['Cargo.lock', cargoLock],
+    ['bun.lock', bunLock],
+  ];
+  for (const [lockfile, text] of lockfiles) {
+    const root = project(context, { [lockfile]: text });
+    const baseline = path.join(root, 'accepted.json');
+    const options = scanOptionsFor(context, {});
+    const write = await captured(() => depsMain(['--online', '--json', '--write-baseline', baseline, root], options));
+    assert.equal(write.code, 0, lockfile);
+    assert.ok(fs.existsSync(baseline));
+  }
+
+  const privateCrate = project(context, {
+    'Cargo.lock': `${cargoLock}\n[[package]]\nname = "internal"\nversion = "1.0.0"\nsource = "registry+https://example.test/index"\n`,
+  });
+  const blockedBaseline = path.join(privateCrate, 'accepted.json');
+  const blocked = await captured(() =>
+    depsMain(['--online', '--json', '--write-baseline', blockedBaseline, privateCrate], scanOptionsFor(context, {})),
+  );
+  assert.equal(blocked.code, 2);
+  assert.equal(fs.existsSync(blockedBaseline), false);
+});
+
+test('a folder with several newer lockfiles names the ones it did not check', async (context) => {
+  const root = project(context, {
+    'Cargo.lock': 'version = 4\n',
+    'deno.lock': JSON.stringify({ version: '5', npm: {} }),
+    'bun.lock': JSON.stringify({ lockfileVersion: 1, packages: {} }),
+  });
+  const warnings = context.mock.method(console, 'error', () => {});
+  const report = await scanDependencies(root, scanOptionsFor(context, {}));
+  assert.equal(report.dependencyCoverage.lockfile, path.join(root, 'Cargo.lock'));
+  const notes = warnings.mock.calls.map(({ arguments: [message] }) => String(message));
+  assert.ok(
+    notes.some(
+      (note) =>
+        note.includes('read only') && note.includes('deno.lock and bun.lock') && note.includes('were not checked'),
+    ),
+    notes.join('\n'),
+  );
 });
 
 test('incomplete online advisory coverage blocks security edits before they are applied', async (context) => {

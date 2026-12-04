@@ -1,6 +1,6 @@
 // cors-credentials-any-origin: credentials are allowed for every origin.
 import { ts } from '../../performance/engine/compiler.js';
-import { isUnshadowedGlobal, staticMemberName } from '../../shared/analysis/ast-semantics.js';
+import { constInitializer, isUnshadowedGlobal, staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../bindings.js';
 import {
   unwrap,
@@ -77,18 +77,27 @@ function isDevelopmentLiteral(expression: Expression) {
   return ts.isStringLiteralLike(value) && value.text === 'development';
 }
 
-function impliesDevelopment(expression: Expression, truth: boolean, context: SecurityRuleContext): boolean {
+// Bounds the `const isDev = ...` chain followed from a condition.
+const maxFlagDepth = 4;
+
+function impliesDevelopment(expression: Expression, truth: boolean, context: SecurityRuleContext, depth = 0): boolean {
   const condition = ts.skipOuterExpressions(expression);
   if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken)
-    return impliesDevelopment(condition.operand, !truth, context);
+    return impliesDevelopment(condition.operand, !truth, context, depth);
+  // A local `const isDev = process.env.NODE_ENV === 'development'` proves what its initializer proves.
+  // Imported, `let` and parameter flags have no visible initializer and stay unproven.
+  if (ts.isIdentifier(condition)) {
+    const initializer = depth < maxFlagDepth ? constInitializer(condition, context.checker) : undefined;
+    return initializer !== undefined && impliesDevelopment(initializer, truth, context, depth + 1);
+  }
   if (!ts.isBinaryExpression(condition)) return false;
   const operator = condition.operatorToken.kind;
   const { left, right } = condition;
   if (operator === ts.SyntaxKind.AmpersandAmpersandToken || operator === ts.SyntaxKind.BarBarToken) {
     const eitherSideProves = (operator === ts.SyntaxKind.AmpersandAmpersandToken) === truth;
     return eitherSideProves
-      ? impliesDevelopment(left, truth, context) || impliesDevelopment(right, truth, context)
-      : impliesDevelopment(left, truth, context) && impliesDevelopment(right, truth, context);
+      ? impliesDevelopment(left, truth, context, depth) || impliesDevelopment(right, truth, context, depth)
+      : impliesDevelopment(left, truth, context, depth) && impliesDevelopment(right, truth, context, depth);
   }
   // Loose equality between two strings never coerces, so == behaves like === here.
   const provesDevelopment = truth
