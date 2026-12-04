@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkOptions } from './check-options.js';
-import { configFileName, loadSettings } from './config.js';
+import { configFileName, loadConfig, loadSettings } from './config.js';
 import { isRecord } from './system/is-record.js';
 import { runGit } from './system/git.js';
 import { realTarget } from './system/real-target.js';
@@ -455,6 +455,17 @@ async function runCheck(
       directory,
       format: format === 'json' ? 'json' : 'text',
       dependencyFiles: inputFiles.filter((item): item is string => typeof item === 'string'),
+      inheritedConfigFiles: () => {
+        try {
+          const files: string[] = [];
+          const loaded = loadConfig({ directory, explicit: options.values.config });
+          for (let parent = loaded?.parent; parent; parent = parent.parent) files.push(parent.filename);
+          return files;
+        } catch {
+          // Keep watching the last valid chain. The scan emits the configuration error.
+          return undefined;
+        }
+      },
     });
   }
   if (format === 'text') printScanScope(options);

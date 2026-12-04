@@ -93,9 +93,9 @@ function watchCheckInputs(
   dependencyFiles: readonly string[],
   rerun: () => void,
   failed: (error: Error) => void,
-): WatchHandle {
+): WatchHandle & { updateDependencies(files: readonly string[]): void } {
   const key = (file: string) => (process.platform === 'win32' ? path.resolve(file).toLowerCase() : path.resolve(file));
-  const dependencyPaths = new Map(dependencyFiles.map((file) => [key(file), file]));
+  const polls = new Map<string, { file: string; changed(current: Stats, previous: Stats): void }>();
   const outputs = [outputFileIdentity(1), outputFileIdentity(2)].filter((identity) => identity !== undefined);
   function isWatchOutput(file: string): boolean {
     if (!outputs.length) return false;
@@ -107,10 +107,7 @@ function watchCheckInputs(
     }
   }
   function changed(file: string | null): void {
-    if (
-      file !== null &&
-      (isIgnoredPath(path.relative(directory, file)) || dependencyPaths.has(key(file)) || isWatchOutput(file))
-    )
+    if (file !== null && (isIgnoredPath(path.relative(directory, file)) || polls.has(key(file)) || isWatchOutput(file)))
       return;
     rerun();
   }
@@ -124,25 +121,34 @@ function watchCheckInputs(
     });
     tree = watchWithErrors(watcher, failed);
   }
-  const polls = new Map<string, (current: Stats, previous: Stats) => void>();
   function close(): void {
     tree.close();
-    for (const [file, changed] of polls) fs.unwatchFile(file, changed);
+    for (const { file, changed } of polls.values()) fs.unwatchFile(file, changed);
   }
-  try {
+  function updateDependencies(files: readonly string[]): void {
+    const next = new Map(files.map((file) => [key(file), file]));
+    for (const [id, { file, changed }] of polls) {
+      if (next.has(id)) continue;
+      fs.unwatchFile(file, changed);
+      polls.delete(id);
+    }
     // Poll the supplied path so changes to symlink targets and symlink retargeting are both observed.
-    for (const file of dependencyPaths.values()) {
+    for (const [id, file] of next) {
+      if (polls.has(id)) continue;
       const changed = (current: Stats, previous: Stats) => {
         if ((current.nlink || previous.nlink) && !isWatchOutput(file)) rerun();
       };
       fs.watchFile(file, { interval: filePollMilliseconds }, changed);
-      polls.set(file, changed);
+      polls.set(id, { file, changed });
     }
+  }
+  try {
+    updateDependencies(dependencyFiles);
   } catch (error) {
     close();
     throw error;
   }
-  return { close };
+  return { close, updateDependencies };
 }
 
 export { watchCheckInputs };

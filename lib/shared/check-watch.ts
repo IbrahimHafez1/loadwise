@@ -10,13 +10,14 @@ interface WatchInput {
   directory: string;
   format: 'text' | 'json';
   dependencyFiles: readonly string[];
+  inheritedConfigFiles?: () => readonly string[] | undefined;
 }
 
 const settleMilliseconds = 150;
 const maximumReportChars = 64 * 1024 * 1024;
 const stopSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const;
 
-function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): Promise<number> {
+function watchCheck({ args, directory, format, dependencyFiles, inheritedConfigFiles }: WatchInput): Promise<number> {
   return new Promise((resolve) => {
     let debounce: NodeJS.Timeout | undefined;
     let worker: ChildProcess | undefined;
@@ -66,6 +67,8 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
     function scan(): void {
       if (closing || worker) return;
       dirty = false;
+      const inherited = inheritedConfigFiles?.();
+      if (inherited) inputs.updateDependencies([...dependencyFiles, ...inherited]);
       let stdout = '';
       let errorMessage: string | undefined;
       // No childHeapFlags here: `check` only orchestrates, and it passes them to each checker it spawns.
