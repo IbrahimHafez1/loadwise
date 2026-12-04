@@ -173,6 +173,9 @@ function codes(diagnostics: readonly unknown[] | undefined): unknown[] {
   return (diagnostics ?? []).map((diagnostic) => record(diagnostic).code);
 }
 
+// Bounds one full real-CLI scan, so a server that never finishes still fails the test.
+const rescanTimeoutMs = 120_000;
+
 test('the editor publishes project rule diagnostics and refreshes after a pack edit', async (context) => {
   const packFile = 'team.loadwise-rules.json';
   const ruleId = 'project-example--no-legacy';
@@ -194,14 +197,15 @@ test('the editor publishes project rule diagnostics and refreshes after a pack e
     initializationOptions: { loadwise: { cli: packagePath('dist/bin/loadwise.js'), useProjectCheckers: true } },
   });
   const file = fileUri(workspace, 'main.ts');
-  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a project rule diagnostic');
+  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a project rule diagnostic', rescanTimeoutMs);
   fs.writeFileSync(path.join(workspace.root, packFile), pack('other'));
   client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, packFile), type: 2 }] });
-  await until(() => client.diagnostics.get(file)?.length === 0, 'the old project rule diagnostic to clear');
+  await until(
+    () => client.diagnostics.get(file)?.length === 0,
+    'the old project rule diagnostic to clear',
+    rescanTimeoutMs,
+  );
 });
-
-// Bounds one full real-CLI rescan, so a server that never finishes still fails the test.
-const rescanTimeoutMs = 120_000;
 
 test('a parent policy edit rescans a nested workspace with its default checkers', async (context) => {
   const base = temporaryBase();
