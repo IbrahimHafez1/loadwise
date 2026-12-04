@@ -1735,6 +1735,19 @@ class Service {
         task = other;
         return task.Result;
     }
+    async Task<int> Sum(Task<int> first, Task<int> second) {
+        await Task.WhenAll(first, second);
+        var total = first.Result;
+        return total + second.Result;
+    }
+    async Task<int> SumConfigured(Task<int> first, Task<int> second) {
+        await Task.WhenAll(first, second).ConfigureAwait(false);
+        return first.Result + second.Result;
+    }
+    async Task<int> PartlyAwaited(Task<int> first, Task<int> second) {
+        await Task.WhenAll(first);
+        return second.Result;
+    }
 }
 `,
     'Alias.cs': `using System.Threading.Tasks;
@@ -1759,6 +1772,7 @@ class BlockingTests {
     'Service.cs:6:csharp-sync-task-wait-in-async',
     'Service.cs:9:csharp-sync-task-wait-in-async',
     'Service.cs:27:csharp-sync-task-wait-in-async',
+    'Service.cs:40:csharp-sync-task-wait-in-async',
   ]);
 });
 
