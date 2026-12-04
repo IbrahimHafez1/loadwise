@@ -45,8 +45,9 @@ function runGit(directory: string, args: readonly string[], options: GitRunOptio
   // On Windows `git` is often a wrapper that starts the real git; Node's kill reaches only the wrapper.
   // Only that Git installation's own programs are ever stopped; without a known root nothing more is stopped.
   if (process.platform === 'win32' && run.error && run.pid) {
+    const endedAt = new Date();
     const gitRoot = findGitRoot();
-    if (gitRoot) killOrphanedDescendants(run.pid, startedAt, new Date(), gitRoot);
+    if (gitRoot) killOrphanedDescendants(run.pid, startedAt, endedAt, gitRoot);
   }
   return {
     ok: !run.error && run.status === 0,
