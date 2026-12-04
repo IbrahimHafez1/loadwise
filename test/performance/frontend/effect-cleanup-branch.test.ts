@@ -6,7 +6,15 @@ import { effectCleanup, effectDisposes, releases } from '../../../lib/performanc
 test('effect cleanup follows the same branch that registered a listener', () => {
   const fixtures = [
     ['if (visible) { acquire; cleanup; }', true],
-    ['if (visible) { acquire; window.addEventListener(eventName, listener); cleanup; }', true],
+    ['if (visible) { acquire; cleanup; }', false, true],
+    ['acquire; cleanup;', false, true],
+    [
+      'if (visible) { acquire; return function* () { window.removeEventListener(eventName, listener, true); }; }',
+      false,
+    ],
+    ['acquire; return function* () { window.removeEventListener(eventName, listener, true); };', false],
+    ['if (visible) { acquire; window.addEventListener(eventName, listener); cleanup; }', false],
+    ['if (visible) { acquire; callUnknownFunction(); cleanup; }', false],
     ['if (visible) { acquire; } else { cleanup; }', false],
     ['if (visible) { acquire; return unknownCleanup; }', false],
     ['if (visible) { acquire; if (abandon) return; cleanup; }', false],
@@ -15,7 +23,7 @@ test('effect cleanup follows the same branch that registered a listener', () => 
     ['try { if (visible) { acquire; cleanup; } } finally { return; }', false],
   ] as const;
   const name = 'branch-effect-fixture.ts';
-  for (const [fixture, expected] of fixtures) {
+  for (const [fixture, expected, asyncEffect] of fixtures) {
     const body = fixture
       .replace('acquire;', 'window.addEventListener(eventName, listener, { capture: true, passive: true });')
       .replace('cleanup;', 'return () => window.removeEventListener(eventName, listener, { capture: true });');
@@ -23,7 +31,7 @@ test('effect cleanup follows the same branch that registered a listener', () => 
       name,
       `declare const window: EventTarget, eventName: string, listener: EventListener;
 declare const visible: boolean, abandon: boolean;
-function effect() { ${body} }`,
+${asyncEffect ? 'async ' : ''}function effect() { ${body} }`,
       ts.ScriptTarget.ES2022,
       true,
     );

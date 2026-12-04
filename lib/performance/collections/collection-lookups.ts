@@ -110,6 +110,15 @@ function nameSuggestsSmallConfigList(receiver: Expression, checker: CheckerAdapt
   );
 }
 
+function isLocalStrategyRegistry(registry: Expression, checker: CheckerAdapter): boolean {
+  if (!ts.isIdentifier(registry) || registry.text !== 'strategies') return false;
+  const binding = checker.getSymbolAtLocation(registry)?.valueDeclaration;
+  if (!binding || !ts.isVariableDeclaration(binding) || !(binding.parent.flags & ts.NodeFlags.Const)) return false;
+  if (binding.getSourceFile() !== registry.getSourceFile() || !binding.initializer) return false;
+  const initializer = ts.skipOuterExpressions(binding.initializer);
+  return ts.isObjectLiteralExpression(initializer) && initializer.properties.length === 0;
+}
+
 // A route can select one configured list from a registry. Report the lookup as contextual
 // because this does not bound the number of registrations in applications that extend it.
 function isRouteStrategyList(receiver: Expression, checker: CheckerAdapter): boolean {
@@ -122,8 +131,7 @@ function isRouteStrategyList(receiver: Expression, checker: CheckerAdapter): boo
   const fallback = ts.skipOuterExpressions(selection.whenFalse);
   return (
     ts.isElementAccessExpression(configured) &&
-    ts.isIdentifier(configured.expression) &&
-    configured.expression.text === 'strategies' &&
+    isLocalStrategyRegistry(configured.expression, checker) &&
     ts.isArrayLiteralExpression(fallback) &&
     fallback.elements.length === 0
   );

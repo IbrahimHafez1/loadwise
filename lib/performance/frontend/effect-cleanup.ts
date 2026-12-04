@@ -128,6 +128,7 @@ function returnedDisposes(expression: Expression | undefined, matches: (release:
       ts.isPropertyAccessExpression(disposer)
     );
   }
+  if (disposer.asteriskToken) return false;
   return ts.isBlock(disposer.body) ? disposesOnEveryPath(disposer.body, false, matches) : matches(disposer.body);
 }
 
@@ -138,9 +139,10 @@ function directBranchDisposer(body: Node, site: Node): Expression | undefined {
   const branch = acquisition.parent;
   if (!ts.isBlock(branch) || !ts.isIfStatement(branch.parent) || branch.parent.parent !== body) return;
   const following = branch.statements.slice(branch.statements.indexOf(acquisition) + 1);
-  const nextControl = following.find((statement) => !ts.isExpressionStatement(statement));
-  if (!nextControl || !ts.isReturnStatement(nextControl) || !nextControl.expression) return;
-  const disposer = ts.skipOuterExpressions(nextControl.expression);
+  // An intervening operation can fail before React receives the cleanup.
+  const next = following.find((statement) => !ts.isEmptyStatement(statement));
+  if (!next || !ts.isReturnStatement(next) || !next.expression) return;
+  const disposer = ts.skipOuterExpressions(next.expression);
   return ts.isArrowFunction(disposer) || ts.isFunctionExpression(disposer) ? disposer : undefined;
 }
 
@@ -159,6 +161,8 @@ export function effectDisposes(
   checker: CheckerAdapter,
   matches: (expression: Expression) => boolean,
 ): boolean {
+  const callback = cleanup.body.parent;
+  if (ts.isFunctionLike(callback) && ts.getCombinedModifierFlags(callback) & ts.ModifierFlags.Async) return false;
   const branchDisposer = cleanup.alwaysReturns ? undefined : directBranchDisposer(cleanup.body, site);
   if (!cleanup.alwaysReturns && !branchDisposer) return false;
   const activeHelpers = new Set<Node>();

@@ -585,10 +585,10 @@ test('loop-copy advice is contextual only when the initial array and each copy a
 test('repeated lookup in a route strategy registry is contextual while stored strategy rows stay actionable', () => {
   const findings = lint(`
     type Strategy = { name: string };
-    declare const repository: { findMany(): Strategy[] };
-    export function resolve(
-      strategies: Record<string, Strategy[]>, routeType: string, names: string[]
-    ) {
+    declare const repository: { findMany(): Strategy[]; aggregate(): Record<string, Strategy[]> };
+    export function resolve(routeType: string, names: string[], configured: Strategy) {
+      const strategies: Record<string, Strategy[]> = {};
+      strategies['default'] = [configured];
       const routeStrategies = routeType ? strategies[routeType] : [];
       const storedStrategies = repository.findMany();
       return names.map(name => [
@@ -596,9 +596,18 @@ test('repeated lookup in a route strategy registry is contextual while stored st
         storedStrategies.find(strategy => strategy.name === name),
       ]);
     }
+    export function fromStore(routeType: string, names: string[]) {
+      const strategies = repository.aggregate();
+      const routeStrategies = routeType ? strategies[routeType] : [];
+      return names.map(name => routeStrategies.find(strategy => strategy.name === name));
+    }
+    export function fromParameter(strategies: Record<string, Strategy[]>, routeType: string, names: string[]) {
+      const routeStrategies = routeType ? strategies[routeType] : [];
+      return names.map(name => routeStrategies.find(strategy => strategy.name === name));
+    }
   `).filter(({ ruleId }) => ruleId === 'array-repeated-find');
   assert.deepEqual(
     findings.map(({ contextualReason }) => Boolean(contextualReason)),
-    [true, false],
+    [true, false, false, false],
   );
 });
