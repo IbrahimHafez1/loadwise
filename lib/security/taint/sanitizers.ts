@@ -18,9 +18,9 @@ function isNumericCall(call: CallExpression, checker: CheckerAdapter) {
   return (
     ts.isPropertyAccessExpression(callee) &&
     ts.isIdentifier(callee.expression) &&
-    isBuiltin(callee.expression) &&
     (callee.expression.text === 'Math' ||
-      (callee.expression.text === 'Number' && ['parseInt', 'parseFloat'].includes(callee.name.text)))
+      (callee.expression.text === 'Number' && ['parseInt', 'parseFloat'].includes(callee.name.text))) &&
+    isBuiltin(callee.expression)
   );
 }
 
