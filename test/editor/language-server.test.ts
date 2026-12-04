@@ -1188,7 +1188,17 @@ test('edits known to affect only existing JS or TS files keep completed polyglot
   const pythonRule = 'python-copy-growing-list';
   writeReport(workspace, 'perf-polyglot.json', [finding('queue.py', pythonRule)]);
   writeReport(workspace, 'watch.json', [finding('orders.ts', 'array-repeated-find')]);
-  const client = await startServer(context, workspace);
+  // Exercise successful cache verification independently of runner I/O latency. The stalled-probe
+  // test below keeps the production deadline and covers the fallback behavior.
+  const probeDeadline = path.join(workspace.base, 'polyglot-probe-deadline.cjs');
+  fs.writeFileSync(
+    probeDeadline,
+    `const timeout = AbortSignal.timeout;
+const productionProbeMs = 600;
+const fixtureProbeMs = 5_000;
+AbortSignal.timeout = (delay) => timeout(delay === productionProbeMs ? fixtureProbeMs : delay);`,
+  );
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probeDeadline] });
   const finishes = () =>
     client.notifications.filter(({ method, params }) => method === '$/progress' && /"end"/.test(JSON.stringify(params)))
       .length;
