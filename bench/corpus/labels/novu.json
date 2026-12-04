@@ -18,10 +18,10 @@
   {
     "pillar": "maint",
     "ruleId": "dependency-cycle",
-    "file": "libs/application-generic/src/usecases/trigger-event/index.ts",
-    "line": 2,
+    "file": "libs/application-generic/src/usecases/trigger-broadcast/trigger-broadcast.command.ts",
+    "line": 5,
     "verdict": "tp",
-    "note": "barrel and usecase import each other"
+    "note": "The trigger-event barrel, the trigger-event usecase and the trigger-broadcast modules import each other. The cycle is now reported at the trigger-broadcast command import (previously trigger-event/index.ts:2)."
   },
   {
     "pillar": "maint",
@@ -372,8 +372,8 @@
     "ruleId": "reduce-copy-accumulator",
     "file": "libs/application-generic/src/utils/template-parser/new-liquid-parser.ts",
     "line": 905,
-    "verdict": "fp",
-    "note": "collects issues over the few liquid filters used in one template"
+    "verdict": "tp",
+    "note": "The reducer copies the accumulated issues on every filter. The filter count comes from the user-authored liquid template, so the code has no size bound, though the impact is usually small."
   },
   {
     "pillar": "perf",
@@ -834,10 +834,34 @@
   {
     "pillar": "perf",
     "ruleId": "mongoose-missing-lean",
+    "file": "libs/application-generic/src/usecases/upsert-preferences/upsert-preferences.usecase.ts",
+    "line": 275,
+    "verdict": "tp",
+    "note": "The preference lookup returns PreferencesRepository.findOne, inherited from the legacy BaseRepository. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
     "file": "libs/dal/src/repositories/agent-mcp-server/agent-mcp-server.repository.ts",
     "line": 44,
     "verdict": "fp",
     "note": "AgentMcpServerRepository inherits BaseRepositoryV2.find, which already invokes Mongoose .lean() before executing the query."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/context/context.repository.ts",
+    "line": 48,
+    "verdict": "tp",
+    "note": "The existing-context lookup returns the result of the inherited legacy findOne. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/context/context.repository.ts",
+    "line": 70,
+    "verdict": "tp",
+    "note": "The duplicate-key retry returns the result of the inherited legacy findOne. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
   },
   {
     "pillar": "perf",
@@ -858,6 +882,14 @@
   {
     "pillar": "perf",
     "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/domain-route/domain-route.repository.ts",
+    "line": 21,
+    "verdict": "fp",
+    "note": "The address lookup uses BaseRepositoryV2.findOne, which already applies .lean() to the Mongoose query."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
     "file": "libs/dal/src/repositories/domain/domain.repository.ts",
     "line": 20,
     "verdict": "fp",
@@ -866,10 +898,66 @@
   {
     "pillar": "perf",
     "ruleId": "mongoose-missing-lean",
-    "file": "libs/dal/src/repositories/domain-route/domain-route.repository.ts",
-    "line": 21,
-    "verdict": "fp",
-    "note": "The address lookup uses BaseRepositoryV2.findOne, which already applies .lean() to the Mongoose query."
+    "file": "libs/dal/src/repositories/integration/integration.repository.ts",
+    "line": 109,
+    "verdict": "tp",
+    "note": "The integration lookup returns the inherited legacy findOne. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/layout/layout.repository.ts",
+    "line": 113,
+    "verdict": "tp",
+    "note": "LayoutRepository.findOne overrides the base with the same shape plus populate(updatedBy): hydrated document, null check, toObject(). lean() keeps populate."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/layout/layout.repository.ts",
+    "line": 211,
+    "verdict": "tp",
+    "note": "The post-update reload goes through LayoutRepository.findOne, which hydrates the layout only to call toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/localization-group/localization-group.repository.ts",
+    "line": 26,
+    "verdict": "tp",
+    "note": "The localization group lookup returns the inherited legacy findOne. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/member/community.member.repository.ts",
+    "line": 142,
+    "verdict": "tp",
+    "note": "The invite-token lookup returns the inherited legacy findOne. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/member/community.member.repository.ts",
+    "line": 146,
+    "verdict": "tp",
+    "note": "The invitee lookup returns the inherited legacy findOne after a null check. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/message/message.repository.ts",
+    "line": 132,
+    "verdict": "tp",
+    "note": "MessageRepository.findOne delegates to super.findOne. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/message/message.repository.ts",
+    "line": 148,
+    "verdict": "tp",
+    "note": "The inbox lookup delegates to super.findOne with populate in enhanceQuery. The populated document is still hydrated only to call toObject(); lean() keeps populate."
   },
   {
     "pillar": "perf",
@@ -882,10 +970,18 @@
   {
     "pillar": "perf",
     "ruleId": "mongoose-missing-lean",
+    "file": "libs/dal/src/repositories/topic/topic-subscribers.repository.ts",
+    "line": 214,
+    "verdict": "tp",
+    "note": "The subscription lookup returns the inherited legacy findOne. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
+  },
+  {
+    "pillar": "perf",
+    "ruleId": "mongoose-missing-lean",
     "file": "libs/dal/src/repositories/topic/topic.repository.ts",
     "line": 115,
     "verdict": "tp",
-    "note": "TopicRepository delegates to the legacy BaseRepository.findOne without lean options. The base method hydrates the topic, immediately calls toObject(), and returns the mapped entity."
+    "note": "TopicRepository delegates to the legacy BaseRepository.findOne without lean options. BaseRepository.findOne builds a Mongoose query without lean, awaits the hydrated document, null-checks it and only calls toObject()."
   },
   {
     "pillar": "sec",

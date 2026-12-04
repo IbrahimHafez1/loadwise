@@ -34,18 +34,97 @@ const javaReservedWords = new Set(
 );
 const csharpConditionalMember = /^[A-Za-z_]\w*(?:\.[A-Za-z_]\w*)*\?\.[A-Za-z_]\w*$/;
 
+// Grammar gaps the bundled parsers do not cover yet. Each candidate marks the token that a same-length rewrite
+// replaces, so the retried tree has the shape the newer language version gives the original code.
+const goNewCandidateId = 'go-new-call-candidate';
+const kotlinAnnotatedFunctionTypeId = 'kotlin-annotated-function-type-candidate';
+const cTypeofCandidateId = 'c-typeof-address-candidate';
+const candidateMessage = 'Candidate for grammar compatibility.';
+const grammarGapCandidates: Record<string, object> = {
+  // Go 1.26 accepts an expression in `new(expr)`; tree-sitter-go only accepts a type there.
+  Go: { id: goNewCandidateId, rule: { kind: 'identifier', regex: '^new$' } },
+  // A space before the parentheses makes them a function type, not the annotation's arguments.
+  Kotlin: {
+    id: kotlinAnnotatedFunctionTypeId,
+    rule: { kind: 'annotation', regex: String.raw`^@[A-Za-z_][\w.]*\s+\(` },
+  },
+  // GNU `__typeof__(&name)`; tree-sitter-c reads typeof as a macro that takes a type.
+  C: { id: cTypeofCandidateId, rule: { kind: 'identifier', regex: '^(?:__typeof__|__typeof|typeof)$' } },
+};
+const candidateIds = new Set([csharpCandidateId, goNewCandidateId, kotlinAnnotatedFunctionTypeId, cTypeofCandidateId]);
+// A type-only argument (`new([]byte)`, `new(map[K]V)`) parses only in the built-in form.
+const goNewExpressionArgument = /^\s*\(\s*(?!\[|<-|(?:map|chan|func|struct|interface)\b)/;
+const kotlinAnnotationName = /^@[A-Za-z_][\w.]*/;
+const cTypeofAddress = /^(\s*\(\s*)&\s*[A-Za-z_]\w*\s*\)/;
+const maxRewriteLookaheadBytes = 256;
+const maxRetryRounds = 4;
+
+function grammarGapCandidate(parser: string): object | undefined {
+  const candidate = grammarGapCandidates[parser];
+  return candidate && { ...candidate, language: parser, severity: 'hint', message: candidateMessage };
+}
+
 function syntaxError(match: AstGrepMatch): boolean {
   return match.ruleId === 'syntax-error' || match.ruleId.startsWith('polyglot-parse-error-');
 }
 
 function compatibilityMatch(match: AstGrepMatch): boolean {
-  return syntaxError(match) || match.ruleId === csharpCandidateId;
+  return syntaxError(match) || candidateIds.has(match.ruleId);
+}
+
+/** Rewrites one grammar-gap candidate in place, keeping every byte offset. Returns whether it changed the input. */
+function rewriteGrammarGap(match: AstGrepMatch, original: Buffer, input: Buffer): boolean {
+  const { start, end } = match.range.byteOffset;
+  const following = original.toString('latin1', end, end + maxRewriteLookaheadBytes);
+  if (match.ruleId === goNewCandidateId) {
+    if (!goNewExpressionArgument.test(following)) return false;
+    // `ne_` is an ordinary function name, so the call takes any expression.
+    input[end - 1] = '_'.charCodeAt(0);
+    return true;
+  }
+  if (match.ruleId === kotlinAnnotatedFunctionTypeId) {
+    const name = kotlinAnnotationName.exec(match.text);
+    if (!name) return false;
+    input.fill(spaceByte, start, start + name[0].length);
+    return true;
+  }
+  if (match.ruleId === cTypeofCandidateId) {
+    const address = cTypeofAddress.exec(following);
+    if (!address) return false;
+    input[end + address[1].length] = spaceByte;
+    return true;
+  }
+  return false;
 }
 
 async function readMatches(stream: Readable, matches: AstGrepMatch[]): Promise<void> {
   for await (const line of createInterface({ input: stream, crlfDelay: Infinity })) {
     matches.push(JSON.parse(line));
   }
+}
+
+/** Returns `source` with every rewrite the evidence supports, or undefined when none applies or the evidence is stale. */
+function applyRewrites(language: string, evidence: readonly AstGrepMatch[], source: Buffer): Buffer | undefined {
+  const input = Buffer.from(source);
+  let changed = false;
+  for (const match of evidence) {
+    const { start, end } = match.range.byteOffset;
+    if (source.toString('utf8', start, end) !== match.text) return;
+    if (rewriteGrammarGap(match, source, input)) changed = true;
+    if (language === 'Java' && syntaxError(match)) {
+      const annotation = javaAnnotatedVarargs.exec(match.text);
+      if (!annotation || annotation[2].split('.').some((name) => javaReservedWords.has(name))) continue;
+      const offset = start + Buffer.byteLength(annotation[1]);
+      input.fill(spaceByte, offset, offset + annotation[2].length + 1);
+      changed = true;
+    }
+    if (match.ruleId === csharpCandidateId && csharpConditionalMember.test(match.text)) {
+      if (!/^\s*=(?!=|>)/.test(source.toString('latin1', end, end + maxAssignmentLookaheadBytes))) continue;
+      input[start + match.text.indexOf('?')] = spaceByte;
+      changed = true;
+    }
+  }
+  return changed ? input : undefined;
 }
 
 async function retryCompatibility(
@@ -56,32 +135,42 @@ async function retryCompatibility(
   evidence: readonly AstGrepMatch[],
 ): Promise<AstGrepMatch[] | undefined> {
   const language = evidence.find(syntaxError)?.language;
-  if (language !== 'Java' && language !== 'CSharp') return;
+  if (language !== 'Java' && language !== 'CSharp' && !(language && language in grammarGapCandidates)) return;
   const original = await fs.readFile(filename);
-  const input = Buffer.from(original);
-  let changed = false;
-  for (const match of evidence) {
-    const { start, end } = match.range.byteOffset;
-    if (original.toString('utf8', start, end) !== match.text) return;
-    if (language === 'Java' && syntaxError(match)) {
-      const annotation = javaAnnotatedVarargs.exec(match.text);
-      if (!annotation || annotation[2].split('.').some((name) => javaReservedWords.has(name))) continue;
-      const offset = start + Buffer.byteLength(annotation[1]);
-      input.fill(spaceByte, offset, offset + annotation[2].length + 1);
-      changed = true;
+  let source: Buffer = original;
+  let pending = evidence;
+  let inlineRules: string | undefined;
+  for (let round = 0; round < maxRetryRounds; round++) {
+    const input = applyRewrites(language, pending, source);
+    if (!input) return;
+    if (inlineRules === undefined) {
+      inlineRules = await rules(language);
+      if (language === 'CSharp') inlineRules += '\n---\n' + JSON.stringify(csharpMissingAssignmentValue);
     }
-    if (match.ruleId === csharpCandidateId && csharpConditionalMember.test(match.text)) {
-      if (!/^\s*=(?!=|>)/.test(original.toString('latin1', end, end + maxAssignmentLookaheadBytes))) continue;
-      input[start + match.text.indexOf('?')] = spaceByte;
-      changed = true;
+    const matches = await scanInput(binary, config, inlineRules, input);
+    if (!matches) return;
+    if (!matches.some(syntaxError)) {
+      // The original text is still used for rules that compare source verbatim.
+      for (const match of matches) {
+        const { start, end } = match.range.byteOffset;
+        match.text = original.toString('utf8', start, end);
+      }
+      return matches.filter((match) => !compatibilityMatch(match));
     }
+    // Error recovery can swallow a later candidate into an ERROR node; the retried tree exposes it.
+    source = input;
+    pending = matches.filter(compatibilityMatch);
   }
-  if (!changed) return;
+  return;
+}
 
-  // Retry only the affected file and keep each line and byte offset. The original
-  // text is still used for rules that compare source verbatim.
-  let inlineRules = await rules(language);
-  if (language === 'CSharp') inlineRules += '\n---\n' + JSON.stringify(csharpMissingAssignmentValue);
+/** Retries only the affected file and keeps each line and byte offset. */
+async function scanInput(
+  binary: string,
+  config: string,
+  inlineRules: string,
+  input: Buffer,
+): Promise<AstGrepMatch[] | undefined> {
   const child = spawn(
     binary,
     [
@@ -109,12 +198,7 @@ async function retryCompatibility(
     if (child.exitCode === null && child.signalCode === null) child.kill();
     throw error;
   }
-  if (code !== 0 || matches.some(syntaxError)) return;
-  for (const match of matches) {
-    const { start, end } = match.range.byteOffset;
-    match.text = original.toString('utf8', start, end);
-  }
-  return matches.filter((match) => !compatibilityMatch(match));
+  return code === 0 ? matches : undefined;
 }
 
-export { csharpCandidate, syntaxError, compatibilityMatch, retryCompatibility };
+export { csharpCandidate, grammarGapCandidate, syntaxError, compatibilityMatch, retryCompatibility };

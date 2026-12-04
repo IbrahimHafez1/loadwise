@@ -16,6 +16,7 @@ import {
 } from './phase5-ast.js';
 import type {
   CallExpression,
+  ClassLikeDeclaration,
   Expression,
   Identifier,
   Node,
@@ -26,7 +27,7 @@ import type {
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
 const EVENT_ADD_METHODS = new Set(['on', 'addListener', 'addEventListener']);
-const EVENT_REMOVE_METHODS = new Set(['off', 'removeListener', 'removeEventListener']);
+const EVENT_REMOVE_METHODS = new Set(['off', 'removeListener', 'removeEventListener', 'removeAllListeners']);
 const LIFECYCLE_HOOKS = new Set(['useEffect', 'useLayoutEffect', 'onMounted', 'onBeforeMount']);
 const UNMOUNT_HOOKS = new Set(['onBeforeUnmount', 'onUnmounted']);
 const REQUEST_SCOPED_EMITTERS = new Set([
@@ -74,36 +75,90 @@ function enclosingHookCallback(node: Node): Node | undefined {
   return undefined;
 }
 
-function hasListenerCleanup(scope: Node, registration?: CallExpression): boolean {
+// Outside a lifecycle hook any removal by handler counts, but `removeAllListeners` must always clear the
+// registration's own emitter, since it takes no handler to match.
+function hasListenerCleanup(
+  scope: Node,
+  registration: CallExpression,
+  matchesHandler: boolean,
+  checker: CheckerAdapter,
+): boolean {
   return containsMatchingNode(
     scope,
-    (node) =>
-      ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      EVENT_REMOVE_METHODS.has(node.expression.name.text) &&
-      (!registration || matchesCleanupTarget(node, registration)),
+    (node) => {
+      if (!ts.isCallExpression(node) || !ts.isPropertyAccessExpression(node.expression)) return false;
+      const method = node.expression.name.text;
+      if (method === 'removeAllListeners') return removesAllListeners(node, registration, checker);
+      return EVENT_REMOVE_METHODS.has(method) && (!matchesHandler || matchesCleanupTarget(node, registration));
+    },
     false,
+  );
+}
+
+function receiverText(call: CallExpression): string | undefined {
+  const callee = ts.skipOuterExpressions(call.expression);
+  return ts.isPropertyAccessExpression(callee) ? ts.skipOuterExpressions(callee.expression).getText() : undefined;
+}
+
+function isSameEvent(cleanEvent: Expression, regEvent: Expression): boolean {
+  const cleanupEvent = ts.skipOuterExpressions(cleanEvent);
+  const registrationEvent = ts.skipOuterExpressions(regEvent);
+  return ts.isStringLiteralLike(cleanupEvent) && ts.isStringLiteralLike(registrationEvent)
+    ? cleanupEvent.text === registrationEvent.text
+    : cleanupEvent.getText() === registrationEvent.getText();
+}
+
+const MAX_ALIAS_HOPS = 3;
+
+// Follows `const alias = value` a few steps, so `const bus = emitter` and `emitter` compare as one emitter.
+function resolveConstAlias(expression: Expression, checker: CheckerAdapter): Expression {
+  let current = ts.skipOuterExpressions(expression);
+  for (let hop = 0; hop < MAX_ALIAS_HOPS && ts.isIdentifier(current); hop++) {
+    const declaration = valueSymbol(current, checker)?.valueDeclaration;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) break;
+    if (!(declaration.parent.flags & ts.NodeFlags.Const)) break;
+    current = ts.skipOuterExpressions(declaration.initializer);
+  }
+  return current;
+}
+
+function isSameEmitter(cleanup: CallExpression, registration: CallExpression, checker: CheckerAdapter): boolean {
+  const cleanupCallee = ts.skipOuterExpressions(cleanup.expression);
+  const registrationCallee = ts.skipOuterExpressions(registration.expression);
+  if (!ts.isPropertyAccessExpression(cleanupCallee) || !ts.isPropertyAccessExpression(registrationCallee)) return false;
+  const cleanupReceiver = ts.skipOuterExpressions(cleanupCallee.expression);
+  const registrationReceiver = ts.skipOuterExpressions(registrationCallee.expression);
+  return (
+    cleanupReceiver.getText() === registrationReceiver.getText() ||
+    resolveConstAlias(cleanupReceiver, checker).getText() === resolveConstAlias(registrationReceiver, checker).getText()
+  );
+}
+
+// `emitter.removeAllListeners()` clears every event, `emitter.removeAllListeners(event)` only that one.
+function removesAllListeners(
+  cleanupCall: CallExpression,
+  registration: CallExpression,
+  checker: CheckerAdapter,
+): boolean {
+  if (!isSameEmitter(cleanupCall, registration, checker)) return false;
+  const [cleanEvent] = cleanupCall.arguments;
+  const [regEvent] = registration.arguments;
+  if (!cleanEvent) return true;
+  if (regEvent === undefined) return false;
+  return (
+    isSameEvent(cleanEvent, regEvent) ||
+    isSameEvent(resolveConstAlias(cleanEvent, checker), resolveConstAlias(regEvent, checker))
   );
 }
 
 function matchesCleanupTarget(cleanupCall: CallExpression, registration: CallExpression): boolean {
   const cleanCallee = ts.skipOuterExpressions(cleanupCall.expression);
-  const regCallee = ts.skipOuterExpressions(registration.expression);
-  if (!ts.isPropertyAccessExpression(cleanCallee) || !ts.isPropertyAccessExpression(regCallee)) return false;
-  if (!EVENT_REMOVE_METHODS.has(cleanCallee.name.text)) return false;
-  const cleanReceiver = ts.skipOuterExpressions(cleanCallee.expression).getText();
-  const regReceiver = ts.skipOuterExpressions(regCallee.expression).getText();
-  if (cleanReceiver !== regReceiver) return false;
+  if (!ts.isPropertyAccessExpression(cleanCallee) || !EVENT_REMOVE_METHODS.has(cleanCallee.name.text)) return false;
+  const receiver = receiverText(cleanupCall);
+  if (receiver === undefined || receiver !== receiverText(registration)) return false;
   const [cleanEvent, cleanHandler] = cleanupCall.arguments;
   const [regEvent, regHandler] = registration.arguments;
-  if (!cleanEvent || !regEvent) return false;
-  const cleanupEvent = ts.skipOuterExpressions(cleanEvent);
-  const registrationEvent = ts.skipOuterExpressions(regEvent);
-  const sameEvent =
-    ts.isStringLiteralLike(cleanupEvent) && ts.isStringLiteralLike(registrationEvent)
-      ? cleanupEvent.text === registrationEvent.text
-      : cleanupEvent.getText() === registrationEvent.getText();
-  if (!sameEvent) return false;
+  if (!cleanEvent || !regEvent || !isSameEvent(cleanEvent, regEvent)) return false;
   if (!cleanHandler || !regHandler) return false;
   const cleanupHandler = ts.skipOuterExpressions(cleanHandler);
   const registrationHandler = ts.skipOuterExpressions(regHandler);
@@ -365,6 +420,64 @@ function isFreshReceiver(
   );
 }
 
+function isStatic(node: Node): boolean {
+  return (
+    ts.canHaveModifiers(node) &&
+    (ts.getModifiers(node)?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword) ?? false)
+  );
+}
+
+// The class member whose body supplies `this`; arrow functions keep the outer `this`, other functions rebind it.
+function thisClassMember(receiver: Node): { owner: ClassLikeDeclaration; member: Node } | undefined {
+  const member = ts.findAncestor(receiver.parent, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
+  if (
+    !member ||
+    !(
+      ts.isMethodDeclaration(member) ||
+      ts.isConstructorDeclaration(member) ||
+      ts.isGetAccessorDeclaration(member) ||
+      ts.isSetAccessorDeclaration(member)
+    ) ||
+    !ts.isClassLike(member.parent)
+  )
+    return undefined;
+  return { owner: member.parent, member };
+}
+
+// `this.addListener(...)` in a class with no base class that implements that method itself calls the
+// class's own registry API, not an EventEmitter or DOM target.
+function callsOwnRegistryMethod(callee: PropertyAccessExpression): boolean {
+  if (callee.expression.kind !== ts.SyntaxKind.ThisKeyword) return false;
+  const context = thisClassMember(callee.expression);
+  if (!context) return false;
+  const { owner, member } = context;
+  if (owner.heritageClauses?.some((clause) => clause.token === ts.SyntaxKind.ExtendsKeyword)) return false;
+  return owner.members.some(
+    (declaration) =>
+      ts.isMethodDeclaration(declaration) &&
+      declaration.body !== undefined &&
+      propertyName(declaration) === callee.name.text &&
+      isStatic(declaration) === isStatic(member),
+  );
+}
+
+function isBoundedLoopRegistration(
+  call: CallExpression,
+  callee: PropertyAccessExpression,
+  loop: Node,
+  checker: CheckerAdapter,
+): boolean {
+  return (
+    isBulkListenerRegistration(call, loop, checker) ||
+    isFixedEmitterLoop(loop, call, checker) ||
+    (callee.name.text !== 'addEventListener' && isFreshLoopSocket(callee.expression, call, loop, checker))
+  );
+}
+
+function isRequestScopedEmitter(callee: PropertyAccessExpression): boolean {
+  return ts.isIdentifier(callee.expression) && REQUEST_SCOPED_EMITTERS.has(callee.expression.text);
+}
+
 function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRuleContext): void {
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || !EVENT_ADD_METHODS.has(callee.name.text)) return;
@@ -373,24 +486,12 @@ function checkNodeEventListenerLeak(call: CallExpression, context: PerformanceRu
   const loop = repeatingLoop(call, context.checker);
   const handler = enclosingRequestHandler(call);
   if (!hook && !loop && !handler) return;
-  if (loop && !hook && !handler) {
-    if (isBulkListenerRegistration(call, loop, context.checker)) return;
-    if (isFixedEmitterLoop(loop, call, context.checker)) return;
-    if (callee.name.text !== 'addEventListener' && isFreshLoopSocket(callee.expression, call, loop, context.checker))
-      return;
-  }
+  if (loop && !hook && !handler && isBoundedLoopRegistration(call, callee, loop, context.checker)) return;
   if (isFreshReceiver(callee, call, hook, handler, context.checker)) return;
-  if (
-    handler &&
-    !loop &&
-    !hook &&
-    ts.isIdentifier(callee.expression) &&
-    REQUEST_SCOPED_EMITTERS.has(callee.expression.text)
-  ) {
-    return;
-  }
+  if (callsOwnRegistryMethod(callee)) return;
+  if (handler && !loop && !hook && isRequestScopedEmitter(callee)) return;
   const cleanupScope = hook ?? ts.findAncestor(call, ts.isFunctionLike);
-  if (cleanupScope && hasListenerCleanup(cleanupScope, hook ? call : undefined)) return;
+  if (cleanupScope && hasListenerCleanup(cleanupScope, call, Boolean(hook), context.checker)) return;
   if (hook) {
     const enclosingFn = ts.findAncestor(hook.parent, ts.isFunctionLike);
     if (enclosingFn && hasUnmountCleanup(enclosingFn, call)) return;

@@ -435,8 +435,21 @@ function h3SourceCall(
   if (h3ScalarCalls.has(exported)) return { taint: 'scalar', label: call.getText() };
 }
 
+const primitiveKeywords = new Set([
+  ts.SyntaxKind.StringKeyword,
+  ts.SyntaxKind.NumberKeyword,
+  ts.SyntaxKind.BooleanKeyword,
+]);
+
+// A resolver's parent is the object its field belongs to, so a parent annotated as a primitive
+// marks an ordinary two-argument function, not a resolver.
+function isPrimitiveParent(parent: ParameterDeclaration | undefined) {
+  return parent?.type !== undefined && primitiveKeywords.has(parent.type.kind);
+}
+
 function isGraphqlResolverArgs(parameter: ParameterDeclaration, fn: SignatureDeclaration, index: number): boolean {
   if (index !== 1 || fn.parameters.length < 2 || fn.parameters.length > 4) return false;
+  if (isPrimitiveParent(fn.parameters[0])) return false;
   const first = fn.parameters[0]?.name;
   const second = parameter.name;
   const firstText = ts.isIdentifier(first) ? first.text : undefined;

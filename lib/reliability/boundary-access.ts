@@ -2,7 +2,15 @@ import { ts } from '../performance/engine/compiler.js';
 import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
 import { createVerifiedManifestAccess } from './manifest-boundary.js';
 import { walkNodes } from './walk.js';
-import { isAccess, isIgnoredSource, withoutParentheses } from './source-helpers.js';
+import { isKeyTestCallee } from './key-test-callee.js';
+import {
+  constInitializer,
+  constInitializerOf,
+  isAccess,
+  isIgnoredSource,
+  MAX_ALIAS_DEPTH,
+  withoutParentheses,
+} from './source-helpers.js';
 import type { AccessExpression } from './source-helpers.js';
 import type {
   BinaryExpression,
@@ -21,7 +29,6 @@ type BoundarySource = 'request input' | 'parsed JSON' | 'response data';
 // How far below the untyped value the first read that can throw sits: `req.body.user` is fine,
 // `req.body.user.email` is the second level.
 const FIRST_RISKY_DEPTH = 2;
-const MAX_ALIAS_DEPTH = 3;
 const requestMembers = new Set(['body', 'query', 'params']);
 const contextMembers = new Set(['query', 'params']);
 const requestParameterDecorators = new Set(['Body', 'Query', 'Param']);
@@ -87,18 +94,6 @@ function importsAxios(sourceFile: SourceFile): boolean {
   const imports = /['"]axios['"]/.test(sourceFile.text);
   axiosImportByFile.set(sourceFile, imports);
   return imports;
-}
-
-function constInitializerOf(declaration: Node | undefined): Expression | undefined {
-  if (!declaration || !ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
-  // The native compiler has no getCombinedNodeFlags; a const declaration's list carries the flag.
-  const declarationList = declaration.parent;
-  if (!ts.isIdentifier(declaration.name) || !(declarationList.flags & ts.NodeFlags.Const)) return;
-  return declaration.initializer;
-}
-
-function constInitializer(node: Node, checker: CheckerAdapter): Expression | undefined {
-  return constInitializerOf(checker.getSymbolAtLocation(node)?.valueDeclaration);
 }
 
 // axios resolves `await axios.get(url)` to a response whose `data` is `any`.
@@ -292,7 +287,22 @@ function isLookupGuardCall(
   return callee.name.text === 'has' && normalizedArguments(call, sourceFile) === lookup.keys;
 }
 
-function isMembershipTest(node: Node, member: NonNullable<GuardSubject['member']>, sourceFile: SourceFile): boolean {
+// `_.has(req.body, 'user')` or `Object.hasOwn(req.body, 'user')` tests the key as `'user' in req.body` does.
+function isKeyTestCall(node: Node, { member, checker }: GuardSubject, sourceFile: SourceFile): boolean {
+  if (!member || !ts.isCallExpression(node) || node.arguments.length !== 2) return false;
+  const [receiver, key] = node.arguments;
+  return (
+    ts.isStringLiteralLike(key) &&
+    key.text === member.name &&
+    normalized(receiver.getText(sourceFile)) === member.receiver &&
+    isKeyTestCallee(node.expression, checker)
+  );
+}
+
+function isMembershipTest(node: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
+  const member = subject.member;
+  if (!member) return false;
+  if (isKeyTestCall(node, subject, sourceFile)) return true;
   return (
     ts.isBinaryExpression(node) &&
     node.operatorToken.kind === ts.SyntaxKind.InKeyword &&
@@ -303,7 +313,7 @@ function isMembershipTest(node: Node, member: NonNullable<GuardSubject['member']
 }
 
 function matchesSubject(node: Node, subject: GuardSubject, sourceFile: SourceFile): boolean {
-  if (subject.member && isMembershipTest(node, subject.member, sourceFile)) return true;
+  if (isMembershipTest(node, subject, sourceFile)) return true;
   if (!(ts.isIdentifier(node) || isAccess(node) || ts.isCallExpression(node))) return false;
   if (normalized(node.getText(sourceFile)) === subject.text) return true;
   return (
@@ -487,22 +497,27 @@ function isCaughtBy(parent: Node, child: Node): boolean {
 }
 
 // An enclosing try/catch (inside the same function), an enclosing condition that checks the subject, or an
-// earlier `if (!subject) return` keeps absent data from reaching the read.
+// earlier `if (!subject) return` keeps absent data from reaching the read. For a const alias such as
+// `const user = res.data.me`, a guard on `res.data.me` around the declaration covers the alias too.
 function isGuarded(
-  access: AccessExpression,
+  read: Node,
   subject: Expression,
   sourceFile: SourceFile,
   checker: CheckerAdapter,
+  aliasDepth = 0,
 ): boolean {
   const guardSubject = { ...guardSubjectOf(subject, sourceFile), checker };
   let insideSameFunction = true;
-  for (let child: Node = access, parent = access.parent; parent; child = parent, parent = parent.parent) {
+  for (let child: Node = read, parent = read.parent; parent; child = parent, parent = parent.parent) {
     if (insideSameFunction && isCaughtBy(parent, child)) return true;
     if (conditionGuards(parent, child, guardSubject, sourceFile)) return true;
     if (precedingStatementGuards(parent, child, guardSubject, sourceFile)) return true;
     if (ts.isFunctionLike(parent)) insideSameFunction = false;
   }
-  return false;
+  const alias = withoutParentheses(subject);
+  if (aliasDepth >= MAX_ALIAS_DEPTH || !ts.isIdentifier(alias)) return false;
+  const initializer = constInitializer(alias, checker);
+  return initializer !== undefined && isGuarded(initializer, initializer, sourceFile, checker, aliasDepth + 1);
 }
 
 function isUntypedReceiver(access: AccessExpression, checker: CheckerAdapter): boolean {

@@ -204,7 +204,10 @@ function checkOutgoingRequest(call: CallExpression, context: SecurityRuleContext
   if (!isRequestCall(call)) return;
   const [target, options] = call.arguments;
   if (!target) return;
-  if (!hasCredentialInUrl(target) && !hasCredentialInParams(options ?? target, context.checker)) return;
+  const paramsCandidate = unwrap(options ?? target);
+  const canHaveParams = ts.isObjectLiteralExpression(paramsCandidate) || ts.isIdentifier(paramsCandidate);
+  if (!hasCredentialInUrl(target) && (!canHaveParams || !hasCredentialInParams(paramsCandidate, context.checker)))
+    return;
   const thirdParty = thirdPartyHostPattern.test(call.getText());
   context.report(call, ruleId, message, thirdParty ? thirdPartyReason : undefined);
 }

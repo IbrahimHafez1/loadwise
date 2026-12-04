@@ -190,7 +190,7 @@ test('map preparation stays outside npm staging and resumes only from the origin
   assert.doesNotMatch(maps, /continue-on-error|inputs\.source-run-id/);
   assert.match(maps, /name: release-sentry-maps-\$\{\{ steps\.sourcemaps\.outputs\.commit \}\}/);
   assert.doesNotMatch(workflowJob(workflow, 'verify'), /build:sentry|release-sentry-maps/);
-  assert.match(workflowJob(workflow, 'release'), /needs: \[pack-smoke, editor-package, verify\]/);
+  assert.match(workflowJob(workflow, 'release'), /needs: \[pack-smoke, editor-package, verify, main-ci-green\]/);
   const sentryRelease = workflowJob(workflow, 'sentry-release');
   assert.match(sentryRelease, /needs: \[github-release, sentry-maps\]/);
   assert.match(sentryRelease, /if: >-\n      !cancelled\(\) && needs\.github-release\.result == 'success'/);
@@ -240,9 +240,24 @@ test('release finalization accepts editor assets only when their digests match t
     fi
   }`;
   const attestationBundle = path.join(runner, 'attestation.jsonl');
-  fs.writeFileSync(attestationBundle, '{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json"}');
+  const statement = {
+    _type: 'https://in-toto.io/Statement/v1',
+    subject: [{ name: `loadwise-${version}-linux-x64.vsix`, digest: { sha256: 'c'.repeat(64) } }],
+    predicateType: 'https://slsa.dev/provenance/v1',
+    predicate: {},
+  };
+  const envelope = {
+    payload: Buffer.from(JSON.stringify(statement)).toString('base64'),
+    payloadType: 'application/vnd.in-toto+json',
+    signatures: [{ sig: 'c2lnbmF0dXJl' }],
+  };
+  fs.writeFileSync(
+    attestationBundle,
+    JSON.stringify({ mediaType: 'application/vnd.dev.sigstore.bundle.v0.3+json', dsseEnvelope: envelope }) + '\n',
+  );
   const bundleRow = `loadwise-${version}.sigstore.json\tsha256:${'d'.repeat(64)}`;
-  const signed = [...assets, bundleRow].join('\n');
+  const provenanceRow = `loadwise-${version}.intoto.jsonl\tsha256:${'e'.repeat(64)}`;
+  const signed = [...assets, bundleRow, provenanceRow].join('\n');
   const base = {
     RUNNER_TEMP: runner,
     MUTATIONS: mutations,
@@ -253,7 +268,31 @@ test('release finalization accepts editor assets only when their digests match t
   assert.equal(fs.readFileSync(mutations, 'utf8').trim(), 'edit');
   fs.rmSync(mutations);
   runStep('Create GitHub Release', stubs, { ...base, REMOTE_ASSETS: assets.join('\n') });
-  assert.equal(fs.readFileSync(mutations, 'utf8').trim(), 'upload\nedit');
+  assert.equal(fs.readFileSync(mutations, 'utf8').trim(), 'upload\nupload\nedit');
+  assert.deepEqual(
+    fs
+      .readFileSync(path.join(runner, `loadwise-${version}.intoto.jsonl`), 'utf8')
+      .split('\n')
+      .filter(Boolean)
+      .map((line) => JSON.parse(line)),
+    [envelope],
+  );
+  fs.rmSync(mutations);
+  const withoutProvenance = runStep(
+    'Create GitHub Release',
+    stubs,
+    { ...base, REMOTE_ASSETS: assets.join('\n'), REFRESHED_ASSETS: [...assets, bundleRow].join('\n') },
+    1,
+  );
+  assert.match(withoutProvenance.stderr, /could not verify the uploaded attestation file .*\.intoto\.jsonl/i);
+  fs.rmSync(mutations);
+  runStep('Create GitHub Release', stubs, {
+    ...base,
+    ATTESTATION_BUNDLE: '',
+    REMOTE_ASSETS: [...assets, bundleRow].join('\n'),
+    REFRESHED_ASSETS: [...assets, bundleRow].join('\n'),
+  });
+  assert.equal(fs.readFileSync(mutations, 'utf8').trim(), 'edit');
   fs.rmSync(mutations);
   const unsigned = runStep(
     'Create GitHub Release',
@@ -261,7 +300,7 @@ test('release finalization accepts editor assets only when their digests match t
     { ...base, REMOTE_ASSETS: assets.join('\n'), REFRESHED_ASSETS: assets.join('\n') },
     1,
   );
-  assert.match(unsigned.stderr, /could not verify the uploaded attestation bundle/i);
+  assert.match(unsigned.stderr, /could not verify the uploaded attestation file .*\.sigstore\.json/i);
   fs.rmSync(mutations);
   const conflicting = [mismatch, ...remaining].join('\n');
   const conflict = runStep('Create GitHub Release', stubs, { ...base, REMOTE_ASSETS: conflicting }, 1);
@@ -270,7 +309,7 @@ test('release finalization accepts editor assets only when their digests match t
   const incorrectUpload = runStep(
     'Create GitHub Release',
     stubs,
-    { ...base, REMOTE_ASSETS: [...remaining, bundleRow].join('\n'), REFRESHED_ASSETS: conflicting },
+    { ...base, REMOTE_ASSETS: [...remaining, bundleRow, provenanceRow].join('\n'), REFRESHED_ASSETS: conflicting },
     1,
   );
   assert.match(incorrectUpload.stderr, /could not verify the uploaded asset/i);

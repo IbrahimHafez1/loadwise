@@ -101,11 +101,39 @@ function rootExpression(node: Expression) {
   return current;
 }
 
+function hasDynamicElementAccess(target: Expression): boolean {
+  for (let access: Expression | undefined = target; access; access = unwrap(access.expression)) {
+    if (!ts.isElementAccessExpression(access) && !ts.isPropertyAccessExpression(access)) return false;
+    if (ts.isElementAccessExpression(access) && !ts.isStringLiteralLike(access.argumentExpression)) return true;
+  }
+  return false;
+}
+
+function isSyntacticPrimitive(expression: Expression): boolean {
+  const node = unwrap(expression);
+  if (
+    ts.isStringLiteralLike(node) ||
+    ts.isNumericLiteral(node) ||
+    ts.isNoSubstitutionTemplateLiteral(node) ||
+    node.kind === ts.SyntaxKind.TrueKeyword ||
+    node.kind === ts.SyntaxKind.FalseKeyword ||
+    node.kind === ts.SyntaxKind.NullKeyword
+  ) {
+    return true;
+  }
+  return (
+    ts.isPrefixUnaryExpression(node) &&
+    (node.operator === ts.SyntaxKind.PlusToken || node.operator === ts.SyntaxKind.MinusToken) &&
+    ts.isNumericLiteral(unwrap(node.operand))
+  );
+}
+
 // `target[a][b] = value`, `target[a].x = value`: the first dynamic key may name `__proto__`.
 function checkAssignment(node: BinaryExpression, context: SecurityRuleContext) {
   if (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
   const target = unwrap(node.left);
   if (!ts.isElementAccessExpression(target) && !ts.isPropertyAccessExpression(target)) return;
+  if (!hasDynamicElementAccess(target)) return;
   if (isNullPrototypeRoot(rootExpression(target), context.checker)) return;
   for (let access = unwrap(target.expression); access; access = unwrap(access.expression)) {
     if (!ts.isElementAccessExpression(access) && !ts.isPropertyAccessExpression(access)) break;
@@ -115,7 +143,7 @@ function checkAssignment(node: BinaryExpression, context: SecurityRuleContext) {
     if (traced) return reportTraced(context, node, ruleId, reportMessage(traced), traced);
   }
   if (!ts.isElementAccessExpression(target) || ts.isStringLiteralLike(target.argumentExpression)) return;
-  if (isPrimitiveValue(node.right, context.checker)) return;
+  if (isSyntacticPrimitive(node.right) || isPrimitiveValue(node.right, context.checker)) return;
   const traced = context.taint.trace(target.argumentExpression, 'proto-key');
   if (!traced) return checkParameterPathWrite(node, context);
   if (!hasPrototypeKeyGuard(target.argumentExpression, node, context.checker))

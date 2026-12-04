@@ -20,6 +20,7 @@ import type {
   SourceFile,
   SwitchStatement,
   TryStatement,
+  TypeNode,
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, Finding, TypeAdapter } from '../shared/types.js';
@@ -142,11 +143,33 @@ function endsFunctionBody(statement: Node, body: Block): boolean {
   return true;
 }
 
+function isEmptyTypeNode(node: TypeNode): boolean {
+  if (node.kind === ts.SyntaxKind.UndefinedKeyword || node.kind === ts.SyntaxKind.VoidKeyword) return true;
+  return ts.isUnionTypeNode(node) && node.types.some(isEmptyTypeNode);
+}
+
+// A declared return type such as `Label | undefined` says falling off the end is the intended "no value" result.
+// The annotation is read as written first: an unresolved `Label` makes the whole union `any`.
+function declaredReturnAdmitsUndefined(statement: SwitchStatement, checker: CheckerAdapter): boolean {
+  const owner = ts.findAncestor(statement.parent, ts.isFunctionLike);
+  if (!owner?.type) return false;
+  if (isEmptyTypeNode(owner.type)) return true;
+  const declared = checker.getTypeAtLocation(owner.type);
+  const returned = hasAsyncModifier(owner) ? (checker.getAwaitedType(declared) ?? declared) : declared;
+  const admitsEmpty = (type: TypeAdapter): boolean => (type.flags & (ts.TypeFlags.Undefined | ts.TypeFlags.Void)) !== 0;
+  return admitsEmpty(returned) || (returned.isUnion() && (returned.types ?? []).some(admitsEmpty));
+}
+
 // The switch can be the last thing the function runs, so a value that matches no case leaves the function without a
 // return value.
 function fallsOffFunctionEnd(statement: SwitchStatement, checker: CheckerAdapter): boolean {
   const body = enclosingFunctionBody(statement);
-  return body !== undefined && endsFunctionBody(statement, body) && returnsValueWithin(statement, checker);
+  return (
+    body !== undefined &&
+    endsFunctionBody(statement, body) &&
+    returnsValueWithin(statement, checker) &&
+    !declaredReturnAdmitsUndefined(statement, checker)
+  );
 }
 
 function isPlainAssignment(node: Node): node is BinaryExpression {
@@ -376,6 +399,17 @@ function runsBefore(read: Node, write: Node): boolean {
   return read.end <= write.pos;
 }
 
+// `<p>{note}</p>`: React renders an undefined child as nothing, so reading the unset value there is the intended
+// "show nothing" case.
+function isRenderedJsxChild(identifier: Node): boolean {
+  const container = identifier.parent;
+  return (
+    ts.isJsxExpression(container) &&
+    container.expression === identifier &&
+    (ts.isJsxElement(container.parent) || ts.isJsxFragment(container.parent))
+  );
+}
+
 // Whether the declaration has no value of its own and the code after the switch reads it before any assignment outside
 // the switch is sure to supply one.
 function leavesUnsetValueRead(
@@ -408,7 +442,7 @@ function leavesUnsetValueRead(
     if (mayWrite && !isWithin(node, statement.caseBlock) && !isSkippable()) writeCandidates.push(node);
     if (!ts.isIdentifier(node) || node.getStart() < statement.end || isAssignmentTarget(node)) return;
     // `typeof value` in a type position names the variable without reading it.
-    if (ts.findAncestor(node, ts.isTypeQueryNode)) return;
+    if (ts.findAncestor(node, ts.isTypeQueryNode) || isRenderedJsxChild(node)) return;
     if (readDeclaration(node, checker) === declaration && !isSkippable()) reads.push(node);
   });
   // Judged after the walk, which has by then collected everything a candidate call runs.
@@ -466,6 +500,15 @@ function isUnescapedCollection(
   return !escaped;
 }
 
+// The declaration an imported binding names. Another module's `const list: readonly Member[]` cannot be changed
+// through the import without a cast, so its literal elements are all the loop can yield.
+function importedDeclaration(identifier: Identifier, checker: CheckerAdapter): Node | undefined {
+  const symbol = checker.getSymbolAtLocation(identifier);
+  if (!symbol || !(symbol.flags & ts.SymbolFlags.Alias)) return;
+  const declaration = checker.getAliasedSymbol(symbol).valueDeclaration;
+  return declaration && declaration.getSourceFile() !== identifier.getSourceFile() ? declaration : undefined;
+}
+
 function iterationArgumentValues(value: Expression, checker: CheckerAdapter): readonly Expression[] | undefined {
   const identifier = unwrapExpression(value);
   if (!ts.isIdentifier(identifier)) return;
@@ -481,7 +524,8 @@ function iterationArgumentValues(value: Expression, checker: CheckerAdapter): re
     return;
   let collection = unwrapExpression(bindings.parent.expression);
   if (ts.isIdentifier(collection)) {
-    const declared = readDeclaration(collection, checker);
+    const imported = importedDeclaration(collection, checker);
+    const declared = imported ?? readDeclaration(collection, checker);
     if (
       !declared ||
       !ts.isVariableDeclaration(declared) ||
@@ -491,7 +535,7 @@ function iterationArgumentValues(value: Expression, checker: CheckerAdapter): re
       !declared.type ||
       !ts.isTypeOperatorNode(declared.type) ||
       declared.type.operator !== ts.SyntaxKind.ReadonlyKeyword ||
-      !isUnescapedCollection(collection, declared, checker)
+      (!imported && !isUnescapedCollection(collection, declared, checker))
     )
       return;
     collection = unwrapExpression(declared.initializer);
@@ -556,11 +600,21 @@ function reachableMembers(
   );
   if (declarationIndex < runtimeStart) return;
   const index = declarationIndex - runtimeStart;
+  // Outside a loop, a case runs after the switched value was read, so what it does with the receiver cannot change it.
+  const isLooped = ts.findAncestor(statement, (node) =>
+    node === body ? 'quit' : ts.isIterationStatement(node, false),
+  );
+  const runsAfterRead = (node: Node): boolean => !isLooped && isWithin(node, statement.caseBlock);
   const keys = new Set<string>();
   let unproven = false;
   walkNodes(sourceFile, (node) => {
     if (unproven || !ts.isIdentifier(node) || node === name || node === receiver) return;
-    if (node.text === receiver.text && isWithin(node, body) && readDeclaration(node, checker) === parameter) {
+    if (
+      node.text === receiver.text &&
+      isWithin(node, body) &&
+      !runsAfterRead(node) &&
+      readDeclaration(node, checker) === parameter
+    ) {
       const accessed =
         ts.isPropertyAccessExpression(node.parent) && node.parent.expression === node ? node.parent : undefined;
       if (

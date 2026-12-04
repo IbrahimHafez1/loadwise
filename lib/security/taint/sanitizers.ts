@@ -18,9 +18,9 @@ function isNumericCall(call: CallExpression, checker: CheckerAdapter) {
   return (
     ts.isPropertyAccessExpression(callee) &&
     ts.isIdentifier(callee.expression) &&
-    isBuiltin(callee.expression) &&
     (callee.expression.text === 'Math' ||
-      (callee.expression.text === 'Number' && ['parseInt', 'parseFloat'].includes(callee.name.text)))
+      (callee.expression.text === 'Number' && ['parseInt', 'parseFloat'].includes(callee.name.text))) &&
+    isBuiltin(callee.expression)
   );
 }
 
@@ -52,10 +52,10 @@ function isPrunedType(node: Node, checker: CheckerAdapter) {
   return scalarOnly(type);
 }
 
-// The identifier passed a guard that pins its value before `use` (see guards.cjs), and is not
+// The subject passed a guard that pins its value before `use` (see guards.ts), and is not
 // reassigned.
-function isGuarded(identifier: Identifier, use: Node, checker: CheckerAdapter, sinkKind?: SinkKind) {
-  return isGuardedUse(identifier, use, checker, sinkKind === 'path', sinkKind);
+function isGuarded(subject: Expression, use: Node, checker: CheckerAdapter, sinkKind?: SinkKind) {
+  return isGuardedUse(subject, use, checker, sinkKind === 'path', sinkKind);
 }
 
 // Sink kinds where a string can do no harm, only an object (`{ "$ne": null }`).

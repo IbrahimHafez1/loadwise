@@ -173,6 +173,11 @@ const examples: Record<string, { before: string; code: string; note: string }> =
     code: "process.on('uncaughtException', (error) => {\n  logger.error(error);\n  logger.flush(() => process.exit(1));\n});",
     note: 'The process is in an unknown state after an uncaught exception; flush logs, then exit non-zero.',
   },
+  'unchecked-json-cast': {
+    before: 'const order = req.body as OrderInput;',
+    code: 'const order = OrderInput.parse(req.body);',
+    note: 'A zod (or similar) schema rejects a body with missing or wrongly typed fields before the handler uses it.',
+  },
   'unguarded-boundary-access': {
     before: 'const email = req.body.user.email;',
     code: 'const email = req.body.user?.email;',

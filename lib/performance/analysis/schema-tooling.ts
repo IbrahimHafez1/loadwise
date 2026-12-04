@@ -5,9 +5,11 @@ import { noteUnreadable } from '../../shared/reporting/coverage-notes.js';
 import { findProjectRoot } from '../schema/context.js';
 import type {
   CallExpression,
+  ExportDeclaration,
   Expression,
   FunctionDeclaration,
   Identifier,
+  ImportDeclaration,
   Node,
   SourceFile,
   Statement,
@@ -303,16 +305,53 @@ function namesUsedPerFile(
     }
   };
   files.forEach(addDynamicUses);
-  for (const source of files) {
-    for (const statement of source.statements) {
-      if (!(ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) || !statement.moduleSpecifier)
-        continue;
-      const target = checker.getSymbolAtLocation(statement.moduleSpecifier)?.declarations?.find(ts.isSourceFile);
-      if (!target) continue;
-      for (const name of importedNames(statement)) addUse(resolveKey(target.fileName), name);
-    }
-  }
+  const references = files.flatMap((source) => source.statements.filter(isModuleReference));
+  const specifiers = references.map((statement) => statement.moduleSpecifier);
+  // One compiler request resolves every specifier instead of one round trip per statement.
+  const symbols =
+    checker.getSymbolsAtLocations && specifiers.length
+      ? checker.getSymbolsAtLocations(specifiers)
+      : specifiers.map((specifier) => checker.getSymbolAtLocation(specifier));
+  references.forEach((statement, index) => {
+    const target = symbols[index]?.declarations?.find(ts.isSourceFile);
+    if (!target) return;
+    for (const name of importedNames(statement)) addUse(resolveKey(target.fileName), name);
+  });
   return used;
+}
+
+type ModuleReference = (ImportDeclaration | ExportDeclaration) & { moduleSpecifier: Expression };
+
+function isModuleReference(statement: Statement): statement is ModuleReference {
+  return (ts.isImportDeclaration(statement) || ts.isExportDeclaration(statement)) && !!statement.moduleSpecifier;
+}
+
+/**
+ * Whether a scan can mark schema-tooling findings: only the performance analyzer reports them, so other
+ * checkers skip the per-program import inventory.
+ */
+function analyzesSchemaTooling(analyzers: readonly { pillar: string }[] | undefined): boolean {
+  return !analyzers || analyzers.some(({ pillar }) => pillar === 'performance');
+}
+
+/**
+ * For programs created one by one while configs are visited: records each program's imports and enables
+ * schema tooling while no project reference has been seen, then clears the reason from shared files.
+ */
+function schemaToolingTracker(tracks: boolean, resolveKey: (file: string) => string) {
+  const programsForFile: ProgramUses = new Map();
+  let enabled = false;
+  return {
+    record(program: ProgramAdapter, usesReferences: boolean): void {
+      if (!tracks) return;
+      // References never turn off again, so once they arrive with no program enabled, none will be.
+      if (!usesReferences || enabled) recordProgramFiles(program, programsForFile, resolveKey);
+      if (usesReferences) return;
+      enableSchemaTooling(program);
+      enabled = true;
+    },
+    clear: (findings: Iterable<Finding>) => clearMultiProgramSchemaToolingReason(findings, programsForFile, resolveKey),
+  };
 }
 
 function recordProgramFiles(
@@ -353,9 +392,11 @@ function clearMultiProgramSchemaToolingReason(
 }
 
 export {
+  analyzesSchemaTooling,
   clearMultiProgramSchemaToolingReason,
   enableSchemaTooling,
   recordProgramFiles,
   runsOnlyInSchemaTooling,
   schemaToolingReason,
+  schemaToolingTracker,
 };

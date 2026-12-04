@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import { spawnSync } from 'node:child_process';
 import {
@@ -188,4 +189,92 @@ test('folds multiline CRLF fragments with consistent LF line endings in existing
       '- Duplicate heading entry.\n\n### Security\n\n- First security note.\n- Second security note.\n',
     );
   assert.equal(actual, expected);
+});
+
+test('re-running a release folds both new fragments and stranded Unreleased entries into the existing release', (context) => {
+  const existing = [
+    '# Changelog',
+    '',
+    '## [Unreleased]',
+    '',
+    '### Added',
+    '',
+    '- Late addition.',
+    '',
+    '### Fixed',
+    '',
+    '- Late fix.',
+    '',
+    '## [0.9.0] - 2026-12-01',
+    '',
+    '### Fixed',
+    '',
+    '- Earlier fix.',
+    '',
+  ].join('\n');
+  const root = tempDirectory(context, 'loadwise-changelog-refold-');
+  fs.writeFileSync(path.join(root, 'CHANGELOG.md'), existing);
+  fs.mkdirSync(path.join(root, 'changes'));
+  fs.writeFileSync(path.join(root, 'changes', 'extra.md'), fragmentText('Fixed', 'Brand new fix.'));
+
+  foldFragments(root, { version: '0.9.0', date: '2026-12-05' });
+  const actual = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  assert.ok(actual.includes('## [Unreleased]\n\n## [0.9.0] - 2026-12-05\n'));
+  assert.ok(actual.includes('### Added\n\n- Late addition.\n'));
+  assert.ok(actual.includes('- Earlier fix.\n- Late fix.\n- Brand new fix.\n'));
+  assert.deepEqual(fs.readdirSync(path.join(root, 'changes')), []);
+
+  // Mixed content with standalone prose/custom subsection preserves unsupported lines while folding recognized sections.
+  const mixed = [
+    '# Changelog',
+    '',
+    '## [Unreleased]',
+    '',
+    '- Standalone note.',
+    '',
+    '### Fixed',
+    '',
+    '- Another fix.',
+    '',
+    '## [0.9.0] - 2026-12-01',
+    '',
+    '### Fixed',
+    '',
+    '- Earlier fix.',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(root, 'CHANGELOG.md'), mixed);
+  foldFragments(root, { version: '0.9.0', date: '2026-12-05' });
+  const mixedActual = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  assert.ok(mixedActual.includes('## [Unreleased]\n\n- Standalone note.\n\n## [0.9.0] - 2026-12-05\n'));
+  assert.ok(mixedActual.includes('- Earlier fix.\n- Another fix.\n'));
+});
+
+test('release-fragments guard verifies unfolded fragments, release heading, and empty Unreleased', async (context) => {
+  const mod: unknown = await import(
+    pathToFileURL(path.join(repoRoot, '.github', 'scripts', 'release-fragments.mjs')).href
+  );
+  assert.ok(typeof mod === 'object' && mod !== null && 'checkReleaseChangelog' in mod);
+  const checkReleaseChangelog = mod.checkReleaseChangelog;
+  assert.ok(typeof checkReleaseChangelog === 'function');
+  const root = tempDirectory(context, 'loadwise-release-guard-');
+  fs.mkdirSync(path.join(root, 'changes'));
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ version: '0.9.0' }));
+  fs.writeFileSync(
+    path.join(root, 'CHANGELOG.md'),
+    '# Changelog\n\n## [Unreleased]\n\n## [0.9.0] - 2026-12-05\n\n### Fixed\n\n- Ok.\n',
+  );
+  assert.deepEqual(checkReleaseChangelog(root), []);
+
+  fs.writeFileSync(path.join(root, 'changes', 'leftover.md'), fragmentText('Fixed', 'Leftover.'));
+  assert.match(checkReleaseChangelog(root).join('\n'), /Unfolded changelog fragments: leftover\.md/);
+  fs.rmSync(path.join(root, 'changes', 'leftover.md'));
+
+  fs.writeFileSync(
+    path.join(root, 'CHANGELOG.md'),
+    '# Changelog\n\n## [Unreleased]\n\nStranded prose note.\n\n## [0.8.0] - 2026-11-01\n',
+  );
+  const errors = checkReleaseChangelog(root).join('\n');
+  assert.match(errors, /missing the "## \[0\.9\.0\]"/);
+  assert.match(errors, /still has entries under "## \[Unreleased\]"/);
 });

@@ -80,7 +80,7 @@ export function recordLocalNamedExportFixes(
   usedInModule: ReadonlySet<string>,
   exports: ExportedName[],
 ): void {
-  // Leaving another entry in the list preserves the module marker.
+  // Removing names leaves the export declaration in place as a module marker.
   for (const {
     exportClause: { elements },
   } of lists) {
@@ -116,17 +116,29 @@ function listEntry(
 }
 
 /**
- * The line with every chosen entry removed, or undefined when no entry would remain or a separator is not a plain
- * comma. A run of removed entries takes the comma after it, or the comma before it at the end of the list.
+ * The line with every chosen entry removed, or undefined when a separator is not a plain comma.
+ * A run of removed entries takes the comma after it, or the comma before it at the end of the list.
  */
 export function withoutListEntries(
   text: string,
   spans: readonly (readonly [number, number])[],
   removed: ReadonlySet<number>,
 ): string | undefined {
-  if (removed.size >= spans.length) return undefined;
   for (let index = 0; index + 1 < spans.length; index++) {
     if (!/^\s*,\s*$/.test(text.slice(spans[index][1], spans[index + 1][0]))) return undefined;
+  }
+  if (removed.size === spans.length) {
+    const suffix = text.slice(spans[spans.length - 1][1]);
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, suffix);
+    const token = scanner.scan();
+    const trailingComma = token === ts.SyntaxKind.CommaToken;
+    // Keep comments around the list while removing any trailing comma with its entries.
+    const close = trailingComma
+      ? suffix.slice(0, scanner.getTokenStart()) + suffix.slice(scanner.getTokenEnd())
+      : suffix;
+    // An empty list requires the trailing comma and closing brace to be in the editable line.
+    if ((trailingComma ? scanner.scan() : token) !== ts.SyntaxKind.CloseBraceToken) return undefined;
+    return text.slice(0, spans[0][0]) + close;
   }
   let after = text;
   for (let last = spans.length - 1; last >= 0; last--) {

@@ -37,11 +37,24 @@ test('one-shot probes see newly installed declarations on the next run', (contex
     source,
     "import type {Pool} from 'pg'; export async function load(pool:Pool, ids:number[]) { for(const id of ids) await pool.query(String(id)); }",
   );
-  const scan = () => analyzeSources({ files: [source] }).findings.map((finding) => finding.ruleId);
-  assert.deepEqual(scan(), []);
+  // The uninstalled client is still reported at reduced precision from its annotation, so the
+  // missing-package note is what shows whether a run resolved pg's declarations.
+  const stderr = context.mock.method(console, 'error', () => {});
+  const scan = () => {
+    stderr.mock.resetCalls();
+    const ruleIds = analyzeSources({ files: [source] }).findings.map((finding) => finding.ruleId);
+    const notes = stderr.mock.calls.map((call) => String(call.arguments[0]));
+    return { ruleIds, notes };
+  };
+  assert.deepEqual(scan(), {
+    ruleIds: ['pg-query-in-loop'],
+    notes: [
+      'Note: pg is imported but not installed; its checks run with reduced precision from client construction in the source until `npm install`.',
+    ],
+  });
   fs.mkdirSync(driver, { recursive: true });
   fs.writeFileSync(declaration, 'export declare class Pool {query(text:string):Promise<unknown>}');
-  assert.deepEqual(scan(), ['pg-query-in-loop']);
+  assert.deepEqual(scan(), { ruleIds: ['pg-query-in-loop'], notes: [] });
 });
 
 test('linked entry paths resolve their imports independently', (context) => {

@@ -181,3 +181,14 @@ test('per-file maxOffset override matches against the config folder when the con
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('orm-deep-offset recognises ternary cap under another alias name', () => {
+  const code = `${header}
+export function load(req: { query: { page: string } }) {
+  const page = Number(req.query.page);
+  const index = page > 50 ? 50 : page;
+  return prisma.user.findMany({ skip: index * 20, take: 20 });
+}`;
+  const found = lint(code, files).filter((f: Finding) => f.ruleId === RULE_ID);
+  assert.deepEqual(found, []);
+});

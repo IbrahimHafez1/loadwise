@@ -78,6 +78,34 @@ test('transaction escape requires a consumed query or a direct return to the tra
   );
 });
 
+test('transaction escape follows iteration callbacks and immediately invoked functions', () => {
+  assert.deepEqual(
+    results(`async function run(db: PrismaClient, items: string[], rows: Map<string, number>) {
+    await db.$transaction(async tx => {
+      await Promise.all(items.map(item => db.stock.create({})));
+      await Promise.all(items.map(async item => { await db.stock.update({}); }));
+      rows.forEach(async () => { await db.stock.create({}); });
+      await (async () => { await db.stock.create({}); })();
+      await Promise.all(items.map(item => tx.stock.create({})));
+      items.forEach(item => db.stock.create({}));
+      items.forEach(item => { return db.stock.create({}); });
+      const later = () => db.stock.create({});
+      const deferred = async () => { await db.stock.create({}); };
+      const custom = { map: (fn: () => unknown) => fn };
+      custom.map(async () => { await db.stock.create({}); });
+      ((value = db.stock.create({}).then(() => {})) => {})(Promise.resolve());
+      return () => db.stock.create({});
+    });
+  }`),
+    [
+      [4, 'prisma-transaction-client-escape'],
+      [5, 'prisma-transaction-client-escape'],
+      [6, 'prisma-transaction-client-escape'],
+      [7, 'prisma-transaction-client-escape'],
+    ],
+  );
+});
+
 test('discarded and stored update builders do not establish a database write', () => {
   assert.deepEqual(
     results(`async function run(db: PrismaClient, id: string) {

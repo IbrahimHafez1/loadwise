@@ -426,54 +426,51 @@ test('watch holds a queued refresh until a closed worker process group is gone',
   }
 });
 
-test(
-  'pruned watcher registers ordinary directories including newly created ones',
-  { timeout: 10000 },
-  async (context) => {
-    const root = tempProject(context, {
-      'src/page.html': '<p>Page</p>',
-      'src/node_modules/package/index.js': '',
-      '.git/refs/head': '',
-    });
-    const watch = context.mock.method(fs, 'watch');
-    let refreshes = 0;
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-    assert.ok(platform);
-    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
-    let watcher: ReturnType<typeof watchCheckInputs>;
-    try {
-      watcher = watchCheckInputs(root, [], () => refreshes++, assert.ifError);
-    } finally {
-      Object.defineProperty(process, 'platform', platform);
-    }
-    context.after(() => watcher.close());
-    const watched = () => watch.mock.calls.map(({ arguments: [directory] }) => directory);
-    assert.deepEqual(watched(), [root, path.join(root, 'src')]);
-    const added = path.join(root, 'added');
-    fs.mkdirSync(added);
-    async function waitFor(predicate: () => boolean) {
-      for (let attempt = 0; attempt < 100; attempt++) {
-        if (predicate()) return;
-        await delay(25);
-      }
-      assert.fail('Expected directory watch event');
-    }
-    await waitFor(() => watched().includes(added));
-    const addedWatcher = watch.mock.calls.find(({ arguments: [directory] }) => directory === added)?.result;
-    assert.ok(addedWatcher);
-    const beforeWrite = refreshes;
-    const changed = once(addedWatcher, 'change');
-    fs.writeFileSync(path.join(added, 'page.html'), '<p>Added page</p>');
-    const [, filename] = await changed;
-    assert.equal(filename, 'page.html');
-    assert.ok(refreshes > beforeWrite);
-    // macOS can deliver a late rename for `src` itself, which replaces its watcher with a new one.
-    assert.deepEqual([...new Set(watched())], [root, path.join(root, 'src'), added]);
-    assert.equal(addedWatcher.listenerCount('error'), 1);
-    watcher.close();
-    assert.ok(watch.mock.calls.every(({ result }) => result?.listenerCount('error') === 0));
-  },
-);
+test('pruned watcher registers ordinary directories including newly created ones', (context) => {
+  const root = tempProject(context, {
+    'src/page.html': '<p>Page</p>',
+    'src/node_modules/package/index.js': '',
+    '.git/refs/head': '',
+  });
+  // Exercise Linux directory registration without relying on another OS's fs.watch startup timing.
+  type Change = (event: string, file: string) => void;
+  const registrations = new Map<string, { change: Change; watcher: EventEmitter }>();
+  const watch = context.mock.method(fs, 'watch', (directory: string, change: Change) => {
+    const watcher = Object.assign(new EventEmitter(), { close() {} });
+    registrations.set(directory, { change, watcher });
+    return watcher;
+  });
+  let refreshes = 0;
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(platform);
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  let watcher: ReturnType<typeof watchCheckInputs>;
+  try {
+    watcher = watchCheckInputs(root, [], () => refreshes++, assert.ifError);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+  context.after(() => watcher.close());
+  const watched = () => watch.mock.calls.map(({ arguments: [directory] }) => directory);
+  assert.deepEqual(watched(), [root, path.join(root, 'src')]);
+
+  const added = path.join(root, 'added');
+  fs.mkdirSync(added);
+  const rootChange = registrations.get(root)?.change;
+  assert.ok(rootChange);
+  rootChange('rename', 'added');
+  assert.deepEqual(watched(), [root, path.join(root, 'src'), added]);
+  assert.equal(refreshes, 1);
+
+  const addedChange = registrations.get(added)?.change;
+  assert.ok(addedChange);
+  addedChange('change', 'page.html');
+  assert.equal(refreshes, 2);
+  const addedWatcher = registrations.get(added)?.watcher;
+  assert.equal(addedWatcher?.listenerCount('error'), 1);
+  watcher.close();
+  assert.ok([...registrations.values()].every(({ watcher }) => watcher.listenerCount('error') === 0));
+});
 
 test('process-group shutdown escalates while a descendant remains', { timeout: 10000 }, async (context) => {
   const processGroup = 4321;
@@ -503,14 +500,16 @@ test(
   'Windows tree shutdown reaches a worker descendant with its own pipes',
   {
     skip: process.platform !== 'win32',
-    timeout: 15000,
+    timeout: 30_000,
   },
   async (context) => {
+    // Keep both processes alive through taskkill and the descendant exit check.
+    const fixtureLifetimeMs = 20_000;
     const script = [
       "const { spawn } = require('node:child_process');",
-      'const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, 6500)"], { stdio: "pipe", windowsHide: true });',
+      `const child = spawn(process.execPath, ["-e", "setTimeout(() => {}, ${fixtureLifetimeMs})"], { stdio: "pipe", windowsHide: true });`,
       "process.stdout.write(String(child.pid) + '\\n');",
-      'setTimeout(() => {}, 7000);',
+      `setTimeout(() => {}, ${fixtureLifetimeMs});`,
     ].join('\n');
     const worker = spawn(process.execPath, ['-e', script], {
       env: { ...process.env, NODE_OPTIONS: '' },
@@ -583,4 +582,71 @@ test('watch follows the implicit config linked after startup', { timeout: 30000 
   fs.writeFileSync(target, '{"checkers":');
   assert.match((await report()).watchError, /without a JSON report/);
   lines.close();
+});
+
+test('watch refreshes when an inherited config outside the project changes', { timeout: 60000 }, async (context) => {
+  const cleanups: (() => void)[] = [];
+  const root = tempProject(
+    { after: (cleanup) => cleanups.push(cleanup) },
+    {
+      'project/loadwise.config.json': '{"extends":"../shared.json"}',
+      'project/page.html': '<img src="photo.png">',
+      'shared.json': '{"rules":{"a11y-img-missing-alt":"off"}}',
+      'other.json': '{"rules":{"a11y-img-missing-alt":"off"}}',
+    },
+  );
+  const directory = path.join(root, 'project');
+  const child = spawn(process.execPath, [cli, 'check', '--watch', '--json', '--only', 'a11y'], {
+    cwd: directory,
+    env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    stdio: ['ignore', 'pipe', 'pipe', 'ipc'],
+    windowsHide: true,
+  });
+  const exited = once(child, 'exit');
+  assert.ok(child.stdout && child.stderr);
+  let stderr = '';
+  child.stderr.setEncoding('utf8').on('data', (chunk) => {
+    stderr += chunk;
+  });
+  const lines = readline.createInterface({ input: child.stdout });
+  context.after(async () => {
+    lines.close();
+    if (child.connected) child.disconnect();
+    await exited;
+    for (const cleanup of cleanups) cleanup();
+  });
+  const snapshots = lines[Symbol.asyncIterator]();
+  async function report() {
+    const deadline = new AbortController();
+    try {
+      const result = await Promise.race([
+        snapshots.next(),
+        delay(12000, undefined, { signal: deadline.signal }).then(() => assert.fail('No watch update: ' + stderr)),
+      ]);
+      assert.equal(result.done, false, stderr);
+      return JSON.parse(result.value);
+    } finally {
+      deadline.abort();
+    }
+  }
+
+  assert.deepEqual((await report()).accessibility.findings, []);
+  fs.writeFileSync(path.join(root, 'shared.json'), '{}');
+  assert.equal((await report()).accessibility.findings[0]?.ruleId, 'a11y-img-missing-alt');
+
+  fs.writeFileSync(path.join(directory, 'loadwise.config.json'), '{"extends":"../other.json"}');
+  assert.deepEqual((await report()).accessibility.findings, []);
+  fs.writeFileSync(path.join(root, 'other.json'), '{}');
+  assert.equal((await report()).accessibility.findings[0]?.ruleId, 'a11y-img-missing-alt');
+
+  fs.writeFileSync(path.join(directory, 'loadwise.config.json'), '{"extends":"../missing.json"}');
+  assert.match((await report()).watchError, /without a JSON report/);
+  fs.writeFileSync(path.join(root, 'missing.json'), '{"rules":{"a11y-img-missing-alt":"off"}}');
+  assert.deepEqual((await report()).accessibility.findings, []);
+
+  fs.writeFileSync(path.join(root, 'invalid.json'), '{"rules":');
+  fs.writeFileSync(path.join(root, 'missing.json'), '{"extends":"./invalid.json"}');
+  assert.match((await report()).watchError, /without a JSON report/);
+  fs.writeFileSync(path.join(root, 'invalid.json'), '{}');
+  assert.equal((await report()).accessibility.findings[0]?.ruleId, 'a11y-img-missing-alt');
 });

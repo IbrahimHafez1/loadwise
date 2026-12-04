@@ -1,12 +1,16 @@
 import { spawn } from 'node:child_process';
 import type { Finding } from '../shared/types.js';
+import { editorWatchSecurityVariable } from '../shared/system/environment.js';
 
 interface PerfWatchOptions {
   script: string;
   project: string;
   cwd: string;
   env: NodeJS.ProcessEnv;
-  onFindings(findings: Finding[]): void;
+  /** Asks the watcher for security's source findings too. */
+  security: boolean;
+  /** `securityFindings` is undefined when the watcher left security out, as an older CLI does. */
+  onFindings(findings: Finding[], securityFindings: Finding[] | undefined): void;
   onError(error: Error, reportUnavailable: boolean): void;
   onExit(error: Error): void;
 }
@@ -14,6 +18,7 @@ interface PerfWatchOptions {
 interface PerfWatchReport {
   findings?: unknown;
   watchError?: unknown;
+  security?: { findings?: unknown };
 }
 
 export interface PerfWatchHandle {
@@ -24,10 +29,19 @@ export interface PerfWatchHandle {
 // Runs `loadwise perf -p <config> --watch --json`. The TypeScript watch compiler re-analyzes only
 // what changed, including edits from git, other editors or code generators, and prints one compact
 // JSON report per line.
-function startPerfWatch({ script, project, cwd, env, onFindings, onError, onExit }: PerfWatchOptions): PerfWatchHandle {
+function startPerfWatch({
+  script,
+  project,
+  cwd,
+  env,
+  security,
+  onFindings,
+  onError,
+  onExit,
+}: PerfWatchOptions): PerfWatchHandle {
   const child = spawn(process.execPath, [script, 'perf', '-p', project, '--watch', '--json'], {
     cwd,
-    env: { ...env, LOADWISE_EDITOR_WATCH_EVENTS: '1' },
+    env: { ...env, LOADWISE_EDITOR_WATCH_EVENTS: '1', ...(security && { [editorWatchSecurityVariable]: '1' }) },
     windowsHide: true,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
@@ -47,9 +61,11 @@ function startPerfWatch({ script, project, cwd, env, onFindings, onError, onExit
       );
       return;
     }
+    const securityFindings = security ? report?.security?.findings : undefined;
     if (typeof report?.watchError === 'string') onError(new Error(report.watchError), true);
-    else if (report && Array.isArray(report.findings)) onFindings(report.findings);
-    else onError(new Error('Watch mode returned an invalid findings report.'), true);
+    else if (!Array.isArray(report?.findings) || (securityFindings !== undefined && !Array.isArray(securityFindings)))
+      onError(new Error('Watch mode returned an invalid findings report.'), true);
+    else onFindings(report.findings, securityFindings);
   }
   child.stdout.setEncoding('utf8');
   child.stdout.on('data', (chunk: string) => {

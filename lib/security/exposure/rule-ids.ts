@@ -29,6 +29,7 @@ export default {
   'secret-in-url-query': { needs: 'syntax' },
   'storage-object-public-acl': { needs: 'syntax' },
   'template-autoescape-disabled': { needs: 'import' },
+  'trust-boundary-violation': { needs: 'syntax' },
   'vue-v-html-unsanitized': { needs: 'syntax' },
   'webhook-body-without-verification': { needs: 'import' },
   'xml-external-entities': { needs: 'import' },

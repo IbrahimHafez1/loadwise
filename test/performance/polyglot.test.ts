@@ -689,3 +689,37 @@ func scan(counts map[string]int, prefix string) {
     ]);
   },
 );
+
+test(
+  'polyglot batches large ignored directories without ENAMETOOLONG and skips zero-arg Go Query()',
+  nativeOnly,
+  async (context) => {
+    const longFiles: Record<string, string> = {};
+    for (let i = 0; i < 400; i++) {
+      longFiles[`long_service_module_number_${String(i).padStart(4, '0')}_handler_implementation_file.py`] =
+        i === 0 ? 'def skip_me():\n    pass\n' : `def fn_${i}():\n    return ${i}\n`;
+    }
+    const dir = fixture(context, longFiles);
+    const res = await checkPolyglot([dir], 'performance', (_root, file) => file.includes('0000_handler'));
+    assert.equal(res.scannedFiles, 399);
+
+    const goDir = fixture(context, {
+      'handlers.go': `package p
+func urls(reqs []*http.Request, db *sql.DB) int {
+  total := 0
+  for _, r := range reqs {
+    q := r.URL.Query()
+    total += len(q)
+    _ = db.Query("select 1")
+  }
+  return total
+}`,
+    });
+    const goRes = await checkPolyglot([goDir]);
+    const sqlFindings = goRes.findings.filter(({ ruleId }) => ruleId === 'go-sql-query-in-loop');
+    assert.deepEqual(
+      sqlFindings.map(({ line }) => line),
+      [7],
+    );
+  },
+);

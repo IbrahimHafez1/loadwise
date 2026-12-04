@@ -173,6 +173,9 @@ function codes(diagnostics: readonly unknown[] | undefined): unknown[] {
   return (diagnostics ?? []).map((diagnostic) => record(diagnostic).code);
 }
 
+// Bounds one full real-CLI scan, so a server that never finishes still fails the test.
+const rescanTimeoutMs = 120_000;
+
 test('the editor publishes project rule diagnostics and refreshes after a pack edit', async (context) => {
   const packFile = 'team.loadwise-rules.json';
   const ruleId = 'project-example--no-legacy';
@@ -194,14 +197,15 @@ test('the editor publishes project rule diagnostics and refreshes after a pack e
     initializationOptions: { loadwise: { cli: packagePath('dist/bin/loadwise.js'), useProjectCheckers: true } },
   });
   const file = fileUri(workspace, 'main.ts');
-  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a project rule diagnostic');
+  await until(() => codes(client.diagnostics.get(file)).includes(ruleId), 'a project rule diagnostic', rescanTimeoutMs);
   fs.writeFileSync(path.join(workspace.root, packFile), pack('other'));
   client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: fileUri(workspace, packFile), type: 2 }] });
-  await until(() => client.diagnostics.get(file)?.length === 0, 'the old project rule diagnostic to clear');
+  await until(
+    () => client.diagnostics.get(file)?.length === 0,
+    'the old project rule diagnostic to clear',
+    rescanTimeoutMs,
+  );
 });
-
-// Bounds one full real-CLI rescan, so a server that never finishes still fails the test.
-const rescanTimeoutMs = 120_000;
 
 test('a parent policy edit rescans a nested workspace with its default checkers', async (context) => {
   const base = temporaryBase();
@@ -1040,6 +1044,50 @@ test('ordinary watch stderr keeps valid diagnostics while a failed refresh clear
   );
 });
 
+test('a watcher that reports security leaves only the project files to the security checker', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', {
+    'tsconfig.json': '{}',
+    'orders.ts': ordersText,
+    Dockerfile: 'FROM alpine:3.20\nUSER root\n',
+  });
+  seedOrders(workspace);
+  // This checker reports security from the watcher when asked, and then checks only the project files.
+  const watchesSecurity = "process.env.LOADWISE_EDITOR_WATCH_SECURITY === '1'";
+  fs.writeFileSync(
+    workspace.cli,
+    fakeCli
+      .replace(
+        "[checker, ...rest].join(' ')",
+        `[checker, ...rest, ...(${watchesSecurity} ? ['(watched)'] : [])].join(' ')`,
+      )
+      .replace(
+        "{ findings: read('watch.json') }",
+        `{ findings: read('watch.json'), ...(${watchesSecurity} && { security: { findings: read('watch-sec.json') } }) }`,
+      )
+      .replace(": checker) + '.json'", `: checker === 'sec' && ${watchesSecurity} ? 'sec-files' : checker) + '.json'`),
+  );
+  writeReport(workspace, 'watch-sec.json', [
+    { file: 'orders.ts', line: 3, column: 1, ruleId: 'command-injection', message: 'Command text.' },
+  ]);
+  writeReport(workspace, 'sec-files.json', [
+    { file: 'Dockerfile', line: 1, column: 1, ruleId: 'dockerfile-root-user', message: 'Runs as root.' },
+  ]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  const security = await until(
+    () => (client.diagnostics.get(uri) ?? []).map(record).find((diagnostic) => diagnostic.code === 'command-injection'),
+    'the watcher security finding',
+  );
+  assert.equal(security.source, 'loadwise sec');
+  await until(
+    () => codes(client.diagnostics.get(fileUri(workspace, 'Dockerfile'))).includes('dockerfile-root-user'),
+    'the project file finding',
+  );
+  assert.ok(!codes(client.diagnostics.get(uri)).includes('pg-dynamic-query-text'));
+  assert.match(runLog(workspace), /^perf -p tsconfig\.json --watch --json \(watched\)$/m);
+  assert.match(runLog(workspace), /^sec -p tsconfig\.json --json \(watched\)$/m);
+});
+
 test('alternate configuration casing restarts the watcher on case-insensitive filesystems', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'src/app.ts': 'run();' });
   const insensitive = fs.existsSync(path.join(workspace.root, 'TSCONFIG.JSON'));
@@ -1091,6 +1139,9 @@ test('an exited performance watcher falls back to full scans and restarts after 
   assert.ok(client.logs().some((log) => log.includes('Falling back to full rescans')));
   assert.equal(isRunning(failedPid), false);
   assert.equal(watchRuns(), 1);
+  // Windows can hand the exited watcher's pid to the next process, so a restart is proven by the
+  // fixture writing the pid file again, not by a different number.
+  fs.rmSync(path.join(workspace.reports, 'watch.pid'));
 
   writeReport(workspace, 'perf.json', [finding('filter-for-existence')]);
   client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: ordersUri, type: 2 }] });
@@ -1104,7 +1155,6 @@ test('an exited performance watcher falls back to full scans and restarts after 
   });
   await until(() => diagnostic() === 'offset-limit-pagination', 'fresh watcher diagnostics after the config change');
   const healthyPid = watcherPid();
-  assert.notEqual(healthyPid, failedPid);
   assert.equal(watchRuns(), 2);
   assert.ok(isRunning(healthyPid));
 
@@ -1138,7 +1188,17 @@ test('edits known to affect only existing JS or TS files keep completed polyglot
   const pythonRule = 'python-copy-growing-list';
   writeReport(workspace, 'perf-polyglot.json', [finding('queue.py', pythonRule)]);
   writeReport(workspace, 'watch.json', [finding('orders.ts', 'array-repeated-find')]);
-  const client = await startServer(context, workspace);
+  // Exercise successful cache verification independently of runner I/O latency. The stalled-probe
+  // test below keeps the production deadline and covers the fallback behavior.
+  const probeDeadline = path.join(workspace.base, 'polyglot-probe-deadline.cjs');
+  fs.writeFileSync(
+    probeDeadline,
+    `const timeout = AbortSignal.timeout;
+const productionProbeMs = 600;
+const fixtureProbeMs = 5_000;
+AbortSignal.timeout = (delay) => timeout(delay === productionProbeMs ? fixtureProbeMs : delay);`,
+  );
+  const client = await startServer(context, workspace, { nodeArgs: ['--require', probeDeadline] });
   const finishes = () =>
     client.notifications.filter(({ method, params }) => method === '$/progress' && /"end"/.test(JSON.stringify(params)))
       .length;
@@ -1871,6 +1931,13 @@ test('an all-folder severity change sends one lens refresh for the final combine
     () => folders.every((folder) => client.diagnostics.get(fileUri(folder, 'orders.ts'))?.length === 4),
     'all scans',
   );
+  // The last diagnostics arrive before the other checkers finish, and the refresh held back for the
+  // running scan goes out when it ends. Count refreshes only once that final one has been sent.
+  const progressCount = (kind: string) =>
+    client.notifications.filter(
+      ({ method, params }) => method === '$/progress' && JSON.stringify(params).includes(`"kind":"${kind}"`),
+    ).length;
+  await until(() => progressCount('begin') > 0 && progressCount('begin') === progressCount('end'), 'every scan to end');
   const refreshes = () => client.serverRequests.filter((item) => item.method === 'workspace/codeLens/refresh').length;
   const before = refreshes();
   client.notify('workspace/didChangeConfiguration', {

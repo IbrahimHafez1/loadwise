@@ -15,5 +15,6 @@ export default {
   'plaintext-password-storage': { needs: 'syntax' },
   'secret-compared-non-constant-time': { needs: 'import' },
   'tls-verification-disabled': { needs: 'syntax' },
+  'weak-hash': { needs: 'import' },
   'weak-password-hash': { needs: 'import' },
 };

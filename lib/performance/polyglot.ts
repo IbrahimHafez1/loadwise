@@ -291,53 +291,81 @@ async function finalizePolyglotFindings(
   return { findings: unique, skippedFiles };
 }
 
-async function scanPolyglot(
-  configPath: string,
-  paths: readonly string[],
-  isIgnored?: IgnoreCheck,
-  disabledRules: readonly string[] = [],
-  sourceExtensions: ReadonlySet<string> = extensions,
-): Promise<PolyglotScan> {
-  if (!paths.length) throw new Error('Pass at least one source file or directory to polyglot.');
-  const resolved = await resolveInputs(paths, sourceExtensions);
-  const { inputs, explicitFiles } = await applyIgnoreFilter(
-    resolved.inputs,
-    resolved.explicitFiles,
-    isIgnored,
-    sourceExtensions,
-  );
-  if (!inputs.size) return { scannedFiles: 0, skippedFiles: 0, findings: [] };
-  const binary = await resolveAstGrepBinary();
-  if (!binary) {
-    const reason =
-      'The optional @ast-grep/cli scanner is unavailable. Run npm install --include=optional in the project that provides Loadwise.';
-    console.error(reason);
-    const skippedFiles = [...inputs].map((input) => ({ file: path.relative(process.cwd(), input) || '.', reason }));
-    return { scannedFiles: 0, skippedFiles, findings: [] };
+function polyglotArgBudget(): number {
+  return process.platform === 'win32' ? 24_000 : 100_000;
+}
+
+function argCost(arg: string): number {
+  return (process.platform === 'win32' ? arg.length : Buffer.byteLength(arg, 'utf8')) + 1;
+}
+
+function batchCommandInputs(baseArgs: readonly string[], inputs: readonly string[]): string[][] {
+  if (!inputs.length) return [];
+  const baseCost = baseArgs.reduce((sum, arg) => sum + argCost(arg), 0);
+  const budget = Math.max(1024, polyglotArgBudget() - baseCost);
+  const batches: string[][] = [];
+  let current: string[] = [];
+  let used = 0;
+  for (const input of inputs) {
+    const cost = argCost(input);
+    if (current.length && used + cost > budget) {
+      batches.push(current);
+      current = [];
+      used = 0;
+    }
+    current.push(input);
+    used += cost;
   }
-  const child = spawn(
-    binary,
-    [
-      'scan',
-      '--config',
-      configPath,
-      '--custom-languages',
-      'ignore',
-      '--json=stream',
-      '--inspect=entity',
-      '--globs',
-      excludedDirectories,
-      ...disabledRules.map((ruleId) => `--off=${ruleId}`),
-      '--',
-      ...inputs,
-    ],
-    { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true },
+  if (current.length) batches.push(current);
+  return batches;
+}
+
+function isArgSizeError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const code = 'code' in error ? String(error.code) : '';
+  return (
+    code === 'E2BIG' ||
+    code === 'ENAMETOOLONG' ||
+    /E2BIG|argument list too long|command line.*too long/i.test(error.message)
   );
-  const findings: PolyglotFinding[] = [];
-  const evidence = new Map<string, AstGrepMatch[]>();
-  const scanned = new Set<string>();
-  const skippedFiles: SkippedFile[] = [];
-  const skippedPaths = new Set<string>();
+}
+
+async function runPolyglotBatchWithSplit(options: PolyglotBatchOptions): Promise<void> {
+  try {
+    await runPolyglotBatch(options);
+  } catch (error) {
+    if (options.batchInputs.length <= 1 || !isArgSizeError(error)) throw error;
+    const mid = Math.floor(options.batchInputs.length / 2);
+    await runPolyglotBatchWithSplit({ ...options, batchInputs: options.batchInputs.slice(0, mid) });
+    await runPolyglotBatchWithSplit({ ...options, batchInputs: options.batchInputs.slice(mid) });
+  }
+}
+
+interface PolyglotBatchOptions {
+  binary: string;
+  baseArgs: readonly string[];
+  batchInputs: readonly string[];
+  findings: PolyglotFinding[];
+  evidence: Map<string, AstGrepMatch[]>;
+  scanned: Set<string>;
+  skippedFiles: SkippedFile[];
+  skippedPaths: Set<string>;
+}
+
+async function runPolyglotBatch({
+  binary,
+  baseArgs,
+  batchInputs,
+  findings,
+  evidence,
+  scanned,
+  skippedFiles,
+  skippedPaths,
+}: PolyglotBatchOptions): Promise<void> {
+  const child = spawn(binary, [...baseArgs, ...batchInputs], {
+    stdio: ['ignore', 'pipe', 'pipe'],
+    windowsHide: true,
+  });
   let finished = false;
   let failure: string | undefined;
   async function readMatches() {
@@ -376,15 +404,71 @@ async function scanPolyglot(
     const [[code, signal]] = await Promise.all([once(child, 'close'), readMatches(), readScanStatus()]);
     if (code !== 0 || failure) throw new Error(failure || 'ast-grep failed: ' + (signal ?? code));
     if (!finished) throw new Error('ast-grep did not report a scan summary.');
-    for (const input of explicitFiles) {
-      if (!scanned.has(input) && !skippedPaths.has(input))
-        throw new Error('No polyglot scan result for explicit source file: ' + input);
-    }
-    if (!scanned.size && !skippedFiles.length) throw new Error('No supported source files were scanned.');
   } catch (error) {
     if (child.exitCode === null && child.signalCode === null) child.kill();
     throw error;
   }
+}
+
+async function scanPolyglot(
+  configPath: string,
+  paths: readonly string[],
+  isIgnored?: IgnoreCheck,
+  disabledRules: readonly string[] = [],
+  sourceExtensions: ReadonlySet<string> = extensions,
+): Promise<PolyglotScan> {
+  if (!paths.length) throw new Error('Pass at least one source file or directory to polyglot.');
+  const resolved = await resolveInputs(paths, sourceExtensions);
+  const { inputs, explicitFiles } = await applyIgnoreFilter(
+    resolved.inputs,
+    resolved.explicitFiles,
+    isIgnored,
+    sourceExtensions,
+  );
+  if (!inputs.size) return { scannedFiles: 0, skippedFiles: 0, findings: [] };
+  const binary = await resolveAstGrepBinary();
+  if (!binary) {
+    const reason =
+      'The optional @ast-grep/cli scanner is unavailable. Run npm install --include=optional in the project that provides Loadwise.';
+    console.error(reason);
+    const skippedFiles = [...inputs].map((input) => ({ file: path.relative(process.cwd(), input) || '.', reason }));
+    return { scannedFiles: 0, skippedFiles, findings: [] };
+  }
+  const baseArgs = [
+    'scan',
+    '--config',
+    configPath,
+    '--custom-languages',
+    'ignore',
+    '--json=stream',
+    '--inspect=entity',
+    '--globs',
+    excludedDirectories,
+    ...disabledRules.map((ruleId) => `--off=${ruleId}`),
+    '--',
+  ];
+  const findings: PolyglotFinding[] = [];
+  const evidence = new Map<string, AstGrepMatch[]>();
+  const scanned = new Set<string>();
+  const skippedFiles: SkippedFile[] = [];
+  const skippedPaths = new Set<string>();
+  for (const batch of batchCommandInputs(baseArgs, [...inputs])) {
+    await runPolyglotBatchWithSplit({
+      binary,
+      baseArgs,
+      batchInputs: batch,
+      findings,
+      evidence,
+      scanned,
+      skippedFiles,
+      skippedPaths,
+    });
+  }
+  for (const input of explicitFiles) {
+    if (!scanned.has(input) && !skippedPaths.has(input))
+      throw new Error('No polyglot scan result for explicit source file: ' + input);
+  }
+  if (!scanned.size && !skippedFiles.length) throw new Error('No supported source files were scanned.');
   const finalized = await finalizePolyglotFindings(binary, configPath, findings, evidence, disabledRules);
   for (const skipped of finalized.skippedFiles) {
     scanned.delete(path.resolve(skipped.file));

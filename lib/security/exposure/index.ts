@@ -20,6 +20,7 @@ import * as jsxUrl from './jsx-url.js';
 import * as clientEnv from './client-env.js';
 import * as nextImageConfig from './next-image-config.js';
 import * as backend from './backend-security-mastery.js';
+import * as trustBoundary from './trust-boundary.js';
 
 // Keyed by ts.SyntaxKind name; each check is (node, context) => void and reports through
 // context.report.
@@ -29,6 +30,7 @@ export const checks = {
     prototypePollution.checkAssignment,
     reflectedXss.checkAssignment,
     frontend.checkAssignment,
+    trustBoundary.checkAssignment,
   ],
   CallExpression: [
     cookies.checkCall,
@@ -48,6 +50,7 @@ export const checks = {
     webhookVerification.check,
     frontend.checkCall,
     backend.checkCall,
+    trustBoundary.checkCall,
   ],
   NewExpression: [
     errorResponses.checkNew,

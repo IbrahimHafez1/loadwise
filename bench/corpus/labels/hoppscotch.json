@@ -220,8 +220,8 @@
     "ruleId": "cors-credentials-any-origin",
     "file": "packages/hoppscotch-backend/src/main.ts",
     "line": 91,
-    "verdict": "fp",
-    "note": "development branch only, production uses the origin whitelist"
+    "verdict": "tp",
+    "note": "The else branch reflects any origin with credentials whenever PRODUCTION is not exactly 'true', including when it is unset. Only prod.Dockerfile sets PRODUCTION=true, so a source or custom deployment that omits it fails open."
   },
   {
     "pillar": "sec",

@@ -3,6 +3,15 @@
   "projectSources": {
     "accessibility-workshop": ["registration-fixed.html", "registration.html"],
     "maintainability-registration": ["registration-fixed.ts", "registration.test.ts", "registration.ts"],
+    "perf-untyped-clients": [
+      "ioredis.ts",
+      "knex.ts",
+      "kysely.ts",
+      "local-pool.ts",
+      "look-alikes.ts",
+      "node-redis.ts",
+      "pg.ts"
+    ],
     "source-shapes": [
       "cycle-a.ts",
       "cycle-b.ts",
@@ -268,6 +277,56 @@
       "file": "index.js",
       "line": 8,
       "source": "Generic N+1 fix pattern (no single commit)"
+    },
+    {
+      "id": "perf-untyped-pg-query-in-loop",
+      "pillar": "perf",
+      "ruleId": "pg-query-in-loop",
+      "project": "perf-untyped-clients",
+      "file": "pg.ts",
+      "line": 7,
+      "source": "Generic N+1 pattern with pg not installed (no single commit)",
+      "controlFile": "look-alikes.ts"
+    },
+    {
+      "id": "perf-untyped-ioredis-command-in-loop",
+      "pillar": "perf",
+      "ruleId": "redis-command-in-loop",
+      "project": "perf-untyped-clients",
+      "file": "ioredis.ts",
+      "line": 7,
+      "source": "Generic N+1 pattern with ioredis not installed (no single commit)",
+      "controlFile": "look-alikes.ts"
+    },
+    {
+      "id": "perf-untyped-node-redis-command-in-loop",
+      "pillar": "perf",
+      "ruleId": "redis-command-in-loop",
+      "project": "perf-untyped-clients",
+      "file": "node-redis.ts",
+      "line": 7,
+      "source": "Generic N+1 pattern with redis not installed (no single commit)",
+      "controlFile": "look-alikes.ts"
+    },
+    {
+      "id": "perf-untyped-knex-query-in-loop",
+      "pillar": "perf",
+      "ruleId": "orm-query-in-loop",
+      "project": "perf-untyped-clients",
+      "file": "knex.ts",
+      "line": 7,
+      "source": "Generic N+1 pattern with knex not installed (no single commit)",
+      "controlFile": "look-alikes.ts"
+    },
+    {
+      "id": "perf-untyped-kysely-query-in-loop",
+      "pillar": "perf",
+      "ruleId": "orm-query-in-loop",
+      "project": "perf-untyped-clients",
+      "file": "kysely.ts",
+      "line": 7,
+      "source": "Generic N+1 pattern with kysely not installed (no single commit)",
+      "controlFile": "look-alikes.ts"
     },
     {
       "id": "perf-sync-fs-in-handler",

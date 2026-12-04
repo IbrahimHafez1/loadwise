@@ -902,6 +902,70 @@ test('node-event-listener-leak stays quiet for req/res listeners, cleanup, or { 
     }, []);
   }`;
   assert.equal(findingsFor(withOnce, 'node-event-listener-leak').length, 0);
+
+  const replacesSignalHandlers = `export function setSignalHandler(handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      process.removeAllListeners(signal);
+      process.on(signal, handler);
+    });
+  }`;
+  assert.equal(findingsFor(replacesSignalHandlers, 'node-event-listener-leak').length, 0);
+  const addsSignalHandlers = `export function addSignalHandler(handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      process.on(signal, handler);
+    });
+  }`;
+  assert.equal(findingsFor(addsSignalHandlers, 'node-event-listener-leak').length, 1);
+  const clearsEveryEvent = `export function resetHandlers(handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      process.removeAllListeners();
+      process.on(signal, handler);
+    });
+  }`;
+  assert.equal(findingsFor(clearsEveryEvent, 'node-event-listener-leak').length, 0);
+  const clearsOtherEmitter = `import { EventEmitter } from 'node:events';
+  export function addHandlers(bus: EventEmitter, handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      bus.removeAllListeners(signal);
+      process.on(signal, handler);
+    });
+  }`;
+  assert.equal(findingsFor(clearsOtherEmitter, 'node-event-listener-leak').length, 1);
+  const clearsThroughAliases = `import { EventEmitter } from 'node:events';
+  export function addHandlers(emitter: EventEmitter, handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      const bus = emitter;
+      const event = signal;
+      bus.on(event, handler);
+      emitter.removeAllListeners(signal);
+    });
+  }`;
+  assert.equal(findingsFor(clearsThroughAliases, 'node-event-listener-leak').length, 0);
+  const clearsAliasOfOtherEmitter = `import { EventEmitter } from 'node:events';
+  export function addHandlers(emitter: EventEmitter, other: EventEmitter, handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      const bus = other;
+      bus.on(signal, handler);
+      emitter.removeAllListeners(signal);
+    });
+  }`;
+  assert.equal(findingsFor(clearsAliasOfOtherEmitter, 'node-event-listener-leak').length, 1);
+  const clearsAliasOfOtherEvent = `import { EventEmitter } from 'node:events';
+  export function addHandlers(emitter: EventEmitter, handler: () => void, signals: string[]) {
+    const closeEvent = 'close';
+    signals.forEach((signal) => {
+      emitter.on(signal, handler);
+      emitter.removeAllListeners(closeEvent);
+    });
+  }`;
+  assert.equal(findingsFor(clearsAliasOfOtherEvent, 'node-event-listener-leak').length, 1);
+  const clearsOtherEvent = `export function addHandlers(handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      process.removeAllListeners('exit');
+      process.on(signal, handler);
+    });
+  }`;
+  assert.equal(findingsFor(clearsOtherEvent, 'node-event-listener-leak').length, 1);
 });
 
 test('node-event-listener-leak distinguishes a request-local parser from a shared receiver', () => {
@@ -1008,6 +1072,48 @@ test('node-event-listener-leak distinguishes fixed registration lists from repea
       emitter.on(signal, () => {});
     });`;
   assert.equal(listenerFindings(exposed).length, 1);
+});
+
+test('node-event-listener-leak distinguishes a class calling its own registry method from an emitter', () => {
+  const listenerFindings = (source: string) => findingsFor(source, 'node-event-listener-leak');
+  const loop = `for (const name of names) { this.addListener(name, () => {}); }`;
+  const ownRegistry = `export class HookHandler {
+    #listeners = new Map<string, Array<() => void>>();
+    addListener(name: string, listener: () => void): () => void {
+      this.#listeners.set(name, [...(this.#listeners.get(name) ?? []), listener]);
+      return () => this.#listeners.delete(name);
+    }
+    addListeners(names: string[]) { ${loop} }
+  }`;
+  assert.equal(listenerFindings(ownRegistry).length, 0);
+  const ownRegistryViaArrow = ownRegistry.replace(loop, `names.forEach((name) => this.addListener(name, () => {}));`);
+  assert.equal(listenerFindings(ownRegistryViaArrow).length, 0);
+
+  const emitterSubclass = `import { EventEmitter } from 'node:events';
+  export class Bus extends EventEmitter {
+    override addListener(name: string, listener: () => void) { return super.addListener(name, listener); }
+    addListeners(names: string[]) { ${loop} }
+  }`;
+  assert.equal(listenerFindings(emitterSubclass).length, 1);
+
+  const inheritedOnly = `declare class Emitter { addListener(name: string, listener: () => void): void }
+  export class Bus extends Emitter { addListeners(names: string[]) { ${loop} } }`;
+  assert.equal(listenerFindings(inheritedOnly).length, 1);
+
+  const staticMismatch = `export class Registry {
+    static addListener(name: string, listener: () => void) {}
+    declare addListener: (name: string, listener: () => void) => void;
+    addListeners(names: string[]) { ${loop} }
+  }`;
+  assert.equal(listenerFindings(staticMismatch).length, 1);
+
+  const fieldEmitter = `declare const emitter: { addListener(name: string, listener: () => void): void };
+  export class Registry {
+    emitter = emitter;
+    addListener(name: string, listener: () => void) {}
+    addListeners(names: string[]) { for (const name of names) { this.emitter.addListener(name, () => {}); } }
+  }`;
+  assert.equal(listenerFindings(fieldEmitter).length, 1);
 });
 
 test('node-event-listener-leak keeps findings when a sibling script can mutate a global list', () => {
@@ -1222,6 +1328,99 @@ test('json-stringify-in-loop ignores per-item object/conditional mapping while f
     }));
   }`;
   assert.equal(lint(invariant).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 1);
+});
+
+test('json-stringify-in-loop recognizes per-item output records and global fetch bodies', () => {
+  const perItem = `
+    async function send(items: { data: object }[], shared: object,
+      validate: (input: { payload: string }) => Promise<number>, transform: (payload: string) => Promise<number>,
+      log: (payload: string) => void) {
+      const output = [];
+      for (const item of items) {
+        const row = { data: item.data ? JSON.stringify(item.data) : null };
+        output.push(row);
+        const result = await validate({ payload: JSON.stringify(item.data) });
+        const transformed = await transform(JSON.stringify(item.data));
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(item.data) });
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(shared) });
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(item.data), ...shared });
+        log(JSON.stringify(item.data));
+      }
+      return output;
+    }
+    function shadowed(fetch: (url: string, options: { body: string }) => void, items: object[]) {
+      for (const item of items) fetch('/endpoint', { body: JSON.stringify(item) });
+    }
+  `;
+  assert.deepEqual(
+    lint(perItem)
+      .filter(({ ruleId }) => ruleId === 'json-stringify-in-loop')
+      .map(({ line }) => line),
+    [9, 10, 12, 13, 14, 19],
+  );
+});
+
+test('new stringify outputs only exempt a direct iteration binding or static member', () => {
+  const source = `
+export async function send(items: { id: number }[]) {
+  const history: { id: number }[] = [];
+  const state = { count: 0 };
+  const output: Array<{ body: string }> = [];
+  const writer = { write: (record: { body: string }) => record };
+  const transform = (item: { id: number }) => item;
+  for (const item of items) {
+    history.push(item);
+    state.count++;
+    await fetch('/endpoint', { body: JSON.stringify({ item, history }) });
+    output.push({ body: JSON.stringify({ item, state }) });
+    const saved = { body: JSON.stringify({ item, history }) };
+    output.push(saved);
+    const alias = item;
+    await fetch('/endpoint', { body: JSON.stringify(alias) });
+    writer.write({ body: JSON.stringify(transform(item)) });
+    await fetch('/endpoint', { body: JSON.stringify(item) });
+    output.push({ body: JSON.stringify(item.id) });
+    const direct = { body: JSON.stringify(item['id']) };
+    output.push(direct);
+  }
+}
+`;
+  assert.deepEqual(
+    findingsFor(source, 'json-stringify-in-loop').map(({ line }) => line),
+    [11, 12, 13, 16, 17],
+  );
+});
+
+test('json-stringify-in-loop only skips verified diagnostics before an escaping throw', () => {
+  const source = `
+    function process(items: string[], logContext: object, parse: (value: string) => void) {
+      let combined: string[] = [];
+      const output: { data: string }[] = [];
+      for (const item of items) {
+        if (!item) {
+          console.warn({ data: JSON.stringify(logContext) });
+          throw new Error('Invalid input');
+        }
+        if (item === 'stop') {
+          parse(JSON.stringify(item));
+          throw new Error('Rejected input');
+        }
+        combined = [...combined, item];
+        output.push({ data: JSON.stringify(combined) });
+        try {
+          console.warn({ data: JSON.stringify(logContext) });
+          throw new Error('Caught here');
+        } catch {}
+      }
+      return output;
+    }
+  `;
+  assert.deepEqual(
+    lint(source)
+      .filter(({ ruleId }) => ruleId === 'json-stringify-in-loop')
+      .map(({ line }) => line),
+    [11, 15, 17],
+  );
 });
 
 test('json-stringify-in-loop leaves locally shadowed JSON implementations alone', () => {
@@ -1444,6 +1643,27 @@ test('json-stringify-in-loop ignores serialization on a path that throws out of 
     }
   }`;
   assert.equal(findingsFor(source, 'json-stringify-in-loop').length, 0);
+});
+
+test('json-stringify-in-loop ignores a throw out of a synchronous array callback but not an async one', () => {
+  const synchronous = `export function connect(relations: { position: unknown }[], insert: (value: unknown) => void) {
+    relations.forEach((relation) => {
+      try {
+        insert(relation);
+      } catch {
+        throw new Error('Bad position ' + JSON.stringify(relation.position));
+      }
+    });
+  }`;
+  assert.equal(findingsFor(synchronous, 'json-stringify-in-loop').length, 0);
+  const asynchronous = `export async function connectAll(relations: { position: unknown }[]) {
+    await Promise.all(
+      relations.map(async (relation) => {
+        if (!relation.position) throw new Error(JSON.stringify(relation));
+      }),
+    );
+  }`;
+  assert.equal(findingsFor(asynchronous, 'json-stringify-in-loop').length, 1);
 });
 
 test('json-stringify-in-loop follows aliases indexed by the iteration for equality', () => {

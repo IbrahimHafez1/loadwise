@@ -5,6 +5,7 @@ import { checkSecretComparison } from './comparison.js';
 import { checkDiscardedSignatureVerification } from './signature-verification.js';
 import { checkMathRandom } from './random.js';
 import { checkWeakPasswordHash, checkBcryptCost } from './hashing.js';
+import { checkWeakHash } from './weak-hash.js';
 import { checkStringLiteral, checkTemplateText, checkSigningKey } from './secrets.js';
 import { checkPlaintextPassword } from './plaintext-password.js';
 import * as rateLimits from './rate-limits.js';
@@ -24,6 +25,7 @@ export const checks = {
     checkSigningKey,
     checkDiscardedSignatureVerification,
     checkWeakPasswordHash,
+    checkWeakHash,
     checkBcryptCost,
     checkMathRandom,
     checkMysqlTls,

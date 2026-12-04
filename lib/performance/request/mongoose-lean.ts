@@ -165,20 +165,23 @@ function convertsReadDocument(outer: Node, checker: CheckerAdapter): boolean {
     const document = initializedVariable(value);
     if (!document) return false;
     const uses = bindingUses(document, checker);
-    return (
-      uses.length > 0 &&
-      uses.every((use) => {
-        const reference = outsideWrappers(use);
-        const member = reference.parent;
-        return (
-          (ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member)) &&
-          member.expression === reference &&
-          staticMemberName(member) === 'toObject' &&
-          ts.isCallExpression(member.parent) &&
-          member.parent.expression === member
-        );
-      })
-    );
+    const isToObjectCall = (use: Node): boolean => {
+      const reference = outsideWrappers(use);
+      const member = reference.parent;
+      return (
+        (ts.isPropertyAccessExpression(member) || ts.isElementAccessExpression(member)) &&
+        member.expression === reference &&
+        staticMemberName(member) === 'toObject' &&
+        ts.isCallExpression(member.parent) &&
+        member.parent.expression === member
+      );
+    };
+    // A null check before toObject() (`if (!doc) return null;`) leaves the document unused otherwise.
+    const isNullCheck = (use: Node): boolean => {
+      const reference = outsideWrappers(use);
+      return isSafeTruthinessCheck(reference, reference.parent);
+    };
+    return uses.some(isToObjectCall) && uses.every((use) => isToObjectCall(use) || isNullCheck(use));
   };
   if (ts.isAwaitExpression(unwrapExpression(outer))) return converted(outer);
   return bindingUses(declaration, checker).some((use) => {

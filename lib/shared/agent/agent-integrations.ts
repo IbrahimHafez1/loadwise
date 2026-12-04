@@ -439,7 +439,9 @@ function updateTomlFile(filename: string, action: IntegrationAction, entry: Json
   const block = action === 'on' ? tomlBlock(entry, serverName) : '';
   const current = table ? text.slice(table.start, table.end) : '';
   if (current.trimEnd() === block.trimEnd()) return undefined;
-  writeOrRemove(filename, withTomlTable(text, table, block).replaceAll('\n', lineEnding));
+  // Kept even when Loadwise's table was its only content, like the JSON MCP files: the file is the user's.
+  fs.mkdirSync(path.dirname(filename), { recursive: true });
+  writeFileAtomic(filename, withTomlTable(text, table, block).replaceAll('\n', lineEnding));
   return filename;
 }
 

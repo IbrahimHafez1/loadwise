@@ -64,12 +64,13 @@ function splitLinesWithEndings(text: string): Array<{ content: string; eol: stri
   return result;
 }
 
-// Prefer the reported row. After a shift, only a unique nearby match identifies the intended edit.
-function locateChange(lines: readonly string[], change: FixChange): number {
+// Prefer the reported row. When `exactLocation` is false, a unique nearby match identifies a shifted edit.
+function locateChange(lines: readonly string[], change: FixChange, exactLocation = false): number {
   const expected = splitLines(change.before);
   const reported = change.line - 1;
   const matchesAt = (row: number) => expected.every((line, offset) => lines[row + offset] === line);
   if (matchesAt(reported)) return reported;
+  if (exactLocation) return -1;
   const last = Math.min(lines.length - expected.length, reported + maxLineDrift);
   let match = -1;
   for (let row = Math.max(0, reported - maxLineDrift); row <= last; row++) {

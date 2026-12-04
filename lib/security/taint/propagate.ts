@@ -42,6 +42,8 @@ const receiverMethods = new Set([
   'at',
   'flat',
   'flatMap',
+  'shift',
+  'pop',
 ]);
 const stringResultMethodNames = new Set(stringResultMethods);
 

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
+import { withoutListEntries } from '../../../lib/maintainability/unused/module-usage-named-exports.js';
 import { tempProject } from '../../shared/temp-project.js';
 import type { Finding } from '../../../lib/shared/types.js';
 
@@ -25,10 +26,12 @@ function unusedExportIds(directory: string, names: readonly string[]): string[] 
   });
 }
 
-function project(context: TestContext, exportLine: string, used: string): string {
+function project(context: TestContext, exportLine: string, used?: string): string {
   return tempProject(context, {
     'package.json': '{"name":"fixture-private-app","private":true,"type":"module"}',
-    'src/index.mjs': `import { ${used} } from './helpers.mjs'; console.log(${used});`,
+    'src/index.mjs': used
+      ? `import { ${used} } from './helpers.mjs'; console.log(${used});`
+      : "import './helpers.mjs';",
     'src/helpers.mjs': [
       'const first = 1;',
       'const second = 2;',
@@ -79,6 +82,48 @@ test('loadwise fix --id with every unused name of an export list removes them in
   const result = run(directory, 'fix', '--only', 'maint', '--id', ids.join(','), '--json');
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(exportLine(directory), 'export { keep };');
+});
+
+test('choosing every name preserves an empty export marker', (context) => {
+  for (const [command, original] of [
+    [['maint', '.', '--fix', '--only'], 'export { first, second };'],
+    [['fix', '--only', 'maint', '--id'], 'export { first, second, };'],
+  ] as const) {
+    const directory = project(context, original);
+    const ids = unusedExportIds(directory, ['first', 'second']);
+    const result = run(directory, ...command, ids.join(','), '--json');
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(exportLine(directory), /^export \{\s*\};$/);
+  }
+});
+
+test('choosing every name leaves valid syntax when the trailing comma is on the next line', (context) => {
+  const directory = project(context, 'export { first, second\n, };');
+  const ids = unusedExportIds(directory, ['first', 'second']);
+  run(directory, 'maint', '.', '--fix', '--only', ids.join(','), '--no-format', '--json');
+
+  const helpers = path.join(directory, 'src', 'helpers.mjs');
+  const parsed = spawnSync(process.execPath, ['--check', helpers], { encoding: 'utf8', windowsHide: true });
+  assert.equal(parsed.status, 0, parsed.stderr);
+  assert.match(fs.readFileSync(helpers, 'utf8'), /export\s*\{/);
+});
+
+test('full-list grouping requires the closing brace on the edited line', () => {
+  const line = 'export { first, second';
+  const spans: [number, number][] = [
+    [line.indexOf('first'), line.indexOf('first') + 'first'.length],
+    [line.indexOf('second'), line.indexOf('second') + 'second'.length],
+  ];
+  assert.equal(withoutListEntries(line, spans, new Set([0, 1])), undefined);
+  assert.equal(withoutListEntries(line + ',', spans, new Set([0, 1])), undefined);
+});
+
+test('choosing a subset keeps the remaining name when the trailing comma is on the next line', (context) => {
+  const directory = project(context, 'export { first, second, keep\n, };', 'keep');
+  const ids = unusedExportIds(directory, ['first', 'second']);
+  const result = run(directory, 'maint', '.', '--fix', '--only', ids.join(','), '--no-format', '--json');
+  assert.equal(result.status, 0, result.stdout + result.stderr);
+  assert.equal(exportLine(directory), 'export { keep');
 });
 
 test('maint --fix keeps an export list name whose prompt was declined', async (context) => {

@@ -313,6 +313,48 @@ function collectConditionalElements(
   return false;
 }
 
+// A Base UI style `render` prop takes an element template that the component fills with its own children and label,
+// whether it is written as `render={<button />}`, as `{ render: <button /> }` in story args, or returned by a local
+// function called as `render={owner()}`. Like any element passed as a prop, it renders only if the recipient uses it.
+const renderSlotProp = 'render';
+const renderSlotFactoriesByFile = new WeakMap<SourceFile, ReadonlySet<string>>();
+
+function renderSlotFactoryNames(sourceFile: SourceFile): ReadonlySet<string> {
+  const cached = renderSlotFactoriesByFile.get(sourceFile);
+  if (cached) return cached;
+  const names = new Set<string>();
+  const visit = (node: Node): void => {
+    if (ts.isJsxAttribute(node) && node.name.getText(sourceFile) === renderSlotProp) {
+      const initializer = node.initializer;
+      const value = initializer && ts.isJsxExpression(initializer) && initializer.expression;
+      const call = value && unwrapExpression(value);
+      if (call && ts.isCallExpression(call) && ts.isIdentifier(call.expression)) names.add(call.expression.text);
+    }
+    ts.forEachChild(node, visit);
+  };
+  if (sourceFile.text.includes(`${renderSlotProp}=`)) visit(sourceFile);
+  renderSlotFactoriesByFile.set(sourceFile, names);
+  return names;
+}
+
+function isRenderSlotFactory(sourceFile: SourceFile, node: Node): boolean {
+  const isFunctionVariable =
+    ts.isVariableDeclaration(node) &&
+    !!node.initializer &&
+    (ts.isArrowFunction(node.initializer) || ts.isFunctionExpression(node.initializer));
+  if (!isFunctionVariable && !ts.isFunctionDeclaration(node)) return false;
+  const name = node.name;
+  return !!name && ts.isIdentifier(name) && renderSlotFactoryNames(sourceFile).has(name.text);
+}
+
+function isRenderSlotValue(sourceFile: SourceFile, node: Node): boolean {
+  if (ts.isPropertyAssignment(node)) {
+    const name = node.name;
+    return (ts.isIdentifier(name) || ts.isStringLiteral(name)) && name.text === renderSlotProp;
+  }
+  return isRenderSlotFactory(sourceFile, node);
+}
+
 // Fragments and expression wrappers are transparent: the elements inside them belong to the nearest enclosing element.
 function collectElements(
   sourceFile: SourceFile,
@@ -330,7 +372,8 @@ function collectElements(
   const isJsxCallback =
     (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
     ts.findAncestor(node, ts.isJsxExpression) !== undefined;
-  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, isConditional || isJsxCallback, checker));
+  const childIsConditional = isConditional || isJsxCallback || isRenderSlotValue(sourceFile, node);
+  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, childIsConditional, checker));
 }
 
 function jsxDocument(sourceFile: SourceFile, file: string, checker?: CheckerAdapter): MarkupDocument {

@@ -40,6 +40,7 @@ import { hasFix } from '../types/findings.js';
 import type { FixableFinding } from '../types/findings.js';
 import type { VerifyFixRequest } from '../types/fix-verification.js';
 import * as securityAnalyzeModule from '../../lib/security/analyze.js';
+import { countBy, newEntries } from '../../scripts/count-delta.js';
 
 await loadPerformanceBuilders();
 
@@ -174,19 +175,6 @@ function diagnosticKeys(root: string) {
     const file = diagnostic.file ? path.relative(root, diagnostic.file.fileName) : '';
     return `${file} TS${diagnostic.code} ${ts.flattenDiagnosticMessageText(diagnostic.messageText, ' ')}`;
   });
-}
-
-function countBy<Item>(items: readonly Item[], keyOf: (item: Item) => string): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const item of items) {
-    const key = keyOf(item);
-    counts.set(key, (counts.get(key) ?? 0) + 1);
-  }
-  return counts;
-}
-
-function newEntries(afterCounts: ReadonlyMap<string, number>, beforeCounts: ReadonlyMap<string, number>): string[] {
-  return [...afterCounts].filter(([key, count]) => count > (beforeCounts.get(key) ?? 0)).map(([key]) => key);
 }
 
 // A sample reported only as a contextual note is counted with its notes; otherwise a finding that

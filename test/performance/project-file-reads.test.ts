@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
-import { analyzeSources } from '../../lib/performance/projects.js';
+import { analyzeSources, preReadSources } from '../../lib/performance/projects.js';
 
 test('a file loaded by several configs is read from disk once per run', (context) => {
   const root = tempDirectory(context, 'loadwise-reads-');
@@ -35,4 +35,67 @@ test('a file loaded by several configs is read from disk once per run', (context
 
   assert.equal(sharedReads, 1);
   assert.equal(result.scannedFiles, 2);
+});
+
+test('scoped pre-read omits unchanged roots while the compiler still resolves imported declarations', async (context) => {
+  const root = tempDirectory(context, 'loadwise-scoped-reads-');
+  const project = path.join(root, 'tsconfig.json');
+  const changed = path.join(root, 'changed.ts');
+  const dependency = path.join(root, 'dependency.ts');
+  const unrelated = path.join(root, 'unrelated.ts');
+  fs.writeFileSync(
+    project,
+    JSON.stringify({
+      compilerOptions: { target: 'ES2022', module: 'NodeNext', types: [] },
+      files: ['changed.ts', 'dependency.ts', 'unrelated.ts'],
+    }),
+  );
+  fs.writeFileSync(changed, "import { status } from './dependency.js'; export const result = status;");
+  fs.writeFileSync(dependency, "export const status = 'from dependency';");
+  fs.writeFileSync(unrelated, 'export const unrelated = 123;');
+  const options = { project, files: [], onlyFiles: (file: string) => path.resolve(file) === changed };
+  const unfiltered = await preReadSources({ project });
+  assert.equal(unfiltered.size, 3);
+
+  const preRead = await preReadSources(options);
+  assert.deepEqual(
+    [...preRead.keys()].map((filename) => path.basename(filename)),
+    ['changed.ts'],
+  );
+  const explicit = await preReadSources({ ...options, files: [changed, dependency] });
+  assert.deepEqual(
+    [...explicit.keys()].map((filename) => path.basename(filename)),
+    ['changed.ts'],
+  );
+
+  const readFile = ts.sys.readFile;
+  const reads = new Map<string, number>();
+  ts.sys.readFile = (filename, encoding) => {
+    const resolved = path.resolve(filename);
+    reads.set(resolved, (reads.get(resolved) ?? 0) + 1);
+    return readFile(filename, encoding);
+  };
+  context.after(() => (ts.sys.readFile = readFile));
+  const result = analyzeSources({
+    ...options,
+    preRead,
+    analyzers: [
+      {
+        pillar: 'performance',
+        analyzeFile(program, source) {
+          const statement = source.statements[1];
+          assert.ok(ts.isVariableStatement(statement));
+          const checker = program.getTypeChecker();
+          const initializer = statement.declarationList.declarations[0].initializer;
+          assert.ok(initializer);
+          assert.equal(checker.typeToString(checker.getTypeAtLocation(initializer)), '"from dependency"');
+          return [];
+        },
+      },
+    ],
+  });
+  assert.equal(result.scannedFiles, 1);
+  assert.equal(reads.get(changed), undefined);
+  assert.equal(reads.get(dependency), 1);
+  assert.equal(reads.get(unrelated), undefined);
 });

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareRuns } from '../../scripts/engine-parity.js';
+import { compareRuns, engineRunOf } from '../../scripts/engine-parity.js';
 import type { Finding } from '../../lib/shared/types.js';
 
 const finding = (ruleId: string, line = 1) => ({ file: 'a.ts', line, column: 2, ruleId, message: 'ignored' });
@@ -64,4 +64,43 @@ test('parity requires reported scan counts and nonempty fixture coverage', () =>
   assert.equal(compareRuns(emptyJs, emptyNative).kind, 'same');
   assert.equal(compareRuns(emptyJs, emptyNative, true).kind, 'not-comparable');
   assert.equal(compareRuns(run([]), native([]), true).kind, 'same');
+});
+
+test('runs that skipped the same unparseable files are compared; differing skips are a difference', () => {
+  const skipped = { skippedFiles: [{ file: 'broken.ts', reason: 'parse error' }] };
+  const jsRun = { ...run([finding('a')], skipped), exitCode: 2 };
+  const nativeRun = { ...native([finding('a')], skipped), exitCode: 2 };
+  assert.equal(compareRuns(jsRun, nativeRun).kind, 'same');
+  const otherSkip = {
+    ...native([finding('a')], { skippedFiles: [{ file: 'other.ts', reason: 'parse error' }] }),
+    exitCode: 2,
+  };
+  assert.equal(compareRuns(jsRun, otherSkip).kind, 'different');
+  const noSkips = { ...nativeRun, result: { ...nativeRun.result, skippedFiles: [] } };
+  assert.equal(compareRuns(jsRun, noSkips).kind, 'not-comparable');
+});
+
+test('a report that is not comparable names its own state before a stderr note', () => {
+  const noted = { ...native([], { scannedFiles: undefined }), stderrFirstLine: 'Note: a package is not installed.' };
+  const comparison = compareRuns(run([]), noted);
+  assert.equal(comparison.kind, 'not-comparable');
+  const reason = comparison.kind === 'not-comparable' ? comparison.reason : '';
+  assert.match(reason, /^expected a complete native report.*; stderr: Note: a package/);
+});
+
+test('a scan that skipped files exits 2 and its report is still read, but a spawn failure is not', () => {
+  const report = { engine: 'js', findings: [], scannedFiles: 2, skippedFiles: [{ file: 'broken.ts', reason: 'x' }] };
+  const skipped = engineRunOf('js', { status: 2, stdout: JSON.stringify(report), stderr: '' });
+  assert.equal(skipped.exitCode, 2);
+  assert.deepEqual(skipped.result, report);
+  const failed = engineRunOf('js', { status: null, error: new Error('timed out'), stdout: '{}', stderr: '' });
+  assert.equal(failed.result, null);
+  assert.equal(failed.exitCode, 2);
+});
+
+test("skipped files are compared by file, not by each engine's reason", () => {
+  const skipped = (reason: string) => ({ skippedFiles: [{ file: 'broken.ts', reason }] });
+  const jsRun = { ...run([], skipped('parse error')), exitCode: 2 };
+  const nativeRun = { ...native([], skipped('syntax error TS1005')), exitCode: 2 };
+  assert.equal(compareRuns(jsRun, nativeRun).kind, 'same');
 });

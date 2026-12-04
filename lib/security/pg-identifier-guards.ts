@@ -95,9 +95,28 @@ function stringConversionOperand(node: Expression, checker: CheckerAdapter): Exp
   return isUnshadowedGlobal(callee, 'String', checker) && isProvenString(operand, checker) ? operand : undefined;
 }
 
+function staticAccessPath(node: Expression): { root: Identifier; path: readonly string[] } | undefined {
+  const path: string[] = [];
+  let current = ts.skipOuterExpressions(node);
+  while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
+    if (ts.isPropertyAccessExpression(current)) {
+      path.unshift(current.name.text);
+    } else {
+      const key = ts.skipOuterExpressions(current.argumentExpression);
+      if (!ts.isStringLiteralLike(key)) return;
+      path.unshift(key.text);
+    }
+    current = ts.skipOuterExpressions(current.expression);
+  }
+  return ts.isIdentifier(current) ? { root: current, path } : undefined;
+}
+
 function isNamed(node: Expression, name: string, checker: CheckerAdapter) {
   const value = ts.skipOuterExpressions(stringConversionOperand(node, checker) ?? node);
-  return ts.isIdentifier(value) && value.text === name;
+  const access = staticAccessPath(value);
+  if (!access) return false;
+  const text = access.path.length ? `${access.root.text}.${access.path.join('.')}` : access.root.text;
+  return text === name;
 }
 
 // `/^[a-z_]+$/.test(name)`, `ALLOWED.includes(name)` or `ALLOWED.has(name)` with a literal list.
@@ -318,5 +337,6 @@ export {
   isClosedAnchoredRegex,
   isLiteralList,
   operandsOf,
+  staticAccessPath,
   stringConversionOperand,
 };

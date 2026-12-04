@@ -22,6 +22,28 @@ env:
   RELEASE_TAG: ${{ inputs.release-tag || github.ref_name }}
 
 jobs:
+  main-ci-green:
+    name: main CI is green for this commit
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      # A tag can only publish a commit that is on main and whose main check, codeql and scorecard runs all passed.
+      - name: Require a green main CI for the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/release-main-ci.mjs
+
   editor-package:
     if: github.event_name == 'push'
     uses: ./.github/workflows/editor-package.yml
@@ -77,6 +99,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # The Zed version check compares against the previous release tag.
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -85,6 +109,8 @@ jobs:
         run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
       - name: Check for unfolded changelog fragments
         run: node .github/scripts/release-fragments.mjs
+      - name: Check the Zed extension version was bumped if it changed
+        run: node .github/scripts/zed-extension-version.mjs
       - run: npm ci
       - run: npm run check
       - run: npm run bench:recall
@@ -125,7 +151,7 @@ jobs:
 
   release:
     name: stage npm release
-    needs: [pack-smoke, editor-package, verify]
+    needs: [pack-smoke, editor-package, verify, main-ci-green]
     runs-on: ubuntu-latest
     permissions:
       id-token: write
@@ -375,19 +401,41 @@ jobs:
           # verified above, so a complete bundle already on the release is kept.
           bundle="$RUNNER_TEMP/loadwise-${RELEASE_TAG#v}.sigstore.json"
           bundle_name=$(basename "$bundle")
+          # The provenance file holds the bundle's signed DSSE envelope, whose payload is the in-toto SLSA provenance
+          # statement, one envelope per line. That is the `.intoto.jsonl` layout slsa-github-generator publishes and
+          # OpenSSF Scorecard looks for. It is the same signed statement as the bundle, not a second attestation.
+          provenance="$RUNNER_TEMP/loadwise-${RELEASE_TAG#v}.intoto.jsonl"
+          signed=()
           if [[ -n "$ATTESTATION_BUNDLE" ]]; then
             cp "$ATTESTATION_BUNDLE" "$bundle"
-            remote=$(awk -F '	' -v name="$bundle_name" '$1 == name { print $2 }' <<< "$existing")
+            node -e '
+              const fs = require("node:fs");
+              const lines = fs.readFileSync(process.argv[1], "utf8").split("\n").filter((line) => line.trim());
+              const envelopes = lines.map((line) => {
+                const envelope = JSON.parse(line).dsseEnvelope;
+                if (envelope?.payloadType !== "application/vnd.in-toto+json") throw new Error("No in-toto DSSE envelope.");
+                const statement = JSON.parse(Buffer.from(envelope.payload, "base64").toString("utf8"));
+                if (!statement.predicateType?.startsWith("https://slsa.dev/provenance/")) throw new Error("Not SLSA provenance.");
+                return JSON.stringify(envelope) + "\n";
+              });
+              if (!envelopes.length) throw new Error("Empty attestation bundle.");
+              fs.writeFileSync(process.argv[2], envelopes.join(""));
+            ' "$bundle" "$provenance"
+            signed=("$bundle" "$provenance")
+          fi
+          for file in "${signed[@]}"; do
+            name=$(basename "$file")
+            remote=$(awk -F '	' -v name="$name" '$1 == name { print $2 }' <<< "$existing")
             if [[ "$remote" == incomplete && "$state" == draft ]]; then
-              replace+=("$bundle_name")
-              upload+=("$bundle")
+              replace+=("$name")
+              upload+=("$file")
             elif [[ "$remote" == incomplete ]]; then
-              echo "Existing release asset $bundle_name is incomplete." >&2
+              echo "Existing release asset $name is incomplete." >&2
               exit 1
             elif [[ -z "$remote" ]]; then
-              upload+=("$bundle")
+              upload+=("$file")
             fi
-          fi
+          done
           for name in "${replace[@]}"; do
             gh release delete-asset "$RELEASE_TAG" "$name" --yes
           done
@@ -401,10 +449,16 @@ jobs:
               exit 1
             fi
           done
-          if ! awk -F '\t' -v name="$bundle_name" '$1 == name && $2 != "incomplete" { found = 1 } END { exit !found }' <<< "$verified"; then
-            echo "Could not verify the uploaded attestation bundle $bundle_name." >&2
-            exit 1
-          fi
+          # A resumption run signs nothing, so it requires only the bundle: a release staged before provenance files
+          # existed has none.
+          required=("$bundle_name")
+          if [[ -n "$ATTESTATION_BUNDLE" ]]; then required+=("$(basename "$provenance")"); fi
+          for name in "${required[@]}"; do
+            if ! awk -F '\t' -v name="$name" '$1 == name && $2 != "incomplete" { found = 1 } END { exit !found }' <<< "$verified"; then
+              echo "Could not verify the uploaded attestation file $name." >&2
+              exit 1
+            fi
+          done
           draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq '.isDraft')
           if [[ "$state" == draft && "$draft" == true ]]; then
             gh release edit "$RELEASE_TAG" --draft=false

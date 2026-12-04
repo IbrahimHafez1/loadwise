@@ -13,15 +13,20 @@ import {
   findBelowFloor,
   findBelowMinPrecision,
   findRegressions,
+  findStaleLabelKeys,
+  formatTimings,
   labelStates,
   main,
   normalizeFile,
   overallPrecision,
   parseArgs,
+  parseCombinedScan,
   parseMinPrecision,
   parseScan,
+  partitionRepos,
   scoreUnits,
 } from '../../scripts/score-corpus.js';
+import { readFromDirectory, runLoadwiseCombinedAsync, writeSavedReports } from '../../scripts/score-corpus-runner.js';
 
 type ScanUnit = Parameters<typeof scoreUnits>[0][number];
 type ScoredFinding = ScanUnit['findings'][number];
@@ -274,7 +279,7 @@ test('score refresh honours requested precision with a partial set of scanned un
   assert.ok(truePositive);
   const reportPath = path.join(reports, repo + '.maint.json');
   const writeReport = fs.writeFileSync;
-  const args = ['--from', reports, '--repos', repo, '--min-precision', '1', '--write-scores'];
+  const args = ['--from', reports, '--repos', repo, '--min-precision', '1', '--write-scores', '--allow-partial'];
   context.mock.method(console, 'log', () => {});
   context.mock.method(console, 'error', () => {});
   const writes = context.mock.method(fs, 'writeFileSync', () => {});
@@ -484,4 +489,146 @@ test('incomplete corpus scans are excluded from recall and fail precision/write 
   assert.equal(await main(['--from', reports, '--repos', repo, '--write-scores']), 1);
   assert.equal(writes.mock.callCount(), 0);
   assert.ok(errors.mock.calls.length > 0);
+});
+
+test('formatTimings prints one row per repo with each pillar and the summed scan time', () => {
+  const text = formatTimings([
+    { repo: 'medusa', pillar: 'perf', ms: 1200 },
+    { repo: 'cal.com', pillar: 'sec', ms: 40 },
+    { repo: 'medusa', pillar: 'rel', ms: 300 },
+  ]);
+  const [header, first, second] = text.split('\n');
+  assert.match(header, /^wall ms\s+perf\s+rel\s+maint\s+sec\s+a11y\s+sum$/);
+  assert.match(first, /^cal\.com\s+-\s+-\s+-\s+40\s+-\s+40$/);
+  assert.match(second, /^medusa\s+1200\s+300\s+-\s+-\s+-\s+1500$/);
+});
+
+test('main reports no timings for saved reports', async (context) => {
+  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-timing-'));
+  context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(reports, 'cal.com.maint.json'), JSON.stringify({ maintainability: { findings: [] } }));
+  const output = context.mock.method(console, 'log', () => {});
+  await main(['--from', reports, '--repos', 'cal.com', '--json']);
+  assert.deepEqual(JSON.parse(output.mock.calls.at(-1)?.arguments[0]).timings, []);
+});
+
+test('--write-scores rejects partial scans unless --allow-partial is passed and findStaleLabelKeys flags drift', async (context) => {
+  const reports = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-score-partial-'));
+  context.after(() => fs.rmSync(reports, { recursive: true, force: true }));
+  const repo = 'cal.com';
+  const labels: Label[] = JSON.parse(fs.readFileSync(packagePath('bench/corpus/labels/cal.com.json'), 'utf8'));
+  const truePositive = labels.find(({ pillar, verdict }) => pillar === 'maint' && verdict === 'tp');
+  assert.ok(truePositive);
+  fs.writeFileSync(
+    path.join(reports, `${repo}.maint.json`),
+    JSON.stringify({ maintainability: { findings: [truePositive] } }),
+  );
+  context.mock.method(console, 'log', () => {});
+  const errors = context.mock.method(console, 'error', () => {});
+  const writes = context.mock.method(fs, 'writeFileSync', () => {});
+
+  assert.equal(await main(['--from', reports, '--repos', repo, '--write-scores']), 1);
+  assert.equal(writes.mock.callCount(), 0);
+  const errorText = errors.mock.calls.map(({ arguments: [msg] }) => String(msg)).join('\n');
+  assert.match(errorText, /skipped cal\.com\.perf: no scan output/);
+  assert.match(errorText, /partial scan \(1\/\d+ units scanned, 4 skipped\)/);
+
+  assert.deepEqual(findStaleLabelKeys(['a', 'b'], { b: true, c: false }), { missing: ['a'], extra: ['c'] });
+  assert.deepEqual(findStaleLabelKeys(['a', 'b'], { a: true, b: false }), { missing: [], extra: [] });
+});
+
+test('corpus runner supports --per-pillar/--save-reports, partitions heavy repos, and splits combined JSON', async (context) => {
+  const args = parseArgs(['--per-pillar', '--save-reports', 'tmp/reports']);
+  assert.equal(args['per-pillar'], true);
+  assert.equal(args['save-reports'], 'tmp/reports');
+
+  const { light, heavy } = partitionRepos([
+    { name: 'medusa', commit: '1' },
+    { name: 'outline', commit: '2' },
+    { name: 'n8n', commit: '3' },
+  ]);
+  assert.deepEqual(
+    light.map((r) => r.name),
+    ['outline'],
+  );
+  assert.deepEqual(
+    heavy.map((r) => r.name),
+    ['medusa', 'n8n'],
+  );
+
+  const combined = JSON.stringify({
+    performance: { findings: [{ ruleId: 'p1', file: 'a.ts', line: 1 }] },
+    reliability: { findings: [] },
+    maintainability: { findings: [] },
+    security: { findings: [{ ruleId: 's1', file: 'b.ts', line: 2 }] },
+    accessibility: { findings: [] },
+    _coverage: {
+      maintainability: { status: 'incomplete' },
+    },
+  });
+  // Aggregate exit code 2 must not invalidate sibling pillars without a _coverage entry.
+  const parsed = parseCombinedScan(combined, 2);
+  assert.equal(parsed.perf?.findings.length, 1);
+  assert.equal(parsed.perf?.incompleteReason, undefined);
+  assert.equal(parsed.sec?.findings.length, 1);
+  assert.equal(parsed.sec?.incompleteReason, undefined);
+  assert.equal(parsed.maint?.incompleteReason, 'incomplete scan (coverage marked incomplete)');
+  assert.equal(parseCombinedScan(combined, null).perf?.incompleteReason, 'incomplete scan (exit status signal)');
+  assert.equal(parseCombinedScan(combined, 3).perf?.incompleteReason, 'incomplete scan (exit status 3)');
+
+  const savedDir = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-save-reports-'));
+  context.after(() => fs.rmSync(savedDir, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(savedDir, 'demo.a11y.json'), '{"accessibility":{"findings":[]}}');
+  writeSavedReports(savedDir, 'demo', JSON.stringify({ performance: { findings: [] } }));
+  assert.equal(fs.existsSync(path.join(savedDir, 'demo.perf.json')), true);
+  assert.equal(fs.existsSync(path.join(savedDir, 'demo.a11y.json')), false);
+
+  assert.equal(
+    formatTimings([{ repo: 'outline', pillar: 'combined', ms: 1234 }]),
+    'wall ms          combined\noutline              1234',
+  );
+});
+
+test('replaying saved corpus reports preserves aborted and per-pillar scan outcomes', async (context) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-save-exit-status-'));
+  context.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const reports = path.join(root, 'reports');
+  const cli = path.join(root, 'dist', 'bin', 'loadwise.js');
+  const report = JSON.stringify({ performance: { findings: [] }, reliability: { findings: [] } });
+  fs.mkdirSync(path.dirname(cli), { recursive: true });
+  fs.writeFileSync(cli, `process.stdout.write(${JSON.stringify(report)}); process.exitCode = 3;`);
+  const { outputs } = await runLoadwiseCombinedAsync({
+    loadwiseDir: root,
+    repoDir: root,
+    repoName: 'failed',
+    saveReportsDir: reports,
+  });
+  const livePerformance = outputs.find(({ pillar }) => pillar === 'perf')?.scan;
+  assert.equal(livePerformance?.incompleteReason, 'incomplete scan (exit status 3)');
+  assert.deepEqual(readFromDirectory(reports, 'failed', 'perf'), livePerformance);
+
+  writeSavedReports(reports, 'signal', report, { status: null });
+  assert.deepEqual(readFromDirectory(reports, 'signal', 'perf'), parseCombinedScan(report, null).perf);
+
+  writeSavedReports(reports, 'standalone', report, { onlyPillar: 'perf', status: 2 });
+  assert.deepEqual(readFromDirectory(reports, 'standalone', 'perf'), parseScan(report, 'perf', 2));
+
+  const combined = JSON.stringify({
+    performance: { findings: [] },
+    reliability: { findings: [] },
+    _coverage: { reliability: { status: 'incomplete', exitCode: 2 } },
+  });
+  writeSavedReports(reports, 'aggregated', combined, { status: 2 });
+  const expected = parseCombinedScan(combined, 2);
+  assert.deepEqual(readFromDirectory(reports, 'aggregated', 'perf'), expected.perf);
+  assert.deepEqual(readFromDirectory(reports, 'aggregated', 'rel'), expected.rel);
+
+  fs.writeFileSync(
+    path.join(reports, 'invalid.perf.json'),
+    JSON.stringify({ performance: { findings: [] }, _corpusIncompleteReason: null }),
+  );
+  assert.ok(readFromDirectory(reports, 'invalid', 'perf')?.incompleteReason);
+
+  fs.writeFileSync(path.join(reports, 'historical.perf.json'), report);
+  assert.deepEqual(readFromDirectory(reports, 'historical', 'perf'), parseScan(report, 'perf'));
 });

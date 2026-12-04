@@ -7,7 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { afterEach, beforeEach } from 'node:test';
 import type { TestContext } from 'node:test';
-import { configlessSources, discoverWorkspaces, workspaceFileInventory } from '../../lib/shared/workspaces.js';
+import {
+  configlessSources,
+  discoverWorkspaces,
+  hasWorkspaceSources,
+  workspaceFileInventory,
+} from '../../lib/shared/workspaces.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { listFiles } from '../../lib/maintainability/cli/inputs.js';
 import { workspaceGitEntries } from '../../lib/maintainability/cli/git-inventory.js';
@@ -622,6 +627,239 @@ test('a workspace root with its own entry checks root sources beside its workspa
     assert.equal(selected.code, 0, selected.stderr);
     assert.deepEqual(findingFiles(JSON.parse(selected.stdout).findings), []);
   }
+});
+
+test('a root config that leaves workspace packages out is checked beside the packages it leaves out', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*', 'tools/*'] },
+    'jsconfig.json': { compilerOptions: { checkJs: true }, exclude: ['packages'] },
+    'root.js': syncReadSource,
+    ...packageFiles('packages/typed', 'typed'),
+    'packages/plain/package.json': { name: 'plain' },
+    'packages/plain/index.js': syncReadSource,
+    ...packageFiles('tools/covered', 'covered'),
+    'packages/nested/package.json': { name: 'nested' },
+    'packages/nested/tools/tsconfig.json': tsconfig,
+    'packages/nested/tools/index.ts':
+      'export function run(work: () => void) {\n  try {\n    work();\n  } catch {}\n}\n',
+  });
+  const target = workspaceTarget({ project: root, workspace: [], fix: false }, []);
+  assert.ok(target);
+  // The root config's scan swept the nested package's sources for swallowed errors before, so they stay swept.
+  assert.deepEqual(target.skippedSources, []);
+  // The root joins as its folder, but the tools package owns its listed TypeScript sources.
+  assert.deepEqual(target.configs, [
+    root,
+    path.join(root, 'packages', 'typed', 'tsconfig.json'),
+    path.join(root, 'tools', 'covered', 'tsconfig.json'),
+  ]);
+  assert.deepEqual(target.standaloneFiles, [path.join(root, 'packages', 'plain', 'index.js')]);
+  assert.equal(workspaceTarget({ project: root, workspace: [], fix: false, watch: true }, []), undefined);
+
+  const run = loadwise(root, 'check', '--only', 'perf', '--json');
+  assert.equal(run.code, 1, run.stderr);
+  assert.deepEqual(findingFiles(JSON.parse(run.stdout).performance.findings), [
+    'packages/plain/index.js node-sync-fs-in-async',
+    'root.js node-sync-fs-in-async',
+  ]);
+  assert.match(run.stderr, /workspace nested has no tsconfig\.json or jsconfig\.json, and a sub-folder's own/);
+  const reliability = loadwise(root, 'rel', '--json');
+  assert.deepEqual(
+    findingFiles(JSON.parse(reliability.stdout).findings).filter((entry) => entry.endsWith('swallowed-error')),
+    ['packages/nested/tools/index.ts swallowed-error'],
+  );
+});
+
+test('a root jsconfig leaves overlapping workspace sources to their own tsconfig', (context) => {
+  const resolver = 'packages/typed/src/resolver.ts';
+  const query = 'return this.repository.findUniqueOrThrow(id);';
+  const cached = 'return { id };';
+  const service = (details: string, fallback: string) => `
+    export class DetailsService {
+      constructor(private repository: { findUniqueOrThrow(id: string): Promise<unknown> }) {}
+      readDetails(id: string) { ${details} }
+      readFallback(id: string) { ${fallback} }
+    }
+  `;
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'jsconfig.json': {
+      compilerOptions: { paths: { 'app/service': ['./root-service.ts'] }, experimentalDecorators: true },
+    },
+    'root-service.ts': service(cached, query),
+    'root.js': syncReadSource,
+    'packages/typed/package.json': { name: 'typed' },
+    'packages/typed/tsconfig.json': {
+      compilerOptions: { paths: { 'app/service': ['./src/service.ts'] }, experimentalDecorators: true },
+      include: ['src'],
+    },
+    'packages/typed/excluded.ts': syncReadSource,
+    'packages/invalid/package.json': { name: 'invalid' },
+    'packages/invalid/tsconfig.json': '{"compilerOptions":',
+    'packages/invalid/source.ts': syncReadSource,
+    'packages/typed/src/service.ts': service(query, cached),
+    [resolver]: `import { DetailsService } from 'app/service';
+declare function ResolveField(): MethodDecorator;
+declare function Parent(): ParameterDecorator;
+export class UserResolver {
+  constructor(private readonly detailsService: DetailsService) {}
+  @ResolveField()
+  details(@Parent() user: { id: string }) {
+    return this.detailsService.readDetails(user.id);
+  }
+  @ResolveField()
+  fallback(@Parent() user: { id: string }) {
+    return this.detailsService.readFallback(user.id);
+  }
+}
+`,
+  });
+  function resolverLines(findings: readonly Finding[]) {
+    return findings
+      .filter((finding) => finding.file === resolver && finding.ruleId === 'graphql-n-plus-one-resolver')
+      .map(({ line }) => line);
+  }
+  for (const engine of nativeSkip ? ['js'] : ['js', 'native']) {
+    const scoped = loadwise(root, 'perf', '-p', 'packages/typed/tsconfig.json', '--engine', engine, '--json');
+    assert.equal(scoped.code, 1, scoped.stderr);
+    assert.deepEqual(resolverLines(JSON.parse(scoped.stdout).findings), [8], engine);
+    const explicit = loadwise(root, 'perf', '-p', 'jsconfig.json', '--engine', engine, '--json');
+    assert.equal(explicit.code, 1, explicit.stderr);
+    assert.deepEqual(resolverLines(JSON.parse(explicit.stdout).findings), [12], engine);
+    const whole = loadwise(root, 'perf', '-p', '.', '--engine', engine, '--json');
+    assert.equal(whole.code, 1, whole.stderr);
+    const { findings } = JSON.parse(whole.stdout);
+    assert.deepEqual(resolverLines(findings), [8], engine);
+    assert.deepEqual(
+      findingFiles(findings.filter(({ ruleId }: Finding) => ruleId === 'node-sync-fs-in-async')),
+      [
+        'packages/invalid/source.ts node-sync-fs-in-async',
+        'packages/typed/excluded.ts node-sync-fs-in-async',
+        'root.js node-sync-fs-in-async',
+      ],
+      engine,
+    );
+  }
+  const combined = loadwise(root, 'check', '--only', 'perf,rel,sec', '--json');
+  assert.equal(combined.code, 1, combined.stderr);
+  assert.deepEqual(resolverLines(JSON.parse(combined.stdout).performance.findings), [8]);
+});
+
+test('a root tsconfig that excludes configless packages still has their JavaScript checked', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'tsconfig.json': { include: ['**/*.ts'], exclude: ['packages'] },
+    'root.ts': quietSource,
+    'root.js': syncReadSource,
+    'packages/plain/package.json': { name: 'plain' },
+    'packages/plain/index.js': syncReadSource,
+  });
+  const target = workspaceTarget({ project: root, workspace: [], fix: false }, []);
+  assert.ok(target);
+  assert.deepEqual(target.standaloneFiles, [path.join(root, 'packages', 'plain', 'index.js')]);
+  const run = loadwise(root, 'perf', '--json');
+  assert.deepEqual(findingFiles(JSON.parse(run.stdout).findings), [
+    'packages/plain/index.js node-sync-fs-in-async',
+    'root.js node-sync-fs-in-async',
+  ]);
+});
+
+test('a root config checked beside its packages reports only the files inside the project', (context) => {
+  const outer = monorepo(context, {
+    'shared/helper.js': syncReadSource,
+    'project/package.json': { workspaces: ['packages/*'] },
+    'project/jsconfig.json': { compilerOptions: { checkJs: true }, include: ['*.js', '../shared/*.js'] },
+    'project/root.js': syncReadSource,
+    'project/packages/plain/package.json': { name: 'plain' },
+    'project/packages/plain/index.js': syncReadSource,
+  });
+  const root = path.join(outer, 'project');
+  const run = loadwise(root, 'perf', '--json');
+  assert.deepEqual(findingFiles(JSON.parse(run.stdout).findings), [
+    'packages/plain/index.js node-sync-fs-in-async',
+    'root.js node-sync-fs-in-async',
+  ]);
+});
+
+test('a configless package split into admin and server folders is checked through their configs', (context) => {
+  const root = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/plugin/package.json': { name: 'plugin' },
+    'packages/plugin/index.js': syncReadSource,
+    'packages/plugin/admin/tsconfig.json': tsconfig,
+    'packages/plugin/admin/index.ts': slowSource,
+    'packages/plugin/server/jsconfig.json': { compilerOptions: { checkJs: true } },
+    'packages/plugin/server/index.js': syncReadSource,
+    'packages/plugin/tools/tsconfig.json': tsconfig,
+    'packages/plugin/tools/index.ts': slowSource,
+  });
+  const target = workspaceTarget({ project: root, workspace: [], fix: false }, []);
+  assert.ok(target);
+  const plugin = path.join(root, 'packages', 'plugin');
+  assert.deepEqual(target.configs, [
+    path.join(plugin, 'admin', 'tsconfig.json'),
+    path.join(plugin, 'server', 'jsconfig.json'),
+  ]);
+  assert.deepEqual(target.standaloneFiles, [path.join(plugin, 'index.js')]);
+  // tools/ keeps its own config, which only a scan of that folder applies.
+  assert.deepEqual(target.skippedSources, [path.join(plugin, 'tools', 'index.ts')]);
+  const run = loadwise(root, 'perf', '--json');
+  const files = findingFiles(JSON.parse(run.stdout).findings).map((entry) => entry.split(' ')[0]);
+  assert.deepEqual(
+    [...new Set(files)],
+    ['packages/plugin/admin/index.ts', 'packages/plugin/index.js', 'packages/plugin/server/index.js'],
+  );
+  assert.match(run.stderr, /workspace plugin has no tsconfig\.json or jsconfig\.json, and a sub-folder's own/);
+
+  // Without a nested folder of another name, nothing is left out and nothing is noted.
+  fs.rmSync(path.join(plugin, 'tools'), { recursive: true });
+  const complete = loadwise(root, 'perf', '--json');
+  assert.doesNotMatch(complete.stderr, /sub-folder's own/);
+});
+
+test('a package with sources only under admin and server configs counts as having workspace sources', (context) => {
+  const nestedOnly = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/plugin/package.json': { name: 'plugin' },
+    'packages/plugin/admin/tsconfig.json': tsconfig,
+    'packages/plugin/admin/index.ts': slowSource,
+  });
+  assert.equal(hasWorkspaceSources(nestedOnly), true);
+  const run = loadwise(nestedOnly, 'perf', '--json');
+  const files = findingFiles(JSON.parse(run.stdout).findings).map((entry) => entry.split(' ')[0]);
+  assert.deepEqual([...new Set(files)], ['packages/plugin/admin/index.ts']);
+  // A config under any other folder name is not an admin or server project, and a config-only folder has no sources.
+  const otherFolder = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/plugin/package.json': { name: 'plugin' },
+    'packages/plugin/tools/tsconfig.json': tsconfig,
+    'packages/plugin/tools/index.ts': slowSource,
+    'packages/plugin/server/tsconfig.json': tsconfig,
+  });
+  assert.equal(hasWorkspaceSources(otherFolder), false);
+});
+
+test('a root config that covers its packages or references them keeps the single-project scan', (context) => {
+  // The JavaScript-only package and the empty package config add nothing: the root config without
+  // `allowJs` already checks that JavaScript with the standalone defaults.
+  const covering = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'tsconfig.json': { include: ['**/*.ts'] },
+    ...packageFiles('packages/typed', 'typed'),
+    'packages/scripts/package.json': { name: 'scripts' },
+    'packages/scripts/index.js': syncReadSource,
+    'packages/empty/package.json': { name: 'empty' },
+    'packages/empty/tsconfig.json': { include: ['src/**/*.ts'] },
+  });
+  assert.equal(workspaceTarget({ project: covering, workspace: [], fix: false }, []), undefined);
+  const run = loadwise(covering, 'perf', '--json');
+  assert.match(run.stderr, /\(packages\/scripts\/index\.js\) were checked with standalone settings/);
+  const referencing = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'tsconfig.json': { files: [], references: [{ path: 'packages/typed' }] },
+    ...packageFiles('packages/typed', 'typed'),
+  });
+  assert.equal(workspaceTarget({ project: referencing, workspace: [], fix: false }, []), undefined);
 });
 
 test("a package whose TypeScript sits under a sub-folder's own tsconfig is noted, skipped and blocks fixes", (context) => {

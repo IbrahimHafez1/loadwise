@@ -1,7 +1,7 @@
 import { stripExpression as strip } from '../bindings.js';
 import { ts } from '../../performance/engine/compiler.js';
 import type { ElementAccessExpression, Expression, Identifier, Node, PropertyAccessExpression } from 'typescript';
-import type { CheckerAdapter, TaintResult, TraceStep } from '../../shared/types.js';
+import type { CheckerAdapter, TaintResult, Trace, TraceStep } from '../../shared/types.js';
 import { relativePosix } from '../../shared/system/posix-path.js';
 
 const maxStepTextLength = 80;
@@ -75,4 +75,35 @@ export function callerHopLimit(): number {
   if (setting === undefined || setting === String(defaultCallerHops)) return defaultCallerHops;
   if (setting === String(extendedCallerHops)) return extendedCallerHops;
   throw new Error('LOADWISE_TAINT_CALL_HOPS must be 3 or 4.');
+}
+
+/**
+ * A result that carries taint: it always has the label and node of the request data it came from.
+ */
+type TracedResult = TaintResult & { label: string; sourceNode: Node };
+
+export function isTraced(result: TaintResult | undefined): result is TracedResult {
+  return !!result?.taint && result.label !== undefined && result.sourceNode !== undefined;
+}
+
+export function publicTrace(result: TracedResult, expression: Expression, checker: CheckerAdapter): Trace {
+  const type = checker.getTypeAtLocation(expression);
+  const flags = type.flags;
+  const shape =
+    flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)
+      ? 'unknown'
+      : flags & ts.TypeFlags.StringLike
+        ? 'string'
+        : flags & ts.TypeFlags.Object
+          ? 'object'
+          : 'unknown';
+  return {
+    label: result.label,
+    sourceNode: result.sourceNode,
+    sourceKind: result.sourceKind ?? 'request',
+    hops: result.hops,
+    whole: result.taint === 'whole',
+    shape,
+    steps: result.steps,
+  };
 }

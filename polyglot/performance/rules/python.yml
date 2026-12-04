@@ -71,7 +71,9 @@ rule:
         kind: function_definition
         regex: '^async\s'
         stopBy:
-          kind: function_definition
+          any:
+            - kind: function_definition
+            - kind: lambda
     - not:
         inside:
           kind: function_definition
@@ -124,7 +126,9 @@ rule:
         kind: function_definition
         regex: '^async\s'
         stopBy:
-          kind: function_definition
+          any:
+            - kind: function_definition
+            - kind: lambda
 
 ---
 id: python-fixed-regex-in-loop

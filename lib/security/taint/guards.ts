@@ -4,7 +4,7 @@
 // project syntax, so it applies the same with or without types.
 import { ts } from '../../performance/engine/compiler.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import { stringConversionOperand } from '../pg-identifier-guards.js';
+import { staticAccessPath, stringConversionOperand } from '../pg-identifier-guards.js';
 import { filenameValidation, excludedFilenameParts, excludesFilenamePart } from './filename-guard.js';
 import { sinkValidation } from './sink-alphabets.js';
 import type {
@@ -57,11 +57,14 @@ function equalityKind(operator: SyntaxKind): 'equal' | 'unequal' | undefined {
     return 'unequal';
 }
 
-// The guarded value is `name`, or `String(name)`, and nothing else.
-function createSubject(symbol: SymbolAdapter, checker: CheckerAdapter): SubjectTest {
+// The guarded value is `root[.path]`, or `String(root[.path])`, and nothing else.
+function createSubject(symbol: SymbolAdapter, path: readonly string[], checker: CheckerAdapter): SubjectTest {
   return (node) => {
     const value = unwrapExpression(stringConversionOperand(node, checker) ?? node);
-    return ts.isIdentifier(value) && checker.getSymbolAtLocation(value) === symbol;
+    const access = staticAccessPath(value);
+    if (!access || access.path.length !== path.length) return false;
+    if (checker.getSymbolAtLocation(access.root) !== symbol) return false;
+    return access.path.every((segment, index) => segment === path[index]);
   };
 }
 
@@ -129,8 +132,9 @@ function confirms(node: Expression, guard: Guard): boolean {
   if (ts.isPrefixUnaryExpression(condition) && condition.operator === ts.SyntaxKind.ExclamationToken)
     return rejects(condition.operand, guard);
   if (guard.filename) {
-    const filename = filenameValidation(condition, guard.isSubject, guard.checker);
-    if (filename !== undefined) return filename;
+    // A pattern that is not a filename shape can still close the value for the sink: a class with no
+    // path separator (see sink-alphabets), so only a confirmed filename returns early.
+    if (filenameValidation(condition, guard.isSubject, guard.checker)) return true;
   }
   return (
     isNumberCheck(condition, guard.isSubject, guard.checker) ||
@@ -361,25 +365,151 @@ function rewriteScope(declaration: Node, useBody: Node): Node {
   return ts.isParameter(current) ? current.parent : useBody;
 }
 
-// The use of `identifier` runs only after a guard pinned its value, and the value is not rewritten
+function isPathPrefix(prefix: readonly string[], full: readonly string[]): boolean {
+  return prefix.length <= full.length && prefix.every((segment, index) => segment === full[index]);
+}
+
+function accessPathPrefix(
+  node: Expression,
+): { root: Identifier; path: readonly string[]; hasDynamic: boolean } | undefined {
+  const staticPath = staticAccessPath(node);
+  if (staticPath) return { ...staticPath, hasDynamic: false };
+  let current = unwrapExpression(node);
+  const path: string[] = [];
+  let hasDynamic = false;
+  while (ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
+    if (ts.isPropertyAccessExpression(current)) {
+      path.unshift(current.name.text);
+    } else {
+      const key = ts.skipOuterExpressions(current.argumentExpression);
+      if (ts.isStringLiteralLike(key)) path.unshift(key.text);
+      else {
+        path.length = 0;
+        hasDynamic = true;
+      }
+    }
+    current = unwrapExpression(current.expression);
+  }
+  return ts.isIdentifier(current) ? { root: current, path, hasDynamic } : undefined;
+}
+
+function objectLiteralCopiesKey(source: Expression, key: string): boolean {
+  const value = unwrapExpression(source);
+  if (!ts.isObjectLiteralExpression(value)) return true;
+  return value.properties.some((property) => {
+    if (ts.isSpreadAssignment(property)) return true;
+    const name = property.name;
+    if (!name || (!ts.isIdentifier(name) && !ts.isStringLiteralLike(name))) return true;
+    return name.text === key;
+  });
+}
+
+function isObjectAssignTarget(
+  node: Node,
+  remainingForTarget: (expr: Expression) => readonly string[] | undefined,
+): boolean {
+  if (!ts.isCallExpression(node) || node.arguments.length < 2) return false;
+  const callee = unwrapExpression(node.expression);
+  if (
+    !ts.isPropertyAccessExpression(callee) ||
+    callee.name.text !== 'assign' ||
+    !ts.isIdentifier(callee.expression) ||
+    callee.expression.text !== 'Object'
+  )
+    return false;
+  const remaining = remainingForTarget(node.arguments[0]);
+  if (!remaining) return false;
+  if (!remaining.length) return true;
+  const targetKey = remaining[0];
+  return node.arguments.slice(1).some((arg) => objectLiteralCopiesKey(arg, targetKey));
+}
+
+function isPathRewritten(
+  scope: Node,
+  symbol: SymbolAdapter,
+  path: readonly string[],
+  checker: CheckerAdapter,
+): boolean {
+  if (!path.length) return isReassigned(scope, symbol, checker);
+  const aliases = new Map<SymbolAdapter, readonly string[]>();
+  (function collectAliases(node: Node): void {
+    if (ts.isVariableDeclaration(node) && ts.isIdentifier(node.name) && node.initializer) {
+      const rhs = staticAccessPath(unwrapExpression(node.initializer));
+      if (
+        rhs &&
+        rhs.path.length < path.length &&
+        checker.getSymbolAtLocation(rhs.root) === symbol &&
+        isPathPrefix(rhs.path, path)
+      ) {
+        const aliasSymbol = checker.getSymbolAtLocation(node.name);
+        if (aliasSymbol) aliases.set(aliasSymbol, path.slice(rhs.path.length));
+      }
+    }
+    ts.forEachChild(node, collectAliases);
+  })(scope);
+
+  const remainingForTarget = (expr: Expression): readonly string[] | undefined => {
+    const access = accessPathPrefix(unwrapExpression(expr));
+    if (!access) return;
+    const rootSymbol = checker.getSymbolAtLocation(access.root);
+    if (!rootSymbol) return;
+    const targetPath = rootSymbol === symbol ? path : aliases.get(rootSymbol);
+    if (!targetPath) return;
+    if (rootSymbol !== symbol && access.path.length === 0 && !access.hasDynamic) return;
+    if (access.hasDynamic) {
+      return access.path.length < targetPath.length && isPathPrefix(access.path, targetPath) ? [] : undefined;
+    }
+    return isPathPrefix(access.path, targetPath) ? targetPath.slice(access.path.length) : undefined;
+  };
+
+  const matchesGuardedPrefix = (expr: Expression): boolean => remainingForTarget(expr) !== undefined;
+
+  return !!(function visit(node: Node): boolean | undefined {
+    if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
+      const assigned = ts.isShorthandPropertyAssignment(node.parent)
+        ? checker.getShorthandAssignmentValueSymbol(node.parent)
+        : checker.getSymbolAtLocation(node);
+      if (assigned === symbol) return true;
+    }
+    if (
+      ts.isBinaryExpression(node) &&
+      node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+      node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+      matchesGuardedPrefix(node.left)
+    )
+      return true;
+    if (
+      (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+      (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
+      matchesGuardedPrefix(node.operand)
+    )
+      return true;
+    if (isObjectAssignTarget(node, remainingForTarget)) return true;
+    return ts.forEachChild(node, visit);
+  })(scope);
+}
+
+// The use of `subject` runs only after a guard pinned its value, and the value is not rewritten
 // in the function.
 function isGuardedUse(
-  identifier: Identifier,
+  subject: Expression,
   use: Node,
   checker: CheckerAdapter,
   filename?: boolean,
   sinkKind?: SinkKind,
 ): boolean {
-  const symbol = checker.getSymbolAtLocation(identifier);
+  const access = staticAccessPath(subject);
+  if (!access) return false;
+  const symbol = checker.getSymbolAtLocation(access.root);
   const declaration = symbol?.valueDeclaration;
   if (!declaration || !isStableDeclaration(declaration)) return false;
   const fn = ts.findAncestor(use, ts.isFunctionLike);
   const body = fn && 'body' in fn ? fn.body : undefined;
   if (!fn || !body) return false;
   const guard: Guard = {
-    name: identifier.text,
+    name: access.path.length ? `${access.root.text}.${access.path.join('.')}` : access.root.text,
     checker,
-    isSubject: createSubject(symbol, checker),
+    isSubject: createSubject(symbol, access.path, checker),
     filename,
     sinkKind,
   };
@@ -395,7 +525,7 @@ function isGuardedUse(
         (node) => rejects(node, guard),
       )
     )
-      return !isReassigned(rewriteScope(declaration, body), symbol, checker);
+      return !isPathRewritten(rewriteScope(declaration, body), symbol, access.path, checker);
   }
   if (
     filename &&
@@ -403,7 +533,7 @@ function isGuardedUse(
       isGuardedByCondition(use, (condition, truth) => excludesFilenamePart(condition, truth, part, guard.isSubject)),
     )
   )
-    return !isReassigned(rewriteScope(declaration, body), symbol, checker);
+    return !isPathRewritten(rewriteScope(declaration, body), symbol, access.path, checker);
   return false;
 }
 

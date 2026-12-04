@@ -6,7 +6,8 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { constInitializer, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isClosedAnchoredRegex, isValidation } from '../pg-identifier-guards.js';
-import type { Expression } from 'typescript';
+import { onlyRegexCalls } from './filename-guard.js';
+import type { Expression, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter, SinkKind } from '../../shared/types.js';
 
 // Shell metacharacters, quotes, globs, whitespace (argument splitting) and cmd.exe's `^`.
@@ -15,10 +16,24 @@ const shellSyntax = ' \t\r\n\v\f;&|`$()<>\\\'"*?[]{}~!#^';
 const ldapFilterSyntax = '*()\\\0';
 // Calls and template literals in evaluated code.
 const codeSyntax = '()`';
-const sinkSyntax: Partial<Record<SinkKind, string>> = { shell: shellSyntax, ldap: ldapFilterSyntax, code: codeSyntax };
+// A value stored in application-wide state has no syntax: any readable anchored allowlist bounds it.
+// Path separators, drive colon and NUL: without them a value stays one path segment, so it cannot
+// leave the directory it is appended to (a lone `..` names a directory, not a file).
+const pathSyntax = '/\\:\0';
+// Whitespace, quotes, brackets, parentheses, operators, union, attribute and variable markers start
+// new expression or operator syntax.
+const xpathSyntax = ' \t\r\n\v\f\'"[]()/@=|<>$,*!:';
+const sinkSyntax: Partial<Record<SinkKind, string>> = {
+  shell: shellSyntax,
+  ldap: ldapFilterSyntax,
+  code: codeSyntax,
+  'trust-boundary': '',
+  path: pathSyntax,
+  xpath: xpathSyntax,
+};
 // Sinks whose listed syntax is complete, so a single class that leaves it out closes the value even
 // with a dot or a space. Evaluated code has more syntax than its list (property access, operators).
-const singleClassSinks = new Set<SinkKind>(['shell', 'ldap']);
+const singleClassSinks = new Set<SinkKind>(['shell', 'ldap', 'trust-boundary', 'path', 'xpath']);
 
 // `^[class]+$`, `^[class]*$` or `^[class]{n,m}$`, with no flag other than `i`.
 const singleClassPattern = /^\/\^\[([^\]^][^\]]*)\](?:[+*]|\{\d+(?:,\d*)?\})\$\/i?$/;
@@ -130,21 +145,44 @@ function sourceAllows(source: string, forbidden: string): boolean | undefined {
   return false;
 }
 
+function immutableRegexLiteral(node: Expression, checker: CheckerAdapter): Expression | undefined {
+  let pattern = unwrapExpression(node);
+  if (!ts.isIdentifier(pattern)) return ts.isRegularExpressionLiteral(pattern) ? pattern : undefined;
+  const declaration: VariableDeclaration | undefined = checker
+    .getSymbolAtLocation(pattern)
+    ?.declarations?.find(ts.isVariableDeclaration);
+  if (!declaration || !(declaration.parent.flags & ts.NodeFlags.Const) || !onlyRegexCalls(declaration)) return;
+  pattern = constInitializer(pattern, checker) ?? pattern;
+  return ts.isRegularExpressionLiteral(pattern) ? pattern : undefined;
+}
+
 /**
  * Whether an allowlist pattern closes the value for `sinkKind`: a closed anchored pattern, and for a
- * sink with listed syntax, one that can match none of that syntax (for shell and LDAP sinks, also a
- * single class the closed check rejects).
+ * sink with listed syntax, one that can match none of that syntax (for shell, LDAP and trust-boundary
+ * sinks, also a single class the closed check rejects).
  */
 function closesForSink(node: Expression, sinkKind: SinkKind | undefined, checker: CheckerAdapter): boolean {
   const forbidden = sinkKind && sinkSyntax[sinkKind];
-  if (!forbidden) return isClosedAnchoredRegex(node, checker);
-  let pattern = unwrapExpression(node);
-  if (ts.isIdentifier(pattern)) pattern = constInitializer(pattern, checker) ?? pattern;
-  if (!ts.isRegularExpressionLiteral(pattern)) return false;
+  if (!sinkKind || forbidden === undefined) return isClosedAnchoredRegex(node, checker);
+  const pattern = immutableRegexLiteral(node, checker);
+  if (!pattern || !ts.isRegularExpressionLiteral(pattern)) return false;
   const literal = pattern.text;
   const readable =
     isClosedAnchoredRegex(pattern, checker) || (singleClassSinks.has(sinkKind) && singleClassPattern.test(literal));
-  return readable && sourceAllows(literal.slice(1, literal.lastIndexOf('/')), forbidden) === false;
+  if (!readable || sourceAllows(literal.slice(1, literal.lastIndexOf('/')), forbidden) !== false) return false;
+  return sinkKind !== 'path' || matchesNoDotSegment(literal);
+}
+
+// A lone `.` or `..` is a path segment that climbs or stays, so `path.join(base, '..')` escapes one
+// level. A pattern that cannot be built, or that matches either, does not close the value.
+function matchesNoDotSegment(literal: string): boolean {
+  const flagStart = literal.lastIndexOf('/');
+  try {
+    const pattern = new RegExp(literal.slice(1, flagStart), literal.slice(flagStart + 1).replaceAll(/[gy]/g, ''));
+    return !pattern.test('.') && !pattern.test('..');
+  } catch {
+    return false;
+  }
 }
 
 // Whether a schema `pattern(regex, options)` call keeps the allowlist meaning: no options, a name or

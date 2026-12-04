@@ -262,7 +262,10 @@ test('the missing-package note says source models are recognised at reduced prec
   for (const packageName of ['mongoose', 'sequelize', 'drizzle-orm']) {
     assert.match(formatMissingPackagesNote(packageName), /reduced precision from model definitions in the source/);
   }
-  assert.match(formatMissingPackagesNote('pg'), /were skipped/);
+  for (const packageName of ['pg', 'ioredis', 'redis', 'knex', 'kysely']) {
+    assert.match(formatMissingPackagesNote(packageName), /reduced precision from client construction in the source/);
+  }
+  assert.match(formatMissingPackagesNote('mysql2'), /were skipped/);
 });
 
 test('A decorator outside the Nest injection list on a parameter does not break the fallback', () => {

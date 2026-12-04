@@ -1,5 +1,6 @@
 import { ts } from '../engine/compiler.js';
 import { modelFallbackInPackages } from '../models/index.js';
+import { importedClient } from '../models/client-imports.js';
 import type { Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter, TypeAdapter } from '../../shared/types.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
@@ -56,7 +57,11 @@ function createPackageTypeChecker(checker: CheckerAdapter) {
       type = checker.getTypeAtLocation(node);
       nodeTypes.set(node, type);
     }
-    return typeFromPackage(type, packages, typeNames);
+    if (typeFromPackage(type, packages, typeNames)) return true;
+    // An unresolved type: the driver's package may be missing, so recognise the client from source.
+    if (!(type.flags & ts.TypeFlags.Any)) return false;
+    const client = importedClient(node, checker);
+    return !!client && packages.includes(client.packageName) && (!typeNames || typeNames.includes(client.typeName));
   };
 }
 

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -55,13 +56,33 @@ test('runGit writes input to stdin', (t) => {
   assert.equal(result.stdout.trim(), 'ce013625030ba8dba906f756967f9e9ca394464a');
 });
 
-test('runGit fails with an error when output exceeds maxBuffer', (t) => {
-  const repository = temporaryRepository(t);
-  const result = runGit(repository, ['hash-object', '--stdin'], { input: 'hello\n', maxBuffer: 4 });
+test('runGit fails with an error when output exceeds maxBuffer', () => {
+  // Node kills git on overflow, but Git for Windows' cmd\git.exe launcher dies without its real git child, which
+  // can still hold its -C directory open. Removing a temporary directory then fails with EPERM, so this test
+  // runs in the system temporary directory, which it never removes; hash-object --stdin needs no repository.
+  const result = runGit(os.tmpdir(), ['hash-object', '--stdin'], { input: 'hello\n', maxBuffer: 4 });
   // git can exit cleanly before Node stops it, so the exit status is racy; the buffer error is not.
   assert.equal(result.ok, false);
   assert.equal(result.notFound, false);
   assert.equal(errorCode(result.error), 'ENOBUFS');
+});
+
+test('runGit ends the whole git process tree when it times out', { skip: process.platform !== 'win32' }, (t) => {
+  const directory = temporaryDirectory(t);
+  // A sleep length no other process uses identifies the command line of the processes this test starts.
+  const marker = `sleep ${30 + (process.pid % 1000) / 1000}`;
+  const result = runGit(directory, ['-c', `alias.hang=!${marker}`, 'hang'], { useCwd: true, timeoutMs: 1000 });
+  assert.equal(errorCode(result.error), 'ETIMEDOUT');
+  const survivors = spawnSync(
+    'powershell',
+    [
+      '-NoProfile',
+      '-Command',
+      `(Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${marker}*' } | Measure-Object).Count`,
+    ],
+    { encoding: 'utf8', windowsHide: true },
+  );
+  assert.equal(survivors.stdout.trim(), '0');
 });
 
 test('runGit marks a missing git binary as notFound with empty output', (t) => {

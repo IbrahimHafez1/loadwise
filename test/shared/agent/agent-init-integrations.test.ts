@@ -692,6 +692,31 @@ test('the Codex TOML edit keeps CRLF line endings and is idempotent in a CRLF fi
   assert.equal(read(root, '.codex/config.toml'), config);
 });
 
+test('--mcp off keeps the Codex config.toml when the loadwise table was its only content', (context) => {
+  const project = installedProject(context, { folders: ['.codex'] });
+  const { root } = project;
+  assert.equal(init(project).status, 0);
+  assert.match(read(root, '.codex/config.toml'), /^\[mcp_servers\.loadwise\]\n/);
+  assert.equal(init(project, '--mcp', 'off').status, 0);
+  assert.equal(read(root, '.codex/config.toml'), '');
+});
+
+test('--mcp off keeps comments and other Codex tables byte-for-byte', (context) => {
+  const project = installedProject(context, { folders: ['.codex'] });
+  const { root } = project;
+  const config = '# my settings\nmodel = "gpt-test" # inline\n\n[mcp_servers.other]\n# keep me\ncommand = "other"\n';
+  fs.writeFileSync(path.join(root, '.codex/config.toml'), config);
+  assert.equal(init(project).status, 0);
+  assert.equal(init(project, '--mcp', 'off').status, 0);
+  assert.equal(read(root, '.codex/config.toml'), config);
+
+  const commentOnly = '# only a comment\n';
+  fs.writeFileSync(path.join(root, '.codex/config.toml'), commentOnly);
+  assert.equal(init(project).status, 0);
+  assert.equal(init(project, '--mcp', 'off').status, 0);
+  assert.equal(read(root, '.codex/config.toml'), commentOnly);
+});
+
 test('CLINE_MCP_SETTINGS_PATH is used only when it is an absolute path', (context) => {
   const project = installedProject(context, { folders: ['.clinerules'] });
   const settings = '.cline/data/settings/cline_mcp_settings.json';

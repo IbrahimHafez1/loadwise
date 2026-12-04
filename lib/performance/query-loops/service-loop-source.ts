@@ -2,6 +2,8 @@ import { ts } from '../engine/compiler.js';
 import { packageSchemaDelegates } from '../schema/prisma-owners.js';
 import { declaredTypeNode, unchangedConstant } from '../collections/collection-bindings.js';
 import { consumesPrismaQuery, isGeneratedPrismaFile } from '../orm/prisma.js';
+import { hasInheritedSequelizeScopedRead } from '../models/index.js';
+import { identifiersByName } from '../request/phase5-ast.js';
 import { resolveImportedBinding } from '../../shared/analysis/ast-semantics.js';
 import type { CallExpression, Expression, Identifier, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
@@ -80,4 +82,54 @@ function provenSourcePrismaRead(
   );
 }
 
-export { provenSourcePrismaRead };
+function isAwaitedFindOne(access: PropertyAccessExpression): boolean {
+  const call = access.parent;
+  return (
+    access.name.text === 'findOne' &&
+    ts.isCallExpression(call) &&
+    call.expression === access &&
+    ts.isAwaitExpression(call.parent)
+  );
+}
+
+// Const prevents rebinding, but even other method calls on the scope can change its behavior.
+function unmodifiedScope(expression: Expression, checker: CheckerAdapter): Expression | undefined {
+  const receiver = ts.skipOuterExpressions(expression);
+  if (!ts.isIdentifier(receiver)) return receiver;
+  const constant = unchangedConstant(receiver, checker);
+  if (!constant || !ts.isMethodDeclaration(constant.scope) || !constant.scope.body) return;
+  const symbol = checker.getSymbolAtLocation(receiver);
+  if (!symbol) return;
+  const references = identifiersByName(constant.scope.body).get(receiver.text) ?? [];
+  for (const reference of references) {
+    if (reference === constant.binding.name || checker.getSymbolAtLocation(reference) !== symbol) continue;
+    const member = reference.parent;
+    if (!ts.isPropertyAccessExpression(member) || member.expression !== reference || !isAwaitedFindOne(member)) return;
+  }
+  return ts.skipOuterExpressions(constant.binding.initializer);
+}
+
+// This proves the method body when it runs on its declaring class. The caller must separately prove
+// it is invoked on that class, since inherited calls can dispatch scope and findOne on a subclass.
+function provenSourceSequelizeScopeRead(
+  call: CallExpression,
+  access: PropertyAccessExpression,
+  checker: CheckerAdapter,
+): boolean {
+  if (!isAwaitedFindOne(access)) return false;
+  const scope = unmodifiedScope(access.expression, checker);
+  if (!scope || !ts.isCallExpression(scope) || !ts.isPropertyAccessExpression(scope.expression)) return false;
+  const { expression: receiver, name } = scope.expression;
+  if (receiver.kind !== ts.SyntaxKind.ThisKeyword || name.text !== 'scope') return false;
+  const method = ts.findAncestor(scope, ts.isFunctionLike);
+  return (
+    !!method &&
+    ts.isMethodDeclaration(method) &&
+    ts.findAncestor(call, ts.isFunctionLike) === method &&
+    (ts.getCombinedModifierFlags(method) & ts.ModifierFlags.Static) !== 0 &&
+    ts.isClassDeclaration(method.parent) &&
+    hasInheritedSequelizeScopedRead(method.parent, checker)
+  );
+}
+
+export { provenSourcePrismaRead, provenSourceSequelizeScopeRead };

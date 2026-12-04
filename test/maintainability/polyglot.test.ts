@@ -56,6 +56,17 @@ test(
   },
 );
 
+test('maintainability reports the cause when ast-grep skips a large Go file', nativeOnly, async (context) => {
+  const { root, files, write } = fixture(context);
+  // ast-grep skips a file only when both its byte count and line count exceed its limits.
+  write('generated.go', 'package demo\n' + '// generated filler\n'.repeat(201_000));
+  const { findings, unparsable } = await analyzePolyglot({ root, files });
+  assert.deepEqual(findings, []);
+  assert.deepEqual(unparsable, [
+    { file: 'generated.go', parseError: 'generated.go: The file exceeds the Go parser size limit.' },
+  ]);
+});
+
 test('Python debugger calls in the alternatives to a script guard still run on import', nativeOnly, async (context) => {
   const { root, files, write } = fixture(context);
   write(
@@ -199,6 +210,19 @@ test('polyglot parameter counts use the caller-visible signature threshold', nat
   write('Interface.cs', 'interface Boundary { void Skip(int a,int b,int c,int d,int e,int f); }\n');
   write('interface.go', 'package service\ntype Boundary interface { Skip(a,b,c,d,e,f int) }\n');
   write('interface.rs', 'trait Boundary {fn skip(&self, a:i32,b:i32,c:i32,d:i32,e:i32,f:i32);}\n');
+  const sixRustParameters = '(a:i32,b:i32,c:i32,d:i32,e:i32,f:i32) {}\n';
+  write(
+    'ffi.rs',
+    [
+      'pub extern "C" fn skip_extern' + sixRustParameters,
+      'pub unsafe extern "system" fn Java_app_Native_skip' + sixRustParameters,
+      '#[no_mangle]\n// exported\npub fn skip_no_mangle' + sixRustParameters,
+      '#[unsafe(no_mangle)]\n#[inline]\npub fn skip_unsafe_no_mangle' + sixRustParameters,
+      '#[export_name = "skip"]\npub fn skip_export_name' + sixRustParameters,
+      '#[inline]\npub fn report' + sixRustParameters,
+      '#[no_mangle]\npub fn exported() {}\nstruct Gap;\npub fn after_gap' + sixRustParameters,
+    ].join(''),
+  );
 
   const { findings } = await analyzePolyglot({ root, files });
   assert.deepEqual(
@@ -211,6 +235,8 @@ test('polyglot parameter counts use the caller-visible signature threshold', nat
       ['Service.cs', 4],
       ['Service.java', 4],
       ['doc_plain.java', 2],
+      ['ffi.rs', 12],
+      ['ffi.rs', 16],
       ['nested_fn.rs', 2],
       ['service.go', 4],
       ['service.py', 3],

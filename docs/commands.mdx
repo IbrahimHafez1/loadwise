@@ -40,7 +40,7 @@ Run `loadwise check --help` for scan options and `loadwise fix --help` for edit 
 
 **Exit codes:** **0** passed, **1** a checker met its exit threshold, **2** invalid input or configuration in any checker, a checker that produced no result, or a scan that skipped a file. A JavaScript or TypeScript file that does not parse, or whose analysis fails, is skipped while every other file is still reported; it is named on stderr and in a `skippedFiles` array of `{ file, reason }` in `--json` output (also with `--fix` and `--write-baseline`). `check` keeps that checker's findings, marks its SARIF run as not successful and emits a GitHub warning for each skipped file. A file that exists but cannot be read (the schema snapshot, `package.json`, a review directive) prints a note on stderr; an absent file stays silent.
 
-**Projects and workspaces.** The source checkers use the directory's `tsconfig.json` or `jsconfig.json`. Without one, `check` looks for workspace packages (`package.json` `workspaces`, `pnpm-workspace.yaml` or `lerna.json`) and checks each one's config in one report, grouped per package. A package with a `package.json` and no config has its JavaScript and TypeScript sources inferred from the project inventory and checked with ES2022 and NodeNext defaults; a package whose TypeScript sits under a sub-folder's own `tsconfig.json` still needs a config at its root. When performance and reliability are selected together, they share a type-check unless a baseline is being written. A complete text scan with automatic fixes prints a scoped `loadwise fix` preview command when the fix command supports the scan filters. For specialized filters, review the individual findings and their checker-specific fix commands.
+**Projects and workspaces.** The source checkers use the directory's `tsconfig.json` or `jsconfig.json`. Without one, `check` looks for workspace packages (`package.json` `workspaces`, `pnpm-workspace.yaml` or `lerna.json`) and checks each one's config in one report, grouped per package. When the root has a config that leaves some workspace packages out, such as a root `jsconfig.json` excluding `packages`, those packages are checked beside it the same way. A root config that lists every package or uses project references is checked on its own, and so is any root config under `--watch`. A package with a `package.json` and no config has its JavaScript and TypeScript sources inferred from the project inventory and checked with ES2022 and NodeNext defaults; a package split into `admin/` and `server/` folders with their own configs is checked through those configs, and any other package whose TypeScript sits under a sub-folder's own `tsconfig.json` still needs a config at its root. When performance and reliability are selected together, they share a type-check unless a baseline is being written. A complete text scan with automatic fixes prints a scoped `loadwise fix` preview command when the fix command supports the scan filters. For specialized filters, review the individual findings and their checker-specific fix commands.
 
 **Terminal watch.** Run `loadwise check --watch` with the same checker, configuration and workspace options as an ordinary check. It groups rapid changes and runs one refresh at a time. Each result replaces the earlier snapshot, including findings removed by a file deletion. JSON writes one report per line, including `_coverage` when a checker is incomplete or inapplicable. Direct redirection to a regular file does not trigger a refresh. If another process writes the watch output, place its output file outside the watched directory. A failed refresh with no report writes a `watchError` object and waits for the next change. Use Ctrl+C to stop. The exit code reflects the latest refresh, or is 2 if a pending refresh was canceled. Watch supports text and JSON output. Git change filters, `--review` and `--write-baseline` are unavailable in watch mode.
 
@@ -63,9 +63,38 @@ If watch cannot confirm that a checker tree stopped, it reports an error and exi
 
 **Crash reporting.** Loadwise sends no crash reports by default. To opt in, put `--report-crashes` before a direct command, as in `npx loadwise --report-crashes perf`, or with `check`, as in `npx loadwise check --report-crashes`. You can also set `LOADWISE_CRASH_REPORTS=1` (or `true`), which also applies to child checkers spawned by `check`. Setting `LOADWISE_SENTRY_DSN` also opts in and sends reports to that Sentry DSN instead; a malformed DSN sends nothing. Loadwise excludes errors it recognizes as normal usage or configuration failures (though some command-specific argument errors can still be reported). The report holds the Loadwise version, the command name, the Node.js version and platform, whether it ran in CI, the error type and stack frames inside the Loadwise package; it leaves out the error message. Without opt-in, an unexpected error prints how to enable reporting. Either way, the command exits 2.
 
-**Memory.** On large projects the checkers run with a larger Node memory limit, 60% of the machine's memory, at least 4096 MB and at most 16384 MB (never below Node's own default). A `--max-old-space-size` you set in `NODE_OPTIONS` is never overridden. Direct runs of `loadwise perf`, `loadwise rel`, `loadwise maint`, `loadwise sec` and `loadwise a11y` re-launch once when needed to apply the limit. If a checker still runs out of memory, `check` names it and the limit it had, tells you to raise it with `NODE_OPTIONS=--max-old-space-size=<megabytes>`, and exits 2. The native engine (`--engine native`) uses much less memory on most projects.
+**Memory.** On large projects the checkers run with a larger Node memory limit, 60% of the machine's memory, at least 4096 MB and at most 16384 MB (never below Node's own default). A `--max-old-space-size` you set in `NODE_OPTIONS` is never overridden. Direct runs of `loadwise perf`, `loadwise rel`, `loadwise maint`, `loadwise sec` and `loadwise a11y` re-launch once when needed to apply the limit. If a checker still runs out of memory, `check` names it and the limit it had, tells you to raise it with `NODE_OPTIONS=--max-old-space-size=<megabytes>`, and exits 2. The native engine (`--engine native`) uses much less memory on most projects. A single config whose root files hold more than about 24 MB of source is analysed in several batches, grouped by package directory, instead of one program. A one-line note names the config and the batch count, `--json` output lists it in `batchedConfigs` (`{ config, batches }`) and SARIF carries a note-level notification. Cross-file findings between batches may be missing; the exit code is not affected, and project-wide schema-tooling advisories stay at their normal level for that config.
 
 Set `LOADWISE_MAINT_WORKERS` to a positive integer to limit maintainability analysis on a memory-constrained runner. Set it to `1` to scan in the main thread. When the variable is unset or empty, the scan permits up to eight workers, subject to available parallelism.
+
+## Node.js API
+
+The `loadwise` package exports a typed `scan()` function for read-only checks from Node.js code:
+
+```js
+import { scan } from 'loadwise';
+
+const result = await scan({ directory: './app', checkers: ['performance'] });
+if (result.status === 'invalid-input') throw new Error(result.notes);
+for (const finding of result.report?.performance?.findings ?? []) {
+  console.log(finding.ruleId, finding.file, finding.line);
+}
+if (result.status === 'incomplete') console.error(result.notes);
+```
+
+`scan()` runs `loadwise check --json` from the same package in a child process, using the current Node.js executable. It accepts these options, all optional:
+
+- `directory`: the project to scan. Defaults to the caller's working directory.
+- `checkers`: checker names or their short aliases, such as `performance` or `perf`. Passed as `--only`.
+- `config`: a configuration file, resolved relative to `directory`.
+- `workspace`: a list of workspace selectors, each passed as `--workspace`.
+- One Git scope: `staged`, `uncommitted` (booleans), or `changedSince` (a ref). Combining them returns `invalid-input`, as the CLI rejects the combination.
+
+The function has no options for fixes, baselines or reviews. `report` holds the checker results and `_coverage` in the same format as `loadwise check --json`, and `notes` holds the CLI's stderr. Check `status` before relying on the findings:
+
+- `complete`: every selected checker returned a report, or `_coverage` marks it `not-applicable`. `exitCode` is `0`, or `1` when a checker met its exit threshold.
+- `incomplete`: the CLI exited with code 2, or a selected checker has no report and is not marked `not-applicable`. For example, a source checker with no project configuration can leave its report `null` while `exitCode` is `0`. The result keeps the exit code, any report the CLI printed and the notes. When the CLI printed no JSON or unreadable JSON, `report` is `null` and `exitCode` is `2`.
+- `invalid-input`: the options have the wrong types, `directory` is not an existing directory, or the CLI printed no report and rejects the arguments or configuration. `exitCode` is `2` and `notes` explains the problem.
 
 ## Shell completion
 

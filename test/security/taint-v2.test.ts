@@ -526,3 +526,112 @@ test('reassigning a let object with a value of unknown fields taints every field
   const body = 'let record = { other: String(req.query.o) }; record = req.body; exec(record.name);';
   assert.equal(routeLines(body, 'command-injection').length, 1);
 });
+
+test('a segment allowlist test with an early return or throw closes a path sink', () => {
+  const guard = (check: string, exit: string, read = "fs.readFileSync('/data/' + name)") =>
+    `const name = String(req.query.name); if (${check}) { ${exit} } ${read};`;
+  const segment = '/^[a-zA-Z0-9 _#~-]+$/';
+  assert.equal(routeLines(guard(`!${segment}.test(name)`, 'return;'), 'path-traversal').length, 0);
+  assert.equal(routeLines(guard(`!${segment}.test(name)`, "throw new Error('bad');"), 'path-traversal').length, 0);
+  assert.equal(
+    routeLines(guard(`!${segment}.test(name)`, 'res.status(400).end(); return;'), 'path-traversal').length,
+    0,
+  );
+  // Negative: a class that admits a path separator, drive colon, or lone dot segment, a mutated regex, a guard that does not stop the flow, a mismatched check.
+  assert.equal(routeLines(guard('!/^[a-zA-Z0-9 _.#~-]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
+  assert.equal(routeLines(guard('!/^[a-z0-9_./-]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
+  assert.equal(routeLines(guard('!/^[\\w:]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
+  assert.equal(
+    routeLines(
+      "const name = String(req.query.name); const pattern = /^[a-z]+$/; pattern.compile('^.*$'); if (!pattern.test(name)) { return; } fs.readFileSync('/data/' + name);",
+      'path-traversal',
+    ).length,
+    1,
+  );
+  assert.equal(routeLines(guard(`!${segment}.test(name)`, 'console.log(1);'), 'path-traversal').length, 1);
+  assert.equal(routeLines(guard(`${segment}.test(name)`, 'return;'), 'path-traversal').length, 1);
+});
+
+test('a joi pattern validation closes an XPath sink only when it leaves out quotes', () => {
+  const preamble = ["import * as xpath from 'xpath';", "import * as joi from 'joi';"];
+  const validated = (pattern: string) =>
+    `const { error, value } = joi.string().pattern(${pattern}).required().validate(String(req.query.name)); if (error) { return; } xpath.select("//user[name='" + value + "']", doc);`;
+  assert.equal(routeLines(validated('/^[a-zA-Z0-9_.%~-]+$/'), 'xpath-injection', preamble).length, 0);
+  assert.equal(routeLines(validated("/^[a-zA-Z0-9_.%~'-]+$/"), 'xpath-injection', preamble).length, 1);
+  assert.equal(routeLines(validated('/^[\\w ]+$/'), 'xpath-injection', preamble).length, 1);
+  assert.equal(routeLines(validated('/[a-z]+/'), 'xpath-injection', preamble).length, 1);
+});
+
+test('GraphQL resolver: the parent parameter is not a source, only args is', () => {
+  const code = [
+    "import { exec } from 'node:child_process';",
+    'export const resolvers = {',
+    '  Query: {',
+    '    parentOnly: (root: string, args: { id: string }) => {',
+    '      exec(root);',
+    '    },',
+    '    fromArgs: (root: { id: string }, args: { cmd: string }) => {',
+    '      exec(args.cmd);',
+    '    },',
+    '  },',
+    '};',
+    'export function runIn(root: string, args: string) {',
+    '  exec(root + args);',
+    '}',
+    'export const runWith = (root: string, args: { cmd: string }) => {',
+    '  exec(args.cmd);',
+    '};',
+  ].join('\n');
+  const findings = secRules(code).filter((f) => f.ruleId === 'command-injection' && !f.contextual);
+  assert.deepEqual(
+    findings.map((f) => f.line),
+    [8],
+  );
+});
+
+test('taint guards recognise allowlist and equality checks on stable member expressions', () => {
+  const guarded = [
+    "import { exec } from 'node:child_process';",
+    "const allowedDirs = ['logs', 'tmp'];",
+    "const allowedThemes = new Set(['light', 'dark']);",
+    'app.get("/a", (req, res) => {',
+    '  if (allowedDirs.includes(req.query.dir as string)) exec(`ls ${req.query.dir}`);',
+    '  if (req.query.dir === "logs") exec(`ls ${req.query.dir}`);',
+    '  if (allowedThemes.has(req.body.theme)) app.locals.theme = req.body.theme;',
+    '  if (!allowedThemes.has(req.body.theme2)) return res.status(400).end();',
+    '  app.locals.theme2 = req.body.theme2;',
+    '  if (req.body.theme3 === "dark") app.locals.theme3 = req.body.theme3;',
+    '  if (allowedDirs.includes(req.query.dir as string)) { req.user = "alice"; exec(`ls ${req.query.dir}`); }',
+    '  if (allowedDirs.includes(req.query.dir as string)) { let copy = req.query.dir; copy = "other"; exec(`ls ${req.query.dir}`); }',
+    '  if (allowedDirs.includes(req.query.dir as string)) { Object.assign(req.query, { other: "x" }); exec(`ls ${req.query.dir}`); }',
+    '  res.end();',
+    '});',
+    'app.get("/bad", (req, res) => {',
+    '  if (allowedDirs.includes(req.query.dir as string)) exec(`ls ${req.query.other}`);',
+    '  if (allowedDirs.includes(req.query.dir as string)) {',
+    '    req.query.dir = req.body.x;',
+    '    exec(`ls ${req.query.dir}`);',
+    '  }',
+    '  if (allowedDirs.includes(req.query.dir as string)) {',
+    '    const alias = req.query;',
+    '    alias.dir = req.body.x;',
+    '    exec(`ls ${req.query.dir}`);',
+    '  }',
+    '  if (allowedDirs.includes(req.query.dir as string)) {',
+    '    req.query[req.body.key] = req.body.x;',
+    '    exec(`ls ${req.query.dir}`);',
+    '  }',
+    '  res.end();',
+    '});',
+  ].join('\n');
+  const findings = secRules(guarded);
+  const commandFindings = findings.filter((finding) => finding.ruleId === 'command-injection' && !finding.contextual);
+  const trustFindings = findings.filter(
+    (finding) => finding.ruleId === 'trust-boundary-violation' && !finding.contextual,
+  );
+  assert.deepEqual(
+    commandFindings.map((finding) => finding.line),
+    [17, 20, 25, 29],
+  );
+  assert.deepEqual(trustFindings, []);
+});

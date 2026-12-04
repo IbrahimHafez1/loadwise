@@ -330,12 +330,14 @@ export type SinkKind =
   | 'url'
   | 'redirect'
   | 'path'
+  | 'xpath'
   | 'archive-path'
   | 'html'
   | 'header'
   | 'proto-key'
   | 'mass-assignment'
-  | 'template';
+  | 'template'
+  | 'trust-boundary';
 
 /** One hop of a trace from the source to the sink. */
 export interface TraceStep {
@@ -392,11 +394,30 @@ interface SummaryState {
   index: number;
 }
 
+/** An instance created in view (`new Box(x)`), whose `this` a getter or field read refers to. */
+export interface TaintInstance {
+  classNode: ts.ClassLikeDeclaration;
+  creation: ts.NewExpression;
+}
+
+/**
+ * The call whose arguments `fn`'s parameters read, and the call it runs inside when that one is
+ * pinned too (a constructor run by the closure creator that `outer` names).
+ */
+export interface TaintDefaultCall {
+  fn: ts.Node;
+  call: ts.CallExpression | ts.NewExpression;
+  outer?: TaintDefaultCall;
+}
+
 export interface TaintState {
   sinkKind: SinkKind;
   hops: number;
   summary?: SummaryState;
-  defaultCall?: { fn: ts.Node; call: ts.CallExpression };
+  defaultCall?: TaintDefaultCall;
+  instance?: TaintInstance;
+  /** A function whose own parameters a return summary already covered, so they read as clean. */
+  closure?: ts.SignatureDeclaration;
 }
 
 /** The internal result of resolving an expression, before it becomes a public Trace. */
@@ -456,6 +477,12 @@ export interface SkippedFile {
   reason: string;
 }
 
+/** A config too large for one program, analysed in several; findings across batches may be missing. */
+export interface BatchedConfig {
+  config: string;
+  batches: number;
+}
+
 /** A monorepo package whose files are reported together. */
 export interface PackageScope {
   name: string;
@@ -466,6 +493,7 @@ export interface ScanResult {
   scannedFiles: number;
   findings: Finding[];
   skippedFiles?: SkippedFile[];
+  batchedConfigs?: BatchedConfig[];
   packages?: PackageScope[];
 }
 

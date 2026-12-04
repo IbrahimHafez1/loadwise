@@ -119,6 +119,147 @@ test('jwt-decode-for-auth is contextual outside auth code and silent for verifie
   assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
 });
 
+test('jwt-decode-for-auth treats housekeeping reads under a complete token payload like top-level ones', () => {
+  const { typed, untyped } = lintBothWays(
+    [
+      "import jwt from 'jsonwebtoken';",
+      'export function keyForToken(token: string, keys: any[]) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  if (!decoded?.header?.kid || !decoded.payload) throw new Error("invalid");',
+      '  return keys.find((key) => key.kid === decoded.header.kid);',
+      '}',
+      'export function expiredCompleteToken(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  if (!decoded) return true;',
+      '  return decoded.payload.exp < Date.now() / 1000;',
+      '}',
+      'export function completeRole(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  return decoded.payload.role;',
+      '}',
+      'export function payloadOnlyChecked(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  return !decoded.payload;',
+      '}',
+    ].join('\n'),
+    jwtTypes,
+  );
+  assert.deepEqual(summary(typed, 'jwt-decode-for-auth'), [
+    [13, true],
+    [17, true],
+  ]);
+  assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
+});
+
+test('jwt-decode-for-auth reports an unverified expiry that decides access in an auth function', () => {
+  const { typed, untyped } = lintBothWays(
+    [
+      "import jwt from 'jsonwebtoken';",
+      'export function isAuthenticated(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  return decoded.payload.exp > Date.now() / 1000;',
+      '}',
+      'export function authenticate(req, res, next) {',
+      '  const decoded = jwt.decode(req.headers.authorization) as any;',
+      '  if (!decoded || decoded.exp < Date.now() / 1000) return res.sendStatus(401);',
+      '  next();',
+      '}',
+      'export const authorized = (token: string) => (jwt.decode(token) as any)?.exp > Date.now() / 1000;',
+      'export function authExpiresAt(token: string) {',
+      '  const decoded = jwt.decode(token, { complete: true }) as any;',
+      '  const expiresAt = decoded.payload.exp * 1000;',
+      '  return { kid: decoded.header.kid, expiresAt };',
+      '}',
+      'export function authenticateVerified(req, res, next) {',
+      '  const decoded = jwt.decode(req.headers.authorization, { complete: true }) as any;',
+      '  if (decoded.payload.exp < Date.now() / 1000) return res.sendStatus(401);',
+      '  jwt.verify(req.headers.authorization, process.env.SECRET);',
+      '  next();',
+      '}',
+      'export function authenticateNestedVerified(token: string) {',
+      '  const decoded = jwt.decode(token) as any;',
+      '  if (decoded) {',
+      '    if (decoded.exp < Date.now() / 1000) return false;',
+      '  }',
+      '  jwt.verify(token, process.env.SECRET);',
+      '  return true;',
+      '}',
+    ].join('\n'),
+    jwtTypes,
+  );
+  assert.deepEqual(summary(typed, 'jwt-decode-for-auth'), [
+    [3, false],
+    [7, false],
+    [11, false],
+  ]);
+  assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
+});
+
+test('jwt-decode-for-auth keeps a browser jwt-decode expiry check quiet but reports a server decode', () => {
+  const browserFindings = lint(
+    [
+      "import { Injectable } from '@angular/core';",
+      "import { jwtDecode } from 'jwt-decode';",
+      '@Injectable()',
+      'export class AuthService {',
+      '  isAuthenticated(token: string) {',
+      '    return jwtDecode<{ exp: number }>(token).exp > Date.now() / 1000;',
+      '  }',
+      '  canActivate(token: string) {',
+      '    const decoded = jwtDecode<{ exp: number }>(token);',
+      '    if (decoded.exp < Date.now() / 1000) return false;',
+      '    return true;',
+      '  }',
+      '}',
+    ].join('\n'),
+    {
+      ...jwtTypes,
+      'node_modules/@angular/core/index.d.ts': 'export declare function Injectable(): ClassDecorator;',
+      'node_modules/jwt-decode/index.d.ts': 'export declare function jwtDecode<T = any>(token: string): T;',
+    },
+  );
+  assert.deepEqual(summary(browserFindings, 'jwt-decode-for-auth'), []);
+
+  const serverFindings = lint(
+    [
+      "import { jwtDecode } from 'jwt-decode';",
+      "import jwt from 'jsonwebtoken';",
+      'export class ServerAuthService {',
+      '  canActivate(token: string) {',
+      '    const decoded = jwtDecode<{ exp: number }>(token);',
+      '    if (decoded.exp < Date.now() / 1000) return false;',
+      '    return true;',
+      '  }',
+      '  authenticateServer(token: string) {',
+      '    return (jwt.decode(token) as any).exp > Date.now() / 1000;',
+      '  }',
+      '  authenticateNestedHelper(token: string) {',
+      '    const decoded = jwt.decode(token) as any;',
+      '    function unused() { jwt.verify(token, process.env.SECRET); }',
+      '    if (decoded.exp < Date.now() / 1000) return false;',
+      '    return true;',
+      '  }',
+      '  authenticateAfterGrant(token: string) {',
+      '    const decoded = jwt.decode(token) as any;',
+      '    if (decoded.exp > Date.now() / 1000) return true;',
+      '    jwt.verify(token, process.env.SECRET);',
+      '    return false;',
+      '  }',
+      '}',
+    ].join('\n'),
+    {
+      ...jwtTypes,
+      'node_modules/jwt-decode/index.d.ts': 'export declare function jwtDecode<T = any>(token: string): T;',
+    },
+  );
+  assert.deepEqual(summary(serverFindings, 'jwt-decode-for-auth'), [
+    [5, false],
+    [10, false],
+    [13, false],
+    [19, false],
+  ]);
+});
+
 test('jwt-decode-for-auth ignores other libraries named decode and front-end files', () => {
   assert.deepEqual(
     lint(

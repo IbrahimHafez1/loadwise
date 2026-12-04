@@ -1,8 +1,8 @@
-import fs from 'node:fs';
 import type { ScopePolicy } from '../../shared/types.js';
 import type { PerformancePolicy } from '../types/performance-policy.js';
 import { validateParallelReads } from './parallel-reads-policy.js';
 import { isRecord } from '../../shared/system/is-record.js';
+import { readPolicyJsonFile } from '../../shared/system/jsonc-config.js';
 
 const NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const MODULE_NAME = /^(?:#|@(?:[\w-][\w.-]*)?\/)?[\w-][\w.-]*(?:\/[\w-][\w.-]*)*$/;
@@ -29,15 +29,15 @@ function rejectDuplicateKeys(contents: string, label = 'query policy key') {
 }
 
 function loadQueryPolicy(filename: string): PerformancePolicy {
-  const contents = fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, '');
-  let policy: unknown;
+  let policy: ReturnType<typeof readPolicyJsonFile>;
   try {
-    policy = JSON.parse(contents);
-  } catch {
-    throw new TypeError('Query policy file contains invalid JSON.');
+    policy = readPolicyJsonFile(filename);
+  } catch (error) {
+    if (error instanceof SyntaxError) throw new TypeError('Query policy file contains invalid JSON.');
+    throw error;
   }
-  rejectDuplicateKeys(contents);
-  return validateQueryPolicy(policy);
+  rejectDuplicateKeys(policy.contents);
+  return validateQueryPolicy(policy.value);
 }
 
 function isNameList(value: unknown): value is string[] {

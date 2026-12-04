@@ -147,8 +147,8 @@
         {
           "ruleId": "unused-export",
           "file": "../../lib/shared/analysis/polyglot-compatibility.ts",
-          "fingerprint": "4a512621e1f7",
-          "count": 1
+          "fingerprint": "00c64656bb1a",
+          "count": 2
         },
         {
           "ruleId": "unused-export",

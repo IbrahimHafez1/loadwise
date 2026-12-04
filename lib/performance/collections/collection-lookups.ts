@@ -15,6 +15,7 @@ import {
   smallLiteralLimit,
   syncCallback,
   typeParts,
+  unchangedConstant,
 } from './collection-bindings.js';
 import { arraySizeBound, iterationInput, reusableArrayOwner } from './collection-bounds.js';
 import type { BindingElement, CallExpression, Expression, Node } from 'typescript';
@@ -98,14 +99,62 @@ function receiverName(receiver: Expression): string | undefined {
 const smallConfigSuffixPattern =
   /^(?:providers|origins|candidates|hosts)$|(?:Filters|Options|Props|Columns|Fields|Roles|Permissions|Tabs|Steps|Providers|Origins|Candidates|Hosts)$/;
 
+function independentLookupInputs(
+  receiver: Expression,
+  input: Expression | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  const lookup = ts.skipOuterExpressions(receiver);
+  const iteration = input && ts.skipOuterExpressions(input);
+  if (!ts.isIdentifier(lookup) || !iteration || !ts.isIdentifier(iteration)) return false;
+  const lookupBinding = checker.getSymbolAtLocation(lookup)?.valueDeclaration;
+  const iterationBinding = checker.getSymbolAtLocation(iteration)?.valueDeclaration;
+  return (
+    lookupBinding !== undefined &&
+    iterationBinding !== undefined &&
+    lookupBinding !== iterationBinding &&
+    ts.isParameter(lookupBinding) &&
+    ts.isParameter(iterationBinding) &&
+    lookupBinding.parent === iterationBinding.parent
+  );
+}
+
 // Only a weak hint: it applies when the array's size is unknown, never over a database read or
 // request payload.
-function nameSuggestsSmallConfigList(receiver: Expression, checker: CheckerAdapter): boolean {
+function nameSuggestsSmallConfigList(receiver: Expression, checker: CheckerAdapter, iteration?: Expression): boolean {
   const name = receiverName(receiver);
   return (
     name !== undefined &&
     (smallConfigListNames.has(name) || smallConfigSuffixPattern.test(name)) &&
+    !independentLookupInputs(receiver, iteration, checker) &&
     !isKnownDataSource(receiver, checker)
+  );
+}
+
+function isLocalStrategyRegistry(registry: Expression, checker: CheckerAdapter): boolean {
+  if (!ts.isIdentifier(registry) || registry.text !== 'strategies') return false;
+  const binding = checker.getSymbolAtLocation(registry)?.valueDeclaration;
+  if (!binding || !ts.isVariableDeclaration(binding) || !(binding.parent.flags & ts.NodeFlags.Const)) return false;
+  if (binding.getSourceFile() !== registry.getSourceFile() || !binding.initializer) return false;
+  const initializer = ts.skipOuterExpressions(binding.initializer);
+  return ts.isObjectLiteralExpression(initializer) && initializer.properties.length === 0;
+}
+
+// A route can select one configured list from a registry. Report the lookup as contextual
+// because this does not bound the number of registrations in applications that extend it.
+function isRouteStrategyList(receiver: Expression, checker: CheckerAdapter): boolean {
+  const list = ts.skipOuterExpressions(receiver);
+  if (!ts.isIdentifier(list) || !/^(?:routeStrategies|strategiesForRoute)$/.test(list.text)) return false;
+  const initializer = unchangedConstant(list, checker)?.binding.initializer;
+  const selection = initializer && ts.skipOuterExpressions(initializer);
+  if (!selection || !ts.isConditionalExpression(selection)) return false;
+  const configured = ts.skipOuterExpressions(selection.whenTrue);
+  const fallback = ts.skipOuterExpressions(selection.whenFalse);
+  return (
+    ts.isElementAccessExpression(configured) &&
+    isLocalStrategyRegistry(configured.expression, checker) &&
+    ts.isArrayLiteralExpression(fallback) &&
+    fallback.elements.length === 0
   );
 }
 
@@ -492,7 +541,8 @@ export function checkFind(call: MethodCall, context: PerformanceRuleContext): vo
         ? 'ObjectId string keys require review. Keep the same conversion and first-match behavior when indexing.'
         : isChildListOfOneRecord(call.expression.expression, context.checker)
           ? childListReason
-          : nameSuggestsSmallConfigList(call.expression.expression, context.checker)
+          : nameSuggestsSmallConfigList(call.expression.expression, context.checker, iterationInput(owner)) ||
+              isRouteStrategyList(call.expression.expression, context.checker)
             ? smallConfigListReason
             : undefined,
       details,

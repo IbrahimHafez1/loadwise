@@ -50,6 +50,12 @@ function createResolutionCache(evaluate: ResolveExpression): ResolveExpression {
     }
     return String(id);
   }
+  // Every pinned call in the chain, since an outer one still decides its function's parameters.
+  function callChainId(pinned: TaintState['defaultCall']): string {
+    const ids: string[] = [];
+    for (let link = pinned; link; link = link.outer) ids.push(nodeId(link.call));
+    return ids.join(',');
+  }
 
   function reuseMiss(cached: ResolutionFrame): boolean {
     if (cached.kind === 'pending') {
@@ -69,7 +75,9 @@ function createResolutionCache(evaluate: ResolveExpression): ResolveExpression {
       state.hops,
       nodeId(state.summary?.fn),
       state.summary?.index,
-      nodeId(state.defaultCall?.call),
+      callChainId(state.defaultCall),
+      nodeId(state.instance?.creation),
+      nodeId(state.closure),
     ].join(':');
     const result = results.get(expression)?.get(key);
     if (result) return result.value;

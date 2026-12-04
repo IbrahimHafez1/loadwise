@@ -71,6 +71,72 @@ const loadWithCleanup = async () => {
   assert.equal(findings[0].suggestion, undefined);
 });
 
+test('a fulfilled Promise.resolve stays quiet but one that adopts another promise is reported', () => {
+  const findings = reported(`async function done() {
+  try {
+    await loadValue();
+    return Promise.resolve();
+  } catch (error) {
+    return Promise.reject(error);
+  }
+}
+async function label() {
+  try {
+    return Promise.resolve('ready');
+  } catch {
+    return recoverFailure();
+  }
+}
+async function adopted() {
+  try {
+    return Promise.resolve(loadValue());
+  } catch {
+    return recoverFailure();
+  }
+}`);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [22],
+  );
+});
+
+test('Promise.resolve on a local Promise binding is not treated as already fulfilled', () => {
+  const findings = reported(`async function shadowed() {
+  const Promise = { resolve: (label: string) => globalThis.Promise.reject(new Error(label)) };
+  try {
+    return Promise.resolve('ready');
+  } catch {
+    return recoverFailure();
+  }
+}`);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [8],
+  );
+});
+
+test('Promise.resolve on an alias of the global Promise stays quiet', () => {
+  const findings = reported(`const Promise = globalThis.Promise;
+async function aliased() {
+  try {
+    return Promise.resolve('ready');
+  } catch {
+    return recoverFailure();
+  }
+}
+async function adoptedThroughAlias() {
+  try {
+    return Promise.resolve(loadValue());
+  } catch {
+    return recoverFailure();
+  }
+}`);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [15],
+  );
+});
+
 test('awaited returns, nonstandard thenables, generators, and returns outside the guarded try stay quiet', () => {
   assert.deepEqual(
     reported(`declare const unrelated: { then(callback: () => void): void };

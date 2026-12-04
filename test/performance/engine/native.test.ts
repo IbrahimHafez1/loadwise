@@ -73,6 +73,37 @@ test('array binding holes preserve per-item and invariant JSON checks on both en
   }
 });
 
+test('perf on the default and native engines scans a Vue-only project without falling back', { skip }, (context) => {
+  const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
+  for (const tsconfig of [
+    { compilerOptions: { strict: true }, include: ['src'] },
+    { compilerOptions: { strict: true, allowJs: true }, include: ['src'] },
+    { compilerOptions: { strict: true }, files: [] },
+  ]) {
+    const directory = tempDirectory(context, 'loadwise-native-vue-');
+    fs.mkdirSync(path.join(directory, 'src'), { recursive: true });
+    fs.writeFileSync(
+      path.join(directory, 'package.json'),
+      JSON.stringify({ name: 'vueonly', dependencies: { vue: '^3.4.0' } }),
+    );
+    fs.writeFileSync(path.join(directory, 'tsconfig.json'), JSON.stringify(tsconfig));
+    fs.writeFileSync(
+      path.join(directory, 'src', 'App.vue'),
+      '<template>\n  <ul><li v-for="item in items">{{ item }}</li></ul>\n</template>\n<script setup>\nconst items = [1, 2];\n</script>\n',
+    );
+    for (const args of [
+      ['perf', '--json'],
+      ['perf', '--engine', 'native', '--json'],
+    ]) {
+      const scan = spawnSync(process.execPath, [bin, ...args], { cwd: directory, encoding: 'utf8' });
+      assert.equal(scan.status, 1, scan.stderr);
+      assert.doesNotMatch(scan.stderr, /cannot load this project/i);
+      const report: { findings: Finding[] } = JSON.parse(scan.stdout);
+      assert.ok(report.findings.some((finding) => finding.ruleId === 'vue-v-for-missing-key'));
+    }
+  }
+});
+
 // Nodes of the native SDK carry the index of their slot in the encoded syntax tree.
 function nativeIndexOf(node: Node): number {
   assert.ok('index' in node && typeof node.index === 'number');

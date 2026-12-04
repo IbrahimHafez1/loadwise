@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileKey } from '../../shared/system/file-key.js';
 import type { Finding } from '../../shared/types.js';
 import { coveringConfig } from '../../shared/workspaces.js';
 import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
@@ -8,12 +9,19 @@ import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
  * One config to scan; `scope` is the folder whose files it reports, `companion` marks a jsconfig
  * that only adds files.
  */
-interface ScanEntry {
+export interface ScanEntry {
   config: string;
   scope?: string;
   companion?: boolean;
+  excludedRoots?: ReadonlySet<string>;
   // A config file named on the command line is scanned exactly as it lists its files.
   explicit?: boolean;
+}
+
+export interface WorkspaceSourceOwnership {
+  rootConfig: string;
+  rootExclusions: ReadonlySet<string>;
+  promotedScopes: ReadonlyMap<string, string>;
 }
 
 const declarationFile = /\.d\.[cm]?ts$/i;
@@ -82,10 +90,19 @@ function companionOf(config: string): string | undefined {
 }
 
 // A workspace package's tsconfig gets its sibling jsconfig as a companion too, keeping the
-// workspace's cross-package scope.
-function workspaceEntries(configs: string[]): ScanEntry[] {
+// workspace's cross-package scope. A folder is the workspace root's own project, which reports only
+// the files inside it, as a single-project scan of that folder does.
+function workspaceEntries(configs: string[], ownership?: WorkspaceSourceOwnership): ScanEntry[] {
   return configs.flatMap((input) => {
+    if (fs.statSync(path.resolve(input), { throwIfNoEntry: false })?.isDirectory()) {
+      return projectConfigs(input).map((entry) =>
+        fileKey(entry.config) === ownership?.rootConfig ? { ...entry, excludedRoots: ownership.rootExclusions } : entry,
+      );
+    }
     const config = resolveConfig(input);
+    const ownedScope = ownership?.promotedScopes.get(fileKey(config));
+    // Promoted configs report only their own package's roots. Root jsconfig owns the other inputs.
+    if (ownedScope) return [{ config, scope: ownedScope, explicit: true }];
     const companion = companionOf(config);
     return companion ? [{ config }, { config: companion, companion: true }] : [{ config }];
   });
@@ -95,8 +112,8 @@ function workspaceEntries(configs: string[]): ScanEntry[] {
 // every file they
 // include: the workspace root that was scanned contains them, and a file shared by two packages
 // reports once.
-function scanEntries(project: string | string[] | undefined): ScanEntry[] {
-  if (Array.isArray(project)) return workspaceEntries(project);
+function scanEntries(project: string | string[] | undefined, ownership?: WorkspaceSourceOwnership): ScanEntry[] {
+  if (Array.isArray(project)) return workspaceEntries(project, ownership);
   return projectConfigs(project ?? '.');
 }
 

@@ -9,6 +9,8 @@ import {
   scanEntries,
   resolveConfig,
 } from '../analysis/source-inputs.js';
+import type { ScanEntry, WorkspaceSourceOwnership } from '../analysis/source-inputs.js';
+import { fileKey } from '../../shared/system/file-key.js';
 import { withoutEmitOptions } from '../cli/emit-options.js';
 import { selectNativeSyntax } from './compiler.js';
 import { requireNative, executable } from './native-runtime.js';
@@ -16,6 +18,7 @@ import { withWorkspaceSources } from './native-workspaces.js';
 import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import { noteFlowSkips, recordUnparsedFile } from '../../shared/reporting/flow-skips.js';
 import { existingRootFiles } from '../../shared/config-root-files.js';
+import { remainingSyntaxFailures } from '../../shared/analysis/valid-javascript.js';
 import { withCallNameInventory } from '../../shared/analysis/caller-name-inventory.js';
 import { withPrismaPackageInventory } from '../schema/prisma-owners.js';
 import { withManifestInventory } from '../../reliability/manifest-snapshot.js';
@@ -37,9 +40,11 @@ import { normalizeSlashes, relativeToWorkingDirectory } from '../../shared/syste
 // What a caller passes: one config or several, or explicit files; `onlyFiles` keeps just the
 // changed ones.
 const noInputsCode = 18003;
+const emptyFilesListCode = 18002;
 
 interface NativeAnalysisOptions {
   project?: string | string[];
+  ownership?: WorkspaceSourceOwnership;
   files?: string[];
   /** Sources of workspace packages without a config, checked with the standalone defaults beside the configs. */
   standaloneFiles?: readonly string[];
@@ -47,6 +52,7 @@ interface NativeAnalysisOptions {
   standaloneExcluded?: readonly string[];
   policy?: RulePolicy;
   fallback?: boolean;
+  allowNoSourceFiles?: boolean;
   onlyFiles?: (filename: string) => boolean;
   analyzers?: SourceAnalyzer[];
 }
@@ -171,12 +177,14 @@ function analyzeNative(options: NativeAnalysisOptions): NativeOutcome {
 
 function scanNative({
   project,
+  ownership,
   files = [],
   standaloneFiles = [],
   standaloneScope,
   standaloneExcluded,
   policy,
   fallback = false,
+  allowNoSourceFiles = false,
   onlyFiles,
   analyzers,
 }: NativeAnalysisOptions): NativeOutcome {
@@ -276,9 +284,19 @@ function scanNative({
         canonical(diagnostic.fileName),
       );
       const adapter = adaptProgram(program, options);
-      recordProgramFiles(adapter, programsForFile, (file) => canonical(path.resolve(file)));
-      if (!files.length && !onlyFiles && visitedConfigs.size > 0 && !usesReferences && !multipleProjects)
+      // Every config is visited before the first scan, so a run that never enables schema tooling skips the
+      // per-program inventory that only that check reads.
+      if (
+        !files.length &&
+        !onlyFiles &&
+        visitedConfigs.size > 0 &&
+        !usesReferences &&
+        !multipleProjects &&
+        schemaTooling.analyzesSchemaTooling(selectedAnalyzers)
+      ) {
+        recordProgramFiles(adapter, programsForFile, (file) => canonical(path.resolve(file)));
         enableSchemaTooling(adapter);
+      }
       const localFiles = new Set<SourceFile>();
       for (const filename of inputs) {
         const source = program.getSourceFile(filename);
@@ -287,8 +305,12 @@ function scanNative({
         localFiles.add(source);
         const key = canonical(source.fileName);
         const file = relativeToWorkingDirectory(source.fileName);
-        const syntaxErrors = syntaxErrorsByFile.get(key);
-        if (syntaxErrors) {
+        const syntaxErrors = remainingSyntaxFailures(
+          source.fileName,
+          syntaxErrorsByFile.get(key) ?? [],
+          ({ code, startPosition }) => ({ code, position: startPosition }),
+        );
+        if (syntaxErrors.length) {
           const failures = syntaxErrors.map(({ code, startPosition }) => ({ code, line: startPosition.line }));
           recordUnparsedFile(skippedFiles, source.fileName, failures, (index) => {
             const reason = binding.formatDiagnostics([syntaxErrors[index]], api).trim();
@@ -339,11 +361,8 @@ function scanNative({
 
   // Collects every config with source inputs, in scan order, after validating its options.
   function visitConfig(
-    filename: string,
+    { config: filename, scope, companion, explicit, excludedRoots }: ScanEntry,
     projects: ScanProject[],
-    scope?: string,
-    companion?: boolean,
-    explicit?: boolean,
   ): void {
     // realpath resolves the reference even before the native API initializes.
     const key = fs.realpathSync.native(filename);
@@ -360,13 +379,15 @@ function scanNative({
     checkConfig(
       parsed.errors?.filter(
         (diagnostic) =>
-          !isIgnorableUnknownOption(diagnostic) && !(diagnostic.code === noInputsCode && !allowsJs && !explicit),
+          !isIgnorableUnknownOption(diagnostic) &&
+          !(diagnostic.code === noInputsCode && (allowNoSourceFiles || (!allowsJs && !explicit))) &&
+          !(diagnostic.code === emptyFilesListCode && allowNoSourceFiles),
       ),
     );
     const options = withWorkspaceSources(withoutBaseUrl(withoutEmitOptions(parsed.options)), path.dirname(filename));
     if (parsed.projectReferences?.length) usesReferences = true;
     for (const reference of parsed.projectReferences ?? []) {
-      visitConfig(resolveConfig(reference.path), projects, scope, false, explicit);
+      visitConfig({ config: resolveConfig(reference.path), scope, explicit }, projects);
     }
     // The companion jsconfig names the JavaScript the project checks, so its folder needs no fallback.
     if (companion) scopesWithoutJs.delete(scope ?? path.dirname(filename));
@@ -393,7 +414,11 @@ function scanNative({
     }
     // The companion jsconfig only adds what the tsconfig left out; scans run in visit order.
     const isNew = (filename: string) => !companion || !scanned.has(canonical(filename));
-    projects.push([rootFiles, options, (filename: string) => isInScope(scope, filename) && isNew(filename)]);
+    projects.push([
+      rootFiles,
+      options,
+      (filename: string) => isInScope(scope, filename) && isNew(filename) && !excludedRoots?.has(fileKey(filename)),
+    ]);
   }
 
   function selectSyntax() {
@@ -425,9 +450,7 @@ function scanNative({
       });
       projects.push([roots, standaloneOptions, () => true]);
     } else {
-      for (const { config, scope, companion, explicit } of scanEntries(project)) {
-        visitConfig(config, projects, scope, companion, explicit);
-      }
+      for (const entry of scanEntries(project, ownership)) visitConfig(entry, projects);
     }
     selectSyntax();
     for (const [roots, options, analyzes] of projects) scan(roots, options, analyzes);
@@ -462,7 +485,7 @@ function scanNative({
     schemaTooling.clearMultiProgramSchemaToolingReason(findings.values(), programsForFile, (file) =>
       canonical(path.resolve(file)),
     );
-    if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length)
+    if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length && !allowNoSourceFiles)
       throw new Error('No JavaScript or TypeScript source files to check.');
     return {
       scannedFiles: scanned.size,

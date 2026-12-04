@@ -19,7 +19,7 @@ import { isMemoised, shouldReportLoopQuery } from './query-loops.js';
 import { transactionLoopTarget } from '../orm/typeorm-transaction-loops.js';
 import { wrappedQueueAdd } from './queue-loops.js';
 import { isThrowOnMissValidation } from './throw-on-miss-loops.js';
-import { provenSourcePrismaRead } from './service-loop-source.js';
+import { provenSourcePrismaRead, provenSourceSequelizeScopeRead } from './service-loop-source.js';
 import { functionSummaries } from '../../shared/analysis/function-summaries.js';
 import {
   isSequentialByDesign,
@@ -31,6 +31,7 @@ import { isGeneratedPrismaFile } from '../orm/prisma.js';
 import { packageOf, resolvedSymbol } from '../schema/ts-helpers.js';
 import { relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 import { declaredTypeormOwner } from '../orm/orm-queries.js';
+import { stableModelBinding } from '../models/index.js';
 import {
   executingTagPackages,
   prismaRawTags,
@@ -67,6 +68,7 @@ type LoopOperation = Operation & { via?: readonly string[] };
 /** What a function body does by itself: its operations, and the project functions it calls. */
 interface BodySummary {
   operations: Operation[];
+  scopedReads: Operation[];
   callees: FunctionWithBody[];
 }
 
@@ -202,7 +204,11 @@ function summarizeMemberCall({ summary, file, node, access, chained, checker }: 
     : typeormOperations.has(method) && declaredTypeormOwner(access.expression, checker)
       ? 'typeorm'
       : undefined;
-  if (!sourceFamily) return;
+  if (!sourceFamily) {
+    if (provenSourceSequelizeScopeRead(node, access, checker))
+      summary.scopedReads.push(operationAt(file, access.name, 'sequelize', operationLabel));
+    return;
+  }
   markInnerQueryCalls(access, chained);
   summary.operations.push(operationAt(file, access.name, sourceFamily, operationLabel));
 }
@@ -210,7 +216,7 @@ function summarizeMemberCall({ summary, file, node, access, chained, checker }: 
 function summarize(declaration: FunctionWithBody, checker: CheckerAdapter): BodySummary {
   const cached = bodySummaries.get(declaration);
   if (cached) return cached;
-  const summary: BodySummary = { operations: [], callees: [] };
+  const summary: BodySummary = { operations: [], scopedReads: [], callees: [] };
   bodySummaries.set(declaration, summary);
   const file = declaration.getSourceFile();
   // Inner steps of a chain that already ends in a counted operation, such as update() before
@@ -250,19 +256,38 @@ function markInnerQueryCalls(access: PropertyAccessExpression, chained: Set<Node
 
 function doesWork(declaration: FunctionWithBody, checker: CheckerAdapter): boolean {
   const summary = summarize(declaration, checker);
-  return summary.operations.length > 0 || summary.callees.length > 0;
+  return summary.operations.length > 0 || summary.scopedReads.length > 0 || summary.callees.length > 0;
 }
 
 // The callee's own operations, plus those of the project functions a short wrapper calls (two
 // levels). In a longer function a nested call is usually incidental bookkeeping, such as an audit
 // row.
 // `complete` is false when a project function that was not followed may add more operations.
-function calleeOperations(callee: FunctionWithBody, checker: CheckerAdapter): ReachedOperations {
+function isDirectCallOnDeclaringClass(
+  call: CallExpression,
+  callee: FunctionWithBody,
+  checker: CheckerAdapter,
+): boolean {
+  if (!ts.isMethodDeclaration(callee) || !ts.isClassDeclaration(callee.parent)) return false;
+  if (!ts.isPropertyAccessExpression(call.expression)) return false;
+  const receiver = ts.skipOuterExpressions(call.expression.expression);
+  return (
+    ts.isIdentifier(receiver) &&
+    resolvedSymbol(receiver, checker)?.valueDeclaration === callee.parent &&
+    stableModelBinding(receiver, checker)
+  );
+}
+
+function calleeOperations(call: CallExpression, callee: FunctionWithBody, checker: CheckerAdapter): ReachedOperations {
   const summary = summarize(callee, checker);
   const operations: LoopOperation[] = [...summary.operations];
+  let complete = true;
+  if (summary.scopedReads.length) {
+    if (isDirectCallOnDeclaringClass(call, callee, checker)) operations.push(...summary.scopedReads);
+    else complete = false;
+  }
   const statements = ts.isBlock(callee.body) ? callee.body.statements.length : 1;
   const followed = statements <= MAX_WRAPPER_STATEMENTS;
-  let complete = true;
   for (const nested of new Set(summary.callees)) {
     if (nested === callee) continue;
     if (!followed) {
@@ -271,7 +296,9 @@ function calleeOperations(callee: FunctionWithBody, checker: CheckerAdapter): Re
     }
     const inner = summarize(nested, checker);
     operations.push(...inner.operations);
-    if (inner.callees.some((deeper) => deeper !== nested && doesWork(deeper, checker))) complete = false;
+    // Nested summaries do not retain the receiver needed to prove a source-only scoped read.
+    if (inner.scopedReads.length || inner.callees.some((deeper) => deeper !== nested && doesWork(deeper, checker)))
+      complete = false;
   }
   // One entry per distinct operation keeps branches that run the same query from inflating the
   // count.
@@ -473,7 +500,7 @@ function reachedOperations(
 ): ReachedViaCall {
   // The callee summary is cached per declaration, and most project callees do no database work, so
   // it rules out a call before the per-call loop and argument checks.
-  const shallow = calleeOperations(declaration, context.checker);
+  const shallow = calleeOperations(node, declaration, context.checker);
   // Without operations of its own or in a short wrapper, the callee may still reach one several
   // hops down.
   const deep = shallow.operations.length ? undefined : summarizedOperations(node, context.checker, context.program);

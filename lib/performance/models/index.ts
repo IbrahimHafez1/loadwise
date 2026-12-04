@@ -4,6 +4,7 @@ import type {
   CallExpression,
   ClassLikeDeclaration,
   Expression,
+  Identifier,
   Node,
   ParameterDeclaration,
   PropertyAccessExpression,
@@ -12,6 +13,9 @@ import type {
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { DecoratorCall } from '../types/decorator-call.js';
 import type { ModelFallback, ModelFamily } from '../types/model-fallback.js';
+import { queryBuilderChainFamily } from './client-imports.js';
+import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
+import { mayChange } from '../collections/collection-bindings.js';
 
 interface ImportReference {
   module: string;
@@ -32,12 +36,16 @@ const FAMILY_MODULES: Record<ModelFamily, (module: string) => boolean> = {
   mongoose: (module) => module === 'mongoose',
   sequelize: (module) => ['sequelize', 'sequelize-typescript', '@sequelize/core'].includes(module),
   drizzle: (module) => module === 'drizzle-orm' || module.startsWith('drizzle-orm/'),
+  knex: (module) => module === 'knex',
+  kysely: (module) => module === 'kysely',
 };
 const FAMILY_PACKAGES: Record<ModelFamily, readonly string[]> = {
   typeorm: ['typeorm', '@n8n/typeorm'],
   mongoose: ['mongoose'],
   sequelize: ['sequelize', 'sequelize-typescript', '@sequelize/core'],
   drizzle: ['drizzle-orm'],
+  knex: ['knex'],
+  kysely: ['kysely'],
 };
 const NEST_INJECTION: Record<string, NestInjection> = {
   InjectRepository: { module: '@nestjs/typeorm', family: 'typeorm' },
@@ -133,22 +141,61 @@ function extendedExpression(declaration: ClassLikeDeclaration): Expression | und
     ?.expression;
 }
 
+function stableModelBinding(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = checker.getSymbolAtLocation(identifier);
+  return !!symbol && !mayChange(symbol, identifier.getSourceFile(), checker);
+}
+
+function isRuntimeNamedImport(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return (
+    !!declaration &&
+    ts.isImportSpecifier(declaration) &&
+    !declaration.isTypeOnly &&
+    !declaration.parent.parent.isTypeOnly
+  );
+}
+
 function extendsFamilyBase(
   declaration: ClassLikeDeclaration,
-  family: ModelFamily,
-  baseNames: ReadonlySet<string>,
+  family: 'sequelize' | 'typeorm',
   checker: CheckerAdapter,
   depth = 0,
+  excludedStaticMembers?: ReadonlySet<string>,
 ): boolean {
+  if (
+    excludedStaticMembers &&
+    declaration.members.some((member) => {
+      if (ts.isClassStaticBlockDeclaration(member)) return true;
+      if (!(ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static)) return false;
+      const name = staticPropertyName(member.name);
+      return name === undefined || excludedStaticMembers.has(name);
+    })
+  )
+    return false;
   const base = depth <= MAX_HERITAGE_DEPTH && extendedExpression(declaration);
   if (!base || !ts.isIdentifier(base)) return false;
-  if (importedFrom(base, family, checker, baseNames)) return true;
+  if (
+    excludedStaticMembers &&
+    (!declaration.name || !stableModelBinding(declaration.name, checker) || !stableModelBinding(base, checker))
+  )
+    return false;
+  const baseNames = family === 'sequelize' ? SEQUELIZE_BASE_NAMES : TYPEORM_BASE_NAMES;
+  // The scoped-read proof depends on the package binding itself, unlike model-family classification.
+  if (importedFrom(base, family, checker, baseNames))
+    return !excludedStaticMembers || isRuntimeNamedImport(base, checker);
   const baseDeclaration = projectDeclaration(base, checker);
   return (
     !!baseDeclaration &&
     ts.isClassDeclaration(baseDeclaration) &&
-    extendsFamilyBase(baseDeclaration, family, baseNames, checker, depth + 1)
+    extendsFamilyBase(baseDeclaration, family, checker, depth + 1, excludedStaticMembers)
   );
+}
+
+const sequelizeScopedReadMembers = new Set(['scope', 'findOne']);
+
+function hasInheritedSequelizeScopedRead(declaration: ClassLikeDeclaration, checker: CheckerAdapter): boolean {
+  return extendsFamilyBase(declaration, 'sequelize', checker, 0, sequelizeScopedReadMembers);
 }
 
 function isTypeormEntity(declaration: Node, checker: CheckerAdapter): boolean {
@@ -164,8 +211,7 @@ function entityNamed(identifier: Node | undefined, checker: CheckerAdapter): boo
 function isSequelizeModelClass(declaration: Node, checker: CheckerAdapter): boolean {
   return (
     ts.isClassDeclaration(declaration) &&
-    (hasDecorator(declaration, 'sequelize', 'Table', checker) ||
-      extendsFamilyBase(declaration, 'sequelize', SEQUELIZE_BASE_NAMES, checker))
+    (hasDecorator(declaration, 'sequelize', 'Table', checker) || extendsFamilyBase(declaration, 'sequelize', checker))
   );
 }
 
@@ -173,7 +219,7 @@ function isActiveRecordEntity(declaration: Node, checker: CheckerAdapter): boole
   return (
     ts.isClassDeclaration(declaration) &&
     isTypeormEntity(declaration, checker) &&
-    extendsFamilyBase(declaration, 'typeorm', TYPEORM_BASE_NAMES, checker)
+    extendsFamilyBase(declaration, 'typeorm', checker)
   );
 }
 
@@ -329,7 +375,10 @@ function drizzleFamily(
 function modelFallback(access: Node, checker: CheckerAdapter): ModelFallback | undefined {
   if (!ts.isPropertyAccessExpression(access) || checker.getSymbolAtLocation(access.name)?.declarations?.length) return;
   const call = ts.isCallExpression(access.parent) && access.parent.expression === access ? access.parent : undefined;
-  const orm = modelReceiverFamily(access.expression, checker) ?? drizzleFamily(access, call, checker);
+  const orm =
+    modelReceiverFamily(access.expression, checker) ??
+    drizzleFamily(access, call, checker) ??
+    queryBuilderChainFamily(access, checker);
   return orm && { orm, packages: FAMILY_PACKAGES[orm] };
 }
 
@@ -338,4 +387,4 @@ function modelFallbackInPackages(access: Node, checker: CheckerAdapter, packages
   return !!fallback && packages.some((name: string) => fallback.packages.includes(name));
 }
 
-export { modelFallback, modelFallbackInPackages };
+export { hasInheritedSequelizeScopedRead, modelFallback, modelFallbackInPackages, stableModelBinding };

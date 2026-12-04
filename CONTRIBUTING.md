@@ -62,17 +62,22 @@ The CLI, checkers and security example tables are TypeScript (`.ts`) compiled by
 
 For everyday development, use the focused regression tests above and run `npm run check` before submitting a change. Benchmarks run locally when a change raises a specific question.
 
-| Question                                                         | Local command                                                                                                                                                                                            |
-| ---------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Did a rule change affect a reviewed upstream location?           | Run `npm run bench:holdout -- --strict` on the cached pinned files. Add `--fetch` when hydrating a new manifest.                                                                                         |
-| Did the rule miss a known bug or mishandle a specialized input?  | Use `npm run bench:recall -- --case <id>` for a known bug, or `npm run bench:evidence` for migrations, API contracts and query plans.                                                                    |
-| How did accuracy change across projects?                         | Start with `npm run bench:corpus -- --repos directus,medusa --concurrency 1`, choosing repositories that exercise the rule. Use the full corpus for broad detector changes or a release accuracy review. |
-| Did the scanner slow down?                                       | Use `npm run bench:scan` for the scanner. Add `-- --large` for the 3,200-file workload. The `bench:security` and `bench:traces` commands isolate those subsystems.                                       |
-| Do the two engines agree, or does a suggested optimization help? | Use `npm run bench:parity -- <projectDir>` to compare engines on one project. Use `npm run bench:patterns` to compare application patterns with equal outputs.                                           |
+| Question                                                         | Local command                                                                                                                                                                                              |
+| ---------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Did a rule change affect a reviewed upstream location?           | Run `npm run bench:holdout -- --strict` on the cached pinned files. Add `--fetch` when hydrating a new manifest.                                                                                           |
+| Did the rule miss a known bug or mishandle a specialized input?  | Use `npm run bench:recall -- --case <id>` for a known bug, or `npm run bench:evidence` for migrations, API contracts and query plans.                                                                      |
+| How did accuracy change across projects?                         | Start with `npm run bench:corpus -- --repos directus,medusa --concurrency 1`, choosing repositories that exercise the rule. Use the full corpus for broad detector changes or a release accuracy review.   |
+| Did the scanner slow down?                                       | Use `npm run bench:scan` for the scanner. Add `-- --large` for the 3,200-file workload. The `bench:security` and `bench:traces` commands isolate those subsystems.                                         |
+| Do the two engines agree, or does a suggested optimization help? | Use `npm run bench:parity -- <projectDir>` to compare the `perf`, `rel` and `sec` results of both engines on one project. Use `npm run bench:patterns` to compare application patterns with equal outputs. |
+| Do automatic fixes keep real projects compiling?                 | Run `npm run bench:fix-sweep -- --repos juice-shop` after changing a fix builder. Use the full corpus before a release.                                                                                    |
 
 The public rule scorecard is a snapshot. `npm run bench:scorecard` renders it from saved scores and labels without scanning repositories. Refresh it when publishing new accuracy measurements. Read precision and recall alongside the sample counts and known misses.
 
-The corpus expects pinned checkouts from `bench/corpus/manifest.json` under `../loadwise-corpus/<name>`. Check the run's skipped-project list before interpreting results. The existing precision floor is 80% for default-level rules with at least ten reported findings, subject to the recorded exceptions. See [PERFORMANCE.md](PERFORMANCE.md) for the timing methodology.
+The corpus expects pinned checkouts from `bench/corpus/manifest.json` under `../loadwise-corpus/<name>`; pass `--corpus <dir>` when they live elsewhere. Check the run's skipped-project list before interpreting results. The corpus run also prints the wall time of each repository and checker scan (`timings` with `--json`); add `--concurrency 1` when comparing them. The existing precision floor is 80% for default-level rules with at least ten reported findings, subject to the recorded exceptions. See [PERFORMANCE.md](PERFORMANCE.md) for the timing methodology.
+
+`npm run bench:parity` with no arguments scans every corpus checkout. A project whose scan skipped files it cannot parse is still compared, and both engines must skip the same files.
+
+`npm run bench:fix-sweep` copies the tracked files of each pinned checkout to a temporary directory, so the checkout is never edited. It scans the copy with `loadwise check`, applies `loadwise fix --all` and scans again. Each changed file is type-checked against its original text with the nearest `tsconfig.json` or `jsconfig.json`, and files without one are listed as not type-checked. The report lists applied fixes per rule, review-marked and refused fixes, and each new type error with its `file:line` and the rule whose hunk touched that line. A fix whose own finding is still reported afterwards is listed as `still reported after its fix`. It exits 1 when a fix adds a type error or a finding, and 2 when a repository cannot be swept. Each checker is fixed in its own run, so one checker that cannot run leaves the others' fixes in the report. Add `--no-verify-types` to bypass the fix command's own type check and surface edits it would refuse, and `--keep` to inspect the fixed copies. The corpus checkouts have no installed dependencies, so errors that need package types are out of reach.
 
 The **scanner benchmark trends** workflow runs the scanner, security, trace and pattern benchmarks weekly on main and on manual dispatch, and compares each run with the previous successful one on the same branch. Two measurement notes record decisions that are not repeated in CI: [bench/maintainability-syntax.md](bench/maintainability-syntax.md) covers the native syntax pilot for the maintainability scanner, and [bench/ci-apple-silicon.md](bench/ci-apple-silicon.md) covers the macOS jobs in full CI.
 
@@ -146,6 +151,18 @@ Split larger work into independently reviewable PRs. Base independent branches o
 
 When branches touch the same behavior, coordinate the order of edits. Resolve overlapping source and test changes together to preserve both intended behaviors. For rule index conflicts, reconcile the rule pages and sorted registries, then run `npm run docs:rules`. Keep each PR's changelog fragment. Review the resulting diff against its base and rerun the affected tests.
 
+## Automatic AI review
+
+Each ready, non-bot pull request gets one automatic AI review, in practice. The `ai-review-rotation` workflow (`.github/scripts/ai-review-rotation.mjs`) asks one reviewer from the `REVIEWERS` list (CodeRabbit, Qodo, cubic, Sourcery, Greptile). The first one rotates with the PR number over the enabled reviewers. If a reviewer fails, hits its quota, or posts nothing within its timeout (15 minutes), the next one in order is asked, wrapping around, until one completes or all have failed. A hidden comment on the PR records the attempts, so a rerun never asks the same reviewer twice. A review that any reviewer posts after the rotation began, including a manual request, ends the rotation. A reviewer cannot be cancelled, so one that is only slow can still post after its timeout, and a pull request can then get two reviews. A reviewer that could not be asked at all is skipped at once. Later pushes trigger nothing. Manual commands (`@coderabbitai review`, `/agentic_review`, `@cubic-dev-ai review this PR`, `@sourcery-ai review`, `@greptileai`) keep working.
+
+To add a reviewer, append an entry to `REVIEWERS` and turn off the tool's own auto review. To switch one off, set `enabled: false`. Greptile is disabled until the repository has the 50 stars its open-source program requires; then enable it in the list.
+
+Settings the repository files cannot hold (a portal setting is not overridden by a missing file):
+
+- Sourcery has no repository config file. In its dashboard (Review Settings, Labels filter) allow only the `sourcery-review` label, so it stops reviewing every PR on open and every push.
+- Qodo's portal "Code review trigger" must not be set to run on every PR, because it would run alongside `.pr_agent.toml`.
+- Optional secret `AI_REVIEW_TRIGGER_TOKEN`: a fine-grained personal access token or GitHub App token with pull requests write access. Without it the trigger label or comment comes from `github-actions[bot]`, which some reviewers ignore. Set it if a reviewer never reacts to the trigger.
+
 ## Review comments
 
 Loadwise is precision-first: a false alarm costs more than a missed detection. These block a merge until fixed: false positives, crashes, wrong output, wrong fixes, and docs that misstate behavior. A missed case (recall widening) or a new syntax family does not block. Reply to it, open an issue or a tracked follow-up, and resolve the thread.
@@ -153,7 +170,10 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 ## Releasing (maintainers)
 
 1. In a pull request, bump the root and editor package versions and their lockfiles, verify the editor accepts the release version, and add the new release line to the supported versions in `SECURITY.md`. Then run `npm run changelog -- X.Y.Z`. It folds the fragments in `changes/`, moves the `[Unreleased]` notes in `CHANGELOG.md` under a new `## [X.Y.Z]` heading, and adds that version's compare link.
-2. After it merges, tag the merge commit `vX.Y.Z` and push the tag. The `release` workflow runs the full check and stages the npm publish through Trusted Publishing (no token).
+
+   The Zed extension in `integrations/zed` has its own version, independent of the npm package. Bump `version` in `integrations/zed/extension.toml` (a patch bump for fixes) only when files under `integrations/zed` changed since the last release tag; leave it alone otherwise. The release workflow fails when those files changed and the manifest version did not.
+
+2. After it merges, wait for `check`, `codeql` and `scorecard` to pass on the exact merge commit on `main`. Then push the tag `vX.Y.Z` at that commit. The `release` workflow checks the commit again, runs the full release checks and stages the npm publish through Trusted Publishing.
 3. Approve the staged version on npmjs.com with 2FA; only then does it go live. A `-` in the version (for example `v0.6.0-rc.1`) publishes under the `next` dist-tag instead of `latest`. Approve stages in version order and reject an older pending one, since approving it later would move the dist-tag back to the older version.
 4. The npm approval verifier waits up to two hours. After approval, the GitHub release job verifies and publishes the versioned VSIX editor packages and moves the `v0` Action tag for a stable `v0.x` release. If the wait times out, approve the version and re-run the failed job.
 

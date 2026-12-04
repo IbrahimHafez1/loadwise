@@ -11,6 +11,7 @@ import {
 } from '../projects.js';
 import type { BuilderProgram, Diagnostic, Node, Program, SourceFile, WatchOfConfigFile } from 'typescript';
 import type { PerformancePolicy } from '../types/performance-policy.js';
+import type { SourceAnalyzer } from '../types/source-analyzer.js';
 
 /** The settings and policy files being watched, re-read on every refresh. */
 interface WatchPolicySource {
@@ -20,14 +21,19 @@ interface WatchPolicySource {
 }
 
 interface WatchCallbacks {
-  onResult(result: ReturnType<typeof analyzeProgram>): void;
+  /** `security` is the separate pass of `securityAnalyzer`, when one is given. */
+  onResult(result: ReturnType<typeof analyzeProgram>, security?: ReturnType<typeof analyzeProgram>): void;
   onError(error: unknown): void;
   policySource?: WatchPolicySource;
+  securityAnalyzer?: SourceAnalyzer;
 }
 
 type CandidateVisitor = (node: Node) => void;
 
-function watchProject(configPath: string | undefined, { onResult, onError, policySource }: WatchCallbacks) {
+function watchProject(
+  configPath: string | undefined,
+  { onResult, onError, policySource, securityAnalyzer }: WatchCallbacks,
+) {
   const config = resolveConfig(configPath ?? '.');
   const reportDiagnostic = (diagnostic: Diagnostic) => onError(new Error(diagnosticText(diagnostic)));
   const host = ts.createWatchCompilerHost(
@@ -73,6 +79,7 @@ function watchProject(configPath: string | undefined, { onResult, onError, polic
   function refresh(): void {
     if (!program) return;
     let result: ReturnType<typeof analyzeProgram>;
+    let security: ReturnType<typeof analyzeProgram> | undefined;
     try {
       if (!ts.sys.fileExists(config)) throw new Error('Project config does not exist: ' + config);
       if (program.getProjectReferences()?.length) {
@@ -80,19 +87,23 @@ function watchProject(configPath: string | undefined, { onResult, onError, polic
       }
       const configErrors = program.getConfigFileParsingDiagnostics();
       if (configErrors.length) throw new Error(configErrors.map(diagnosticText).join('\n'));
+      const policy = policySource?.read();
       result = analyzeProgram({
         program,
-        policy: policySource?.read(),
+        policy,
         forEachSourceCandidate,
         // The editor shows reliability and accessibility findings beside performance ones, from the same Program.
         analyzers: [...reliabilityAnalyzers, accessibilityAnalyzer],
       });
       if (!result.scannedFiles) throw new Error('No JavaScript or TypeScript source files to check.');
+      // A pass of its own reports exactly what `loadwise sec` finds, on the same Program and type checker. Every
+      // refresh rechecks all files, so a change in one file also updates the taint findings of its importers.
+      if (securityAnalyzer) security = analyzeProgram({ program, policy, analyzers: [securityAnalyzer] });
     } catch (error) {
       onError(error);
       return;
     }
-    onResult(result);
+    onResult(result, security);
   }
   host.afterProgramCreate = (builder) => {
     program = builder.getProgram();

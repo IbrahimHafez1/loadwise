@@ -28,9 +28,7 @@ export function check(call: CallExpression, context: SecurityRuleContext): void 
   const library = context.libraryCall(call);
   const name = calledExport(library);
   if (library?.module !== 'xpath' || name === undefined || !expressionFunctions.has(name)) return;
-  // XPath has no escaping and SQL has no kind-specific sanitizer here, so the SQL sink kind gives
-  // the same plain taint tracking.
-  const trace = context.taint.trace(expression, 'sql');
+  const trace = context.taint.trace(expression, 'xpath');
   if (!trace) return;
   reportTraced(
     context,
