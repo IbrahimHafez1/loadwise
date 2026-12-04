@@ -152,6 +152,65 @@ test('a Koa-only use inside a closure over the ctx parameter makes it a Koa cont
   assert.deepEqual(taintedLines('routes/users.ts', body), [3]);
 });
 
+test('a local Koa-shaped helper that is neither exported nor registered is not request data', () => {
+  const body = [
+    'function render(ctx: any) {',
+    "  ctx.body = 'ok';",
+    '  return prisma.$queryRawUnsafe(ctx.query.sql);',
+    '}',
+    'const helper = async (ctx: any) => {',
+    '  ctx.status = 200;',
+    '  await prisma.$queryRawUnsafe(ctx.query.sql);',
+    '};',
+    'export function run(context: any) { render(context); return helper(context); }',
+  ].join('\n');
+  assert.deepEqual(taintedLines('routes/users.ts', body), []);
+});
+
+test('Koa middleware exported through CommonJS, export lists or default exports is request data', () => {
+  const lines = (exporting: string) =>
+    taintedLines(
+      'routes/users.js',
+      [
+        'const show = async (ctx) => {',
+        '  ctx.body = await prisma.$queryRawUnsafe(ctx.query.sql);',
+        '};',
+        'function list(ctx) {',
+        '  ctx.status = 204;',
+        '  return prisma.$queryRawUnsafe(ctx.query.sql);',
+        '}',
+        exporting,
+      ].join('\n'),
+    );
+  assert.deepEqual(lines('module.exports = { show, list };'), [2, 6]);
+  assert.deepEqual(lines('module.exports = { show: show, other: list };'), [2, 6]);
+  assert.deepEqual(lines('exports.show = show; module.exports.list = list;'), [2, 6]);
+  assert.deepEqual(lines('export { show, list as other };'), [2, 6]);
+  assert.deepEqual(lines('export default show;'), [2]);
+  assert.deepEqual(lines("app.use(show); router.get('/list', list);"), [2, 6]);
+  assert.deepEqual(
+    taintedLines(
+      'routes/users.js',
+      'module.exports = async (ctx) => { ctx.body = await prisma.$queryRawUnsafe(ctx.query.sql); };',
+    ),
+    [1],
+  );
+  assert.deepEqual(
+    taintedLines(
+      'routes/users.js',
+      'export default async (ctx) => { ctx.body = await prisma.$queryRawUnsafe(ctx.query.sql); };',
+    ),
+    [1],
+  );
+  assert.deepEqual(
+    taintedLines(
+      'routes/users.js',
+      'module.exports = { async show(ctx) { ctx.body = await prisma.$queryRawUnsafe(ctx.query.sql); } };',
+    ),
+    [1],
+  );
+});
+
 test('tRPC procedure input is request data', () => {
   const body = [
     'declare const publicProcedure: any, schema: object;',

@@ -255,7 +255,7 @@ function typedSource(parameter: ParameterDeclaration, checker: CheckerAdapter): 
 // `router.get(path, handler)` or `app.use(handler)`. With `withPath`, the first argument must be a
 // literal route path, so callbacks of unrelated `.get(key, (error, value) => ...)` APIs are not
 // mistaken for handlers.
-function isRouteCallback(fn: SignatureDeclaration, withPath: boolean) {
+function isRouteCallback(fn: Node, withPath: boolean) {
   const call = fn.parent;
   if (!ts.isCallExpression(call) || !call.arguments.some((argument) => argument === fn)) return false;
   const callee = call.expression;
@@ -293,7 +293,60 @@ function isDetachedKoaMiddleware(fn: SignatureDeclaration, checker: CheckerAdapt
   if (fn.parameters.length > 2 || (next && !(ts.isIdentifier(next.name) && next.name.text === 'next'))) return false;
   const body = 'body' in fn ? fn.body : undefined;
   const visit = (node: Node): boolean => isKoaContextUse(node, context, checker) || !!ts.forEachChild(node, visit);
-  return !!body && visit(body);
+  return !!body && visit(body) && isExportedOrRegistered(fn, checker);
+}
+
+const commonJsExportTarget = /^(?:module\.exports(?:\.[\w$]+)?|exports\.[\w$]+)$/;
+
+// `export default value`, `module.exports = value`, `exports.name = value`, a property of an
+// exported object literal, or an argument of `app.use(value)` / `router.get(path, value)`.
+function isPublishedValue(value: Node): boolean {
+  const parent = value.parent;
+  if (ts.isExportAssignment(parent)) return true;
+  if (ts.isBinaryExpression(parent))
+    return (
+      parent.right === value &&
+      parent.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+      commonJsExportTarget.test(parent.left.getText())
+    );
+  if (ts.isPropertyAssignment(parent) && parent.initializer === value) return isPublishedValue(parent.parent);
+  if (ts.isShorthandPropertyAssignment(parent) || ts.isObjectLiteralExpression(parent)) return isPublishedValue(parent);
+  return isRouteCallback(value, false);
+}
+
+// Whether a reference to the handler's name exports or registers it in its own file.
+function publishesHandler(reference: Node, declaration: Node, checker: CheckerAdapter): boolean {
+  const parent = reference.parent;
+  if (ts.isExportSpecifier(parent))
+    return (parent.propertyName ?? parent.name) === reference && !parent.parent.parent.moduleSpecifier;
+  const symbol = ts.isShorthandPropertyAssignment(parent)
+    ? checker.getShorthandAssignmentValueSymbol(parent)
+    : checker.getSymbolAtLocation(reference);
+  return (
+    symbol?.valueDeclaration === declaration &&
+    isPublishedValue(ts.isShorthandPropertyAssignment(parent) ? parent : reference)
+  );
+}
+
+// A detached middleware is an entry point only when its module exports it or registers it with
+// Koa; a local helper that merely sets `ctx.body` is not.
+function isExportedOrRegistered(fn: SignatureDeclaration, checker: CheckerAdapter): boolean {
+  if (exportedName(fn) || isPublishedValue(fn)) return true;
+  if (ts.isFunctionDeclaration(fn) && ts.getCombinedModifierFlags(fn) & ts.ModifierFlags.Default) return true;
+  const declaration = ts.isFunctionDeclaration(fn) ? fn : fn.parent;
+  const name = ts.isFunctionDeclaration(fn)
+    ? fn.name
+    : ts.isVariableDeclaration(declaration)
+      ? declaration.name
+      : undefined;
+  if (!name || !ts.isIdentifier(name)) return false;
+  const visit = (node: Node): boolean =>
+    (ts.isIdentifier(node) &&
+      node !== name &&
+      node.text === name.text &&
+      publishesHandler(node, declaration, checker)) ||
+    !!ts.forEachChild(node, visit);
+  return visit(fn.getSourceFile());
 }
 
 function isOakRouterHandler(fn: SignatureDeclaration, checker: CheckerAdapter): boolean {
