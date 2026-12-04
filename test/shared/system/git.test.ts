@@ -1,0 +1,111 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { errorCode } from '../../../lib/shared/system/error-code.js';
+import { gitOutputOrThrow, runGit } from '../../../lib/shared/system/git.js';
+
+const gitNotARepositoryStatus = 128;
+
+function temporaryDirectory(t: test.TestContext): string {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'loadwise-git-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  return directory;
+}
+
+function temporaryRepository(t: test.TestContext): string {
+  const directory = temporaryDirectory(t);
+  assert.ok(runGit(directory, ['init', '-q']).ok);
+  return directory;
+}
+
+test('runGit runs in the directory through -C by default', (t) => {
+  const repository = temporaryRepository(t);
+  const result = runGit(repository, ['rev-parse', '--show-toplevel']);
+  assert.equal(result.ok, true);
+  assert.equal(result.status, 0);
+  assert.equal(result.notFound, false);
+  assert.equal(result.error, undefined);
+  assert.equal(fs.realpathSync.native(result.stdout.trim()), fs.realpathSync.native(repository));
+});
+
+test('runGit can start git with the directory as its working directory', (t) => {
+  const repository = temporaryRepository(t);
+  const result = runGit(repository, ['rev-parse', '--is-inside-work-tree'], { useCwd: true });
+  assert.equal(result.ok, true);
+  assert.equal(result.stdout.trim(), 'true');
+});
+
+test('runGit reports a failing git command with its status and stderr', (t) => {
+  const outside = temporaryDirectory(t);
+  const result = runGit(outside, ['rev-parse', '--show-toplevel']);
+  // A temporary folder can sit inside a repository on some machines; only check the failure shape there.
+  if (result.ok) return;
+  assert.equal(result.status, gitNotARepositoryStatus);
+  assert.equal(result.notFound, false);
+  assert.equal(result.error, undefined);
+  assert.match(result.stderr, /not a git repository/i);
+});
+
+test('runGit writes input to stdin', (t) => {
+  const repository = temporaryRepository(t);
+  const result = runGit(repository, ['hash-object', '--stdin'], { input: 'hello\n' });
+  assert.equal(result.ok, true);
+  assert.equal(result.stdout.trim(), 'ce013625030ba8dba906f756967f9e9ca394464a');
+});
+
+test('runGit fails with an error when output exceeds maxBuffer', (t) => {
+  const repository = temporaryRepository(t);
+  const result = runGit(repository, ['hash-object', '--stdin'], { input: 'hello\n', maxBuffer: 4 });
+  // git can exit cleanly before Node stops it, so the exit status is racy; the buffer error is not.
+  assert.equal(result.ok, false);
+  assert.equal(result.notFound, false);
+  assert.equal(errorCode(result.error), 'ENOBUFS');
+});
+
+test('runGit marks a missing git binary as notFound with empty output', (t) => {
+  const repository = temporaryRepository(t);
+  const savedPath = process.env.PATH;
+  t.after(() => {
+    process.env.PATH = savedPath;
+  });
+  process.env.PATH = temporaryDirectory(t);
+  const result = runGit(repository, ['status']);
+  assert.equal(result.ok, false);
+  assert.equal(result.notFound, true);
+  assert.equal(result.status, null);
+  assert.equal(result.stdout, '');
+  assert.equal(result.stderr, '');
+  assert.ok(result.error);
+});
+
+test('gitOutputOrThrow returns stdout on success', (t) => {
+  const repository = temporaryRepository(t);
+  assert.equal(gitOutputOrThrow(repository, ['rev-parse', '--is-inside-work-tree']).trim(), 'true');
+});
+
+test('gitOutputOrThrow throws with the command and stderr when git fails', (t) => {
+  const repository = temporaryRepository(t);
+  assert.throws(
+    () => gitOutputOrThrow(repository, ['rev-parse', '--verify', 'no-such-ref']),
+    /Command failed: git rev-parse --verify no-such-ref\nfatal: /,
+  );
+});
+
+test('gitOutputOrThrow keeps the exit status and output on the thrown error', (t) => {
+  const repository = temporaryRepository(t);
+  const noMatchStatus = 1;
+  fs.writeFileSync(path.join(repository, 'file.txt'), 'text\n');
+  assert.ok(runGit(repository, ['add', 'file.txt']).ok);
+  assert.throws(() => gitOutputOrThrow(repository, ['grep', '--cached', '-l', 'absent']), {
+    status: noMatchStatus,
+    stdout: '',
+    stderr: '',
+  });
+});
+
+test('gitOutputOrThrow rethrows the spawn error', (t) => {
+  const missing = path.join(temporaryDirectory(t), 'missing');
+  assert.throws(() => gitOutputOrThrow(missing, ['status'], { useCwd: true }), { code: 'ENOENT' });
+});

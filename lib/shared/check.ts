@@ -1,11 +1,11 @@
 // `loadwise check`: runs the selected pillars in parallel, then prints their reports and merges their exit codes.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { checkOptions } from './check-options.js';
 import { configFileName, loadSettings } from './config.js';
 import { isRecord } from './system/is-record.js';
+import { runGit } from './system/git.js';
 import { realTarget } from './system/real-target.js';
 import { selectPillars, runPillars } from './reporting/pillars.js';
 import { parseMinImpact } from './reporting/impact-levels.js';
@@ -98,11 +98,7 @@ function parseCheckArgs(args: readonly string[]) {
   if (!fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory())
     throw new Error('Expected a project directory.');
   if (values.uncommitted) {
-    const head = spawnSync('git', ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], {
-      cwd: directory,
-      stdio: 'ignore',
-      windowsHide: true,
-    });
+    const head = runGit(directory, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}'], { useCwd: true });
     if (head.error) throw head.error;
     if (head.status !== 0) throw new Error('--uncommitted requires a Git repository with an existing HEAD commit.');
     values['changed-since'] = 'HEAD';

@@ -111,13 +111,18 @@ async function contractsAsync(root: string, ...args: string[]) {
 }
 
 function withUnavailableBaseline(context: TestContext, files: string[], run: () => void): void {
-  const originalExec = childProcess.execFileSync;
+  const originalSpawn = childProcess.spawnSync;
   const targets = new Set(files.map((file) => ':./' + file));
-  const mock = context.mock.method(childProcess, 'execFileSync', (...call: Parameters<typeof originalExec>) => {
+  const mock = context.mock.method(childProcess, 'spawnSync', (...call: Parameters<typeof originalSpawn>) => {
     const [command, args] = call;
-    if (command === 'git' && args?.[0] === 'show' && targets.has(args[1].slice(args[1].indexOf(':'))))
-      throw new Error('baseline blob fixture unavailable');
-    return originalExec(...call);
+    if (
+      command === 'git' &&
+      Array.isArray(args) &&
+      args[0] === 'show' &&
+      targets.has(args[1].slice(args[1].indexOf(':')))
+    )
+      return { pid: 0, output: [], stdout: '', stderr: 'baseline blob fixture unavailable', status: 128, signal: null };
+    return originalSpawn(...call);
   });
   syncBuiltinESMExports();
   try {

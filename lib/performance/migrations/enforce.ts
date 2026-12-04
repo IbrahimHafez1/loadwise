@@ -4,10 +4,10 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import type { BaselineDocument, MigrationPolicy, MigrationSource } from '../types/migration-files.js';
 import type { MigrationFinding } from '../types/migration-operations.js';
 import { toPosixPath } from '../../shared/system/posix-path.js';
+import { gitOutputOrThrow } from '../../shared/system/git.js';
 
 const BASELINE_VERSION = 1;
 const DEFAULT_BASELINE_NAME = 'loadwise.migrations-baseline.json';
@@ -84,12 +84,7 @@ function baselinePolicy(baselineFile: string, baseline: BaselineDocument): Migra
 }
 
 function git(args: readonly string[], cwd: string) {
-  return execFileSync('git', args, {
-    cwd,
-    encoding: 'utf8',
-    stdio: ['ignore', 'pipe', 'pipe'],
-    maxBuffer: GIT_OUTPUT_LIMIT,
-  });
+  return gitOutputOrThrow(cwd, args, { useCwd: true, maxBuffer: GIT_OUTPUT_LIMIT });
 }
 
 // git reports long, real paths; the caller's may be relative, linked or (on Windows) 8.3 short

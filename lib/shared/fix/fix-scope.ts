@@ -1,9 +1,9 @@
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import { collectChangedLines, fileKey } from '../../performance/cli/changed-lines.js';
 import { discoverWorkspaces } from '../workspaces.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
 import { realTarget } from '../system/real-target.js';
+import { gitOutputOrThrow } from '../system/git.js';
 import type { FixChange } from '../types.js';
 import type { FileUpdate } from '../types/fix-run.js';
 import { hunkRange } from './fix-convergence.js';
@@ -58,10 +58,8 @@ export function fixScopeGuard(scope: FixScope): FixScopeGuard | undefined {
     const changed = collectChangedLines({ staged: scope.staged, ref: scope.ref, allFiles: true }, directory);
     if (scope.staged) {
       // Staged ranges use index coordinates; a partially staged working file can have different lines there.
-      const unstaged = execFileSync('git', ['diff', '--relative', '--name-only', '--no-renames', '-z', '--', '.'], {
-        cwd: directory,
-        encoding: 'utf8',
-      });
+      const unstagedArgs = ['diff', '--relative', '--name-only', '--no-renames', '-z', '--', '.'];
+      const unstaged = gitOutputOrThrow(directory, unstagedArgs, { useCwd: true });
       for (const name of unstaged.split('\0').filter(Boolean)) changed.delete(fileKey(path.resolve(directory, name)));
     }
     return changed;

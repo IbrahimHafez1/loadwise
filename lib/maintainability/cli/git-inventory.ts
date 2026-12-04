@@ -1,7 +1,7 @@
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { runGit } from '../../shared/system/git.js';
 import type { GitEntrySource } from '../types/git-entry-source.js';
 
 interface RepositoryInventory {
@@ -20,15 +20,9 @@ const gitLocationOverrides = [
 ];
 
 function listWorkingTree(directory: string) {
-  return spawnSync(
-    'git',
-    ['-C', directory, 'ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'],
-    {
-      encoding: 'utf8',
-      windowsHide: true,
-      maxBuffer: 128 * 1024 * 1024,
-    },
-  );
+  return runGit(directory, ['ls-files', '--cached', '--others', '--exclude-standard', '-z', '--', '.'], {
+    maxBuffer: 128 * 1024 * 1024,
+  });
 }
 
 function repositoryCandidate(directory: string): string | undefined {
@@ -68,7 +62,7 @@ function directoryCases(entries: readonly string[]): Map<string, string | null> 
 }
 
 function repositoryEntries(root: string, scope: string): RepositoryInventory | undefined {
-  const top = spawnSync('git', ['-C', scope, 'rev-parse', '--show-toplevel'], { encoding: 'utf8', windowsHide: true });
+  const top = runGit(scope, ['rev-parse', '--show-toplevel']);
   if (top.status !== 0 || path.normalize(top.stdout.replace(/\r?\n$/, '')) !== root) return;
   const result = listWorkingTree(scope);
   // A warning can mean one directory was unreadable. Keep the original per-directory behavior.

@@ -3,7 +3,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
 import * as ts from 'typescript';
 import { isGeneratedCacheFile, readCacheEntry, trustedCacheDirectory, writeCacheEntry } from './scan-cache-storage.js';
 import { packageManifest, packagePath, packageRoot } from '../package-root.js';
@@ -11,6 +10,7 @@ import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
+import { runGit } from '../system/git.js';
 import { configFileName, loadConfig } from '../config.js';
 import { noteOnce } from '../reporting/coverage-notes.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
@@ -118,12 +118,7 @@ function isCacheable(args: readonly string[]): boolean {
 }
 
 function git(directory: string, gitArgs: readonly string[], input?: string): string | undefined {
-  const run = spawnSync('git', ['-C', directory, ...gitArgs], {
-    encoding: 'utf8',
-    input,
-    maxBuffer: gitListBuffer,
-    windowsHide: true,
-  });
+  const run = runGit(directory, gitArgs, { input, maxBuffer: gitListBuffer });
   return run.status === 0 ? run.stdout : undefined;
 }
 
