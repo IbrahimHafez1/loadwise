@@ -1,4 +1,4 @@
-// Runs `loadwise perf` and `loadwise rel` on the JS and native engines for each project and fails
+// Runs `loadwise perf`, `loadwise rel` and `loadwise sec` on the JS and native engines for each project and fails
 // when their results differ.
 // Usage: node dist/scripts/engine-parity.js [--require-scanned-files] [projectDir ...]. With no projects it scans the repos in
 // bench/corpus/manifest.json under ../loadwise-corpus.
@@ -15,13 +15,14 @@ const MANIFEST_PATH = path.join(LOADWISE_DIR, 'bench', 'corpus', 'manifest.json'
 const DEFAULT_CORPUS_DIR = path.join(LOADWISE_DIR, '..', 'loadwise-corpus');
 const ENGINES = ['js', 'native'] as const;
 type Engine = (typeof ENGINES)[number];
-// Both checkers report from the shared source pass, so both must agree across engines.
-const COMMANDS = ['perf', 'rel'];
+// These checkers report from the shared source pass, so each must agree across engines.
+const COMMANDS = ['perf', 'rel', 'sec'];
 const RUN_TIMEOUT_MS = 20 * 60 * 1000;
 const MAX_OUTPUT_BYTES = 1024 * 1024 * 1024;
 const NOT_COMPARABLE_EXIT_CODE = 2;
 const MAX_EXAMPLES_PER_RULE = 5;
 const FINDINGS_EXIT_CODE = 1;
+const SKIPPED_FILES_EXIT_CODE = 2;
 const REQUIRE_SCANNED_FILES_FLAG = '--require-scanned-files';
 
 type KeyedFinding = Pick<Finding, 'file' | 'line' | 'column' | 'ruleId'>;
@@ -76,6 +77,14 @@ function difference(left: ReadonlySet<string>, right: ReadonlySet<string>): Pars
 const normalizeList = (value: unknown): string =>
   JSON.stringify(Array.isArray(value) ? value.map((entry) => JSON.stringify(entry)).sort() : (value ?? null));
 
+// A scan that skips a file it cannot parse exits 2 but still reports every other file, so it is
+// compared too; the skipped lists must then match like the findings do.
+function completedExit(run: EngineRun): boolean {
+  if (run.exitCode === 0 || run.exitCode === FINDINGS_EXIT_CODE) return true;
+  const skipped = run.result?.skippedFiles;
+  return run.exitCode === SKIPPED_FILES_EXIT_CODE && Array.isArray(skipped) && skipped.length > 0;
+}
+
 // A run is { exitCode, stderrFirstLine, result } where result is the parsed --json output (or
 // null).
 function isComparable(
@@ -85,7 +94,7 @@ function isComparable(
 ): run is EngineRun & { result: EngineReport & { scannedFiles: number } } {
   const scannedFiles = run.result?.scannedFiles;
   return (
-    (run.exitCode === 0 || run.exitCode === FINDINGS_EXIT_CODE) &&
+    completedExit(run) &&
     run.result?.engine === engine &&
     Array.isArray(run.result.findings) &&
     typeof scannedFiles === 'number' &&
@@ -100,10 +109,14 @@ function compareRuns(jsRun: EngineRun, nativeRun: EngineRun, requireScannedFiles
   if (!jsComparable || !isComparable(nativeRun, 'native', minimumScannedFiles)) {
     const [failed, engine] = jsComparable ? [nativeRun, 'native'] : [jsRun, 'js'];
     const { engine: reportedEngine, scannedFiles } = failed.result ?? {};
-    const reason =
-      failed.stderrFirstLine ||
+    const expected =
       `expected a complete ${engine} report with an integer scannedFiles >= ${minimumScannedFiles} ` +
-        `(received ${reportedEngine ?? 'no engine'}, scannedFiles ${JSON.stringify(scannedFiles) ?? 'missing'}, exit ${failed.exitCode})`;
+      `(received ${reportedEngine ?? 'no engine'}, scannedFiles ${JSON.stringify(scannedFiles) ?? 'missing'}, exit ${failed.exitCode})`;
+    // Without a report, stderr says why; with one, stderr usually opens with an unrelated coverage
+    // note, so the report's own state comes first.
+    const reason = failed.result
+      ? [expected, failed.stderrFirstLine].filter(Boolean).join('; stderr: ')
+      : failed.stderrFirstLine || expected;
     return { kind: 'not-comparable', reason };
   }
   const jsKeys = keySet(jsRun.result.findings);

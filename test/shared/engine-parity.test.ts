@@ -65,3 +65,25 @@ test('parity requires reported scan counts and nonempty fixture coverage', () =>
   assert.equal(compareRuns(emptyJs, emptyNative, true).kind, 'not-comparable');
   assert.equal(compareRuns(run([]), native([]), true).kind, 'same');
 });
+
+test('runs that skipped the same unparseable files are compared; differing skips are a difference', () => {
+  const skipped = { skippedFiles: [{ file: 'broken.ts', reason: 'parse error' }] };
+  const jsRun = { ...run([finding('a')], skipped), exitCode: 2 };
+  const nativeRun = { ...native([finding('a')], skipped), exitCode: 2 };
+  assert.equal(compareRuns(jsRun, nativeRun).kind, 'same');
+  const otherSkip = {
+    ...native([finding('a')], { skippedFiles: [{ file: 'other.ts', reason: 'parse error' }] }),
+    exitCode: 2,
+  };
+  assert.equal(compareRuns(jsRun, otherSkip).kind, 'different');
+  const noSkips = { ...nativeRun, result: { ...nativeRun.result, skippedFiles: [] } };
+  assert.equal(compareRuns(jsRun, noSkips).kind, 'not-comparable');
+});
+
+test('a report that is not comparable names its own state before a stderr note', () => {
+  const noted = { ...native([], { scannedFiles: undefined }), stderrFirstLine: 'Note: a package is not installed.' };
+  const comparison = compareRuns(run([]), noted);
+  assert.equal(comparison.kind, 'not-comparable');
+  const reason = comparison.kind === 'not-comparable' ? comparison.reason : '';
+  assert.match(reason, /^expected a complete native report.*; stderr: Note: a package/);
+});
