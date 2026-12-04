@@ -117,8 +117,7 @@ function isSyntacticPrimitive(expression: Expression): boolean {
     ts.isNoSubstitutionTemplateLiteral(node) ||
     node.kind === ts.SyntaxKind.TrueKeyword ||
     node.kind === ts.SyntaxKind.FalseKeyword ||
-    node.kind === ts.SyntaxKind.NullKeyword ||
-    (ts.isIdentifier(node) && node.text === 'undefined')
+    node.kind === ts.SyntaxKind.NullKeyword
   ) {
     return true;
   }
