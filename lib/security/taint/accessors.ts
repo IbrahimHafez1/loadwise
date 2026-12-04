@@ -119,23 +119,36 @@ function isThisField(node: Node, name: string): node is PropertyAccessExpression
   );
 }
 
-// Every `this.name = value` in the class's own methods. A nested class or non-arrow function has
+// A write to `this.name`: a plain assignment stores `value`; a compound assignment (`this.name
+// &&= 'ls'`) or an update (`this.name++`) stores something other than its operand, so it has none.
+function thisFieldWrite(node: Node, name: string): { value?: Expression } | undefined {
+  if (
+    ts.isBinaryExpression(node) &&
+    ts.isAssignmentOperator(node.operatorToken.kind) &&
+    isThisField(strip(node.left), name)
+  )
+    return { value: node.operatorToken.kind === ts.SyntaxKind.EqualsToken ? node.right : undefined };
+  const updated =
+    (ts.isPrefixUnaryExpression(node) || ts.isPostfixUnaryExpression(node)) &&
+    (node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken) &&
+    isThisField(strip(node.operand), name);
+  return updated ? {} : undefined;
+}
+
+// Every write to `this.name` in the class's own methods. A nested class or non-arrow function has
 // its own `this`; a write inside an arrow is `deferred`, as it runs only if the arrow is called.
 function thisWrites(classNode: ClassLikeDeclaration, name: string) {
-  const writes: { value: Expression; member: Node; topLevel: boolean; deferred: boolean }[] = [];
+  const writes: { value?: Expression; member: Node; topLevel: boolean; deferred: boolean }[] = [];
   for (const member of classNode.members) {
     (function visit(node: Node, deferred: boolean): void {
       if (node !== member && (classOf(node) || (ts.isFunctionLike(node) && !ts.isArrowFunction(node)))) return;
       const inArrow = deferred || ts.isArrowFunction(node);
-      if (
-        ts.isBinaryExpression(node) &&
-        node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-        isThisField(strip(node.left), name)
-      ) {
+      const write = thisFieldWrite(node, name);
+      if (write) {
         const statement = node.parent;
         const topLevel =
           ts.isExpressionStatement(statement) && ts.isBlock(statement.parent) && statement.parent.parent === member;
-        writes.push({ value: node.right, member, topLevel, deferred: inArrow });
+        writes.push({ value: write.value, member, topLevel, deferred: inArrow });
       }
       ts.forEachChild(node, (child) => visit(child, inArrow));
     })(member, false);
@@ -145,17 +158,20 @@ function thisWrites(classNode: ClassLikeDeclaration, name: string) {
 
 // What a constructor stores in `this.name`: a parameter property, a field initializer, or writes
 // in the constructor body. A write in any other method can replace it after construction, so the
-// field is then left untraced, as it is when an arrow that may run later writes it. The last
-// unconditional constructor write replaces everything stored before it.
+// field is then left untraced, as it is when an arrow that may run later writes it, or when a
+// compound assignment or update writes it. The last unconditional constructor write replaces
+// everything stored before it.
 export function instanceFieldInputs(instance: TaintInstance, name: string): readonly FieldInput[] {
   const { classNode } = instance;
   const constructor = classNode.members.find(
     (member): member is ConstructorDeclaration => ts.isConstructorDeclaration(member) && member.body !== undefined,
   );
   const writes = thisWrites(classNode, name);
-  if (writes.some((write) => write.member !== constructor || write.deferred)) return [];
+  if (writes.some((write) => write.member !== constructor || write.deferred || !write.value)) return [];
   const constructorInputs = (from: number) =>
-    writes.slice(from).map((write): FieldInput => ({ expression: write.value, inConstructor: constructor }));
+    writes
+      .slice(from)
+      .flatMap((write): FieldInput[] => (write.value ? [{ expression: write.value, inConstructor: constructor }] : []));
   const lastUnconditional = writes.findLastIndex((write) => write.topLevel);
   if (lastUnconditional !== -1) return constructorInputs(lastUnconditional);
   const inputs: FieldInput[] = [];

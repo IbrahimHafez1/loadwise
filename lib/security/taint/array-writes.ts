@@ -3,7 +3,14 @@
 import { stripExpression as strip } from '../bindings.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { declarationOf } from './trace-nodes.js';
-import type { CallExpression, Expression, Identifier, Node, VariableDeclaration } from 'typescript';
+import type {
+  ArrayLiteralExpression,
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  VariableDeclaration,
+} from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
 const appendingMethods = new Set(['push', 'unshift']);
@@ -77,5 +84,24 @@ export function appendsBefore(
   if (!initializer || !ts.isArrayLiteralExpression(initializer)) return [];
   const { appends, resets } = collectWrites(declaration, checker);
   const resetEnd = Math.max(0, ...resets.filter((reset) => reset.end <= use.pos).map((reset) => reset.end));
-  return appends.filter((call) => call.pos >= resetEnd && call.end <= use.pos);
+  const reaching = appends.filter((call) => call.pos >= resetEnd && call.end <= use.pos);
+  return readsLiteralElement(use, initializer, reaching) ? [] : reaching;
+}
+
+// `parts[0]` after `const parts = ['ls']; parts.push(value)`: a `push` adds past the literal's own
+// elements, so a read of one of them cannot see it. An `unshift` moves them, so it can.
+function readsLiteralElement(
+  use: Identifier,
+  initializer: ArrayLiteralExpression,
+  appends: readonly CallExpression[],
+): boolean {
+  const access = use.parent;
+  if (!ts.isElementAccessExpression(access) || access.expression !== use) return false;
+  const index = strip(access.argumentExpression);
+  if (!index || !ts.isNumericLiteral(index) || initializer.elements.some(ts.isSpreadElement)) return false;
+  const onlyPushes = appends.every((call) => {
+    const callee = strip(call.expression);
+    return ts.isPropertyAccessExpression(callee) && callee.name.text === 'push';
+  });
+  return onlyPushes && Number(index.text) < initializer.elements.length;
 }

@@ -12,6 +12,7 @@ import type {
   CallExpression,
   Expression,
   Identifier,
+  NewExpression,
   Node,
   PropertyAccessExpression,
   SignatureDeclaration,
@@ -19,6 +20,7 @@ import type {
 } from 'typescript';
 import type {
   CheckerAdapter,
+  TaintDefaultCall,
   TaintInstance,
   TaintResult,
   TaintState,
@@ -34,6 +36,17 @@ interface ShapeFlowContext {
 }
 
 export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlowContext) {
+  // Pins `call` for `fn`'s parameters. When the nearest link for `fn` already pins that call, a new
+  // link would decide nothing new, and a constructor that reads its own field (`this.value =
+  // this.value`) would grow the chain on every re-entry, so the resolution cache never saw the
+  // repeat and the analyzer recursed until the stack ran out. Reusing the chain lets the cache
+  // stop the cycle.
+  function pin(fn: Node, call: CallExpression | NewExpression, outer: TaintDefaultCall | undefined) {
+    let nearest = outer;
+    while (nearest && nearest.fn !== fn) nearest = nearest.outer;
+    return nearest?.call === call ? outer : { fn, call, outer };
+  }
+
   function withStep(result: TaintResult | undefined, node: Node): TaintResult | undefined {
     return result && { ...result, steps: [...result.steps, step(node)] };
   }
@@ -82,7 +95,7 @@ export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlo
             ...state,
             instance,
             // The outer pinned call keeps a closure creator's parameter reading its own call.
-            defaultCall: { fn: inConstructor, call: instance.creation, outer: state.defaultCall },
+            defaultCall: pin(inConstructor, instance.creation, state.defaultCall),
           }
         : state;
       const result = partOf(resolve(expression, inner), true);
@@ -108,7 +121,7 @@ export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlo
     const captured: TaintState = {
       ...state,
       closure: fn,
-      ...(creation ? { defaultCall: { fn: creator, call: creation, outer: state.defaultCall } } : {}),
+      ...(creation ? { defaultCall: pin(creator, creation, state.defaultCall) } : {}),
     };
     return withStep(firstOf(returned, captured, true), call);
   }

@@ -172,3 +172,37 @@ test('a constructor field read by a closure resolves through the call that creat
   );
   assertTraced(route('const read = capture(String(req.query.id)); sink(read());', capture), 2);
 });
+
+// Compares only the label: a failing comparison of the whole result would render its AST nodes,
+// whose parent links reach the entire program.
+function assertClean(source: string) {
+  assert.equal(traced(source)?.label, undefined);
+}
+
+// A self-read that re-entered the constructor once recursed until the call stack ran out.
+test('a constructor that reads its own field terminates and leaves the field clean', { timeout: 10_000 }, () => {
+  assertClean(
+    route('sink(new Box().value);', "class Box { value = 'ls'; constructor() { this.value = this.value; } }"),
+  );
+  const trimmed =
+    'class Box { value: string; constructor(raw: string) { this.value = raw; this.value = this.value.trim(); } }';
+  assertClean(route('sink(new Box(String(req.query.id)).value);', trimmed));
+  const parameterFed = 'class Box { value: string; constructor(raw: string) { this.value = raw; } }';
+  assertTraced(route('sink(new Box(String(req.query.id)).value);', parameterFed), 1);
+});
+
+test('a compound or update write in a method leaves the constructor field untraced', () => {
+  const reset = "class Box { constructor(public value: string) {} reset() { this.value &&= 'ls'; } }";
+  assertClean(route('const box = new Box(String(req.query.id)); box.reset(); sink(box.value);', reset));
+  const counted = 'class Box { constructor(public value: string) {} bump() { this.value++; } }';
+  assertClean(route('const box = new Box(String(req.query.id)); sink(box.value);', counted));
+  const unwritten = 'class Box { constructor(public value: string) {} read() { return this.value; } }';
+  assertTraced(route('const box = new Box(String(req.query.id)); sink(box.value);', unwritten));
+});
+
+test('a push leaves the array literal elements it does not reach clean', () => {
+  assertClean(route("const parts: string[] = ['ls']; parts.push(String(req.query.id)); sink(parts[0]);"));
+  assertTraced(route("const parts: string[] = ['ls']; parts.push(String(req.query.id)); sink(parts[1]);"));
+  assertTraced(route("const parts: string[] = ['ls']; parts.unshift(String(req.query.id)); sink(parts[0]);"));
+  assertTraced(route("const parts: string[] = ['ls']; parts.push(String(req.query.id)); sink(parts.join(' '));"));
+});
