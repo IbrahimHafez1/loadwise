@@ -5,6 +5,7 @@ import { isRecord } from '../system/is-record.js';
 import { realTarget } from '../system/real-target.js';
 import type { FileUpdate, ProjectEdit } from '../types/fix-run.js';
 import { currentText } from './read-fix-text.js';
+import { relativePosix } from '../system/posix-path.js';
 
 interface ReverseEdit {
   start: number;
@@ -65,7 +66,7 @@ function undoEdit(before: string, after: string): ReverseEdit {
 function reversalProof(directory: string, updates: readonly FileUpdate[]): ReversalProof {
   const root = realTarget(directory);
   const files = updates.map(({ file, before, after }): RecordedFile => {
-    const relative = path.relative(root, file).split(path.sep).join('/');
+    const relative = relativePosix(root, file);
     if (!withinProject(root, relative) || realTarget(file) !== file)
       throw new Error('Cannot record reversal evidence outside this project: ' + file);
     const target = { file: relative, afterHash: digest(after) };

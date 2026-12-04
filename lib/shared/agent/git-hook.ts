@@ -8,6 +8,7 @@ import { realTarget } from '../system/real-target.js';
 import { replaceBlocks } from './managed-blocks.js';
 import { errorCode } from '../system/error-code.js';
 import type { MarkerPair } from '../types/managed-blocks.js';
+import { relativePosix } from '../system/posix-path.js';
 
 type HookMode = 'block' | 'warn' | 'off';
 
@@ -49,7 +50,7 @@ function shellDirectoryTarget(projectPath: string): string {
 
 // The hook runs under sh, which needs forward slashes even on Windows.
 function projectPathFromGitRoot(gitRoot: string, projectRoot: string): string {
-  return path.relative(gitRoot, projectRoot).split(path.sep).join('/') || '.';
+  return relativePosix(gitRoot, projectRoot) || '.';
 }
 
 // The block never calls `exit 0`: other tools' blocks may follow it in the same hook.

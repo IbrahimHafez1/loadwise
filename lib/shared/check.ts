@@ -27,6 +27,7 @@ import { terminalSafe } from './system/terminal-safe.js';
 import { optionArguments, quoteArgument } from './system/shell-argument.js';
 import { styleSectionHeader, styleTerminalText } from './system/terminal-style.js';
 import { formatCheckText } from './reporting/check-text.js';
+import { relativePosix } from './system/posix-path.js';
 
 /** The values `loadwise check` reads from its command line. */
 interface CheckValues {
@@ -213,7 +214,7 @@ function printSection(title: string, run: ChildRun, hideBulkFix: boolean): void 
 }
 
 function projectPath(directory: string): string {
-  return path.relative(realTarget(process.cwd()), realTarget(directory)).split(path.sep).join('/') || '.';
+  return relativePosix(realTarget(process.cwd()), realTarget(directory)) || '.';
 }
 
 function printScanScope({ directory, selected, values }: CheckOptions, action?: string): void {
@@ -309,8 +310,7 @@ async function scanCheck({
   // Relative paths keep the fix commands the checkers print short and runnable from the same
   // folder. The working directory is already resolved, so resolve the target too: otherwise a
   // symlinked parent (macOS /var -> /private/var) turns a sibling folder into a chain of "../".
-  const relative = (target: string): string =>
-    path.relative(realTarget(process.cwd()), realTarget(target)).split(path.sep).join('/') || '.';
+  const relative = (target: string): string => relativePosix(realTarget(process.cwd()), realTarget(target)) || '.';
   const flags = sharedArgs(values, format, settings, baselineOptions, directory);
   const contractFlags = contractArgs(values, format, settings);
   const optionsFor = (pillar: PillarDefinition): PillarRunOptions => ({
@@ -368,8 +368,7 @@ async function scanForFixes(
       throw new Error(`The ${pillar.title} scan did not complete. No fixes applied.`);
     }
     const reportRoot = pillar.findingRoot(options.directory);
-    const relativeFile = (file: string) =>
-      path.relative(projectRoot, path.resolve(reportRoot, file)).split(path.sep).join('/');
+    const relativeFile = (file: string) => relativePosix(projectRoot, path.resolve(reportRoot, file));
     return report.findings.map((finding: Finding) => {
       if (reportRoot === options.directory) return { ...finding, checker: pillar.name };
       return {

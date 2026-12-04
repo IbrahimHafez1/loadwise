@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { toPosixPath } from './system/posix-path.js';
 
 let cachedTempDirectory: string | undefined;
 
@@ -58,7 +59,7 @@ function relativeToBase(base: string, file: string): string {
     const realFileParent = realExistingPrefix(path.dirname(file));
     relativeFile = path.relative(realDirectory(base), path.join(realFileParent, path.basename(file)));
   }
-  return relativeFile.split(path.sep).join('/');
+  return toPosixPath(relativeFile);
 }
 
 export { isTempRoot, realDirectory, relativeToBase, safeExists };

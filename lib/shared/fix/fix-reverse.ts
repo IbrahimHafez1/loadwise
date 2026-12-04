@@ -1,10 +1,10 @@
-import path from 'node:path';
 import { realTarget } from '../system/real-target.js';
 import { terminalSafe } from '../system/terminal-safe.js';
 import { readReversalReceipt, withReversalReceiptLock } from './fix-history.js';
 import { renderFixPatch } from './fix-patch.js';
 import { reverseTarget } from './fix-reversal-proof.js';
 import { writeFixUpdates } from './project-file-access.js';
+import { relativePosix } from '../system/posix-path.js';
 
 interface ReverseFixOptions {
   directory: string;
@@ -18,7 +18,7 @@ function executeReverse(root: string, { runId, apply, json }: ReverseFixOptions)
   const recovering = receipt.state === 'applying' || receipt.state === 'reversing';
   const updates = reverseTarget(root, receipt.proof, recovering);
   const files = updates.map(({ file, after }) => ({
-    file: path.relative(root, file).split(path.sep).join('/'),
+    file: relativePosix(root, file),
     action: after === undefined ? 'remove' : 'restore',
   }));
   if (apply) {

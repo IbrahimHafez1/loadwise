@@ -5,6 +5,7 @@ import { isTempRoot, safeExists } from '../project-root.js';
 import { declaredWorkspaceDirectories as workspaceDirectories } from '../workspaces.js';
 import type { SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../types.js';
+import { normalizeSlashes } from '../system/posix-path.js';
 
 type ExecutionRuntime = 'node-server' | 'browser' | 'cli-tooling' | 'test-fixture' | 'unknown';
 
@@ -382,10 +383,6 @@ function importSpecifiers(sourceFile: SourceFile): string[] {
     }
   }
   return specifiers;
-}
-
-function normalizeSlashes(filePath: string): string {
-  return filePath.replaceAll('\\', '/');
 }
 
 function hasUseClientDirective(sourceFile: SourceFile): boolean {
