@@ -132,12 +132,28 @@ function clientOf(
   return { packageName: binding.module, typeName };
 }
 
+function isAnyAssertion(expression: Expression): boolean {
+  for (let current = expression; ts.isAssertionExpression(current) || ts.isParenthesizedExpression(current);) {
+    if (ts.isAssertionExpression(current) && current.type.kind === ts.SyntaxKind.AnyKeyword) return true;
+    current = current.expression;
+  }
+  return false;
+}
+
+function isPrismaConstruction(value: Expression, checker: CheckerAdapter): boolean {
+  if (!ts.isNewExpression(value)) return false;
+  return calleeBinding(value.expression, checker)?.module === PRISMA_PACKAGE;
+}
+
 function clientOfInitializer(
   initializer: Expression,
   checker: CheckerAdapter,
   depth: number,
 ): ImportedClient | undefined {
   const value = ts.skipOuterExpressions(initializer);
+  // `new PrismaClient() as any` is the project widening a client whose declarations may exist, so
+  // its untyped look is not evidence of a missing generated client.
+  if (value !== initializer && isPrismaConstruction(value, checker) && isAnyAssertion(initializer)) return;
   if (ts.isNewExpression(value))
     return clientOf(calleeBinding(value.expression, checker), 'constructed', value, checker);
   if (ts.isCallExpression(value)) return clientOf(calleeBinding(value.expression, checker), 'called', value, checker);

@@ -166,6 +166,42 @@ test('a readonly property is recognised', () => {
   assert.deepEqual(ruleLines(storeLoop(''), storeFile('readonly ')), ['prisma-query-in-loop:6']);
 });
 
+test('a schema without models does not make an unlisted delegate a model', (context) => {
+  const directory = tempProject(context, {
+    'tsconfig.json': JSON.stringify({ include: ['index.ts'] }),
+    'prisma/schema.prisma': 'datasource db {\n  provider = "postgresql"\n  url = env("DATABASE_URL")\n}\n',
+    'index.ts': `${clientImport}export async function load(ids: string[]) {
+  for (const id of ids) {
+    await prisma.ghost.findUnique({ where: { id } });
+  }
+}
+`,
+  });
+  const result = spawnSync(process.execPath, [bin, 'perf', '--engine', 'js', '--json', '--include-contextual'], {
+    cwd: directory,
+    encoding: 'utf8',
+    env: { ...process.env, LOADWISE_NO_CACHE: '1' },
+  });
+  assert.ok(result.status === 0 || result.status === 1, result.stderr);
+  const lines = JSON.parse(result.stdout)
+    .findings.filter((finding: Finding) => finding.ruleId === 'prisma-query-in-loop')
+    .map((finding: Finding) => finding.line);
+  assert.deepEqual(lines, []);
+});
+
+test('a client explicitly widened to any is not recognised from its construction', () => {
+  assert.deepEqual(
+    ruleLines(`import { PrismaClient } from '@prisma/client';
+      const prisma = new PrismaClient() as any;
+      export async function load(ids: string[]) {
+        for (const id of ids) {
+          await prisma.user.findUnique({ where: { id } });
+        }
+      }`),
+    [],
+  );
+});
+
 test('a project with a generated client keeps its typed result', () => {
   const generated = {
     'node_modules/@prisma/client/index.d.ts': "export * from '.prisma/client';",
