@@ -2,10 +2,10 @@
 // Outside Git, the directory walk never opens .env files.
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
-import type { SpawnSyncReturns } from 'node:child_process';
 import { isBuildOutputFolder } from '../../shared/system/build-output.js';
 import { errorCode } from '../../shared/system/error-code.js';
+import { runGit } from '../../shared/system/git.js';
+import type { GitResult } from '../../shared/system/git.js';
 import type { PathPredicate, ProjectFiles } from '../types/project-files.js';
 
 const skippedDirectories = new Set(['.git', '.next', '.nuxt', '.turbo', '.venv', 'node_modules']);
@@ -14,15 +14,10 @@ const gitTimeoutMs = 60_000;
 const maxGitExclusionBytes = 16 * 1024;
 
 function git(directory: string, args: readonly string[]) {
-  return spawnSync('git', ['-C', directory, ...args], {
-    encoding: 'utf8',
-    maxBuffer: gitListBuffer,
-    windowsHide: true,
-    timeout: gitTimeoutMs,
-  });
+  return runGit(directory, args, { maxBuffer: gitListBuffer, timeoutMs: gitTimeoutMs });
 }
 
-function splitNames(directory: string, run: SpawnSyncReturns<string>) {
+function splitNames(directory: string, run: GitResult) {
   return run.stdout
     .split('\0')
     .filter(Boolean)

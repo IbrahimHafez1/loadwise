@@ -1,12 +1,12 @@
 // `agent init --hook block|warn|off`: runs `loadwise check --staged` from the git pre-commit hook, so any tool that
 // commits through git gets findings on the lines it changed. The block is marked so other hooks' text survives.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { writeFileAtomic } from '../system/atomic-write.js';
 import { realTarget } from '../system/real-target.js';
 import { replaceBlocks } from './managed-blocks.js';
 import { errorCode } from '../system/error-code.js';
+import { runGit } from '../system/git.js';
 import type { MarkerPair } from '../types/managed-blocks.js';
 import { relativePosix } from '../system/posix-path.js';
 
@@ -34,8 +34,8 @@ const binary = `node_modules/.bin/${toolName}`;
 const checkCommand = `${binary} check --staged`;
 
 function gitOutput(directory: string, args: readonly string[]): string {
-  const result = spawnSync('git', ['-C', directory, ...args], { encoding: 'utf8', windowsHide: true });
-  if (errorCode(result.error) === 'ENOENT') throw new Error('git is required for --hook.');
+  const result = runGit(directory, args);
+  if (result.notFound) throw new Error('git is required for --hook.');
   if (result.status !== 0) throw new Error('--hook needs a git repository: ' + result.stderr.trim());
   return result.stdout.trim();
 }

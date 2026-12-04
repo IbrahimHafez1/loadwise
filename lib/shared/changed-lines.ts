@@ -1,8 +1,7 @@
 // `--staged` and `--changed-since <ref>` (which `--uncommitted` sets to HEAD) for every checker: the new-side
 // line ranges git reports as changed. This module reads git output only; it never loads TypeScript, so an
 // empty change set exits before the compiler loads.
-import { spawnSync } from 'node:child_process';
-import { errorCode } from './system/error-code.js';
+import { runGit as spawnGit } from './system/git.js';
 import { unquoteGitPath } from './system/git-paths.js';
 import type { ChangedRanges, ChangeSelection, LineRange } from './types/changed-lines.js';
 
@@ -20,15 +19,9 @@ interface ChangeReadOptions {
 
 // Every git read here fails with the flag that asked for it, so the CLI error names the user's input.
 function runGit(directory: string, args: readonly string[], flag: string): string {
-  const result = spawnSync('git', args, {
-    cwd: directory,
-    encoding: 'utf8',
-    windowsHide: true,
-    maxBuffer: maximumDiffBytes,
-    timeout: gitTimeoutMs,
-  });
+  const result = spawnGit(directory, args, { useCwd: true, maxBuffer: maximumDiffBytes, timeoutMs: gitTimeoutMs });
   let reason: string | undefined;
-  if (errorCode(result.error) === 'ENOENT') reason = 'git must be on PATH.';
+  if (result.notFound) reason = 'git must be on PATH.';
   else if (result.error) reason = result.error.message;
   else if (result.status !== 0) reason = result.stderr.trim() || 'not a git repository?';
   if (reason !== undefined) throw new Error(`${flag} could not read git changes: ${reason}`);
