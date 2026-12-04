@@ -405,11 +405,16 @@ test('skips lookups guarded by get-or-create, fallback assignment and in-checks'
     "import _ from 'lodash';",
     "import { hasIn } from 'lodash';",
     "import has from 'lodash/has';",
+    "import hasJs from 'lodash-es/has.js';",
     "export function h(req: Req) { if (_.has(req.body, 'user')) { return req.body.user.email; } }",
     "export function i(req: Req) { if (!Object.hasOwn(req.body, 'user')) return; return req.body.user.email; }",
     "export function j(req: Req) { if (hasIn(req.body, 'user')) { return req.body.user.email; } }",
     "export function k(req: Req) { if (Reflect.has(req.body, 'user')) { return req.body.user.email; } }",
     "export function l(req: Req) { if (has(req.body, 'user')) { return req.body.user.email; } }",
+    "export function o(req: Req) { if (hasJs(req.body, 'user')) { return req.body.user.email; } }",
+    'declare function require(id: string): any;',
+    "export function m(req: Req) { const requiredHas = require('lodash').has; if (requiredHas(req.body, 'user')) { return req.body.user.email; } }",
+    "export function n(req: Req) { const requiredHasIn = require('lodash-es').hasIn; if (requiredHasIn(req.body, 'user')) { return req.body.user.email; } }",
   ].join('\n');
   assert.deepEqual(analyze(context, body, false).findings, []);
 });
@@ -424,8 +429,13 @@ test('get-or-create on another key or a plain non-exiting check still reports', 
     'declare const checks: { has(value: unknown, key: string): boolean };',
     "export function e(req: Req) { if (checks.has(req.body, 'user')) { return req.body.user.email; } }",
     "export function f(req: Req, has: (value: unknown, key: string) => boolean) { if (has(req.body, 'user')) { return req.body.user.email; } }",
+    "import notLodash from 'lodash-es/map.js';",
+    "export function i(req: Req) { if (notLodash(req.body, 'user')) { return req.body.user.email; } }",
+    'declare function require(id: string): any;',
+    "export function g(req: Req) { const customHas = require('./checks').has; if (customHas(req.body, 'user')) { return req.body.user.email; } }",
+    "export function h(req: Req) { const otherHas = require('lodash').map; if (otherHas(req.body, 'user')) { return req.body.user.email; } }",
   ].join('\n');
-  assert.equal(analyze(context, body, false).findings.length, 6);
+  assert.equal(analyze(context, body, false).findings.length, 9);
 });
 
 test('rel --json reports the finding through the CLI', (context) => {

@@ -115,6 +115,28 @@ test('Promise.resolve on a local Promise binding is not treated as already fulfi
   );
 });
 
+test('Promise.resolve on an alias of the global Promise stays quiet', () => {
+  const findings = reported(`const Promise = globalThis.Promise;
+async function aliased() {
+  try {
+    return Promise.resolve('ready');
+  } catch {
+    return recoverFailure();
+  }
+}
+async function adoptedThroughAlias() {
+  try {
+    return Promise.resolve(loadValue());
+  } catch {
+    return recoverFailure();
+  }
+}`);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [15],
+  );
+});
+
 test('awaited returns, nonstandard thenables, generators, and returns outside the guarded try stay quiet', () => {
   assert.deepEqual(
     reported(`declare const unrelated: { then(callback: () => void): void };

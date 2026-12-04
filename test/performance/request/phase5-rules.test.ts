@@ -931,6 +931,34 @@ test('node-event-listener-leak stays quiet for req/res listeners, cleanup, or { 
     });
   }`;
   assert.equal(findingsFor(clearsOtherEmitter, 'node-event-listener-leak').length, 1);
+  const clearsThroughAliases = `import { EventEmitter } from 'node:events';
+  export function addHandlers(emitter: EventEmitter, handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      const bus = emitter;
+      const event = signal;
+      bus.on(event, handler);
+      emitter.removeAllListeners(signal);
+    });
+  }`;
+  assert.equal(findingsFor(clearsThroughAliases, 'node-event-listener-leak').length, 0);
+  const clearsAliasOfOtherEmitter = `import { EventEmitter } from 'node:events';
+  export function addHandlers(emitter: EventEmitter, other: EventEmitter, handler: () => void, signals: string[]) {
+    signals.forEach((signal) => {
+      const bus = other;
+      bus.on(signal, handler);
+      emitter.removeAllListeners(signal);
+    });
+  }`;
+  assert.equal(findingsFor(clearsAliasOfOtherEmitter, 'node-event-listener-leak').length, 1);
+  const clearsAliasOfOtherEvent = `import { EventEmitter } from 'node:events';
+  export function addHandlers(emitter: EventEmitter, handler: () => void, signals: string[]) {
+    const closeEvent = 'close';
+    signals.forEach((signal) => {
+      emitter.on(signal, handler);
+      emitter.removeAllListeners(closeEvent);
+    });
+  }`;
+  assert.equal(findingsFor(clearsAliasOfOtherEvent, 'node-event-listener-leak').length, 1);
   const clearsOtherEvent = `export function addHandlers(handler: () => void, signals: string[]) {
     signals.forEach((signal) => {
       process.removeAllListeners('exit');

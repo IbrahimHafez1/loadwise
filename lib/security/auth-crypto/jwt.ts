@@ -240,7 +240,11 @@ function completePayloadUse(reference: Node, tokenVerified: boolean): 'claim' | 
 // decision.
 function classifyDecode(call: CallExpression, scope: Node, context: SecurityRuleContext) {
   const site = valueSite(call);
-  const tokenVerified = isVerifiedInside(scope, call.arguments[0].getText(), scope.end, context);
+  // jwt-decode is the browser decoder: client code holds no key to verify with, so an expiry check there
+  // is a convenience, not an access decision.
+  const tokenVerified =
+    libraryInfo(call, context)?.module === 'jwt-decode' ||
+    isVerifiedInside(scope, call.arguments[0].getText(), scope.end, context);
   if (site.claim) return isHousekeepingRead(site.claim, tokenVerified) ? 'harmless' : 'other';
   if (site.assignedTo) return requestUserTarget.test(site.assignedTo) ? 'trusted' : 'other';
   if (!site.variable) return 'other';

@@ -187,6 +187,33 @@ test('jwt-decode-for-auth reports an unverified expiry that decides access in an
   assert.deepEqual(summary(untyped, 'jwt-decode-for-auth'), summary(typed, 'jwt-decode-for-auth'));
 });
 
+test('jwt-decode-for-auth keeps a browser jwt-decode expiry check quiet but reports a server decode', () => {
+  const findings = lint(
+    [
+      "import { jwtDecode } from 'jwt-decode';",
+      "import jwt from 'jsonwebtoken';",
+      'export class AuthService {',
+      '  isAuthenticated(token: string) {',
+      '    return jwtDecode<{ exp: number }>(token).exp > Date.now() / 1000;',
+      '  }',
+      '  canActivate(token: string) {',
+      '    const decoded = jwtDecode<{ exp: number }>(token);',
+      '    if (decoded.exp < Date.now() / 1000) return false;',
+      '    return true;',
+      '  }',
+      '  authenticateServer(token: string) {',
+      '    return (jwt.decode(token) as any).exp > Date.now() / 1000;',
+      '  }',
+      '}',
+    ].join('\n'),
+    {
+      ...jwtTypes,
+      'node_modules/jwt-decode/index.d.ts': 'export declare function jwtDecode<T = any>(token: string): T;',
+    },
+  );
+  assert.deepEqual(summary(findings, 'jwt-decode-for-auth'), [[13, false]]);
+});
+
 test('jwt-decode-for-auth ignores other libraries named decode and front-end files', () => {
   assert.deepEqual(
     lint(

@@ -1,6 +1,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
 import { importedFrom } from '../security/bindings.js';
+import { requiredMemberBinding } from './required-member.js';
 import { createVerifiedManifestAccess } from './manifest-boundary.js';
 import { walkNodes } from './walk.js';
 import { isAccess, isIgnoredSource, withoutParentheses } from './source-helpers.js';
@@ -296,14 +297,14 @@ function isLookupGuardCall(
 const keyTestFunctions = new Set(['has', 'hasIn']);
 const keyTestModules = new Set(['lodash', 'lodash-es', 'underscore']);
 // `lodash/has`, `lodash-es/hasIn` and `lodash.has` export the one function.
-const keyTestFunctionModule = /^(?:lodash(?:-es)?\/(?:has|hasIn)|lodash\.(?:has|hasin))$/;
+const keyTestFunctionModule = /^(?:lodash(?:-es)?\/(?:has|hasIn)(?:\.js)?|lodash\.(?:has|hasin))$/;
 const isWholeModule = (exported: string | undefined) => exported === '*' || exported === 'default';
 
 // `_.has` from lodash or underscore, an imported lodash `has`, `Object.hasOwn` or `Reflect.has`. Any other
 // function named `has` may answer something else than whether the key is there.
 function isKeyTestCallee(callee: Expression, checker: CheckerAdapter): boolean {
   if (ts.isIdentifier(callee)) {
-    const binding = importedFrom(callee, checker);
+    const binding = importedFrom(callee, checker) ?? requiredMemberBinding(callee, checker);
     if (!binding) return false;
     if (keyTestFunctionModule.test(binding.module)) return isWholeModule(binding.exported);
     return keyTestModules.has(binding.module) && keyTestFunctions.has(binding.exported ?? '');
