@@ -15,6 +15,7 @@ import {
   smallLiteralLimit,
   syncCallback,
   typeParts,
+  unchangedConstant,
 } from './collection-bindings.js';
 import { arraySizeBound, iterationInput, reusableArrayOwner } from './collection-bounds.js';
 import type { BindingElement, CallExpression, Expression, Node } from 'typescript';
@@ -106,6 +107,25 @@ function nameSuggestsSmallConfigList(receiver: Expression, checker: CheckerAdapt
     name !== undefined &&
     (smallConfigListNames.has(name) || smallConfigSuffixPattern.test(name)) &&
     !isKnownDataSource(receiver, checker)
+  );
+}
+
+// A route can select one configured list from a registry. Report the lookup as contextual
+// because this does not bound the number of registrations in applications that extend it.
+function isRouteStrategyList(receiver: Expression, checker: CheckerAdapter): boolean {
+  const list = ts.skipOuterExpressions(receiver);
+  if (!ts.isIdentifier(list) || !/^(?:routeStrategies|strategiesForRoute)$/.test(list.text)) return false;
+  const initializer = unchangedConstant(list, checker)?.binding.initializer;
+  const selection = initializer && ts.skipOuterExpressions(initializer);
+  if (!selection || !ts.isConditionalExpression(selection)) return false;
+  const configured = ts.skipOuterExpressions(selection.whenTrue);
+  const fallback = ts.skipOuterExpressions(selection.whenFalse);
+  return (
+    ts.isElementAccessExpression(configured) &&
+    ts.isIdentifier(configured.expression) &&
+    configured.expression.text === 'strategies' &&
+    ts.isArrayLiteralExpression(fallback) &&
+    fallback.elements.length === 0
   );
 }
 
@@ -492,7 +512,8 @@ export function checkFind(call: MethodCall, context: PerformanceRuleContext): vo
         ? 'ObjectId string keys require review. Keep the same conversion and first-match behavior when indexing.'
         : isChildListOfOneRecord(call.expression.expression, context.checker)
           ? childListReason
-          : nameSuggestsSmallConfigList(call.expression.expression, context.checker)
+          : nameSuggestsSmallConfigList(call.expression.expression, context.checker) ||
+              isRouteStrategyList(call.expression.expression, context.checker)
             ? smallConfigListReason
             : undefined,
       details,

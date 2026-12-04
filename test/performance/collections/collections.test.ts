@@ -581,3 +581,24 @@ test('loop-copy advice is contextual only when the initial array and each copy a
     ],
   );
 });
+
+test('repeated lookup in a route strategy registry is contextual while stored strategy rows stay actionable', () => {
+  const findings = lint(`
+    type Strategy = { name: string };
+    declare const repository: { findMany(): Strategy[] };
+    export function resolve(
+      strategies: Record<string, Strategy[]>, routeType: string, names: string[]
+    ) {
+      const routeStrategies = routeType ? strategies[routeType] : [];
+      const storedStrategies = repository.findMany();
+      return names.map(name => [
+        routeStrategies.find(strategy => strategy.name === name),
+        storedStrategies.find(strategy => strategy.name === name),
+      ]);
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-repeated-find');
+  assert.deepEqual(
+    findings.map(({ contextualReason }) => Boolean(contextualReason)),
+    [true, false],
+  );
+});
