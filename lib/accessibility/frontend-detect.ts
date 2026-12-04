@@ -1,11 +1,11 @@
 // Whether a project has anything the accessibility checker reads. A backend-only repository skips it, so the default
 // checker set costs nothing there.
-import fs from 'node:fs';
 import path from 'node:path';
 import { listFiles } from '../maintainability/cli/inputs.js';
 import { isRecord } from '../shared/system/is-record.js';
 import { discoverWorkspaces } from '../shared/workspaces.js';
 import { jinjaHtmlFile } from './jinja-template.js';
+import { parseJsonFile } from '../shared/system/read-json.js';
 
 const frontendFilePattern = /\.(?:[jt]sx|html?|vue|svelte|astro)$/i;
 const frontendPackages: ReadonlySet<string> = new Set([
@@ -28,7 +28,7 @@ const dependencyFields = ['dependencies', 'devDependencies', 'peerDependencies',
 function mayDependOnFrontendPackage(manifestFile: string): boolean {
   let manifest: unknown;
   try {
-    manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    manifest = parseJsonFile(manifestFile);
   } catch {
     // Unreadable dependencies cannot establish that accessibility is inapplicable.
     return true;

@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
 import { unwrapExpression as unwrap } from '../../shared/analysis/ast-semantics.js';
@@ -14,6 +13,7 @@ import type {
   Statement,
 } from 'typescript';
 import type { CheckerAdapter, Finding, ProgramAdapter } from '../../shared/types.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 /** What the tooling check reads from package.json. */
 interface PackageManifest {
@@ -68,7 +68,7 @@ function configuredModes(root: string, state: SchemaToolingState): ReadonlySet<s
   if (known) return known;
   const modes = new Set<string>();
   try {
-    const manifest: PackageManifest = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+    const manifest: PackageManifest = parseJsonFile(path.join(root, 'package.json'));
     if (manifest.private === true && manifest.exports == null) {
       for (const script of Object.values(manifest.scripts ?? {})) {
         if (typeof script !== 'string') continue;

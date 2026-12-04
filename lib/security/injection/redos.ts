@@ -365,8 +365,8 @@ function backtrackingKind(source: string, flags = ''): BacktrackingKind | undefi
   }
 }
 
-// True when the pattern can backtrack exponentially or polynomially; false for safe or unparsed
-// patterns.
+// Exported for tests: true when the pattern can backtrack exponentially or polynomially; false for
+// safe or unparsed patterns.
 function isCatastrophicPattern(source: string, flags = '') {
   return backtrackingKind(source, flags) !== undefined;
 }

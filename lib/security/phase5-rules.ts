@@ -411,6 +411,7 @@ export const checks: Readonly<Record<string, readonly SecurityCheck[]>> = {
   ],
 };
 
+// Exported for tests: runs only these checks on one file. The scanner reaches them through `checks`.
 export function collectPhase5SecurityFindings(
   program: ProgramAdapter,
   sourceFile: SourceFile,

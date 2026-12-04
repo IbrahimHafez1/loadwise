@@ -1,8 +1,8 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { isTempRoot, safeExists } from '../../shared/project-root.js';
 import ts from 'typescript';
 import type { Program, SourceFile } from 'typescript';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 // The dependency fields of a package.json that name packages.
 interface DependencyManifest {
@@ -53,7 +53,7 @@ function collectUnresolvedPackages(program: Program, source: SourceFile, unresol
 
 function readManifest(directory: string): DependencyManifest | undefined {
   try {
-    return JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+    return parseJsonFile(path.join(directory, 'package.json'));
   } catch {
     return undefined;
   }

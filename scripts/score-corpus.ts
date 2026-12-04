@@ -12,6 +12,7 @@ import os from 'node:os';
 import { spawnSync } from 'node:child_process';
 import { MAX_OUTPUT_BYTES, spawnCaptured } from './bounded-spawn.js';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
+import { parseJsonFile } from '../lib/shared/system/read-json.js';
 import {
   PILLARS,
   registeredRules,
@@ -272,15 +273,11 @@ function countDeltas(current: Pick<ScoreResult, 'rules'>, baseline: Pick<StoredS
   return deltas;
 }
 
-function readJson<Content>(file: string): Content {
-  return JSON.parse(fs.readFileSync(file, 'utf8'));
-}
-
 function readLabels(repoNames: readonly string[]): Record<string, Label[]> {
   const labelsByRepo: Record<string, Label[]> = {};
   for (const repo of repoNames) {
     const file = path.join(LABELS_DIR, `${repo}.json`);
-    labelsByRepo[repo] = fs.existsSync(file) ? readJson<Label[]>(file) : [];
+    labelsByRepo[repo] = fs.existsSync(file) ? parseJsonFile<Label[]>(file) : [];
   }
   return labelsByRepo;
 }
@@ -410,7 +407,7 @@ function readAllLabels(): Label[] {
   return fs
     .readdirSync(LABELS_DIR)
     .filter((name) => name.endsWith('.json'))
-    .flatMap((name) => readJson<Label[]>(path.join(LABELS_DIR, name)));
+    .flatMap((name) => parseJsonFile<Label[]>(path.join(LABELS_DIR, name)));
 }
 
 function countLabels(labels: readonly Label[]): Record<string, LabelCounts> {
@@ -428,8 +425,8 @@ async function writeScorecard(): Promise<number> {
     Object.keys(PILLARS).map(async (pillar) => [pillar, await fixRuleIds(pillar)] as const),
   );
   const fixIdsByPillar = Object.fromEntries(entries);
-  const stored = readJson<StoredScores>(SCORES_PATH);
-  const manifest = readJson<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
+  const stored = parseJsonFile<StoredScores>(SCORES_PATH);
+  const manifest = parseJsonFile<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
   const repoNames = manifest.repos.map((repo) => repo.name);
   const scanned = stored.scanned ?? [];
   const scorecard = buildScorecard(registry, countLabels(readAllLabels()), stored.rules, fixIdsByPillar, scanned);
@@ -454,7 +451,7 @@ function findBelowFloor(rules: StatsByRule, exceptions: readonly { rule: string 
 }
 
 function readFloorExceptions(): { rule: string }[] {
-  return fs.existsSync(FLOOR_EXCEPTIONS_PATH) ? readJson<{ rule: string }[]>(FLOOR_EXCEPTIONS_PATH) : [];
+  return fs.existsSync(FLOOR_EXCEPTIONS_PATH) ? parseJsonFile<{ rule: string }[]>(FLOOR_EXCEPTIONS_PATH) : [];
 }
 
 function parseMinPrecision(raw: string | boolean | undefined): number | undefined {
@@ -510,7 +507,7 @@ async function main(argv: readonly string[]): Promise<number> {
     return 1;
   }
   if (options.scorecard) return await writeScorecard();
-  const manifest = readJson<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
+  const manifest = parseJsonFile<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
   const wanted = options.repos ? new Set(options.repos.split(',')) : null;
   const repos = manifest.repos.filter((repo) => !wanted || wanted.has(repo.name));
   const { units, skipped } = await collectUnits(options, repos);
@@ -534,7 +531,7 @@ async function main(argv: readonly string[]): Promise<number> {
   }
 
   const baseline: StoredScores = fs.existsSync(SCORES_PATH)
-    ? readJson<StoredScores>(SCORES_PATH)
+    ? parseJsonFile<StoredScores>(SCORES_PATH)
     : { scanned: [], rules: {} };
   const compareMetrics = JSON.stringify(scanned) === JSON.stringify(baseline.scanned);
   const regressions = findRegressions(current, baseline, { compareMetrics });

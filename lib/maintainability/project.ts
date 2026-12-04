@@ -1,5 +1,5 @@
-import fs from 'node:fs';
 import path from 'node:path';
+import { parseJsonFile } from '../shared/system/read-json.js';
 import { checkPlacement } from './architecture/layout.js';
 import { checkGraph } from './architecture/graph.js';
 import { validateDataAccess } from './architecture/data-access.js';
@@ -69,7 +69,7 @@ function relativeName(value: unknown, allowRoot = false): string {
 
 function readJson(filename: string): unknown {
   try {
-    return JSON.parse(fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, ''));
+    return parseJsonFile(filename);
   } catch (error) {
     if (error instanceof SyntaxError) throw new Error('Invalid JSON in ' + filename);
     throw error;
