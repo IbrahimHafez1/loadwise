@@ -11,6 +11,7 @@ import { requireReview, ts, calleeCall } from './helpers.js';
 import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 import type { FileTarget, Finding, FixResult, SiteFixInput } from '../../shared/types.js';
 import { toPosixPath } from '../../shared/system/posix-path.js';
+import { readTextOrEmpty } from '../../shared/system/text-helpers.js';
 
 const PG_NAME = String.raw`"(?:[^"]|"")+"`;
 const PG_CREATE_INDEX = new RegExp(
@@ -227,20 +228,12 @@ function listFiles(directory: string): string[] {
   }
 }
 
-function readText(file: string): string {
-  try {
-    return fs.readFileSync(file, 'utf8');
-  } catch {
-    return '';
-  }
-}
-
 function isWithinRoot(root: string, target: string): boolean {
   return isPathInsideOrEqual(path.resolve(root), path.resolve(root, target));
 }
 
 function prismaDirectory(root: string): string | undefined {
-  const packageJson = readText(path.join(root, 'package.json'));
+  const packageJson = readTextOrEmpty(path.join(root, 'package.json'));
   let schema: unknown;
   try {
     schema = JSON.parse(packageJson || '{}').prisma?.schema;
@@ -273,7 +266,7 @@ function codeMigrationStyle(root: string, directory: string): CodeMigrationStyle
   const files = listFiles(path.join(root, directory)).filter(
     (name) => CODE_EXTENSION.test(name) && !name.endsWith('.d.ts'),
   );
-  const sample = files.map((name) => readText(path.join(root, directory, name))).find(Boolean) ?? '';
+  const sample = files.map((name) => readTextOrEmpty(path.join(root, directory, name))).find(Boolean) ?? '';
   const lastFile = files.at(-1);
   const extension = lastFile ? path.extname(lastFile).slice(1) : undefined;
   return { framework: detectFramework(sample), extension, commonJs: /\bmodule\.exports\b|\bexports\.\w+/.test(sample) };
