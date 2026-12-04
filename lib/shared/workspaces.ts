@@ -370,8 +370,12 @@ function packagesByName(workspaceRoot: string, patterns: readonly string[]): Map
 }
 
 // Maps each workspace package name of the monorepo around `directory` to its folder, so imports of
-// a sibling package can resolve to its source before it is built or linked.
-function workspacePackagesAround(directory: string): Map<string, string> {
+// a sibling package can resolve to its source before it is built or linked. A caller looking up
+// many folders of one monorepo passes `packagesByRoot` to list its packages once.
+function workspacePackagesAround(
+  directory: string,
+  packagesByRoot?: Map<string, Map<string, string>>,
+): Map<string, string> {
   for (let current = path.resolve(directory); ; current = path.dirname(current)) {
     if (isTempRoot(current)) return new Map<string, string>();
     const patterns =
@@ -381,7 +385,9 @@ function workspacePackagesAround(directory: string): Map<string, string> {
         ? workspacePatterns(current)
         : [];
     if (patterns.length) {
-      return packagesByName(current, patterns);
+      const packages = packagesByRoot?.get(current) ?? packagesByName(current, patterns);
+      packagesByRoot?.set(current, packages);
+      return packages;
     }
     if (path.dirname(current) === current) return new Map<string, string>();
   }

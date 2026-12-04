@@ -50,3 +50,24 @@ test('an uninstalled sibling workspace package resolves to its source on both en
   assert.ok(javascript.findings.some((finding: Finding) => finding.ruleId === 'floating-promise'));
   assert.deepEqual(run('native'), javascript);
 });
+
+test('workspace source paths are memoized within a scan and looked up again by the next one', async (context) => {
+  const { withWorkspaceSources } = await import('../../../lib/performance/engine/native-workspaces.js');
+  const directory = tempDirectory(context, 'loadwise-native-workspace-memo-');
+  write(directory, {
+    'package.json': '{"private":true,"workspaces":["packages/*"]}',
+    'packages/app/package.json': '{"name":"@scope/app"}',
+    'packages/app/src/index.ts': 'export {};',
+  });
+  const appDirectory = path.join(directory, 'packages', 'app');
+  const aliases = () => Object.keys(withWorkspaceSources({}, appDirectory).paths ?? {});
+  assert.deepEqual(aliases(), ['@scope/app', '@scope/app/*']);
+  write(directory, {
+    'packages/common/package.json': '{"name":"@scope/common"}',
+    'packages/common/src/index.ts': 'export {};',
+  });
+  // Within one synchronous scan the package list is reused.
+  assert.deepEqual(aliases(), ['@scope/app', '@scope/app/*']);
+  await Promise.resolve();
+  assert.deepEqual(aliases(), ['@scope/app', '@scope/app/*', '@scope/common', '@scope/common/*']);
+});
