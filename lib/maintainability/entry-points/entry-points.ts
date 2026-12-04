@@ -1,4 +1,5 @@
 import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
+import { globExpression } from '../../shared/system/glob.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -173,47 +174,8 @@ function sequelizePaths(sourceFile: SourceFile): string[] {
   return paths;
 }
 
-function globPattern(rawGlob: string): RegExp {
-  const glob = rawGlob.replaceAll(/(?:\*\*\/)+/g, '**/').replaceAll(/\*{3,}/g, '**');
-  let pattern = '';
-  let insideBraces = false;
-  for (let index = 0; index < glob.length; index++) {
-    const character = glob[index];
-    if (glob.startsWith('**/', index)) {
-      pattern += '(?:.*/)?';
-      index += 2;
-    } else if (glob.startsWith('**', index)) {
-      pattern += '.*';
-      index += 1;
-    } else if (character === '*') pattern += '[^/]*';
-    else if (character === '?') pattern += '[^/]';
-    else if (character === '{' && !insideBraces && glob.indexOf('}', index + 1) !== -1) {
-      insideBraces = true;
-      pattern += '(?:';
-    } else if (character === '}' && insideBraces) {
-      insideBraces = false;
-      pattern += ')';
-    } else if (character === ',' && insideBraces) pattern += '|';
-    else if (character === '[') {
-      const close = glob.indexOf(']', index + 1);
-      // `[!]` has no members, so minimatch treats it as literal text rather than a negated class.
-      if (close > index + 1 && glob.slice(index + 1, close) !== '!') {
-        const body = glob.slice(index + 1, close);
-        // Escape a leading hyphen after the added `/` so it stays a literal, not a range from `/`.
-        const negatedBody = body.slice(1).replace(/^-/, String.raw`\-`);
-        pattern += `[${body.startsWith('!') ? '^/' + negatedBody : body}]`;
-        index = close;
-      } else {
-        pattern += '\\[';
-      }
-    } else pattern += character.replaceAll(/[.+^$()|[\]\\]/g, '\\$&');
-  }
-  try {
-    return new RegExp('^' + pattern + '$');
-  } catch {
-    return /$^/;
-  }
-}
+// Tools such as mocha expand `[abc]` classes in the paths they read, unlike loadwise's own config.
+const toolGlobOptions = { characterClasses: true };
 
 // Folders from the scan root up to the first one holding package.json or .git, where tool configs
 // usually live.
@@ -291,7 +253,9 @@ function siblingWorkspaces(packageFolder: string): string[] {
       if (fs.existsSync(path.join(folder, '.git'))) return [];
       continue;
     }
-    const included = globs.filter((glob) => !glob.startsWith('!')).map((glob) => globPattern(glob.replace(/\/$/, '')));
+    const included = globs
+      .filter((glob) => !glob.startsWith('!'))
+      .map((glob) => globExpression(glob.replace(/\/$/, ''), toolGlobOptions));
     const members = matchingMemberFolders(folder, included);
     const scanned = path.resolve(packageFolder);
     return members.includes(scanned) ? members.filter((member) => member !== scanned) : [];
@@ -477,7 +441,7 @@ function createEntryPoints(
       // Mocha also expands the brackets as a glob, so a bracketed name keeps its glob matches too.
       if (!bracketed) return;
     }
-    const pattern = globPattern(path.posix.normalize(path.posix.join(directory, normalized)));
+    const pattern = globExpression(path.posix.normalize(path.posix.join(directory, normalized)), toolGlobOptions);
     for (const file of known)
       if (pattern.test(file) && !excluded.some((excludedPattern) => excludedPattern.test(file))) explicit.add(file);
   }
@@ -486,7 +450,9 @@ function createEntryPoints(
     const excluded = entries
       .map((entry) => entry.replaceAll('\\', '/'))
       .filter((entry) => entry.startsWith('!') && entry.length > 1)
-      .map((entry) => globPattern(path.posix.normalize(path.posix.join(directory, entry.slice(1)))));
+      .map((entry) =>
+        globExpression(path.posix.normalize(path.posix.join(directory, entry.slice(1))), toolGlobOptions),
+      );
     for (const entry of entries) addConfigPath(directory, entry, loadsFolder, excluded);
   }
 
@@ -543,7 +509,7 @@ function createEntryPoints(
     const relative = path.relative(root, path.resolve(configFolder, entry)).replaceAll('\\', '/');
     if (!relative || relative.startsWith('..')) return;
     if (/[*?{]/.test(entry)) {
-      const pattern = globPattern(relative);
+      const pattern = globExpression(relative, toolGlobOptions);
       for (const file of known) if (pattern.test(file)) explicit.add(file);
       return;
     }

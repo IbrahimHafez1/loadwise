@@ -5,13 +5,15 @@ node_modules/
 dist/
 # Built by the ORM fixture's `npm run verify`
 test/performance/integration/orms/verify.cjs
-.tsbuildinfo
 *.tgz
 .claude/
 # Test fixtures that must share the checkout's drive (see test/performance/index-coverage-migrations.test.ts)
 .test-tmp/
 # Local scratch artifacts and internal audit notes
 /.scratch/
+# Downloaded by the editor registry steps in CONTRIBUTING.md
+/editor-assets/
+/editor-release.json
 # Built by `npm run build:zed` and by Zed development installs
 integrations/zed/target/
 integrations/zed/extension.wasm

@@ -11,7 +11,7 @@ The following exports have consumers in scopes the self-scan excludes. Paths in 
 | `applyChangesToText` in `lib/editor/apply-fix.ts`                            | `test/editor/apply-fix.test.ts`                                           |
 | `analyzeArchitecture`                                                        | `test/maintainability/architecture/architecture.test.ts`                  |
 | `applyChangesToText` in `lib/maintainability/cli/apply-fix.ts`               | `test/maintainability/cli/site-fix.test.ts`                               |
-| `parseChangedRanges`                                                         | `test/maintainability/cli/changed-lines.test.ts`                          |
+| `parseChangedRanges`                                                         | `test/shared/changed-lines.test.ts`                                       |
 | `examples` in `lib/maintainability/examples.ts`                              | `test/maintainability/docs-sync.test.ts`                                  |
 | `duplicateRule`                                                              | `test/maintainability/polyglot-duplicates.test.ts`                        |
 | `testWriteContext`                                                           | `test/performance/analysis/review-context.test.ts`                        |

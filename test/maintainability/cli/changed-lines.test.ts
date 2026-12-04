@@ -5,11 +5,8 @@ import test from 'node:test';
 import { tempDirectory } from '../../shared/temp-project.js';
 import { pathToFileURL } from 'node:url';
 import { spawnSync } from 'node:child_process';
-import {
-  parseChangedRanges,
-  filterToChangedLines,
-  readChangedRanges,
-} from '../../../lib/maintainability/cli/changed-lines.js';
+import { filterToChangedLines, readChangedRanges } from '../../../lib/maintainability/cli/changed-lines.js';
+import { parseChangedRanges } from '../../../lib/shared/changed-lines.js';
 import type { TestContext } from 'node:test';
 import type { AstGrepPostinstall } from '../../types/polyglot-report.js';
 import { parseReport } from '../../types/cli-report.js';

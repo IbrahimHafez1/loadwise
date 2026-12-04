@@ -11,8 +11,6 @@ updates:
     groups:
       dev-dependencies:
         dependency-type: development
-      native-typescript:
-        patterns: ['@typescript/typescript-*']
     ignore:
       # TypeScript 7 removed the JavaScript compiler API the checkers are built on.
       - dependency-name: typescript
@@ -20,6 +18,9 @@ updates:
       # The native engine binaries must match the vendored API in lib/performance/vendor/typescript and each other, so
       # they move together by hand; Dependabot proposed per-platform nightlies.
       - dependency-name: '@typescript/typescript-*'
+      # Node types track the oldest supported runtime (engines.node >=22.13), so newer Node APIs fail the typecheck.
+      - dependency-name: '@types/node'
+        update-types: ['version-update:semver-major']
   - package-ecosystem: cargo
     directory: /integrations/zed
     schedule:
