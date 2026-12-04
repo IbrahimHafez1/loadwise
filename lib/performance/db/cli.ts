@@ -8,7 +8,7 @@ import * as planEstimates from './plan-estimates.js';
 import * as hypopg from './hypopg.js';
 import * as measure from './measure.js';
 import * as snapshot from './snapshot.js';
-import { inspectSqlite } from './sqlite-plan.js';
+import { inspectSqlite, SqliteReadError } from './sqlite-plan.js';
 import { formatImpact } from '../cli/impact.js';
 import { assignFindingIds } from '../cli/finding-ids.js';
 import { findingLabel } from '../cli/finding-text.js';
@@ -569,6 +569,7 @@ function isKnownFailure(error: unknown): error is Error {
     error instanceof CliUsageError ||
     error instanceof drivers.DbUsageError ||
     error instanceof GatewayRefusal ||
+    error instanceof SqliteReadError ||
     error instanceof measure.MeasureRefusal
   );
 }
