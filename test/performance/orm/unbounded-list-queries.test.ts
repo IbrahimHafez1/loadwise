@@ -298,3 +298,35 @@ declare const UserModel: Model<{ id: number }>;
   assert.equal(unbounded.length, 1);
   assert.equal(lineOf(unbounded[0]), mongooseHeader.split('\n').length + 2, 'the finding sits on the find() call');
 });
+
+test('recognises alias-renamed ternary clamps, <= upper bounds, and numeric allowlists', () => {
+  const source = `${header}
+export class Capped {
+  @Get('ternary') ternary(request: { query: { limit: string } }) {
+    const limit = Number(request.query.limit);
+    const take = limit > 100 ? 100 : limit;
+    return prisma.user.findMany({ take });
+  }
+  @Get('range') range(request: { query: { limit: string } }) {
+    const limit = Number(request.query.limit);
+    if (!(limit >= 1 && limit <= 100)) return [];
+    return prisma.user.findMany({ take: limit });
+  }
+  @Get('positive') positive(request: { query: { limit: string } }) {
+    const limit = Number(request.query.limit);
+    if (limit <= 100) return prisma.user.findMany({ take: limit });
+    return [];
+  }
+  @Get('allowlist') allowlist(request: { query: { limit: string } }) {
+    const limit = Number(request.query.limit);
+    const take = [10, 25, 50].includes(limit) ? limit : 10;
+    return prisma.user.findMany({ take });
+  }
+  @Get('uncapped') uncapped(request: { query: { limit: string } }) {
+    const limit = Number(request.query.limit);
+    return prisma.user.findMany({ take: limit });
+  }
+}`;
+  const found = lint(source, files).filter((finding: Finding) => finding.ruleId === RULE_ID);
+  assert.equal(found.length, 1);
+});

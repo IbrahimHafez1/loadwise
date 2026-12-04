@@ -4,6 +4,7 @@ import { ts } from '../engine/compiler.js';
 import { propertyName, symbolDeclarations } from '../schema/ts-helpers.js';
 import { parameterName } from './request-handlers.js';
 import type {
+  BinaryExpression,
   BindingElement,
   BindingName,
   BindingPattern,
@@ -142,24 +143,40 @@ function traceInputs<Extra extends object = object>(
   sourceOf: InputSourceOf<Extra>,
 ): (InputSource & Extra)[] {
   const sources: (InputSource & Extra)[] = [];
-  function visitReference(node: Node, depth: number, fieldName?: string, schema?: Expression): void {
+  function visitReference(
+    node: Node,
+    depth: number,
+    fieldName?: string,
+    schema?: Expression,
+    aliases: readonly string[] = [],
+  ): void {
     const root = chainRoot(node);
     if (!ts.isIdentifier(root)) return;
     const name = fieldName ?? leafName(node);
+    const nextAliases = [...aliases, root.text, ...(name ? [name] : [])];
     const parameter = parameterDeclaring(scope, root);
     if (parameter) {
       const source = sourceOf(parameter, node);
-      if (source) sources.push({ ...source, name, node, schema: schema ?? source.schema });
+      if (source) {
+        const names = [...new Set(nextAliases)];
+        sources.push({ ...source, name, names, node, schema: schema ?? source.schema });
+      }
       return;
     }
     if (depth >= MAX_ALIAS_DEPTH || isClampedByReassignment(scope, root.text)) return;
     for (const declaration of localDeclarations(scope, root.text)) {
       if (!declaration.initializer) continue;
       const element = bindingElementFor(declaration, root.text);
-      visit(declaration.initializer, depth + 1, element ? bindingFieldName(element) : name, schema);
+      visit(declaration.initializer, depth + 1, element ? bindingFieldName(element) : name, schema, nextAliases);
     }
   }
-  function visitCall(node: CallExpression, depth: number, fieldName?: string, schema?: Expression): void {
+  function visitCall(
+    node: CallExpression,
+    depth: number,
+    fieldName?: string,
+    schema?: Expression,
+    aliases: readonly string[] = [],
+  ): void {
     const callee = ts.skipOuterExpressions(node.expression);
     const text = callee.getText();
     if (CLAMP_NAME.test(text)) return;
@@ -171,24 +188,30 @@ function traceInputs<Extra extends object = object>(
         VALUE_PRESERVING_MATH.has(callee.name.text));
     if (!isValidator && !preservesValue) return;
     const argumentSchema = isValidator ? callee.expression : schema;
-    for (const argument of node.arguments) visit(argument, depth, fieldName, argumentSchema);
+    for (const argument of node.arguments) visit(argument, depth, fieldName, argumentSchema, aliases);
   }
-  function visit(node: Node, depth: number, fieldName?: string, schema?: Expression): void {
+  function visit(
+    node: Node,
+    depth: number,
+    fieldName?: string,
+    schema?: Expression,
+    aliases: readonly string[] = [],
+  ): void {
     const current = ts.skipOuterExpressions(node);
     if (ts.isIdentifier(current) || ts.isPropertyAccessExpression(current) || ts.isElementAccessExpression(current)) {
-      visitReference(current, depth, fieldName, schema);
+      visitReference(current, depth, fieldName, schema, aliases);
     } else if (ts.isAwaitExpression(current)) {
-      visit(current.expression, depth, fieldName, schema);
+      visit(current.expression, depth, fieldName, schema, aliases);
     } else if (ts.isCallExpression(current)) {
-      visitCall(current, depth, fieldName, schema);
+      visitCall(current, depth, fieldName, schema, aliases);
     } else if (ts.isBinaryExpression(current) && isArithmeticOperator(current.operatorToken.kind)) {
-      visit(current.left, depth, fieldName, schema);
-      visit(current.right, depth, fieldName, schema);
+      visit(current.left, depth, fieldName, schema, aliases);
+      visit(current.right, depth, fieldName, schema, aliases);
     } else if (ts.isPrefixUnaryExpression(current)) {
-      visit(current.operand, depth, fieldName, schema);
+      visit(current.operand, depth, fieldName, schema, aliases);
     } else if (ts.isConditionalExpression(current)) {
-      visit(current.whenTrue, depth, fieldName, schema);
-      visit(current.whenFalse, depth, fieldName, schema);
+      visit(current.whenTrue, depth, fieldName, schema, aliases);
+      visit(current.whenFalse, depth, fieldName, schema, aliases);
     }
   }
   visit(value, 0);
@@ -200,17 +223,39 @@ function isLowerBoundLiteral(node: Node): boolean {
   return ts.isNumericLiteral(value) && Number(value.text) <= LOWER_BOUND_LITERAL;
 }
 
-// `if (page > MAX_PAGE) ...` or `MAX_PAGE < page`: the field is compared against an upper limit
-// somewhere.
-function isComparedToUpperLimit(scope: FunctionWithBody, name: string | undefined): boolean {
+function isNumericAllowlistCheck(node: Node, nameSet: ReadonlySet<string>): boolean {
+  if (!ts.isCallExpression(node) || node.arguments.length !== 1) return false;
+  const callee = ts.skipOuterExpressions(node.expression);
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'includes') return false;
+  const receiver = ts.skipOuterExpressions(callee.expression);
+  if (!ts.isArrayLiteralExpression(receiver) || !receiver.elements.length) return false;
+  if (!receiver.elements.every((el) => ts.isNumericLiteral(ts.skipOuterExpressions(el)))) return false;
+  const subjectName = leafName(node.arguments[0]);
+  return subjectName !== undefined && nameSet.has(subjectName);
+}
+
+function hasUpperBoundComparison(node: BinaryExpression, nameSet: ReadonlySet<string>): boolean {
+  const operator = node.operatorToken.kind;
+  if (!isUpperBoundOperator(operator) && !isLowerBoundOperator(operator)) return false;
+  return [
+    [node.left, node.right],
+    [node.right, node.left],
+  ].some(([subject, limit]) => {
+    const subjectName = leafName(subject);
+    return subjectName !== undefined && nameSet.has(subjectName) && !isLowerBoundLiteral(limit);
+  });
+}
+
+// `if (page > MAX_PAGE) ...`, `page <= 100`, or `[10, 25, 50].includes(page)`: the field is
+// compared against an upper limit somewhere.
+function isComparedToUpperLimit(scope: FunctionWithBody, names: readonly string[]): boolean {
+  const nameSet = new Set(names);
+  if (!nameSet.size) return false;
   let compared = false;
   (function visit(node: Node): void {
-    if (ts.isBinaryExpression(node)) {
-      const operator = node.operatorToken.kind;
-      const [subject, limit] = isUpperBoundOperator(operator) ? [node.left, node.right] : [node.right, node.left];
-      const isComparison = isUpperBoundOperator(operator) || isLowerBoundOperator(operator);
-      if (isComparison && leafName(subject) === name && !isLowerBoundLiteral(limit)) compared = true;
-    }
+    if (compared) return;
+    if (ts.isBinaryExpression(node) && hasUpperBoundComparison(node, nameSet)) compared = true;
+    else if (isNumericAllowlistCheck(node, nameSet)) compared = true;
     ts.forEachChild(node, visit);
   })(scope.body);
   return compared;
@@ -267,7 +312,8 @@ function leftmostReference(expression: Expression): Identifier | undefined {
 // 'bounded' when a limit is visible, 'unknown' when the input is validated by a schema this scan
 // cannot read, otherwise 'unbounded'.
 function boundOf(source: InputSource, scope: FunctionWithBody, context: PerformanceRuleContext): BoundStatus {
-  if (isComparedToUpperLimit(scope, source.name)) return 'bounded';
+  const candidateNames = source.names?.length ? source.names : source.name ? [source.name] : [];
+  if (isComparedToUpperLimit(scope, candidateNames)) return 'bounded';
   if (declaresMaxFor(source.node.getSourceFile(), source.name).capped) return 'bounded';
   if (ts.isPropertyAccessExpression(source.node)) {
     const declarations = context.checker.getSymbolAtLocation(source.node.name)?.declarations ?? [];

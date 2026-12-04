@@ -182,3 +182,35 @@ def scan(values, dynamic_flags):
     assert.match(findings[0].message, /Python caches recently compiled patterns/);
   },
 );
+
+test(
+  'python async blocking rules skip calls wrapped in lambdas for run_in_executor and to_thread',
+  nativeOnly,
+  async (context) => {
+    const directory = fixture(context, {
+      'svc.py': `import asyncio, requests, time
+async def fetch(url):
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, lambda: requests.get(url, timeout=5))
+
+async def fetch_thread(url):
+    return await asyncio.to_thread(lambda: requests.get(url, timeout=5))
+
+async def nap():
+    await asyncio.to_thread(lambda: time.sleep(1))
+
+async def direct(url):
+    time.sleep(1)
+    return requests.get(url, timeout=5)
+`,
+    });
+    const { findings } = await checkPolyglot([directory]);
+    assert.deepEqual(
+      findings.map(({ ruleId, line }) => [ruleId, line]),
+      [
+        ['python-blocking-sleep-in-async', 13],
+        ['python-sync-requests-in-async', 14],
+      ],
+    );
+  },
+);
