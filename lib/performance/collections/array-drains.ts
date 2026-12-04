@@ -14,23 +14,39 @@ import type {
   PropertyAccessExpression,
   SourceFile,
   Statement,
+  SyntaxKind,
   VariableStatement,
   WhileStatement,
 } from 'typescript';
 
+// `0 < queue.length` reads as `queue.length > 0` once the operands swap sides.
+const mirroredComparisons = new Map([
+  [ts.SyntaxKind.LessThanToken, ts.SyntaxKind.GreaterThanToken],
+  [ts.SyntaxKind.LessThanEqualsToken, ts.SyntaxKind.GreaterThanEqualsToken],
+  [ts.SyntaxKind.ExclamationEqualsToken, ts.SyntaxKind.ExclamationEqualsToken],
+  [ts.SyntaxKind.ExclamationEqualsEqualsToken, ts.SyntaxKind.ExclamationEqualsEqualsToken],
+]);
+
 function drainedLength(condition: Expression): Expression | undefined {
   const test = ts.skipOuterExpressions(condition);
   if (!ts.isBinaryExpression(test)) return test;
-  const threshold = ts.skipOuterExpressions(test.right);
+  let measured = ts.skipOuterExpressions(test.left);
+  let threshold = ts.skipOuterExpressions(test.right);
+  let operator: SyntaxKind | undefined = test.operatorToken.kind;
+  if (ts.isNumericLiteral(measured)) {
+    [measured, threshold] = [threshold, measured];
+    operator = mirroredComparisons.get(operator);
+  }
   if (!ts.isNumericLiteral(threshold)) return;
-  const operator = test.operatorToken.kind;
   const minimum = Number(threshold.text);
   if (
     (minimum === 0 &&
-      (operator === ts.SyntaxKind.GreaterThanToken || operator === ts.SyntaxKind.ExclamationEqualsEqualsToken)) ||
+      (operator === ts.SyntaxKind.GreaterThanToken ||
+        operator === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+        operator === ts.SyntaxKind.ExclamationEqualsToken)) ||
     (minimum === 1 && operator === ts.SyntaxKind.GreaterThanEqualsToken)
   )
-    return ts.skipOuterExpressions(test.left);
+    return measured;
 }
 
 function shiftStatement(call: MethodCall): Statement | undefined {
