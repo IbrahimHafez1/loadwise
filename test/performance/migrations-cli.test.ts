@@ -46,7 +46,7 @@ function migrations(cwd: string, ...args: string[]) {
     child.on('error', reject);
     child.on('close', (code, signal) => {
       if (code === null) {
-        reject(new Error(`Migration CLI terminated with signal ${signal} (timeout: ${migrationCliTimeoutMs} ms).`));
+        reject(new Error(`Migration CLI terminated with signal ${signal}.`));
         return;
       }
       resolve({ code, stdout, stderr });
