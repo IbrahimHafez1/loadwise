@@ -98,6 +98,19 @@ function lockfileAt(root: string, kinds: typeof legacyLockfileKinds): LockfileLo
   if (kind) return { ...kind, filename: path.join(root, kind.file), root };
 }
 
+// Only one lockfile per folder is read. Name other managers' Cargo, Deno or Bun lockfiles beside
+// it, since their packages get no advisory lookup.
+function noteSkippedNewerLockfiles(location: LockfileLocation): void {
+  const skipped = newerLockfileKinds.filter(
+    ({ file, manager }) => manager !== location.manager && safeExists(path.join(location.root, file)),
+  );
+  if (!skipped.length) return;
+  noteOnce(
+    `${location.filename}:skipped-lockfiles`,
+    `Note: dependency advice read only ${location.filename}; ${skipped.map(({ file }) => file).join(' and ')} in the same folder ${skipped.length === 1 ? 'was' : 'were'} not checked.`,
+  );
+}
+
 // Keep the original workspace lookup for npm, pnpm and Yarn. Use the nearest newer inventory
 // only when none of those exists inside the same ancestor search boundary.
 function findLockfile(directory: string): LockfileLocation | undefined {
@@ -588,6 +601,7 @@ function unsupportedBunBinaryLock(): never {
 
 function readLockfilePackages(lockfile: LockfileLocation, onSkipped?: (count: number) => void): LockfilePackage[] {
   const text = fs.readFileSync(lockfile.filename, 'utf8');
+  noteSkippedNewerLockfiles(lockfile);
   return lockfile.parse(text, { root: lockfile.root, filename: lockfile.filename, onSkipped });
 }
 

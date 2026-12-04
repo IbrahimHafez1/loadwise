@@ -652,6 +652,25 @@ test('local Cargo and Bun workspace identities do not block a dependency baselin
   assert.equal(fs.existsSync(blockedBaseline), false);
 });
 
+test('a folder with several newer lockfiles names the ones it did not check', async (context) => {
+  const root = project(context, {
+    'Cargo.lock': 'version = 4\n',
+    'deno.lock': JSON.stringify({ version: '5', npm: {} }),
+    'bun.lock': JSON.stringify({ lockfileVersion: 1, packages: {} }),
+  });
+  const warnings = context.mock.method(console, 'error', () => {});
+  const report = await scanDependencies(root, scanOptionsFor(context, {}));
+  assert.equal(report.dependencyCoverage.lockfile, path.join(root, 'Cargo.lock'));
+  const notes = warnings.mock.calls.map(({ arguments: [message] }) => String(message));
+  assert.ok(
+    notes.some(
+      (note) =>
+        note.includes('read only') && note.includes('deno.lock and bun.lock') && note.includes('were not checked'),
+    ),
+    notes.join('\n'),
+  );
+});
+
 test('incomplete online advisory coverage blocks security edits before they are applied', async (context) => {
   const source = "declare const res: any;\nres.cookie('session', 'x', { secure: true, sameSite: 'lax' });\n";
   const root = project(context, {
