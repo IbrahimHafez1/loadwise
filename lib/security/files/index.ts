@@ -174,6 +174,10 @@ function readScannedFile(absolute: string, noteComponentSkip?: (reason: string) 
   }
 }
 
+// The probe only decides whether Security has files to scan, so an unreadable YAML file counts as
+// no Kubernetes candidate instead of failing the editor or pillar probe.
+function ignoreUnreadable(): void {}
+
 function hasInfrastructureFiles(root: string) {
   const { files, topLevelFiles, unverifiedTrackedFiles = [] } = listProjectFiles(root);
   return [...files, ...topLevelFiles, ...unverifiedTrackedFiles].some(
@@ -181,7 +185,7 @@ function hasInfrastructureFiles(root: string) {
       !isSkippedFile(file) &&
       (isNamedConfigFile(file) ||
         componentFile.test(file) ||
-        (yamlFile.test(file) && isKubernetesCandidate(readScannedFile(file) ?? ''))),
+        (yamlFile.test(file) && isKubernetesCandidate(readScannedFile(file, ignoreUnreadable) ?? ''))),
   );
 }
 

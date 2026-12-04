@@ -3,9 +3,25 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { scanProjectFiles } from '../../lib/security/files/index.js';
+import { hasInfrastructureFiles, scanProjectFiles } from '../../lib/security/files/index.js';
 import { checkKubernetes } from '../../lib/security/files/kubernetes.js';
 import { tempProject } from '../shared/temp-project.js';
+
+test('an unreadable YAML file does not stop the infrastructure probe', (context) => {
+  const root = tempProject(context, {
+    'locked.yaml': 'apiVersion: v1\nkind: Pod\n',
+    'pod.yaml': 'apiVersion: v1\nkind: Pod\nspec: {}\n',
+  });
+  const locked = path.join(root, 'locked.yaml');
+  const read = fs.readFileSync;
+  context.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+    if (args[0] === locked) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return read(...args);
+  });
+  assert.equal(hasInfrastructureFiles(root), true);
+  fs.rmSync(path.join(root, 'pod.yaml'));
+  assert.equal(hasInfrastructureFiles(root), false);
+});
 
 test('Kubernetes security review follows workload Pod specs and notes unrendered workloads', (context) => {
   const root = tempProject(context, {
