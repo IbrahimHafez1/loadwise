@@ -378,7 +378,12 @@ function thisClassMember(receiver: Node): { owner: ClassLikeDeclaration; member:
   const member = ts.findAncestor(receiver.parent, (node) => ts.isFunctionLike(node) && !ts.isArrowFunction(node));
   if (
     !member ||
-    !(ts.isMethodDeclaration(member) || ts.isConstructorDeclaration(member) || ts.isAccessor(member)) ||
+    !(
+      ts.isMethodDeclaration(member) ||
+      ts.isConstructorDeclaration(member) ||
+      ts.isGetAccessorDeclaration(member) ||
+      ts.isSetAccessorDeclaration(member)
+    ) ||
     !ts.isClassLike(member.parent)
   )
     return undefined;
