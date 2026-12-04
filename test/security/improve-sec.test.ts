@@ -57,7 +57,12 @@ test('an OSV answer that is not JSON or is null fails with the friendly database
       },
     });
   const nullBody = async () => answer(null);
-  for (const fetchImpl of [notJson, nullBody]) {
+  const malformedBatches = [
+    { results: [null] },
+    { results: [{ vulns: {} }] },
+    { results: [{ vulns: [{ id: 7 }] }] },
+  ].map((body) => async () => answer(body));
+  for (const fetchImpl of [notJson, nullBody, ...malformedBatches]) {
     await assert.rejects(
       findVulnerabilities(packages, { fetchImpl, cacheDirectory: cacheDirectory(context) }),
       /^Error: The OSV vulnerability database returned an unexpected answer/,
