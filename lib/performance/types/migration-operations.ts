@@ -127,8 +127,10 @@ export interface OperationInit extends OperationPosition {
   /** Offset of the statement in its raw query string; MySQL statements only. */
   statementStart?: number;
   statementKind?: string;
-  /** Source table of a SQLite INSERT SELECT that projects every source column and row. */
+  /** Source table of a SQLite INSERT SELECT that copies every row. */
   sqliteCopyFrom?: { table: string; tableSchema?: string };
+  /** The copy names the same plain columns on both sides, so source columns it leaves out are discarded. */
+  sqliteCopyNamesColumns?: boolean;
   /** SQLite table keys resolved against the schemas known at this statement. */
   sqliteTableKeys?: { table: string; copyFrom?: string | null; renamedTo: string | null };
   /** Requested SQLite foreign-key enforcement outside a transaction. */
@@ -181,6 +183,8 @@ export type MigrationFinding = {
   suggestion: string;
   example: FindingExample;
   contextualReason?: string;
+  /** Set on SQLite findings, whose SQL the Postgres and MySQL fix builders do not rewrite. */
+  dialect?: 'sqlite';
 };
 
 /** The text a rule builds into a finding for one operation. */

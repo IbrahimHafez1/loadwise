@@ -136,7 +136,9 @@ export class SqlServerCreation {
       this.savepoints.length = index + 1;
       return;
     }
-    this.restore(this.transaction?.offset ?? 0);
+    // Without a tracked transaction (a ROLLBACK in a CATCH block after the TRY committed), nothing
+    // read so far is known to be undone.
+    if (this.transaction) this.restore(this.transaction.offset);
     this.finishTransaction();
   }
 
