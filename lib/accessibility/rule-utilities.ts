@@ -44,31 +44,48 @@ function isCertainlyHidden(element: MarkupElement): boolean {
   return hiddenByAttribute || isStaticValue(element, 'aria-hidden', 'true');
 }
 
-function hasHiddenInlineStyle(element: MarkupElement): boolean {
+interface VisibilityDeclaration {
+  hidden: boolean;
+  important: boolean;
+}
+
+const cssWideValues = new Set(['initial', 'inherit', 'unset', 'revert', 'revert-layer', 'revert-rule']);
+
+function inlineWinner(previous: VisibilityDeclaration | undefined, next: VisibilityDeclaration): VisibilityDeclaration {
+  return previous?.important && !next.important ? previous : next;
+}
+
+function hasHiddenInlineStyle(element: MarkupElement, requiresPriority: boolean): boolean {
   const style = staticAttributeText(element, 'style');
   // Compound CSS values can contain semicolons. Only interpret simple literal declarations.
-  if (!style || /[^\t\n\f\r a-z0-9_%#:;.,-]/i.test(style)) return false;
+  if (!style || /[^\t\n\f\r a-z0-9_%#:;.,!-]/i.test(style)) return false;
   const styleAttributes = element.attributes.filter(({ name }) => /^style(?:$|[.:])/.test(name));
   if (styleAttributes.length !== 1) return false;
 
-  let displayHidden = false;
-  let visibilityHidden = false;
+  let display: VisibilityDeclaration | undefined;
+  let visibility: VisibilityDeclaration | undefined;
   for (const declaration of style.toLowerCase().split(';')) {
-    const [property, value, extra] = declaration.split(':');
-    if (value === undefined || extra !== undefined || !value.trim()) continue;
-    switch (property.trim()) {
-      case 'all':
-        displayHidden = visibilityHidden = false;
-        break;
-      case 'display':
-        displayHidden = value.trim() === 'none';
-        break;
-      case 'visibility':
-        visibilityHidden = value.trim() === 'hidden';
-        break;
+    const [rawProperty, rawValue, extra] = declaration.split(':');
+    if (rawValue === undefined || extra !== undefined) continue;
+    const [token, priority, extraPriority] = rawValue.split('!');
+    const value = token.trim();
+    const important = priority?.trim() === 'important';
+    if (!value || extraPriority !== undefined || (priority !== undefined && !important)) continue;
+    const property = rawProperty.trim();
+    const reset = cssWideValues.has(value);
+    if (property === 'all' && reset) {
+      display = inlineWinner(display, { hidden: false, important });
+      visibility = inlineWinner(visibility, { hidden: false, important });
+    }
+    if (property === 'display') {
+      // A display value outside this small proof may make the iframe visible.
+      display = inlineWinner(display, { hidden: value === 'none', important });
+    }
+    if (property === 'visibility' && (reset || ['hidden', 'collapse', 'visible'].includes(value))) {
+      visibility = inlineWinner(visibility, { hidden: value === 'hidden' || value === 'collapse', important });
     }
   }
-  return displayHidden || visibilityHidden;
+  return [display, visibility].some((winner) => winner?.hidden && (!requiresPriority || winner.important));
 }
 
 function isPresentationalRole(element: MarkupElement): boolean {

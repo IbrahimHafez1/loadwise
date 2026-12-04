@@ -386,7 +386,7 @@ const htmlInvalidLang: ElementRule = (element, { document }) => {
   ];
 };
 
-const iframeMissingTitle: ElementRule = (element, { document }) => {
+const iframeMissingTitle: ElementRule = (element, { document, staticMediaDocument }) => {
   if (element.tagName !== 'iframe' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   const title = attributeNamed(element, 'title');
   if (
@@ -394,7 +394,8 @@ const iframeMissingTitle: ElementRule = (element, { document }) => {
     Boolean(title?.value.text.trim()) ||
     hasAccessibleNameAttribute(element) ||
     isHiddenFromAssistiveTechnology(element) ||
-    hasHiddenInlineStyle(element)
+    // A stylesheet's !important rules can override normal inline declarations.
+    hasHiddenInlineStyle(element, !staticMediaDocument)
   ) {
     return [];
   }
