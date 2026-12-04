@@ -562,6 +562,36 @@ test('keeps trusting own manifest reads whose file cannot be resolved or compare
   assert.deepEqual(manifestFixture(context, source).findings(), [{ ruleId, line: 9 }]);
 });
 
+test('verifies a manifest read held in a const before parsing like an inline read', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const raw = fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8');",
+    'const manifest = JSON.parse(raw);',
+    'export const found = manifest.scripts.build;',
+    'export const missing = manifest.engines.node;',
+    "const absentRaw = fs.readFileSync(new URL('./absent/package.json', import.meta.url), 'utf8');",
+    'export const noFile = JSON.parse(absentRaw).engines.node;',
+  ].join('\n');
+  assert.deepEqual(manifestFixture(context, source).findings(), [{ ruleId, line: 5 }]);
+});
+
+test('verifies manifest reads through aliased Node readers', (context) => {
+  const source = [
+    "import { readFileSync as read } from 'node:fs';",
+    "import { readFile as load } from 'node:fs/promises';",
+    "const manifest = JSON.parse(read(new URL('./package.json', import.meta.url), 'utf8'));",
+    'export const found = manifest.scripts.build;',
+    'export const missing = manifest.engines.node;',
+    "const loaded = JSON.parse(await load(new URL('./package.json', import.meta.url), 'utf8'));",
+    'export const asyncFound = loaded.scripts.test;',
+    'export const asyncMissing = loaded.engines.node;',
+  ].join('\n');
+  assert.deepEqual(
+    manifestFixture(context, source).findings(),
+    [5, 8].map((line) => ({ ruleId, line })),
+  );
+});
+
 test('withholds manifest proof after a conditional alias can escape', (context) => {
   const source = [
     "import fs from 'node:fs';",

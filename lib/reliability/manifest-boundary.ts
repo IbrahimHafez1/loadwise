@@ -135,14 +135,22 @@ interface ManifestRead {
 }
 
 // The path argument of `readFileSync(path)` or `await readFile(path)` when that path names a package.json.
+// The read may sit one const away, as in `const raw = readFileSync(path); JSON.parse(raw)`.
 function manifestRead(expression: Expression, checker: CheckerAdapter): ManifestRead | undefined {
   let read = unwrapExpression(expression);
+  if (ts.isIdentifier(read)) {
+    const initializer = constInitializer(read, checker);
+    if (!initializer) return;
+    read = unwrapExpression(initializer);
+  }
   if (ts.isAwaitExpression(read)) read = unwrapExpression(read.expression);
   if (!ts.isCallExpression(read) || !read.arguments[0]) return;
+  // Node's readers are recognized by binding, so an aliased import still counts.
+  const fromNodeFs = readsNodeFile(read.expression, checker);
   const name = readFunctionName(read.expression);
-  if (name !== 'readFileSync' && name !== 'readFile') return;
+  if (!fromNodeFs && name !== 'readFileSync' && name !== 'readFile') return;
   if (!namesManifest(read.arguments[0], checker)) return;
-  return { path: read.arguments[0], fromNodeFs: readsNodeFile(read.expression, checker) };
+  return { path: read.arguments[0], fromNodeFs };
 }
 
 function recordedReceiver(access: AccessExpression, keys?: string[]): Expression | undefined {
