@@ -601,12 +601,24 @@ test('taint guards recognise allowlist and equality checks on stable member expr
     '  if (!allowedThemes.has(req.body.theme2)) return res.status(400).end();',
     '  app.locals.theme2 = req.body.theme2;',
     '  if (req.body.theme3 === "dark") app.locals.theme3 = req.body.theme3;',
+    '  if (allowedDirs.includes(req.query.dir as string)) { req.user = "alice"; exec(`ls ${req.query.dir}`); }',
+    '  if (allowedDirs.includes(req.query.dir as string)) { let copy = req.query.dir; copy = "other"; exec(`ls ${req.query.dir}`); }',
+    '  if (allowedDirs.includes(req.query.dir as string)) { Object.assign(req.query, { other: "x" }); exec(`ls ${req.query.dir}`); }',
     '  res.end();',
     '});',
     'app.get("/bad", (req, res) => {',
     '  if (allowedDirs.includes(req.query.dir as string)) exec(`ls ${req.query.other}`);',
     '  if (allowedDirs.includes(req.query.dir as string)) {',
     '    req.query.dir = req.body.x;',
+    '    exec(`ls ${req.query.dir}`);',
+    '  }',
+    '  if (allowedDirs.includes(req.query.dir as string)) {',
+    '    const alias = req.query;',
+    '    alias.dir = req.body.x;',
+    '    exec(`ls ${req.query.dir}`);',
+    '  }',
+    '  if (allowedDirs.includes(req.query.dir as string)) {',
+    '    req.query[req.body.key] = req.body.x;',
     '    exec(`ls ${req.query.dir}`);',
     '  }',
     '  res.end();',
@@ -619,7 +631,7 @@ test('taint guards recognise allowlist and equality checks on stable member expr
   );
   assert.deepEqual(
     commandFindings.map((finding) => finding.line),
-    [14, 17],
+    [17, 20, 25, 29],
   );
   assert.deepEqual(trustFindings, []);
 });
