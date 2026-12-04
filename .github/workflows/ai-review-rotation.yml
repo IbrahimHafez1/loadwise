@@ -2,10 +2,9 @@ name: AI review rotation
 
 # Each ready pull request gets one automatic AI review. The reviewers' own auto reviews are off; this workflow asks
 # one at a time (see .github/scripts/ai-review-rotation.mjs) and falls through to the next on failure or timeout.
-# pull_request_target gives the token write access, so it runs only trusted code from the default branch and
-# never checks out the pull request.
+# It runs only on same-repository pull requests (`pull_request`) and checks out only trusted scripts from the default branch.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, ready_for_review]
 
 permissions:
@@ -16,6 +15,7 @@ permissions:
 jobs:
   rotate:
     if: >-
+      github.event.pull_request.head.repo.full_name == github.repository &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.user.type != 'Bot'
     runs-on: ubuntu-latest

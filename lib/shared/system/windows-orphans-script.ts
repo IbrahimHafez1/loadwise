@@ -44,9 +44,9 @@ function buildCleanupScript(leaderPid: number, startedAt: Date, endedAt: Date, g
     '  } while ($added)',
     '  if ($found.Count -eq 0) { break }',
     '  foreach ($process in $found) {',
-    '    $ended[[int]$process.ProcessId] = Get-Date',
     '    $live = Get-Process -Id $process.ProcessId -ErrorAction SilentlyContinue',
     '    if ($live -and [math]::Abs(($live.StartTime - $process.CreationDate).TotalSeconds) -lt 1) { Stop-Process -Id $process.ProcessId -Force -ErrorAction SilentlyContinue }',
+    '    $ended[[int]$process.ProcessId] = Get-Date',
     '  }',
     '}',
   ].join('\n');
