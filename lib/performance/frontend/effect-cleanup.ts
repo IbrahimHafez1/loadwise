@@ -19,8 +19,15 @@ export function listenerCapture(options?: Expression): boolean | undefined {
   return capture;
 }
 
-function sameValue(left: Expression | undefined, right: Expression | undefined, checker: CheckerAdapter): boolean {
-  if (!left || !right) return false;
+function sameValue(
+  leftExpression: Expression | undefined,
+  rightExpression: Expression | undefined,
+  checker: CheckerAdapter,
+): boolean {
+  if (!leftExpression || !rightExpression) return false;
+  const wrappers = ts.OuterExpressionKinds.Parentheses | ts.OuterExpressionKinds.Assertions;
+  const left = ts.skipOuterExpressions(leftExpression, wrappers);
+  const right = ts.skipOuterExpressions(rightExpression, wrappers);
   if (ts.isStringLiteralLike(left) && ts.isStringLiteralLike(right)) return left.text === right.text;
   if (ts.isIdentifier(left) && ts.isIdentifier(right)) {
     const symbol = checker.getSymbolAtLocation(left);
