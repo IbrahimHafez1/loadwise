@@ -1,4 +1,3 @@
-import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
 import { isUnshadowedGlobal, symbolOf } from '../../shared/analysis/ast-semantics.js';
@@ -24,6 +23,7 @@ import type {
   TypeAdapter,
 } from '../../shared/types.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 type CallbackFunction = ArrowFunction | FunctionExpression;
 
@@ -259,7 +259,7 @@ function programPatchesAsyncErrors(program: ProgramAdapter, sourceFile: SourceFi
 
 function readManifest(directory: string): PackageManifest | undefined {
   try {
-    return JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+    return parseJsonFile(path.join(directory, 'package.json'));
   } catch {
     return undefined;
   }

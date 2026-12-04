@@ -45,6 +45,7 @@ import {
 } from '../lib/security/rule-ids.js';
 import { packageRoot } from '../lib/shared/package-root.js';
 import { writeFileAtomic, writeResolvedFileAtomic } from '../lib/shared/system/atomic-write.js';
+import { isRecord } from '../lib/shared/system/is-record.js';
 
 const CHECKERS = ['performance', 'reliability', 'maintainability', 'security', 'accessibility'] as const;
 type Checker = (typeof CHECKERS)[number];
@@ -117,6 +118,7 @@ interface GeneratedRuleExample {
 }
 
 const isChecker = (value: string): value is Checker => CHECKERS.some((checker) => checker === value);
+// Exported for tests: docs-sync checks each page's `fixable` value with it.
 const isFixable = (value: string): value is Fixable => FIXABLE_VALUES.some((fixable) => fixable === value);
 
 function recordsFor(
@@ -419,9 +421,6 @@ function ruleNavigation(readme: string, pages: readonly RulePage[]): NavigationG
     return { group: checkerLabel(checker), pages: groups.length === 1 ? groups[0].pages : groups };
   }).filter((checkerGroup) => checkerGroup.pages.length > 0);
 }
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value);
 
 function ruleRedirects(existing: unknown, pages: readonly RulePage[]): unknown[] {
   const generated = sortById(pages)

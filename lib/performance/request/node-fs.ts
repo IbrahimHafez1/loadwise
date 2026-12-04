@@ -6,6 +6,7 @@ import type { CallExpression, MethodDeclaration, Node, SignatureDeclaration } fr
 import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // A built-in module whose synchronous methods block the event loop, with the rule that reports
 // them.
@@ -395,7 +396,8 @@ function isMulterDiskStorage(call: CallExpression, checker: CheckerAdapter): boo
   const callee = call.expression;
   const name = ts.isIdentifier(callee) ? callee : ts.isPropertyAccessExpression(callee) ? callee.name : undefined;
   if (name?.text !== 'diskStorage') return false;
-  const filename = checker.getResolvedSignature(call)?.declaration?.getSourceFile().fileName.replaceAll('\\', '/');
+  const declaration = checker.getResolvedSignature(call)?.declaration;
+  const filename = declaration && normalizeSlashes(declaration.getSourceFile().fileName);
   return !!filename && /\/node_modules\/(?:@types\/)?multer\//.test(filename);
 }
 

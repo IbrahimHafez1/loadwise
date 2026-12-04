@@ -2,8 +2,8 @@
 id: numeric-array-default-sort
 title: numeric-array-default-sort
 description: "An array of numbers is sorted without a comparator."
-checker: performance
-group: "Async work and sorting"
+checker: reliability
+group: "Source rules"
 impact: medium
 fixable: manual
 ---

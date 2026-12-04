@@ -1,14 +1,12 @@
 // Stable finding ids let an agent or a script name one finding across runs. The id hashes the rule,
 // the file and the flagged line's text, never the line number, so it survives edits above the
 // finding.
-import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createDeclarationPathReader } from '../../shared/analysis/declaration-path.js';
+import { hashParts } from '../../shared/reporting/finding-id-hash.js';
 import type { Finding } from '../../shared/types.js';
 import { relativePosix } from '../../shared/system/posix-path.js';
-
-const idLength = 12;
 
 type LineReader = (file: string, line: number | undefined) => string;
 type FingerprintInput = Pick<Finding, 'file' | 'line' | 'ruleId'> & { target?: unknown };
@@ -28,10 +26,6 @@ function createLineReader(): LineReader {
     }
     return (files.get(absolute)?.[(line ?? 0) - 1] ?? '').trim();
   };
-}
-
-function hashParts(parts: readonly string[]): string {
-  return crypto.createHash('sha1').update(parts.join('\0')).digest('hex').slice(0, idLength);
 }
 
 function baseFindingId(finding: FingerprintInput, root: string, lineText: LineReader): string {

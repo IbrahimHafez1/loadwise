@@ -34,6 +34,7 @@ import type {
   TemplateExpression,
 } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext, TypeAdapter } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const MAX_DEPTH = 4;
 const DOM_HTML_PROPS = new Set(['innerHTML', 'outerHTML']);
@@ -577,7 +578,7 @@ function importsPackage(sourceFile: SourceFile, packages: readonly string[]) {
 function isReactAttribute(attribute: JsxAttribute, context: SecurityRuleContext) {
   const declarations = declarationsOf(attribute.name, context);
   const typedByReact = declarations.some((declaration) =>
-    REACT_TYPES_PATH.test(declaration.getSourceFile().fileName.replaceAll('\\', '/')),
+    REACT_TYPES_PATH.test(normalizeSlashes(declaration.getSourceFile().fileName)),
   );
   return typedByReact || importsPackage(attribute.getSourceFile(), REACT_PACKAGES);
 }

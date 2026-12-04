@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { accessibilityUsage } from '../accessibility/usage.js';
 import { performanceUsage } from '../performance/cli/cli-arguments.js';
 import { reliabilityUsage } from '../reliability/usage.js';
-import { packagePath } from './package-root.js';
+import { cliEntryPath } from './package-root.js';
 import { pillars } from './reporting/pillars.js';
 import { childHeapFlags } from './system/heap-limit.js';
 import { bashCompletion, powershellCompletion } from './completion-shells.js';
@@ -26,16 +26,12 @@ function readHelp(command: readonly string[]): string {
   // These usage modules are cheap to import and already provide the CLI text.
   const known = command.length === 1 ? sourceCheckerHelp.get(command[0]) : undefined;
   if (known !== undefined) return known;
-  const result = spawnSync(
-    process.execPath,
-    [...childHeapFlags(), packagePath('dist/bin/loadwise.js'), ...command, '--help'],
-    {
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: helpTimeoutMilliseconds,
-      env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_CRASH_REPORTS: '0', LOADWISE_SENTRY_DSN: '' },
-    },
-  );
+  const result = spawnSync(process.execPath, [...childHeapFlags(), cliEntryPath, ...command, '--help'], {
+    encoding: 'utf8',
+    windowsHide: true,
+    timeout: helpTimeoutMilliseconds,
+    env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_CRASH_REPORTS: '0', LOADWISE_SENTRY_DSN: '' },
+  });
   return result.status === 0 ? result.stdout : '';
 }
 

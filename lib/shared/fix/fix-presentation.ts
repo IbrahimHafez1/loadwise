@@ -21,7 +21,7 @@ import {
   styleRegions,
 } from './fix-presentation-rows.js';
 import { matchFileStyle } from './fix-presentation-style.js';
-import type { FindingFix, FixChange } from '../types.js';
+import type { Finding, FindingFix, FixChange } from '../types.js';
 import type {
   FormatFile,
   FormatRequest,
@@ -77,6 +77,12 @@ const fixPresentation = (values: {
 
 const { ruleWhy, whyComment, withWhyComment, rememberCommentRow, dropConflictingComments, withoutWhyComment } =
   createWhyCommentTools({ checkerFor, loadTs });
+
+// `--no-comments`: drops the why-comment from each fix.
+function withoutComments(findings: Finding[], comments = true): void {
+  if (comments) return;
+  for (const finding of findings) if (finding.fix) finding.fix = withoutWhyComment(finding.fix, finding.ruleId);
+}
 
 // Formats the changed rows of written fixes. `updates` are `{ file, before, after, hunks }`, where
 // each hunk is `{ key, row, removed, added }` in rows of `before` (a created file has `before`
@@ -221,5 +227,6 @@ export {
   whyComment,
   withWhyComment,
   withoutComment,
+  withoutComments,
   withoutWhyComment,
 };

@@ -3,6 +3,7 @@ import { analyzeFragment } from '../performance/datastores/pg-fragments.js';
 import { importedFrom } from './bindings.js';
 import type { CallExpression, Expression, Identifier, Node, Statement } from 'typescript';
 import type { CheckerAdapter, SymbolAdapter } from '../shared/types.js';
+import { normalizeSlashes } from '../shared/system/posix-path.js';
 
 // A wildcard, negated class, whitespace, broad escape (\S, \x, \u, \p), quote or semicolon could
 // let SQL syntax through.
@@ -171,7 +172,7 @@ function resolveAliasedSymbol(symbol: SymbolAdapter | undefined, checker: Checke
 }
 
 function isPgSourceDeclaration(node: Node): boolean {
-  const file = node.getSourceFile().fileName.replaceAll('\\', '/');
+  const file = normalizeSlashes(node.getSourceFile().fileName);
   return /(?:^|\/)node_modules\/(?:@types\/)?pg(?:\/|$)/.test(file);
 }
 

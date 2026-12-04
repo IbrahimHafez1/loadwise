@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { ConstEnumExports, FolderBoundary, LocatedFinding, ModuleEdge } from '../types/module-graph.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 interface GraphEdge {
   from: number;
@@ -22,7 +23,7 @@ interface GraphInput {
 }
 
 function directory(value: string): string {
-  return path.posix.normalize(value.replaceAll('\\', '/')).replace(/\/$/, '') || '.';
+  return path.posix.normalize(normalizeSlashes(value)).replace(/\/$/, '') || '.';
 }
 
 function within(file: string, folder: string): boolean {

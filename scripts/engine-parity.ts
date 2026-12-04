@@ -3,11 +3,11 @@
 // Usage: node dist/scripts/engine-parity.js [--require-scanned-files] [projectDir ...]. With no projects it scans the repos in
 // bench/corpus/manifest.json under ../loadwise-corpus.
 
-import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import type { Finding } from '../lib/shared/types.js';
 import { packageRoot } from '../lib/shared/package-root.js';
+import { parseJsonFile } from '../lib/shared/system/read-json.js';
 
 const LOADWISE_DIR = packageRoot;
 const CLI_PATH = path.join(LOADWISE_DIR, 'dist/bin/loadwise.js');
@@ -172,7 +172,7 @@ function runEngine(projectDir: string, engine: string, command: string): EngineR
 
 function defaultProjects(): string[] {
   const corpusDir = path.resolve(DEFAULT_CORPUS_DIR);
-  const manifest: { repos: { name: string }[] } = JSON.parse(fs.readFileSync(MANIFEST_PATH, 'utf8'));
+  const manifest: { repos: { name: string }[] } = parseJsonFile(MANIFEST_PATH);
   return manifest.repos.map((repo) => path.join(corpusDir, repo.name));
 }
 

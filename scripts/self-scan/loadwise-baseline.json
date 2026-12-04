@@ -45,7 +45,7 @@
         {
           "ruleId": "unused-export",
           "file": "../../lib/maintainability/cli/apply-fix.ts",
-          "fingerprint": "68ed680a91c7",
+          "fingerprint": "349eda60637d",
           "count": 1
         },
         {

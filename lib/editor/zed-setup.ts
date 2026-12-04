@@ -1,8 +1,7 @@
-import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { renameWithRetry, writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
+import { renameWithRetry, temporarySibling, writeResolvedFileAtomic } from '../shared/system/atomic-write.js';
 import { absoluteSetting, type EditorServerCommand } from './setup-server.js';
 import { autoUpdateSettingLine, disableZedAutoUpdate } from './zed-settings.js';
 
@@ -25,7 +24,7 @@ export function zedDataDirectory(): string {
 }
 
 function copyFileAtomic(source: string, target: string): void {
-  const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+  const temporary = temporarySibling(target);
   try {
     fs.copyFileSync(source, temporary);
     renameWithRetry(temporary, target);

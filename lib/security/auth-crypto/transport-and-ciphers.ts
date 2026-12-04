@@ -1,5 +1,4 @@
 // Disabled TLS verification and weak or misused ciphers.
-import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { ts } from '../../performance/engine/compiler.js';
@@ -30,6 +29,7 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 const verificationOptions = new Set(['rejectUnauthorized', 'strictSSL']);
 const tlsEnvironmentVariable = 'NODE_TLS_REJECT_UNAUTHORIZED';
@@ -182,7 +182,7 @@ const resolveFrom = createRequire(import.meta.url);
 function mysql2OmitsIdentityByDefault(sourceFile: SourceFile): boolean {
   try {
     const manifest = resolveFrom.resolve('mysql2/package.json', { paths: [path.dirname(sourceFile.fileName)] });
-    const { name, version }: { name?: string; version?: string } = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    const { name, version }: { name?: string; version?: string } = parseJsonFile(manifest);
     const release = /^3\.(\d+)\.\d+$/.exec(version ?? '');
     return name === 'mysql2' && !!release && Number(release[1]) >= 16;
   } catch (error) {

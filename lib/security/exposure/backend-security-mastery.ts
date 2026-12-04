@@ -8,6 +8,7 @@ import { declaredInPackage } from '../../performance/schema/ts-helpers.js';
 import { importsModule } from '../../performance/request/request-heavy-work.js';
 import type { CallExpression, Expression, Identifier, SourceFile } from 'typescript';
 import type { CheckerAdapter, ProgramAdapter, SecurityRuleContext } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const RULE_ID = 'express-missing-helmet';
 const EXPRESS_PACKAGES = ['express', '@types/express', '@types/express-serve-static-core'];
@@ -90,7 +91,7 @@ function checkCall(call: CallExpression, context: SecurityRuleContext) {
   if (!isServerListen(call, context)) return;
   const file = call.getSourceFile().fileName;
   if (context.fileContext.isTestSource) return;
-  if (registeredTestSource.test(workspaceScopedPath(file, testRelativePath).replaceAll('\\', '/'))) return;
+  if (registeredTestSource.test(normalizeSlashes(workspaceScopedPath(file, testRelativePath)))) return;
   if (programHandlesSecurityHeaders(context.program)) return;
   context.report(call, RULE_ID, MESSAGE, CONTEXTUAL_REASON);
 }

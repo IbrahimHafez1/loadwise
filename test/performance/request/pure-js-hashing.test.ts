@@ -73,6 +73,16 @@ test('site fix swaps the import specifier for compatible import shapes only', si
   assert.equal(byFile('b.ts').fix, undefined);
 });
 
+test('site fix reads a package.json saved with a byte order mark', siteFixOptions, (context) => {
+  const { findings } = siteFixHelpers().scanWithFixes(context, {
+    ...files,
+    'package.json': '\uFEFF' + JSON.stringify({ dependencies: { bcrypt: '^6.0.0', bcryptjs: '^2.4.3' } }),
+    'a.ts': "import { hash } from 'bcryptjs';\nexport const a = () => hash('p', 10);\n",
+  });
+  const finding = findings.find((candidate) => candidate.ruleId === 'password-hash-pure-js');
+  assert.ok(finding?.fix, 'the manifest lists bcrypt, so the swap is offered');
+});
+
 test('site fix offers no edit while bcrypt is missing from package.json', siteFixOptions, (context) => {
   const { findings } = siteFixHelpers().scanWithFixes(context, {
     'node_modules/bcryptjs/index.d.ts': bcryptjsTypes,

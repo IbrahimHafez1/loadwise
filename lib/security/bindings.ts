@@ -24,6 +24,7 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, LibraryCall, ModuleBinding, RuleContext, SignatureAdapter } from '../shared/types.js';
+import { normalizeSlashes } from '../shared/system/posix-path.js';
 
 // Method names that belong to one library in practice, so the bare name identifies it. Never add
 // generic names such as query, get, raw, exec, find, save, sign or verify.
@@ -231,7 +232,7 @@ function computeDeclaringModule(declaration: Node, checker: CheckerAdapter): str
     (node: Node): node is AmbientModule => ts.isModuleDeclaration(node) && ts.isStringLiteral(node.name),
   );
   if (ambient) return moduleName(ambient.name.text);
-  const filename = sourceFile.fileName.replaceAll('\\', '/');
+  const filename = normalizeSlashes(sourceFile.fileName);
   const marker = '/node_modules/';
   const start = filename.lastIndexOf(marker);
   if (start < 0) return;

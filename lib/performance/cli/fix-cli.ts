@@ -17,7 +17,7 @@ import { findRepositoryRoot } from '../../shared/formats/finding-location.js';
 import { findProjectRoot } from '../schema/context.js';
 import { realTarget } from '../../shared/system/real-target.js';
 import type { checkerHistory } from '../../shared/fix/fix-history.js';
-import { createWriteTracker, withoutWhyComment } from '../../shared/fix/fix-presentation.js';
+import { createWriteTracker, withoutComments } from '../../shared/fix/fix-presentation.js';
 import type { Finding, FindingFix, FixChange, SkippedFile } from '../../shared/types.js';
 import { checkerHistory as checkerHistoryFixHistory } from '../../shared/fix/fix-history.js';
 import { attachSiteFixes, loadBuilders } from '../site-fix.js';
@@ -137,12 +137,6 @@ function captureFor(tracker: WriteTracker, history: FixHistory) {
     tracker.recordWrites(written.map((change) => ({ ...change, file: path.resolve(change.file), owner: change })));
   };
   return capture;
-}
-
-// `--no-comments`: drops the why-comment from each fix.
-function withoutComments(findings: Finding[], comments = true): void {
-  if (comments) return;
-  for (const finding of findings) if (finding.fix) finding.fix = withoutWhyComment(finding.fix, finding.ruleId);
 }
 
 // Applies a fix where earlier fixes of this run have moved its lines. A refused path, such as one

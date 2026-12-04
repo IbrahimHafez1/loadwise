@@ -8,6 +8,7 @@ import type { DrizzleQuery } from '../../performance/types/drizzle-query.js';
 import type { CheckerAdapter, ScopePolicy, SecurityRuleContext } from '../../shared/types.js';
 import type { SecurityCheckModule } from '../types/security-check.js';
 import { scopeEvidence } from '../../performance/analysis/scope-evidence.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 const { fields, importedMember, plain, scalar, scopedData, scopeFixEvidence, trustedValue } = scopeEvidence();
 const conditionDeclaration = /\/node_modules\/drizzle-orm\/sql\/expressions\/conditions\.d\.[cm]?ts$/;
 const operators = new Set(['eq', 'ne', 'and', 'or']);
@@ -72,7 +73,7 @@ function genuineOperator(call: CallExpression, checker: CheckerAdapter): string 
         !!name &&
         (ts.isIdentifier(name) || ts.isStringLiteralLike(name)) &&
         name.text === symbol.name &&
-        conditionDeclaration.test(declaration.getSourceFile().fileName.replaceAll('\\', '/'))
+        conditionDeclaration.test(normalizeSlashes(declaration.getSourceFile().fileName))
       );
     })
   )

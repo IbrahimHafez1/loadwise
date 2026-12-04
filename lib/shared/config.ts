@@ -7,6 +7,7 @@ import { relativeToBase } from './project-root.js';
 import { configuredRuleIds, pillarNames } from './reporting/pillar-rules.js';
 import { createGlobMatcher, createIgnoreMatcher } from './system/glob.js';
 import { errorCode } from './system/error-code.js';
+import { isEditorScan } from './system/environment.js';
 import { isRecord } from './system/is-record.js';
 import { isPathInsideOrEqual } from './system/path-inside.js';
 import { jsoncSyntaxError, maskJsonComments } from './system/jsonc-config.js';
@@ -328,7 +329,7 @@ function validateConfiguredCheckers(config: Record<string, unknown>, problems: s
 function loadConfig({
   directory,
   explicit,
-  editorDirectory = process.env.LOADWISE_EDITOR_SCAN === '1' ? directory : undefined,
+  editorDirectory = isEditorScan() ? directory : undefined,
 }: {
   directory: string;
   explicit?: string;

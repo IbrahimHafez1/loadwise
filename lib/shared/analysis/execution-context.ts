@@ -6,6 +6,7 @@ import { declaredWorkspaceDirectories as workspaceDirectories } from '../workspa
 import type { SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../types.js';
 import { normalizeSlashes } from '../system/posix-path.js';
+import { parseJsonFile } from '../system/read-json.js';
 
 type ExecutionRuntime = 'node-server' | 'browser' | 'cli-tooling' | 'test-fixture' | 'unknown';
 
@@ -338,7 +339,7 @@ function packageProfileForRoot(root: string): PackageProfile {
         dependencies?: Record<string, string>;
         devDependencies?: Record<string, string>;
         peerDependencies?: Record<string, string>;
-      } = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      } = parseJsonFile(manifestPath);
       const raw = typeof parsed.bin === 'string' ? [parsed.bin] : parsed.bin ? Object.values(parsed.bin) : [];
       for (const entry of raw) {
         if (typeof entry === 'string') bins.add(path.resolve(root, entry));

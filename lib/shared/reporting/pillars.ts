@@ -1,7 +1,7 @@
 // The checkers `loadwise check` can run, in report order. Each runs as a child process of the loadwise CLI, so it keeps
 // its own process-wide state and output. A new checker registers by adding one entry here.
 import { spawn } from 'node:child_process';
-import { packagePath } from '../package-root.js';
+import { cliEntryPath } from '../package-root.js';
 import { allowedHeapMegabytes, childHeapFlags, isHeapExhaustion } from '../system/heap-limit.js';
 import {
   configlessSources,
@@ -60,7 +60,6 @@ function titleList(names: readonly string[]): string {
   return titles.length < 2 ? titles.join('') : `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1]}`;
 }
 
-const cli = packagePath('dist/bin/loadwise.js');
 const invalidInputCode = 2;
 
 // An unchanged project replays the stored report; see scan-cache.cjs for what invalidates it.
@@ -93,7 +92,7 @@ function spawnChecker(
     // processes.
     const heapFlags = childHeapFlags();
     const collect = pillarNames.includes(args[0]) && !args.includes('--json');
-    const child = spawn(process.execPath, [...heapFlags, cli, ...args], {
+    const child = spawn(process.execPath, [...heapFlags, cliEntryPath, ...args], {
       cwd,
       windowsHide: true,
       stdio: ['pipe', 'pipe', 'pipe', collect || receiveFingerprint ? 'ipc' : 'ignore'],

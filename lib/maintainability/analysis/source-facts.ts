@@ -1,6 +1,6 @@
-import fs from 'node:fs';
 import type { SourceFile } from 'typescript';
 import { runtimeDirectories } from '../entry-points/runtime-directories.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 // What later steps need to know about a source file's text, gathered while the scan already holds
 // it so that they do not read the same file from disk again.
@@ -57,7 +57,7 @@ function sourceFacts(
 // public.
 function isPrivateManifest(manifest: string): boolean {
   try {
-    return JSON.parse(fs.readFileSync(manifest, 'utf8')).private === true;
+    return parseJsonFile<{ private?: unknown }>(manifest).private === true;
   } catch {
     return false;
   }

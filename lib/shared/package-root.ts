@@ -23,4 +23,7 @@ export function packagePath(...segments: string[]): string {
   return path.join(packageRoot, ...segments);
 }
 
+// The built CLI entry point, which every command that runs loadwise in a child process starts.
+export const cliEntryPath = packagePath('dist/bin/loadwise.js');
+
 export const packageManifest: LoadwiseManifest = JSON.parse(fs.readFileSync(packagePath('package.json'), 'utf8'));

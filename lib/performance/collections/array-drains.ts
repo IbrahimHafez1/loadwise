@@ -14,23 +14,47 @@ import type {
   PropertyAccessExpression,
   SourceFile,
   Statement,
+  SyntaxKind,
   VariableStatement,
   WhileStatement,
 } from 'typescript';
 
+// `0 < queue.length` reads as `queue.length > 0` once the operands swap sides. The kinds are read per call because
+// the native engine swaps `ts` after modules load and numbers its SyntaxKind values differently.
+function mirroredComparison(operator: SyntaxKind): SyntaxKind | undefined {
+  switch (operator) {
+    case ts.SyntaxKind.LessThanToken:
+      return ts.SyntaxKind.GreaterThanToken;
+    case ts.SyntaxKind.LessThanEqualsToken:
+      return ts.SyntaxKind.GreaterThanEqualsToken;
+    case ts.SyntaxKind.ExclamationEqualsToken:
+    case ts.SyntaxKind.ExclamationEqualsEqualsToken:
+      return operator;
+    default:
+      return undefined;
+  }
+}
+
 function drainedLength(condition: Expression): Expression | undefined {
   const test = ts.skipOuterExpressions(condition);
   if (!ts.isBinaryExpression(test)) return test;
-  const threshold = ts.skipOuterExpressions(test.right);
+  let measured = ts.skipOuterExpressions(test.left);
+  let threshold = ts.skipOuterExpressions(test.right);
+  let operator: SyntaxKind | undefined = test.operatorToken.kind;
+  if (ts.isNumericLiteral(measured)) {
+    [measured, threshold] = [threshold, measured];
+    operator = mirroredComparison(operator);
+  }
   if (!ts.isNumericLiteral(threshold)) return;
-  const operator = test.operatorToken.kind;
   const minimum = Number(threshold.text);
   if (
     (minimum === 0 &&
-      (operator === ts.SyntaxKind.GreaterThanToken || operator === ts.SyntaxKind.ExclamationEqualsEqualsToken)) ||
+      (operator === ts.SyntaxKind.GreaterThanToken ||
+        operator === ts.SyntaxKind.ExclamationEqualsEqualsToken ||
+        operator === ts.SyntaxKind.ExclamationEqualsToken)) ||
     (minimum === 1 && operator === ts.SyntaxKind.GreaterThanEqualsToken)
   )
-    return ts.skipOuterExpressions(test.left);
+    return measured;
 }
 
 function shiftStatement(call: MethodCall): Statement | undefined {

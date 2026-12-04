@@ -73,13 +73,18 @@ function writeResolvedFileAtomic(
   replaceFileAtomic(target, text, mode ?? existing?.mode, assert);
 }
 
+// A hidden, uniquely named file beside `file`, so the final rename stays on one filesystem.
+function temporarySibling(file: string): string {
+  return path.join(path.dirname(file), `.${path.basename(file)}.${randomUUID()}.tmp`);
+}
+
 function replaceFileAtomic(
   target: string,
   text: string,
   mode: number | undefined,
   assertStillReplaceable?: () => void,
 ): void {
-  const temporary = path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
+  const temporary = temporarySibling(target);
   try {
     fs.writeFileSync(temporary, text, { flag: 'wx' });
     // Set after creation: the umask would narrow a mode passed to the write.
@@ -90,4 +95,4 @@ function replaceFileAtomic(
   }
 }
 
-export { renameWithRetry, unlinkWithRetry, writeFileAtomic, writeResolvedFileAtomic };
+export { renameWithRetry, temporarySibling, unlinkWithRetry, writeFileAtomic, writeResolvedFileAtomic };

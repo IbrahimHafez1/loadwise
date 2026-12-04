@@ -10,6 +10,7 @@ import { realTarget } from '../system/real-target.js';
 import { unlinkWithRetry, writeFileAtomic } from '../system/atomic-write.js';
 import { hasUneditableServers, ownTomlTable, tomlBlock, tomlLines, withTomlTable } from './agent-toml.js';
 import { isRecord } from '../system/is-record.js';
+import { parseJsonFile } from '../system/read-json.js';
 
 type JsonObject = Record<string, unknown>;
 type IntegrationAction = 'on' | 'off';
@@ -48,7 +49,7 @@ interface HookTarget {
   event: string;
   matcher: string;
   handler: JsonObject;
-  // `flat`: handlers sit directly under the event, with a `version` field (Copilot, Cursor). `root`: the file is the
+  // `flat`: handlers sit directly under the event, with a `version` field (Copilot, Grok Build). `root`: the file is the
   // hooks object itself (Devin). Otherwise `hooks.<event>` holds `{ matcher, hooks }` groups.
   shape?: 'flat' | 'root';
 }
@@ -283,7 +284,7 @@ function parseJson(text: string): unknown {
 
 function readJsonObject(filename: string): JsonObject | undefined {
   try {
-    const value: unknown = parseJson(fs.readFileSync(filename, 'utf8'));
+    const value: unknown = parseJsonFile(filename);
     return isRecord(value) ? value : undefined;
   } catch {
     return undefined;

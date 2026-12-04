@@ -2,7 +2,7 @@ import { spawn } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { watchCheckInputs } from './check-watch-inputs.js';
 import { stopWatchWorker, verifyClosedWatchWorker } from './check-watch-process.js';
-import { packagePath } from './package-root.js';
+import { cliEntryPath } from './package-root.js';
 import { terminalSafe } from './system/terminal-safe.js';
 
 interface WatchInput {
@@ -68,7 +68,8 @@ function watchCheck({ args, directory, format, dependencyFiles }: WatchInput): P
       dirty = false;
       let stdout = '';
       let errorMessage: string | undefined;
-      const child = spawn(process.execPath, [packagePath('dist/bin/loadwise.js'), 'check', ...args], {
+      // No childHeapFlags here: `check` only orchestrates, and it passes them to each checker it spawns.
+      const child = spawn(process.execPath, [cliEntryPath, 'check', ...args], {
         detached: process.platform !== 'win32',
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'inherit'],

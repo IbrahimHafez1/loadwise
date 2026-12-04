@@ -506,6 +506,51 @@ function load($ids, $cache, $fixed) {
   );
 });
 
+test('a PHP or Ruby syntax error skips that file and drops its findings', nativeOnly, async (context) => {
+  const ruby = `class Order < ActiveRecord::Base
+end
+def load(ids)
+  ids.each do |id|
+    Order.find(id)
+  end
+end
+`;
+  const php = `<?php
+use Illuminate\\Database\\Eloquent\\Model as EloquentRecord;
+class Order extends EloquentRecord {}
+function load($ids) {
+  foreach ($ids as $id) {
+    Order::find($id);
+  }
+}
+`;
+  const directory = fixture(context, {
+    'valid.rb': ruby,
+    'valid.php': php,
+    'broken.rb': ruby + 'x = )\n',
+    'broken.php': php + 'function broken() { return ???; }\n',
+  });
+  const scan = await checkPolyglot([directory]);
+  assert.equal(scan.scannedFiles, 2);
+  assert.deepEqual(
+    scan.findings.map(({ file, line, ruleId }) => [path.basename(file), line, ruleId]),
+    [
+      ['valid.php', 6, 'php-eloquent-query-in-loop'],
+      ['valid.rb', 5, 'ruby-active-record-query-in-loop'],
+    ],
+  );
+  assert.ok(scan.skippedFiles);
+  assert.deepEqual(
+    scan.skippedFiles
+      .map(({ file, reason }) => [path.basename(file), /invalid or unsupported syntax/.test(reason)])
+      .sort(),
+    [
+      ['broken.php', true],
+      ['broken.rb', true],
+    ],
+  );
+});
+
 test(
   'Java and C# loop concatenation distinguishes direct string operands from numeric computations',
   nativeOnly,

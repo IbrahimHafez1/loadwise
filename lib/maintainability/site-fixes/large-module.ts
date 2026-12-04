@@ -6,6 +6,7 @@ import type { Finding, TextEdit } from '../../shared/types.js';
 import type { ModuleCreatingFix } from '../types/created-module.js';
 import type { StringLiteralImport } from '../types/duplicate-sites.js';
 import type { ProjectSiteFixInput } from '../types/site-fix-loader.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // Move a substantial record rather than creating one companion per small type.
 const minimumRecordLines = 20;
@@ -186,7 +187,7 @@ function extractRecord({ sourceFile, text, finding, load }: ProjectSiteFixInput)
     const record = movableRecord(statement, sourceFile, text, finding);
     if (!record) continue;
     const { name, before, count } = record;
-    const file = path.posix.join(path.posix.dirname(finding.file.replaceAll('\\', '/')), stem + '.ts');
+    const file = path.posix.join(path.posix.dirname(normalizeSlashes(finding.file)), stem + '.ts');
     return {
       edits: importEdits(
         statement,

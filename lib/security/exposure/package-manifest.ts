@@ -1,9 +1,9 @@
 // The nearest package.json that answers a question about a file's project, read fresh on every
 // call. Callers ask only after a candidate finding, so the walk is rare, and nothing goes stale
 // when the editor's long-lived process sees a manifest change.
-import fs from 'node:fs';
 import path from 'node:path';
 import { isWorkspaceMember } from '../../shared/workspaces.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 type Manifest = Record<string, unknown>;
 
@@ -11,7 +11,7 @@ const DEPENDENCY_FIELDS = ['dependencies', 'devDependencies', 'peerDependencies'
 
 function readManifest(file: string): Manifest | undefined {
   try {
-    const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const parsed: unknown = parseJsonFile(file);
     return parsed !== null && typeof parsed === 'object' ? { ...parsed } : undefined;
   } catch {
     // A missing or malformed manifest answers nothing; the search continues upward.

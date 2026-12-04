@@ -1,6 +1,7 @@
 // compose-hardcoded-secret: secret-looking keys under `environment:` that carry a literal value.
 import { isDefaultPassword, isSecretKey, isPlaceholderValue, redactedPrefix } from './secret-values.js';
 import type { FileFinding } from '../types/file-finding.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const localCredentialsReason = 'Default credentials for a local service.';
 const localServiceReason = 'Credentials of a local datastore container.';
@@ -127,7 +128,7 @@ const localDevComposeFile =
 
 function contextualReasonFor(value: string, datastoreService: boolean, file?: string) {
   if (datastoreService) return localServiceReason;
-  if (file && localDevComposeFile.test(file.replaceAll('\\', '/'))) return localCredentialsReason;
+  if (file && localDevComposeFile.test(normalizeSlashes(file))) return localCredentialsReason;
   return isDefaultPassword(value) ? localCredentialsReason : undefined;
 }
 

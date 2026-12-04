@@ -1,4 +1,5 @@
 import type { SourceFile } from 'typescript';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // Third-party code and sample material that the project does not own, so its style is not the
 // project's to fix.
@@ -20,7 +21,7 @@ const NO_UNUSED_RULES = [
 ];
 
 function isVendoredOrSamplePath(file: string): boolean {
-  return VENDORED_OR_SAMPLE_PATH.test(file.replaceAll('\\', '/'));
+  return VENDORED_OR_SAMPLE_PATH.test(normalizeSlashes(file));
 }
 
 // A bundled third-party library is not minified, so its size and license banner give it away.

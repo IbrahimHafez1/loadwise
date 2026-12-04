@@ -20,6 +20,7 @@ import { configlessSources, coveringConfig, hasWorkspaceSources } from '../share
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
 import { errorMessage } from '../shared/system/error-code.js';
+import { editorScanVariable } from '../shared/system/environment.js';
 import type { Finding } from '../shared/types.js';
 
 /** The `loadwise` settings of one workspace folder. */
@@ -125,7 +126,7 @@ const perf = 'loadwise perf';
 const maint = 'loadwise maint';
 const sec = 'loadwise sec';
 // The server's own scans must not ask the running editors to refresh again.
-const scanEnv = { ...process.env, LOADWISE_EDITOR_SCAN: '1' };
+const scanEnv = { ...process.env, [editorScanVariable]: '1' };
 
 function execFailureOf(error: unknown): ExecFailure {
   if (!(error instanceof Error)) throw error;

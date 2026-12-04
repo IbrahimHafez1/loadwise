@@ -33,6 +33,7 @@ import { assignFindingIds } from './cli/finding-ids.js';
 import { findingReason, groupByReason } from '../shared/reporting/reason-groups.js';
 import { notifyEditor } from '../shared/agent/notify-editor.js';
 import { printTerminalLine } from '../shared/system/terminal-safe.js';
+import { relativePosix } from '../shared/system/posix-path.js';
 
 // The command-line values `loadwise maint` reads.
 interface ScanValues {
@@ -177,9 +178,7 @@ async function selectedWorkspaceFolders(root: string, selectors: readonly string
   if (!selectors.length) return undefined;
   const { discoverWorkspaces } = await import('../shared/workspaces.js');
   const { packages, withoutConfig } = discoverWorkspaces(root, selectors);
-  return [...packages, ...withoutConfig].map(({ directory }) =>
-    path.relative(root, directory).split(path.sep).join('/'),
-  );
+  return [...packages, ...withoutConfig].map(({ directory }) => relativePosix(root, directory));
 }
 
 function parseScanOptions(args: string[]): HelpRequest | ParsedScanOptions {

@@ -7,7 +7,6 @@ import {
   scopedProjectRoots,
   mergeFinding,
   scanEntries,
-  relativeToWorkingDirectory,
   resolveConfig,
 } from '../analysis/source-inputs.js';
 import { withoutEmitOptions } from '../cli/emit-options.js';
@@ -33,7 +32,7 @@ import * as performanceAnalyze from '../analyze.js';
 import { sourcePillarOf } from '../../shared/rule-registry.js';
 import { standaloneFindings, sweptFolders } from '../../reliability/standalone-sources.js';
 import * as schemaTooling from '../analysis/schema-tooling.js';
-import { normalizeSlashes } from '../../shared/system/posix-path.js';
+import { normalizeSlashes, relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
 
 // What a caller passes: one config or several, or explicit files; `onlyFiles` keeps just the
 // changed ones.

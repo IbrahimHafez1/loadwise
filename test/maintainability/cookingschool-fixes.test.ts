@@ -8,7 +8,7 @@ import test from 'node:test';
 import { tempDirectory } from '../shared/temp-project.js';
 import ts from 'typescript';
 import { applyFix } from '../../lib/editor/apply-fix.js';
-import { applyChangesToText } from '../../lib/maintainability/cli/apply-fix.js';
+import { applyAllChangesToText } from '../../lib/maintainability/cli/apply-fix.js';
 import { buildFix, createFileCache, attachSiteFixes } from '../../lib/maintainability/cli/site-fix.js';
 import { scan } from '../../lib/maintainability/scan.js';
 import { defaultLimits } from '../../lib/maintainability/quality/limits.js';
@@ -214,7 +214,7 @@ test('an unused type re-export is removed together with its type-only import', a
   const fix = fixOf(finding);
   assert.equal(fix.requiresReview, true);
   assert.match(String(fix.note), /^Removes the re-export and the type-only import/);
-  const fixed = applyChangesToText(reexporting, fix.changes).text;
+  const fixed = applyAllChangesToText(reexporting, fix.changes).text;
   assert.equal(
     fixed,
     reexporting.replace("import type { Pending } from './schema';\n", '').replace('export type { Pending };\n\n', ''),
@@ -250,7 +250,7 @@ test('a multiline forwarded type re-export removal leaves valid TypeScript and p
     );
     assert.match(finding.message, /`Pending`/);
     const fix = fixOf(finding);
-    const fixed = applyChangesToText(multiline, fix.changes).text;
+    const fixed = applyAllChangesToText(multiline, fix.changes).text;
     assert.equal(
       fixed,
       [

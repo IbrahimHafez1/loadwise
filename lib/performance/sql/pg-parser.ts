@@ -1,4 +1,5 @@
 import { createPositionIndex } from './locations.js';
+import { errorMessage } from '../../shared/system/error-code.js';
 import type { CommonTableExpr, ParseResult, SelectStmt } from '@pgsql/types';
 import type { ExplainCandidate, PgStatement, PgStatementNode } from '../types/pg-statements.js';
 import type { SourcePosition } from '../types/source-position.js';
@@ -250,7 +251,7 @@ function errorOffsetInChunk(failure: unknown, chunkLength: number): number {
 }
 
 function describeFailure(failure: unknown): string {
-  return failure instanceof Error ? failure.message : String(failure);
+  return errorMessage(failure);
 }
 
 function buildStatement({ range, fileIndex, chunk, node, failure }: StatementParts): PgStatement {

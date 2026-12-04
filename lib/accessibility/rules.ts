@@ -29,6 +29,7 @@ import {
   mayPreventTabFocus,
   maySupplyName,
 } from './rule-utilities.js';
+import { normalizeSlashes } from '../shared/system/posix-path.js';
 
 interface RuleContext extends FormContext, DocumentReferenceContext {
   /** A server template can pull its labels from an include, a parent layout or a partial the file does not show. */
@@ -347,7 +348,7 @@ const htmlMissingLang: ElementRule = (element, { document }) => {
     if (plainHtmlFile.test(document.file)) {
       const scopedPath = path.isAbsolute(document.file)
         ? workspaceScopedPath(document.file)
-        : document.file.replaceAll('\\', '/');
+        : normalizeSlashes(document.file);
       const kind = testPathKind(scopedPath);
       if (kind === 'fixture' && /(?:^|\/)(?:tests?|__tests__|specs?)\//i.test(scopedPath))
         result.contextualReason = 'HTML fixture for tests; verify whether this document is served to users.';

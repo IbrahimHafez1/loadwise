@@ -6,6 +6,7 @@ import type { MigrationEvent } from './project-indexes-events.js';
 import type { Dirent } from 'node:fs';
 import type { IndexCreation, LiveIndex, MigrationDeclarations, MigrationTableEntry } from '../types/project-indexes.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
+import { parseJsonFile } from '../../shared/system/read-json.js';
 
 interface MigrationScan {
   directories: string[];
@@ -53,7 +54,7 @@ function projectRootOf(filename: string): string {
 
 function readManifest(root: string): PackageManifest | undefined {
   try {
-    return JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8').replace(/^\uFEFF/, ''));
+    return parseJsonFile(path.join(root, 'package.json'));
   } catch {
     return undefined;
   }
