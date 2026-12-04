@@ -167,6 +167,21 @@ test('a local Koa-shaped helper that is neither exported nor registered is not r
   assert.deepEqual(taintedLines('routes/users.ts', body), []);
 });
 
+test('an export list naming an unrelated top-level binding does not export a nested Koa-shaped helper', () => {
+  const body = [
+    'const show = 1;',
+    'export function run(context: any) {',
+    '  function show(ctx: any) {',
+    "    ctx.body = 'ok';",
+    '    return prisma.$queryRawUnsafe(ctx.query.sql);',
+    '  }',
+    '  return show(context);',
+    '}',
+    'export { show };',
+  ].join('\n');
+  assert.deepEqual(taintedLines('routes/users.ts', body), []);
+});
+
 test('Koa middleware exported through CommonJS, export lists or default exports is request data', () => {
   const lines = (exporting: string) =>
     taintedLines(

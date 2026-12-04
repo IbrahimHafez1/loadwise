@@ -314,11 +314,21 @@ function isPublishedValue(value: Node): boolean {
   return isRouteCallback(value, false);
 }
 
+// The local binding an export-list entry names: the specifier's own symbol is an alias.
+function exportedLocal(reference: Node, checker: CheckerAdapter) {
+  const symbol = checker.getSymbolAtLocation(reference);
+  return symbol && !symbol.valueDeclaration ? checker.getAliasedSymbol(symbol) : symbol;
+}
+
 // Whether a reference to the handler's name exports or registers it in its own file.
 function publishesHandler(reference: Node, declaration: Node, checker: CheckerAdapter): boolean {
   const parent = reference.parent;
   if (ts.isExportSpecifier(parent))
-    return (parent.propertyName ?? parent.name) === reference && !parent.parent.parent.moduleSpecifier;
+    return (
+      (parent.propertyName ?? parent.name) === reference &&
+      !parent.parent.parent.moduleSpecifier &&
+      exportedLocal(reference, checker)?.valueDeclaration === declaration
+    );
   const symbol = ts.isShorthandPropertyAssignment(parent)
     ? checker.getShorthandAssignmentValueSymbol(parent)
     : checker.getSymbolAtLocation(reference);
