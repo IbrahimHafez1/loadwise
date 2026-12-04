@@ -119,15 +119,28 @@ test('shell token proof requires a stable primitive, a dominant exact guard and 
     ['function readChoice(value) { return value; }', 'const choice = readChoice(req.body.choice);', guard, call],
     ['const String = (value) => value;', declaration, guard, call],
     [declaration, guard, 'let copy = choice; copy = req.body.other;', "exec('echo ' + copy);"],
-    [declaration, guard, "exec('echo' + choice);"],
     [declaration, guard, "exec('echo ' + choice + req.body.other);"],
-    [declaration, guard, 'exec(choice);'],
-    [declaration, guard, "exec('other-tool ' + choice);"],
-    [declaration, guard, "exec('echo ' + choice, { shell: 'custom-shell' });"],
   ];
   for (const body of cases) {
     const commandLine = 8 + body.length; // The last line follows the eight-line route prelude.
     assert.deepEqual(commandFindings(route(...body)), [[commandLine, 'D']], body.join('\n'));
+  }
+});
+
+test('a finite guard on String() of a proven string pins the value for any command, as the bare guard does', () => {
+  const declaration = 'const choice = String(req.body.choice);';
+  for (const guard of [
+    'if (!/^(short|long)$/.test(String(choice))) return;',
+    'if (!/^(short|long)$/.test(choice)) return;',
+  ]) {
+    for (const call of [
+      "exec('echo' + choice);",
+      'exec(choice);',
+      "exec('other-tool ' + choice);",
+      "exec('echo ' + choice, { shell: 'custom-shell' });",
+    ]) {
+      assert.deepEqual(commandFindings(route(declaration, guard, call)), [], `${guard}\n${call}`);
+    }
   }
 });
 

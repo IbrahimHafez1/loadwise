@@ -1,6 +1,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { analyzeFragment } from '../performance/datastores/pg-fragments.js';
 import { importedFrom } from './bindings.js';
+import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
 import type { CallExpression, Expression, Identifier, Node, Statement } from 'typescript';
 import type { CheckerAdapter, SymbolAdapter } from '../shared/types.js';
 
@@ -65,8 +66,36 @@ function isLiteralList(node: Expression, checker: CheckerAdapter) {
   );
 }
 
-function isNamed(node: Expression, name: string) {
-  const value = ts.skipOuterExpressions(node);
+// A value the checker resolves to a string without trusting a type assertion on the way: `as string`
+// on request data proves nothing, while `text.split(',').join(' ')` or a helper returning
+// `String(value)` does.
+function isProvenString(node: Expression, checker: CheckerAdapter): boolean {
+  let value: Expression = ts.skipParentheses(node);
+  for (const seen = new Set<Expression>(); ts.isIdentifier(value) && !seen.has(value);) {
+    seen.add(value);
+    const declaration = checker.getSymbolAtLocation(value)?.valueDeclaration;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
+      break;
+    if (!declaration.initializer) return false;
+    value = ts.skipParentheses(declaration.initializer);
+  }
+  if (ts.isAsExpression(value) || ts.isTypeAssertionExpression(value) || ts.isNonNullExpression(value)) return false;
+  const type = checker.getTypeAtLocation(node);
+  const members = type.isUnion() ? (type.types ?? []) : [type];
+  return members.length > 0 && members.every((member) => member.flags & ts.TypeFlags.StringLike);
+}
+
+// `String(value)` of a value already proven to be a string is that value.
+function stringConversionOperand(node: Expression, checker: CheckerAdapter): Expression | undefined {
+  const call = ts.skipOuterExpressions(node);
+  if (!ts.isCallExpression(call) || call.arguments.length !== 1) return;
+  const [operand] = call.arguments;
+  const callee = ts.skipOuterExpressions(call.expression);
+  return isUnshadowedGlobal(callee, 'String', checker) && isProvenString(operand, checker) ? operand : undefined;
+}
+
+function isNamed(node: Expression, name: string, checker: CheckerAdapter) {
+  const value = ts.skipOuterExpressions(stringConversionOperand(node, checker) ?? node);
   return ts.isIdentifier(value) && value.text === name;
 }
 
@@ -74,7 +103,7 @@ function isNamed(node: Expression, name: string) {
 function isValidation(condition: Expression, name: string, checker: CheckerAdapter) {
   const call = ts.skipOuterExpressions(condition);
   if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
-  if (call.arguments.length !== 1 || !isNamed(call.arguments[0], name)) return false;
+  if (call.arguments.length !== 1 || !isNamed(call.arguments[0], name, checker)) return false;
   const method = call.expression.name.text;
   const receiver = call.expression.expression;
   if (method === 'test') return isClosedAnchoredRegex(receiver, checker);
@@ -288,4 +317,5 @@ export {
   isClosedAnchoredRegex,
   isLiteralList,
   operandsOf,
+  stringConversionOperand,
 };

@@ -1,0 +1,80 @@
+// Allowlist guards that pin a value before a sink: a guard on `String(value)` of a proven string, and
+// a character-class pattern judged against the syntax of the sink it protects.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { withContext, sinkArgument, localFiles, stubs } from './helpers.js';
+import type { SourceFile } from 'typescript';
+import type { SecurityRuleContext, SinkKind } from '../../lib/shared/types.js';
+
+function traced(body: string, sinkKind: SinkKind, files: Record<string, string> = stubs.express, typed = true) {
+  const source = [
+    "import express from 'express';",
+    "import { z } from 'zod';",
+    "import Joi from 'joi';",
+    'declare function sink(value: unknown): void;',
+    'const app = express();',
+    `app.post('/x', (req, res) => { ${body} });`,
+  ].join('\n');
+  const programFiles = { ...files, ...stubs.schemas };
+  return withContext(
+    source,
+    typed ? programFiles : localFiles(programFiles),
+    (context: SecurityRuleContext, file: SourceFile) => Boolean(context.taint.trace(sinkArgument(file), sinkKind)),
+  );
+}
+
+const exit = 'return res.status(400).end();';
+
+test('a guard on String() of a value proven to be a string pins the value through helpers and pipelines', () => {
+  for (const declaration of [
+    "const data = String(req.body.list).split(',').filter((item) => item.length > 0).join(' ');",
+    'function normalize(value: unknown) { return String(value).normalize("NFC"); } const data = normalize(req.body.sort);',
+  ]) {
+    const body = `${declaration} if (!/^(asc|desc)$/.test(String(data))) ${exit} const processed = data; sink(processed);`;
+    assert.equal(traced(body, 'shell'), false, declaration);
+    assert.equal(traced(body, 'code'), false, declaration);
+  }
+});
+
+test('a String() guard stays unproven for an asserted, unchecked or different value', () => {
+  for (const body of [
+    `const data = req.body.sort as string; if (!/^(asc|desc)$/.test(String(data))) ${exit} sink(data);`,
+    `const data = String(req.body.sort); if (!/^(asc|desc)$/.test(String(data))) console.warn(data); sink(data);`,
+    `const data = String(req.body.sort); if (!/(asc|desc)/.test(String(data))) ${exit} sink(data);`,
+    `const data = String(req.body.sort); const other = String(req.body.other); if (!/^(asc|desc)$/.test(String(other))) ${exit} sink(data);`,
+  ]) {
+    assert.equal(traced(body, 'shell'), true, body);
+  }
+});
+
+test('a character class without the sink syntax pins the value for that sink only', () => {
+  const shellSafe = String.raw`/^[a-zA-Z0-9_.%]+$/`;
+  const ldapSafe = String.raw`/^[a-zA-Z0-9 _.#%\-]+$/`;
+  const guarded = (pattern: string) => `const data = req.body.name; if (!${pattern}.test(data)) ${exit} sink(data);`;
+  for (const typed of [true, false]) {
+    assert.equal(traced(guarded(shellSafe), 'shell', stubs.express, typed), false);
+    assert.equal(traced(guarded(ldapSafe), 'ldap', stubs.express, typed), false);
+    // A space splits shell arguments; a dot can name another host; `*` and `(` are LDAP filter syntax.
+    assert.equal(traced(guarded(ldapSafe), 'shell', stubs.express, typed), true);
+    assert.equal(traced(guarded(shellSafe), 'url', stubs.express, typed), true);
+    assert.equal(traced(guarded(String.raw`/^[a-z0-9 .*]+$/`), 'ldap', stubs.express, typed), true);
+    assert.equal(traced(guarded(String.raw`/^[ -~]+$/`), 'ldap', stubs.express, typed), true);
+    // Unanchored, multiline and open-escape patterns match more than the class.
+    assert.equal(traced(guarded(String.raw`/[a-z0-9_.]+/`), 'shell', stubs.express, typed), true);
+    assert.equal(traced(guarded(String.raw`/^[a-z0-9_.]+$/m`), 'shell', stubs.express, typed), true);
+    assert.equal(traced(guarded(String.raw`/^[\S]+$/`), 'shell', stubs.express, typed), true);
+  }
+});
+
+test('zod and joi patterns without the sink syntax close the parsed value for that sink', () => {
+  const zod = (pattern: string) =>
+    `const parsed = z.string().regex(${pattern}).safeParse(req.body.name); if (!parsed.success) ${exit} sink(parsed.data);`;
+  const joi = (pattern: string) =>
+    `const { error, value } = Joi.string().pattern(${pattern}).required().validate(req.body.name); if (error) ${exit} sink(value);`;
+  for (const schema of [zod, joi]) {
+    assert.equal(traced(schema(String.raw`/^[a-zA-Z0-9 _.#%\-]+$/`), 'ldap'), false);
+    assert.equal(traced(schema(String.raw`/^[a-zA-Z0-9_.%]+$/`), 'shell'), false);
+    assert.equal(traced(schema(String.raw`/^[a-zA-Z0-9 _.#%\-]+$/`), 'shell'), true);
+    assert.equal(traced(schema(String.raw`/^[a-zA-Z0-9 .()]+$/`), 'ldap'), true);
+  }
+});

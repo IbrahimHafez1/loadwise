@@ -23,7 +23,7 @@ interface ValueRoot {
   checkpoints: Node[];
 }
 
-// `String(value)` returns the value itself for a string.
+// `String(value)`: the URL parser and HTTP clients convert a non-string target to the same text.
 function stringArgument(node: Expression, checker: CheckerAdapter): Expression | undefined {
   if (!ts.isCallExpression(node) || node.arguments.length !== 1) return;
   return isUnshadowedGlobal(strip(node.expression), 'String', checker) ? node.arguments[0] : undefined;

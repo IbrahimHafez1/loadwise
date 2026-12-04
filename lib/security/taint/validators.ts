@@ -7,6 +7,7 @@ import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { fileMentions } from '../auth-crypto/shared.js';
 import { isClosedAnchoredRegex } from '../pg-identifier-guards.js';
+import { patternExcludesSinkSyntax } from './sink-alphabets.js';
 import { isProjectSource } from './summaries.js';
 import type {
   CallExpression,
@@ -420,8 +421,13 @@ function superstructShape(name: string, call: CallExpression, checker: CheckerAd
   }
 }
 
-function closedRefinement(name: string, call: CallExpression, checker: CheckerAdapter) {
-  if (patternRefinements.has(name)) return call.arguments[0] && isClosedAnchoredRegex(call.arguments[0], checker);
+// A pattern closes the value for every sink, or only for `sinkKind` when it leaves out that sink's syntax.
+function closedRefinement(name: string, call: CallExpression, checker: CheckerAdapter, sinkKind?: SinkKind) {
+  const [pattern] = call.arguments;
+  if (patternRefinements.has(name))
+    return (
+      !!pattern && (isClosedAnchoredRegex(pattern, checker) || patternExcludesSinkSyntax(pattern, sinkKind, checker))
+    );
   if (name === 'valid' || name === 'oneOf' || name === 'equals') return literalArguments(call);
   return closedRefinements.has(name);
 }
@@ -431,6 +437,7 @@ function baseShape(
   call: CallExpression,
   checker: CheckerAdapter,
   depth: number,
+  sinkKind?: SinkKind,
 ): SchemaShape | undefined {
   if (openBases.has(name)) return { kind: 'open' };
   if (closedBases.has(name)) return { kind: 'closed' };
@@ -439,26 +446,26 @@ function baseShape(
     return fields && { kind: 'object', fields, keepsUnknownFields: name === 'looseObject' };
   }
   if (name === 'array') {
-    const element = call.arguments[0] && schemaShape(call.arguments[0], checker, depth + 1);
+    const element = call.arguments[0] && schemaShape(call.arguments[0], checker, depth + 1, sinkKind);
     return element && (element.kind === 'closed' ? element : { kind: 'open' });
   }
   if (name === 'union') {
     const members =
       call.arguments[0] && ts.isArrayLiteralExpression(call.arguments[0]) ? call.arguments[0].elements : [];
-    const shapes = members.map((member) => schemaShape(member, checker, depth + 1));
+    const shapes = members.map((member) => schemaShape(member, checker, depth + 1, sinkKind));
     if (!shapes.length || shapes.some((shape) => !shape)) return;
     return shapes.every((shape) => shape?.kind === 'closed') ? { kind: 'closed' } : { kind: 'open' };
   }
   // valibot: `v.pipe(v.string(), v.uuid())`
   if (name === 'pipe') {
     const [first, ...actions] = call.arguments;
-    const shape = first && schemaShape(first, checker, depth + 1);
+    const shape = first && schemaShape(first, checker, depth + 1, sinkKind);
     const closing = actions.some((action) => {
       const actionCall = ts.skipOuterExpressions(action);
       return (
         ts.isCallExpression(actionCall) &&
         ts.isPropertyAccessExpression(actionCall.expression) &&
-        closedRefinement(actionCall.expression.name.text, actionCall, checker)
+        closedRefinement(actionCall.expression.name.text, actionCall, checker, sinkKind)
       );
     });
     return closing ? { kind: 'closed' } : shape;
@@ -482,8 +489,8 @@ function lastSchemaSetting(node: Node, methods: ReadonlySet<string>, checker: Ch
 
 // These Joi methods share one output flag. Raw input satisfies a closed scalar constraint only
 // when conversion was disabled; it can otherwise differ from the validated value.
-function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShape | undefined {
-  const shape = schemaValueShape(node, checker, depth);
+function schemaShape(node: Node, checker: CheckerAdapter, depth = 0, sinkKind?: SinkKind): SchemaShape | undefined {
+  const shape = schemaValueShape(node, checker, depth, sinkKind);
   if (chainLibrary(node, checker) !== 'joi') return shape;
   const setting = lastSchemaSetting(node, joiOutputMethods, checker);
   if (!setting) return shape;
@@ -504,7 +511,12 @@ function schemaShape(node: Node, checker: CheckerAdapter, depth = 0): SchemaShap
 
 // { kind: 'open' }, { kind: 'closed' }, { kind: 'object', fields }, or undefined when the schema is
 // not understood. A recognized parser then propagates the input conservatively.
-function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): SchemaShape | undefined {
+function schemaValueShape(
+  node: Node,
+  checker: CheckerAdapter,
+  depth: number,
+  sinkKind?: SinkKind,
+): SchemaShape | undefined {
   if (depth > maxSchemaDepth) return;
   const expression = schemaExpression(node, checker);
   if (!expression || !ts.isCallExpression(expression)) return;
@@ -517,10 +529,11 @@ function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): S
   // `z.string()`, `Joi.number()`, `z.coerce.number()`
   const root =
     ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'coerce' ? receiver.expression : receiver;
-  if (ts.isIdentifier(root) && schemaLibrary(root, checker)) return baseShape(name, expression, checker, depth);
-  const shape = schemaValueShape(receiver, checker, depth + 1);
+  if (ts.isIdentifier(root) && schemaLibrary(root, checker))
+    return baseShape(name, expression, checker, depth, sinkKind);
+  const shape = schemaValueShape(receiver, checker, depth + 1, sinkKind);
   if (!shape)
-    return chainLibrary(receiver, checker) && closedRefinement(name, expression, checker)
+    return chainLibrary(receiver, checker) && closedRefinement(name, expression, checker, sinkKind)
       ? { kind: 'closed' }
       : undefined;
   // Joi checks allowed references before its ordinary refinements. A sibling value admitted this
@@ -537,7 +550,7 @@ function schemaValueShape(node: Node, checker: CheckerAdapter, depth: number): S
   if (shape.kind === 'object' && name === 'passthrough') return { ...shape, keepsUnknownFields: true };
   if (shape.kind === 'object' && (name === 'strict' || name === 'strip') && chainLibrary(receiver, checker) === 'zod')
     return { ...shape, keepsUnknownFields: false };
-  if (closedRefinement(name, expression, checker)) return { kind: 'closed' };
+  if (closedRefinement(name, expression, checker, sinkKind)) return { kind: 'closed' };
   if (shape.kind === 'object' && (name === 'extend' || name === 'keys' || name === 'shape')) {
     const added = objectFields(expression.arguments[0], checker);
     return added && { ...shape, fields: new Map<string, Node>([...(shape.fields ?? []), ...added]) };
