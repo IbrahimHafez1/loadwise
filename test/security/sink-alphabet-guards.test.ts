@@ -78,3 +78,26 @@ test('zod and joi patterns without the sink syntax close the parsed value for th
     assert.equal(traced(schema(String.raw`/^[a-zA-Z0-9 .()]+$/`), 'ldap'), true);
   }
 });
+
+test('a closed pattern that admits a sink metacharacter does not pin the value for that sink', () => {
+  const guarded = (pattern: string) => `const data = req.body.name; if (!${pattern}.test(data)) ${exit} sink(data);`;
+  const zod = (pattern: string) =>
+    `const parsed = z.string().regex(${pattern}).safeParse(req.body.name); if (!parsed.success) ${exit} sink(parsed.data);`;
+  for (const typed of [true, false]) {
+    // `*` is a glob and `()` a subshell in a shell, `*()` filter syntax in LDAP, `()` a call in code.
+    for (const [pattern, sinkKinds] of [
+      [String.raw`/^[a-z*()]+$/`, ['ldap', 'shell', 'code']],
+      [String.raw`/^[a-z]+\*$/`, ['ldap', 'shell']],
+      [String.raw`/^(a|b)\(\)$/`, ['ldap', 'shell', 'code']],
+    ] as const) {
+      for (const sinkKind of sinkKinds)
+        assert.equal(traced(guarded(pattern), sinkKind, stubs.express, typed), true, `${pattern} ${sinkKind}`);
+      // A SQL identifier check is unchanged.
+      assert.equal(traced(guarded(pattern), 'sql', stubs.express, typed), false, pattern);
+    }
+    assert.equal(traced(zod(String.raw`/^[a-z*()]+$/`), 'ldap', stubs.express, typed), true);
+    // Grouping and alternation are pattern syntax, not characters the value can hold.
+    for (const sinkKind of ['ldap', 'shell', 'code'] as const)
+      assert.equal(traced(guarded('/^(?:asc|desc)$/'), sinkKind, stubs.express, typed), false, sinkKind);
+  }
+});

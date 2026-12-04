@@ -6,8 +6,7 @@ import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { fileMentions } from '../auth-crypto/shared.js';
-import { isClosedAnchoredRegex } from '../pg-identifier-guards.js';
-import { patternExcludesSinkSyntax } from './sink-alphabets.js';
+import { closesForSink } from './sink-alphabets.js';
 import { isProjectSource } from './summaries.js';
 import type {
   CallExpression,
@@ -184,7 +183,11 @@ function findProperty(
 }
 
 // What one class-validator decorator makes safe: 'all', 'words', 'email', or undefined for nothing.
-function validatorStrength(call: CallExpression, checker: CheckerAdapter): ValidatorStrength | undefined {
+function validatorStrength(
+  call: CallExpression,
+  checker: CheckerAdapter,
+  sinkKind: SinkKind,
+): ValidatorStrength | undefined {
   const binding = importedFrom(call.expression, checker);
   if (binding?.module !== 'class-validator') return;
   const name = binding.exported;
@@ -192,7 +195,7 @@ function validatorStrength(call: CallExpression, checker: CheckerAdapter): Valid
   if (closedValidators.has(name)) return 'all';
   if (wordValidators.has(name)) return 'words';
   if (name === 'Matches')
-    return call.arguments[0] && isClosedAnchoredRegex(call.arguments[0], checker) ? 'words' : undefined;
+    return call.arguments[0] && closesForSink(call.arguments[0], sinkKind, checker) ? 'words' : undefined;
   if (name === 'IsEmail') return 'email';
   if (name === 'ValidateIf') return 'conditional';
 }
@@ -221,7 +224,7 @@ function validatedField(
   const strengths = (ts.getDecorators(property) ?? [])
     .map(decoratorCall)
     .filter((call): call is IdentifierCall => !!call)
-    .map((call) => validatorStrength(call, checker));
+    .map((call) => validatorStrength(call, checker, sinkKind));
   if (strengths.includes('conditional')) return false;
   if (!strengths.some((strength) => strengthAllows(strength, sinkKind))) return false;
   return validationPipeEnabled(parameter, decorator, program);
@@ -421,13 +424,10 @@ function superstructShape(name: string, call: CallExpression, checker: CheckerAd
   }
 }
 
-// A pattern closes the value for every sink, or only for `sinkKind` when it leaves out that sink's syntax.
+// A pattern closes the value when it leaves out `sinkKind`'s syntax (see sink-alphabets).
 function closedRefinement(name: string, call: CallExpression, checker: CheckerAdapter, sinkKind?: SinkKind) {
   const [pattern] = call.arguments;
-  if (patternRefinements.has(name))
-    return (
-      !!pattern && (isClosedAnchoredRegex(pattern, checker) || patternExcludesSinkSyntax(pattern, sinkKind, checker))
-    );
+  if (patternRefinements.has(name)) return !!pattern && closesForSink(pattern, sinkKind, checker);
   if (name === 'valid' || name === 'oneOf' || name === 'equals') return literalArguments(call);
   return closedRefinements.has(name);
 }

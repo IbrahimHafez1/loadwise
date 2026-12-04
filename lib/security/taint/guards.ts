@@ -4,9 +4,9 @@
 // project syntax, so it applies the same with or without types.
 import { ts } from '../../performance/engine/compiler.js';
 import { unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import { isValidation, stringConversionOperand } from '../pg-identifier-guards.js';
+import { stringConversionOperand } from '../pg-identifier-guards.js';
 import { filenameValidation, excludedFilenameParts, excludesFilenamePart } from './filename-guard.js';
-import { excludesSinkSyntax } from './sink-alphabets.js';
+import { sinkValidation } from './sink-alphabets.js';
 import type {
   BinaryExpression,
   CaseClause,
@@ -134,9 +134,7 @@ function confirms(node: Expression, guard: Guard): boolean {
   }
   return (
     isNumberCheck(condition, guard.isSubject, guard.checker) ||
-    (checksSubject(condition, guard.isSubject) &&
-      (isValidation(condition, guard.name, guard.checker) ||
-        excludesSinkSyntax(condition, guard.sinkKind, guard.checker)))
+    (checksSubject(condition, guard.isSubject) && sinkValidation(condition, guard.name, guard.sinkKind, guard.checker))
   );
 }
 
