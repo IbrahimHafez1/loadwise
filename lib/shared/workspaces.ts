@@ -538,7 +538,14 @@ function workspaceRootSources(root: string, inventory: WorkspaceFileInventory = 
 // Whether a monorepo root has a package the source checkers can read, with its own config or without.
 function hasWorkspaceSources(root: string): boolean {
   const { packages, withoutConfig } = discoverWorkspaces(root);
-  return packages.length > 0 || withoutConfig.some(({ directory }) => configlessSources(directory) !== undefined);
+  return packages.length > 0 || withoutConfig.some(({ directory }) => hasConfiglessProjects(directory));
+}
+
+// A package without a config that has loose sources, or admin/server folders with configs of their own.
+function hasConfiglessProjects(directory: string): boolean {
+  const coverage = configlessCoverage(directory);
+  if (!coverage) return false;
+  return coverage.sources.length > 0 || nestedProjectCoverage(directory, coverage.skippedSources).configs.length > 0;
 }
 
 // Why the source checkers find nothing to read in a folder without a config, which has no workspace

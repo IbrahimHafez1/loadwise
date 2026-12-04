@@ -7,7 +7,12 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { afterEach, beforeEach } from 'node:test';
 import type { TestContext } from 'node:test';
-import { configlessSources, discoverWorkspaces, workspaceFileInventory } from '../../lib/shared/workspaces.js';
+import {
+  configlessSources,
+  discoverWorkspaces,
+  hasWorkspaceSources,
+  workspaceFileInventory,
+} from '../../lib/shared/workspaces.js';
 import type { Finding } from '../../lib/shared/types.js';
 import { listFiles } from '../../lib/maintainability/cli/inputs.js';
 import { workspaceGitEntries } from '../../lib/maintainability/cli/git-inventory.js';
@@ -732,6 +737,28 @@ test('a configless package split into admin and server folders is checked throug
   fs.rmSync(path.join(plugin, 'tools'), { recursive: true });
   const complete = loadwise(root, 'perf', '--json');
   assert.doesNotMatch(complete.stderr, /sub-folder's own/);
+});
+
+test('a package with sources only under admin and server configs counts as having workspace sources', (context) => {
+  const nestedOnly = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/plugin/package.json': { name: 'plugin' },
+    'packages/plugin/admin/tsconfig.json': tsconfig,
+    'packages/plugin/admin/index.ts': slowSource,
+  });
+  assert.equal(hasWorkspaceSources(nestedOnly), true);
+  const run = loadwise(nestedOnly, 'perf', '--json');
+  const files = findingFiles(JSON.parse(run.stdout).findings).map((entry) => entry.split(' ')[0]);
+  assert.deepEqual([...new Set(files)], ['packages/plugin/admin/index.ts']);
+  // A config under any other folder name is not an admin or server project, and a config-only folder has no sources.
+  const otherFolder = monorepo(context, {
+    'package.json': { workspaces: ['packages/*'] },
+    'packages/plugin/package.json': { name: 'plugin' },
+    'packages/plugin/tools/tsconfig.json': tsconfig,
+    'packages/plugin/tools/index.ts': slowSource,
+    'packages/plugin/server/tsconfig.json': tsconfig,
+  });
+  assert.equal(hasWorkspaceSources(otherFolder), false);
 });
 
 test('a root config that covers its packages or references them keeps the single-project scan', (context) => {
