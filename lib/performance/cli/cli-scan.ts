@@ -9,6 +9,7 @@ import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import { resolveFormat } from '../../shared/formats/index.js';
 import { withReviewFixes } from '../../shared/fix/review-fix-mode.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
+import { isEditorScan } from '../../shared/system/environment.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
 import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
 import type { Finding } from '../../shared/types.js';
@@ -238,7 +239,7 @@ export async function checkCode(
       markupFiles,
     });
   if (values.watch) return watchSource(values, policyFilename, policyForSettings, policy);
-  const editorScan = process.env.LOADWISE_EDITOR_SCAN === '1';
+  const editorScan = isEditorScan();
   const markupInput = { values, workspace, scope, markupFiles, hasNamedSources: positionals.length > 0 };
   const markup = markupForSourceScan(markupInput, pillar.command, editorScan);
   const scanned = await scanSource({
