@@ -77,12 +77,72 @@ function sourcePathCall(value: CallExpression, checker: CheckerAdapter, depth: n
 function sourceRelativePath(expression: Expression, checker: CheckerAdapter, depth = 0): string | undefined {
   const value = unwrapExpression(expression);
   if (depth >= maxExpressionDepth) return;
+  const filename = value.getSourceFile().fileName;
+  if (isUnshadowedGlobal(value, '__filename', checker)) return filename;
+  if (isUnshadowedGlobal(value, '__dirname', checker)) return path.dirname(filename);
   if (ts.isIdentifier(value)) {
     const initializer = constInitializer(value, checker);
     return initializer && sourceRelativePath(initializer, checker, depth + 1);
   }
   if (ts.isNewExpression(value)) return relativeUrlPath(value, checker);
   if (ts.isCallExpression(value)) return sourcePathCall(value, checker, depth);
+}
+
+const manifestFileName = /(?:^|[\\/])package\.json$/;
+
+// The file a path expression names: the first argument of `new URL(...)`, the last of `path.join(...)`.
+function namesManifest(expression: Expression, checker: CheckerAdapter, depth = 0): boolean {
+  const value = unwrapExpression(expression);
+  if (depth >= maxExpressionDepth) return false;
+  if (ts.isStringLiteralLike(value)) return manifestFileName.test(value.text);
+  if (ts.isTemplateExpression(value)) {
+    const lastSpan = value.templateSpans.at(-1);
+    return lastSpan !== undefined && manifestFileName.test(lastSpan.literal.text);
+  }
+  if (ts.isIdentifier(value)) {
+    const initializer = constInitializer(value, checker);
+    return initializer !== undefined && namesManifest(initializer, checker, depth + 1);
+  }
+  const named = ts.isNewExpression(value)
+    ? value.arguments?.[0]
+    : ts.isCallExpression(value)
+      ? value.arguments.at(-1)
+      : undefined;
+  return named !== undefined && namesManifest(named, checker, depth + 1);
+}
+
+function readsNodeFile(callee: Expression, checker: CheckerAdapter): boolean {
+  if (nodeExport(callee, 'fs', checker) === 'readFileSync' || nodeExport(callee, 'fs/promises', checker) === 'readFile')
+    return true;
+  const member = unwrapExpression(callee);
+  return (
+    ts.isPropertyAccessExpression(member) &&
+    member.name.text === 'readFile' &&
+    nodeExport(member.expression, 'fs', checker) === 'promises'
+  );
+}
+
+function readFunctionName(callee: Expression): string | undefined {
+  const value = unwrapExpression(callee);
+  if (ts.isIdentifier(value)) return value.text;
+  if (ts.isPropertyAccessExpression(value)) return value.name.text;
+}
+
+interface ManifestRead {
+  path: Expression;
+  // Only Node's own file reads are compared with the file on disk; another reader may not return it.
+  fromNodeFs: boolean;
+}
+
+// The path argument of `readFileSync(path)` or `await readFile(path)` when that path names a package.json.
+function manifestRead(expression: Expression, checker: CheckerAdapter): ManifestRead | undefined {
+  let read = unwrapExpression(expression);
+  if (ts.isAwaitExpression(read)) read = unwrapExpression(read.expression);
+  if (!ts.isCallExpression(read) || !read.arguments[0]) return;
+  const name = readFunctionName(read.expression);
+  if (name !== 'readFileSync' && name !== 'readFile') return;
+  if (!namesManifest(read.arguments[0], checker)) return;
+  return { path: read.arguments[0], fromNodeFs: readsNodeFile(read.expression, checker) };
 }
 
 function recordedReceiver(access: AccessExpression, keys?: string[]): Expression | undefined {
@@ -304,7 +364,7 @@ function mutableEscape(manifest: unknown, escape: ManifestUse): boolean {
 }
 
 function createVerifiedManifestAccess(sourceFile: SourceFile, checker: CheckerAdapter) {
-  const readManifest = createManifestReader(sourceFile.fileName);
+  const readManifest = createManifestReader();
   let mutations: Map<number, ManifestUse[]> | undefined;
   return (access: AccessExpression): boolean => {
     let finalAccess = access;
@@ -315,20 +375,17 @@ function createVerifiedManifestAccess(sourceFile: SourceFile, checker: CheckerAd
       ts.isBinaryExpression(parent) &&
       parent.left === finalAccess &&
       parent.operatorToken.kind === ts.SyntaxKind.EqualsToken;
+    const target = writesLeaf ? finalAccess.expression : access;
+    const origin = parsedOrigin(target, checker);
+    const read = origin && manifestRead(origin.arguments[0], checker);
+    if (!read) return false;
+    // A project reading its own package.json controls that file. Without the file or every key to compare
+    // against, keep treating it as trusted, as before field verification existed.
     const keys: string[] = [];
-    const value = parsedOrigin(writesLeaf ? finalAccess.expression : access, checker, keys);
-    if (!value) return false;
-    const read = unwrapExpression(value.arguments[0]);
-    if (
-      !ts.isCallExpression(read) ||
-      !read.arguments[0] ||
-      nodeExport(read.expression, 'fs', checker) !== 'readFileSync'
-    )
-      return false;
-    const filename = sourceRelativePath(read.arguments[0], checker);
-    if (!filename) return false;
-    const manifest = readManifest(filename);
-    if (manifest === undefined) return false;
+    const value = parsedOrigin(target, checker, keys);
+    const filename = read.fromNodeFs ? sourceRelativePath(read.path, checker) : undefined;
+    const manifest = filename === undefined ? undefined : readManifest(filename);
+    if (!value || manifest === undefined) return true;
     mutations ??= possibleMutations(sourceFile, checker);
     if (
       mutations

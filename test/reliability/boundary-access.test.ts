@@ -444,21 +444,11 @@ test('skips reads guarded inside the same expression', (context) => {
 
 const committedManifest = '{"scripts":{"build":"build-fixture","test":"test-fixture"}}\n';
 
-function manifestFixture(context: TestContext, source: string) {
+function manifestFixture(context: TestContext, source: string, extension = 'mts') {
   const directory = scratch(context);
   const manifest = path.join(directory, 'package.json');
-  const file = path.join(directory, 'tool.mts');
-  const git = (...args: string[]) => {
-    const result = spawnSync('git', ['-c', 'core.autocrlf=false', ...args], {
-      cwd: directory,
-      encoding: 'utf8',
-      windowsHide: true,
-    });
-    assert.equal(result.status, 0, result.stderr);
-  };
-  git('init', '--quiet');
+  const file = path.join(directory, `tool.${extension}`);
   fs.writeFileSync(manifest, committedManifest);
-  git('add', 'package.json');
   fs.writeFileSync(file, source);
   const program = ts.createProgram([file], { noEmit: true, types: [], module: ts.ModuleKind.NodeNext });
   const sourceFile = program.getSourceFile(file);
@@ -468,23 +458,12 @@ function manifestFixture(context: TestContext, source: string) {
     findings.filter((finding) => finding.ruleId === ruleId).map(({ ruleId, line }) => ({ ruleId, line }));
   return {
     manifest,
-    findings: () => locations(checkBoundaryAccess(sourceFile, 'source/tool.mts', checker)),
+    findings: () => locations(checkBoundaryAccess(sourceFile, `source/tool.${extension}`, checker)),
     refresh: () => locations(analyzeProgram({ program, analyzers: [reliabilityAnalyzer] }).findings),
-    commit: () =>
-      git(
-        '-c',
-        'user.name=Fixture',
-        '-c',
-        'user.email=fixture@example.invalid',
-        'commit',
-        '--quiet',
-        '-m',
-        'Track manifest',
-      ),
   };
 }
 
-test('distinguishes tracked, source-relative package manifest fields from unverified parsing', (context) => {
+test('distinguishes source-relative package manifest fields from unverified parsing', (context) => {
   const source = [
     "import fs from 'node:fs';",
     "import path from 'node:path';",
@@ -507,7 +486,6 @@ test('distinguishes tracked, source-relative package manifest fields from unveri
     'export const replacedParent = direct.scripts.build;',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  fixture.commit();
   assert.deepEqual(
     fixture.findings(),
     [9, 12, 13, 16, 19].map((line) => ({ ruleId, line })),
@@ -531,27 +509,57 @@ test('keeps verified manifest primitives through calls and subsequent reads, but
     'export function afterExport() { return shared.scripts.test; }',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  fixture.commit();
   assert.deepEqual(
     fixture.findings(),
     [7, 10, 13].map((line) => ({ ruleId, line })),
   );
 });
 
-test('rechecks committed manifest evidence when the same program is scanned again', (context) => {
+test('rechecks the manifest file when the same program is scanned again, without consulting Git', (context) => {
   const source = [
     "import fs from 'node:fs';",
     "const manifest = JSON.parse(fs.readFileSync(new URL('./package.json', import.meta.url), 'utf8'));",
     'export const command = manifest.scripts.build;',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  assert.deepEqual(fixture.refresh(), [{ ruleId, line: 3 }]);
-  fixture.commit();
   assert.deepEqual(fixture.refresh(), []);
   fs.writeFileSync(fixture.manifest, '{"scripts":{"build":"modified"}}\n');
+  assert.deepEqual(fixture.refresh(), []);
+  fs.writeFileSync(fixture.manifest, '{"name":"fixture"}\n');
   assert.deepEqual(fixture.refresh(), [{ ruleId, line: 3 }]);
+  // Without the file there is no evidence against the project's own manifest, as in v0.8.0.
+  fs.rmSync(fixture.manifest);
+  assert.deepEqual(fixture.refresh(), []);
   fs.writeFileSync(fixture.manifest, committedManifest);
   assert.deepEqual(fixture.refresh(), []);
+});
+
+test('verifies a CommonJS __dirname-relative manifest read like an import.meta.url one', (context) => {
+  const source = [
+    "const fs = require('fs');",
+    "const path = require('path');",
+    "const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, 'package.json'), 'utf8'));",
+    'module.exports = pkg.scripts.build;',
+    'module.exports.missing = pkg.engines.node;',
+    "const viaFilename = JSON.parse(fs.readFileSync(path.resolve(path.dirname(__filename), 'package.json'), 'utf8'));",
+    'module.exports.test = viaFilename.scripts.test;',
+  ].join('\n');
+  assert.deepEqual(manifestFixture(context, source, 'cts').findings(), [{ ruleId, line: 5 }]);
+});
+
+test('keeps trusting own manifest reads whose file cannot be resolved or compared', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "import { readFile } from 'node:fs/promises';",
+    "import path from 'node:path';",
+    'declare const process: { cwd(): string };',
+    "export const cwdRelative = JSON.parse(fs.readFileSync('package.json', 'utf8')).engines.node;",
+    "export const cwdJoined = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')).engines.node;",
+    "export const noFile = JSON.parse(fs.readFileSync(new URL('./absent/package.json', import.meta.url), 'utf8')).engines.node;",
+    "export const asyncRead = JSON.parse(await readFile(new URL('./package.json', import.meta.url), 'utf8')).scripts.build;",
+    "export const asyncMissing = JSON.parse(await fs.promises.readFile(new URL('./package.json', import.meta.url), 'utf8')).engines.node;",
+  ].join('\n');
+  assert.deepEqual(manifestFixture(context, source).findings(), [{ ruleId, line: 9 }]);
 });
 
 test('withholds manifest proof after a conditional alias can escape', (context) => {
@@ -565,7 +573,6 @@ test('withholds manifest proof after a conditional alias can escape', (context) 
     'export const command = manifest.scripts.build;',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  fixture.commit();
   assert.deepEqual(fixture.findings(), [{ ruleId, line: 7 }]);
 });
 
@@ -581,7 +588,6 @@ test('a logical-and can pass an object only through its right operand', (context
     'export const afterObject = manifest.scripts.test;',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  fixture.commit();
   assert.deepEqual(fixture.findings(), [{ ruleId, line: 8 }]);
 });
 
@@ -603,7 +609,6 @@ test('a previous call may change a shared manifest but cannot change a fresh par
     '}',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  fixture.commit();
   assert.deepEqual(fixture.findings(), [{ ruleId, line: 5 }]);
 });
 
@@ -622,7 +627,6 @@ test('concise arrows can return mutable manifest objects without escaping primit
     'export const afterEscape = manifest.scripts.test;',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  fixture.commit();
   assert.deepEqual(fixture.findings(), [{ ruleId, line: 11 }]);
 });
 
@@ -661,7 +665,6 @@ test('only functions that can run before the read invalidate verified manifest p
     '}',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  fixture.commit();
   assert.deepEqual(
     fixture.findings(),
     [14, 20, 24, 29].map((line) => ({ ruleId, line })),
@@ -684,14 +687,19 @@ test('destructuring targets invalidate manifest proof while destructuring reads 
     'export const stillVerified = original.scripts.build.length;',
   ].join('\n');
   const fixture = manifestFixture(context, source);
-  fixture.commit();
   assert.deepEqual(
     fixture.findings(),
     [5, 8].map((line) => ({ ruleId, line })),
   );
 });
 
-test('does not report a project config file', (context) => {
+test('does not report a project reading its own package.json or a config file', (context) => {
+  const manifest =
+    "export function a(raw: string) { return JSON.parse(readFileSync('package.json', 'utf8')).exports.import; }";
+  assert.deepEqual(
+    analyze(context, `declare function readFileSync(p: string, e: string): string;\n${manifest}`, true).findings,
+    [],
+  );
   const configBody = 'export function b(req: Req) { return req.body.user.email; }';
   assert.deepEqual(analyze(context, configBody, true, 'ts', 'rollup.config.js').findings, []);
 });
