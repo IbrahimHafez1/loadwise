@@ -42,6 +42,26 @@ test('array FIFO drain reports only an unbounded while loop consuming its own qu
   assert.ok(findings.every(({ contextualReason, fix }) => contextualReason && !fix));
 });
 
+test('FIFO drains accept loose inequality and a length written on the right', () => {
+  const findings = lint(`
+    function drain(items: string[], unrelated: string[]) {
+      while (items.length != 0) items.shift();
+      while (0 < items.length) items.shift();
+      while (0 !== items.length) items.shift();
+      while (1 <= items.length) items.shift();
+      while (1 < items.length) items.shift();
+      while (0 <= items.length) items.shift();
+      while (0 != unrelated.length) items.shift();
+      while (items.length != 1) items.shift();
+      while (0 == items.length) items.shift();
+    }
+  `).filter(({ ruleId }) => ruleId === 'array-shift-in-fifo-drain');
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [3, 4, 5, 6],
+  );
+});
+
 test('FIFO drains require an array receiver and keep small fixed work quiet', () => {
   const findings = lint(`
     class Queue {

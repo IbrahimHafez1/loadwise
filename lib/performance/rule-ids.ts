@@ -39,7 +39,6 @@ const sourceRules = [
   'node-sync-fs-in-async',
   'node-sync-process-in-async',
   'notification-send-in-loop',
-  'numeric-array-default-sort',
   'numeric-sort-for-extreme',
   'orm-cartesian-include',
   'orm-count-materialization',
@@ -213,7 +212,6 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'node-sync-fs-in-async': 'medium',
   'node-sync-process-in-async': 'high',
   'notification-send-in-loop': 'high',
-  'numeric-array-default-sort': 'medium',
   'numeric-sort-for-extreme': 'low',
   'orm-cartesian-include': 'high',
   'orm-count-materialization': 'medium',
@@ -369,7 +367,6 @@ const descriptionByRule = {
   'node-sync-process-in-async': 'A synchronous child_process call blocks the event loop inside an async function.',
   'notification-send-in-loop':
     'A push, email or Firebase message is sent once per loop iteration instead of in one batch.',
-  'numeric-array-default-sort': 'An array of numbers is sorted without a comparator.',
   'numeric-sort-for-extreme': 'A numeric sort is used only to read the smallest or largest value.',
   'orm-cartesian-include': 'One query joins two or more one-to-many relations, so the returned rows multiply.',
   'orm-count-materialization': 'A TypeORM, Sequelize, Mongoose, Knex or Kysely query loads rows only to count them.',
