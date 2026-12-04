@@ -269,9 +269,12 @@ const koaContextCalls = new Set(['redirect', 'throw', 'assert']);
 
 // `ctx.request.x`, `ctx.body = x`, `ctx.status = n`, `ctx.redirect(...)` or `ctx.throw(...)`:
 // a use only a Koa context has, unlike a canvas or bot context also called `ctx`.
-function isKoaContextUse(node: Node, context: string): boolean {
-  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression) || node.expression.text !== context)
-    return false;
+// A nested function declaring its own `ctx` reads that binding instead; a closure over the
+// parameter still counts.
+function isKoaContextUse(node: Node, context: ParameterDeclaration, checker: CheckerAdapter): boolean {
+  if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression)) return false;
+  if (!ts.isIdentifier(context.name) || node.expression.text !== context.name.text) return false;
+  if (checker.getSymbolAtLocation(node.expression)?.valueDeclaration !== context) return false;
   const member = node.name.text;
   if (member === 'request') return true;
   const parent = node.parent;
@@ -284,13 +287,12 @@ function isKoaContextUse(node: Node, context: string): boolean {
 
 // A Koa middleware declared apart from its registration, as route modules export them:
 // `(ctx)` or `(ctx, next)` whose body uses the context the way only Koa does.
-function isDetachedKoaMiddleware(fn: SignatureDeclaration): boolean {
+function isDetachedKoaMiddleware(fn: SignatureDeclaration, checker: CheckerAdapter): boolean {
   const [context, next] = fn.parameters;
   if (!context || !ts.isIdentifier(context.name) || context.name.text !== 'ctx') return false;
   if (fn.parameters.length > 2 || (next && !(ts.isIdentifier(next.name) && next.name.text === 'next'))) return false;
   const body = 'body' in fn ? fn.body : undefined;
-  const contextName = context.name.text;
-  const visit = (node: Node): boolean => isKoaContextUse(node, contextName) || !!ts.forEachChild(node, visit);
+  const visit = (node: Node): boolean => isKoaContextUse(node, context, checker) || !!ts.forEachChild(node, visit);
   return !!body && visit(body);
 }
 
@@ -423,7 +425,7 @@ function shapeSource(
   const secondName = second && ts.isIdentifier(second) ? second.text : undefined;
   if (/^(?:req|request)$/.test(name ?? '') && /^(?:res|response|reply)$/.test(secondName ?? ''))
     return { container: expressRequest, label };
-  if (name === 'ctx' && (isRouteCallback(fn, false) || isDetachedKoaMiddleware(fn)))
+  if (name === 'ctx' && (isRouteCallback(fn, false) || isDetachedKoaMiddleware(fn, checker)))
     return { container: koaContext, label };
   if (fn.parameters.length >= 2 && isRouteCallback(fn, true) && name) return { container: expressRequest, label };
   if (isTrpcResolver(fn)) return { container: trpcOptions, label: ts.isIdentifier(parameter.name) ? label : 'tRPC' };

@@ -45,14 +45,18 @@ test('request data concatenated into an xpath expression is reported', () => {
     `xpath.parse("//user[id='" + req.params.id + "']").select({ node: doc });`,
     "select1('//user[@role=\"' + req.get('x-role') + '\"]', doc);",
     "require('xpath').select('//user[@id=' + req.query.id + ']', doc);",
+    `const stored = xpath.parse("//user[id='" + req.params.id + "']");`,
+    'stored.select({ node: doc });',
   );
-  assert.deepEqual(findingLines(source), [7, 9, 10, 11, 12]);
+  assert.deepEqual(findingLines(source), [7, 9, 10, 11, 12, 13]);
 });
 
 test('constant expressions, XPath variables and unrelated select methods are silent', () => {
   const source = route(
     'xpath.select(\'//user[name="admin"]\', doc);',
     "xpath.parse('//user[name=$name]').select({ node: doc, variables: { name: req.query.name } });",
+    "const query = xpath.parse('//user[name=$name]');",
+    'query.select({ node: doc, variables: { name: req.query.name } });',
     'const store = { select(text: string) { return text; } };',
     'store.select(`//user[name="${req.query.name}"]`);',
     'xpath.select(`//user[@id=${parseInt(req.query.id, 10)}]`, doc);',

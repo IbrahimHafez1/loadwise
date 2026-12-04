@@ -131,6 +131,27 @@ test('a ctx parameter without a Koa-only use is not request data', () => {
   assert.deepEqual(taintedLines('routes/users.ts', body), []);
 });
 
+test('a Koa-only use of a ctx a nested function declares does not make the outer ctx a Koa context', () => {
+  const body = [
+    'export function draw(ctx: any) {',
+    '  const handler = (ctx: any) => { ctx.body = 1; };',
+    '  return prisma.$queryRawUnsafe(`SELECT * FROM t WHERE a = ${ctx.query.a}`);',
+    '}',
+  ].join('\n');
+  assert.deepEqual(taintedLines('routes/users.ts', body), []);
+});
+
+test('a Koa-only use inside a closure over the ctx parameter makes it a Koa context', () => {
+  const body = [
+    'export async function show(ctx: any) {',
+    '  const done = () => { ctx.body = 1; };',
+    '  await prisma.$queryRawUnsafe(`SELECT * FROM t WHERE a = ${ctx.query.a}`);',
+    '  done();',
+    '}',
+  ].join('\n');
+  assert.deepEqual(taintedLines('routes/users.ts', body), [3]);
+});
+
 test('tRPC procedure input is request data', () => {
   const body = [
     'declare const publicProcedure: any, schema: object;',
