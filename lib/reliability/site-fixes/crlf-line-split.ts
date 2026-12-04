@@ -49,8 +49,8 @@ function joinsSplitLines(split: CallExpression, sourceFile: SourceFile): boolean
   const visit = (node: Node): boolean => {
     if (
       ts.isCallExpression(node) &&
-      ts.isPropertyAccessExpression(node.expression) &&
-      node.expression.name.text === 'join' &&
+      (ts.isPropertyAccessExpression(node.expression) || ts.isElementAccessExpression(node.expression)) &&
+      staticMemberName(node.expression) === 'join' &&
       mentions(node.expression.expression, split, names)
     )
       return true;

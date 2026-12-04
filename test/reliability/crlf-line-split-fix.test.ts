@@ -70,6 +70,10 @@ test('the CRLF review preview is not offered when the split lines are joined aga
     '  const copy = rows;',
     "  return rows.includes('ready') && [...copy.slice(1)].join('\\n');",
     '}',
+    'export function viaBracket(file: string) {',
+    "  const parts = fs.readFileSync(file, 'utf8').split('\\n');",
+    "  return parts.includes('ready') && parts['join']('\\n');",
+    '}',
     '',
   ].join('\n');
   const { findings } = scanWithFixes(context, { 'update.ts': source }, { analyzers: reliabilityAnalyzers });
@@ -79,6 +83,7 @@ test('the CRLF review preview is not offered when the split lines are joined aga
     [
       [3, undefined],
       [9, undefined],
+      [14, undefined],
     ],
   );
 });
