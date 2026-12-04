@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import test from 'node:test';
-import { killOrphanedDescendants } from '../../../lib/shared/system/windows-orphans.js';
+import { buildCleanupScript, killOrphanedDescendants } from '../../../lib/shared/system/windows-orphans.js';
 
 const skip = process.platform === 'win32' ? false : 'Windows only';
 const idleChildCount = 8;
@@ -88,4 +88,13 @@ test('killOrphanedDescendants leaves a process that only shares the leader id al
   killOrphanedDescendants(process.pid, startedAt, endedAt);
   await pause(settleMs);
   assert.deepEqual(markedProcessIds(marker), [Number(bystander.pid)]);
+});
+
+test('the cleanup script rejects children created after any parent was stopped', () => {
+  const script = buildCleanupScript(42, new Date(0), new Date(1000));
+  // A stopped process keeps its entry so genuine children stay findable, but records when it was stopped.
+  assert.match(script, /\$ended = @\{ \$leader = \$endedAt \}/);
+  assert.match(script, /\$ended\[\[int\]\$process\.ProcessId\] = Get-Date/);
+  assert.match(script, /\$parentEnded = \$ended\[\[int\]\$process\.ParentProcessId\]/);
+  assert.match(script, /\$process\.CreationDate -ge \$parentEnded\) \{ continue \}/);
 });
