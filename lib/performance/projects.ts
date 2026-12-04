@@ -35,16 +35,9 @@ import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } fro
 import { existingRootFiles } from '../shared/config-root-files.js';
 import { locateDiagnostic, remainingSyntaxFailures } from '../shared/analysis/valid-javascript.js';
 import { packageNameOf } from '../shared/system/text-helpers.js';
-import type {
-  CompilerHost,
-  CompilerOptions,
-  Diagnostic,
-  DocumentRegistry,
-  IScriptSnapshot,
-  ParsedCommandLine,
-  Program,
-  SourceFile,
-} from 'typescript';
+import { createSharedLibs } from './shared-libs.js';
+import type { SharedLibs } from './shared-libs.js';
+import type { CompilerHost, CompilerOptions, Diagnostic, ParsedCommandLine, Program, SourceFile } from 'typescript';
 import type { BatchedConfig, Finding, ProgramAdapter, ScanResult, SkippedFile } from '../shared/types.js';
 import type { PerformancePolicy } from './types/performance-policy.js';
 import type { ProgramScanOptions } from './types/program-scan.js';
@@ -59,11 +52,6 @@ interface HostProbes {
 }
 
 // The parsed lib.*.d.ts files that several programs of one run share.
-interface SharedLibs {
-  registry: DocumentRegistry;
-  snapshots: Map<string, IScriptSnapshot>;
-}
-
 type WorkspaceEntryFinder = (directory: string, subpath: string) => string | undefined;
 
 // What a caller passes: one config or several, or explicit files; `onlyFiles` keeps just the
@@ -220,16 +208,9 @@ function createHost(
         }
       }
       if (snapshot) {
-        // The registry separates ASTs by compiler settings and module format. Only this
-        // installation's bundled declarations are immutable for the duration of a scan.
-        return sharedLibs.registry.acquireDocument(
-          filename,
-          settings,
-          snapshot,
-          ts.version,
-          ts.ScriptKind.TS,
-          languageOptions,
-        );
+        // The registry separates ASTs by compiler settings and module format, bounded to the most
+        // recent settings keys so large monorepos do not retain every bucket.
+        return sharedLibs.acquire(filename, settings, snapshot, languageOptions);
       }
     }
     return loadSource(filename, languageOptions, onError, forceNew);
@@ -459,14 +440,8 @@ function scanSources({
   const batchedConfigs: BatchedConfig[] = [];
   const findPackageDirectory = packageDirectoryFinder(probes.fileExists);
 
-  function createSharedLibs(): SharedLibs {
-    return {
-      registry: ts.createDocumentRegistry(ts.sys.useCaseSensitiveFileNames, ts.sys.getCurrentDirectory(), docMode),
-      snapshots: new Map<string, IScriptSnapshot>(),
-    };
-  }
   // Every program re-parses the lib.*.d.ts files unless several configs share them.
-  if (entries.length > 1 || sharesFilesAcrossConfigs) sharedLibs = createSharedLibs();
+  if (entries.length > 1 || sharesFilesAcrossConfigs) sharedLibs = createSharedLibs(docMode);
 
   // `analyzes` picks the roots to report on; the others still load for types.
   function scan(
@@ -572,7 +547,7 @@ function scanSources({
     }
     if (parsed.projectReferences?.length) {
       usesReferences = true;
-      sharedLibs ??= createSharedLibs();
+      sharedLibs ??= createSharedLibs(docMode);
     }
     for (const reference of parsed.projectReferences ?? []) {
       visitConfig(resolveConfig(ts.resolveProjectReferencePath(reference)), scope, false, explicit);

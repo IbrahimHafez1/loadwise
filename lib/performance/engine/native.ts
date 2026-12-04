@@ -38,6 +38,7 @@ import { normalizeSlashes, relativeToWorkingDirectory } from '../../shared/syste
 // What a caller passes: one config or several, or explicit files; `onlyFiles` keeps just the
 // changed ones.
 const noInputsCode = 18003;
+const emptyFilesListCode = 18002;
 
 interface NativeAnalysisOptions {
   project?: string | string[];
@@ -48,6 +49,7 @@ interface NativeAnalysisOptions {
   standaloneExcluded?: readonly string[];
   policy?: RulePolicy;
   fallback?: boolean;
+  allowNoSourceFiles?: boolean;
   onlyFiles?: (filename: string) => boolean;
   analyzers?: SourceAnalyzer[];
 }
@@ -178,6 +180,7 @@ function scanNative({
   standaloneExcluded,
   policy,
   fallback = false,
+  allowNoSourceFiles = false,
   onlyFiles,
   analyzers,
 }: NativeAnalysisOptions): NativeOutcome {
@@ -375,7 +378,9 @@ function scanNative({
     checkConfig(
       parsed.errors?.filter(
         (diagnostic) =>
-          !isIgnorableUnknownOption(diagnostic) && !(diagnostic.code === noInputsCode && !allowsJs && !explicit),
+          !isIgnorableUnknownOption(diagnostic) &&
+          !(diagnostic.code === noInputsCode && (allowNoSourceFiles || (!allowsJs && !explicit))) &&
+          !(diagnostic.code === emptyFilesListCode && allowNoSourceFiles),
       ),
     );
     const options = withWorkspaceSources(withoutBaseUrl(withoutEmitOptions(parsed.options)), path.dirname(filename));
@@ -477,7 +482,7 @@ function scanNative({
     schemaTooling.clearMultiProgramSchemaToolingReason(findings.values(), programsForFile, (file) =>
       canonical(path.resolve(file)),
     );
-    if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length)
+    if (!scanned.size && !standaloneChecked.size && !onlyFiles && !skippedFiles.length && !allowNoSourceFiles)
       throw new Error('No JavaScript or TypeScript source files to check.');
     return {
       scannedFiles: scanned.size,

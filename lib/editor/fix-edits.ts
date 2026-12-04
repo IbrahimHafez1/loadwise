@@ -94,11 +94,42 @@ function planCreate(change: WorkspaceFix['changes'][number], workspace: FixWorks
   return 'applied';
 }
 
+const maxFixTextBytes = 4 * 1024 * 1024;
+
+function mappedDirtyLine(savedText: string, liveLines: readonly string[], line: number): number | undefined {
+  const savedLines = savedText.split(/\r?\n/);
+  let prefix = 0;
+  let savedEnd = savedLines.length;
+  let liveEnd = liveLines.length;
+  while (prefix < savedEnd && prefix < liveEnd && savedLines[prefix] === liveLines[prefix]) prefix++;
+  while (savedEnd > 0 && liveEnd > 0 && savedLines[savedEnd - 1] === liveLines[liveEnd - 1]) {
+    savedEnd--;
+    liveEnd--;
+  }
+  const overlap = savedLines.length === liveLines.length ? 0 : Math.max(0, prefix - Math.min(savedEnd, liveEnd));
+  const mappedPrefix = prefix - overlap;
+  const mappedSavedEnd = savedEnd + overlap;
+  const mappedLiveEnd = liveEnd + overlap;
+  if (line <= mappedPrefix) return line;
+  if (line > savedLines.length) return;
+  if (line > mappedSavedEnd) return line + mappedLiveEnd - mappedSavedEnd;
+  return undefined;
+}
+
 function planReplace(change: WorkspaceFix['changes'][number], workspace: FixWorkspace): FixPlan | 'applied' {
   const document = workspace.documentFor(change.filename);
   if (!document) return { error: staleFixMessage };
   const lines = document.getText().split(/\r?\n/);
-  const row = locateChange(lines, change);
+  let targetLine = change.line;
+  if (document.isDirty) {
+    const read = workspace.snapshotText ?? readBoundedFixText;
+    const savedText = read(change.filename, maxFixTextBytes);
+    if (savedText === undefined) return { error: staleFixMessage };
+    const mapped = mappedDirtyLine(savedText, lines, change.line);
+    if (mapped === undefined) return { error: staleFixMessage };
+    targetLine = mapped;
+  }
+  const row = locateChange(lines, { ...change, line: targetLine }, true);
   // The code moved or changed since the scan; applying the stored rewrite could clobber the new
   // code.
   if (row === -1) return { error: staleFixMessage };
