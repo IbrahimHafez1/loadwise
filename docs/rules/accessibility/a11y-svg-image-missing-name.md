@@ -10,11 +10,11 @@ fixable: manual
 
 ## What it flags
 
-A visible SVG explicitly declares `role="img"` and has no direct title or accessible label.
+A visible SVG explicitly declares `role="img"` and has no direct title or accessible label. A nonblank `title` attribute counts as a name, as it does in axe-core.
 
 ## How to review or fix
 
-Provide a meaningful direct title, explicit ARIA label, or reference to a uniquely identified label.
+Provide a meaningful direct title, explicit ARIA label, or reference to a uniquely identified label. A direct `<title>` child or `aria-label` is more reliable across screen readers than a `title` attribute.
 
 ## Configuration
 

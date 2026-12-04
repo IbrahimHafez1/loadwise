@@ -4,6 +4,16 @@ import type { MarkupElement } from './markup.js';
 import { finding, hasAttribute, isPossiblyHidden, isStaticValue } from './rule-utilities.js';
 import type { ElementRule } from './rules.js';
 
+// Attributes that give the anchor a destination at runtime: Angular `routerLink`, UI-Router `uiSref`/`ui-sref`,
+// ng-bootstrap `ngbNavLink`, a router `to`, or a download.
+const linkDestinationDirectives: readonly string[] = [
+  'download',
+  'routerlink',
+  'to',
+  'uisref',
+  'ui-sref',
+  'ngbnavlink',
+];
 const noOpLinkDestination = /^javascript:\s*(?:void\s*\(\s*0\s*\)\s*)?;?$/i;
 
 function inSvgScope(ancestors: readonly MarkupElement[], cache: WeakMap<MarkupElement, boolean>): boolean {
@@ -55,8 +65,7 @@ const placeholderLinkAction: ElementRule = (
     return [];
   const click = attributeNamed(element, 'onclick')?.value;
   if (!click || (click.kind === 'static' && !click.text.trim())) return [];
-  if (['download', 'routerlink', 'to'].some((name) => hasAttribute(element, name)) || isPossiblyHidden(element))
-    return [];
+  if (linkDestinationDirectives.some((name) => hasAttribute(element, name)) || isPossiblyHidden(element)) return [];
   if (ancestors.some((ancestor) => isHiddenLinkAncestor(ancestor, hiddenLinkAncestors))) return [];
   const destination = linkDestination(element, ancestors, svgLinkScopes);
   if (destination?.kind === 'dynamic') return [];

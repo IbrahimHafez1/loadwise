@@ -155,12 +155,42 @@ test('SVG images require nonblank direct titles in HTML and JSX', () => {
   }
 });
 
+test('a nonblank title attribute names an SVG image', () => {
+  assert.deepEqual(referenceFindings('<svg role="img" title="Company logo"></svg>'), []);
+  assert.deepEqual(jsxNameFindings('<svg role="img" title={logoTitle} />'), []);
+  assert.deepEqual(
+    referenceFindings('<svg role="img" title=" "></svg>').map(({ ruleId }) => ruleId),
+    [svgNameRule],
+  );
+});
+
 test('SVG naming stays uncertain when a JSX prop can render the title', () => {
   assert.deepEqual(
     jsxNameFindings('<svg role="img" dangerouslySetInnerHTML={{ __html: "<title>Orders</title>" }} />'),
     [],
   );
   assert.equal(jsxNameFindings('<svg role="img" />').length, 1);
+});
+
+test('a bare JSX aria-hidden reads as true', () => {
+  assert.deepEqual(
+    jsxNameFindings(
+      '<svg role="img" aria-hidden focusable="false" viewBox="0 0 16 16"><path d="M0 0h16v16H0z" /></svg>',
+    ),
+    [],
+  );
+  const file = 'App.tsx';
+  const sourceFile = ts.createSourceFile(
+    file,
+    'const view = <div aria-hidden><button>Go</button></div>;',
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TSX,
+  );
+  assert.deepEqual(
+    checkMarkup(jsxDocument(sourceFile, file)).map(({ ruleId }) => ruleId),
+    ['a11y-aria-hidden-focus'],
+  );
 });
 
 test('SVG naming stays uncertain when Vue can supply markup containing a title', () => {

@@ -116,6 +116,20 @@ test('a bracketed mocha spec keeps both its glob matches and its source fallback
   assert.deepEqual(findings, ['unreferenced-file src/orphan.js']);
 });
 
+test('a wildcard spec with a literal bracket folder matches that folder and the class reading', async () => {
+  const findings = await scanFindings({
+    'package.json': JSON.stringify({
+      main: 'src/index.js',
+      mocha: { spec: ['src/app/[locale]/**/*.check.js'] },
+    }),
+    'src/index.js': 'module.exports = 1;',
+    'src/app/[locale]/page/view.check.js': 'it("a", () => {});',
+    'src/app/l/page/class.check.js': 'it("b", () => {});',
+    'src/orphan.js': 'module.exports = 2;',
+  });
+  assert.deepEqual(findings, ['unreferenced-file src/orphan.js']);
+});
+
 test('a negated character class in a mocha exclusion does not cross directories', async () => {
   const findings = await scanFindings({
     'package.json': JSON.stringify({ main: 'src/index.js', mocha: { spec: ['src/foo/bar.js', '!src/foo[!a]bar.js'] } }),

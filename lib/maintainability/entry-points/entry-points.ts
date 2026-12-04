@@ -177,6 +177,13 @@ function sequelizePaths(sourceFile: SourceFile): string[] {
 // Tools such as mocha expand `[abc]` classes in the paths they read, unlike loadwise's own config.
 const toolGlobOptions = { characterClasses: true };
 
+// A bracketed path such as `src/app/[locale]/**/*.spec.ts` may name a real Next.js-style folder, which the class
+// reading never matches, so a bracketed glob also matches with its brackets taken literally.
+function toolGlobExpressions(pattern: string): RegExp[] {
+  const classReading = globExpression(pattern, toolGlobOptions);
+  return pattern.includes('[') ? [classReading, globExpression(pattern)] : [classReading];
+}
+
 // Folders from the scan root up to the first one holding package.json or .git, where tool configs
 // usually live.
 function configFolders(root: string): string[] {
@@ -441,9 +448,13 @@ function createEntryPoints(
       // Mocha also expands the brackets as a glob, so a bracketed name keeps its glob matches too.
       if (!bracketed) return;
     }
-    const pattern = globExpression(path.posix.normalize(path.posix.join(directory, normalized)), toolGlobOptions);
+    const patterns = toolGlobExpressions(path.posix.normalize(path.posix.join(directory, normalized)));
     for (const file of known)
-      if (pattern.test(file) && !excluded.some((excludedPattern) => excludedPattern.test(file))) explicit.add(file);
+      if (
+        patterns.some((pattern) => pattern.test(file)) &&
+        !excluded.some((excludedPattern) => excludedPattern.test(file))
+      )
+        explicit.add(file);
   }
 
   function addConfigPaths(directory: string, entries: readonly string[], loadsFolder = false): void {
@@ -509,8 +520,8 @@ function createEntryPoints(
     const relative = path.relative(root, path.resolve(configFolder, entry)).replaceAll('\\', '/');
     if (!relative || relative.startsWith('..')) return;
     if (/[*?{]/.test(entry)) {
-      const pattern = globExpression(relative, toolGlobOptions);
-      for (const file of known) if (pattern.test(file)) explicit.add(file);
+      const patterns = toolGlobExpressions(relative);
+      for (const file of known) if (patterns.some((pattern) => pattern.test(file))) explicit.add(file);
       return;
     }
     // A folder schema loads every file in it.

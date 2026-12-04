@@ -363,12 +363,17 @@ const htmlMissingLang: ElementRule = (element, { document }) => {
   return [];
 };
 
+// Build-time placeholders (`%lang%`, `%VITE_APP_LANG%`, `__LANG__`, `$LANG`) and template expressions (`${locale}`,
+// `[[lang]]`, `#{lang}`) are replaced before the browser reads the page. These characters are not typos of a language
+// tag, so a value holding one is left alone; `en_US` or `en us` is still reported.
+const languagePlaceholder = /[%${}[\]<>#@.]|^__/;
+
 const htmlInvalidLang: ElementRule = (element, { document }) => {
   if (element.tagName !== 'html' || !element.isIntrinsic || element.hasSpreadAttributes) return [];
   if (element.attributes.some(({ name, value }) => name === 'lang' && value.kind === 'dynamic')) return [];
   const lang = staticAttributeText(element, 'lang');
   // The markup reader may leave character references encoded.
-  if (!lang?.trim() || lang.includes('&') || wellFormedLanguageTag(lang)) return [];
+  if (!lang?.trim() || lang.includes('&') || languagePlaceholder.test(lang) || wellFormedLanguageTag(lang)) return [];
   return [
     finding(
       document,

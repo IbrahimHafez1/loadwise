@@ -90,7 +90,6 @@ test('Jinja leaves malformed or unsupported template syntax as incomplete covera
     '{% if show %}<img>{% endfor %}',
     '{% raw %}<img>',
     '{% unsupported %}<img>',
-    '{% extends "base.html" %}\n<img src="unused.png">',
     '{% if module %}<script type="module">{% else %}<script>{% endif %}\nconst example = "<img src=\'example.png\'>";\n</script>',
     '<scr{# note #}ipt>\nconst example = "<img src=\'example.png\'>";\n</script>',
     `{{ '<img>' `,
@@ -106,6 +105,22 @@ test('Jinja leaves malformed or unsupported template syntax as incomplete covera
   const result = scanMarkupFiles({ roots: [directory], explicitFiles: [] });
   assert.equal(result.scannedFiles, 0);
   assert.equal(result.skippedFiles?.length, 1);
+});
+
+test('Jinja child templates and translation blocks are read without skipping the file', (context) => {
+  const child = '{% extends "base.html" %}\n<img src="unused.png">\n{% block content %}<img src="a.png">{% endblock %}';
+  const before = '<img src="before.png">\n{%- extends layout -%}\n<img src="ignored.png">';
+  const translated =
+    '{% trans %}<img src="a.png">{% pluralize %}<img src="b.png">{% endtrans %}\n<img src="literal.png">';
+  assert.deepEqual(analyzeTemplateFile('page.html.j2', child), { findings: [] });
+  assert.deepEqual(sites('page.html.j2', before), [['a11y-img-missing-alt', 1, 1]]);
+  assert.deepEqual(sites('page.html.j2', translated), [['a11y-img-missing-alt', 2, 1]]);
+
+  const directory = tempDirectory(context, 'loadwise-jinja-extends-');
+  fs.writeFileSync(path.join(directory, 'page.html.j2'), child);
+  const result = scanMarkupFiles({ roots: [directory], explicitFiles: [] });
+  assert.equal(result.scannedFiles, 1);
+  assert.deepEqual(result.skippedFiles ?? [], []);
 });
 
 test('oversized Jinja templates do not stop scans of other inputs', (context) => {

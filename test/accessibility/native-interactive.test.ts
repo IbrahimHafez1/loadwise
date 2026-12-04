@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { jsxDocument } from '../../lib/accessibility/jsx-elements.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
+import { templateDocument } from '../../lib/accessibility/template-elements.js';
 import ts from 'typescript';
 import { checkTemplateFile } from './check-template-file.js';
 
@@ -65,6 +66,54 @@ test('native buttons without text or visible children need an accessible name', 
     [2],
   );
   assert.deepEqual(templateFindings('page.astro', '<button>{label}</button>', missingName), []);
+});
+
+test('directives and library attributes that may render the button text leave the name open', () => {
+  for (const source of [
+    '<button th:text="#{save}"></button>',
+    '<button th:utext="${label}"></button>',
+    '<button data-th-text="#{save}"></button>',
+    '<button data-i18n="save"></button>',
+    '<button data-i18n-key="save"></button>',
+    '<button data-l10n-id="save"></button>',
+    '<button ng-bind="vm.label"></button>',
+    '<button data-bind="text: label"></button>',
+    '<button translate="ACTIONS.SAVE"></button>',
+    '<button label="Save"></button>',
+  ])
+    assert.deepEqual(templateFindings('page.html', source, missingName), [], source);
+
+  for (const source of [
+    `<template><button v-t="'actions.save'"></button></template>`,
+    '<template><button v-safe-html="label"></button></template>',
+    '<template><button v-dompurify-html="label"></button></template>',
+  ])
+    assert.deepEqual(templateFindings('Page.vue', source, missingName), [], source);
+
+  for (const source of [
+    '<button pButton type="button" label="Save" icon="pi pi-check"></button>',
+    '<button pButton [label]="saveLabel"></button>',
+    `<button [translate]="'ACTIONS.SAVE'"></button>`,
+    '<button translate="ACTIONS.SAVE"></button>',
+  ]) {
+    assert.deepEqual(templateFindings('App.component.html', source, missingName), [], source);
+    const inline = checkMarkup(templateDocument('app.component.ts', source, 'angular'));
+    assert.deepEqual(
+      inline.filter(({ ruleId }) => ruleId === missingName),
+      [],
+      source,
+    );
+  }
+
+  assert.deepEqual(templateFindings('Page.svelte', '<button use:t={"save"}></button>', missingName), []);
+
+  // The native `translate` values and an empty label supply no text.
+  for (const source of [
+    '<button translate="no"></button>',
+    '<button translate></button>',
+    '<button label=""></button>',
+  ])
+    assert.equal(templateFindings('page.html', source, missingName).length, 1, source);
 });
 
 test('statically inert buttons and buttons in statically inert containers are outside the name check', () => {
