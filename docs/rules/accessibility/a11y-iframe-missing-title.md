@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-An iframe has no title, so screen readers cannot say what it contains.
+An iframe has no title, so screen readers cannot say what it contains. Frames hidden by simple literal inline CSS are skipped.
 
 ## How to review or fix
 

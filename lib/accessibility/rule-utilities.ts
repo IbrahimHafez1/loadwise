@@ -44,6 +44,33 @@ function isCertainlyHidden(element: MarkupElement): boolean {
   return hiddenByAttribute || isStaticValue(element, 'aria-hidden', 'true');
 }
 
+function hasHiddenInlineStyle(element: MarkupElement): boolean {
+  const style = staticAttributeText(element, 'style');
+  // Compound CSS values can contain semicolons. Only interpret simple literal declarations.
+  if (!style || /[^\t\n\f\r a-z0-9_%#:;.,-]/i.test(style)) return false;
+  const styleAttributes = element.attributes.filter(({ name }) => /^style(?:$|[.:])/.test(name));
+  if (styleAttributes.length !== 1) return false;
+
+  let displayHidden = false;
+  let visibilityHidden = false;
+  for (const declaration of style.toLowerCase().split(';')) {
+    const [property, value, extra] = declaration.split(':');
+    if (value === undefined || extra !== undefined || !value.trim()) continue;
+    switch (property.trim()) {
+      case 'all':
+        displayHidden = visibilityHidden = false;
+        break;
+      case 'display':
+        displayHidden = value.trim() === 'none';
+        break;
+      case 'visibility':
+        visibilityHidden = value.trim() === 'hidden';
+        break;
+    }
+  }
+  return displayHidden || visibilityHidden;
+}
+
 function isPresentationalRole(element: MarkupElement): boolean {
   const role = attributeNamed(element, 'role');
   if (!role) return false;
@@ -72,6 +99,7 @@ export {
   contentSettingAttributes,
   finding,
   hasAttribute,
+  hasHiddenInlineStyle,
   isCertainlyHidden,
   isHiddenFromAssistiveTechnology,
   isPossiblyHidden,

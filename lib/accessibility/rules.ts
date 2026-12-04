@@ -22,6 +22,7 @@ import {
   contentSettingAttributes,
   finding,
   hasAttribute,
+  hasHiddenInlineStyle,
   isHiddenFromAssistiveTechnology,
   isPossiblyHidden,
   isPresentationalRole,
@@ -392,7 +393,8 @@ const iframeMissingTitle: ElementRule = (element, { document }) => {
     title?.value.kind === 'dynamic' ||
     Boolean(title?.value.text.trim()) ||
     hasAccessibleNameAttribute(element) ||
-    isHiddenFromAssistiveTechnology(element)
+    isHiddenFromAssistiveTechnology(element) ||
+    hasHiddenInlineStyle(element)
   ) {
     return [];
   }

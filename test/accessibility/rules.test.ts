@@ -242,6 +242,25 @@ test('iframe-missing-title flags an iframe without a name', () => {
   ]);
 });
 
+test('iframe-missing-title skips frames hidden by literal inline CSS', () => {
+  const source = [
+    '<noscript><iframe width="0" height="0" style="display: none; visibility: hidden"></iframe></noscript>',
+    '<iframe style="color: red; VISIBILITY: hidden"></iframe>',
+    '<iframe width="0" height="0" tabindex="-1"></iframe>',
+    '<iframe style="display: none; display: block"></iframe>',
+    '<iframe style="visibility: hidden; all: initial"></iframe>',
+    '<iframe style="--iframe-display: none"></iframe>',
+    '<iframe style="display: none; display: block !important"></iframe>',
+  ].join('\n');
+  const frames = checkTemplateFile('frames.html', source).filter(
+    ({ ruleId }) => ruleId === 'a11y-iframe-missing-title',
+  );
+  assert.deepEqual(
+    frames.map(({ line }) => line),
+    [3, 4, 5, 6, 7],
+  );
+});
+
 test('the JSX analyzer distinguishes the global undefined from a local binding', () => {
   withProgram(
     '',
