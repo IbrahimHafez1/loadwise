@@ -1,7 +1,7 @@
 ---
 id: python-unsafe-yaml-load
 title: python-unsafe-yaml-load
-description: "yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects."
+description: "yaml.load or yaml.load_all without SafeLoader or BaseLoader can construct arbitrary Python objects."
 checker: security
 group: "Polyglot source checks"
 impact: high

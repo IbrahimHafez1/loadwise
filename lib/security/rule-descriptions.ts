@@ -93,7 +93,8 @@ const descriptionByRule = {
   'python-sqlite-unbound-value': 'A Python sqlite3 query inserts a value into SQL text instead of binding it.',
   'python-subprocess-shell-true':
     'subprocess with shell=True or os.system passes input through a shell, risking command injection.',
-  'python-unsafe-yaml-load': 'yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.',
+  'python-unsafe-yaml-load':
+    'yaml.load or yaml.load_all without SafeLoader or BaseLoader can construct arbitrary Python objects.',
   'raw-content-disposition-filename': 'Request data is interpolated into a raw Content-Disposition filename parameter.',
   'react-dangerously-set-inner-html': 'dangerouslySetInnerHTML receives HTML that is not a constant or sanitized.',
   'reflected-xss-response': 'An HTML response reflects request data without recognized escaping.',

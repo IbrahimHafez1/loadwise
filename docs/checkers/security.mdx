@@ -130,7 +130,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`python-requests-tls-verify-disabled`](/rules/security/python-requests-tls-verify-disabled) (high): Calling Python requests with verify=False disables TLS certificate verification.
 - [`python-sqlite-unbound-value`](/rules/security/python-sqlite-unbound-value) (medium): A Python sqlite3 query inserts a value into SQL text instead of binding it.
 - [`python-subprocess-shell-true`](/rules/security/python-subprocess-shell-true) (high): subprocess with shell=True or os.system passes input through a shell, risking command injection.
-- [`python-unsafe-yaml-load`](/rules/security/python-unsafe-yaml-load) (high): yaml.load or yaml.load_all without SafeLoader can construct arbitrary Python objects.
+- [`python-unsafe-yaml-load`](/rules/security/python-unsafe-yaml-load) (high): yaml.load or yaml.load_all without SafeLoader or BaseLoader can construct arbitrary Python objects.
 - [`rust-command-shell`](/rules/security/rust-command-shell) (high): Command::new("sh") or Command::new("bash") spawns a shell and risks command injection.
 - [`rust-reqwest-danger-accept-invalid-certs`](/rules/security/rust-reqwest-danger-accept-invalid-certs) (high): Calling danger_accept_invalid_certs(true) on a reqwest client disables TLS certificate verification.
 - [`rust-unsafe-raw-pointer-deref`](/rules/security/rust-unsafe-raw-pointer-deref) (medium): A raw pointer dereference in an unsafe block bypasses Rust memory safety guarantees.
