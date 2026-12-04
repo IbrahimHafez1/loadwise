@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import test from 'node:test';
 import path from 'node:path';
@@ -21,11 +22,12 @@ const leaderLifetimeMs = 30_000;
 // Every process in a test tree carries the marker in its command line, so survivors can be found and removed
 // without touching anything else.
 function markedProcessIds(marker: string): number[] {
-  const query = `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${marker}*' -and $_.ProcessId -ne $PID } | ForEach-Object { $_.ProcessId }`;
+  const query = `Get-CimInstance Win32_Process -Filter "CommandLine LIKE '%${marker}%'" -Property ProcessId | Where-Object { $_.ProcessId -ne $PID } | ForEach-Object { $_.ProcessId }`;
   const listing = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', query], {
     encoding: 'utf8',
     windowsHide: true,
   });
+  assert.equal(listing.status, 0, listing.error?.message ?? listing.stderr);
   return listing.stdout.split(/\s+/).filter(Boolean).map(Number);
 }
 
@@ -41,38 +43,57 @@ function stopMarked(marker: string): void {
 
 const pause = (milliseconds: number) => new Promise((resolve) => setTimeout(resolve, milliseconds));
 
-const idleScript = (marker: string) => `/* ${marker} */ setInterval(() => {}, 1000);`;
+function idleScript(marker: string, ready?: string): string {
+  const signal = ready
+    ? `const fs = require('node:fs');
+      fs.writeFileSync(${JSON.stringify(ready + '.tmp')}, String(process.pid));
+      fs.renameSync(${JSON.stringify(ready + '.tmp')}, ${JSON.stringify(ready)});`
+    : '';
+  return `/* ${marker} */ ${signal} setInterval(() => {}, 1000);`;
+}
 
 // A leader that starts the given child scripts, then is killed like Node kills a timed-out `git.exe` wrapper.
 async function orphanTree(
   marker: string,
   childScripts: string[],
-  ready?: string,
-): Promise<{ leaderPid: number; startedAt: Date }> {
+  ready: readonly string[] = [],
+): Promise<{ leaderPid: number; startedAt: Date; endedAt: Date }> {
   const startedAt = new Date();
   // Detached children leave the job object libuv gives the leader, which would otherwise stop them with it.
   const leaderScript = `/* ${marker} */ const { spawn } = require('node:child_process');
     for (const script of ${JSON.stringify(childScripts)}) spawn(process.execPath, ['-e', script], { stdio: 'ignore', windowsHide: true, detached: true });
     setInterval(() => {}, 1000);`;
   const leader = spawn(process.execPath, ['-e', leaderScript], { stdio: 'ignore', windowsHide: true });
-  if (ready) {
+  const exited = once(leader, 'exit');
+  if (ready.length) {
     const deadline = Date.now() + fixtureReadyTimeoutMs;
-    while (!fs.existsSync(ready) && Date.now() < deadline) await pause(fixturePollMs);
-    assert.ok(fs.existsSync(ready), 'The spawner must be running before the leader is stopped.');
+    while (ready.some((file) => !fs.existsSync(file)) && Date.now() < deadline) await pause(fixturePollMs);
+    assert.ok(
+      ready.every((file) => fs.existsSync(file)),
+      'The fixture children must start before the leader is stopped.',
+    );
   } else {
     await pause(treeStartupMs);
   }
-  leader.kill();
-  await pause(200);
-  return { leaderPid: Number(leader.pid), startedAt };
+  assert.ok(leader.kill(), 'The fixture leader must still be running.');
+  await exited;
+  return { leaderPid: Number(leader.pid), startedAt, endedAt: new Date() };
 }
 
 test('killOrphanedDescendants stops the descendants of a process that is already gone', { skip }, async (context) => {
   const marker = `loadwise-orphans-${randomUUID()}`;
   context.after(() => stopMarked(marker));
-  const { leaderPid, startedAt } = await orphanTree(marker, [idleScript(marker), idleScript(marker)]);
-  assert.equal(markedProcessIds(marker).length, 2);
-  killOrphanedDescendants(leaderPid, startedAt, new Date(), nodeRoot);
+  const root = tempDirectory(context, 'loadwise-orphan-ready-');
+  const ready = [path.join(root, 'first'), path.join(root, 'second')];
+  const { leaderPid, startedAt, endedAt } = await orphanTree(
+    marker,
+    ready.map((file) => idleScript(marker, file)),
+    ready,
+  );
+  const pids = ready.map((file) => Number(fs.readFileSync(file, 'utf8')));
+  assert.deepEqual(new Set(markedProcessIds(marker)), new Set(pids));
+  const cleanup = killOrphanedDescendants(leaderPid, startedAt, endedAt, nodeRoot);
+  assert.equal(cleanup.status, 0, cleanup.error?.message ?? `Cleanup exited with signal ${cleanup.signal}.`);
   await pause(settleMs);
   assert.deepEqual(markedProcessIds(marker), []);
 });
@@ -84,10 +105,7 @@ test('the cleanup script also stops a child started after its first inventory', 
   const spawnerReady = path.join(root, 'spawner-ready');
   const trigger = path.join(root, 'spawn-child');
   const childReady = path.join(root, 'child-ready');
-  const lateChild = `const fs = require('node:fs');
-    fs.writeFileSync(${JSON.stringify(childReady + '.tmp')}, String(process.pid));
-    fs.renameSync(${JSON.stringify(childReady + '.tmp')}, ${JSON.stringify(childReady)});
-    ${idleScript(marker)}`;
+  const lateChild = idleScript(marker, childReady);
   const spawner = `/* ${marker} */ const fs = require('node:fs');
     const { spawn } = require('node:child_process');
     const timer = setInterval(() => {
@@ -97,8 +115,8 @@ test('the cleanup script also stops a child started after its first inventory', 
     }, ${fixturePollMs});
     fs.writeFileSync(${JSON.stringify(spawnerReady)}, '');
     setInterval(() => {}, 1000);`;
-  const { leaderPid, startedAt } = await orphanTree(marker, [spawner], spawnerReady);
-  const script = buildCleanupScript(leaderPid, startedAt, new Date(), nodeRoot);
+  const { leaderPid, startedAt, endedAt } = await orphanTree(marker, [spawner], [spawnerReady]);
+  const script = buildCleanupScript(leaderPid, startedAt, endedAt, nodeRoot);
   const quote = (value: string) => `'${value.replaceAll("'", "''")}'`;
   // The spawner must produce a running child after the inventory but before it is stopped.
   // Killing it during process creation can leave a process whose executable path Windows cannot verify.
@@ -157,10 +175,10 @@ test(
   async (context) => {
     const marker = `loadwise-orphans-${randomUUID()}`;
     context.after(() => stopMarked(marker));
-    const { leaderPid, startedAt } = await orphanTree(marker, [idleScript(marker)]);
+    const { leaderPid, startedAt, endedAt } = await orphanTree(marker, [idleScript(marker)]);
     const children = markedProcessIds(marker);
     assert.equal(children.length, 1);
-    killOrphanedDescendants(leaderPid, startedAt, new Date(), path.join(nodeRoot, 'not-the-git-root'));
+    killOrphanedDescendants(leaderPid, startedAt, endedAt, path.join(nodeRoot, 'not-the-git-root'));
     await pause(settleMs);
     assert.deepEqual(markedProcessIds(marker), children);
   },

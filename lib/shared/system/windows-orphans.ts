@@ -18,7 +18,7 @@ function findGitRoot(): string | undefined {
   return firstMatch ? gitRootFromExecutable(firstMatch.trim()) : undefined;
 }
 
-function killOrphanedDescendants(leaderPid: number, startedAt: Date, endedAt: Date, gitRoot: string): void {
+function killOrphanedDescendants(leaderPid: number, startedAt: Date, endedAt: Date, gitRoot: string) {
   const script = buildCleanupScript(leaderPid, startedAt, endedAt, gitRoot);
   const powershell = path.join(
     process.env.SystemRoot || 'C:\\Windows',
@@ -27,7 +27,7 @@ function killOrphanedDescendants(leaderPid: number, startedAt: Date, endedAt: Da
     'v1.0',
     'powershell.exe',
   );
-  spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
+  return spawnSync(powershell, ['-NoProfile', '-NonInteractive', '-Command', script], {
     stdio: 'ignore',
     windowsHide: true,
     timeout: cleanupTimeoutMs,
