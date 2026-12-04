@@ -113,3 +113,62 @@ test('a closure that calls a sink with a captured request value is traced', () =
   assertTraced(route('const input = String(req.query.id); const run = () => sink(input); run();'));
   assert.equal(traced(route('const input = clean(req.query.id); const run = () => sink(input); run();')), undefined);
 });
+
+test('an append in an uncalled function or before a reset leaves the array clean', () => {
+  const unused = route(
+    "const parts: string[] = []; function unused() { parts.push(String(req.query.id)); } sink(parts.join(''));",
+  );
+  assert.equal(traced(unused), undefined);
+  const cleared = route(
+    "const parts: string[] = []; parts.push(String(req.query.id)); parts.length = 0; sink(parts.join(''));",
+  );
+  assert.equal(traced(cleared), undefined);
+  const spliced = route(
+    "const parts: string[] = []; parts.push(String(req.query.id)); parts.splice(0); sink(parts.join(''));",
+  );
+  assert.equal(traced(spliced), undefined);
+  assertTraced(
+    route(
+      "const parts: string[] = []; parts.length = 0; const input = String(req.query.id); ['a'].forEach(() => parts.push(input)); sink(parts.join(','));",
+    ),
+  );
+});
+
+test('a field write in a nested class, a deferred arrow or before an overwrite leaves the field clean', () => {
+  const nested =
+    "class Box { value = 'ls'; constructor(raw: string) { class Inner { value = ''; constructor() { this.value = raw; } } } }";
+  assert.equal(traced(route('sink(new Box(String(req.query.id)).value);', nested)), undefined);
+  const deferred =
+    "class Box { value = 'ls'; update: () => void; constructor(raw: string) { this.update = () => { this.value = raw; }; } }";
+  assert.equal(traced(route('sink(new Box(String(req.query.id)).value);', deferred)), undefined);
+  const overwritten =
+    "class Box { value: string; constructor(raw: string, flag: boolean) { this.value = raw; this.value = 'ls'; if (flag) this.value = 'pwd'; } }";
+  assert.equal(traced(route('sink(new Box(String(req.query.id), true).value);', overwritten)), undefined);
+  const conditional =
+    "class Box { value: string; constructor(raw: string, flag: boolean) { this.value = 'ls'; if (flag) this.value = raw; } }";
+  assertTraced(route('sink(new Box(String(req.query.id), true).value);', conditional), 1);
+});
+
+test('a field written or escaped outside the class leaves the instance untraced', () => {
+  const box = 'class Box { constructor(public value: string) {} }';
+  assertTraced(route('const box = new Box(String(req.query.id)); sink(box.value);', box));
+  const written = route("const box = new Box(String(req.query.id)); box.value = 'ls'; sink(box.value);", box);
+  assert.equal(traced(written), undefined);
+  const destructured = route("const box = new Box(String(req.query.id)); [box.value] = ['ls']; sink(box.value);", box);
+  assert.equal(traced(destructured), undefined);
+  const escaped = route(
+    'const box = new Box(String(req.query.id)); reset(box); sink(box.value);',
+    `${box} declare function reset(target: Box): void;`,
+  );
+  assert.equal(traced(escaped), undefined);
+});
+
+test('a constructor field read by a closure resolves through the call that created it', () => {
+  const capture =
+    'class Box { value: string; constructor(value: string) { this.value = value; } } function capture(input: string) { const box = new Box(input); return () => box.value; }';
+  assert.equal(
+    traced(route("const safe = capture('fixed'); const other = capture(String(req.query.id)); sink(safe());", capture)),
+    undefined,
+  );
+  assertTraced(route('const read = capture(String(req.query.id)); sink(read());', capture), 2);
+});

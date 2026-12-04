@@ -366,7 +366,9 @@ function createTaint(program: ProgramAdapter): TaintApi {
     if (state.hops >= maxHops) return;
     const nextState = { ...state, hops: state.hops + 1 };
     const restFields = new Map<string, TaintResult>();
-    const calls = state.defaultCall?.fn === fn ? [state.defaultCall.call] : summaries.callSites(fn);
+    let pinned = state.defaultCall;
+    while (pinned && pinned.fn !== fn) pinned = pinned.outer;
+    const calls = pinned ? [pinned.call] : summaries.callSites(fn);
     for (const call of calls) {
       if (!hasArguments(call)) continue;
       if (parameter.dotDotDotToken) {
@@ -376,7 +378,9 @@ function createTaint(program: ProgramAdapter): TaintApi {
       const input = parameterInput(parameter, call.arguments[index], call, checker);
       const result = resolve(
         input,
-        input && input === parameter.initializer ? { ...nextState, defaultCall: { fn, call } } : nextState,
+        input && input === parameter.initializer
+          ? { ...nextState, defaultCall: { fn, call, outer: state.defaultCall } }
+          : nextState,
       );
       if (result?.taint || result?.container || result?.sourceKind === 'archive-entry')
         return { ...result, steps: [...result.steps, step(call), step(parameter)] };

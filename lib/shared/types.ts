@@ -398,11 +398,21 @@ export interface TaintInstance {
   creation: ts.NewExpression;
 }
 
+/**
+ * The call whose arguments `fn`'s parameters read, and the call it runs inside when that one is
+ * pinned too (a constructor run by the closure creator that `outer` names).
+ */
+export interface TaintDefaultCall {
+  fn: ts.Node;
+  call: ts.CallExpression | ts.NewExpression;
+  outer?: TaintDefaultCall;
+}
+
 export interface TaintState {
   sinkKind: SinkKind;
   hops: number;
   summary?: SummaryState;
-  defaultCall?: { fn: ts.Node; call: ts.CallExpression | ts.NewExpression };
+  defaultCall?: TaintDefaultCall;
   instance?: TaintInstance;
   /** A function whose own parameters a return summary already covered, so they read as clean. */
   closure?: ts.SignatureDeclaration;

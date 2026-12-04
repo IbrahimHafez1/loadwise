@@ -78,7 +78,12 @@ export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlo
   function resolveFieldInputs(inputs: readonly FieldInput[], instance: TaintInstance, state: TaintState) {
     for (const { expression, inConstructor } of inputs) {
       const inner = inConstructor
-        ? { ...state, instance, defaultCall: { fn: inConstructor, call: instance.creation } }
+        ? {
+            ...state,
+            instance,
+            // The outer pinned call keeps a closure creator's parameter reading its own call.
+            defaultCall: { fn: inConstructor, call: instance.creation, outer: state.defaultCall },
+          }
         : state;
       const result = partOf(resolve(expression, inner), true);
       if (result) return result;
@@ -103,7 +108,7 @@ export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlo
     const captured: TaintState = {
       ...state,
       closure: fn,
-      ...(creation ? { defaultCall: { fn: creator, call: creation } } : {}),
+      ...(creation ? { defaultCall: { fn: creator, call: creation, outer: state.defaultCall } } : {}),
     };
     return withStep(firstOf(returned, captured, true), call);
   }

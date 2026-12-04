@@ -3,42 +3,71 @@
 import { stripExpression as strip } from '../bindings.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { declarationOf } from './trace-nodes.js';
-import type { CallExpression, Identifier, Node, VariableDeclaration } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
 const appendingMethods = new Set(['push', 'unshift']);
+// Array methods that call their callback before returning, so an append inside it runs in place.
+const iteratingMethods = new Set(['forEach', 'map', 'flatMap', 'filter', 'find', 'findIndex', 'some', 'every']);
 
-const appendsByDeclaration = new WeakMap<VariableDeclaration, readonly CallExpression[]>();
+interface ArrayWrites {
+  appends: readonly CallExpression[];
+  /** `parts.length = 0`, `parts.splice(...)` or `parts = ...`: writes that can drop earlier appends. */
+  resets: readonly Node[];
+}
 
-function collectAppends(declaration: VariableDeclaration, checker: CheckerAdapter): readonly CallExpression[] {
-  const cached = appendsByDeclaration.get(declaration);
+const writesByDeclaration = new WeakMap<VariableDeclaration, ArrayWrites>();
+
+// A nested function runs where it is written only as the callback of an iterating array method.
+function runsInPlace(fn: Node): boolean {
+  const call = fn.parent;
+  if (!ts.isCallExpression(call) || !call.arguments.some((argument) => argument === fn)) return false;
+  const callee = strip(call.expression);
+  return ts.isPropertyAccessExpression(callee) && iteratingMethods.has(callee.name.text);
+}
+
+function collectWrites(declaration: VariableDeclaration, checker: CheckerAdapter): ArrayWrites {
+  const cached = writesByDeclaration.get(declaration);
   if (cached) return cached;
   const appends: CallExpression[] = [];
+  const resets: Node[] = [];
   const name = declaration.name;
   const scope = ts.findAncestor(declaration, (node: Node) => ts.isFunctionLike(node) || ts.isSourceFile(node));
-  if (scope && ts.isIdentifier(name)) {
+  const isArray = (node: Expression): boolean =>
+    ts.isIdentifier(name) &&
+    ts.isIdentifier(node) &&
+    node.text === name.text &&
+    declarationOf(node, checker) === declaration;
+  if (scope) {
     (function visit(node: Node): void {
+      if (node !== scope && ts.isFunctionLike(node) && !runsInPlace(node)) return;
       if (ts.isCallExpression(node)) {
         const callee = strip(node.expression);
+        if (ts.isPropertyAccessExpression(callee) && isArray(callee.expression)) {
+          if (appendingMethods.has(callee.name.text)) appends.push(node);
+          else if (callee.name.text === 'splice') resets.push(node);
+        }
+      }
+      if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)) {
+        const target = strip(node.left);
         if (
-          ts.isPropertyAccessExpression(callee) &&
-          appendingMethods.has(callee.name.text) &&
-          ts.isIdentifier(callee.expression) &&
-          callee.expression.text === name.text &&
-          declarationOf(callee.expression, checker) === declaration
+          isArray(target) ||
+          (ts.isPropertyAccessExpression(target) && target.name.text === 'length' && isArray(target.expression))
         )
-          appends.push(node);
+          resets.push(node);
       }
       ts.forEachChild(node, visit);
     })(scope);
   }
-  appendsByDeclaration.set(declaration, appends);
-  return appends;
+  const writes = { appends, resets };
+  writesByDeclaration.set(declaration, writes);
+  return writes;
 }
 
-// The append calls on an array-literal variable that come before `use` in source order. A later
-// append cannot reach the read except through a loop, which the join-after-loop shape does not
-// need.
+// The append calls on an array-literal variable that come before `use` in source order and after
+// any reset before it. A later append cannot reach the read except through a loop, which the
+// join-after-loop shape does not need; a reset, even a conditional one, may have dropped the
+// appends before it, so they are left untraced.
 export function appendsBefore(
   declaration: VariableDeclaration,
   use: Identifier,
@@ -46,5 +75,7 @@ export function appendsBefore(
 ): readonly CallExpression[] {
   const initializer = strip(declaration.initializer);
   if (!initializer || !ts.isArrayLiteralExpression(initializer)) return [];
-  return collectAppends(declaration, checker).filter((call) => call.end <= use.pos);
+  const { appends, resets } = collectWrites(declaration, checker);
+  const resetEnd = Math.max(0, ...resets.filter((reset) => reset.end <= use.pos).map((reset) => reset.end));
+  return appends.filter((call) => call.pos >= resetEnd && call.end <= use.pos);
 }
