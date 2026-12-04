@@ -47,6 +47,20 @@ function migrations(cwd: string, ...args: string[]) {
 }
 
 describe('loadwise rel migrations', { concurrency: true }, () => {
+  test('a Postgres driver next to a SQLite driver is checked as Postgres with a note', async (context) => {
+    const root = tempDirectory(context, 'loadwise-mixed-driver-migration-');
+    write(root, 'package.json', '{"dependencies":{"knex":"3","pg":"8","sqlite3":"5"}}');
+    write(root, 'migrations/1.sql', 'CREATE INDEX orders_user ON orders(user_id);\n');
+    const result = await migrations(root, '--json');
+    assert.equal(result.code, 1, result.stderr);
+    const findings: Finding[] = JSON.parse(result.stdout).findings;
+    assert.deepEqual(
+      findings.map((finding) => finding.ruleId),
+      ['migration-index-not-concurrent', 'migration-missing-lock-timeout'],
+    );
+    assert.match(result.stderr, /Checked migrations as postgres: .* Pass --dialect sqlite to check them as SQLite\./);
+  });
+
   test('SQLite reports unprotected rebuilds and unsupported syntax without PostgreSQL lock findings', async (context) => {
     const root = tempDirectory(context, 'loadwise-sqlite-migration-');
     const files = ['01-fresh.sql', '02-destructive.sql', '03-safe.sql', '04-filtered.sql', '05-unsupported.sql'];
