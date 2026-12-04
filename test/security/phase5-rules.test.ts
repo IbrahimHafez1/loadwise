@@ -495,6 +495,59 @@ test('CSRF credential consumers use only ordered middleware on the application m
   assert.deepEqual(check(['app.use(cookies());', "app.use('/api', mounted);"], 'app.test.ts'), []);
 });
 
+test('project middleware between the cookie parser and a mounted router keeps CSRF findings contextual', () => {
+  const route =
+    "router.post('/transfer', (req, res) => { const service = new AuthenticationService(); service.refresh(req.cookies.session); });";
+  const router = (middleware: string[] = []) =>
+    [
+      "import { Router } from 'express';",
+      "import { requireSameOrigin } from './guards.js';",
+      'const router = Router();',
+      'export default router;',
+      ...middleware,
+      route,
+    ].join('\n');
+  const guards = [
+    'export function requireSameOrigin(req: any, res: any, next: any) { next(); }',
+    'export const sameOrigin = () => requireSameOrigin;',
+  ].join('\n');
+  const check = (statements: string[], routerSource = router()) =>
+    withProgram(
+      routerSource,
+      {
+        'app.ts': [
+          "import express from 'express'; import cookies from 'cookie-parser'; import rateLimit from 'express-rate-limit';",
+          "import mounted from './main.js'; import { requireSameOrigin, sameOrigin } from './guards.js';",
+          'const app = express();',
+          'const guard = sameOrigin();',
+          'const limiter = rateLimit();',
+          ...statements,
+        ].join('\n'),
+        'guards.ts': guards,
+        'node_modules/express-rate-limit/index.d.ts':
+          'export default function rateLimit(): (req: any, res: any, next: any) => void;',
+      },
+      (program, file) =>
+        collectPhase5SecurityFindings(program, file)
+          .filter((finding) => finding.ruleId === 'express-cookie-auth-missing-csrf')
+          .map((finding) => [finding.line, Boolean(finding.contextualReason)]),
+    );
+  const mount = "app.use('/api', mounted);";
+  assert.deepEqual(check(['app.use(cookies());', mount]), [[5, false]]);
+  for (const middleware of [
+    'app.use(requireSameOrigin);',
+    'app.use(sameOrigin());',
+    'app.use(guard);',
+    "app.use('/api', [requireSameOrigin]);",
+  ]) {
+    assert.deepEqual(check(['app.use(cookies());', middleware, mount]), [[5, true]], middleware);
+  }
+  for (const middleware of ['app.use(express.json());', 'app.use(limiter);', "app.use('/other', requireSameOrigin);"]) {
+    assert.deepEqual(check(['app.use(cookies());', middleware, mount]), [[5, false]], middleware);
+  }
+  assert.deepEqual(check(['app.use(cookies());', mount], router(['router.use(requireSameOrigin);'])), [[6, true]]);
+});
+
 test('cookie credential consumers inherit an ordered parser through a mounted router factory', () => {
   const source = (inside = '', returned = 'router') =>
     [

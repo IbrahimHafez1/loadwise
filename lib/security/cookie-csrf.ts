@@ -102,7 +102,8 @@ type MiddlewareKind = 'cookie' | 'csrf' | 'strict';
 
 interface Mount {
   prefix: string;
-  kind: MiddlewareKind | 'csrf-plugin' | 'terminal';
+  /** `custom` is project-local middleware that may verify requests, such as an Origin check. */
+  kind: MiddlewareKind | 'csrf-plugin' | 'terminal' | 'custom';
   /** A route handler answers only its own path, not the paths below it. */
   exact?: boolean;
 }
@@ -422,6 +423,36 @@ function parentCookieScope(router: VariableDeclaration, route: string, context: 
   });
 }
 
+// Bounds the `const guard = sameOrigin()` chain followed from a mounted middleware.
+const maxMiddlewareAliasDepth = 2;
+
+// A non-inline middleware declared in the project, such as `app.use(requireSameOrigin)` or
+// `app.use(sameOrigin())`. Its checks are not read, so it may be a hand-written CSRF defence.
+// Package middleware (`express.json()`, `rateLimit()`) and routers created by Express are not.
+function isProjectMiddleware(argument: Expression, context: SecurityRuleContext, depth = 0): boolean {
+  const value = unwrapExpression(argument);
+  if (ts.isArrayLiteralExpression(value))
+    return value.elements.some((element) => isProjectMiddleware(element, context, depth));
+  if (depth > 0 && (ts.isArrowFunction(value) || ts.isFunctionExpression(value))) return true;
+  const reference = unwrapExpression(ts.isCallExpression(value) ? value.expression : value);
+  if (!ts.isIdentifier(reference) || importedRouter(reference, context)) return false;
+  const symbol = context.checker.getSymbolAtLocation(reference);
+  if (!symbol) return false;
+  const imported = symbol.declarations?.some(
+    (declaration) => ts.isImportClause(declaration) || ts.isImportSpecifier(declaration),
+  );
+  const declaration = (imported ? context.checker.getAliasedSymbol(symbol) : symbol).declarations?.[0];
+  if (!declaration || !isProjectSource(declaration.getSourceFile())) return false;
+  if (ts.isVariableDeclaration(declaration))
+    return (
+      declaration.initializer !== undefined &&
+      depth < maxMiddlewareAliasDepth &&
+      isProjectMiddleware(declaration.initializer, context, depth + 1)
+    );
+  // A factory that returns a router mounts routes, which `mountedFactories` follows instead.
+  return ts.isFunctionDeclaration(declaration) && !returnedRouter(declaration, context.checker);
+}
+
 function isRouterCsrfProtection(value: Expression, router: VariableDeclaration, context: SecurityRuleContext) {
   const hook = unwrapExpression(value);
   return (
@@ -460,11 +491,11 @@ function mountedMiddleware(
   const prefix = scoped ? first.text.replace(/\/$/, '') || '/' : '/';
   // A mount path that is not a string literal cannot be matched, so it adds no cookie scope.
   const pathUnknown = !scoped && middlewareKinds(first, context).length === 0;
-  return call.arguments.slice(scoped ? 1 : 0).flatMap((argument) =>
-    middlewareKinds(argument, context)
-      .filter((kind) => kind === 'csrf' || !pathUnknown)
-      .map((kind) => ({ kind, prefix })),
-  );
+  return call.arguments.slice(scoped ? 1 : 0).flatMap((argument): Mount[] => {
+    const kinds = middlewareKinds(argument, context);
+    if (!kinds.length && isProjectMiddleware(argument, context)) return [{ kind: 'custom', prefix }];
+    return kinds.filter((kind) => kind === 'csrf' || !pathUnknown).map((kind) => ({ kind, prefix }));
+  });
 }
 
 function fastifyHook(call: CallExpression, router: VariableDeclaration, context: SecurityRuleContext) {
@@ -538,11 +569,13 @@ function checkRegistration(
   }
   const path = call.arguments[0];
   if (!path || !ts.isStringLiteralLike(path)) return;
-  const kinds = new Set(
-    existing
-      .filter(({ prefix }) => prefix === '/' || path.text === prefix || path.text.startsWith(prefix + '/'))
-      .map(({ kind }) => kind),
+  const applicable = existing.filter(
+    ({ prefix }) => prefix === '/' || path.text === prefix || path.text.startsWith(prefix + '/'),
   );
+  // Project middleware keeps a route contextual, as before cross-file mounts were followed, without
+  // changing what the recognized middleware in the same file proves.
+  const customMiddleware = applicable.some(({ kind }) => kind === 'custom');
+  const kinds = new Set(applicable.filter(({ kind }) => kind !== 'custom').map(({ kind }) => kind));
   for (const argument of call.arguments.slice(1)) {
     for (const kind of middlewareKinds(argument, context)) kinds.add(kind);
     if (endsChain(argument)) break;
@@ -562,7 +595,7 @@ function checkRegistration(
       'express-cookie-auth-missing-csrf',
       'This state-changing route can use an incoming cookie credential or session identity. Check for CSRF protection before the handler changes state.',
       // A router with no recognized mount may be protected by the app that mounts it.
-      kinds.size === 0 && !parentCookieScope(app, path.text, context)
+      kinds.size === 0 && (customMiddleware || !parentCookieScope(app, path.text, context))
         ? 'A parent app, gateway or custom middleware may verify requests before this route.'
         : undefined,
     );
