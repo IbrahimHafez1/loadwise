@@ -317,7 +317,7 @@ function isPublishedValue(value: Node): boolean {
 // The local binding an export-list entry names: the specifier's own symbol is an alias.
 function exportedLocal(reference: Node, checker: CheckerAdapter) {
   const symbol = checker.getSymbolAtLocation(reference);
-  return symbol && !symbol.valueDeclaration ? checker.getAliasedSymbol(symbol) : symbol;
+  return symbol && symbol.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(symbol) : symbol;
 }
 
 // Whether a reference to the handler's name exports or registers it in its own file.

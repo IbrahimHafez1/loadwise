@@ -180,6 +180,11 @@ test('an export list naming an unrelated top-level binding does not export a nes
     'export { show };',
   ].join('\n');
   assert.deepEqual(taintedLines('routes/users.ts', body), []);
+  // A type-only export of a same-named type alias resolves to a non-alias symbol and must not throw.
+  const typeExport = body
+    .replace('const show = 1;', 'type show = string;')
+    .replace('export { show };', 'export type { show as Show };');
+  assert.deepEqual(taintedLines('routes/users.ts', typeExport), []);
 });
 
 test('Koa middleware exported through CommonJS, export lists or default exports is request data', () => {
