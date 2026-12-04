@@ -335,7 +335,8 @@ export type SinkKind =
   | 'header'
   | 'proto-key'
   | 'mass-assignment'
-  | 'template';
+  | 'template'
+  | 'trust-boundary';
 
 /** One hop of a trace from the source to the sink. */
 export interface TraceStep {

@@ -291,9 +291,132 @@ function checkSessionCall(call: CallExpression, context: SecurityRuleContext) {
   report(flagged.node, context, assess(flagged.options, { httpOnlyDefault: true, scriptReadable: false }));
 }
 
+// `cookie.stringifySetCookie({ name, value, ...flags })` (cookie v1) states the flags in one object.
+function checkStringifySetCookie(call: CallExpression, context: SecurityRuleContext) {
+  const callee = unwrap(call.expression);
+  const called = ts.isPropertyAccessExpression(callee) ? callee.name.text : ts.isIdentifier(callee) ? callee.text : '';
+  if (called !== 'stringifySetCookie') return;
+  const info = context.libraryCall(call);
+  if (info?.module !== 'cookie' || (info.method ?? info.exported) !== 'stringifySetCookie') return;
+  const options = objectLiteralOf(call.arguments[0], context.checker);
+  if (!options || !isFullyLiteral(options)) return;
+  const name = findProperty(options, 'name')?.value;
+  const value = findProperty(options, 'value')?.value;
+  if (!name || !value || !isSensitiveCookie(name, value) || isClearingCookie(value, options)) return;
+  const scriptReadable =
+    scriptReadableNamePattern.test(nameOf(name)) ||
+    isScriptReadableMetadataCookie(name, value, options, context.checker);
+  report(callee, context, assess(options, { httpOnlyDefault: false, scriptReadable }));
+}
+
+const setCookieWriters = new Set(['setHeader', 'set', 'header', 'append', 'appendHeader']);
+const koaContextNames = new Set(['ctx', 'context']);
+const clearingAttributePattern = /;\s*(?:max-age\s*=\s*(?:0|-\d+)\s*(?:;|$)|expires\s*=\s*thu,\s*0?1 jan 1970)/i;
+
+// The pieces of `'sid=' + id + '; HttpOnly'` or a template: literal text, or undefined for a value.
+function stringPieces(expression: Expression): (string | undefined)[] {
+  const node = unwrap(expression);
+  if (ts.isStringLiteralLike(node)) return [node.text];
+  if (ts.isBinaryExpression(node) && node.operatorToken.kind === ts.SyntaxKind.PlusToken)
+    return [...stringPieces(node.left), ...stringPieces(node.right)];
+  if (ts.isTemplateExpression(node))
+    return [node.head.text, ...node.templateSpans.flatMap((span) => [undefined, span.literal.text])];
+  return [undefined];
+}
+
+interface HeaderCookie {
+  name: string;
+  attributes: string;
+  empty: boolean;
+}
+
+// A hand-built cookie whose name and attributes are all literal text; undefined when any attribute
+// could come from a variable. A second value carries attributes whatever literal text precedes it
+// (`'sid=' + id + flags`, `'sid=' + id + '-' + flags` with `flags = '; HttpOnly'`).
+function headerCookie(expression: Expression): HeaderCookie | undefined {
+  const [first, ...rest] = stringPieces(expression);
+  const nameEnd = first?.indexOf('=') ?? -1;
+  if (first === undefined || nameEnd <= 0) return;
+  let text = first;
+  let attributesStarted = first.includes(';');
+  let afterValue = false;
+  for (const piece of rest) {
+    if (piece === undefined) {
+      if (attributesStarted || afterValue) return;
+      text += '\u0000';
+      afterValue = true;
+      continue;
+    }
+    text += piece;
+    attributesStarted ||= piece.includes(';');
+  }
+  const valueEnd = text.indexOf(';');
+  const value = text.slice(nameEnd + 1, valueEnd < 0 ? undefined : valueEnd);
+  return {
+    name: first.slice(0, nameEnd).trim(),
+    attributes: valueEnd < 0 ? '' : text.slice(valueEnd),
+    empty: value.trim() === '' || value.trim() === '""',
+  };
+}
+
+function assessHeader(attributes: string, scriptReadable: boolean): CookieAssessment {
+  const has = (pattern: RegExp) => pattern.test(attributes);
+  const missing: string[] = [];
+  const httpOnly = has(/;\s*httponly\s*(?:;|$)/i);
+  if (!scriptReadable && !httpOnly) missing.push('httpOnly');
+  if (!has(/;\s*secure\s*(?:;|$)/i)) missing.push('secure');
+  if (!has(/;\s*samesite\s*=/i)) missing.push('sameSite');
+  return { missing, definite: !scriptReadable && !httpOnly };
+}
+
+function checkHeaderCookie(node: Node, value: Expression, context: SecurityRuleContext) {
+  const cookie = headerCookie(value);
+  if (!cookie || cookie.empty || clearingAttributePattern.test(cookie.attributes)) return;
+  if (!sensitiveNamePattern.test(cookie.name)) return;
+  report(node, context, assessHeader(cookie.attributes, scriptReadableNamePattern.test(cookie.name)));
+}
+
+function checkHeaderValue(node: Node, value: Expression, context: SecurityRuleContext) {
+  const values = unwrap(value);
+  if (!ts.isArrayLiteralExpression(values)) return checkHeaderCookie(node, value, context);
+  for (const element of values.elements) checkHeaderCookie(node, element, context);
+}
+
+function isSetCookieName(expression: Expression | undefined) {
+  const node = unwrap(expression);
+  return Boolean(node && ts.isStringLiteralLike(node) && node.text.toLowerCase() === 'set-cookie');
+}
+
+// `res.setHeader('Set-Cookie', 'sid=' + id + '; HttpOnly')`, `ctx.set(...)`, `reply.header(...)` and
+// `res.writeHead(200, { 'Set-Cookie': ... })`.
+function checkSetCookieHeader(call: CallExpression, context: SecurityRuleContext) {
+  const callee = unwrap(call.expression);
+  if (!ts.isPropertyAccessExpression(callee)) return;
+  const root = chainRootName(callee.expression) ?? '';
+  if (!responseNames.has(root) && !koaContextNames.has(root)) return;
+  const method = callee.name.text;
+  if (setCookieWriters.has(method) && isSetCookieName(call.arguments[0]) && call.arguments[1]) {
+    checkHeaderValue(callee.name, call.arguments[1], context);
+    return;
+  }
+  if (method !== 'writeHead') return;
+  const headers = objectLiteralOf(call.arguments[call.arguments.length - 1], context.checker);
+  // A spread or computed key could replace the Set-Cookie header; the last literal one wins otherwise.
+  const overridable = headers?.properties.some(
+    (property) => ts.isSpreadAssignment(property) || (property.name && ts.isComputedPropertyName(property.name)),
+  );
+  if (overridable) return;
+  const header = headers?.properties.findLast(
+    (property) => ts.isPropertyAssignment(property) && propertyNameOf(property.name).toLowerCase() === 'set-cookie',
+  );
+  if (header && ts.isPropertyAssignment(header)) checkHeaderValue(callee.name, header.initializer, context);
+}
+
 function checkCall(call: CallExpression, context: SecurityRuleContext) {
   checkCookieCall(call, context);
   checkSessionCall(call, context);
+  checkStringifySetCookie(call, context);
+  checkSetCookieHeader(call, context);
 }
 
 export { checkCall };

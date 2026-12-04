@@ -108,6 +108,10 @@ const examples: RuleExamples = {
     "nunjucks.configure('views', { autoescape: true });\nswig.setDefaults({ autoescape: true });",
     "Leave escaping on and mark a trusted value with the engine's safe filter or triple braces, one value at a time.",
   ],
+  'trust-boundary-violation': [
+    'const banner = String(req.body.banner);\nif (!/^[\\w .,!-]{1,120}$/.test(banner)) return res.status(400).end();\nreq.app.locals.banner = banner;',
+    'Validate request data before it becomes shared state, or keep it in res.locals or the user session.',
+  ],
   'vue-v-html-unsanitized': [
     "h('div', { innerHTML: DOMPurify.sanitize(html) })",
     'Sanitize first, or use text children.',

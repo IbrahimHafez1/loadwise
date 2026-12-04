@@ -15,10 +15,16 @@ const shellSyntax = ' \t\r\n\v\f;&|`$()<>\\\'"*?[]{}~!#^';
 const ldapFilterSyntax = '*()\\\0';
 // Calls and template literals in evaluated code.
 const codeSyntax = '()`';
-const sinkSyntax: Partial<Record<SinkKind, string>> = { shell: shellSyntax, ldap: ldapFilterSyntax, code: codeSyntax };
+// A value stored in application-wide state has no syntax: any readable anchored allowlist bounds it.
+const sinkSyntax: Partial<Record<SinkKind, string>> = {
+  shell: shellSyntax,
+  ldap: ldapFilterSyntax,
+  code: codeSyntax,
+  'trust-boundary': '',
+};
 // Sinks whose listed syntax is complete, so a single class that leaves it out closes the value even
 // with a dot or a space. Evaluated code has more syntax than its list (property access, operators).
-const singleClassSinks = new Set<SinkKind>(['shell', 'ldap']);
+const singleClassSinks = new Set<SinkKind>(['shell', 'ldap', 'trust-boundary']);
 
 // `^[class]+$`, `^[class]*$` or `^[class]{n,m}$`, with no flag other than `i`.
 const singleClassPattern = /^\/\^\[([^\]^][^\]]*)\](?:[+*]|\{\d+(?:,\d*)?\})\$\/i?$/;
@@ -132,12 +138,12 @@ function sourceAllows(source: string, forbidden: string): boolean | undefined {
 
 /**
  * Whether an allowlist pattern closes the value for `sinkKind`: a closed anchored pattern, and for a
- * sink with listed syntax, one that can match none of that syntax (for shell and LDAP sinks, also a
- * single class the closed check rejects).
+ * sink with listed syntax, one that can match none of that syntax (for shell, LDAP and trust-boundary
+ * sinks, also a single class the closed check rejects).
  */
 function closesForSink(node: Expression, sinkKind: SinkKind | undefined, checker: CheckerAdapter): boolean {
   const forbidden = sinkKind && sinkSyntax[sinkKind];
-  if (!forbidden) return isClosedAnchoredRegex(node, checker);
+  if (!sinkKind || forbidden === undefined) return isClosedAnchoredRegex(node, checker);
   let pattern = unwrapExpression(node);
   if (ts.isIdentifier(pattern)) pattern = constInitializer(pattern, checker) ?? pattern;
   if (!ts.isRegularExpressionLiteral(pattern)) return false;

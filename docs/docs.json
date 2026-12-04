@@ -454,10 +454,12 @@
                   "rules/security/template-injection",
                   "rules/security/template-raw-html-binding",
                   "rules/security/tls-verification-disabled",
+                  "rules/security/trust-boundary-violation",
                   "rules/security/typeorm-dynamic-query-text",
                   "rules/security/upload-client-filename",
                   "rules/security/vm-sandbox-escape",
                   "rules/security/vue-v-html-unsanitized",
+                  "rules/security/weak-hash",
                   "rules/security/weak-password-hash",
                   "rules/security/webhook-body-without-verification",
                   "rules/security/xml-external-entities",
@@ -1957,6 +1959,10 @@
       "destination": "/rules/security/tls-verification-disabled"
     },
     {
+      "source": "/rules/trust-boundary-violation",
+      "destination": "/rules/security/trust-boundary-violation"
+    },
+    {
       "source": "/rules/ts-suppression-without-reason",
       "destination": "/rules/maintainability/ts-suppression-without-reason"
     },
@@ -2059,6 +2065,10 @@
     {
       "source": "/rules/vue-watch-missing-cleanup",
       "destination": "/rules/performance/vue-watch-missing-cleanup"
+    },
+    {
+      "source": "/rules/weak-hash",
+      "destination": "/rules/security/weak-hash"
     },
     {
       "source": "/rules/weak-password-hash",

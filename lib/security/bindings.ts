@@ -363,4 +363,12 @@ function libraryCall(
   if (method && uniqueMethodNames.has(method)) return { module: undefined, exported: undefined, method, tier: 'name' };
 }
 
-export { stripExpression, libraryCall, importedFrom, declaredTypeImport, declaredPropertyTypeImport, moduleName };
+export {
+  stripExpression,
+  libraryCall,
+  importedFrom,
+  declaredTypeImport,
+  declaredPropertyTypeImport,
+  declaringModule,
+  moduleName,
+};
