@@ -13,6 +13,8 @@ From 0.9.0, the release workflow built the editor packages (`loadwise-<version>-
 gh attestation verify loadwise-<version>-linux-x64.vsix --bundle loadwise-<version>.sigstore.json -R IbrahimHafez1/loadwise
 ```
 
+These releases also carry `loadwise-<version>.intoto.jsonl`, which holds the same signed provenance as the bundle's DSSE envelope, one per line, in the layout SLSA tooling and OpenSSF Scorecard look for. Verify with the `.sigstore.json` bundle; the `.intoto.jsonl` file leaves out the certificate and transparency log entry needed to check the signature.
+
 The bundle does not cover the npm package of these releases. The workflow publishes it with npm provenance instead, so check it in a project that installed it:
 
 ```sh
