@@ -1135,6 +1135,9 @@ test('an exited performance watcher falls back to full scans and restarts after 
   assert.ok(client.logs().some((log) => log.includes('Falling back to full rescans')));
   assert.equal(isRunning(failedPid), false);
   assert.equal(watchRuns(), 1);
+  // Windows can hand the exited watcher's pid to the next process, so a restart is proven by the
+  // fixture writing the pid file again, not by a different number.
+  fs.rmSync(path.join(workspace.reports, 'watch.pid'));
 
   writeReport(workspace, 'perf.json', [finding('filter-for-existence')]);
   client.notify('workspace/didChangeWatchedFiles', { changes: [{ uri: ordersUri, type: 2 }] });
@@ -1148,7 +1151,6 @@ test('an exited performance watcher falls back to full scans and restarts after 
   });
   await until(() => diagnostic() === 'offset-limit-pagination', 'fresh watcher diagnostics after the config change');
   const healthyPid = watcherPid();
-  assert.notEqual(healthyPid, failedPid);
   assert.equal(watchRuns(), 2);
   assert.ok(isRunning(healthyPid));
 
@@ -1915,6 +1917,13 @@ test('an all-folder severity change sends one lens refresh for the final combine
     () => folders.every((folder) => client.diagnostics.get(fileUri(folder, 'orders.ts'))?.length === 4),
     'all scans',
   );
+  // The last diagnostics arrive before the other checkers finish, and the refresh held back for the
+  // running scan goes out when it ends. Count refreshes only once that final one has been sent.
+  const progressCount = (kind: string) =>
+    client.notifications.filter(
+      ({ method, params }) => method === '$/progress' && JSON.stringify(params).includes(`"kind":"${kind}"`),
+    ).length;
+  await until(() => progressCount('begin') > 0 && progressCount('begin') === progressCount('end'), 'every scan to end');
   const refreshes = () => client.serverRequests.filter((item) => item.method === 'workspace/codeLens/refresh').length;
   const before = refreshes();
   client.notify('workspace/didChangeConfiguration', {
