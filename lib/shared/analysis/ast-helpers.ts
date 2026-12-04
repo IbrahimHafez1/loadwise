@@ -2,16 +2,19 @@
 // trees from both the bundled and the native compiler; trees parsed directly with bundled TypeScript
 // (the maintainability site fixes) need their own copies.
 import { ts } from '../../performance/engine/compiler.js';
+import { isUnshadowedGlobal } from './ast-semantics.js';
 import type {
   DoStatement,
   Expression,
   ForInStatement,
   ForOfStatement,
   ForStatement,
+  Identifier,
   Node,
   WhileStatement,
 } from 'typescript';
 import type { MethodCall } from '../../performance/types/method-call.js';
+import type { CheckerAdapter } from '../types.js';
 
 type LoopStatement = ForStatement | ForInStatement | ForOfStatement | WhileStatement | DoStatement;
 
@@ -43,5 +46,10 @@ function isAsyncFunction(node: Node): boolean {
   );
 }
 
+// Without the checker, which site fixes do not have, the name alone decides.
+function isGlobalNamed(identifier: Identifier, name: string, checker: CheckerAdapter | undefined): boolean {
+  return checker ? isUnshadowedGlobal(identifier, name, checker) : identifier.text === name;
+}
+
 export type { LoopStatement };
-export { isAsyncFunction, isLoopStatement, isMemberCall, withoutParentheses };
+export { isAsyncFunction, isGlobalNamed, isLoopStatement, isMemberCall, withoutParentheses };

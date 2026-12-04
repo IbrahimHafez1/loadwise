@@ -7,14 +7,13 @@ import {
   isNegatedEquality,
   withoutParentheses,
 } from './source-helpers.js';
-import { isUnshadowedGlobal, staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
 import type {
   BinaryExpression,
   CompilerOptions,
   ElementAccessExpression,
   Expression,
   ForStatement,
-  Identifier,
   Node,
   SourceFile,
   Statement,
@@ -22,6 +21,7 @@ import type {
 } from 'typescript';
 import type { CheckerAdapter, Finding } from '../shared/types.js';
 import { normalizeSlashes } from '../shared/system/posix-path.js';
+import { isGlobalNamed } from '../shared/analysis/ast-helpers.js';
 
 // The compiler only reports comparison mistakes in JavaScript when checking is switched on for the file.
 const javascriptFile = /\.(?:[cm]?js|jsx)$/i;
@@ -107,17 +107,12 @@ function assignmentInCondition(node: Node): Hit | undefined {
 
 // --- nan-comparison ---
 
-// Without the checker, which the site fix does not have, the name alone decides.
-function isGlobal(identifier: Identifier, name: string, checker: CheckerAdapter | undefined): boolean {
-  return checker ? isUnshadowedGlobal(identifier, name, checker) : identifier.text === name;
-}
-
 function isNanReference(expression: Expression, checker: CheckerAdapter | undefined): boolean {
   const value = unwrapExpression(expression);
-  if (ts.isIdentifier(value)) return isGlobal(value, 'NaN', checker);
+  if (ts.isIdentifier(value)) return isGlobalNamed(value, 'NaN', checker);
   if (!ts.isPropertyAccessExpression(value) && !ts.isElementAccessExpression(value)) return false;
   const owner = unwrapExpression(value.expression);
-  return staticMemberName(value) === 'NaN' && ts.isIdentifier(owner) && isGlobal(owner, 'Number', checker);
+  return staticMemberName(value) === 'NaN' && ts.isIdentifier(owner) && isGlobalNamed(owner, 'Number', checker);
 }
 
 // Which sides of an equality comparison are NaN, or undefined when it is no comparison with NaN.
