@@ -1092,8 +1092,8 @@
     "ruleId": "ssrf-redirect-bypass",
     "file": "apps/api/v2/src/modules/conferencing/services/zoom-video.service.ts",
     "line": 65,
-    "verdict": "fp",
-    "note": "The token request uses a fixed Zoom HTTPS origin and fixed token endpoint. Interpolations populate query values."
+    "verdict": "tp",
+    "note": "The code comes from the public OAuth callback (@Query code) and is interpolated into the token URL without encoding. A caller with any valid state can send code=x%26redirect_uri%3Dhttps%3A%2F%2Fattacker.example and add query fields to a request that follows redirects. Encoding the value leaves only the contextual fixed-endpoint case."
   },
   {
     "pillar": "sec",
@@ -1156,8 +1156,8 @@
     "ruleId": "ssrf-redirect-bypass",
     "file": "packages/app-store/zoomvideo/api/callback.ts",
     "line": 19,
-    "verdict": "fp",
-    "note": "Zoom’s HTTPS authority and token endpoint are fixed. Callback and configuration values populate the query string."
+    "verdict": "tp",
+    "note": "The callback reads code from req.query and interpolates it into the token URL without encoding. A request with code=x%26redirect_uri%3Dhttps%3A%2F%2Fattacker.example injects extra query fields into a fetch that follows redirects. Encoding the value leaves only the contextual fixed-endpoint case."
   },
   {
     "pillar": "sec",

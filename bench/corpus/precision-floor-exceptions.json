@@ -1,6 +1,1 @@
-[
-  {
-    "rule": "sec/ssrf-redirect-bypass",
-    "reason": "Precision 0.6667 (6 TP, 3 FP) at the 2026-12-04 rescore. Query-only requests to a fixed origin whose redirect-like fields are fixed values (literals, fixed templates, imported constants) and whose fetch options cannot change the destination are contextual, which covers the giphy and basecamp3 labels. The remaining FPs are the two Zoom token exchanges, which interpolate the OAuth code into the query without encoding, and the novu CLI tarball download, whose path segments vary under a fixed codeload.github.com origin. The rule's own tests keep both shapes at the default level on purpose: an unencoded value can inject extra query fields such as a redirect target, and a request-chosen path on a fixed host can reach an open redirect. Only knowledge of the specific endpoint separates these labels from real hits. Raise precision or relabel, then remove this entry."
-  }
-]
+[]
