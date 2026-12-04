@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { errorCode } from '../../../lib/shared/system/error-code.js';
 import { gitOutputOrThrow, runGit } from '../../../lib/shared/system/git.js';
 
 const gitNotARepositoryStatus = 128;
@@ -57,10 +58,10 @@ test('runGit writes input to stdin', (t) => {
 test('runGit fails with an error when output exceeds maxBuffer', (t) => {
   const repository = temporaryRepository(t);
   const result = runGit(repository, ['hash-object', '--stdin'], { input: 'hello\n', maxBuffer: 4 });
+  // git can exit cleanly before Node stops it, so the exit status is racy; the buffer error is not.
   assert.equal(result.ok, false);
-  assert.equal(result.status, null);
   assert.equal(result.notFound, false);
-  assert.ok(result.error);
+  assert.equal(errorCode(result.error), 'ENOBUFS');
 });
 
 test('runGit marks a missing git binary as notFound with empty output', (t) => {
@@ -90,6 +91,18 @@ test('gitOutputOrThrow throws with the command and stderr when git fails', (t) =
     () => gitOutputOrThrow(repository, ['rev-parse', '--verify', 'no-such-ref']),
     /Command failed: git rev-parse --verify no-such-ref\nfatal: /,
   );
+});
+
+test('gitOutputOrThrow keeps the exit status and output on the thrown error', (t) => {
+  const repository = temporaryRepository(t);
+  const noMatchStatus = 1;
+  fs.writeFileSync(path.join(repository, 'file.txt'), 'text\n');
+  assert.ok(runGit(repository, ['add', 'file.txt']).ok);
+  assert.throws(() => gitOutputOrThrow(repository, ['grep', '--cached', '-l', 'absent']), {
+    status: noMatchStatus,
+    stdout: '',
+    stderr: '',
+  });
 });
 
 test('gitOutputOrThrow rethrows the spawn error', (t) => {

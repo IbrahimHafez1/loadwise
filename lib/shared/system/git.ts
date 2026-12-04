@@ -55,7 +55,11 @@ function runGit(directory: string, args: readonly string[], options: GitRunOptio
 function gitOutputOrThrow(directory: string, args: readonly string[], options: GitRunOptions = {}): string {
   const result = runGit(directory, args, options);
   if (result.error) throw result.error;
-  if (!result.ok) throw new Error(`Command failed: git ${args.join(' ')}\n${result.stderr}`);
+  if (!result.ok) {
+    // Callers tell outcomes apart by these fields, as on an `execFileSync` error (git grep exits 1 for no match).
+    const { status, stdout, stderr } = result;
+    throw Object.assign(new Error(`Command failed: git ${args.join(' ')}\n${stderr}`), { status, stdout, stderr });
+  }
   return result.stdout;
 }
 
