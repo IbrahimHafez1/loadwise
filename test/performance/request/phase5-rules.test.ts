@@ -1010,6 +1010,48 @@ test('node-event-listener-leak distinguishes fixed registration lists from repea
   assert.equal(listenerFindings(exposed).length, 1);
 });
 
+test('node-event-listener-leak distinguishes a class calling its own registry method from an emitter', () => {
+  const listenerFindings = (source: string) => findingsFor(source, 'node-event-listener-leak');
+  const loop = `for (const name of names) { this.addListener(name, () => {}); }`;
+  const ownRegistry = `export class HookHandler {
+    #listeners = new Map<string, Array<() => void>>();
+    addListener(name: string, listener: () => void): () => void {
+      this.#listeners.set(name, [...(this.#listeners.get(name) ?? []), listener]);
+      return () => this.#listeners.delete(name);
+    }
+    addListeners(names: string[]) { ${loop} }
+  }`;
+  assert.equal(listenerFindings(ownRegistry).length, 0);
+  const ownRegistryViaArrow = ownRegistry.replace(loop, `names.forEach((name) => this.addListener(name, () => {}));`);
+  assert.equal(listenerFindings(ownRegistryViaArrow).length, 0);
+
+  const emitterSubclass = `import { EventEmitter } from 'node:events';
+  export class Bus extends EventEmitter {
+    override addListener(name: string, listener: () => void) { return super.addListener(name, listener); }
+    addListeners(names: string[]) { ${loop} }
+  }`;
+  assert.equal(listenerFindings(emitterSubclass).length, 1);
+
+  const inheritedOnly = `declare class Emitter { addListener(name: string, listener: () => void): void }
+  export class Bus extends Emitter { addListeners(names: string[]) { ${loop} } }`;
+  assert.equal(listenerFindings(inheritedOnly).length, 1);
+
+  const staticMismatch = `export class Registry {
+    static addListener(name: string, listener: () => void) {}
+    declare addListener: (name: string, listener: () => void) => void;
+    addListeners(names: string[]) { ${loop} }
+  }`;
+  assert.equal(listenerFindings(staticMismatch).length, 1);
+
+  const fieldEmitter = `declare const emitter: { addListener(name: string, listener: () => void): void };
+  export class Registry {
+    emitter = emitter;
+    addListener(name: string, listener: () => void) {}
+    addListeners(names: string[]) { for (const name of names) { this.emitter.addListener(name, () => {}); } }
+  }`;
+  assert.equal(listenerFindings(fieldEmitter).length, 1);
+});
+
 test('node-event-listener-leak keeps findings when a sibling script can mutate a global list', () => {
   const setup = `declare const emitter: { on(event: string, listener: () => void): void };`;
   const list = `const signals = ['start', 'stop'];`;
