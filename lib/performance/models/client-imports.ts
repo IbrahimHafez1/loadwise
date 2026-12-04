@@ -176,6 +176,14 @@ function assignedValue(target: Expression): Expression | undefined {
   return parent.left === target ? parent.right : undefined;
 }
 
+function recordWrite(written: WrittenValues, declarations: readonly Node[], value: Expression | undefined): void {
+  for (const declaration of declarations) {
+    const values = written.get(declaration);
+    if (values) values.push(value);
+    else written.set(declaration, [value]);
+  }
+}
+
 function collectWrittenValues(source: SourceFile, checker: CheckerAdapter): WrittenValues {
   const written: WrittenValues = new WeakMap();
   const pending: Node[] = [source];
@@ -185,12 +193,7 @@ function collectWrittenValues(source: SourceFile, checker: CheckerAdapter): Writ
       const symbol = ts.isShorthandPropertyAssignment(node.parent)
         ? checker.getShorthandAssignmentValueSymbol(node.parent)
         : checker.getSymbolAtLocation(target);
-      const value = assignedValue(node);
-      for (const declaration of symbol?.declarations ?? []) {
-        const values = written.get(declaration);
-        if (values) values.push(value);
-        else written.set(declaration, [value]);
-      }
+      recordWrite(written, symbol?.declarations ?? [], assignedValue(node));
     }
     ts.forEachChild(node, (child) => {
       pending.push(child);
