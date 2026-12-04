@@ -372,12 +372,8 @@ function applyBulkFixes(
       ? (applied, updates, beforeWrite) => {
           reversalId = recordBulk(directory, { applied, manual, pendingReview }, updates, (runId) => {
             const receipt = readReversalReceipt(directory, runId);
-            writeFixUpdates(
-              updates,
-              () => receipt.setState('applied'),
-              beforeWrite,
-              () => receipt.discard(),
-            );
+            const discardReceipt = () => receipt.discard();
+            writeFixUpdates(updates, () => receipt.setState('applied'), beforeWrite, discardReceipt);
           });
           if (!reversalId) throw new Error('Could not save reversible fix history.');
         }

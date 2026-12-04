@@ -9,6 +9,7 @@ import type { TestContext } from 'node:test';
 
 import { runChecker, runPillars, selectPillars } from '../../../lib/shared/reporting/pillars.js';
 import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
+import { resetCoverageNotes } from '../../../lib/shared/reporting/coverage-notes.js';
 import { scanProjectFiles } from '../../../lib/security/files/index.js';
 import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
@@ -886,6 +887,22 @@ test('a cache entry with a missing or wrong header is replaced by the next run',
   }
 });
 
+test('a valid cache entry stays a hit when its timestamp cannot be updated', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  // A read-only cache mount rejects the timestamp update.
+  context.mock.method(fs, 'futimesSync', () => {
+    throw Object.assign(new Error('read-only file system'), { code: 'EROFS' });
+  });
+  const before = counts();
+  assert.equal((await scan()).stdout, '1');
+  assert.deepEqual(delta(before), { hits: 1, misses: 0, bypasses: 0 });
+});
+
 test('retention leaves tracked cache records and unrelated report-shaped files untouched', async (context) => {
   isolateCache(context);
   const root = project(context);
@@ -933,6 +950,35 @@ test('a writable shared custom root bypasses the cache on ownership-aware platfo
   await cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: 'fresh', stderr: '' }));
   assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
   assert.deepEqual(fs.readdirSync(cacheRoot), []);
+});
+
+test('a group-writable ancestor turns the cache off with one note naming that folder', async (context) => {
+  if (!process.getuid) return context.skip('File ACLs are platform-specific.');
+  resetCoverageNotes();
+  context.after(resetCoverageNotes);
+  const isolated = isolateCache(context);
+  const shared = path.join(isolated, 'shared');
+  fs.mkdirSync(shared);
+  fs.chmodSync(shared, 0o775);
+  process.env.LOADWISE_SCAN_CACHE_ROOT = path.join(shared, 'cache');
+  const root = project(context);
+  const notes = context.mock.method(console, 'error', () => {});
+  const scan = (command: string) =>
+    cachedRun([command, '--json'], root, async () => ({ code: 0, stdout: 'fresh', stderr: '' }));
+  process.env.LOADWISE_EDITOR_SCAN = '1';
+  context.after(() => delete process.env.LOADWISE_EDITOR_SCAN);
+  await scan('perf');
+  delete process.env.LOADWISE_EDITOR_SCAN;
+  await scan('check');
+  assert.equal(notes.mock.callCount(), 0);
+  const before = counts();
+  await scan('perf');
+  await scan('rel');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 2 });
+  assert.equal(notes.mock.callCount(), 1);
+  const note = String(notes.mock.calls[0].arguments[0]);
+  assert.match(note, /^Note: the scan cache is off because /);
+  assert.ok(note.includes(JSON.stringify(shared)));
 });
 
 test('replaying an unchanged scan does not reread staged text files and a dirty file still invalidates', async (context) => {

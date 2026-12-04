@@ -181,3 +181,23 @@ test('diff parsing reads headers without a diff line and keeps rename edits on t
   ].join('\n');
   assert.deepEqual([...parseChangedRanges(renamed)], [['renamed.ts', [[1, 2]]]]);
 });
+
+test('diff parsing keeps the path of a pure copy like a pure rename', () => {
+  const copied = [
+    'diff --git a/old.ts b/copied.ts',
+    'similarity index 100%',
+    'copy from old.ts',
+    'copy to copied.ts',
+    'diff --git a/a.ts b/moved.ts',
+    'similarity index 100%',
+    'rename from a.ts',
+    'rename to moved.ts',
+  ].join('\n');
+  assert.deepEqual(
+    [...parseChangedRanges(copied)],
+    [
+      ['copied.ts', []],
+      ['moved.ts', []],
+    ],
+  );
+});

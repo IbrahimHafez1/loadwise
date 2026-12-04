@@ -168,11 +168,21 @@ function pendingReviewStorage(directory: string, create: boolean): HistoryStorag
 
 // The original directory means the user explicitly enabled recording for manual CLI fixes.
 const agentOnlySuffix = '.agent';
+// Holds the receipts of `fix --record-reversal` runs outside an agent session in a project that never opted
+// in, so a one-off reversal does not turn history on.
+const reversalOnlySuffix = '.reversal';
+
+function isHistoryStorage(history: HistoryStorage | undefined): history is HistoryStorage {
+  return history !== undefined;
+}
+
+// The storages an opt-in or an agent session created; their existence means history is on.
+function recordingHistory(project: string): HistoryStorage[] {
+  return [storage(project, false), storage(project, false, agentOnlySuffix)].filter(isHistoryStorage);
+}
 
 function readableHistory(project: string): HistoryStorage[] {
-  return [storage(project, false), storage(project, false, agentOnlySuffix)].filter(
-    (history): history is HistoryStorage => history !== undefined,
-  );
+  return [...recordingHistory(project), storage(project, false, reversalOnlySuffix)].filter(isHistoryStorage);
 }
 
 function sourceHistoryProject(directory: string, files: readonly string[]): string | null {
@@ -290,7 +300,7 @@ function recordBulk(
   commit?: (runId: string) => void,
 ): string | undefined {
   const history = updates
-    ? (storage(directory, false) ?? storage(directory, true, agentOnlySuffix))
+    ? (storage(directory, false) ?? storage(directory, true, isAgentSession() ? agentOnlySuffix : reversalOnlySuffix))
     : historyForFix(directory);
   if (!history) return;
   const pack = (findings: Finding[]) => findings.map((finding: Finding) => receiptFinding(finding));
@@ -481,7 +491,8 @@ function sameOutcome(previous: ReviewOutcome | undefined, current: ReviewOutcome
 
 function saveReviewOutcomes(project: string, outcomes: readonly ReviewOutcome[]): number {
   const histories = readableHistory(project);
-  const history = histories[0] ?? (isAgentSession() ? storage(project, true, agentOnlySuffix) : undefined);
+  const history =
+    recordingHistory(project)[0] ?? (isAgentSession() ? storage(project, true, agentOnlySuffix) : undefined);
   if (!history) throw new Error('Initialize local review history with loadwise agent init before saving outcomes.');
   const previous = latestReviews(histories);
   const changed: ReviewOutcome[] = [];
@@ -507,7 +518,10 @@ function historyReport(project: string, args: readonly string[]): HistoryReport 
         return pillar.name;
       }),
   );
-  const histories = readableHistory(project);
+  // Only the opt-in from agent init or an agent session turns history on. A disabled history lists no
+  // records, so a one-off reversal receipt stays out of the report until then.
+  const enabled = recordingHistory(project).length > 0 || isAgentSession();
+  const histories = enabled ? readableHistory(project) : [];
   const runs: HistoryRecord[] = [];
   for (const record of records(histories, runFile)) {
     const run = selectOutcomes(record, selected);
@@ -516,7 +530,7 @@ function historyReport(project: string, args: readonly string[]): HistoryReport 
   const reviews = [...latestReviews(histories).values()].filter(
     (outcome) => !selected.size || selected.has(outcome.checker),
   );
-  return { enabled: histories.length > 0 || isAgentSession(), runs, reviews };
+  return { enabled, runs, reviews };
 }
 
 export {

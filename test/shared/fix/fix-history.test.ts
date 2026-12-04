@@ -202,6 +202,31 @@ function twoFileReversalFixture(context: TestContext) {
   return { root, files, directory, finding };
 }
 
+test('a one-off recorded apply does not turn history on for a project that never opted in', (context) => {
+  const root = tempDirectory(context, 'loadwise-one-off-reversal-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'first.txt'), 'original\n');
+  const finding: FixableFinding = {
+    id: 'test',
+    checker: 'perf',
+    ruleId: 'test-rule',
+    message: 'Update the file',
+    fix: { changes: [{ file: 'first.txt', line: 1, before: 'original', after: 'updated' }] },
+  };
+  assert.equal(historyReport(root, []).enabled, false);
+  applyBulkFixes([finding], root, { recordReversal: true, verifyTypes: false });
+  assert.equal(fs.readFileSync(path.join(root, 'first.txt'), 'utf8'), 'updated\n');
+  assert.deepEqual(historyReport(root, []), { enabled: false, runs: [], reviews: [] });
+  assert.throws(
+    () => saveReviewOutcomes(root, [{ checker: 'perf', id: 'test', status: 'verified', evidence: 'Checked.' }]),
+    /Initialize local review history/,
+  );
+  enableHistory(root);
+  const enabled = historyReport(root, []);
+  assert.equal(enabled.enabled, true);
+  assert.equal(enabled.runs.length, 1);
+});
+
 test('a recorded apply that rolls back cleanly leaves no receipt behind', (context) => {
   const { root, files, directory, finding } = twoFileReversalFixture(context);
   const rename = fs.renameSync;

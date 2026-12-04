@@ -2,7 +2,14 @@ import path from 'node:path';
 import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
-import { findingLevel, positivePosition, repositoryFilePath, repositoryPathFor } from './finding-location.js';
+import {
+  findingFileFor,
+  findingLevel,
+  positivePosition,
+  repositoryFilePath,
+  repositoryPathFor,
+} from './finding-location.js';
+import type { FindingFileLookup } from './finding-location.js';
 import { conflictingFixes, createFixVerification, proposeFixes } from './sarif-fixes.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
@@ -156,32 +163,40 @@ function replacementFix({ description, changes }: VerifiedFix) {
 function resultFor(
   pillar: FormatPillar,
   repositoryPath: RepositoryPath,
+  findingFile: FindingFileLookup,
   finding: Finding,
   fix: VerifiedFix | undefined,
 ) {
-  const file = repositoryFilePath(repositoryPath, finding.file);
+  const file = findingFile(finding.file);
+  const properties = {
+    ...(finding.impactLevel && { impact: finding.impactLevel }),
+    // The real location is unknown; the result sits on line 1 of a project file so code scanning shows it.
+    ...(file?.fallback && { loadwiseLocation: 'fallback' }),
+  };
   return {
     ruleId: finding.ruleId,
     level: findingLevel(pillar, finding),
     message: { text: finding.message },
-    // SARIF 2.1.0 allows a result without a location; a directory or empty URI would point at no file.
+    // GitHub code scanning drops a result without a location; with no fallback file there is none to give.
     locations:
       file === undefined
         ? []
         : [
             {
               physicalLocation: {
-                artifactLocation: artifactLocation(file),
-                region: {
-                  startLine: positivePosition(finding.line),
-                  startColumn: positivePosition(finding.column),
-                  ...sourceRange(knownPosition(finding.line), knownPosition(finding.column), finding),
-                },
+                artifactLocation: artifactLocation(file.path),
+                region: file.fallback
+                  ? { startLine: 1 }
+                  : {
+                      startLine: positivePosition(finding.line),
+                      startColumn: positivePosition(finding.column),
+                      ...sourceRange(knownPosition(finding.line), knownPosition(finding.column), finding),
+                    },
               },
             },
           ],
     partialFingerprints: { [fingerprintKey]: finding.id },
-    ...(finding.impactLevel ? { properties: { impact: finding.impactLevel } } : {}),
+    ...(Object.keys(properties).length > 0 && { properties }),
     ...evidenceFor(repositoryPath, finding),
     ...(fix && { fixes: [replacementFix(fix)] }),
   };
@@ -194,7 +209,7 @@ function invocationsFor(repositoryPath: RepositoryPath, skippedFiles: readonly S
     const location = repositoryFilePath(repositoryPath, file);
     return {
       level: 'error',
-      message: { text: `Skipped ${file}: ${reason}` },
+      message: { text: `Skipped ${location ?? file}: ${reason}` },
       ...(location !== undefined && {
         locations: [{ physicalLocation: { artifactLocation: artifactLocation(location) } }],
       }),
@@ -224,7 +239,9 @@ function runFor(
     }
   }
   // Findings can be relative to the caller's cwd even when this scan only covers a package.
-  const scope = repositoryPath(path.resolve(repositoryDirectory ?? root));
+  const scanRoot = path.resolve(repositoryDirectory ?? root);
+  const scope = repositoryPath(scanRoot);
+  const findingFile = findingFileFor(repositoryPath, scanRoot);
   const category = scope
     ? `loadwise/${pillar}/${scope.split('/').map(encodeURIComponent).join('/')}/`
     : `loadwise/${pillar}/`;
@@ -241,7 +258,7 @@ function runFor(
     automationDetails: { id: category },
     originalUriBaseIds: { [sourceRootId]: { description: { text: 'Root of the checked repository or project.' } } },
     ...(artifacts.size && { artifacts: [...artifacts.values()] }),
-    results: findings.map((finding, index) => resultFor(pillar, repositoryPath, finding, fixes[index])),
+    results: findings.map((finding, index) => resultFor(pillar, repositoryPath, findingFile, finding, fixes[index])),
     ...invocationsFor(repositoryPath, report.skippedFiles),
   };
 }

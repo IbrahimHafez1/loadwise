@@ -271,7 +271,7 @@ test('sarif locations are relative to the repository root, not the scanned folde
   assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, 'services/api/a.ts');
 });
 
-test('SARIF and github omit the location of a file-less finding or one outside the repository', (context) => {
+test('SARIF and github omit the location of a file-less or outside finding when no fallback file exists', (context) => {
   const repository = project(context, {});
   fs.mkdirSync(path.join(repository, '.git'));
   const scanned = path.join(repository, 'packages', 'app');
@@ -307,6 +307,10 @@ test('SARIF and github omit the location of a file-less finding or one outside t
     ],
   );
   const notifications = run.invocations[0].toolExecutionNotifications;
+  assert.deepEqual(
+    notifications.map(({ message }: { message: { text: string } }) => message.text),
+    ['Skipped ../../../sibling/b.ts: outside', 'Skipped packages/app/src/b.ts: unreadable'],
+  );
   assert.equal(notifications[0].locations, undefined);
   assert.deepEqual(notifications[1].locations, [
     { physicalLocation: { artifactLocation: { uri: 'packages/app/src/b.ts', uriBaseId: '%SRCROOT%' } } },
@@ -319,6 +323,68 @@ test('SARIF and github omit the location of a file-less finding or one outside t
     '::warning title=skipped-file::outside',
     '::warning file=packages/app/src/b.ts,title=skipped-file::unreadable',
   ]);
+});
+
+test('SARIF and github attach a file-less or outside finding to line 1 of the project manifest', (context) => {
+  const repository = project(context, { 'package.json': '{}', 'packages/app/package.json': '{}' });
+  fs.mkdirSync(path.join(repository, '.git'));
+  const scanned = path.join(repository, 'packages', 'app');
+  const report: FormatReport = {
+    findings: [
+      { ruleId: 'pg-query-in-loop', message: 'No file.', id: 'nofile', impactLevel: 'high' },
+      { file: '../../../sibling/a.ts', line: 3, ruleId: 'pg-query-in-loop', message: 'Outside.', id: 'outside' },
+      { file: path.join('src', 'a.ts'), line: 4, column: 2, ruleId: 'pg-query-in-loop', message: 'Inside.', id: 'in' },
+    ],
+  };
+  const reportEntries: ReportEntry[] = [{ pillar: 'performance', root: scanned, report }];
+  const fallback = {
+    physicalLocation: {
+      artifactLocation: { uri: 'packages/app/package.json', uriBaseId: '%SRCROOT%' },
+      region: { startLine: 1 },
+    },
+  };
+  const results: SarifResult[] = JSON.parse(formatSarif(reportEntries)).runs[0].results;
+  assert.deepEqual(
+    results.map(({ locations, properties }) => ({ locations, properties })),
+    [
+      { locations: [fallback], properties: { impact: 'high', loadwiseLocation: 'fallback' } },
+      { locations: [fallback], properties: { loadwiseLocation: 'fallback' } },
+      {
+        locations: [
+          {
+            physicalLocation: {
+              artifactLocation: { uri: 'packages/app/src/a.ts', uriBaseId: '%SRCROOT%' },
+              region: { startLine: 4, startColumn: 2 },
+            },
+          },
+        ],
+        properties: undefined,
+      },
+    ],
+  );
+  assert.deepEqual(formatGithub(reportEntries).split('\n'), [
+    '::warning file=packages/app/package.json,line=1,title=pg-query-in-loop::No file.',
+    '::warning file=packages/app/package.json,line=1,title=pg-query-in-loop::Outside.',
+    '::warning file=packages/app/src/a.ts,line=4,col=2,title=pg-query-in-loop::Inside.',
+  ]);
+});
+
+test('SARIF falls back to the Loadwise config, then the repository package.json', (context) => {
+  const repository = project(context, { 'package.json': '{}', 'packages/app/loadwise.config.json': '{}' });
+  fs.mkdirSync(path.join(repository, '.git'));
+  const uriFor = (scanned: string) =>
+    JSON.parse(
+      formatSarif([
+        {
+          pillar: 'performance',
+          root: path.join(repository, scanned),
+          report: { findings: [{ ruleId: 'pg-query-in-loop', message: 'No file.', id: 'nofile' }] },
+        },
+      ]),
+    ).runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri;
+  fs.mkdirSync(path.join(repository, 'packages', 'other'));
+  assert.equal(uriFor(path.join('packages', 'app')), 'packages/app/loadwise.config.json');
+  assert.equal(uriFor(path.join('packages', 'other')), 'package.json');
 });
 
 test('SARIF preserves ordered evidence, sourced rule metadata and exact multi-file replacements', (context) => {
