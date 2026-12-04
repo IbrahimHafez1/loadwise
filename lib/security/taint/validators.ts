@@ -6,7 +6,7 @@ import { staticPropertyName } from '../../shared/analysis/ast-semantics.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { fileMentions } from '../auth-crypto/shared.js';
-import { closesForSink } from './sink-alphabets.js';
+import { closesForSink, keepsMatchMeaning } from './sink-alphabets.js';
 import { isProjectSource } from './summaries.js';
 import type {
   CallExpression,
@@ -426,8 +426,9 @@ function superstructShape(name: string, call: CallExpression, checker: CheckerAd
 
 // A pattern closes the value when it leaves out `sinkKind`'s syntax (see sink-alphabets).
 function closedRefinement(name: string, call: CallExpression, checker: CheckerAdapter, sinkKind?: SinkKind) {
-  const [pattern] = call.arguments;
-  if (patternRefinements.has(name)) return !!pattern && closesForSink(pattern, sinkKind, checker);
+  const [pattern, options] = call.arguments;
+  if (patternRefinements.has(name))
+    return !!pattern && keepsMatchMeaning(options) && closesForSink(pattern, sinkKind, checker);
   if (name === 'valid' || name === 'oneOf' || name === 'equals') return literalArguments(call);
   return closedRefinements.has(name);
 }

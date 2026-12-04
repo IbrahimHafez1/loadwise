@@ -71,6 +71,31 @@ function classEnd(source: string, start: number) {
   return -1;
 }
 
+// The index after the `)` closing the group opened at `start`, skipping escapes and classes.
+function groupEnd(source: string, start: number) {
+  let depth = 0;
+  for (let index = start; index < source.length; index++) {
+    if (source[index] === '\\') index++;
+    else if (source[index] === '[') index = classEnd(source, index);
+    else if (source[index] === '(') depth++;
+    else if (source[index] === ')' && --depth === 0) return index + 1;
+    if (index < 0) return -1;
+  }
+  return -1;
+}
+
+// The index after the `(?` group opening at `start`, or undefined for a group that cannot be read.
+// A lookahead such as `(?!root$)` consumes nothing, so the characters it names never reach the value
+// and the whole group is skipped. Of the rest only a non-capturing group is read; lookbehinds and
+// named groups are not.
+function specialGroupNext(source: string, start: number): number | undefined {
+  const kind = source[start + 2];
+  if (kind === ':') return start + 3;
+  if (kind !== '=' && kind !== '!') return;
+  const end = groupEnd(source, start);
+  return end < 0 ? undefined : end;
+}
+
 // Whether a pattern source can match any of `forbidden`; undefined when it cannot be read.
 function sourceAllows(source: string, forbidden: string): boolean | undefined {
   for (let index = 0; index < source.length;) {
@@ -88,9 +113,9 @@ function sourceAllows(source: string, forbidden: string): boolean | undefined {
       if ([...item[0]].some((literal) => forbidden.includes(literal))) return true;
       index = item[1];
     } else if (char === '(' && source[index + 1] === '?') {
-      // Only a non-capturing group is read; lookarounds and named groups are not.
-      if (source[index + 2] !== ':') return;
-      index += 3;
+      const next = specialGroupNext(source, index);
+      if (next === undefined) return;
+      index = next;
     } else if (char === '{' && quantifierBraces.test(source.slice(index))) {
       index = source.indexOf('}', index) + 1;
     } else if (patternSyntax.includes(char)) {
@@ -120,6 +145,22 @@ function closesForSink(node: Expression, sinkKind: SinkKind | undefined, checker
   return readable && sourceAllows(literal.slice(1, literal.lastIndexOf('/')), forbidden) === false;
 }
 
+// Whether a schema `pattern(regex, options)` call keeps the allowlist meaning: no options, a name or
+// message, or an options object without `invert` (Joi's `{ invert: true }` means "must not match").
+function keepsMatchMeaning(options: Expression | undefined): boolean {
+  const value = options && unwrapExpression(options);
+  if (!value || ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return true;
+  if (ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return true;
+  if (!ts.isObjectLiteralExpression(value)) return false;
+  return value.properties.every((property) => {
+    const key = property.name;
+    // A spread or computed key can hide `invert`.
+    if (!key || !(ts.isIdentifier(key) || ts.isStringLiteral(key))) return false;
+    if (key.text !== 'invert') return true;
+    return ts.isPropertyAssignment(property) && property.initializer.kind === ts.SyntaxKind.FalseKeyword;
+  });
+}
+
 // `pattern.test(name)` with a pattern that closes the value for `sinkKind`, or a literal-list check.
 function sinkValidation(condition: Expression, name: string, sinkKind: SinkKind | undefined, checker: CheckerAdapter) {
   const call = unwrapExpression(condition);
@@ -131,4 +172,4 @@ function sinkValidation(condition: Expression, name: string, sinkKind: SinkKind 
   );
 }
 
-export { closesForSink, sinkValidation };
+export { closesForSink, keepsMatchMeaning, sinkValidation };

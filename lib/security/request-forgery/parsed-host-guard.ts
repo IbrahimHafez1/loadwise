@@ -36,7 +36,8 @@ function valueRoot(node: Expression, checker: CheckerAdapter, checkpoints: Node[
   if (!ts.isIdentifier(value)) return;
   const symbol = checker.getSymbolAtLocation(value);
   const declaration = symbol?.valueDeclaration;
-  if (!symbol || !declaration) return;
+  // `const a = b; const b = a;` would copy forever.
+  if (!symbol || !declaration || checkpoints.includes(declaration)) return;
   const initializer = constInitializer(value, checker);
   const copied = initializer && valueRoot(initializer, checker, [...checkpoints, declaration]);
   return copied ?? { symbol, declaration, checkpoints };

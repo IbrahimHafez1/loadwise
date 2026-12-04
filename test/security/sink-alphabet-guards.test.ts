@@ -101,3 +101,26 @@ test('a closed pattern that admits a sink metacharacter does not pin the value f
       assert.equal(traced(guarded('/^(?:asc|desc)$/'), sinkKind, stubs.express, typed), false, sinkKind);
   }
 });
+
+test('a lookahead consumes nothing, so only the consuming atoms are judged against the sink syntax', () => {
+  const guarded = (pattern: string) => `const data = req.body.name; if (!${pattern}.test(data)) ${exit} sink(data);`;
+  for (const typed of [true, false]) {
+    for (const sinkKind of ['ldap', 'shell', 'code'] as const) {
+      for (const pattern of ['/^(?!root$)[a-z]+$/', '/^(?=[a-z])(?![(])[a-z0-9]+$/'])
+        assert.equal(traced(guarded(pattern), sinkKind, stubs.express, typed), false, `${pattern} ${sinkKind}`);
+      assert.equal(traced(guarded('/^(?!root$)[a-z()]+$/'), sinkKind, stubs.express, typed), true, sinkKind);
+    }
+  }
+});
+
+test('an inverted Joi pattern means "must not match" and does not close the value', () => {
+  const joi = (options: string) =>
+    `const { error, value } = Joi.string().pattern(/^[0-9.]+$/${options}).validate(req.body.name); if (error) ${exit} sink(value);`;
+  assert.equal(traced(joi(''), 'shell'), false);
+  assert.equal(traced(joi(", 'digits'"), 'shell'), false);
+  assert.equal(traced(joi(', { name: "digits", invert: false }'), 'shell'), false);
+  for (const options of [', { invert: true }', ", { 'invert': true }", ', { name: "digits", invert: flag }'])
+    assert.equal(traced(joi(options), 'shell'), true, options);
+  const zod = `const parsed = z.string().regex(/^[a-z]+$/, { invert: true } as never).safeParse(req.body.name); if (!parsed.success) ${exit} sink(parsed.data);`;
+  assert.equal(traced(zod, 'shell'), true);
+});

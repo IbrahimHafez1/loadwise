@@ -44,6 +44,11 @@ test('a parsed host checked against a fixed allowlist with an early exit quiets 
   }
 });
 
+test('const aliases that refer to each other are analyzed without looping', () => {
+  const cycle = `const first: string = second; const second: string = first; const host = new URL(first).hostname; if (!${allowlist}.test(host)) return; ${redirectSink}`;
+  assertCount('open-redirect', cycle, 1);
+});
+
 test('a parsed-host allowlist that can let another host through stays reported', () => {
   for (const sink of [redirectSink, requestSink]) {
     const ruleId = sink === redirectSink ? 'open-redirect' : 'ssrf-request-url';
