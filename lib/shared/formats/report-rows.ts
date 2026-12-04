@@ -1,4 +1,4 @@
-import { findingLevel, repositoryPathFor } from './finding-location.js';
+import { findingLevel, localPath, repositoryPathFor } from './finding-location.js';
 import type { Finding } from '../types.js';
 import type { FormatPillar, ReportEntry } from '../types/report-formats.js';
 
@@ -14,12 +14,6 @@ export function escapeMarkup(text: string): string {
       .replaceAll('"', '&quot;')
       .replaceAll("'", '&apos;')
   );
-}
-
-function localPath(relative: string): string | undefined {
-  if (relative && relative !== '..' && !relative.startsWith('../') && !/^(?:[A-Za-z]:)?\//.test(relative)) {
-    return relative;
-  }
 }
 
 export function reportRows({ pillar, root, repositoryDirectory, report }: ReportEntry) {

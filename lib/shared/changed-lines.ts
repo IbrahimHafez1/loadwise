@@ -56,9 +56,9 @@ function parseChangedRanges(diffText: string): ChangedRanges {
       currentFile = undefined;
     } else if (inHeader && line === '--- /dev/null') {
       addedFile = true;
-    } else if (inHeader && line.startsWith('rename to ')) {
-      // A pure rename has no new-side hunk; an empty list keeps its path for file-level checks.
-      const destination = unquoteGitPath(line.slice('rename to '.length));
+    } else if (inHeader && (line.startsWith('rename to ') || line.startsWith('copy to '))) {
+      // A pure rename or copy has no new-side hunk; an empty list keeps its path for file-level checks.
+      const destination = unquoteGitPath(line.slice(line.indexOf(' to ') + ' to '.length));
       if (destination && !changes.has(destination)) changes.set(destination, []);
     } else if (inHeader && line.startsWith('+++ ')) {
       currentFile = newSidePath(line);
@@ -108,6 +108,8 @@ function readChangedRanges(
       'diff.mnemonicPrefix=false',
       'diff',
       '-U0',
+      // diff.interHunkContext would fuse nearby hunks and count the unchanged lines between them.
+      '--inter-hunk-context=0',
       '--no-color',
       '--no-ext-diff',
       // A textconv filter would number lines of the converted text rather than of the file.

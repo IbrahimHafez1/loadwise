@@ -121,8 +121,21 @@ function commitStagedUpdates(staged: readonly StagedUpdate[], written: StagedUpd
   }
 }
 
+function notifyRestored(onRestored: () => void): void {
+  try {
+    onRestored();
+  } catch {
+    // The failure that stopped the write is the one to report.
+  }
+}
+
 // Stage the unified run's writes before replacing any file so a later failure can roll back earlier replacements.
-function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void, beforeWrite?: () => void): void {
+function writeFixUpdates(
+  updates: readonly ProjectEdit[],
+  onCommit?: () => void,
+  beforeWrite?: () => void,
+  onRestored?: () => void,
+): void {
   const staged: StagedUpdate[] = [];
   const written: StagedUpdate[] = [];
   try {
@@ -169,6 +182,7 @@ function writeFixUpdates(updates: readonly ProjectEdit[], onCommit?: () => void,
         unrestored.push(file);
       }
     }
+    if (!unrestored.length && onRestored) notifyRestored(onRestored);
     const detail = unrestored.length ? ' Review files that could not be restored: ' + unrestored.join(', ') : '';
     throw new Error(errorMessage(error) + detail);
   } finally {

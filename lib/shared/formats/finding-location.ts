@@ -37,8 +37,75 @@ function repositoryPathFor(findingRoot: string, repositoryDirectory = findingRoo
       .join('/');
 }
 
+// A repository-relative path that names a place inside the repository: not the root itself, not above it
+// and not on another drive.
+function localPath(relative: string): string | undefined {
+  if (relative && relative !== '..' && !relative.startsWith('../') && !/^(?:[A-Za-z]:)?\//.test(relative)) {
+    return relative;
+  }
+}
+
+// File-less findings and files outside the repository have no location a CI consumer can point at.
+function repositoryFilePath(repositoryPath: RepositoryPath, file: string | undefined): string | undefined {
+  return file ? localPath(repositoryPath(file)) : undefined;
+}
+
+// Project manifests (npm, then Ruby) and the Loadwise config, looked up in the scanned project.
+const scanRootFallbackFiles = ['package.json', 'Gemfile', 'loadwise.config.json'];
+
+// throwIfNoEntry only covers ENOENT; a symlink loop or unreadable candidate must not abort the lookup.
+function isFile(file: string): boolean {
+  try {
+    return fs.statSync(file, { throwIfNoEntry: false })?.isFile() ?? false;
+  } catch {
+    return false;
+  }
+}
+
+// GitHub code scanning drops a result without a location, so a finding with no file in the repository
+// is attached to a real project file instead: the scanned project's manifest or Loadwise config, then
+// the repository's package.json.
+function fallbackFilePath(repositoryPath: RepositoryPath, scanRoot: string): string | undefined {
+  const candidates = [
+    ...scanRootFallbackFiles.map((name) => path.join(scanRoot, name)),
+    path.join(findRepositoryRoot(scanRoot), 'package.json'),
+  ];
+  for (const candidate of candidates) {
+    if (!isFile(candidate)) continue;
+    const relative = localPath(repositoryPath(candidate));
+    if (relative !== undefined) return relative;
+  }
+}
+
+interface FindingFile {
+  path: string;
+  fallback: boolean;
+}
+
+type FindingFileLookup = (file: string | undefined) => FindingFile | undefined;
+
+// The fallback file is looked up once per report and only when a finding needs it.
+function findingFileFor(repositoryPath: RepositoryPath, scanRoot: string): FindingFileLookup {
+  let fallback: { path: string | undefined } | undefined;
+  return (file) => {
+    const local = repositoryFilePath(repositoryPath, file);
+    if (local !== undefined) return { path: local, fallback: false };
+    fallback ??= { path: fallbackFilePath(repositoryPath, path.resolve(scanRoot)) };
+    return fallback.path === undefined ? undefined : { path: fallback.path, fallback: true };
+  };
+}
+
 function positivePosition(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.trunc(value) : 1;
 }
 
-export { findingLevel, findRepositoryRoot, positivePosition, repositoryPathFor };
+export {
+  findingFileFor,
+  findingLevel,
+  findRepositoryRoot,
+  localPath,
+  positivePosition,
+  repositoryFilePath,
+  repositoryPathFor,
+};
+export type { FindingFileLookup };

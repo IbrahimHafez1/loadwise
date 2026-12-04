@@ -30,16 +30,21 @@ function trustedAncestor(
   return !isCacheDirectory || (entry.mode & 0o077) === 0;
 }
 
-function trustedCacheAncestors(directory: string): boolean {
+// The nearest folder, from the cache directory up, that another user could replace.
+function untrustedCacheAncestor(directory: string): string | undefined {
   const uid = process.getuid?.();
   const customRoot = path.dirname(directory);
   for (let current = directory; ; current = path.dirname(current)) {
     const entry = fs.lstatSync(current, { throwIfNoEntry: false });
     const isCacheDirectory = current === directory;
     const cacheOwned = isCacheDirectory || current === customRoot;
-    if (entry && !trustedAncestor(entry, uid, cacheOwned, isCacheDirectory)) return false;
-    if (path.dirname(current) === current) return true;
+    if (entry && !trustedAncestor(entry, uid, cacheOwned, isCacheDirectory)) return current;
+    if (path.dirname(current) === current) return undefined;
   }
+}
+
+function trustedCacheAncestors(directory: string): boolean {
+  return untrustedCacheAncestor(directory) === undefined;
 }
 
 function createCacheDirectories(parent: string, missing: readonly string[], canonical: string): boolean {
@@ -55,10 +60,19 @@ function createCacheDirectories(parent: string, missing: readonly string[], cano
   return true;
 }
 
-function trustedCacheDirectory(requested: string, create = false): string | undefined {
+// onUntrusted receives the folder that made the cache directory unsafe to use.
+function trustedCacheDirectory(
+  requested: string,
+  create = false,
+  onUntrusted?: (folder: string) => void,
+): string | undefined {
   const directory = path.resolve(requested);
+  const rejectedBy = (folder: string | undefined): boolean => {
+    if (folder !== undefined) onUntrusted?.(folder);
+    return folder !== undefined;
+  };
   try {
-    if (!trustedCacheAncestors(directory)) return;
+    if (rejectedBy(untrustedCacheAncestor(directory))) return;
     // Resolve existing parents even before the first report has created its cache directory.
     const missing: string[] = [];
     let current = directory;
@@ -68,7 +82,7 @@ function trustedCacheDirectory(requested: string, create = false): string | unde
     }
     const parent = fs.realpathSync.native(current);
     const canonical = path.join(parent, ...missing);
-    if (canonical !== directory && !trustedCacheAncestors(canonical)) return;
+    if (canonical !== directory && rejectedBy(untrustedCacheAncestor(canonical))) return;
     if (create && !createCacheDirectories(parent, missing, canonical)) return;
     return canonical;
   } catch {
@@ -125,7 +139,11 @@ function readCacheEntry<Result>(filename: string, isValid: (value: unknown) => v
     }
     if (!record || typeof record !== 'object' || !('report' in record) || !isValid(record.report)) return;
     const now = new Date();
-    fs.futimesSync(descriptor, now, now);
+    try {
+      fs.futimesSync(descriptor, now, now);
+    } catch {
+      // The timestamp only orders retention; a read-only cache mount still serves a valid hit.
+    }
     return record.report;
   });
 }
@@ -144,7 +162,9 @@ function writeCacheEntry(
     if (!tracked || tracked.has(name)) return;
     const filename = path.join(directory, name);
     const entry = fs.lstatSync(filename, { throwIfNoEntry: false });
-    if (entry && !ownedCacheRecord(filename)) return;
+    // A trusted entry with a missing or foreign header, such as one truncated by a full disk, is replaced
+    // so the key does not stay uncached.
+    if (entry && !trustedCacheEntry(entry)) return;
     writeResolvedFileAtomic(filename, recordPrefix(name) + JSON.stringify(report) + '}', 0o600);
     const candidates = fs.readdirSync(directory).filter((file) => cacheFilename.test(file) && !tracked.has(file));
     if (candidates.length <= maxEntries) return;

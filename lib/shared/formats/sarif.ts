@@ -2,7 +2,14 @@ import path from 'node:path';
 import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
-import { findingLevel, positivePosition, repositoryPathFor } from './finding-location.js';
+import {
+  findingFileFor,
+  findingLevel,
+  positivePosition,
+  repositoryFilePath,
+  repositoryPathFor,
+} from './finding-location.js';
+import type { FindingFileLookup } from './finding-location.js';
 import { conflictingFixes, createFixVerification, proposeFixes } from './sarif-fixes.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
@@ -92,13 +99,15 @@ function sourceRange(startLine: number | undefined, startColumn: number | undefi
 
 function evidenceLocation(repositoryPath: RepositoryPath, evidence: Record<string, unknown>, message?: unknown) {
   if (typeof evidence.file !== 'string' || !evidence.file || evidence.file.includes('\0')) return;
-  let artifact: ReturnType<typeof artifactLocation>;
+  let file: string | undefined;
   try {
-    artifact = artifactLocation(repositoryPath(evidence.file));
+    file = repositoryFilePath(repositoryPath, evidence.file);
   } catch {
     // An unavailable evidence path cannot invalidate the primary finding.
     return;
   }
+  if (file === undefined) return;
+  const artifact = artifactLocation(file);
   const startLine = knownPosition(evidence.line);
   const startColumn = knownPosition(evidence.column);
   return {
@@ -154,27 +163,40 @@ function replacementFix({ description, changes }: VerifiedFix) {
 function resultFor(
   pillar: FormatPillar,
   repositoryPath: RepositoryPath,
+  findingFile: FindingFileLookup,
   finding: Finding,
   fix: VerifiedFix | undefined,
 ) {
+  const file = findingFile(finding.file);
+  const properties = {
+    ...(finding.impactLevel && { impact: finding.impactLevel }),
+    // The real location is unknown; the result sits on line 1 of a project file so code scanning shows it.
+    ...(file?.fallback && { loadwiseLocation: 'fallback' }),
+  };
   return {
     ruleId: finding.ruleId,
     level: findingLevel(pillar, finding),
     message: { text: finding.message },
-    locations: [
-      {
-        physicalLocation: {
-          artifactLocation: artifactLocation(repositoryPath(finding.file)),
-          region: {
-            startLine: positivePosition(finding.line),
-            startColumn: positivePosition(finding.column),
-            ...sourceRange(knownPosition(finding.line), knownPosition(finding.column), finding),
-          },
-        },
-      },
-    ],
+    // GitHub code scanning drops a result without a location; with no fallback file there is none to give.
+    locations:
+      file === undefined
+        ? []
+        : [
+            {
+              physicalLocation: {
+                artifactLocation: artifactLocation(file.path),
+                region: file.fallback
+                  ? { startLine: 1 }
+                  : {
+                      startLine: positivePosition(finding.line),
+                      startColumn: positivePosition(finding.column),
+                      ...sourceRange(knownPosition(finding.line), knownPosition(finding.column), finding),
+                    },
+              },
+            },
+          ],
     partialFingerprints: { [fingerprintKey]: finding.id },
-    ...(finding.impactLevel ? { properties: { impact: finding.impactLevel } } : {}),
+    ...(Object.keys(properties).length > 0 && { properties }),
     ...evidenceFor(repositoryPath, finding),
     ...(fix && { fixes: [replacementFix(fix)] }),
   };
@@ -183,17 +205,16 @@ function resultFor(
 // A skipped file is coverage the run lacks, so the run is marked unsuccessful and names each file.
 function invocationsFor(repositoryPath: RepositoryPath, skippedFiles: readonly SkippedFile[] | undefined) {
   if (!skippedFiles?.length) return {};
-  const notifications = skippedFiles.map(({ file, reason }) => ({
-    level: 'error',
-    message: { text: `Skipped ${file}: ${reason}` },
-    locations: [
-      {
-        physicalLocation: {
-          artifactLocation: artifactLocation(repositoryPath(file)),
-        },
-      },
-    ],
-  }));
+  const notifications = skippedFiles.map(({ file, reason }) => {
+    const location = repositoryFilePath(repositoryPath, file);
+    return {
+      level: 'error',
+      message: { text: `Skipped ${location ?? file}: ${reason}` },
+      ...(location !== undefined && {
+        locations: [{ physicalLocation: { artifactLocation: artifactLocation(location) } }],
+      }),
+    };
+  });
   return { invocations: [{ executionSuccessful: false, toolExecutionNotifications: notifications }] };
 }
 
@@ -218,7 +239,9 @@ function runFor(
     }
   }
   // Findings can be relative to the caller's cwd even when this scan only covers a package.
-  const scope = repositoryPath(path.resolve(repositoryDirectory ?? root));
+  const scanRoot = path.resolve(repositoryDirectory ?? root);
+  const scope = repositoryPath(scanRoot);
+  const findingFile = findingFileFor(repositoryPath, scanRoot);
   const category = scope
     ? `loadwise/${pillar}/${scope.split('/').map(encodeURIComponent).join('/')}/`
     : `loadwise/${pillar}/`;
@@ -235,7 +258,7 @@ function runFor(
     automationDetails: { id: category },
     originalUriBaseIds: { [sourceRootId]: { description: { text: 'Root of the checked repository or project.' } } },
     ...(artifacts.size && { artifacts: [...artifacts.values()] }),
-    results: findings.map((finding, index) => resultFor(pillar, repositoryPath, finding, fixes[index])),
+    results: findings.map((finding, index) => resultFor(pillar, repositoryPath, findingFile, finding, fixes[index])),
     ...invocationsFor(repositoryPath, report.skippedFiles),
   };
 }

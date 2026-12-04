@@ -12,6 +12,7 @@ import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
 import { configFileName, loadConfig } from '../config.js';
+import { noteOnce } from '../reporting/coverage-notes.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
 import { normalizeSlashes, relativePosix, toPosixPath } from '../system/posix-path.js';
@@ -611,6 +612,17 @@ function cacheDiagnostic(action: 'hit' | 'miss' | 'bypass', command: string, uns
   console.error(`Loadwise scan cache ${action} for ${checker} at ${JSON.stringify(cacheDirectory())}${hint}.`);
 }
 
+// Said once per process. Editor scans stay quiet, and a whole `check` launched in-process (the review MCP
+// server) leaves the note to the check it spawns, which reports it with its other notes.
+function noteUntrustedCache(command: string): ((folder: string) => void) | undefined {
+  if (process.env.LOADWISE_EDITOR_SCAN === '1' || command === 'check') return;
+  return (folder) =>
+    noteOnce(
+      'scan-cache-untrusted',
+      `Note: the scan cache is off because ${JSON.stringify(folder)} is owned by another user or writable by group or others; remove that write access or set LOADWISE_SCAN_CACHE_ROOT to a private folder.`,
+    );
+}
+
 function isStoredRun(value: unknown): value is ChildRun {
   return (
     typeof value === 'object' &&
@@ -644,7 +656,7 @@ async function cachedRun(
   run: (receiveFingerprint?: (fingerprint: string) => void) => Promise<ChildRun>,
 ): Promise<ChildRun> {
   const cacheable = isCacheable(args);
-  const directory = cacheable ? trustedCacheDirectory(cacheDirectory()) : undefined;
+  const directory = cacheable ? trustedCacheDirectory(cacheDirectory(), false, noteUntrustedCache(args[0])) : undefined;
   const cache = directory && cacheKey(args, cwd, directory);
   if (!directory || !cache) {
     stats.bypasses++;
