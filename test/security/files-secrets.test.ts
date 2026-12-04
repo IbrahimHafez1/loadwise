@@ -105,6 +105,8 @@ test('high-confidence token formats are reported anywhere, never with the full v
   assert.equal(findings.length, 3);
   for (const token of [awsKey, githubToken, stripeKey]) assert.ok(!JSON.stringify(findings).includes(token));
   assert.match(findings[0].message, /AWS access key id \(AKIA…\)/);
+  // `--changed-since` also scans untracked files, so the message does not claim the file is committed.
+  assert.ok(findings.every(({ message }) => message.endsWith('is stored in a project file.')));
 });
 
 test('sample tokens and private key headers without a body are not reported', () => {

@@ -60,7 +60,7 @@ function tokenFindings(line: string, lineNumber: number): FileFindingBody[] {
       found.push({
         line: lineNumber,
         column: match.index + 1,
-        message: `${format.label} (${redactedPrefix(match[0])}) is committed in a tracked file.`,
+        message: `${format.label} (${redactedPrefix(match[0])}) is stored in a project file.`,
       });
     }
   }
@@ -81,7 +81,7 @@ function privateKeyFindings(text: string) {
       return {
         line: before.split('\n').length,
         column: match.index - before.lastIndexOf('\n'),
-        message: 'A private key block is committed in a tracked file.',
+        message: 'A private key block is stored in a project file.',
       };
     });
 }
