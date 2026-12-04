@@ -223,6 +223,31 @@ test('re-running a release folds both new fragments and stranded Unreleased entr
   assert.ok(actual.includes('### Added\n\n- Late addition.\n'));
   assert.ok(actual.includes('- Earlier fix.\n- Late fix.\n- Brand new fix.\n'));
   assert.deepEqual(fs.readdirSync(path.join(root, 'changes')), []);
+
+  // Mixed content with standalone prose/custom subsection preserves unsupported lines while folding recognized sections.
+  const mixed = [
+    '# Changelog',
+    '',
+    '## [Unreleased]',
+    '',
+    '- Standalone note.',
+    '',
+    '### Fixed',
+    '',
+    '- Another fix.',
+    '',
+    '## [0.9.0] - 2026-12-01',
+    '',
+    '### Fixed',
+    '',
+    '- Earlier fix.',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(root, 'CHANGELOG.md'), mixed);
+  foldFragments(root, { version: '0.9.0', date: '2026-12-05' });
+  const mixedActual = fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8');
+  assert.ok(mixedActual.includes('## [Unreleased]\n\n- Standalone note.\n\n## [0.9.0] - 2026-12-05\n'));
+  assert.ok(mixedActual.includes('- Earlier fix.\n- Another fix.\n'));
 });
 
 test('release-fragments guard verifies unfolded fragments, release heading, and empty Unreleased', async (context) => {
@@ -247,7 +272,7 @@ test('release-fragments guard verifies unfolded fragments, release heading, and 
 
   fs.writeFileSync(
     path.join(root, 'CHANGELOG.md'),
-    '# Changelog\n\n## [Unreleased]\n\n- Stranded bullet.\n\n## [0.8.0] - 2026-11-01\n',
+    '# Changelog\n\n## [Unreleased]\n\nStranded prose note.\n\n## [0.8.0] - 2026-11-01\n',
   );
   const errors = checkReleaseChangelog(root).join('\n');
   assert.match(errors, /missing the "## \[0\.9\.0\]"/);

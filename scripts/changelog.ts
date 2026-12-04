@@ -103,11 +103,16 @@ function extractUnreleasedFragments(lines: string[]): Fragment[] {
   let end = lines.findIndex((line, index) => index > start && line.startsWith('## '));
   if (end === -1) end = lines.length;
   const extracted: Fragment[] = [];
+  const kept: string[] = [];
   let currentSection: Section | undefined;
   let currentLines: string[] = [];
   const flush = () => {
-    const body = currentLines.join('\n').trim();
-    if (currentSection && body) extracted.push({ section: currentSection, entries: body });
+    if (currentSection) {
+      const body = currentLines.join('\n').trim();
+      if (body) extracted.push({ section: currentSection, entries: body });
+    } else {
+      kept.push(...currentLines);
+    }
     currentLines = [];
   };
   for (let index = start + 1; index < end; index++) {
@@ -116,12 +121,16 @@ function extractUnreleasedFragments(lines: string[]): Fragment[] {
       flush();
       const name = line.slice(4).trim();
       currentSection = isSection(name) ? name : undefined;
-    } else if (currentSection) {
+      if (!currentSection) currentLines.push(line);
+    } else {
       currentLines.push(line);
     }
   }
   flush();
-  if (extracted.length > 0) lines.splice(start + 1, end - start - 1, '');
+  if (extracted.length > 0) {
+    const trimmed = kept.join('\n').trim();
+    lines.splice(start + 1, end - start - 1, ...(trimmed ? ['', trimmed, ''] : ['']));
+  }
   return extracted;
 }
 

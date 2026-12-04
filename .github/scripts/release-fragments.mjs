@@ -38,7 +38,7 @@ export function checkReleaseChangelog(rootDir = process.cwd()) {
     if (unreleasedEnd === -1) unreleasedEnd = lines.length;
     const leftover = lines
       .slice(unreleasedStart + 1, unreleasedEnd)
-      .some((line) => line.startsWith('### ') || /^\s*[-*]\s/.test(line));
+      .some((line) => line.trim() !== '' && !/^<!--.*-->$/.test(line.trim()));
     if (leftover) {
       errors.push('CHANGELOG.md still has entries under "## [Unreleased]"; run npm run changelog -- <version>.');
     }

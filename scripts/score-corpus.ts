@@ -11,6 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
+import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { MAX_OUTPUT_BYTES, spawnCaptured } from './bounded-spawn.js';
 import { packagePath, packageRoot } from '../lib/shared/package-root.js';
@@ -97,6 +98,7 @@ interface StoredScores {
   scanned?: string[];
   rules: StatsByRule;
   labels?: Record<string, boolean>;
+  labelDigest?: string;
 }
 
 interface CountDelta {
@@ -370,13 +372,6 @@ function formatRuleTable(rules: StatsByRule): string {
   return [line('rule', columns), ...rows].join('\n');
 }
 
-function readAllLabels(): Label[] {
-  return fs
-    .readdirSync(LABELS_DIR)
-    .filter((name) => name.endsWith('.json'))
-    .flatMap((name) => parseJsonFile<Label[]>(path.join(LABELS_DIR, name)));
-}
-
 function countLabels(labels: readonly Label[]): Record<string, LabelCounts> {
   const counts: Record<string, LabelCounts> = {};
   for (const { pillar, ruleId, verdict } of labels) {
@@ -384,6 +379,13 @@ function countLabels(labels: readonly Label[]): Record<string, LabelCounts> {
     if (verdict === 'tp' || verdict === 'fp' || verdict === 'missed') entry[verdict]++;
   }
   return counts;
+}
+
+function computeLabelDigest(labelsByRepo: Record<string, Label[]>, repoNames: readonly string[]): string {
+  const entries = repoNames
+    .flatMap((repo) => (labelsByRepo[repo] ?? []).map((entry) => `${labelKey(repo, entry)}:${entry.verdict}`))
+    .sort();
+  return createHash('sha256').update(entries.join('\n')).digest('hex');
 }
 
 function findStaleLabelKeys(
@@ -406,19 +408,30 @@ async function writeScorecard(): Promise<number> {
   const stored = parseJsonFile<StoredScores>(SCORES_PATH);
   const manifest = parseJsonFile<{ repos: CorpusRepo[] }>(MANIFEST_PATH);
   const repoNames = manifest.repos.map((repo) => repo.name);
-  if (stored.labels) {
-    const labelsByRepo = readLabels(repoNames);
-    const diskKeys = repoNames.flatMap((repo) => (labelsByRepo[repo] ?? []).map((entry) => labelKey(repo, entry)));
-    const { missing, extra } = findStaleLabelKeys(diskKeys, stored.labels);
-    if (missing.length > 0 || extra.length > 0) {
-      console.error(
-        `Cannot write scorecard: scores.json labels are stale (${missing.length} missing, ${extra.length} extra vs bench/corpus/labels). Run npm run bench:corpus -- --write-scores first.`,
-      );
-      return 1;
-    }
+  if (!stored.labels) {
+    console.error(
+      'Cannot write scorecard: scores.json has no label snapshot. Run npm run bench:corpus -- --write-scores first.',
+    );
+    return 1;
+  }
+  const labelsByRepo = readLabels(repoNames);
+  const diskKeys = repoNames.flatMap((repo) => (labelsByRepo[repo] ?? []).map((entry) => labelKey(repo, entry)));
+  const { missing, extra } = findStaleLabelKeys(diskKeys, stored.labels);
+  if (missing.length > 0 || extra.length > 0) {
+    console.error(
+      `Cannot write scorecard: scores.json labels are stale (${missing.length} missing, ${extra.length} extra vs bench/corpus/labels). Run npm run bench:corpus -- --write-scores first.`,
+    );
+    return 1;
+  }
+  if (stored.labelDigest && stored.labelDigest !== computeLabelDigest(labelsByRepo, repoNames)) {
+    console.error(
+      'Cannot write scorecard: scores.json label verdicts are stale vs bench/corpus/labels. Run npm run bench:corpus -- --write-scores first.',
+    );
+    return 1;
   }
   const scanned = stored.scanned ?? [];
-  const scorecard = buildScorecard(registry, countLabels(readAllLabels()), stored.rules, fixIdsByPillar, scanned);
+  const manifestLabels = repoNames.flatMap((repo) => labelsByRepo[repo] ?? []);
+  const scorecard = buildScorecard(registry, countLabels(manifestLabels), stored.rules, fixIdsByPillar, scanned);
   fs.writeFileSync(SCORECARD_PATH, formatScorecard(scorecard, { repoNames, scanned }));
   // The project's own Prettier aligns the tables, so a fresh scorecard passes `npm run
   // format:check`.
@@ -519,9 +532,11 @@ async function main(argv: readonly string[]): Promise<number> {
       );
       return 1;
     }
+    const repoNames = repos.map((repo) => repo.name);
+    const labelDigest = computeLabelDigest(readLabels(repoNames), repoNames);
     fs.writeFileSync(
       SCORES_PATH,
-      `${JSON.stringify({ scanned, rules: current.rules, labels: labelStates(current.labelResults) }, null, 2)}\n`,
+      `${JSON.stringify({ scanned, rules: current.rules, labels: labelStates(current.labelResults), labelDigest }, null, 2)}\n`,
     );
     console.log(`Wrote ${path.relative(process.cwd(), SCORES_PATH)} (${Object.keys(current.rules).length} rules)`);
     return 0;
