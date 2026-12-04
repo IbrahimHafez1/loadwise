@@ -14,7 +14,7 @@ import { dependsOnSymbols, forwardsKeyToQuery, listParent } from './graphql-list
 import { isTestSource } from '../analysis/review-context.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
-import { staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { staticMemberName, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import {
   MAX_SOURCE_DEPTH,
@@ -22,10 +22,10 @@ import {
   constSource,
   containsMatchingNode,
   enclosingLoop,
-  identifiersByName,
   isGlobalMethodCall,
   valueSymbol,
 } from './phase5-ast.js';
+import { consoleDiagnosticCall, enclosingText, isPerItemOutput } from './json-stringify-output.js';
 import { checkUnboundedPromiseAll } from './unbounded-promise-all.js';
 import type {
   ArrowFunction,
@@ -41,12 +41,9 @@ import type {
   ObjectLiteralExpression,
   ParameterDeclaration,
   SourceFile,
-  VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter } from '../../shared/types.js';
 
-const MAPPING_METHODS = new Set(['map', 'flatMap']);
-const OUTPUT_METHODS = new Set(['push', 'write']);
 const GQL_ROOT_TYPES = new Set(['Query', 'Mutation', 'Subscription']);
 const GQL_DECORATORS = new Set(['ResolveField', 'ResolveProperty']);
 const GQL_PARENT_DECORATORS = new Set(['Parent', 'Root']);
@@ -349,6 +346,18 @@ function iterationBindings(loop: Node): Identifier[] {
   return initializer.declarations.flatMap((declaration) => bindingIdentifiers(declaration.name, []));
 }
 
+// Broader output wrappers require a direct reference to the item or one of its fields.
+function isDirectIterationValue(value: Expression, loop: Node, checker: CheckerAdapter): boolean {
+  let binding = unwrapExpression(value);
+  while (ts.isPropertyAccessExpression(binding) || ts.isElementAccessExpression(binding)) {
+    if (staticMemberName(binding) === undefined) return false;
+    binding = unwrapExpression(binding.expression);
+  }
+  if (!ts.isIdentifier(binding)) return false;
+  const symbol = valueSymbol(binding, checker);
+  return !!symbol && iterationBindings(loop).some((item) => valueSymbol(item, checker) === symbol);
+}
+
 function dependsOnIteration(
   value: Expression,
   serialize: CallExpression,
@@ -390,131 +399,16 @@ function dependsOnIteration(
   return containsMatchingNode(value, (node) => ts.isIdentifier(node) && resolvesToIteration(node), false);
 }
 
-// The whole string expression that `node` is concatenated or interpolated into.
-function enclosingText(node: Node): Node {
-  let value = node;
-  for (let parent = value.parent; ; value = parent, parent = parent.parent) {
-    if (ts.isParenthesizedExpression(parent) || ts.isTemplateSpan(parent) || ts.isTemplateExpression(parent)) continue;
-    if (ts.isBinaryExpression(parent) && parent.operatorToken.kind === ts.SyntaxKind.PlusToken) continue;
-    return value;
-  }
-}
-
-const consoleOutputMethods = new Set(['debug', 'error', 'info', 'log', 'warn']);
-
-function isOutputArgument(value: Node, checker: CheckerAdapter): boolean {
-  const parent = value.parent;
-  if (!ts.isCallExpression(parent) || !parent.arguments.some((argument) => argument === value)) return false;
-  const output = parent.expression;
-  if (!ts.isPropertyAccessExpression(output)) return false;
-  return (
-    OUTPUT_METHODS.has(output.name.text) ||
-    (consoleOutputMethods.has(output.name.text) && isGlobalMethodCall(parent, 'console', output.name.text, checker))
-  );
-}
-
-const queryParameterMethods = new Set(['query', 'execute']);
-
-// `manager.query(sql, [row.line, JSON.stringify(outcome)])`: the value is one bound parameter of this
-// row's statement, so it cannot be serialized once for the whole loop.
-function outermostTypeWrapper(node: Node): Node {
-  let outer = node;
-  while (
-    ts.isParenthesizedExpression(outer.parent) ||
-    ts.isAsExpression(outer.parent) ||
-    ts.isSatisfiesExpression(outer.parent) ||
-    ts.isTypeAssertionExpression(outer.parent) ||
-    ts.isNonNullExpression(outer.parent)
-  )
-    outer = outer.parent;
-  return outer;
-}
-
-function isQueryParameter(value: Node): boolean {
-  const parameters = outermostTypeWrapper(value).parent;
-  if (!ts.isArrayLiteralExpression(parameters)) return false;
-  const argument = outermostTypeWrapper(parameters);
-  const query = argument.parent;
-  return (
-    ts.isCallExpression(query) &&
-    query.arguments.some((candidate) => candidate === argument) &&
-    ts.isPropertyAccessExpression(query.expression) &&
-    queryParameterMethods.has(query.expression.name.text)
-  );
-}
-
-// A `const` whose only use is being pushed or written. Any other use makes the string reusable.
-function isSavedForOutput(declaration: VariableDeclaration, checker: CheckerAdapter): boolean {
-  const { name, parent: list } = declaration;
-  if (!ts.isIdentifier(name) || (list.flags & ts.NodeFlags.BlockScoped) !== ts.NodeFlags.Const) return false;
-  const statement = list.parent;
-  if (!ts.isVariableStatement(statement) || !ts.isBlock(statement.parent)) return false;
-  const symbol = checker.getSymbolAtLocation(name);
-  if (!symbol) return false;
-  // The name alone also matches shadowing bindings, so each candidate is resolved.
-  const references = (identifiersByName(statement.parent).get(name.text) ?? []).filter(
-    (candidate) => candidate !== name && valueSymbol(candidate, checker) === symbol,
-  );
-  return references.length === 1 && isOutputArgument(enclosingText(references[0]), checker);
-}
-
-// Unwraps returned object/array/conditional expressions inside a mapping callback so per-item
-// field serialization like `logs.map(log => ({ body: JSON.stringify(log.body) }))` is recognized.
-function enclosingMappedValue(node: Node): Node {
-  let value = enclosingText(node);
-  for (let parent = value.parent; parent; value = parent, parent = parent.parent) {
-    if (
-      ts.isParenthesizedExpression(parent) ||
-      ts.isPropertyAssignment(parent) ||
-      ts.isObjectLiteralExpression(parent) ||
-      ts.isArrayLiteralExpression(parent) ||
-      ts.isAsExpression(parent) ||
-      ts.isSatisfiesExpression(parent) ||
-      ts.isTypeAssertionExpression(parent) ||
-      ts.isNonNullExpression(parent) ||
-      (ts.isConditionalExpression(parent) && (parent.whenTrue === value || parent.whenFalse === value))
-    ) {
-      continue;
-    }
-    return value;
-  }
-  return value;
-}
-
-// The value a pass produces: what a `map` or `flatMap` callback returns, or what it pushes or writes.
-// Serializing each item there cannot move out of the loop.
-function isPerItemOutput(call: CallExpression, loop: Node, checker: CheckerAdapter): boolean {
-  const value = enclosingText(call);
-  const parent = value.parent;
-  if (isQueryParameter(value)) return true;
-  if (ts.isCallExpression(parent) && parent.arguments.some((argument) => argument === value))
-    return isOutputArgument(value, checker);
-  if (ts.isVariableDeclaration(parent) && parent.initializer === value) return isSavedForOutput(parent, checker);
-  if (!ts.isCallExpression(loop) || !ts.isPropertyAccessExpression(loop.expression)) return false;
-  if (!MAPPING_METHODS.has(loop.expression.name.text)) return false;
-  const callback = loop.arguments[0];
-  const mapped = enclosingMappedValue(call);
-  if (
-    ts.isArrowFunction(callback) &&
-    !ts.isBlock(callback.body) &&
-    ts.isExpression(mapped) &&
-    unwrapExpression(callback.body) === unwrapExpression(mapped)
-  ) {
-    return true;
-  }
-  return ts.isReturnStatement(mapped.parent) && ts.findAncestor(mapped.parent, ts.isFunctionLike) === callback;
-}
-
 // A `for` initializer and a `for...of` iterable are evaluated once, before the first pass.
 function runsOncePerLoop(node: Node, loop: Node): boolean {
   const setup = ts.isForStatement(loop) ? loop.initializer : ts.isForOfStatement(loop) ? loop.expression : undefined;
   return setup !== undefined && node.pos >= setup.pos && node.end <= setup.end;
 }
 
-function isEscapingThrow(call: CallExpression, loop: Node): boolean {
+function isEscapingThrow(node: Node, loop: Node): boolean {
   // A throw ends a synchronous array callback's whole iteration; an async callback only rejects that item.
   if (ts.isCallExpression(loop) && isAsyncFunction(loop.arguments[0])) return false;
-  const statement = ts.findAncestor(call, (node) => ts.isThrowStatement(node) || ts.isFunctionLike(node));
+  const statement = ts.findAncestor(node, (ancestor) => ts.isThrowStatement(ancestor) || ts.isFunctionLike(ancestor));
   if (!statement || !ts.isThrowStatement(statement)) return false;
   for (let child: Node = statement; child.parent && !ts.isFunctionLike(child); child = child.parent) {
     const parent = child.parent;
@@ -523,6 +417,14 @@ function isEscapingThrow(call: CallExpression, loop: Node): boolean {
       return false;
   }
   return true;
+}
+
+function diagnosticPrecedesEscapingThrow(call: CallExpression, loop: Node, checker: CheckerAdapter): boolean {
+  const statement = consoleDiagnosticCall(call, checker)?.parent;
+  if (!statement || !ts.isExpressionStatement(statement) || !ts.isBlock(statement.parent)) return false;
+  const siblings = statement.parent.statements;
+  const next = siblings[siblings.indexOf(statement) + 1];
+  return next !== undefined && ts.isThrowStatement(next) && isEscapingThrow(next, loop);
 }
 
 function isJsonEquality(call: CallExpression): boolean {
@@ -542,11 +444,12 @@ function checkJsonStringifyInLoop(call: CallExpression, context: PerformanceRule
   if (!isGlobalMethodCall(call, 'JSON', 'stringify', context.checker)) return;
   let loop = enclosingLoop(call);
   while (loop && runsOncePerLoop(call, loop)) loop = enclosingLoop(loop);
-  if (!loop || isEscapingThrow(call, loop)) return;
+  if (!loop || isEscapingThrow(call, loop) || diagnosticPrecedesEscapingThrow(call, loop, context.checker)) return;
   const [value] = call.arguments;
   if (
     value &&
-    (isPerItemOutput(call, loop, context.checker) || isJsonEquality(call)) &&
+    (isPerItemOutput(call, loop, context.checker, () => isDirectIterationValue(value, loop, context.checker)) ||
+      isJsonEquality(call)) &&
     dependsOnIteration(value, call, loop, context.checker)
   )
     return;

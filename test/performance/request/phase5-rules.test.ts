@@ -1330,6 +1330,99 @@ test('json-stringify-in-loop ignores per-item object/conditional mapping while f
   assert.equal(lint(invariant).filter((finding) => finding.ruleId === 'json-stringify-in-loop').length, 1);
 });
 
+test('json-stringify-in-loop recognizes per-item output records and global fetch bodies', () => {
+  const perItem = `
+    async function send(items: { data: object }[], shared: object,
+      validate: (input: { payload: string }) => Promise<number>, transform: (payload: string) => Promise<number>,
+      log: (payload: string) => void) {
+      const output = [];
+      for (const item of items) {
+        const row = { data: item.data ? JSON.stringify(item.data) : null };
+        output.push(row);
+        const result = await validate({ payload: JSON.stringify(item.data) });
+        const transformed = await transform(JSON.stringify(item.data));
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(item.data) });
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(shared) });
+        await fetch('/endpoint', { method: 'POST', body: JSON.stringify(item.data), ...shared });
+        log(JSON.stringify(item.data));
+      }
+      return output;
+    }
+    function shadowed(fetch: (url: string, options: { body: string }) => void, items: object[]) {
+      for (const item of items) fetch('/endpoint', { body: JSON.stringify(item) });
+    }
+  `;
+  assert.deepEqual(
+    lint(perItem)
+      .filter(({ ruleId }) => ruleId === 'json-stringify-in-loop')
+      .map(({ line }) => line),
+    [9, 10, 12, 13, 14, 19],
+  );
+});
+
+test('new stringify outputs only exempt a direct iteration binding or static member', () => {
+  const source = `
+export async function send(items: { id: number }[]) {
+  const history: { id: number }[] = [];
+  const state = { count: 0 };
+  const output: Array<{ body: string }> = [];
+  const writer = { write: (record: { body: string }) => record };
+  const transform = (item: { id: number }) => item;
+  for (const item of items) {
+    history.push(item);
+    state.count++;
+    await fetch('/endpoint', { body: JSON.stringify({ item, history }) });
+    output.push({ body: JSON.stringify({ item, state }) });
+    const saved = { body: JSON.stringify({ item, history }) };
+    output.push(saved);
+    const alias = item;
+    await fetch('/endpoint', { body: JSON.stringify(alias) });
+    writer.write({ body: JSON.stringify(transform(item)) });
+    await fetch('/endpoint', { body: JSON.stringify(item) });
+    output.push({ body: JSON.stringify(item.id) });
+    const direct = { body: JSON.stringify(item['id']) };
+    output.push(direct);
+  }
+}
+`;
+  assert.deepEqual(
+    findingsFor(source, 'json-stringify-in-loop').map(({ line }) => line),
+    [11, 12, 13, 16, 17],
+  );
+});
+
+test('json-stringify-in-loop only skips verified diagnostics before an escaping throw', () => {
+  const source = `
+    function process(items: string[], logContext: object, parse: (value: string) => void) {
+      let combined: string[] = [];
+      const output: { data: string }[] = [];
+      for (const item of items) {
+        if (!item) {
+          console.warn({ data: JSON.stringify(logContext) });
+          throw new Error('Invalid input');
+        }
+        if (item === 'stop') {
+          parse(JSON.stringify(item));
+          throw new Error('Rejected input');
+        }
+        combined = [...combined, item];
+        output.push({ data: JSON.stringify(combined) });
+        try {
+          console.warn({ data: JSON.stringify(logContext) });
+          throw new Error('Caught here');
+        } catch {}
+      }
+      return output;
+    }
+  `;
+  assert.deepEqual(
+    lint(source)
+      .filter(({ ruleId }) => ruleId === 'json-stringify-in-loop')
+      .map(({ line }) => line),
+    [11, 15, 17],
+  );
+});
+
 test('json-stringify-in-loop leaves locally shadowed JSON implementations alone', () => {
   const source = `export function recordLabels(JSON: { stringify: (value: string) => void }, labels: string[]) {
     for (const label of labels) JSON.stringify(label);

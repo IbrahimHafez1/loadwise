@@ -1,6 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { enclosingRequestHandler } from '../request/request-handlers.js';
 import { findRepeatOwner } from './repeated.js';
+import { syncCallback } from './collection-bindings.js';
 import { workspaceScopedPath } from '../../shared/analysis/execution-context.js';
 import { isConstDeclaration } from '../../shared/analysis/ast-helpers.js';
 import {
@@ -9,7 +10,7 @@ import {
   staticMemberName,
   unwrapExpression,
 } from '../../shared/analysis/ast-semantics.js';
-import type { CallExpression, Expression, Identifier, Node, VariableDeclaration } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node, Statement, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
 
 const RULE_ID = 'json-roundtrip-clone';
@@ -106,8 +107,70 @@ function hasSerializer(type: TypeAdapter, checker: CheckerAdapter): boolean {
   return declaration !== undefined && hasCallSignature(checker.getTypeAtLocation(declaration));
 }
 
-function isMongoGroupSerialization(node: Node, value: Expression): boolean {
-  const groupId = unwrapExpression(value);
+function isProjectionGuard(condition: Expression, parameter: string): boolean {
+  const expression = unwrapExpression(condition);
+  if (ts.isIdentifier(expression)) return expression.text === parameter;
+  if (ts.isStringLiteralLike(expression)) return true;
+  if (ts.isTypeOfExpression(expression)) return isProjectionGuard(expression.expression, parameter);
+  return (
+    ts.isBinaryExpression(expression) &&
+    (expression.operatorToken.kind === ts.SyntaxKind.AmpersandAmpersandToken ||
+      expression.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+      expression.operatorToken.kind === ts.SyntaxKind.InKeyword) &&
+    isProjectionGuard(expression.left, parameter) &&
+    isProjectionGuard(expression.right, parameter)
+  );
+}
+
+// A local projection of an aggregation key preserves its wire value; a helper constructing a
+// fresh object does not. Only recognize direct reads guarded by tests that cannot replace the key.
+function mongoGroupInput(value: Expression, type: TypeAdapter, checker: CheckerAdapter): Expression {
+  const candidate = unwrapExpression(value);
+  if (
+    !(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) ||
+    !ts.isCallExpression(candidate) ||
+    candidate.arguments.length !== 1 ||
+    !ts.isIdentifier(candidate.expression)
+  )
+    return candidate;
+  const declaration = checker.getSymbolAtLocation(candidate.expression)?.valueDeclaration;
+  if (
+    !declaration ||
+    !ts.isVariableDeclaration(declaration) ||
+    !isConstDeclaration(declaration) ||
+    !declaration.initializer ||
+    declaration.getSourceFile() !== candidate.getSourceFile()
+  )
+    return candidate;
+  const helper = syncCallback(declaration.initializer);
+  const parameter = helper?.parameters[0]?.name;
+  if (!helper || !parameter || !ts.isIdentifier(parameter) || !ts.isBlock(helper.body)) return candidate;
+  const parameterName = parameter.text;
+  function returnsProjection(statement: Statement | undefined): boolean {
+    if (!statement || !ts.isReturnStatement(statement) || !statement.expression) return false;
+    const result = unwrapExpression(statement.expression);
+    const receiver = ts.isPropertyAccessExpression(result) ? unwrapExpression(result.expression) : result;
+    return ts.isIdentifier(receiver) && receiver.text === parameterName;
+  }
+  const statements = helper.body.statements;
+  if (!returnsProjection(statements.at(-1))) return candidate;
+  const guarded = statements.slice(0, -1).every((statement) => {
+    if (
+      !ts.isIfStatement(statement) ||
+      statement.elseStatement ||
+      !isProjectionGuard(statement.expression, parameterName)
+    )
+      return false;
+    const branch = statement.thenStatement;
+    return ts.isBlock(branch)
+      ? branch.statements.length === 1 && returnsProjection(branch.statements[0])
+      : returnsProjection(branch);
+  });
+  return guarded ? unwrapExpression(candidate.arguments[0]) : candidate;
+}
+
+function isMongoGroupSerialization(node: Node, value: Expression, type: TypeAdapter, checker: CheckerAdapter): boolean {
+  const groupId = mongoGroupInput(value, type, checker);
   if (!ts.isPropertyAccessExpression(groupId) || groupId.name.text !== '_id') return false;
   const inAggregationResult = ts.findAncestor(node, (parent) => {
     if (
@@ -144,9 +207,13 @@ function hasConversionComment(node: Node): boolean {
   const text = node.getSourceFile().text;
   const conversion =
     /^[ \t]*(?:\/\/|\/\*+|\*)[ \t]*(?:JSON(?:\.parse)?[ \t]+(?:is[ \t]+)?(?:needed|required)|(?:serialize|normalize|convert)[ \t]+(?:the[ \t]+)?(?:BSON|ObjectId))\b/im;
+  const conversionClause =
+    /^[ \t]*(?:\/\/|\/\*+|\*)[^\r\n]*[,;][ \t]+JSON\.parse[ \t]+(?:is[ \t]+)?(?:needed|required)[ \t]*(?:[.!]|$)/im;
   return (
-    ts.getLeadingCommentRanges(text, statement.pos)?.some(({ pos, end }) => conversion.test(text.slice(pos, end))) ??
-    false
+    ts.getLeadingCommentRanges(text, statement.pos)?.some(({ pos, end }) => {
+      const comment = text.slice(pos, end);
+      return conversion.test(comment) || conversionClause.test(comment);
+    }) ?? false
   );
 }
 
@@ -172,10 +239,11 @@ function check(node: Node, context: PerformanceRuleContext): void {
     (!context.isRepeated(node) || isOneOffPath(node) || isModuleInitialization(node, context.checker))
   )
     return;
+  const inputType = context.checker.getTypeAtLocation(input);
   if (
-    hasSerializer(context.checker.getTypeAtLocation(input), context.checker) ||
+    hasSerializer(inputType, context.checker) ||
     hasConversionComment(node) ||
-    isMongoGroupSerialization(node, input)
+    isMongoGroupSerialization(node, input, inputType, context.checker)
   )
     return;
   context.report(node, RULE_ID, MESSAGE);

@@ -74,6 +74,23 @@ test('reports a plain-data clone when toJSON is a data property', () => {
   assert.equal(findings.length, 1);
 });
 
+test('recognizes a local explanation for required JSON conversion after a sentence clause', () => {
+  const findings = check(`
+    export function copy(rows: object[]) {
+      return rows.map(row => {
+        // Polymorphic fields are not known here, JSON.parse needed.
+        const converted = JSON.parse(JSON.stringify(row));
+        // The caller asks whether JSON.parse is needed here?
+        return [converted, JSON.parse(JSON.stringify(row))];
+      });
+    }
+  `);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [7],
+  );
+});
+
 test('keeps BSON group conversion quiet and reports cloning a plain record made from that ID', () => {
   const findings = lint(
     `
@@ -97,6 +114,46 @@ test('keeps BSON group conversion quiet and reports cloning a plain record made 
     findings.map(({ line }) => line),
     [9],
   );
+});
+
+test('keeps BSON group projection quiet without exempting helpers that create plain objects', () => {
+  const findings = check(`
+    import type { PipelineStage } from 'mongoose';
+    type GroupId = { field: unknown } | string;
+    declare const rows: { aggregate(pipeline: PipelineStage[]): Promise<Array<{ _id: GroupId }>> };
+    const project = (id: GroupId) => {
+      if (typeof id === 'object') return id.field;
+      return id;
+    };
+    const wrap = (id: GroupId) => ({ id });
+    export function result() {
+      return rows.aggregate([]).then(items => items.map(item => {
+        JSON.parse(JSON.stringify(project(item._id)));
+        return JSON.parse(JSON.stringify(wrap(item._id)));
+      }));
+    }
+  `);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [13],
+  );
+});
+
+test('reports cloning a known plain-data property projected from a MongoDB group key', () => {
+  const findings = check(`
+    import type { PipelineStage } from 'mongoose';
+    type GroupId = { field: { id: string } };
+    declare const rows: { aggregate(pipeline: PipelineStage[]): Promise<Array<{ _id: GroupId }>> };
+    const project = (id: GroupId) => {
+      return id.field;
+    };
+    export function result() {
+      return rows.aggregate([]).then(items =>
+        items.map(item => JSON.parse(JSON.stringify(project(item._id)))),
+      );
+    }
+  `);
+  assert.equal(findings.length, 1);
 });
 
 test('reports bracket members and a stringified const parsed once', () => {
