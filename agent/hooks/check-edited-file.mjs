@@ -12,6 +12,8 @@ const MARKUP_EXTENSIONS = new Set(['.html', '.htm', '.vue', '.svelte']);
 const ACCESSIBILITY_EXTENSIONS = new Set(['.tsx', '.jsx', ...MARKUP_EXTENSIONS]);
 const POLYGLOT_EXTENSIONS = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const DOCKERFILE_NAME = /^(?:.+\.)?Dockerfile(?:\..+)?$/i;
+// Marker files are named by the first 32 hex digits of a SHA-256; the sweep touches nothing else in the folder.
+const MARKER_NAME = /^[0-9a-f]{32}$/;
 const NON_MIGRATION_DIRECTORIES = new Set([
   'node_modules',
   'dist',
@@ -43,8 +45,16 @@ const CLINE_EDIT_TOOL = /edit|write|replace|patch|create/i;
 // native run, which answers in the host's own format, always wins.
 const NATIVE_HOOK_FILES = ['.github/hooks/loadwise.json', '.cursor/hooks.json', '.devin/hooks.v1.json'];
 const YIELD_TO_NATIVE_MS = 400;
-// Fields only other hosts put in the payload; Claude Code's own payload has none of them.
-const FOREIGN_HOST_FIELDS = ['toolName', 'toolArgs', 'workspace_roots', 'cursor_version'];
+// Fields only other hosts put in the payload, mapped to the native hook file `agent init` writes for that host.
+// Claude Code's own payload has none of them.
+const FOREIGN_HOST_HOOK_FILES = {
+  toolName: '.github/hooks/loadwise.json',
+  toolArgs: '.github/hooks/loadwise.json',
+  workspace_roots: '.cursor/hooks.json',
+  cursor_version: '.cursor/hooks.json',
+};
+// Every launcher `agent init` writes names the installed hook script by this path.
+const INSTALLED_HOOK_SCRIPT = 'node_modules/loadwise/agent/hooks/check-edited-file.mjs';
 const interruptionSignals = ['SIGINT', 'SIGTERM', 'SIGHUP'];
 const activeCheckers = new Set();
 let interrupted = false;
@@ -109,6 +119,32 @@ function findLocalBinary(startDirectory, stopRoot) {
     if (parent === directory) return null;
     directory = parent;
   }
+}
+
+function isWorkspaceRoot(directory) {
+  if (fs.existsSync(path.join(directory, 'pnpm-workspace.yaml'))) return true;
+  try {
+    return 'workspaces' in JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
+  } catch {
+    return false;
+  }
+}
+
+// The nearest workspace or git root at or above the package, or null outside any repository.
+function findRepositoryRoot(startDirectory) {
+  for (let directory = startDirectory; ; directory = path.dirname(directory)) {
+    if (fs.existsSync(path.join(directory, '.git')) || isWorkspaceRoot(directory)) return directory;
+    if (path.dirname(directory) === directory) return null;
+  }
+}
+
+// A workspace package has its own package.json while npm, yarn and pnpm hoist loadwise to the repository root, so
+// the search continues there. Checks still run from the package, where the session and its configuration are.
+function findHoistedBinary(packageRoot) {
+  const repositoryRoot = findRepositoryRoot(packageRoot);
+  if (!repositoryRoot || repositoryRoot === packageRoot) return null;
+  const hoisted = findLocalBinary(packageRoot, repositoryRoot);
+  return hoisted && { projectRoot: packageRoot, binary: hoisted.binary };
 }
 
 function launcherFor(binary, args) {
@@ -367,9 +403,9 @@ function truncateCharacters(text, maxCharacters) {
 // are the same for every tool; an adapter only finds the edited files and wraps the text.
 const adapters = {
   // https://code.claude.com/docs/en/hooks (PostToolUse)
-  // Copilot can also run this hook from .claude/settings.json, so the other path keys are accepted.
+  // Copilot can also run this hook from .claude/settings.json, so its argument field and path keys are accepted.
   claude: {
-    editedFiles: (input) => [editedPath(parseToolInput(input?.tool_input))],
+    editedFiles: (input) => [editedPath(parseToolInput(input?.tool_input ?? input?.toolArgs))],
     envelope: (feedback) => ({ decision: 'block', reason: feedback }),
   },
   // https://github.com/google-gemini/gemini-cli/blob/main/docs/hooks/reference.md (AfterTool)
@@ -456,6 +492,7 @@ function usableMarkerDirectory(directory) {
 
 function removeStaleMarkers(directory) {
   for (const name of fs.readdirSync(directory)) {
+    if (!MARKER_NAME.test(name)) continue;
     // Another run can remove or replace an entry at any moment; one failure must not stop the sweep.
     try {
       const entry = path.join(directory, name);
@@ -496,8 +533,10 @@ function isRepeatedEdit(filePath, cwd) {
   }
 }
 
-function isForeignHostPayload(input) {
-  return typeof input === 'object' && input !== null && FOREIGN_HOST_FIELDS.some((field) => field in input);
+function foreignHostHookFile(input) {
+  if (typeof input !== 'object' || input === null) return undefined;
+  const field = Object.keys(FOREIGN_HOST_HOOK_FILES).find((name) => name in input);
+  return field && FOREIGN_HOST_HOOK_FILES[field];
 }
 
 function hasNativeHookFile(startDirectory) {
@@ -507,11 +546,26 @@ function hasNativeHookFile(startDirectory) {
   }
 }
 
+// The nearest copy of `hookFile` decides, as the host reads the one in its project.
+function hasNativeLoadwiseHook(startDirectory, hookFile) {
+  for (let directory = path.resolve(startDirectory); ; directory = path.dirname(directory)) {
+    const filename = path.join(directory, hookFile);
+    if (fs.existsSync(filename)) return fs.readFileSync(filename, 'utf8').includes(INSTALLED_HOOK_SCRIPT);
+    if (path.dirname(directory) === directory) return false;
+  }
+}
+
 // Copilot, Grok Build (formerly Cursor) and Devin (formerly Windsurf) also run Claude Code hook files. The run in the host's own mode answers in the format the
-// host reads, so the Claude-mode run steps aside: at once for another host's payload, after a short wait otherwise.
+// host reads, so the Claude-mode run steps aside: at once for another host's payload when that host's own Loadwise
+// hook is installed, after a short wait otherwise.
 async function yieldsToNativeHook(mode, input) {
   if (mode !== 'claude' || dedupeWindowMs() === 0) return false;
-  if (isForeignHostPayload(input)) return true;
+  const foreignHookFile = foreignHostHookFile(input);
+  try {
+    if (foreignHookFile && hasNativeLoadwiseHook(input?.cwd ?? process.cwd(), foreignHookFile)) return true;
+  } catch {
+    // An unreadable hook file cannot prove the native hook will answer, so this run does.
+  }
   let waitNeeded = false;
   try {
     waitNeeded = hasNativeHookFile(input?.cwd ?? process.cwd());
@@ -522,6 +576,11 @@ async function yieldsToNativeHook(mode, input) {
   return false;
 }
 
+// `Dockerfile.js` or `dockerfile.test.ts` is source code, not a Dockerfile.
+function isDockerfile(filePath) {
+  return DOCKERFILE_NAME.test(path.basename(filePath)) && !SOURCE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
 function isCheckedFile(filePath) {
   const extension = path.extname(filePath).toLowerCase();
   return (
@@ -529,7 +588,7 @@ function isCheckedFile(filePath) {
     MARKUP_EXTENSIONS.has(extension) ||
     POLYGLOT_EXTENSIONS.has(extension) ||
     extension === '.sql' ||
-    DOCKERFILE_NAME.test(path.basename(filePath))
+    isDockerfile(filePath)
   );
 }
 
@@ -564,8 +623,8 @@ async function checkEditedFile(filePath, cwd, deadline) {
   const isSourceFile = SOURCE_EXTENSIONS.has(extension);
   const isPolyglot = POLYGLOT_EXTENSIONS.has(extension);
   const isSql = extension === '.sql';
-  const isDockerfile = DOCKERFILE_NAME.test(path.basename(filePath));
-  if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension) && !isPolyglot && !isSql && !isDockerfile) return;
+  const isDockerfileEdit = isDockerfile(filePath);
+  if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension) && !isPolyglot && !isSql && !isDockerfileEdit) return;
   const suppliedRoot = path.resolve(cwd ?? process.cwd());
   const suppliedFile = path.resolve(suppliedRoot, filePath);
   if (path.relative(suppliedRoot, suppliedFile).split(path.sep).includes('node_modules')) return;
@@ -573,13 +632,14 @@ async function checkEditedFile(filePath, cwd, deadline) {
   const workspaceRoot = fs.realpathSync.native(suppliedRoot);
   const absoluteFile = fs.realpathSync.native(suppliedFile);
   if (path.relative(workspaceRoot, absoluteFile).split(path.sep).includes('node_modules')) return;
-  const local = findLocalBinary(path.dirname(absoluteFile), findProjectBoundary(workspaceRoot));
+  const boundary = findProjectBoundary(workspaceRoot);
+  const local = findLocalBinary(path.dirname(absoluteFile), boundary) ?? findHoistedBinary(boundary);
   if (!local) {
     diagnostic('no local launcher');
     return;
   }
   const isMigration = isSql && isSqlMigration(absoluteFile, workspaceRoot);
-  if (isSql && !isMigration && !isDockerfile) return;
+  if (isSql && !isMigration && !isDockerfileEdit) return;
   const relativeFile = path.relative(local.projectRoot, absoluteFile);
   if (
     relativeFile === '..' ||
@@ -605,7 +665,7 @@ async function checkEditedFile(filePath, cwd, deadline) {
     for (const checker of ['perf', 'rel', 'sec']) checks.push({ args: [checker, 'polyglot', safeRelativeFile] });
   }
   if (isMigration) checks.push({ args: ['rel', 'migrations', safeRelativeFile] });
-  if (isDockerfile) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
+  if (isDockerfileEdit) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
   const findings = await checkFindings(local, relativeFile, deadline, checks);
   return findings.length ? { projectRoot: local.projectRoot, relativeFile, findings } : null;
 }

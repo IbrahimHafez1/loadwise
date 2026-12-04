@@ -169,7 +169,11 @@ test('extension waits for an analyzable workspace and starts once when a support
   reset();
   const notes = { uri: { scheme: 'file', fsPath: '/notes' } };
   state.workspaceFolders = [notes];
-  state.filesByFolder.set('/notes', ['README.md', 'node_modules/example/app.ts', 'decompose.yaml']);
+  state.filesByFolder.set('/notes', [
+    'README.md',
+    'node_modules/example/app.ts',
+    'node_modules/example/deployment.yaml',
+  ]);
   await extension.activate(context);
   assert.equal(state.startCalls, 0, 'unrelated trusted folder');
   state.filesByFolder.get('/notes')?.push('src/New.TS');
@@ -211,6 +215,16 @@ test('extension finds unopened inputs in other local roots and defers probing un
   await new Promise<void>((resolve) => setImmediate(resolve));
   assert.deepEqual(state.checkedFolders, ['/notes', '/infra']);
   assert.equal(state.startCalls, 1, 'unopened project in the second local folder');
+  await extension.deactivate();
+});
+
+test('extension starts for a workspace that holds only a Kubernetes manifest', async () => {
+  const extension = await loadExtension();
+  reset();
+  state.workspaceFolders = [{ uri: { scheme: 'file', fsPath: '/cluster' } }];
+  state.filesByFolder.set('/cluster', ['README.md', 'k8s/deployment.yaml']);
+  await extension.activate({ asAbsolutePath: (file) => file, subscriptions: [] });
+  assert.equal(state.startCalls, 1);
   await extension.deactivate();
 });
 

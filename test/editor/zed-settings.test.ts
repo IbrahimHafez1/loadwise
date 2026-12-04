@@ -75,6 +75,19 @@ test('Zed auto-update opt-out joins an existing auto_update_extensions object', 
   assert.deepEqual(disableZedAutoUpdate(repeated, 'loadwise'), { status: 'unchanged' });
 });
 
+test('Zed auto-update opt-out keeps CRLF line endings', (context) => {
+  for (const content of [
+    '{\r\n  "theme": "One Light"\r\n}\r\n',
+    '{\r\n  "auto_update_extensions": {\r\n    "html": false\r\n  }\r\n}\r\n',
+  ]) {
+    const file = settingsFile(context, content);
+    assert.deepEqual(disableZedAutoUpdate(file, 'loadwise'), { status: 'written' });
+    const written = fs.readFileSync(file, 'utf8');
+    assert.doesNotMatch(written, /[^\r]\n/, written);
+    assert.match(JSON.stringify(parseJsonc(file)), /"auto_update_extensions":\{[^}]*"loadwise":false/);
+  }
+});
+
 test('Zed auto-update opt-out leaves files it cannot merge safely untouched', (context) => {
   for (const [content, reason] of [
     ['{ "theme": ', /could not be parsed/],

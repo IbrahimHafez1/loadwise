@@ -42,7 +42,7 @@ const findings = process.argv[2] === 'perf'
      { file: 'src/other.ts', line: 1, ruleId: 'x', id: 'zzz', message: 'other file' }]
   : [];
 console.log(JSON.stringify({ findings }));
-process.exit(1);
+process.exitCode = 1;
 `;
 
 test('the hook script exits quietly on an empty payload and on an unknown tool', () => {
@@ -127,7 +127,7 @@ const findings = command === 'sec' && file === path.join('src', 'a.ts') && forma
      { file: 'src/other.ts', line: 1, ruleId: 'bcrypt-low-cost', id: 'sec456', message: 'other file' }]
   : [];
 console.log(JSON.stringify({ findings }));
-process.exit(findings.length ? 1 : 0);
+process.exitCode = findings.length ? 1 : 0;
 `,
   );
   const result = runHook(root, 'src/a.ts');
@@ -479,6 +479,12 @@ console.log(JSON.stringify({ findings }));
     assert.match(result.stdout, /#scoped scoped-rule/);
     assert.doesNotMatch(result.stdout, /#other|--fix --only/);
     assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').sort(), commands);
+  }
+  for (const file of ['src/Dockerfile.js', 'src/dockerfile.test.ts']) {
+    fs.writeFileSync(path.join(root, file), 'export const edited = 1;\n');
+    fs.writeFileSync(log, '');
+    assert.equal(runHook(root, file).status, 0);
+    assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /sec dockerfile/);
   }
   fs.writeFileSync(log, '');
   fs.writeFileSync(path.join(root, 'src', 'workflow.yml'), 'name: no scan');
@@ -847,6 +853,84 @@ test('a Codex session started in a subdirectory still finds the installed loadwi
   assert.match(String(hookSpecificOutput(JSON.parse(run.stdout)).additionalContext), /issue\(s\) in src[\\/]a\.ts/);
 });
 
+// A fake loadwise that reports a finding for whichever file it is asked to check, relative to where it runs.
+const FAKE_ECHOING_FILE = `
+const file = process.argv[3];
+const findings = process.argv[2] === 'perf'
+  ? [{ file, line: 1, ruleId: 'array-repeated-find', id: 'ws1', message: 'slow find' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+process.exitCode = 1;
+`;
+
+function workspaceProject(context: TestContext, rootMarker: Record<string, string>) {
+  return tempProject(
+    context,
+    {
+      ...rootMarker,
+      'node_modules/.bin/loadwise': `#!/usr/bin/env node\n${FAKE_ECHOING_FILE}`,
+      'packages/app/package.json': '{}\n',
+      'packages/app/src/a.ts': 'export const a = 1;\n',
+    },
+    { prefix: 'loadwise-hook-workspace-' },
+  );
+}
+
+for (const [layout, rootMarker] of [
+  ['an npm workspace root', { 'package.json': '{"workspaces":["packages/*"]}\n' }],
+  ['a pnpm workspace root', { 'package.json': '{}\n', 'pnpm-workspace.yaml': 'packages:\n  - packages/*\n' }],
+  ['a git root', { '.git/HEAD': 'ref: refs/heads/main\n' }],
+] as const) {
+  test(`a session in a workspace package finds loadwise hoisted to ${layout}`, (context) => {
+    const root = workspaceProject(context, rootMarker);
+    const packageRoot = path.join(root, 'packages/app');
+    const claude = spawnSync(process.execPath, [hookScript, 'claude'], {
+      input: JSON.stringify({
+        cwd: packageRoot,
+        tool_name: 'Edit',
+        tool_input: { file_path: path.join(packageRoot, 'src/a.ts') },
+      }),
+      encoding: 'utf8',
+    });
+    assert.equal(claude.status, 0, claude.stderr);
+    assert.match(JSON.parse(claude.stdout).reason, /issue\(s\) in src[\\/]a\.ts/);
+    const codex = spawnSync(process.execPath, [hookScript, 'codex'], {
+      input: JSON.stringify({
+        cwd: packageRoot,
+        tool_name: 'apply_patch',
+        tool_input: { command: '*** Begin Patch\n*** Update File: src/a.ts\n*** End Patch' },
+      }),
+      encoding: 'utf8',
+    });
+    assert.equal(codex.status, 0, codex.stderr);
+    assert.match(String(hookSpecificOutput(JSON.parse(codex.stdout)).additionalContext), /#ws1/);
+  });
+}
+
+test('the hoisted-install search stops at the repository root and never uses an install outside it', (context) => {
+  const outside = tempProject(
+    context,
+    {
+      'node_modules/.bin/loadwise': `#!/usr/bin/env node\n${FAKE_ECHOING_FILE}`,
+      'repo/.git/HEAD': 'ref: refs/heads/main\n',
+      'repo/packages/app/package.json': '{}\n',
+      'repo/packages/app/src/a.ts': 'export const a = 1;\n',
+    },
+    { prefix: 'loadwise-hook-outside-' },
+  );
+  const packageRoot = path.join(outside, 'repo/packages/app');
+  const run = spawnSync(process.execPath, [hookScript, 'claude'], {
+    input: JSON.stringify({
+      cwd: packageRoot,
+      tool_name: 'Edit',
+      tool_input: { file_path: path.join(packageRoot, 'src/a.ts') },
+    }),
+    encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.stdout, '');
+});
+
 test('the Copilot adapter reads object arguments, truncates to 10 KB and stays silent for a clean file', (context) => {
   const longMessage = 'x'.repeat(30_000);
   const root = makeProject(
@@ -856,7 +940,7 @@ const findings = process.argv[2] === 'perf'
   ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: ${JSON.stringify(longMessage)} }]
   : [];
 console.log(JSON.stringify({ findings }));
-process.exit(1);
+process.exitCode = 1;
 `,
   );
   const run = (toolArgs: unknown, file = 'src/a.ts') =>
@@ -906,6 +990,22 @@ test('a second hook run for the same edit within the window is silent, a changed
   assert.match(runHook(root, 'src/a.ts', environment).stdout, /abc123/);
 });
 
+test('the stale-marker sweep removes only marker-named files from a shared marker folder', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const markers = path.join(root, 'shared');
+  fs.mkdirSync(markers);
+  const old = new Date(Date.now() - 10 * 60_000);
+  const staleMarker = path.join(markers, 'a'.repeat(32));
+  const userFiles = ['notes.txt', 'B'.repeat(32), 'b'.repeat(33)].map((name) => path.join(markers, name));
+  for (const file of [staleMarker, ...userFiles]) {
+    fs.writeFileSync(file, '');
+    fs.utimesSync(file, old, old);
+  }
+  runHook(root, 'src/a.ts', { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: markers });
+  assert.equal(fs.existsSync(staleMarker), false);
+  for (const file of userFiles) assert.equal(fs.existsSync(file), true, file);
+});
+
 test('Cline modes ignore tools that do not change files, and Cursor accepts target_file', (context) => {
   const root = makeProject(context, FAKE_WITH_FINDINGS);
   const file = path.join(root, 'src/a.ts');
@@ -930,7 +1030,7 @@ const findings = process.argv[2] === 'perf'
   ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: ${JSON.stringify('x'.repeat(80_000))} }]
   : [];
 console.log(JSON.stringify({ findings }));
-process.exit(1);
+process.exitCode = 1;
 `,
   );
   const file = path.join(root, 'src/a.ts');
@@ -981,17 +1081,38 @@ test('when Copilot runs its own hook and the Claude hook together, the Copilot a
   assert.match(JSON.parse(copilotOutput).additionalContext, /#abc123/);
 });
 
-test('the Claude mode steps aside at once for another host payload and still answers its own', async (context) => {
+for (const [host, nativeFile, payload] of [
+  [
+    'Grok Build',
+    '.cursor/hooks.json',
+    { tool_name: 'Edit', tool_input: { file_path: 'src/a.ts' }, cursor_version: '2.0' },
+  ],
+  ['Copilot', '.github/hooks/loadwise.json', { toolName: 'edit', toolArgs: { path: 'src/a.ts' } }],
+] as const) {
+  test(`the Claude mode answers a ${host} payload unless ${nativeFile} holds the Loadwise hook`, async (context) => {
+    const root = makeProject(context, FAKE_WITH_FINDINGS);
+    const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000' };
+    const input = { cwd: root, ...payload };
+    const run = (markers: string) =>
+      runHookAsync('claude', input, root, { ...environment, LOADWISE_HOOK_MARKER_DIR: path.join(root, markers) });
+    assert.match(JSON.parse(await run('no-native')).reason, /#abc123/);
+    fs.mkdirSync(path.dirname(path.join(root, nativeFile)), { recursive: true });
+    fs.writeFileSync(path.join(root, nativeFile), '{"hooks":{"postToolUse":[{"command":"echo mine"}]}}');
+    assert.match(JSON.parse(await run('other-hook')).reason, /#abc123/, 'a file without the Loadwise hook');
+    fs.writeFileSync(
+      path.join(root, nativeFile),
+      JSON.stringify({
+        hooks: { postToolUse: [{ command: 'node node_modules/loadwise/agent/hooks/check-edited-file.mjs' }] },
+      }),
+    );
+    assert.equal(await run('native'), '');
+  });
+}
+
+test('the Claude mode still answers its own payload', async (context) => {
   const root = makeProject(context, FAKE_WITH_FINDINGS);
   const environment = { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: path.join(root, 'markers') };
   const file = path.join(root, 'src/a.ts');
-  const foreign = await runHookAsync(
-    'claude',
-    { cwd: root, tool_name: 'Edit', tool_input: { file_path: file }, cursor_version: '2.0' },
-    root,
-    environment,
-  );
-  assert.equal(foreign, '');
   // Claude Code's own payload carries these common fields, so none of them may mark it as another host.
   const claudeCodePayload = {
     cwd: root,
