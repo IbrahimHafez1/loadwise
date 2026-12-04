@@ -141,8 +141,7 @@ function extendedExpression(declaration: ClassLikeDeclaration): Expression | und
 
 function extendsFamilyBase(
   declaration: ClassLikeDeclaration,
-  family: ModelFamily,
-  baseNames: ReadonlySet<string>,
+  family: 'sequelize' | 'typeorm',
   checker: CheckerAdapter,
   depth = 0,
   excludedStaticMembers?: ReadonlySet<string>,
@@ -159,19 +158,20 @@ function extendsFamilyBase(
     return false;
   const base = depth <= MAX_HERITAGE_DEPTH && extendedExpression(declaration);
   if (!base || !ts.isIdentifier(base)) return false;
+  const baseNames = family === 'sequelize' ? SEQUELIZE_BASE_NAMES : TYPEORM_BASE_NAMES;
   if (importedFrom(base, family, checker, baseNames)) return true;
   const baseDeclaration = projectDeclaration(base, checker);
   return (
     !!baseDeclaration &&
     ts.isClassDeclaration(baseDeclaration) &&
-    extendsFamilyBase(baseDeclaration, family, baseNames, checker, depth + 1, excludedStaticMembers)
+    extendsFamilyBase(baseDeclaration, family, checker, depth + 1, excludedStaticMembers)
   );
 }
 
 const sequelizeScopedReadMembers = new Set(['scope', 'findOne']);
 
 function hasInheritedSequelizeScopedRead(declaration: ClassLikeDeclaration, checker: CheckerAdapter): boolean {
-  return extendsFamilyBase(declaration, 'sequelize', SEQUELIZE_BASE_NAMES, checker, 0, sequelizeScopedReadMembers);
+  return extendsFamilyBase(declaration, 'sequelize', checker, 0, sequelizeScopedReadMembers);
 }
 
 function isTypeormEntity(declaration: Node, checker: CheckerAdapter): boolean {
@@ -187,8 +187,7 @@ function entityNamed(identifier: Node | undefined, checker: CheckerAdapter): boo
 function isSequelizeModelClass(declaration: Node, checker: CheckerAdapter): boolean {
   return (
     ts.isClassDeclaration(declaration) &&
-    (hasDecorator(declaration, 'sequelize', 'Table', checker) ||
-      extendsFamilyBase(declaration, 'sequelize', SEQUELIZE_BASE_NAMES, checker))
+    (hasDecorator(declaration, 'sequelize', 'Table', checker) || extendsFamilyBase(declaration, 'sequelize', checker))
   );
 }
 
@@ -196,7 +195,7 @@ function isActiveRecordEntity(declaration: Node, checker: CheckerAdapter): boole
   return (
     ts.isClassDeclaration(declaration) &&
     isTypeormEntity(declaration, checker) &&
-    extendsFamilyBase(declaration, 'typeorm', TYPEORM_BASE_NAMES, checker)
+    extendsFamilyBase(declaration, 'typeorm', checker)
   );
 }
 
