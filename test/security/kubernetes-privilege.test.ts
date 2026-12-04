@@ -23,6 +23,30 @@ test('an unreadable YAML file does not stop the infrastructure probe', (context)
   assert.equal(hasInfrastructureFiles(root), false);
 });
 
+test('an unreadable YAML file is skipped with a note instead of stopping the security scan', (context) => {
+  const root = tempProject(context, {
+    'locked.yaml': 'apiVersion: v1\nkind: Pod\n',
+    'pod.yaml':
+      'apiVersion: v1\nkind: Pod\nspec:\n  containers:\n    - name: main\n      securityContext: { privileged: true }\n',
+  });
+  const locked = path.join(root, 'locked.yaml');
+  const read = fs.readFileSync;
+  context.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+    if (args[0] === locked) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' });
+    return read(...args);
+  });
+  const notes = context.mock.method(console, 'error', () => undefined);
+  const result = scanProjectFiles([root]);
+  // The temporary project's package.json and pod.yaml are still scanned.
+  assert.equal(result.scannedFiles, 2);
+  assert.ok(result.findings.some((finding) => finding.ruleId === 'kubernetes-privileged-container'));
+  assert.deepEqual(
+    result.skippedFiles?.map(({ file, reason }) => [path.basename(file), reason]),
+    [['locked.yaml', 'File could not be read during security file analysis.']],
+  );
+  assert.ok(notes.mock.calls.some((call) => String(call.arguments[0]).includes('locked.yaml')));
+});
+
 test('Kubernetes security review follows workload Pod specs and notes unrendered workloads', (context) => {
   const root = tempProject(context, {
     'workloads.yaml': [
