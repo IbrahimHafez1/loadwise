@@ -10,6 +10,7 @@ import { resolveFormat } from '../shared/formats/index.js';
 import { parseMinImpact } from '../shared/reporting/impact-levels.js';
 import { fixPresentation } from '../shared/fix/fix-presentation.js';
 import { terminalSafe } from '../shared/system/terminal-safe.js';
+import { isEditorWatchSecurity } from '../shared/system/environment.js';
 import { exitCodeWithSkips } from '../performance/cli/scan-outcome.js';
 import type { Finding, ScanResult } from '../shared/types.js';
 import type { LoadwiseSettings } from '../shared/types/settings.js';
@@ -267,8 +268,10 @@ async function scanProjectSources(
     if (values.fix) requireCompleteConfiglessSources(input, coverage.skippedSources);
     noteConfiglessCoverage(input, coverage.skippedSources);
   }
+  // The language server's incremental watcher reports the source findings of this project.
+  const sourcesWatched = isEditorWatchSecurity() && !filesOnly && !values.fix;
   const result: SourceScan['result'] =
-    filesOnly && !inferredFiles
+    (filesOnly && !inferredFiles) || sourcesWatched
       ? { scannedFiles: 0, findings: [] }
       : await analyzeWithEngine(
           {

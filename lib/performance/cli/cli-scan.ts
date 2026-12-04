@@ -8,6 +8,7 @@ import { baselineForScan } from '../../shared/reporting/baseline.js';
 import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import { resolveFormat } from '../../shared/formats/index.js';
 import { withReviewFixes } from '../../shared/fix/review-fix-mode.js';
+import { printWatchReport, watchSecurity } from './watch-security.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { isEditorScan } from '../../shared/system/environment.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
@@ -17,7 +18,6 @@ import type { BaselineFlagOptions } from '../../shared/types/baseline.js';
 import type { SourceAnalyzer } from '../types/source-analyzer.js';
 import type { scanDependencies } from '../../security/deps/scan.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
-import type { ChangedScope } from '../types/source-scan-values.js';
 import {
   coveringConfig,
   configlessCoverage,
@@ -28,13 +28,12 @@ import { enableCompileCache } from 'node:module';
 import { notifyEditor } from '../../shared/agent/notify-editor.js';
 import { sourceHistoryProject } from '../../shared/fix/fix-history.js';
 import { applyChosenFixes, applyFixes } from './fix-cli.js';
-import { findProjectRoot, loadSnapshot, useSnapshot } from '../schema/context.js';
+import { loadSnapshot, useSnapshot } from '../schema/context.js';
+import { appendPrismaSchemaFindings } from './prisma-schema-findings.js';
 import * as sourceReport from '../../shared/reporting/source-report.js';
 import * as security from '../../security/cli.js';
 import { scanDependencies as scanDependenciesScan } from '../../security/deps/scan.js';
 import { noteOffline } from '../../security/deps/cli.js';
-import { projectDialect } from '../schema/project-indexes.js';
-import { checkSchemaFile, findPrismaSchemaFiles } from '../schema/prisma-schema.js';
 import {
   analyzeSources,
   performanceAnalyzers,
@@ -54,7 +53,6 @@ import {
 import type { EngineCommand } from '../analysis/source-pillars.js';
 import type { SourceCommand } from '../types/source-command.js';
 import { version as tsVersion } from 'typescript';
-import { checkRedundantSchemaIndexes } from '../index-rules/redundant-indexes.js';
 import { errorMessage, parseCommand, showHelp } from './cli-arguments.js';
 import { reliabilityUsage } from '../../reliability/usage.js';
 import { accessibilityUsage } from '../../accessibility/usage.js';
@@ -328,8 +326,10 @@ async function watchSource(
       console.error(typeof message === 'string' ? terminalSafe(message) : message);
     }
   };
+  const { securityAnalyzer, policyForSettings: watchPolicy } = watchSecurity(values, policyForSettings);
   const watcher = withReviewFixes(resolveFormat(values) !== 'text', () =>
     watchProject(values.project ?? '.', {
+      securityAnalyzer,
       policySource: {
         filename: policyFilename,
         settingsFilename,
@@ -337,20 +337,20 @@ async function watchSource(
           let candidateSettings: ScanValues['settings'] | undefined;
           try {
             candidateSettings = loadSettings({ directory: values.projectDirectory, explicit: requiredSettings });
-            const policy = policyForSettings(candidateSettings);
+            const policy = watchPolicy(candidateSettings);
             current = { settings: candidateSettings, policy };
             return policy;
           } catch (error) {
             // Keep the existing error behavior for the original query-policy inputs.
             if (settingsFilename === policyFilename || (values.policy !== undefined && candidateSettings)) throw error;
             console.error('Keeping previous watch settings: ' + terminalSafe(errorMessage(error)));
-            return values.policy === undefined ? current.policy : policyForSettings(current.settings);
+            return values.policy === undefined ? current.policy : watchPolicy(current.settings);
           }
         },
       },
-      onResult(result) {
+      onResult(result, securityResult) {
         appendPrismaSchemaFindings(result, [values.project ?? '.']);
-        void printResult(result, { ...values, settings: current.settings }).catch(logError);
+        void printWatchReport(result, securityResult, { ...values, settings: current.settings }).catch(logError);
       },
       onError: logError,
     }),
@@ -598,26 +598,6 @@ async function checkWithPillars({
   console.log(JSON.stringify(reports));
   notifyEditor(values.project ?? process.cwd());
   return Math.max(...outputs.map(({ code }) => code));
-}
-
-// schema.prisma is not TypeScript, so its foreign-key findings come from the parsed schema after
-// the scan.
-function appendPrismaSchemaFindings(
-  result: Pick<PerformanceScanResult, 'findings'>,
-  projects: readonly string[],
-  scope?: ChangedScope,
-): void {
-  const roots = new Set(projects.map((project) => findProjectRoot(path.resolve(project))));
-  // Migrations and schema files sit outside the TypeScript program, so their redundant indexes are
-  // found here.
-  for (const root of roots) {
-    const options = { isChangedFile: scope?.isChangedFile, dialect: projectDialect(root) };
-    result.findings.push(...checkRedundantSchemaIndexes(root, options));
-  }
-  if (scope && ![...scope.changedLines.keys()].some((file) => file.endsWith('.prisma'))) return;
-  for (const root of roots) {
-    if (!scope || findPrismaSchemaFiles(root).some(scope.isChangedFile)) result.findings.push(...checkSchemaFile(root));
-  }
 }
 
 // The snapshot is optional; without it every rule still reports, using unknown-size wording.

@@ -1,6 +1,6 @@
-// One workspace folder's scans. Performance, reliability and accessibility come from the
-// incremental `perf -p <config> --watch --json` process when the folder has one config to follow;
-// maintainability, security, templates and the polyglot rules rerun after each change, debounced.
+// One workspace folder's scans. Performance, reliability, accessibility and security's source checks come
+// from the incremental `perf -p <config> --watch --json` process when the folder has one config to follow;
+// maintainability, security's project files, templates and the polyglot rules rerun after each change, debounced.
 // The folder's inputs are chosen the way `loadwise check` chooses them. Rapid changes coalesce into
 // one scan of the newest state, and a change during a scan aborts the stale child.
 import fs from 'node:fs/promises';
@@ -20,7 +20,7 @@ import { configlessSources, coveringConfig, hasWorkspaceSources } from '../share
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
 import { errorMessage } from '../shared/system/error-code.js';
-import { editorScanVariable } from '../shared/system/environment.js';
+import { editorScanVariable, editorWatchSecurityVariable } from '../shared/system/environment.js';
 import type { Finding } from '../shared/types.js';
 
 /** The `loadwise` settings of one workspace folder. */
@@ -77,6 +77,8 @@ interface ScanTask {
   args: string[] | null;
   /** Starts the incremental watcher on this project instead of running `args` once. */
   watchProject?: string;
+  /** The watcher also reports security's source findings, so this run checks only the project files. */
+  watchSecurity?: boolean;
   /** Keeps only the findings in markup files, because the watcher shows the rest. */
   markupOnly?: boolean;
 }
@@ -125,6 +127,7 @@ const maxReportBytes = 64 * 1024 * 1024;
 const perf = 'loadwise perf';
 const maint = 'loadwise maint';
 const sec = 'loadwise sec';
+const securityWatch = sec + '-watch';
 // The server's own scans must not ask the running editors to refresh again.
 const scanEnv = { ...process.env, [editorScanVariable]: '1' };
 
@@ -166,6 +169,7 @@ async function readFindings(
   args: readonly string[],
   cwd: string,
   signal: AbortSignal,
+  env: NodeJS.ProcessEnv,
 ): Promise<{ findings: Finding[]; coverageNote?: string }> {
   const options: ExecFileOptionsWithStringEncoding = {
     cwd,
@@ -173,7 +177,7 @@ async function readFindings(
     windowsHide: true,
     maxBuffer: maxReportBytes,
     encoding: 'utf8',
-    env: scanEnv,
+    env,
   };
   let stdout: string;
   try {
@@ -236,6 +240,7 @@ function accessibilityArgs(project: string | undefined, inputs: FolderInputs): s
 function scanTasks(
   target: SourceTarget | undefined,
   watching: boolean,
+  watchSecurity: boolean,
   inputs: FolderInputs,
   configless: ConfiglessInputs | undefined,
 ): ScanTask[] {
@@ -244,7 +249,7 @@ function scanTasks(
   const hasMaintainabilityInput = Boolean(project) || inputs.hasSource;
   const securityArgs = project ? sourceArgs('sec') : configless?.hasInfrastructure ? ['sec', '-p', '.'] : null;
   return [
-    { id: perf, source: perf, args: sourceArgs('perf'), watchProject: watching ? project : undefined },
+    { id: perf, source: perf, args: sourceArgs('perf'), watchProject: watching ? project : undefined, watchSecurity },
     // The watcher reports reliability and accessibility with performance, under the perf label whose fix commands still apply them.
     { id: perf + '-reliability', source: perf, args: watching ? null : sourceArgs('rel') },
     // The watcher reads only the TypeScript program, so templates still need a scan of their own.
@@ -257,7 +262,7 @@ function scanTasks(
         }
       : { id: perf + '-accessibility', source: perf, args: accessibilityArgs(project, inputs) },
     { id: maint, source: maint, args: hasMaintainabilityInput ? ['maint', '.'] : null },
-    { id: sec, source: sec, args: securityArgs },
+    { id: sec, source: sec, args: securityArgs, watchSecurity },
     { id: perf + '-polyglot', source: perf, args: inputs.hasPolyglot ? ['perf', 'polyglot', '.'] : null },
     // Refresh polyglot security before reliability starts its additional Kotlin work.
     { id: sec + '-polyglot', source: sec, args: inputs.hasPolyglot ? ['sec', 'polyglot', '.'] : null },
@@ -316,8 +321,8 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
     perfWatch?.handle?.stop();
     perfWatch = undefined;
   }
-  function ensureWatch(script: string, project: string, restart: boolean): void {
-    const key = script + '\0' + project;
+  function ensureWatch(script: string, project: string, security: boolean, restart: boolean): void {
+    const key = script + '\0' + project + '\0' + security;
     if (perfWatch?.key === key && !restart) return;
     stopWatch();
     const current: ActivePerfWatch = { key, pending: true };
@@ -326,14 +331,19 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       project,
       cwd: root,
       env: scanEnv,
-      onFindings(findings: Finding[]) {
+      security,
+      onFindings(findings: Finding[], securityFindings: Finding[] | undefined) {
         if (perfWatch !== current) return;
         current.pending = false;
         show(perf, perf, findings);
+        // An older CLI leaves security out of the watcher, and its `sec` run still reports the sources.
+        if (securityFindings) show(securityWatch, sec, securityFindings);
+        else clear(securityWatch);
       },
       onError(error: Error, reportUnavailable: boolean) {
         if (perfWatch !== current) return;
         if (reportUnavailable) clear(perf);
+        if (reportUnavailable) clear(securityWatch);
         current.pending = false;
         logError(perf, error.message);
         options.onStatus();
@@ -343,6 +353,7 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
         perfWatch = undefined;
         watchUnavailable = true;
         clear(perf);
+        clear(securityWatch);
         logError(perf, error.message + ' Falling back to full rescans after each change.');
         schedule();
       },
@@ -360,10 +371,12 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
   async function runTask(task: ScanTask, script: string, restart: boolean, scanSignal: AbortSignal) {
     if (!task.args) return clear(task.id);
     if (!path.isAbsolute(script)) throw new Error('The loadwise.cli setting must be an absolute path.');
-    if (task.watchProject !== undefined) return ensureWatch(script, task.watchProject, restart);
+    if (task.watchProject !== undefined)
+      return ensureWatch(script, task.watchProject, Boolean(task.watchSecurity), restart);
     const polyglot = task.args[1] === 'polyglot';
     if (polyglot && completedPolyglot.get(task.id) === script) return;
-    const { findings, coverageNote } = await readFindings(script, task.args, root, scanSignal);
+    const env = task.id === sec && task.watchSecurity ? { ...scanEnv, [editorWatchSecurityVariable]: '1' } : scanEnv;
+    const { findings, coverageNote } = await readFindings(script, task.args, root, scanSignal, env);
     if (scanSignal.aborted || disposed.signal.aborted) return;
     if (coverageNote) logError(task.id, coverageNote);
     show(
@@ -490,10 +503,13 @@ function createScanSession(options: ScanSessionOptions): ScanSession {
       !watchUnavailable &&
       (!selected || watchCheckers.every((checker) => selected.includes(checker)));
     if (!watching) stopWatch();
+    // The watcher replaces security's source scan only when it runs beside a selected security checker.
+    const watchSecurity = watching && (!selected || selected.includes('sec'));
+    if (!watchSecurity) clear(securityWatch);
     const includeKotlin = !selected || selected.includes('rel');
     const files = await workspaceInputs(includeKotlin, scanSignal);
     if (scanSignal.aborted || disposed.signal.aborted || version !== revision) return;
-    const tasks = scanTasks(target, watching, files, configless);
+    const tasks = scanTasks(target, watching, watchSecurity, files, configless);
     await runScanTasks(tasks, settings.cli || options.defaultCli, selected, restart, scanSignal);
   }
   async function runScan(): Promise<void> {
