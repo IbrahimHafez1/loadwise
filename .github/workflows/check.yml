@@ -232,15 +232,17 @@ jobs:
       - run: node dist/bin/loadwise.js check examples/clean
 
   # Each macOS runner covers a shard of both engines from the same checkout and build. Pull requests run it only
-  # with the `full-ci` label.
+  # with the `full-ci` label. Let VSIX packaging release its macOS runners before requesting test runners.
   macos:
     name: tests (macos-latest, node 24, shard ${{ matrix.shard }}/4)
-    needs: scope
-    if: needs.scope.outputs.macos != 'false'
+    needs: [scope, editor-package]
+    if: >-
+      !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.macos != 'false'
     runs-on: macos-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
+      max-parallel: 2
       matrix:
         shard: [1, 2, 3, 4]
     steps:
