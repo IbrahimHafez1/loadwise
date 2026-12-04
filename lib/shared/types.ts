@@ -457,6 +457,12 @@ export interface SkippedFile {
   reason: string;
 }
 
+/** A config too large for one program, analysed in several; findings across batches may be missing. */
+export interface BatchedConfig {
+  config: string;
+  batches: number;
+}
+
 /** A monorepo package whose files are reported together. */
 export interface PackageScope {
   name: string;
@@ -467,6 +473,7 @@ export interface ScanResult {
   scannedFiles: number;
   findings: Finding[];
   skippedFiles?: SkippedFile[];
+  batchedConfigs?: BatchedConfig[];
   packages?: PackageScope[];
 }
 

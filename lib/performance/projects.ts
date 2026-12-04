@@ -9,6 +9,8 @@ import { standaloneFindings, sweptFolders } from '../reliability/standalone-sour
 import { analyzeFile as analyzeAccessibilityFile } from '../accessibility/analyze.js';
 import { sourcePillarOf } from '../shared/rule-registry.js';
 import { withoutEmitOptions } from './cli/emit-options.js';
+import { cacheFileText, cachePathTest, canonicalFileName, maximumCachedCharacters } from './probe-caches.js';
+import { batchRoots, batchSourceBytes, packageDirectoryFinder, planBatches, sourceBytes } from './program-batches.js';
 import { analyzesSchemaTooling, schemaToolingTracker } from './analysis/schema-tooling.js';
 import {
   collectUninstalledDependencies,
@@ -43,7 +45,7 @@ import type {
   Program,
   SourceFile,
 } from 'typescript';
-import type { Finding, ProgramAdapter, ScanResult, SkippedFile } from '../shared/types.js';
+import type { BatchedConfig, Finding, ProgramAdapter, ScanResult, SkippedFile } from '../shared/types.js';
 import type { PerformancePolicy } from './types/performance-policy.js';
 import type { ProgramScanOptions } from './types/program-scan.js';
 import type { SourceAnalyzer } from './types/source-analyzer.js';
@@ -83,52 +85,8 @@ import { fileURLToPath } from 'node:url';
 const compilerLibDirectory = path.dirname(fileURLToPath(import.meta.resolve('typescript')));
 const bundledLibPattern = /^lib(?:\.[\w.-]+)?\.d\.ts$/;
 const docMode = ts.JSDocParsingMode.ParseForTypeErrors;
-const canonicalFileName = ts.createCompilerHost({}).getCanonicalFileName;
 const noInputsCode = 18003;
 const emptyFilesListCode = 18002;
-
-// Limit filesystem probe reuse to a single one-shot run. Watch uses TypeScript's live host.
-function cachePathTest(test: (filename: string) => boolean) {
-  const results = new Map<string, boolean>();
-  return (filename: string): boolean => {
-    let exists = results.get(filename);
-    if (exists === undefined) {
-      exists = test(filename);
-      results.set(filename, exists);
-    }
-    return exists;
-  };
-}
-
-// Up to this many characters of file text stay cached, so a very large monorepo cannot exhaust the
-// heap through it.
-const maximumCachedCharacters = 64 * 1024 * 1024;
-
-// Every config of a monorepo loads the shared packages again, so a one-shot run reads each file
-// once. Files beyond the budget are read again on demand, which only costs time.
-function cacheFileText(
-  read: (filename: string) => string | undefined,
-  preRead?: ReadonlyMap<string, string | undefined>,
-) {
-  const texts = new Map<string, string | undefined>();
-  let cachedCharacters = 0;
-  return (filename: string): string | undefined => {
-    if (texts.has(filename)) return texts.get(filename);
-    if (preRead) {
-      const canonical = canonicalFileName(path.resolve(filename));
-      if (preRead.has(canonical)) {
-        const preReadText = preRead.get(canonical);
-        texts.set(filename, preReadText);
-        return preReadText;
-      }
-    }
-    const text = read(filename);
-    if (text !== undefined && cachedCharacters + text.length > maximumCachedCharacters) return text;
-    texts.set(filename, text);
-    cachedCharacters += text?.length ?? 0;
-    return text;
-  };
-}
 
 const preReadConcurrency = 32;
 
@@ -498,6 +456,8 @@ function scanSources({
     !files.length && !onlyFiles && !sharesFilesAcrossConfigs && analyzesSchemaTooling(analyzers),
     (file) => canonicalFileName(path.resolve(file)),
   );
+  const batchedConfigs: BatchedConfig[] = [];
+  const findPackageDirectory = packageDirectoryFinder(probes.fileExists);
 
   function createSharedLibs(): SharedLibs {
     return {
@@ -509,31 +469,59 @@ function scanSources({
   if (entries.length > 1 || sharesFilesAcrossConfigs) sharedLibs = createSharedLibs();
 
   // `analyzes` picks the roots to report on; the others still load for types.
-  function scan(roots: string[], options: CompilerOptions, analyzes: (filename: string) => boolean = () => true) {
+  function scan(
+    roots: string[],
+    options: CompilerOptions,
+    analyzes: (filename: string) => boolean = () => true,
+    config?: string,
+  ) {
     const inputs = roots.filter((filename: string) => isSourceInput(filename) && analyzes(filename));
     if (!inputs.length) return;
     const settings = { ...withoutEmitOptions(options), ...analysisOptions };
-    const program = ts.createProgram(
-      roots,
-      settings,
-      createHost(settings, sharedLibs, probes, workspacePackages, findWorkspaceEntry),
-    );
-    schemaTooling.record(program, usesReferences);
-    const { findings: programFindings } = analyzeProgram({
-      program,
-      inputs,
-      scanned,
-      policy,
-      unresolvedPackages,
-      analyzers,
-      skippedFiles,
-    });
-    for (const finding of programFindings) {
-      if (usesReferences || mergesFindings) {
-        const key = `${canonicalFileName(finding.file ?? '')}\0${finding.line}\0${finding.column}\0${finding.ruleId}\0${finding.message}`;
-        mergeFinding(referenceFindings, key, finding);
-      } else findings.push(finding);
+    const batches = config ? batchedInputs(inputs, config) : [inputs];
+    const allInputs = new Set(inputs);
+    for (const batch of batches) {
+      const program = ts.createProgram(
+        batches.length > 1 ? batchRoots(roots, allInputs, new Set(batch)) : roots,
+        settings,
+        createHost(settings, sharedLibs, probes, workspacePackages, findWorkspaceEntry),
+      );
+      // Schema tooling needs every use of a function, which one batch cannot prove; its advisories stay normal.
+      if (batches.length === 1) schemaTooling.record(program, usesReferences);
+      const { findings: programFindings } = analyzeProgram({
+        program,
+        inputs: batch,
+        scanned,
+        policy,
+        unresolvedPackages,
+        analyzers,
+        skippedFiles,
+      });
+      for (const finding of programFindings) {
+        if (usesReferences || mergesFindings || batches.length > 1) {
+          const key = `${canonicalFileName(finding.file ?? '')}\0${finding.line}\0${finding.column}\0${finding.ruleId}\0${finding.message}`;
+          mergeFinding(referenceFindings, key, finding);
+        } else findings.push(finding);
+      }
     }
+  }
+
+  // Only a config too large for one program is split; everything smaller stays a single program.
+  function batchedInputs(inputs: string[], config: string): string[][] {
+    const batches = planBatches({
+      inputs,
+      sizeOf: sourceBytes,
+      packageOf: findPackageDirectory,
+      limit: batchSourceBytes(),
+    });
+    if (batches.length > 1) {
+      const name = relativeToWorkingDirectory(config);
+      batchedConfigs.push({ config: name, batches: batches.length });
+      console.error(
+        `Note: ${name}: analysed in ${batches.length} batches to fit memory; cross-file findings between batches may be missing.`,
+      );
+    }
+    return batches;
   }
 
   function visitConfig(filename: string, scope?: string, companion?: boolean, explicit?: boolean): void {
@@ -603,6 +591,7 @@ function scanSources({
       scopedProjectRoots(rootFiles, onlyFiles),
       parsed.options,
       (filename: string) => isInScope(scope, filename) && isNew(filename),
+      filename,
     );
   }
 
@@ -663,6 +652,7 @@ function scanSources({
     scannedFiles: scanned.size,
     findings: findings.sort(compareFindings),
     ...(skippedFiles.length > 0 && { skippedFiles }),
+    ...(batchedConfigs.length > 0 && { batchedConfigs }),
   };
 }
 

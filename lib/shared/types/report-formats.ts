@@ -1,4 +1,4 @@
-import type { Finding, SkippedFile } from '../types.js';
+import type { BatchedConfig, Finding, SkippedFile } from '../types.js';
 import type { PillarName } from './pillar-name.js';
 
 export type FormatPillar = PillarName;
@@ -16,6 +16,7 @@ export type FindingLevel = 'error' | 'warning' | 'note';
 export interface FormatReport {
   findings: Finding[];
   skippedFiles?: readonly SkippedFile[];
+  batchedConfigs?: readonly BatchedConfig[];
 }
 
 export type ReportCoverage = { status: 'not-applicable'; reason: string } | { status: 'incomplete'; exitCode: number };

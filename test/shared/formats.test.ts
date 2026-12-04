@@ -906,3 +906,17 @@ test('CI and readable exporters keep an incomplete check visible', (context) => 
     }
   }
 });
+
+test('a batched config is a note-level SARIF notification and the run stays successful', () => {
+  const report: FormatReport = { findings: [], batchedConfigs: [{ config: 'tsconfig.json', batches: 3 }] };
+  const run = JSON.parse(formatSarif([{ pillar: 'security', root: process.cwd(), report }])).runs[0];
+  assert.equal(run.invocations[0].executionSuccessful, true);
+  assert.deepEqual(run.invocations[0].toolExecutionNotifications, [
+    {
+      level: 'note',
+      message: {
+        text: 'tsconfig.json: analysed in 3 batches to fit memory; cross-file findings between batches may be missing.',
+      },
+    },
+  ]);
+});
