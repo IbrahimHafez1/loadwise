@@ -491,17 +491,17 @@
     "pillar": "sec",
     "ruleId": "express-cookie-auth-missing-csrf",
     "file": "api/src/auth/drivers/saml.ts",
-    "line": 213,
+    "line": 156,
     "verdict": "tp",
-    "note": "This cookie-session router has a POST logout that consumes the current session cookie. Shared cookie options default to Lax, with no explicit CSRF middleware on the route."
+    "note": "Anchored at the POST logout route (previously the cookie-write line 213). This cookie-session router has a POST logout that consumes the current session cookie. Shared cookie options default to Lax, with no explicit CSRF middleware on the route."
   },
   {
     "pillar": "sec",
     "ruleId": "express-cookie-auth-missing-csrf",
     "file": "api/src/controllers/auth.ts",
-    "line": 141,
+    "line": 104,
     "verdict": "tp",
-    "note": "POST refresh accepts the current credential from an ambient cookie. Its cookie options are shared and default to Lax, with no explicit CSRF check on the route."
+    "note": "Anchored at the POST refresh route (previously the cookie-write line 141). POST refresh accepts the current credential from an ambient cookie. Its cookie options are shared and default to Lax, with no explicit CSRF check on the route."
   },
   {
     "pillar": "sec",
