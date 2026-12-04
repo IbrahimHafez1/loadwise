@@ -70,6 +70,8 @@ function createResolutionCache(evaluate: ResolveExpression): ResolveExpression {
       nodeId(state.summary?.fn),
       state.summary?.index,
       nodeId(state.defaultCall?.call),
+      nodeId(state.instance?.creation),
+      nodeId(state.closure),
     ].join(':');
     const result = results.get(expression)?.get(key);
     if (result) return result.value;

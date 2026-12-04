@@ -392,11 +392,20 @@ interface SummaryState {
   index: number;
 }
 
+/** An instance created in view (`new Box(x)`), whose `this` a getter or field read refers to. */
+export interface TaintInstance {
+  classNode: ts.ClassLikeDeclaration;
+  creation: ts.NewExpression;
+}
+
 export interface TaintState {
   sinkKind: SinkKind;
   hops: number;
   summary?: SummaryState;
-  defaultCall?: { fn: ts.Node; call: ts.CallExpression };
+  defaultCall?: { fn: ts.Node; call: ts.CallExpression | ts.NewExpression };
+  instance?: TaintInstance;
+  /** A function whose own parameters a return summary already covered, so they read as clean. */
+  closure?: ts.SignatureDeclaration;
 }
 
 /** The internal result of resolving an expression, before it becomes a public Trace. */

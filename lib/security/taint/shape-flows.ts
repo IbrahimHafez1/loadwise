@@ -1,0 +1,124 @@
+// Taint through local shapes that hide a plain assignment: elements appended to an array, getters
+// and constructor-assigned fields, and values a nested function captured from its creator. Each
+// resolves through the engine's own `resolve`, so sanitizers and pruned types apply unchanged.
+import { stripExpression as strip } from '../bindings.js';
+import { ts } from '../../performance/engine/compiler.js';
+import { declarationOf, partOf } from './trace-nodes.js';
+import { returnedExpressions } from './summaries.js';
+import { appendsBefore } from './array-writes.js';
+import { accessorRead, thisFieldRead } from './accessors.js';
+import type { FieldInput } from './accessors.js';
+import type {
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  PropertyAccessExpression,
+  SignatureDeclaration,
+  VariableDeclaration,
+} from 'typescript';
+import type {
+  CheckerAdapter,
+  TaintInstance,
+  TaintResult,
+  TaintState,
+  TaintSummaries,
+  TraceStep,
+} from '../../shared/types.js';
+
+interface ShapeFlowContext {
+  checker: CheckerAdapter;
+  summaries: TaintSummaries;
+  resolve: (node: Expression | undefined, state: TaintState) => TaintResult | undefined;
+  step: (node: Node) => TraceStep;
+}
+
+export function createShapeFlows({ checker, summaries, resolve, step }: ShapeFlowContext) {
+  function withStep(result: TaintResult | undefined, node: Node): TaintResult | undefined {
+    return result && { ...result, steps: [...result.steps, step(node)] };
+  }
+
+  function firstOf(nodes: readonly Expression[], state: TaintState, keepWhole?: boolean): TaintResult | undefined {
+    for (const node of nodes) {
+      const result = partOf(resolve(node, state), keepWhole);
+      if (result) return result;
+    }
+  }
+
+  // `const parts = []; parts.push(value)`: an element appended before the read.
+  function withAppends(
+    initial: TaintResult | undefined,
+    declaration: VariableDeclaration,
+    use: Identifier,
+    state: TaintState,
+  ): TaintResult | undefined {
+    if (initial) return initial;
+    for (const call of appendsBefore(declaration, use, checker)) {
+      const appended = firstOf(call.arguments, state);
+      if (appended) return withStep(appended, call);
+    }
+  }
+
+  // A getter's return, or a field a constructor assigned, of an instance created in view. A getter
+  // that traces to nothing leaves the read to the receiver's own fields.
+  function resolveAccessor(expression: PropertyAccessExpression, state: TaintState): TaintResult | undefined {
+    const thisInputs = thisFieldRead(expression, state.instance);
+    if (thisInputs && state.instance)
+      return withStep(resolveFieldInputs(thisInputs, state.instance, state), expression);
+    const read = accessorRead(expression, checker);
+    if (!read) return;
+    const inner = { ...state, instance: read.instance };
+    const result =
+      read.returned !== undefined
+        ? firstOf(read.returned, inner, true)
+        : read.instance && resolveFieldInputs(read.fieldInputs ?? [], read.instance, inner);
+    return withStep(result, expression);
+  }
+
+  function resolveFieldInputs(inputs: readonly FieldInput[], instance: TaintInstance, state: TaintState) {
+    for (const { expression, inConstructor } of inputs) {
+      const inner = inConstructor
+        ? { ...state, instance, defaultCall: { fn: inConstructor, call: instance.creation } }
+        : state;
+      const result = partOf(resolve(expression, inner), true);
+      if (result) return result;
+    }
+  }
+
+  // `const read = capture(input); read()`: a nested function returns what it captured from the
+  // function that created it. Its own parameters were covered by the return summary. When the call
+  // that created it is in view, a creator parameter that reaches the return reads that call's
+  // argument, as a return summary would, and other captured values resolve where they live.
+  function resolveCaptured(call: CallExpression, fn: SignatureDeclaration, state: TaintState) {
+    const creator = ts.findAncestor(fn.parent, ts.isFunctionLike);
+    if (!creator) return;
+    const returned = returnedExpressions(fn) ?? [];
+    const creation = creatingCall(call, creator);
+    for (const [index, argument] of creation?.arguments.entries() ?? []) {
+      const summary: TaintState = { sinkKind: state.sinkKind, hops: 0, summary: { fn: creator, index } };
+      if (!returned.some((node) => resolve(node, summary))) continue;
+      const result = partOf(resolve(argument, state), true);
+      if (result && creation) return withStep(withStep(result, creation), call);
+    }
+    const captured: TaintState = {
+      ...state,
+      closure: fn,
+      ...(creation ? { defaultCall: { fn: creator, call: creation } } : {}),
+    };
+    return withStep(firstOf(returned, captured, true), call);
+  }
+
+  // `capture(input)()` or `const read = capture(input); read()`, when that call runs `creator`.
+  function creatingCall(call: CallExpression, creator: Node): CallExpression | undefined {
+    let callee: Expression | undefined = strip(call.expression);
+    if (ts.isIdentifier(callee)) {
+      const declaration = declarationOf(callee, checker);
+      if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
+        return;
+      callee = strip(declaration.initializer);
+    }
+    return callee && ts.isCallExpression(callee) && summaries.localCallee(callee) === creator ? callee : undefined;
+  }
+
+  return { withAppends, resolveAccessor, resolveCaptured };
+}

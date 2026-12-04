@@ -8,11 +8,19 @@ import type {
   CallExpression,
   Declaration,
   Expression,
+  NewExpression,
   Node,
   ParameterDeclaration,
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, TaintResult } from '../../shared/types.js';
+
+/** A call or a `new` expression with an argument list. */
+type ArgumentList = Pick<CallExpression, 'arguments'>;
+
+function hasArguments(call: CallExpression | NewExpression): call is CallExpression | (NewExpression & ArgumentList) {
+  return call.arguments !== undefined;
+}
 
 function usesUndefined(value: Expression, checker: CheckerAdapter) {
   const node = ts.skipOuterExpressions(value);
@@ -22,7 +30,7 @@ function usesUndefined(value: Expression, checker: CheckerAdapter) {
 function parameterInput(
   parameter: ParameterDeclaration,
   argument: Expression | undefined,
-  call: CallExpression,
+  call: ArgumentList,
   checker: CheckerAdapter,
 ) {
   const omitted = !argument || usesUndefined(argument, checker);
@@ -241,7 +249,7 @@ function argumentsRecord(fields: Map<string, TaintResult>) {
 }
 
 function collectRestArguments(
-  call: CallExpression,
+  call: ArgumentList,
   index: number,
   fields: Map<string, TaintResult>,
   trace: (item: Expression) => TaintResult | undefined,
@@ -259,6 +267,7 @@ export {
   bindingPath,
   bindingWritesBefore,
   collectRestArguments,
+  hasArguments,
   restProjection,
   selectedBindingDefault,
   parameterInput,

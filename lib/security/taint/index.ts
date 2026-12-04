@@ -11,6 +11,8 @@ import {
   promiseOfThenCallback,
   partOf,
   callerHopLimit,
+  isTraced,
+  publicTrace,
 } from './trace-nodes.js';
 import { ts } from '../../performance/engine/compiler.js';
 import { parameterSource, h3SourceCall } from './sources.js';
@@ -27,6 +29,7 @@ import {
 } from './sanitizers.js';
 import { validatedField, schemaCall, schemaShape } from './validators.js';
 import { createSummaries, argumentValidations } from './summaries.js';
+import { createShapeFlows } from './shape-flows.js';
 import { assignmentsTo, fieldWritesTo, alwaysOverwrites } from './guards.js';
 import { createUrlControl, isUrlConstructor } from './url-parts.js';
 import {
@@ -34,6 +37,7 @@ import {
   bindingPath,
   bindingWritesBefore,
   collectRestArguments,
+  hasArguments,
   restProjection,
   selectedBindingDefault,
   parameterInput,
@@ -107,19 +111,10 @@ const summariesByProgram = new WeakMap<ProgramAdapter, TaintSummaries>();
 
 type ResolveNext = (node: Expression | undefined) => TaintResult | undefined;
 
-/**
- * A result that carries taint: it always has the label and node of the request data it came from.
- */
-type TracedResult = TaintResult & { label: string; sourceNode: Node };
-
 function summariesOf(program: ProgramAdapter): TaintSummaries {
   let summaries = summariesByProgram.get(program);
   if (!summaries) summariesByProgram.set(program, (summaries = createSummaries(program)));
   return summaries;
-}
-
-function isTraced(result: TaintResult | undefined): result is TracedResult {
-  return !!result?.taint && result.label !== undefined && result.sourceNode !== undefined;
 }
 
 // Internal results: { taint } for a tainted value, { container } for a request object whose listed
@@ -136,6 +131,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
   const resolveCached = createResolutionCache((expression, state) =>
     isPrunedType(expression, checker) ? undefined : resolveExpression(expression, state),
   );
+  const shapes = createShapeFlows({ checker, summaries, resolve, step });
 
   function source(taint: TaintResult['taint'], label: string, node: Node, hops: number): TaintResult {
     return { taint, label: oneLine(label, maxLabelLength), sourceNode: node, hops, steps: [step(node)] };
@@ -220,6 +216,8 @@ function createTaint(program: ProgramAdapter): TaintApi {
   ): TaintResult | undefined {
     const name = propertyName(expression);
     if (name === 'length') return;
+    const accessed = ts.isPropertyAccessExpression(expression) && shapes.resolveAccessor(expression, state);
+    if (accessed) return accessed;
     const receiver = next(expression.expression);
     if (!receiver) return;
     if (receiver.wrapper) return withStep(fieldOf(receiver, name, state.sinkKind), expression);
@@ -342,6 +340,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       return state.summary.fn === fn && state.summary.index === index
         ? { parameter: index, steps: [], hops: 0 }
         : undefined;
+    if (state.closure === fn) return;
     if (state.sinkKind === 'archive-path') {
       const archive = archiveSource(archiveParameter(parameter, checker), parameter, state.hops);
       if (archive) return archive;
@@ -369,6 +368,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
     const restFields = new Map<string, TaintResult>();
     const calls = state.defaultCall?.fn === fn ? [state.defaultCall.call] : summaries.callSites(fn);
     for (const call of calls) {
+      if (!hasArguments(call)) continue;
       if (parameter.dotDotDotToken) {
         collectRestArguments(call, index, restFields, (item) => withStep(partOf(resolve(item, nextState), true), call));
         continue;
@@ -451,7 +451,8 @@ function createTaint(program: ProgramAdapter): TaintApi {
       const loop = resolveLoopVariable(declaration, state);
       if (loop || declaration.parent.flags & ts.NodeFlags.Const) return withStep(loop, declaration);
     } else {
-      const initial = withFieldWrites(resolve(declaration.initializer, state), declaration, identifier, state);
+      const fields = withFieldWrites(resolve(declaration.initializer, state), declaration, identifier, state);
+      const initial = shapes.withAppends(fields, declaration, identifier, state);
       if (declaration.parent.flags & ts.NodeFlags.Const) return withStep(initial, declaration);
       if (initial?.objectFields) return withStep(withLaterFields(initial, declaration, identifier, state), declaration);
       if (initial) return withStep(initial, declaration);
@@ -571,6 +572,7 @@ function createTaint(program: ProgramAdapter): TaintApi {
       const result = argument && partOf(resolve(argument, state), true);
       if (result) return withStep(result, call);
     }
+    return shapes.resolveCaptured(call, fn, state);
   }
 
   // A project helper that returns its validated argument, or a literal fallback, returns clean
@@ -618,32 +620,10 @@ function createTaint(program: ProgramAdapter): TaintApi {
     return first(inputs, (node) => resolve(node, state), keepWhole);
   }
 
-  function publicTrace(result: TracedResult, expression: Expression): Trace {
-    const type = checker.getTypeAtLocation(expression);
-    const flags = type.flags;
-    const shape =
-      flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)
-        ? 'unknown'
-        : flags & ts.TypeFlags.StringLike
-          ? 'string'
-          : flags & ts.TypeFlags.Object
-            ? 'object'
-            : 'unknown';
-    return {
-      label: result.label,
-      sourceNode: result.sourceNode,
-      sourceKind: result.sourceKind ?? 'request',
-      hops: result.hops,
-      whole: result.taint === 'whole',
-      shape,
-      steps: result.steps,
-    };
-  }
-
   function trace(expression: Expression, sinkKind: SinkKind): Trace | undefined {
     if (!sinkKinds.has(sinkKind)) throw new Error('Unknown sink kind: ' + sinkKind);
     const result = resolve(expression, { sinkKind, hops: 0 });
-    return isTraced(result) ? publicTrace(result, strip(expression)) : undefined;
+    return isTraced(result) ? publicTrace(result, strip(expression), checker) : undefined;
   }
 
   function isUntracedParameter(expression: Expression): boolean {
