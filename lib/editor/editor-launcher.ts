@@ -5,7 +5,8 @@ import { createInterface } from 'node:readline';
 import { CliUsageError } from '../shared/system/sentry.js';
 import { absoluteSetting } from './setup-server.js';
 
-// Windsurf was renamed Devin, so the windsurf product also accepts the new launcher, executable and folder.
+// Devin (formerly Windsurf) and Grok Build (formerly Cursor) keep their old product ids; windsurf also accepts the new
+// Devin launcher, executable and folder.
 const products = {
   'antigravity-ide': {
     folders: ['Antigravity IDE'],
