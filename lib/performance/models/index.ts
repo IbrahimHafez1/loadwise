@@ -12,6 +12,7 @@ import type {
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { DecoratorCall } from '../types/decorator-call.js';
 import type { ModelFallback, ModelFamily } from '../types/model-fallback.js';
+import { queryBuilderChainFamily } from './client-imports.js';
 
 interface ImportReference {
   module: string;
@@ -32,12 +33,16 @@ const FAMILY_MODULES: Record<ModelFamily, (module: string) => boolean> = {
   mongoose: (module) => module === 'mongoose',
   sequelize: (module) => ['sequelize', 'sequelize-typescript', '@sequelize/core'].includes(module),
   drizzle: (module) => module === 'drizzle-orm' || module.startsWith('drizzle-orm/'),
+  knex: (module) => module === 'knex',
+  kysely: (module) => module === 'kysely',
 };
 const FAMILY_PACKAGES: Record<ModelFamily, readonly string[]> = {
   typeorm: ['typeorm', '@n8n/typeorm'],
   mongoose: ['mongoose'],
   sequelize: ['sequelize', 'sequelize-typescript', '@sequelize/core'],
   drizzle: ['drizzle-orm'],
+  knex: ['knex'],
+  kysely: ['kysely'],
 };
 const NEST_INJECTION: Record<string, NestInjection> = {
   InjectRepository: { module: '@nestjs/typeorm', family: 'typeorm' },
@@ -329,7 +334,10 @@ function drizzleFamily(
 function modelFallback(access: Node, checker: CheckerAdapter): ModelFallback | undefined {
   if (!ts.isPropertyAccessExpression(access) || checker.getSymbolAtLocation(access.name)?.declarations?.length) return;
   const call = ts.isCallExpression(access.parent) && access.parent.expression === access ? access.parent : undefined;
-  const orm = modelReceiverFamily(access.expression, checker) ?? drizzleFamily(access, call, checker);
+  const orm =
+    modelReceiverFamily(access.expression, checker) ??
+    drizzleFamily(access, call, checker) ??
+    queryBuilderChainFamily(access, checker);
   return orm && { orm, packages: FAMILY_PACKAGES[orm] };
 }
 

@@ -1,5 +1,6 @@
 import { IOREDIS_PACKAGES, NODE_REDIS_PACKAGES, candidateSymbols, receiverLabel } from './redis-client.js';
 import { ts } from '../engine/compiler.js';
+import { importedClient } from '../models/client-imports.js';
 import { findRepeatOwner } from '../collections/repeated.js';
 import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import type { CallExpression, Expression, Node, NodeArray, PropertyAccessExpression, Statement } from 'typescript';
@@ -44,6 +45,9 @@ function redisFlavour(receiver: Expression, checker: CheckerAdapter): RedisFlavo
   const symbols = candidateSymbols(checker.getTypeAtLocation(receiver));
   if (symbols.some((symbol) => isDeclaredIn(symbol, IOREDIS_PACKAGES))) return 'ioredis';
   if (symbols.some((symbol) => isDeclaredIn(symbol, NODE_REDIS_PACKAGES))) return 'node-redis';
+  const imported = importedClient(receiver, checker)?.packageName;
+  if (imported && IOREDIS_PACKAGES.includes(imported)) return 'ioredis';
+  if (imported && NODE_REDIS_PACKAGES.includes(imported)) return 'node-redis';
 }
 
 function queueAdvice(label: string, flavour: RedisFlavour) {

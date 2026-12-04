@@ -106,6 +106,8 @@ const modelFallbackOwners: Partial<Record<ModelFamily, string>> = {
   typeorm: 'TypeORM',
   mongoose: 'Mongoose Model',
   sequelize: 'Sequelize',
+  knex: 'Knex',
+  kysely: 'Kysely',
 };
 const UNKNOWN_WRITE_SHAPE_REASON =
   'The ORM package is not installed, so the written value may already be a list saved in one statement.';
