@@ -2,7 +2,7 @@
 // `none`, no expiry.
 import { calleeName } from '../../performance/analysis/call-syntax.js';
 import { ts } from '../../performance/engine/compiler.js';
-import { isEffectivelySet, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { isEffectivelySet, isUnshadowedGlobal, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { signingAlgorithm, signingSourceHash } from './signing-algorithm.js';
 import { importedFrom } from '../bindings.js';
 import {
@@ -27,6 +27,8 @@ import type {
   PropertyAccessExpression,
   PropertyAssignment,
   SignatureDeclaration,
+  SourceFile,
+  Statement,
 } from 'typescript';
 import type { CheckerAdapter, ProgramAdapter, SecurityRuleContext, SymbolAdapter } from '../../shared/types.js';
 import { enclosingFunction } from '../../shared/analysis/ast-helpers.js';
@@ -69,6 +71,22 @@ const databaseMethodNames = new Set([
 const harmlessClaims = new Set(['exp', 'iat', 'nbf', 'header']);
 const noneAlgorithm = 'none';
 const asymmetricKeyName = /public|pem|cert|jwk/i;
+const clientFrameworkModules = new Set([
+  'react',
+  'react-dom',
+  'preact',
+  'vue',
+  'svelte',
+  'solid-js',
+  'lit',
+  '@angular/core',
+  '@angular/common',
+  '@angular/router',
+  '@remix-run/react',
+  'next/navigation',
+  'next/router',
+]);
+const browserGlobals = ['localStorage', 'sessionStorage', 'window', 'document'];
 const messages = {
   decode:
     '`decode` does not check the signature, so anyone can forge this payload. Use `verify` with the expected algorithms before trusting any claim.',
@@ -96,11 +114,13 @@ function isVerifyCall(node: CallExpression, context: SecurityRuleContext): boole
   return name === 'verify' || name === 'verifyAsync';
 }
 
-// Whether the token is verified in `scope` before `until`, a source position.
+// Whether the token is verified in `scope` before `until`, a source position, without descending
+// into nested functions.
 function isVerifiedInside(scope: Node, tokenText: string, until: number, context: SecurityRuleContext) {
   let verified = false;
   (function visit(node: Node): void {
     if (verified) return;
+    if (node !== scope && ts.isFunctionLike(node)) return;
     if (
       ts.isCallExpression(node) &&
       node.end <= until &&
@@ -111,6 +131,106 @@ function isVerifiedInside(scope: Node, tokenText: string, until: number, context
     ts.forEachChild(node, visit);
   })(scope);
   return verified;
+}
+
+function isClientSideFile(sourceFile: SourceFile, checker: CheckerAdapter): boolean {
+  const first = sourceFile.statements[0];
+  if (
+    first &&
+    ts.isExpressionStatement(first) &&
+    ts.isStringLiteralLike(first.expression) &&
+    first.expression.text === 'use client'
+  )
+    return true;
+  for (const statement of sourceFile.statements) {
+    if (
+      ts.isImportDeclaration(statement) &&
+      ts.isStringLiteralLike(statement.moduleSpecifier) &&
+      clientFrameworkModules.has(statement.moduleSpecifier.text)
+    )
+      return true;
+  }
+  if (!fileMentions(sourceFile, browserGlobals)) return false;
+  let found = false;
+  (function visit(node: Node): void {
+    if (found) return;
+    if (ts.isIdentifier(node) && browserGlobals.some((name) => isUnshadowedGlobal(node, name, checker))) {
+      found = true;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  })(sourceFile);
+  return found;
+}
+
+function isRejectionReturnValue(expression: Expression | undefined): boolean {
+  if (!expression) return true;
+  let inner = ts.skipOuterExpressions(expression);
+  if (
+    inner.kind === ts.SyntaxKind.FalseKeyword ||
+    inner.kind === ts.SyntaxKind.NullKeyword ||
+    (ts.isIdentifier(inner) && inner.text === 'undefined')
+  )
+    return true;
+  while (ts.isCallExpression(inner)) {
+    const name = calleeName(inner);
+    if (name === 'sendStatus' || name === 'status') return true;
+    if (!ts.isPropertyAccessExpression(inner.expression)) break;
+    inner = ts.skipOuterExpressions(inner.expression.expression);
+  }
+  return false;
+}
+
+function isRejectionOnlyBranch(branch: Statement): boolean {
+  let rejectsOnly = true;
+  (function visit(node: Node): void {
+    if (!rejectsOnly) return;
+    if (ts.isFunctionLike(node)) return;
+    if (ts.isReturnStatement(node) && !isRejectionReturnValue(node.expression)) {
+      rejectsOnly = false;
+      return;
+    }
+    if (ts.isCallExpression(node) && calleeName(node) === 'next') {
+      rejectsOnly = false;
+      return;
+    }
+    ts.forEachChild(node, visit);
+  })(branch);
+  return rejectsOnly;
+}
+
+function isVerifiedForClaim(
+  claim: PropertyAccessExpression,
+  scope: Node,
+  tokenText: string,
+  isClientJwtDecode: boolean,
+  context: SecurityRuleContext,
+): boolean {
+  if (isClientJwtDecode) return true;
+  if (isVerifiedInside(scope, tokenText, claim.getStart(), context)) return true;
+  let current: Node | undefined = claim;
+  while (current && current !== scope) {
+    if (ts.isReturnStatement(current) || ts.isArrowFunction(current)) return false;
+    const parent: Node | undefined = current.parent;
+    if (parent && (ts.isBlock(parent) || ts.isSourceFile(parent) || ts.isCaseClause(parent))) {
+      if (ts.isIfStatement(current) && isWithin(claim, current.expression)) {
+        if (!isRejectionOnlyBranch(current.thenStatement)) return false;
+        if (current.elseStatement && !isRejectionOnlyBranch(current.elseStatement)) return false;
+      }
+      const statements = parent.statements;
+      if (!ts.isStatement(current)) return false;
+      const index = statements.indexOf(current);
+      if (index === -1) return false;
+      for (let i = index + 1; i < statements.length; i++) {
+        const stmt = statements[i];
+        if (isVerifiedInside(stmt, tokenText, stmt.end, context)) return true;
+        if (ts.isReturnStatement(stmt) || ts.isThrowStatement(stmt)) break;
+      }
+      return false;
+    }
+    current = parent;
+  }
+  return false;
 }
 
 function isExpressMiddlewareShape(fn: SignatureDeclaration) {
@@ -206,7 +326,7 @@ function isTruthinessCheck(reference: Node) {
 // An auth function that returns or branches on `decoded.exp > now` accepts any unsigned token with a
 // future expiry, so there the expiry is the access decision rather than housekeeping, unless the function
 // also verifies the token.
-function isHousekeepingRead(claim: PropertyAccessExpression, tokenVerified: boolean) {
+function isHousekeepingRead(claim: PropertyAccessExpression, isVerified: () => boolean) {
   if (!harmlessClaims.has(claim.name.text)) return false;
   if (claim.name.text === 'header') return true;
   let current: Node = claim;
@@ -221,17 +341,24 @@ function isHousekeepingRead(claim: PropertyAccessExpression, tokenVerified: bool
     current = current.parent;
   const decides =
     ts.isReturnStatement(current.parent) || ts.isArrowFunction(current.parent) || ts.isIfStatement(current.parent);
-  return !decides || tokenVerified || !insideAuthFunction(claim);
+  return !decides || !insideAuthFunction(claim) || isVerified();
 }
 
 // `decode(token, { complete: true })` nests the claims under `payload`: `decoded.payload.exp` reads a
 // housekeeping claim, and `!decoded.payload` only tests that the claims are there.
-function completePayloadUse(reference: Node, tokenVerified: boolean): 'claim' | 'checked' | undefined {
+function completePayloadUse(
+  reference: Node,
+  isVerified: (claim: PropertyAccessExpression) => boolean,
+): 'claim' | 'checked' | undefined {
   const parent = reference.parent;
   if (!ts.isPropertyAccessExpression(parent) || parent.expression !== reference || parent.name.text !== 'payload')
     return undefined;
   const outer = parent.parent;
-  if (ts.isPropertyAccessExpression(outer) && outer.expression === parent && isHousekeepingRead(outer, tokenVerified))
+  if (
+    ts.isPropertyAccessExpression(outer) &&
+    outer.expression === parent &&
+    isHousekeepingRead(outer, () => isVerified(outer))
+  )
     return 'claim';
   return isTruthinessCheck(parent) ? 'checked' : undefined;
 }
@@ -240,12 +367,15 @@ function completePayloadUse(reference: Node, tokenVerified: boolean): 'claim' | 
 // decision.
 function classifyDecode(call: CallExpression, scope: Node, context: SecurityRuleContext) {
   const site = valueSite(call);
-  // jwt-decode is the browser decoder: client code holds no key to verify with, so an expiry check there
-  // is a convenience, not an access decision.
-  const tokenVerified =
-    libraryInfo(call, context)?.module === 'jwt-decode' ||
-    isVerifiedInside(scope, call.arguments[0].getText(), scope.end, context);
-  if (site.claim) return isHousekeepingRead(site.claim, tokenVerified) ? 'harmless' : 'other';
+  const tokenText = call.arguments[0].getText();
+  // jwt-decode in client code holds no key to verify with, so an expiry check there is a convenience,
+  // not an access decision.
+  const isClientJwtDecode =
+    libraryInfo(call, context)?.module === 'jwt-decode' && isClientSideFile(context.sourceFile, context.checker);
+  const isVerified = (claim: PropertyAccessExpression) =>
+    isVerifiedForClaim(claim, scope, tokenText, isClientJwtDecode, context);
+  const siteClaim = site.claim;
+  if (siteClaim) return isHousekeepingRead(siteClaim, () => isVerified(siteClaim)) ? 'harmless' : 'other';
   if (site.assignedTo) return requestUserTarget.test(site.assignedTo) ? 'trusted' : 'other';
   if (!site.variable) return 'other';
   let wholeValueUsed = false;
@@ -257,12 +387,12 @@ function classifyDecode(call: CallExpression, scope: Node, context: SecurityRule
     if (
       ts.isPropertyAccessExpression(parent) &&
       parent.expression === reference &&
-      isHousekeepingRead(parent, tokenVerified)
+      isHousekeepingRead(parent, () => isVerified(parent))
     ) {
       claimRead = true;
       continue;
     }
-    const payloadUse = completePayloadUse(reference, tokenVerified);
+    const payloadUse = completePayloadUse(reference, isVerified);
     if (payloadUse === 'claim') {
       claimRead = true;
       continue;

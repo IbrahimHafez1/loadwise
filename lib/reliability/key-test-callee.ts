@@ -36,11 +36,13 @@ function isKeyTestCallee(callee: Expression, checker: CheckerAdapter): boolean {
     if (keyTestFunctionModule.test(binding.module)) return isWholeModule(binding.exported);
     return keyTestModules.has(binding.module) && keyTestFunctions.has(binding.exported ?? '');
   }
-  if (!ts.isPropertyAccessExpression(callee) || !ts.isIdentifier(callee.expression)) return false;
+  if (!ts.isPropertyAccessExpression(callee)) return false;
+  const receiver = ts.skipOuterExpressions(callee.expression);
+  if (!ts.isIdentifier(receiver)) return false;
   const method = callee.name.text;
-  if (method === 'hasOwn') return isUnshadowedGlobal(callee.expression, 'Object', checker);
-  if (method === 'has' && isUnshadowedGlobal(callee.expression, 'Reflect', checker)) return true;
-  const binding = importedFrom(followConstAliases(callee.expression, checker), checker);
+  if (method === 'hasOwn') return isUnshadowedGlobal(receiver, 'Object', checker);
+  if (method === 'has' && isUnshadowedGlobal(receiver, 'Reflect', checker)) return true;
+  const binding = importedFrom(followConstAliases(receiver, checker), checker);
   return Boolean(
     binding && isWholeModule(binding.exported) && keyTestModules.has(binding.module) && keyTestFunctions.has(method),
   );

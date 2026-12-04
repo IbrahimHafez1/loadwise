@@ -419,6 +419,7 @@ test('skips lookups guarded by get-or-create, fallback assignment and in-checks'
     'declare function require(id: string): any;',
     "export function m(req: Req) { const requiredHas = require('lodash').has; if (requiredHas(req.body, 'user')) { return req.body.user.email; } }",
     "export function n(req: Req) { const requiredHasIn = require('lodash-es').hasIn; if (requiredHasIn(req.body, 'user')) { return req.body.user.email; } }",
+    "export function q(req: Req) { if ((Object).hasOwn(req.body, 'user')) { return req.body.user.email; } }",
   ].join('\n');
   assert.deepEqual(analyze(context, body, false).findings, []);
 });
@@ -441,8 +442,9 @@ test('get-or-create on another key or a plain non-exiting check still reports', 
     'function localHas(value: unknown, key: string): boolean { return key in Object(value); }',
     'const aliasedLocalHas = localHas;',
     "export function j(req: Req) { if (aliasedLocalHas(req.body, 'user')) { return req.body.user.email; } }",
+    "export function k(req: Req) { const Object = { hasOwn: () => true }; if ((Object).hasOwn(req.body, 'user')) { return req.body.user.email; } }",
   ].join('\n');
-  assert.equal(analyze(context, body, false).findings.length, 10);
+  assert.equal(analyze(context, body, false).findings.length, 11);
 });
 
 test('rel --json reports the finding through the CLI', (context) => {
