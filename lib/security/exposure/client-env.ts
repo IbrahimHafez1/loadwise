@@ -27,6 +27,7 @@ const astroPrefix = 'PUBLIC_';
 const importMetaEnvPrefixes = [vitePrefix, astroPrefix];
 const svelteKitPublicModules = new Set(['$env/static/public', '$env/dynamic/public']);
 const svelteKitPublicPrefix = 'PUBLIC_';
+const allPublicPrefixes = [...processEnvPrefixes, ...importMetaEnvPrefixes, svelteKitPublicPrefix];
 // The secret word must end the name: `..._DISABLE_PASSWORD_LOGIN` is a flag, `..._PASSWORD` a value.
 // Publishable, anon, public, site keys, DSNs and client ids end in other words and stay clean.
 const secretNameEnding =
@@ -97,7 +98,7 @@ function prefixesFor(receiver: Expression, context: SecurityRuleContext) {
 function checkEnvRead(node: PropertyAccessExpression | ElementAccessExpression, context: SecurityRuleContext) {
   // `process.env[name]` with a variable key names nothing the build can inline.
   const name = staticMemberName(node);
-  if (name === undefined) return;
+  if (name === undefined || !exposedPrefix(name, allPublicPrefixes)) return;
   const receiver = unwrapExpression(node.expression);
   const prefixes = prefixesFor(receiver, context);
   const prefix = prefixes && exposedPrefix(name, prefixes);

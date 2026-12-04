@@ -142,11 +142,23 @@ function bindingOf(declaration: Node | undefined): ModuleBinding | undefined {
     return destructuredRequireBinding(declaration);
 }
 
+const declarationCache = new WeakMap<CheckerAdapter, WeakMap<Node, Node | null>>();
+
 function declarationOf(identifier: Node, checker: CheckerAdapter): Node | undefined {
+  let byNode = declarationCache.get(checker);
+  if (byNode) {
+    const cached = byNode.get(identifier);
+    if (cached !== undefined) return cached ?? undefined;
+  } else {
+    byNode = new WeakMap();
+    declarationCache.set(checker, byNode);
+  }
   const symbol = ts.isShorthandPropertyAssignment(identifier.parent)
     ? checker.getShorthandAssignmentValueSymbol(identifier.parent)
     : checker.getSymbolAtLocation(identifier);
-  return symbol?.declarations?.[0];
+  const result = symbol?.declarations?.[0];
+  byNode.set(identifier, result ?? null);
+  return result;
 }
 
 // `exec` in `import { exec } from 'child_process'` -> { module: 'child_process', exported: 'exec'
