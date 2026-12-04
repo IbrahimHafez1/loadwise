@@ -20,11 +20,13 @@ const spread: NormalizedAttribute = { kind: 'spread' };
 const ignored: NormalizedAttribute = { kind: 'ignored' };
 const conditional: NormalizedAttribute = { kind: 'conditional' };
 
-const eventIgnoredPrefixes = ['class:', 'style:', 'use:', 'transition:', 'in:', 'out:', 'animate:', 'let:'];
+const eventIgnoredPrefixes = ['class:', 'style:', 'transition:', 'in:', 'out:', 'animate:', 'let:'];
 // Properties that fill the element at runtime. They stay in the model as dynamic attributes so a rule reading an
 // element's literal text can tell the runtime content replaces it.
 const angularContentProperties = new Set(['innerhtml', 'textcontent', 'innertext']);
 const vueContentDirectives = new Set(['v-html', 'v-text']);
+// Built-in directives that neither fill the element nor add attributes to it.
+const vueBuiltInDirectives = new Set(['v-for', 'v-once', 'v-pre', 'v-cloak', 'v-memo', 'v-slot', 'v-is']);
 
 function hasInterpolation(dialect: TemplateDialect, value: string): boolean {
   if (dialect === 'html') return serverTemplateMarker.test(value);
@@ -72,7 +74,12 @@ function keptDirective(name: string, rawValue: string | undefined): NormalizedAt
   if (withoutModifiers(name) === 'v-show')
     return rawValue?.trim() === 'true' ? ignored : { kind: 'conditional', visibilityDirective: 'v-show' };
   if (vueContentDirectives.has(name)) return dynamicAttribute(name);
-  return conditionalDirectiveNames.has(name) ? conditional : undefined;
+  if (conditionalDirectiveNames.has(name)) return conditional;
+  // A custom directive (`v-t`, `v-safe-html`) can set the element's text or attributes, so it stays in the model.
+  const directive = withoutModifiers(name);
+  return name.startsWith('v-') && !vueBuiltInDirectives.has(directive.split(':')[0])
+    ? dynamicAttribute(directive)
+    : undefined;
 }
 
 function vueAttribute(
@@ -141,6 +148,8 @@ function svelteAttribute(
     const bound = name.slice(5);
     return bound === 'this' ? ignored : dynamicAttribute(bound);
   }
+  // An action (`use:tooltip`) runs on the element and can set its text or attributes.
+  if (name.startsWith('use:')) return dynamicAttribute(name);
   if (eventIgnoredPrefixes.some((prefix) => name.startsWith(prefix))) return ignored;
   return plain();
 }

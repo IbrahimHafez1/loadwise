@@ -44,6 +44,7 @@ import type { FixWorkspace } from './fix-edits.js';
 import type { LoadwiseSettings, ScanSession } from './scan-session.js';
 import type { Dismissals } from './types/dismissal.js';
 import { isRecord } from '../shared/system/is-record.js';
+import { toPosixPath } from '../shared/system/posix-path.js';
 
 /** One workspace folder: its scans, dismissals and the diagnostics last built from them. */
 export interface FolderState {
@@ -409,10 +410,7 @@ function startServer(connection: Connection): void {
     const watch = capabilities.workspace?.didChangeWatchedFiles;
     if (!watch?.dynamicRegistration || !hasFolder(folder)) return;
     const project = explicitProject(folder.root, settingsFor(folder).project);
-    const pattern = project
-      ?.split(path.sep)
-      .join('/')
-      .replaceAll(/[?*[\]{}]/g, '[$&]');
+    const pattern = toPosixPath(project).replaceAll(/[?*[\]{}]/g, '[$&]');
     const choice =
       project && pattern
         ? { project, pattern: watch.relativePatternSupport ? { baseUri: folder.uri, pattern } : '**/' + pattern }
@@ -434,10 +432,10 @@ function startServer(connection: Connection): void {
       const owner = {};
       owners.set(key, owner);
       if (!watch?.dynamicRegistration) continue;
-      const pattern = (watch.relativePatternSupport ? path.basename(filename) : filename)
-        .split(path.sep)
-        .join('/')
-        .replaceAll(/[?*[\]{}]/g, '[$&]');
+      const pattern = toPosixPath(watch.relativePatternSupport ? path.basename(filename) : filename).replaceAll(
+        /[?*[\]{}]/g,
+        '[$&]',
+      );
       projectWatches.update(
         owner,
         {

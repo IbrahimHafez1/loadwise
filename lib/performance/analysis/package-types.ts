@@ -2,6 +2,7 @@ import { ts } from '../engine/compiler.js';
 import { modelFallbackInPackages } from '../models/index.js';
 import type { Node, PropertyAccessExpression, SourceFile } from 'typescript';
 import type { CheckerAdapter, TypeAdapter } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const NODE_MODULES_MARKER = '/node_modules/';
 const withinNodeModulesCache = new WeakMap<SourceFile, string | null>();
@@ -9,7 +10,7 @@ const withinNodeModulesCache = new WeakMap<SourceFile, string | null>();
 function withinNodeModules(sourceFile: SourceFile): string | null {
   const cached = withinNodeModulesCache.get(sourceFile);
   if (cached !== undefined) return cached;
-  const filename = sourceFile.fileName.replaceAll('\\', '/');
+  const filename = normalizeSlashes(sourceFile.fileName);
   const start = filename.lastIndexOf(NODE_MODULES_MARKER);
   const result = start < 0 ? null : filename.slice(start + NODE_MODULES_MARKER.length);
   withinNodeModulesCache.set(sourceFile, result);

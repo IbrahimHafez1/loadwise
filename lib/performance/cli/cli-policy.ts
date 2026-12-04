@@ -18,6 +18,7 @@ import {
 } from '../../shared/workspaces.js';
 import { errorMessage } from './cli-arguments.js';
 import type { PolicySource, WorkspaceTarget } from './cli-types.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 
 // The folder holding loadwise.config.json: the project, or the working directory for files.
 export function projectDirectory(config: string | undefined, files: readonly string[]): string {
@@ -127,5 +128,5 @@ export function workspaceTarget(
 }
 
 export function relativeToCwd(target: string): string {
-  return path.relative(process.cwd(), target).split(path.sep).join('/') || '.';
+  return relativePosix(process.cwd(), target) || '.';
 }

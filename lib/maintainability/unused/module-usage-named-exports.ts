@@ -2,7 +2,7 @@ import ts from 'typescript';
 import type { ExportDeclaration, ExportSpecifier, SourceFile, Statement } from 'typescript';
 import type { FixChange } from '../../shared/types.js';
 import { hasModifier } from '../quality/modifiers.js';
-import type { ExportedName } from '../types/module-usage.js';
+import type { ExportedName, NamedExportListEntry } from '../types/module-usage.js';
 import { bindingNames } from './module-usage-dynamic.js';
 
 type NamedExportList = ExportDeclaration & { exportClause: ts.NamedExports };
@@ -91,6 +91,52 @@ export function recordLocalNamedExportFixes(
       if (!edit || !exported) continue;
       exported.runtime = true;
       exported.makePrivate = { file, ...edit };
+      const namedList = listEntry(sourceFile, elements, index, edit.line);
+      if (namedList) exported.namedList = namedList;
     }
   }
+}
+
+// Offsets of every entry within the line, when the whole list sits on the line of the edit.
+function listEntry(
+  sourceFile: SourceFile,
+  elements: readonly ExportSpecifier[],
+  index: number,
+  line: number,
+): NamedExportListEntry | undefined {
+  const row = line - 1;
+  const rowOf = (position: number) => sourceFile.getLineAndCharacterOfPosition(position).line;
+  if (rowOf(elements[0].getStart(sourceFile)) !== row || rowOf(elements[elements.length - 1].end) !== row) return;
+  const lineStart = sourceFile.getPositionOfLineAndCharacter(row, 0);
+  const spans = elements.map((element): [number, number] => [
+    element.getStart(sourceFile) - lineStart,
+    element.end - lineStart,
+  ]);
+  return { spans, index };
+}
+
+/**
+ * The line with every chosen entry removed, or undefined when no entry would remain or a separator is not a plain
+ * comma. A run of removed entries takes the comma after it, or the comma before it at the end of the list.
+ */
+export function withoutListEntries(
+  text: string,
+  spans: readonly (readonly [number, number])[],
+  removed: ReadonlySet<number>,
+): string | undefined {
+  if (removed.size >= spans.length) return undefined;
+  for (let index = 0; index + 1 < spans.length; index++) {
+    if (!/^\s*,\s*$/.test(text.slice(spans[index][1], spans[index + 1][0]))) return undefined;
+  }
+  let after = text;
+  for (let last = spans.length - 1; last >= 0; last--) {
+    if (!removed.has(last)) continue;
+    let first = last;
+    while (removed.has(first - 1)) first--;
+    const next = spans[last + 1];
+    const [start, end] = next ? [spans[first][0], next[0]] : [spans[first - 1][1], spans[last][1]];
+    after = after.slice(0, start) + after.slice(end);
+    last = first;
+  }
+  return after;
 }

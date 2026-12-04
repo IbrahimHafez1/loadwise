@@ -6,6 +6,7 @@ import { newSessionEffects, recordSessionEffects, sessionSqlCandidate } from './
 import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import type { CallExpression, Expression, MemberName, Node, PropertyName, StringLiteralLike } from 'typescript';
 import type { RuleContext } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const pgPackages = ['pg', '@types/pg', 'pg-pool', '@types/pg-pool'];
 const poolTypes = ['Pool'];
@@ -83,7 +84,7 @@ function usesDriverQuery(call: CallExpression, receiver: Expression, types: read
   const declaringName =
     ts.isClassLike(declaringType) || ts.isInterfaceDeclaration(declaringType) ? declaringType.name?.text : undefined;
   if (declaringName === undefined || !queryTypes.includes(declaringName)) return false;
-  const filename = declaration.getSourceFile().fileName.replaceAll('\\', '/');
+  const filename = normalizeSlashes(declaration.getSourceFile().fileName);
   const marker = '/node_modules/';
   const start = filename.lastIndexOf(marker);
   return start >= 0 && pgPackages.some((name) => filename.startsWith(name + '/', start + marker.length));

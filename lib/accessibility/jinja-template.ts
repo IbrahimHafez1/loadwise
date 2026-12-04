@@ -8,8 +8,9 @@ const blockStarts: ReadonlySet<string> = new Set([
   'filter',
   'with',
   'autoescape',
+  'trans',
 ]);
-const simpleTags: ReadonlySet<string> = new Set(['include', 'import', 'from', 'do', 'break', 'continue']);
+const simpleTags: ReadonlySet<string> = new Set(['include', 'import', 'from', 'do', 'break', 'continue', 'extends']);
 const rawTextTagPattern = /<(\/?)(script|style|textarea|title)(?=[\s/>])/gi;
 
 function hasUnbalancedRawTextTag(slice: string): boolean {
@@ -55,6 +56,8 @@ interface MaskState {
   readonly blocks: string[];
   cursor: number;
   blockStart: number;
+  /** Where the first `{% extends %}` starts. */
+  extendsStart?: number;
 }
 
 function appendMasked(state: MaskState, start: number, end: number, opening: string, closing: string): void {
@@ -97,11 +100,20 @@ function handleJinjaStatement(state: MaskState, start: number, end: number): num
     }
     return end;
   }
-  if (name && (simpleTags.has(name) || name === 'set')) {
-    if (!state.blocks.length) appendMasked(state, start, end, '{%', '%}');
-    return end;
-  }
-  return (name === 'else' || name === 'elif') && state.blocks.length ? end : undefined;
+  if (name && (simpleTags.has(name) || name === 'set')) return handleSimpleTag(state, name, start, end);
+  return continuesOpenBlock(name, state.blocks) ? end : undefined;
+}
+
+function handleSimpleTag(state: MaskState, name: string, start: number, end: number): number {
+  if (name === 'extends') state.extendsStart ??= start;
+  if (!state.blocks.length) appendMasked(state, start, end, '{%', '%}');
+  return end;
+}
+
+// `else`/`elif` inside any open block, `pluralize` inside `trans`.
+function continuesOpenBlock(name: string | undefined, blocks: readonly string[]): boolean {
+  if (name === 'pluralize') return blocks.at(-1) === 'trans';
+  return (name === 'else' || name === 'elif') && blocks.length > 0;
 }
 
 /** Preserves UTF-16 offsets and line breaks while removing template-only text from the HTML tokenizer's input. */
@@ -128,7 +140,11 @@ function maskJinja(text: string): string | undefined {
     tag.lastIndex = next;
   }
   if (state.blocks.length) return;
-  return state.pieces.join('') + text.slice(state.cursor);
+  const masked = state.pieces.join('') + text.slice(state.cursor);
+  // A child template renders its parent with the child's blocks filled in; its own markup after `{% extends %}` is
+  // not output outside those blocks, which stay masked like any other block.
+  if (state.extendsStart === undefined) return masked;
+  return masked.slice(0, state.extendsStart) + masked.slice(state.extendsStart).replaceAll(/[^\r\n]/g, ' ');
 }
 
 export { jinjaHtmlFile, maskJinja };

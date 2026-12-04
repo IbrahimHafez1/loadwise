@@ -18,6 +18,7 @@ import type {
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { DrizzleQuery, DrizzleRoot, DrizzleStep } from '../types/drizzle-query.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 /**
  * Where a Drizzle method is declared: its d.ts path, dialect module, file within it, and owning
@@ -79,7 +80,7 @@ function declarationFile(name: Node, checker: CheckerAdapter): DrizzleOrigin | u
   if (!declarations?.length) return;
   let origin: DrizzleOrigin | undefined;
   for (const declaration of declarations) {
-    const source = declaration.getSourceFile().fileName.replaceAll('\\', '/');
+    const source = normalizeSlashes(declaration.getSourceFile().fileName);
     const match = drizzleFile.exec(source);
     if (!match || (origin && source !== origin.path)) return;
     const container = declaration.parent;
@@ -102,9 +103,7 @@ function isDrizzleSql(argument: Expression | undefined, checker: CheckerAdapter)
     declaration &&
     ts.isFunctionDeclaration(declaration) &&
     declaration.name?.text === 'sql' &&
-    /\/node_modules\/drizzle-orm\/sql\/sql\.d\.[cm]?ts$/.test(
-      declaration.getSourceFile().fileName.replaceAll('\\', '/'),
-    ),
+    /\/node_modules\/drizzle-orm\/sql\/sql\.d\.[cm]?ts$/.test(normalizeSlashes(declaration.getSourceFile().fileName)),
   );
 }
 
@@ -304,7 +303,7 @@ function ineffectivePredicate(expression: Expression, checker: CheckerAdapter): 
     declaredName === undefined ||
     !['and', 'or'].includes(declaredName) ||
     !/\/node_modules\/drizzle-orm\/sql\/expressions\/conditions\.d\.[cm]?ts$/.test(
-      declaration.getSourceFile().fileName.replaceAll('\\', '/'),
+      normalizeSlashes(declaration.getSourceFile().fileName),
     )
   )
     return false;

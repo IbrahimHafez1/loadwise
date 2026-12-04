@@ -6,6 +6,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createDeclarationPathReader } from '../../shared/analysis/declaration-path.js';
 import type { Finding } from '../../shared/types.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 
 const idLength = 12;
 
@@ -36,7 +37,7 @@ function hashParts(parts: readonly string[]): string {
 function baseFindingId(finding: FingerprintInput, root: string, lineText: LineReader): string {
   // Live-database findings name a table instead of a source position.
   if (typeof finding.file !== 'string') return hashParts([finding.ruleId, String(finding.target ?? '')]);
-  const relative = path.relative(root, path.resolve(finding.file)).split(path.sep).join('/');
+  const relative = relativePosix(root, path.resolve(finding.file));
   return hashParts([finding.ruleId, relative, lineText(finding.file, finding.line)]);
 }
 

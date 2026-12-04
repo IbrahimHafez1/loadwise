@@ -79,7 +79,8 @@ function svgImageMissingName(
   if (element.tagName !== 'svg' || isUncertainMarkup(element) || !isStaticValue(element, 'role', 'img')) return [];
   const visibility = elementVisibility(element, svgVisibility);
   if (visibility.mayHide || visibility.hasDisplayNone || svgAncestorMayHide(ancestors, svgVisibility)) return [];
-  if (maySupplyName(element, 'aria-label')) return [];
+  // A title attribute is a name source for an SVG image in axe-core and in browsers that read it as a tooltip.
+  if (maySupplyName(element, 'aria-label') || maySupplyName(element, 'title')) return [];
   if (hasAttribute(element, 'v-html') || attributeNamed(element, 'dangerouslysetinnerhtml')?.value.kind === 'dynamic')
     return [];
   const reference = attributeNamed(element, 'aria-labelledby');

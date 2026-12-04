@@ -24,7 +24,7 @@ const usage = `Usage: loadwise editor setup [--editor <name>] [--vsix <file>]
        loadwise editor doctor [directory] [--workspace <name|path>] [--editor <name>] [--json]
 
 Choose the integration for your editor:
-  code, codium, cursor, windsurf    Install the Loadwise VSIX (windsurf also covers Devin; devin is an alias)
+  code, codium, cursor, windsurf    Install the Loadwise VSIX (cursor is Grok Build; windsurf or devin is Devin)
   antigravity-ide                  Install the VSIX in Antigravity IDE
   nvim, helix, emacs, vim           Set up an editor language client
   jetbrains                        Prepare the JetBrains LSP integration

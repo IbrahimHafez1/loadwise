@@ -38,6 +38,7 @@ import type {
   ModuleReader,
   ModuleSource,
 } from '../types/contract-findings.js';
+import { relativePosix, toPosixPath } from '../../shared/system/posix-path.js';
 
 /** What the comparers need to know about the repository and the run. */
 interface ContractContext {
@@ -331,7 +332,7 @@ function readProjectFile(context: ContractContext, side: ContractSide, file: str
   try {
     const absolute = fs.realpathSync(path.join(context.cwd, file));
     const relative = path.relative(fs.realpathSync(context.cwd), absolute);
-    if (!relative || excludedContractPath(relative.split(path.sep).join('/'))) return null;
+    if (!relative || excludedContractPath(toPosixPath(relative))) return null;
     return fs.statSync(absolute).isFile() ? fs.readFileSync(absolute, 'utf8') : null;
   } catch {
     return null;
@@ -576,10 +577,7 @@ function checkContracts({
   const located = findings.map((finding) => describe({ ...finding, file: path.join(cwd, finding.file) }, ref));
   const result = assignFindingIds(located, root).map((finding: Finding) => ({
     ...finding,
-    file: path
-      .relative(reportRoot, finding.file ?? '')
-      .split(path.sep)
-      .join('/'),
+    file: toPosixPath(path.relative(reportRoot, finding.file ?? '')),
   }));
   for (const file of [...documents, ...controllers]) comparedFormats.delete(file);
   return {
@@ -598,7 +596,7 @@ function contractScope(
   if (!selectors.length) return (file) => !settings.isIgnored?.(cwd, file);
   const { packages, withoutConfig } = discoverWorkspaces(cwd, selectors, reportRoot);
   const prefixes = [...packages, ...withoutConfig].map(({ directory }) => {
-    const relative = path.relative(cwd, directory).split(path.sep).join('/');
+    const relative = relativePosix(cwd, directory);
     return relative ? relative + '/' : '';
   });
   return (file) =>

@@ -2,6 +2,8 @@
 // paths named by tool configs): `*` matches within a folder, `**` any depth, `?` one character and `{a,b}`
 // alternatives. Tool configs such as mocha also expand `[abc]`, `[a-z]` and `[!abc]` classes, so their callers
 // opt in; loadwise's own config keeps brackets literal for folder names such as Next.js `[id]`.
+import { normalizeSlashes } from './posix-path.js';
+
 const MAX_BRACE_DEPTH = 8;
 
 type GlobOptions = { characterClasses?: boolean };
@@ -86,7 +88,7 @@ function globExpression(pattern: string, options: GlobOptions = {}) {
 }
 
 function normalizeGlob(pattern: string) {
-  return pattern.replaceAll('\\', '/').replace(/^\.\//, '').replace(/\/$/, '');
+  return normalizeSlashes(pattern).replace(/^\.\//, '').replace(/\/$/, '');
 }
 
 function globOrDescendant(pattern: string) {

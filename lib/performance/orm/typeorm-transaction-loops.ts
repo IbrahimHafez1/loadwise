@@ -14,6 +14,7 @@ import type {
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { MethodCall } from '../types/method-call.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 type MethodWithBody = MethodDeclaration & { body: Block };
 
@@ -46,7 +47,7 @@ function typeormTransactionCall(expression: Expression, checker: CheckerAdapter)
   )
     return;
   const file = declaration.getSourceFile();
-  const path = file.fileName.replaceAll('\\', '/');
+  const path = normalizeSlashes(file.fileName);
   const marker = '/node_modules/';
   const start = path.lastIndexOf(marker);
   const isTypeormDeclaration =

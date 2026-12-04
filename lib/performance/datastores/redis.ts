@@ -5,6 +5,7 @@ import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import type { CallExpression, Expression, Node, NodeArray, PropertyAccessExpression, Statement } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, SymbolAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 type RedisFlavour = 'ioredis' | 'node-redis';
 
@@ -29,7 +30,7 @@ const perKeyCommands = new Map<string, readonly string[] | null>([
 
 function isDeclaredIn(symbol: SymbolAdapter, packages: readonly string[]) {
   return !!symbol?.declarations?.some((declaration) => {
-    const filename = declaration.getSourceFile().fileName.replaceAll('\\', '/');
+    const filename = normalizeSlashes(declaration.getSourceFile().fileName);
     const marker = '/node_modules/';
     const start = filename.lastIndexOf(marker);
     if (start < 0) return false;

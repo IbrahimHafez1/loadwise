@@ -65,6 +65,38 @@ test('the HTML language review edit defers ambiguous or unsupported sources', as
   );
 });
 
+test('build-time placeholders and template expressions in the document language are left alone', () => {
+  for (const [file, lang] of [
+    ['src/app.html', '%lang%'],
+    ['src/app.html', '%paraglide.lang%'],
+    ['index.html', '%VITE_APP_LANG%'],
+    ['index.html', '{{ locale }}'],
+    ['index.html', '${locale}'],
+    ['index.html', '<%= locale %>'],
+    ['index.html', '__LANG__'],
+    ['index.html', '$LANG'],
+    ['index.html', '[[lang]]'],
+    ['index.html', '#{lang}'],
+    ['App.vue', '%lang%'],
+    ['app.component.html', '%lang%'],
+  ]) {
+    const source = file.endsWith('.vue')
+      ? `<template><html lang="${lang}"></html></template>`
+      : `<html lang="${lang}"><body></body></html>`;
+    assert.deepEqual(
+      checkTemplateFile(file, source).filter(({ ruleId }) => ruleId === malformedLanguage),
+      [],
+      `${file}: ${lang}`,
+    );
+  }
+  for (const lang of ['en_US', 'en us', 'en--US', '1234'])
+    assert.deepEqual(
+      checkTemplateFile('index.html', `<html lang="${lang}"><body></body></html>`).map(({ ruleId }) => ruleId),
+      [malformedLanguage],
+      lang,
+    );
+});
+
 test('an Angular binding can override a static document language', () => {
   const file = 'app.component.html';
   for (const attributes of ['lang="en_US" [attr.lang]="locale"', '[attr.lang]="locale" lang="en_US"']) {

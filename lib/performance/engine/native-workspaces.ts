@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import type { CompilerOptions } from 'typescript';
 import path from 'node:path';
 import { workspacePackagesAround, workspaceSourceEntry } from '../../shared/workspaces.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 function isInstalled(name: string, fromDirectory: string): boolean {
   for (let current = path.resolve(fromDirectory); ; current = path.dirname(current)) {
@@ -16,14 +17,16 @@ function isInstalled(name: string, fromDirectory: string): boolean {
 function withWorkspaceSources(options: CompilerOptions, configDirectory: string): CompilerOptions {
   const packages = workspacePackagesAround(configDirectory);
   const paths: Record<string, string[]> = { ...options.paths };
-  const toSlashes = (filename: string) => filename.replaceAll('\\', '/');
   for (const [name, directory] of packages) {
     if (isInstalled(name, configDirectory)) continue;
     const entry = workspaceSourceEntry(directory, '');
-    if (entry && !(name in paths)) paths[name] = [toSlashes(entry)];
+    if (entry && !(name in paths)) paths[name] = [normalizeSlashes(entry)];
     const subpaths = `${name}/*`;
     if (!(subpaths in paths))
-      paths[subpaths] = [toSlashes(path.join(directory, 'src', '*')), toSlashes(path.join(directory, '*'))];
+      paths[subpaths] = [
+        normalizeSlashes(path.join(directory, 'src', '*')),
+        normalizeSlashes(path.join(directory, '*')),
+      ];
   }
   return Object.keys(paths).length ? { ...options, paths } : options;
 }

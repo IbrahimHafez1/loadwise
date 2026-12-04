@@ -47,7 +47,9 @@ const nativeBooleans = new Set(['autoplay', 'controls', 'disabled', 'hidden', 'i
 
 function attributeValue(attribute: JsxAttribute, name: string): MarkupAttributeValue {
   const initializer = attribute.initializer;
-  if (!initializer) return { kind: 'static', text: '' };
+  // A valueless JSX attribute is `true`; React writes an ARIA one out as "true". Native booleans keep the empty
+  // string, which the rules already read as present.
+  if (!initializer) return { kind: 'static', text: name.startsWith('aria-') ? 'true' : '' };
   if (ts.isStringLiteral(initializer)) return { kind: 'static', text: initializer.text };
   if (!ts.isJsxExpression(initializer) || !initializer.expression) return { kind: 'dynamic' };
   // Native boolean false is omitted below; ARIA booleans are serialized as explicit tokens.

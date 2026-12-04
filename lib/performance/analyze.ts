@@ -79,6 +79,7 @@ function checkUnhandledResult(call: CallExpression, context: PerformanceRuleCont
 }
 
 import { check as checkStreamErrors } from './async/stream-errors.js';
+import { normalizeSlashes, relativePosix } from '../shared/system/posix-path.js';
 
 // Rules that each inspect one call expression and report through the shared context.
 const callRules: CallRule[] = [
@@ -130,7 +131,7 @@ function includesDrizzle(program: ProgramAdapter): boolean {
     .getSourceFiles()
     .some(
       (source) =>
-        source.fileName.replaceAll('\\', '/').includes('/node_modules/drizzle-orm/') ||
+        normalizeSlashes(source.fileName).includes('/node_modules/drizzle-orm/') ||
         (!source.isDeclarationFile && drizzleImport.test(source.text)),
     );
   drizzlePrograms.set(program, included);
@@ -165,8 +166,8 @@ function scanFile(
   const repeatedCache = new WeakMap<Node, boolean>();
   let hasReviewComments: boolean | undefined;
   const relativeFile = policy?.projectDirectory
-    ? path.relative(policy.projectDirectory, sourceFile.fileName).replaceAll('\\', '/')
-    : sourceFile.fileName.replaceAll('\\', '/');
+    ? normalizeSlashes(path.relative(policy.projectDirectory, sourceFile.fileName))
+    : normalizeSlashes(sourceFile.fileName);
   const context: PerformanceRuleContext = {
     checker,
     program,
@@ -186,7 +187,7 @@ function scanFile(
     ruleOption(ruleId: string, option: string) {
       if (!policy?.ruleOptions) return undefined;
       const rel = policy.projectDirectory
-        ? path.relative(policy.projectDirectory, sourceFile.fileName).split(path.sep).join('/')
+        ? relativePosix(policy.projectDirectory, sourceFile.fileName)
         : sourceFile.fileName;
       return policy.ruleOptions(ruleId, rel)?.[option];
     },

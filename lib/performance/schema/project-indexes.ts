@@ -5,6 +5,7 @@ import { migrationEvents, tableKey, tableSpelling } from './project-indexes-even
 import type { MigrationEvent } from './project-indexes-events.js';
 import type { Dirent } from 'node:fs';
 import type { IndexCreation, LiveIndex, MigrationDeclarations, MigrationTableEntry } from '../types/project-indexes.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 interface MigrationScan {
   directories: string[];
@@ -40,7 +41,7 @@ const migrationCache = new Map<string, CachedScan>();
 // The project that owns a file; generated clients inside node_modules belong to the project around
 // them.
 function projectRootOf(filename: string): string {
-  const normalized = filename.replaceAll('\\', '/');
+  const normalized = normalizeSlashes(filename);
   const marker = normalized.indexOf('/node_modules/');
   const start = marker < 0 ? path.dirname(filename) : normalized.slice(0, marker);
   const known = roots.get(start);

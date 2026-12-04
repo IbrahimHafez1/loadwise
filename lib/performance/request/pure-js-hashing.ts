@@ -3,6 +3,7 @@ import { testRelativePath } from './node-fs-context.js';
 import { ts } from '../engine/compiler.js';
 import type { CallExpression, Expression, MemberName, Node, SourceFile } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter } from '../../shared/types.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const BCRYPTJS_PACKAGES = ['bcryptjs/', '@types/bcryptjs/'];
 const ASYNC_HASH_METHODS = new Set(['hash', 'compare']);
@@ -39,7 +40,7 @@ function isBcryptjsCall(call: CallExpression, checker: CheckerAdapter) {
   if (name === undefined || !ASYNC_HASH_METHODS.has(name)) return false;
   const declaration = checker.getResolvedSignature(call)?.declaration;
   if (!declaration) return false;
-  const filename = declaration.getSourceFile().fileName.replaceAll('\\', '/');
+  const filename = normalizeSlashes(declaration.getSourceFile().fileName);
   const start = filename.lastIndexOf('/node_modules/');
   if (start < 0) return false;
   const modulePath = filename.slice(start + '/node_modules/'.length);

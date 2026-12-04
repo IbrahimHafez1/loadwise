@@ -1,5 +1,6 @@
 // `loadwise agent prompt`: prints a concise, tool-agnostic prompt you can paste into any AI coding tool
-// (Claude Code, Cursor, Codex, Copilot, Windsurf, Gemini CLI, etc.) to get high-signal Loadwise reviews.
+// (Claude Code, Grok Build (formerly Cursor), Codex, Copilot, Devin (formerly Windsurf), Gemini CLI, etc.) to get
+// high-signal Loadwise reviews.
 import { parseArgs } from 'node:util';
 
 interface AgentPromptOptions {

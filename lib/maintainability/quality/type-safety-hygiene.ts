@@ -120,6 +120,10 @@ function isFocusableRunner(expression: Node, runnerNames: ReadonlySet<string>): 
 function isExplicitFocusRunner(
   node: ts.Identifier | ts.PropertyAccessExpression | ts.ElementAccessExpression,
 ): boolean {
+  // Only a binding from vitest or mocha can be `bench` or `context`, so a file that never names either module is
+  // settled without building a type checker.
+  if (!ts.isIdentifier(node) && !['bench', 'context'].includes(focusedMemberName(node) ?? '')) return false;
+  if (!/(["'`])(?:vitest|mocha)\1/.test(node.getSourceFile().text)) return false;
   const checker = originalProgram(node.getSourceFile()).getTypeChecker();
   if (ts.isIdentifier(node)) {
     const declaration = checker.getSymbolAtLocation(node)?.declarations?.[0];

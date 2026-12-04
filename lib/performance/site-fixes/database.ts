@@ -10,6 +10,7 @@ import { readConfigStrings } from '../migrations/discover.js';
 import { requireReview, ts, calleeCall } from './helpers.js';
 import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 import type { FileTarget, Finding, FixResult, SiteFixInput } from '../../shared/types.js';
+import { toPosixPath } from '../../shared/system/posix-path.js';
 
 const PG_NAME = String.raw`"(?:[^"]|"")+"`;
 const PG_CREATE_INDEX = new RegExp(
@@ -539,10 +540,6 @@ function actionNote(finding: Finding, change: IndexChange): string {
 // --- Builder
 // -------------------------------------------------------------------------------------------------------
 
-function toPosix(file: string): string {
-  return file.split(path.sep).join('/');
-}
-
 function newMigration({ finding, root, now = new Date() }: MigrationInput): FixResult | undefined {
   // A plan whose hypothetical index did not help names no index worth adding; a MySQL scan names no
   // columns.
@@ -552,7 +549,7 @@ function newMigration({ finding, root, now = new Date() }: MigrationInput): FixR
   const projectRoot = root ?? process.cwd();
   const layout = change.engine === 'mongo' ? mongoLayout(projectRoot) : relationalLayout(projectRoot);
   const targets = migrationFiles(change, layout, finding.ruleId, now).map(({ name, text }): FileTarget => {
-    const relative = toPosix(path.join(layout.directory, name));
+    const relative = toPosixPath(path.join(layout.directory, name));
     return { file: root ? path.join(root, relative) : relative, create: true, text };
   });
   const note = [layoutNote(change, layout), actionNote(finding, change)].filter(Boolean).join(' ');

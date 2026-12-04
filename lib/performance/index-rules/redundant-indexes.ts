@@ -17,6 +17,7 @@ import type { CallExpression, ClassDeclaration, Node, SourceFile } from 'typescr
 import type { CheckerAdapter, Finding, ProgramAdapter, ReportDetails, RuleContext } from '../../shared/types.js';
 import type { LiveIndex } from '../types/project-indexes.js';
 import type { SchemaIndex, SchemaTable } from '../types/schema-model.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const ruleId = 'index-redundant-prefix';
 const drizzleTableBuilders = new Set(['pgTable', 'mysqlTable', 'table']);
@@ -289,7 +290,7 @@ function decoratedClass(node: Node): ClassDeclaration | undefined {
 }
 
 function entityClasses(sourceFile: SourceFile): ClassDeclaration[] {
-  const normalized = sourceFile.fileName.replaceAll('\\', '/');
+  const normalized = normalizeSlashes(sourceFile.fileName);
   if (sourceFile.isDeclarationFile || normalized.includes('/node_modules/') || !/@Entity\b/.test(sourceFile.text)) {
     return [];
   }

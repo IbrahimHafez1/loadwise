@@ -29,6 +29,7 @@ import {
   ruleOptionSchemas,
   stringList,
 } from './config-rule-validation.js';
+import { normalizeSlashes } from './system/posix-path.js';
 
 const configFileName = 'loadwise.config.json';
 const topLevelKeys = [
@@ -86,8 +87,7 @@ function parseConfigSource(filename: string, source: string) {
   ) {
     throw new Error(`Invalid ${filename}: extends must name a relative local configuration file.`);
   }
-  const parentPath =
-    typeof requested === 'string' ? path.resolve(directory, requested.replaceAll('\\', '/')) : undefined;
+  const parentPath = typeof requested === 'string' ? path.resolve(directory, normalizeSlashes(requested)) : undefined;
   return { filename, directory, config, packPaths, parentPath };
 }
 

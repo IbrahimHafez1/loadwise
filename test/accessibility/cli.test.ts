@@ -101,6 +101,17 @@ test('a11y on a backend-only project reports no findings', (context) => {
   assert.deepEqual(accessibilityFindingsOf(JSON.parse(result.stdout)), []);
 });
 
+test('a11y reads a Jinja child template without failing the run', (context) => {
+  const directory = createProject(context, {
+    'templates/page.html.j2': '{% extends "base.html" %}\n{% block content %}<img src="a.png">{% endblock %}\n',
+  });
+  const result = run(directory, ['a11y', '-p', '.', '--json']);
+  assert.equal(result.status, 0, result.stderr);
+  const report: SourceReport = JSON.parse(result.stdout);
+  assert.equal(report.scannedFiles, 1);
+  assert.deepEqual(accessibilityFindingsOf(report), []);
+});
+
 test('check --only a11y reads the tsx and html files of a frontend project', (context) => {
   const directory = frontendProject(context);
   const result = run(directory, ['check', '.', '--only', 'a11y', '--json']);

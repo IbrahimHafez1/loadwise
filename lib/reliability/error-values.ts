@@ -18,6 +18,7 @@ import {
 } from '../shared/analysis/ast-semantics.js';
 import type { Block, CatchClause, Expression, Identifier, Node, SourceFile, ThrowStatement } from 'typescript';
 import type { CheckerAdapter, Finding, ProgramAdapter } from '../shared/types.js';
+import { normalizeSlashes } from '../shared/system/posix-path.js';
 
 interface CaughtError {
   name: string;
@@ -335,7 +336,7 @@ function checkErrorValues(
   supportsErrorOptions = false,
   program?: ProgramAdapter,
 ): Finding[] {
-  if (isIgnoredSource(sourceFile, file) || looseFolder.test(file.replaceAll('\\', '/'))) return [];
+  if (isIgnoredSource(sourceFile, file) || looseFolder.test(normalizeSlashes(file))) return [];
   const findings: Finding[] = [];
   const throwContext = { checker, program, fallbackByCatch: new WeakMap<CatchClause, boolean>() };
   walkNodes(sourceFile, (node: Node) => {

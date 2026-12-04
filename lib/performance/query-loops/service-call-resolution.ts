@@ -8,6 +8,7 @@ import type { CallExpression, Node } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { FunctionWithBody } from '../../shared/types/function-summaries.js';
 import type { PackageOperations } from './service-loop-operations.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 function signatureDeclaration(call: CallExpression, checker: CheckerAdapter): Node | undefined {
   const declaration = checker.getResolvedSignature(call)?.declaration;
@@ -19,7 +20,7 @@ function signatureDeclaration(call: CallExpression, checker: CheckerAdapter): No
 function isProjectFunction(declaration: Node | undefined): declaration is FunctionWithBody {
   if (!declaration || !isFunctionLikeDeclaration(declaration) || !declaration.body) return false;
   const file = declaration.getSourceFile();
-  return !file.isDeclarationFile && !file.fileName.replaceAll('\\', '/').includes('/node_modules/');
+  return !file.isDeclarationFile && !normalizeSlashes(file.fileName).includes('/node_modules/');
 }
 
 function serviceSignatureDeclaration(call: CallExpression, checker: CheckerAdapter): Node | undefined {

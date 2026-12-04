@@ -43,12 +43,20 @@ export interface UncertainTypeImport {
   names: ImportedNames;
 }
 
+/** Where an entry sits in a one-line `export { a, b, c }` list, so removals of several entries can share one edit. */
+export interface NamedExportListEntry {
+  /** Offsets of every entry of the list within `makePrivate.before`. */
+  spans: readonly (readonly [number, number])[];
+  index: number;
+}
+
 export interface ExportedName {
   name: string;
   line: number;
   column: number;
   exposedBy?: readonly string[];
   makePrivate?: FixChange;
+  namedList?: NamedExportListEntry;
   forwardsImportedType?: boolean;
   runtime?: boolean;
   needsCompiler?: boolean;
