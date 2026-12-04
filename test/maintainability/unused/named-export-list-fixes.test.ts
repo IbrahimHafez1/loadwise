@@ -25,10 +25,12 @@ function unusedExportIds(directory: string, names: readonly string[]): string[] 
   });
 }
 
-function project(context: TestContext, exportLine: string, used: string): string {
+function project(context: TestContext, exportLine: string, used?: string): string {
   return tempProject(context, {
     'package.json': '{"name":"fixture-private-app","private":true,"type":"module"}',
-    'src/index.mjs': `import { ${used} } from './helpers.mjs'; console.log(${used});`,
+    'src/index.mjs': used
+      ? `import { ${used} } from './helpers.mjs'; console.log(${used});`
+      : "import './helpers.mjs';",
     'src/helpers.mjs': [
       'const first = 1;',
       'const second = 2;',
@@ -79,6 +81,19 @@ test('loadwise fix --id with every unused name of an export list removes them in
   const result = run(directory, 'fix', '--only', 'maint', '--id', ids.join(','), '--json');
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.equal(exportLine(directory), 'export { keep };');
+});
+
+test('choosing every name preserves an empty export marker', (context) => {
+  for (const [command, original] of [
+    [['maint', '.', '--fix', '--only'], 'export { first, second };'],
+    [['fix', '--only', 'maint', '--id'], 'export { first, second, };'],
+  ] as const) {
+    const directory = project(context, original);
+    const ids = unusedExportIds(directory, ['first', 'second']);
+    const result = run(directory, ...command, ids.join(','), '--json');
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    assert.match(exportLine(directory), /^export \{\s*\};$/);
+  }
 });
 
 test('maint --fix keeps an export list name whose prompt was declined', async (context) => {
