@@ -262,7 +262,9 @@ function attributeNewErrors(
         const fileChanges = changes.filter((change) => change.file === file);
         const rules = rulesForLine(diagnostic.line, hunksByFile.get(file) ?? [], fileChanges);
         const fileRules = [...new Set(fileChanges.map((change) => change.rule))].sort();
-        return { ...diagnostic, rules: rules ?? fileRules, inChangedLine: rules !== undefined };
+        // A created file's single insertion hunk overlaps no change, so an empty match means no changed line.
+        const matched = rules !== undefined && rules.length > 0;
+        return { ...diagnostic, rules: matched ? rules : fileRules, inChangedLine: matched };
       })
       .sort((left, right) => Number(right.inChangedLine) - Number(left.inChangedLine));
     newErrors.push(...candidates.slice(0, (afterCounts.get(key) ?? 0) - (beforeCounts.get(key) ?? 0)));
