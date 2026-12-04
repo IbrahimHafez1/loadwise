@@ -43,7 +43,7 @@ function runGit(directory: string, args: readonly string[], options: GitRunOptio
     windowsHide: true,
   });
   // On Windows `git` is often a wrapper that starts the real git; Node's kill reaches only the wrapper.
-  if (process.platform === 'win32' && run.error && run.pid) killOrphanedDescendants(run.pid, startedAt);
+  if (process.platform === 'win32' && run.error && run.pid) killOrphanedDescendants(run.pid, startedAt, new Date());
   return {
     ok: !run.error && run.status === 0,
     status: run.status,
