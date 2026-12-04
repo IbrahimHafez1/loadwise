@@ -35,6 +35,7 @@ import { noteFlowSkips, recordUnparsedFile } from '../shared/reporting/flow-skip
 import { withCallNameInventory } from '../shared/analysis/caller-name-inventory.js';
 import { missingPackageBase, workspacePackagesAround, workspaceSourceEntry } from '../shared/workspaces.js';
 import { existingRootFiles } from '../shared/config-root-files.js';
+import { packageNameOf } from '../shared/system/text-helpers.js';
 import type {
   CompilerHost,
   CompilerOptions,
@@ -197,11 +198,6 @@ function cacheWorkspaceEntries(): WorkspaceEntryFinder {
     if (!entries.has(key)) entries.set(key, workspaceSourceEntry(directory, subpath));
     return entries.get(key);
   };
-}
-
-function packageNameOf(specifier: string) {
-  const [first, second] = specifier.split('/');
-  return first.startsWith('@') ? `${first}/${second}` : first;
 }
 
 // Imports of a sibling workspace package whose built entry is missing (or that is not linked into

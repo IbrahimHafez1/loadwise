@@ -9,4 +9,10 @@ function readTextOrEmpty(file: string): string {
   }
 }
 
-export { readTextOrEmpty };
+/** The npm package an import specifier names: `@scope/name` or `name`, without any subpath. */
+function packageNameOf(specifier: string): string {
+  const [first, second] = specifier.split('/');
+  return first.startsWith('@') ? `${first}/${second}` : first;
+}
+
+export { packageNameOf, readTextOrEmpty };
