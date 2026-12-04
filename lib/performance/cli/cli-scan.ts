@@ -500,11 +500,13 @@ async function checkWithPillars({
     markupOnly && withSecurity && commands[0] === 'a11y' && !isConfiglessDirectory(values.project);
   const skipProgram = markupOnly && !securityProjectScope;
   const securityMarkupOnly = withSecurity && skipProgram && markupFiles.length > 0;
+  const onlyFiles = scanFilter(values.settings, scope);
   const preRead = skipProgram
     ? undefined
     : await preReadSources({
         project: workspace?.configs ?? values.project,
         files: inferredFiles ?? positionals,
+        onlyFiles,
       });
   const standaloneReliabilitySkips: SkippedFile[] = [];
   const result: PerformanceScanResult = skipProgram
@@ -518,7 +520,7 @@ async function checkWithPillars({
           standaloneExcluded: workspace?.skippedSources,
           standaloneReliabilitySkips,
           policy,
-          onlyFiles: scanFilter(values.settings, scope),
+          onlyFiles,
           analyzers: sharedAnalyzers(commands),
           allowNoSourceFiles: hasMarkupCoverage(performanceMarkup),
           preRead,
