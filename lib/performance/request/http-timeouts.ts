@@ -449,7 +449,7 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
 
 function isAwsSdkClient(node: Node, context: PerformanceRuleContext): boolean {
   const declaration = context.checker.getResolvedSignature(node)?.declaration;
-  const filename = declaration?.getSourceFile().fileName.replaceAll('\\', '/');
+  const filename = declaration && normalizeSlashes(declaration.getSourceFile().fileName);
   return !!filename && filename.includes('/node_modules/@aws-sdk/client-');
 }
 

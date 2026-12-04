@@ -27,6 +27,7 @@ import type {
 } from '../types/duplicate-sites.js';
 import type { FunctionWithBody } from '../types/site-fix-nodes.js';
 import type { ArrowSite, ImportBinding, ImportEdit, MethodSite, StrandedImport } from '../types/duplicates.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 const forbiddenKinds = new Set([
   ts.SyntaxKind.ThisKeyword,
@@ -206,7 +207,7 @@ function inertModule(sourceFile: SourceFile, loadedModules: ReadonlySet<string> 
 }
 
 export function relativeSpecifier(fromFile: string, toFile: string, sourceFile: SourceFile): string {
-  let specifier = path.relative(path.dirname(fromFile), toFile).replaceAll('\\', '/');
+  let specifier = normalizeSlashes(path.relative(path.dirname(fromFile), toFile));
   const explicitExtensions = moduleImports(sourceFile).some((declaration) =>
     /^\.{1,2}\/.*\.[cm]?js$/.test(declaration.moduleSpecifier.text),
   );

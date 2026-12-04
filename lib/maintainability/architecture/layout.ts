@@ -1,12 +1,13 @@
 import { posix as path } from 'node:path';
 import type { Finding } from '../../shared/types.js';
 import type { PlacementRule } from '../types/policy.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 function relativePath(value: unknown, label: string): string {
   if (typeof value !== 'string' || !value.trim() || /^[a-z]:|^[/\\]/i.test(value) || value.includes('\0')) {
     throw new Error(label + ' must be a project-relative path.');
   }
-  const normalized = path.normalize(value.replaceAll('\\', '/')).replace(/\/$/, '');
+  const normalized = path.normalize(normalizeSlashes(value)).replace(/\/$/, '');
   if (normalized === '..' || normalized.startsWith('../')) throw new Error(label + ' points outside the project.');
   return normalized;
 }

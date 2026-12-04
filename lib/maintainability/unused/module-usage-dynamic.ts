@@ -14,6 +14,7 @@ import type {
   SourceFile,
   StringLiteralLike,
 } from 'typescript';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 export function bindingNames(name: BindingName): Identifier[] {
   if (ts.isIdentifier(name)) return [name];
@@ -150,7 +151,7 @@ export function nodeWorkerModule(node: NewExpression): { literal: StringLiteralL
   const firstArgument = node.arguments?.[0];
   const parts = firstArgument && besideCurrentFile(ts.skipOuterExpressions(firstArgument));
   if (!parts) return;
-  const relative = path.posix.join(...parts.map((part) => part.text.replaceAll('\\', '/')));
+  const relative = path.posix.join(...parts.map((part) => normalizeSlashes(part.text)));
   const literal = parts.at(-1);
   if (!literal) return;
   return { literal, specifier: relative.startsWith('.') ? relative : './' + relative };

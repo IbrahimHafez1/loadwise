@@ -7,6 +7,7 @@ import { severityLevel, highestSeverity, fixedVersion, advisoryGroups } from './
 import type { Finding } from '../../shared/types.js';
 import type { DependencyCoverage, DependencyPathTrace, Lockfile, LockfilePackage } from '../types/lockfile.js';
 import type { OsvVulnerability, VulnerabilityLookupOptions } from '../types/osv-vulnerability.js';
+import { relativePosix } from '../../shared/system/posix-path.js';
 
 const ruleId = 'dependency-known-vulnerability';
 const devOnlyReason = 'development-only dependency';
@@ -36,8 +37,7 @@ function fixAdvice(
     return 'Patched via Yarn patch: protocol; confirm whether the local patch already remediates this advisory before replacing or updating the dependency.';
   if (!fixed)
     return 'The advisory records do not establish a fixed version; review the advisories, or replace or remove the package.';
-  const owner = (directory: string) =>
-    path.relative(path.dirname(filename), directory).split(path.sep).join('/') || '.';
+  const owner = (directory: string) => relativePosix(path.dirname(filename), directory) || '.';
   const owners = [...new Set(declarations.map(({ directory }) => owner(directory)))];
   const scope = owners.some((owner) => owner !== '.') ? ` Declaring project directories: ${owners.join(', ')}.` : '';
   if (aliases.length && owners.length > 1) {

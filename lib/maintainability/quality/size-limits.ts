@@ -8,6 +8,7 @@ import { defaultLimits } from './limits.js';
 import type { ClassLikeDeclaration, Node, ParameterDeclaration, SignatureDeclaration, SourceFile } from 'typescript';
 import type { LocatedFinding } from '../types/module-graph.js';
 import type { AnalysisLimits } from '../types/policy.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 // Lines that hold at least one token, so comments and blank lines are not counted.
 function linesOfCode(sourceFile: SourceFile, root: Node = sourceFile): number {
@@ -81,7 +82,7 @@ function checkSizeLimits(
 
   if (
     isVendoredMinified(file) ||
-    /(?:^|\/)(?:vendors?|third[-_]party|assets\/private)\/.*\.js$/i.test(file.replaceAll('\\', '/'))
+    /(?:^|\/)(?:vendors?|third[-_]party|assets\/private)\/.*\.js$/i.test(normalizeSlashes(file))
   ) {
     return findings;
   }
