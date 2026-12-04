@@ -288,6 +288,11 @@ function pythonStarOffset(signature: AstGrepMatch): number | undefined {
       else if (character === quote) quote = '';
       continue;
     }
+    // A comment is not code, so the `*` after `# options` still follows the `(` or `,` before the comment.
+    if (character === '#') {
+      while (index + 1 < text.length && text[index + 1] !== '\n') index++;
+      continue;
+    }
     if (character === '"' || character === "'") quote = character;
     else if ('([{'.includes(character)) depth++;
     else if (')]}'.includes(character)) depth--;

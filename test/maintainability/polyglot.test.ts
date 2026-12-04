@@ -299,6 +299,35 @@ test(
   },
 );
 
+test(
+  'a comment before a bare * still marks the Python parameters after it as keyword-only',
+  nativeOnly,
+  async (context) => {
+    const { root, files, write } = fixture(context);
+    write(
+      'train.py',
+      [
+        'def train(',
+        '    # options (with "quotes", brackets [ and a * star)',
+        '    *, a, b, c, d, e, f',
+        '):',
+        '    return 1',
+        '',
+        'def plain(',
+        '    # options',
+        '    a, b, c, d, e, f',
+        '):',
+        '    return 1',
+      ].join('\n') + '\n',
+    );
+    const { findings } = await analyzePolyglot({ root, files });
+    assert.deepEqual(
+      findings.filter(({ ruleId }) => ruleId === 'long-parameter-list').map(({ file, line }) => [file, line]),
+      [['train.py', 7]],
+    );
+  },
+);
+
 test('maintainability applies a config-relative polyglot parameter limit override', nativeOnly, (context) => {
   const { root, write } = fixture(context);
   write('narrow.py', 'def narrow(a, b, c): return 1\n');
