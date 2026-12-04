@@ -57,6 +57,27 @@ test('validated values, constants, sessions and per-request locals are silent', 
   assert.deepEqual(findingLines(source), []);
 });
 
+test('a request-local object named app and request data under an app key are silent', () => {
+  const source = route(
+    "const app = { locals: { banner: '' } };",
+    'app.locals.banner = req.body.banner;',
+    'req.body.app.locals.banner = req.query.text;',
+  );
+  assert.deepEqual(findingLines(source), []);
+});
+
+test('an app parameter typed as an Express application is reported', () => {
+  const source = [
+    "import type { Application, Request } from 'express';",
+    'export function mount(app: Application) {',
+    "  app.post('/banner', (req: Request) => {",
+    '    app.locals.banner = req.body.banner;',
+    '  });',
+    '}',
+  ].join('\n');
+  assert.deepEqual(findingLines(source), [4]);
+});
+
 test('LDAP filter escaping does not clear a value stored in app-wide state', () => {
   const source = route(
     'const escaped = String(req.query.text).replace(/[\\\\*()\\0]/g, (char: string) => `\\\\${char.charCodeAt(0).toString(16)}`);',

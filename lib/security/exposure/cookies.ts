@@ -303,7 +303,9 @@ function checkStringifySetCookie(call: CallExpression, context: SecurityRuleCont
   const name = findProperty(options, 'name')?.value;
   const value = findProperty(options, 'value')?.value;
   if (!name || !value || !isSensitiveCookie(name, value) || isClearingCookie(value, options)) return;
-  const scriptReadable = scriptReadableNamePattern.test(nameOf(name));
+  const scriptReadable =
+    scriptReadableNamePattern.test(nameOf(name)) ||
+    isScriptReadableMetadataCookie(name, value, options, context.checker);
   report(callee, context, assess(options, { httpOnlyDefault: false, scriptReadable }));
 }
 
@@ -329,20 +331,24 @@ interface HeaderCookie {
 }
 
 // A hand-built cookie whose name and attributes are all literal text; undefined when any attribute
-// could come from a variable.
+// could come from a variable. Two values with no literal text between them (`'sid=' + id + flags`)
+// leave the second free to carry attributes.
 function headerCookie(expression: Expression): HeaderCookie | undefined {
   const [first, ...rest] = stringPieces(expression);
   const nameEnd = first?.indexOf('=') ?? -1;
   if (first === undefined || nameEnd <= 0) return;
   let text = first;
   let attributesStarted = first.includes(';');
+  let afterValue = false;
   for (const piece of rest) {
     if (piece === undefined) {
-      if (attributesStarted) return;
+      if (attributesStarted || afterValue) return;
       text += '\u0000';
+      afterValue = true;
       continue;
     }
     text += piece;
+    afterValue &&= piece === '';
     attributesStarted ||= piece.includes(';');
   }
   const valueEnd = text.indexOf(';');
@@ -396,7 +402,12 @@ function checkSetCookieHeader(call: CallExpression, context: SecurityRuleContext
   }
   if (method !== 'writeHead') return;
   const headers = objectLiteralOf(call.arguments[call.arguments.length - 1], context.checker);
-  const header = headers?.properties.find(
+  // A spread or computed key could replace the Set-Cookie header; the last literal one wins otherwise.
+  const overridable = headers?.properties.some(
+    (property) => ts.isSpreadAssignment(property) || (property.name && ts.isComputedPropertyName(property.name)),
+  );
+  if (overridable) return;
+  const header = headers?.properties.findLast(
     (property) => ts.isPropertyAssignment(property) && propertyNameOf(property.name).toLowerCase() === 'set-cookie',
   );
   if (header && ts.isPropertyAssignment(header)) checkHeaderValue(callee.name, header.initializer, context);

@@ -190,6 +190,10 @@ test('complete, cleared, non-session and partly dynamic Set-Cookie headers are c
     "res.setHeader('Set-Cookie', 'session=deleted; Expires=Thu, 01 Jan 1970 00:00:00 GMT');",
     "res.setHeader('Set-Cookie', 'theme=dark; Path=/');",
     "res.setHeader('Set-Cookie', 'session=' + token + '; Path=/' + flags);",
+    "res.setHeader('Set-Cookie', 'session=' + token + flags);",
+    "res.setHeader('Set-Cookie', `sid=${token}${flags}`);",
+    "res.writeHead(200, { 'Set-Cookie': 'session=' + token, ...{ 'Set-Cookie': 'session=' + token + '; HttpOnly; Secure; SameSite=Lax' } });",
+    "res.writeHead(200, { 'Set-Cookie': 'session=' + token, ['Set-' + 'Cookie']: header });",
     "res.setHeader('Set-Cookie', header);",
     "res.setHeader('Set-Cookie', 'XSRF-TOKEN=' + token + '; Secure; SameSite=Lax');",
     "res.setHeader('Content-Type', 'session=text/plain');",
@@ -208,4 +212,11 @@ test('cookie.stringifySetCookie is checked', () => {
   const [contextual] = findingsOf(ruleId, source(", httpOnly: true, sameSite: 'strict'"));
   assert.ok(contextual?.contextualReason);
   assert.equal(findingsOf(ruleId, source(", httpOnly: true, secure: true, sameSite: 'strict'")).length, 0);
+});
+
+test('cookie.stringifySetCookie keeps the script-readable metadata exclusion', () => {
+  const source = (name: string, value: string) =>
+    `import { stringifySetCookie } from 'cookie';\ndeclare const token: string;\nstringifySetCookie({ name: '${name}', value: ${value}, httpOnly: false, secure: true, sameSite: 'strict' });`;
+  assert.equal(findingsOf(ruleId, source('session-info', "JSON.stringify({ role: 'user' })")).length, 0);
+  assert.equal(findingsOf(ruleId, source('session', 'token')).length, 1);
 });

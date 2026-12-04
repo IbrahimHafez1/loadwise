@@ -39,6 +39,28 @@ test('request credentials hashed with md5 or sha1 are reported', () => {
   assert.deepEqual(findingLines(source), [6, 7, 8, 9, 11]);
 });
 
+test('Web Crypto digests through the global, globalThis, webcrypto or an imported subtle are reported', () => {
+  const source = [
+    "import express from 'express';",
+    "import { subtle, webcrypto } from 'node:crypto';",
+    'const app = express();',
+    "app.get('/me', async (req, res) => {",
+    "  await globalThis.crypto.subtle.digest('SHA-1', Buffer.from(req.headers.authorization));",
+    "  await webcrypto.subtle.digest('SHA-1', Buffer.from(req.headers.authorization));",
+    "  await subtle.digest('SHA-1', Buffer.from(req.headers.authorization));",
+    '});',
+  ].join('\n');
+  assert.deepEqual(findingLines(source), [5, 6, 7]);
+});
+
+test('a local object with a subtle.digest method is not Web Crypto', () => {
+  const source = route(
+    'const codec = { subtle: { digest: (_format: string, data: Uint8Array) => data } };',
+    "codec.subtle.digest('SHA-1', Buffer.from(req.headers.authorization));",
+  );
+  assert.deepEqual(findingLines(source), []);
+});
+
 test('checksums, cache keys, strong algorithms, passwords and cursors are silent', () => {
   const source = route(
     "crypto.createHash('md5').update(req.body.content).digest('hex');",

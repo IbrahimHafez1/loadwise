@@ -3,19 +3,57 @@
 // `app.context`. Per-user stores such as the session are left alone: storing the caller's own input
 // there is routine.
 import { ts } from '../../performance/engine/compiler.js';
-import type { BinaryExpression, CallExpression, Expression, Node } from 'typescript';
+import { importedFrom } from '../bindings.js';
+import type {
+  BinaryExpression,
+  CallExpression,
+  Expression,
+  Identifier,
+  Node,
+  PropertyAccessExpression,
+} from 'typescript';
 import type { SecurityRuleContext } from '../../shared/types.js';
 
 const ruleId = 'trust-boundary-violation';
 const sharedStores = new Set(['locals', 'context']);
+const appModules = new Set(['express', 'koa']);
+const appTypePattern = /\b(?:Express|Application|Koa)\b/;
+
+function declarationOf(identifier: Identifier, context: SecurityRuleContext) {
+  return context.checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+}
+
+// `express()`, `new Koa()` or `new (require('koa'))()`.
+function isAppFactory(initializer: Expression | undefined, context: SecurityRuleContext) {
+  const created = initializer && ts.skipOuterExpressions(initializer);
+  if (!created || (!ts.isCallExpression(created) && !ts.isNewExpression(created))) return false;
+  return appModules.has(importedFrom(ts.skipOuterExpressions(created.expression), context.checker)?.module ?? '');
+}
+
+// An `app` binding created by Express or Koa, or declared with an Express or Koa application type.
+// A fresh `{ locals: {} }` object named `app` lives only as long as the request.
+function isAppBinding(app: Identifier, context: SecurityRuleContext) {
+  const declaration = declarationOf(app, context);
+  if (!declaration || (!ts.isVariableDeclaration(declaration) && !ts.isParameter(declaration))) return false;
+  if (declaration.type) return appTypePattern.test(declaration.type.getText());
+  return ts.isVariableDeclaration(declaration) && isAppFactory(declaration.initializer, context);
+}
+
+// `req.app`, `res.app` or `ctx.app` on a handler parameter; `req.body.app` is request data.
+function isRequestApp(owner: PropertyAccessExpression, context: SecurityRuleContext) {
+  const holder = ts.skipOuterExpressions(owner.expression);
+  if (owner.name.text !== 'app' || !ts.isIdentifier(holder)) return false;
+  const declaration = declarationOf(holder, context);
+  return !!declaration && ts.isParameter(declaration);
+}
 
 // `req.app.locals`, `app.locals`, `ctx.app.context`: the store a write lands in.
-function isSharedStore(node: Expression) {
+function isSharedStore(node: Expression, context: SecurityRuleContext) {
   const store = ts.skipOuterExpressions(node);
   if (!ts.isPropertyAccessExpression(store) || !sharedStores.has(store.name.text)) return false;
   const owner = ts.skipOuterExpressions(store.expression);
-  const ownerName = ts.isIdentifier(owner) ? owner.text : ts.isPropertyAccessExpression(owner) ? owner.name.text : '';
-  return ownerName === 'app';
+  if (ts.isIdentifier(owner)) return owner.text === 'app' && isAppBinding(owner, context);
+  return ts.isPropertyAccessExpression(owner) && isRequestApp(owner, context);
 }
 
 function report(node: Node, value: Expression, context: SecurityRuleContext) {
@@ -37,7 +75,7 @@ function checkAssignment(expression: BinaryExpression, context: SecurityRuleCont
   if (expression.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
   const target = ts.skipOuterExpressions(expression.left);
   if (!ts.isPropertyAccessExpression(target) && !ts.isElementAccessExpression(target)) return;
-  if (!isSharedStore(target.expression)) return;
+  if (!isSharedStore(target.expression, context)) return;
   report(target, expression.right, context);
 }
 
@@ -47,7 +85,7 @@ function checkCall(call: CallExpression, context: SecurityRuleContext) {
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'assign') return;
   if (callee.expression.getText() !== 'Object') return;
   const [target, ...sources] = call.arguments;
-  if (!target || !isSharedStore(target)) return;
+  if (!target || !isSharedStore(target, context)) return;
   for (const source of sources) {
     const value = ts.skipOuterExpressions(source);
     if (!ts.isObjectLiteralExpression(value)) {

@@ -2,6 +2,7 @@
 // or SHA-1. Checksums, ETags and cache keys over other data stay quiet: only the credential source
 // makes the digest security-relevant. Passwords belong to weak-password-hash.
 import { ts } from '../../performance/engine/compiler.js';
+import { importedFrom } from '../bindings.js';
 import { fileMentions, libraryInfo, nameWords, propertyKeyName, resolveConstant } from './shared.js';
 import type { CallExpression, Expression, Node } from 'typescript';
 import type { SecurityRuleContext, Trace } from '../../shared/types.js';
@@ -9,6 +10,8 @@ import type { SecurityRuleContext, Trace } from '../../shared/types.js';
 const ruleId = 'weak-hash';
 const weakNodeAlgorithms = new Set(['md5', 'sha1']);
 const weakWebAlgorithms = new Set(['sha-1']);
+// Objects whose `crypto` property is the global Web Crypto.
+const globalScopes = new Set(['globalThis', 'window', 'self']);
 // Words in a request source's label that name a credential.
 const credentialWords = new Set([
   'authorization',
@@ -115,12 +118,39 @@ function nodeDigest(call: CallExpression, context: SecurityRuleContext): WeakDig
   return { algorithm, top, inputs: [...updates, ...pipedInputs(call)] };
 }
 
+// An identifier bound to the `crypto` module as one of `exports`; `'*'` and `'default'` stand for the
+// module itself.
+function isCryptoImport(node: Expression, context: SecurityRuleContext, ...exports: string[]) {
+  const binding = importedFrom(node, context.checker);
+  return binding?.module === 'crypto' && exports.includes(binding.exported ?? '');
+}
+
+// The global `crypto` (no declaration in the project, or one in a declaration file such as lib.dom).
+function isGlobalCrypto(node: Expression, context: SecurityRuleContext) {
+  if (!ts.isIdentifier(node) || node.text !== 'crypto') return false;
+  const declaration = context.checker.getSymbolAtLocation(node)?.declarations?.[0];
+  return !declaration || declaration.getSourceFile().isDeclarationFile;
+}
+
+// Web Crypto's `SubtleCrypto`: `crypto.subtle` on the global, `globalThis`/`window`/`self`, or the
+// `crypto` module; `webcrypto.subtle`; or `subtle` imported from `crypto`.
+function isSubtleCrypto(receiver: Expression, context: SecurityRuleContext) {
+  if (ts.isIdentifier(receiver)) return isCryptoImport(receiver, context, 'subtle');
+  if (!ts.isPropertyAccessExpression(receiver) || receiver.name.text !== 'subtle') return false;
+  const owner = ts.skipOuterExpressions(receiver.expression);
+  if (ts.isIdentifier(owner))
+    return isGlobalCrypto(owner, context) || isCryptoImport(owner, context, '*', 'default', 'webcrypto');
+  if (!ts.isPropertyAccessExpression(owner)) return false;
+  const root = ts.skipOuterExpressions(owner.expression);
+  if (owner.name.text === 'crypto') return ts.isIdentifier(root) && globalScopes.has(root.text);
+  return owner.name.text === 'webcrypto' && isCryptoImport(root, context, '*', 'default');
+}
+
 // `crypto.subtle.digest('SHA-1', data)`, from the global or the `crypto` module's webcrypto.
 function webDigest(call: CallExpression, context: SecurityRuleContext): WeakDigest | undefined {
   const callee = ts.skipOuterExpressions(call.expression);
   if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'digest') return;
-  const receiver = ts.skipOuterExpressions(callee.expression);
-  if (!ts.isPropertyAccessExpression(receiver) || receiver.name.text !== 'subtle') return;
+  if (!isSubtleCrypto(ts.skipOuterExpressions(callee.expression), context)) return;
   const algorithm = weakAlgorithm(call.arguments[0], context, weakWebAlgorithms);
   if (!algorithm || !call.arguments[1]) return;
   return { algorithm, top: call, inputs: [call.arguments[1]] };
