@@ -194,4 +194,4 @@ function excludesFilenamePart(condition: Expression, truth: boolean, part: strin
   ].some(([key, literal]) => isSubject(key) && ts.isStringLiteralLike(literal) && literal.text === part);
 }
 
-export { filenameValidation, excludedFilenameParts, excludesFilenamePart };
+export { filenameValidation, excludedFilenameParts, excludesFilenamePart, onlyRegexCalls };

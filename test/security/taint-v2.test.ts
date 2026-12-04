@@ -537,9 +537,17 @@ test('a segment allowlist test with an early return or throw closes a path sink'
     routeLines(guard(`!${segment}.test(name)`, 'res.status(400).end(); return;'), 'path-traversal').length,
     0,
   );
-  // Negative: a class that admits a path separator or a lone dot segment, a guard that does not stop the flow, a mismatched check.
+  // Negative: a class that admits a path separator, drive colon, or lone dot segment, a mutated regex, a guard that does not stop the flow, a mismatched check.
   assert.equal(routeLines(guard('!/^[a-zA-Z0-9 _.#~-]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
   assert.equal(routeLines(guard('!/^[a-z0-9_./-]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
+  assert.equal(routeLines(guard('!/^[\\w:]+$/.test(name)', 'return;'), 'path-traversal').length, 1);
+  assert.equal(
+    routeLines(
+      "const name = String(req.query.name); const pattern = /^[a-z]+$/; pattern.compile('^.*$'); if (!pattern.test(name)) { return; } fs.readFileSync('/data/' + name);",
+      'path-traversal',
+    ).length,
+    1,
+  );
   assert.equal(routeLines(guard(`!${segment}.test(name)`, 'console.log(1);'), 'path-traversal').length, 1);
   assert.equal(routeLines(guard(`${segment}.test(name)`, 'return;'), 'path-traversal').length, 1);
 });
@@ -548,8 +556,9 @@ test('a joi pattern validation closes an XPath sink only when it leaves out quot
   const preamble = ["import * as xpath from 'xpath';", "import * as joi from 'joi';"];
   const validated = (pattern: string) =>
     `const { error, value } = joi.string().pattern(${pattern}).required().validate(String(req.query.name)); if (error) { return; } xpath.select("//user[name='" + value + "']", doc);`;
-  assert.equal(routeLines(validated('/^[a-zA-Z0-9 _.%~-]+$/'), 'xpath-injection', preamble).length, 0);
-  assert.equal(routeLines(validated("/^[a-zA-Z0-9 _.%~'-]+$/"), 'xpath-injection', preamble).length, 1);
+  assert.equal(routeLines(validated('/^[a-zA-Z0-9_.%~-]+$/'), 'xpath-injection', preamble).length, 0);
+  assert.equal(routeLines(validated("/^[a-zA-Z0-9_.%~'-]+$/"), 'xpath-injection', preamble).length, 1);
+  assert.equal(routeLines(validated('/^[\\w ]+$/'), 'xpath-injection', preamble).length, 1);
   assert.equal(routeLines(validated('/[a-z]+/'), 'xpath-injection', preamble).length, 1);
 });
 

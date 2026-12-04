@@ -6,7 +6,8 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { constInitializer, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { isClosedAnchoredRegex, isValidation } from '../pg-identifier-guards.js';
-import type { Expression } from 'typescript';
+import { onlyRegexCalls } from './filename-guard.js';
+import type { Expression, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter, SinkKind } from '../../shared/types.js';
 
 // Shell metacharacters, quotes, globs, whitespace (argument splitting) and cmd.exe's `^`.
@@ -16,12 +17,12 @@ const ldapFilterSyntax = '*()\\\0';
 // Calls and template literals in evaluated code.
 const codeSyntax = '()`';
 // A value stored in application-wide state has no syntax: any readable anchored allowlist bounds it.
-// Path separators and NUL: without them a value stays one path segment, so it cannot leave the directory
-// it is appended to (a lone `..` names a directory, not a file).
-const pathSyntax = '/\\\0';
-// Quotes end a string literal, and brackets, parentheses, operators, union, attribute and variable
-// markers start new expression syntax. Spaces and letters stay allowed.
-const xpathSyntax = '\'"[]()/@=|<>$,*!:';
+// Path separators, drive colon and NUL: without them a value stays one path segment, so it cannot
+// leave the directory it is appended to (a lone `..` names a directory, not a file).
+const pathSyntax = '/\\:\0';
+// Whitespace, quotes, brackets, parentheses, operators, union, attribute and variable markers start
+// new expression or operator syntax.
+const xpathSyntax = ' \t\r\n\v\f\'"[]()/@=|<>$,*!:';
 const sinkSyntax: Partial<Record<SinkKind, string>> = {
   shell: shellSyntax,
   ldap: ldapFilterSyntax,
@@ -144,6 +145,17 @@ function sourceAllows(source: string, forbidden: string): boolean | undefined {
   return false;
 }
 
+function immutableRegexLiteral(node: Expression, checker: CheckerAdapter): Expression | undefined {
+  let pattern = unwrapExpression(node);
+  if (!ts.isIdentifier(pattern)) return ts.isRegularExpressionLiteral(pattern) ? pattern : undefined;
+  const declaration: VariableDeclaration | undefined = checker
+    .getSymbolAtLocation(pattern)
+    ?.declarations?.find(ts.isVariableDeclaration);
+  if (!declaration || !(declaration.parent.flags & ts.NodeFlags.Const) || !onlyRegexCalls(declaration)) return;
+  pattern = constInitializer(pattern, checker) ?? pattern;
+  return ts.isRegularExpressionLiteral(pattern) ? pattern : undefined;
+}
+
 /**
  * Whether an allowlist pattern closes the value for `sinkKind`: a closed anchored pattern, and for a
  * sink with listed syntax, one that can match none of that syntax (for shell, LDAP and trust-boundary
@@ -152,9 +164,8 @@ function sourceAllows(source: string, forbidden: string): boolean | undefined {
 function closesForSink(node: Expression, sinkKind: SinkKind | undefined, checker: CheckerAdapter): boolean {
   const forbidden = sinkKind && sinkSyntax[sinkKind];
   if (!sinkKind || forbidden === undefined) return isClosedAnchoredRegex(node, checker);
-  let pattern = unwrapExpression(node);
-  if (ts.isIdentifier(pattern)) pattern = constInitializer(pattern, checker) ?? pattern;
-  if (!ts.isRegularExpressionLiteral(pattern)) return false;
+  const pattern = immutableRegexLiteral(node, checker);
+  if (!pattern || !ts.isRegularExpressionLiteral(pattern)) return false;
   const literal = pattern.text;
   const readable =
     isClosedAnchoredRegex(pattern, checker) || (singleClassSinks.has(sinkKind) && singleClassPattern.test(literal));

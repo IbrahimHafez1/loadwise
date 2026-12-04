@@ -302,6 +302,12 @@ test('rebinding a field with `this.x = this.x.bind(this)` keeps the constructor 
   const foreign =
     'class Box { value: any; constructor(raw: string) { this.value = raw; this.value = helper.bind(this); } }';
   assertClean(route('sink(new Box(String(req.query.id)).value);', foreign));
+  const handlerBind =
+    'class Box { value: any; handle() {} constructor(raw: string) { this.value = raw; this.handle = this.handle.bind(this); } }';
+  assertTraced(route('sink(new Box(String(req.query.id)).value);', handlerBind), 1);
+  const customBind =
+    'class Binder { bind(self: unknown) { return self; } } class Box { value: Binder; constructor(raw: string) { this.value = new Binder(); this.value = this.value.bind(this); } }';
+  assertClean(route('sink(new Box(String(req.query.id)).value);', customBind));
 });
 
 test('a closure whose creating call is not in view does not read another call', () => {
