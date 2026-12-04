@@ -119,6 +119,31 @@ test('redirect checks use each bound HTTP client’s option slot and redirect po
   );
 });
 
+test('redirect checks read the redirect policy from a named const options object', () => {
+  const source = [
+    "import axios from 'axios';",
+    "app.get('/p', async (req,res) => {",
+    '  const url = req.query.url;',
+    "  const request = { method: 'get', url: String(url), maxRedirects: 0 };",
+    '  await axios.request(request);',
+    '  const options = { maxRedirects: 0 };',
+    '  await axios.get(url, options);',
+    '  const following = { url, maxRedirects: 5 };',
+    '  await axios(following);',
+    '  const changed = { url, maxRedirects: 0 };',
+    '  changed.maxRedirects = 5;',
+    '  await axios.request(changed);',
+    '  const shared = { maxRedirects: 0 };',
+    '  configure(shared);',
+    '  await axios.get(url, shared);',
+    '});',
+  ].join('\n');
+  assert.deepEqual(
+    scan(source, 'ssrf-redirect-bypass').map(({ line }) => line),
+    [9, 12, 15],
+  );
+});
+
 test('vm-sandbox-escape: reports vm dynamic execution, untrusted context, and vm2', () => {
   assert.equal(
     scan('import vm from "node:vm";\nvm.runInNewContext(userCode, sandbox);', 'vm-sandbox-escape').length,
