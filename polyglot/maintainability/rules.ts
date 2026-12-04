@@ -1,5 +1,5 @@
 import { duplicateRule } from '../../lib/maintainability/polyglot-duplicates.js';
-import { csharpCandidate } from '../../lib/shared/analysis/polyglot-compatibility.js';
+import { csharpCandidate, grammarGapCandidate } from '../../lib/shared/analysis/polyglot-compatibility.js';
 
 // An ast-grep rule object, restricted to the members these rules use.
 interface RuleMatcher {
@@ -307,6 +307,7 @@ function rulesFor(language: string, { includeDuplicates = true }: RulesOptions =
     ...parameterRules(language, parser),
     includeDuplicates && duplicateRule(language),
     parser === 'CSharp' && csharpCandidate,
+    grammarGapCandidate(parser),
     ...(language === 'Python' ? pythonDebugEvidence : []),
   ]
     .filter(Boolean)
