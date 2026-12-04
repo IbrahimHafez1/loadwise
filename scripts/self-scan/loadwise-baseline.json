@@ -50,12 +50,6 @@
         },
         {
           "ruleId": "unused-export",
-          "file": "../../lib/maintainability/cli/changed-lines.ts",
-          "fingerprint": "9626890460c4",
-          "count": 1
-        },
-        {
-          "ruleId": "unused-export",
           "file": "../../lib/maintainability/examples.ts",
           "fingerprint": "534da385b1a5",
           "count": 1
@@ -160,6 +154,12 @@
           "ruleId": "unused-export",
           "file": "../../lib/shared/analysis/scan-cache.ts",
           "fingerprint": "7df69ec6db9e",
+          "count": 1
+        },
+        {
+          "ruleId": "unused-export",
+          "file": "../../lib/shared/changed-lines.ts",
+          "fingerprint": "8ef16fce6b4d",
           "count": 1
         },
         {

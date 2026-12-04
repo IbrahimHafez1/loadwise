@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { tempDirectory } from '../../shared/temp-project.js';
-import { keepChangedFindings, parseChangedLines, fileKey } from '../../../lib/performance/cli/changed-lines.js';
+import { keepChangedFindings, fileKey } from '../../../lib/performance/cli/changed-lines.js';
 import { parseReport } from '../../types/cli-report.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
 
@@ -15,42 +15,6 @@ const directory = path.resolve('project');
 function inDirectory(relative: string) {
   return fileKey(path.join(directory, relative));
 }
-
-test('diff parsing records new-side ranges, whole added files and ignores deletions', () => {
-  const diff = [
-    'diff --git a/added.ts b/added.ts',
-    'new file mode 100644',
-    '--- /dev/null',
-    '+++ b/added.ts',
-    '@@ -0,0 +1,3 @@',
-    '+one',
-    'diff --git a/src/edited.ts b/src/edited.ts',
-    '--- a/src/edited.ts',
-    '+++ b/src/edited.ts',
-    '@@ -4,2 +4,0 @@',
-    '-deleted',
-    '@@ -10 +8 @@',
-    '+single',
-    '@@ -20,0 +21,2 @@',
-    '+two',
-    'diff --git a/old.ts b/renamed.ts',
-    'similarity index 90%',
-    'rename from old.ts',
-    'rename to renamed.ts',
-    '--- a/old.ts',
-    '+++ b/renamed.ts',
-    '@@ -1 +1,2 @@',
-    '+edit',
-  ].join('\n');
-  const changed = parseChangedLines(diff, directory);
-  assert.deepEqual(changed.get(inDirectory('added.ts')), [[1, 3]]);
-  assert.deepEqual(changed.get(inDirectory('src/edited.ts')), [
-    [8, 8],
-    [21, 22],
-  ]);
-  assert.deepEqual(changed.get(inDirectory('renamed.ts')), [[1, 2]]);
-  assert.equal(changed.has(inDirectory('old.ts')), false);
-});
 
 test('findings are kept only when their line range overlaps a changed range', () => {
   const changedLines = new Map<string, [number, number][]>([[inDirectory('a.ts'), [[10, 12]]]]);
@@ -63,11 +27,6 @@ test('findings are kept only when their line range overlaps a changed range', ()
   ];
   const kept = keepChangedFindings(findings, changedLines, directory);
   assert.deepEqual(kept, [findings[1], findings[2]]);
-});
-
-test('diff headers for names with spaces exclude the Git tab separator', () => {
-  const changed = parseChangedLines('+++ b/src/with space.ts\t\n@@ -1 +1 @@\n+updated', directory);
-  assert.deepEqual(changed.get(inDirectory('src/with space.ts')), [[1, 1]]);
 });
 
 function gitRepository(context: TestContext) {
