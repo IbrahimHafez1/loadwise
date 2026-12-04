@@ -130,6 +130,25 @@ for (const { name, read, movedFile } of checkers) {
     }
   });
 
+  test(`${name} keeps nearby edits apart when git config sets diff.interHunkContext`, (context) => {
+    const root = tempDirectory(context, 'loadwise-changed-lines-');
+    git(root, 'init', '-q');
+    git(root, 'config', 'diff.interHunkContext', '5');
+    write(root, 'edited.ts', fourLines);
+    git(root, 'add', '.');
+    git(root, 'commit', '-qm', 'base');
+    write(root, 'edited.ts', fourLines.replace('one = 1', 'one = 10').replace('four = 4', 'four = 40'));
+    git(root, 'add', '.');
+    const expected = expectedFor(name, {
+      'edited.ts': [
+        [1, 1],
+        [4, 4],
+      ],
+    });
+    assert.deepEqual(read(root, { staged: true }), expected);
+    assert.deepEqual(read(root, { since: 'HEAD' }), expected);
+  });
+
   test(`${name} rejects an empty ref or one that git would read as an option`, (context) => {
     const root = changedRepository(context);
     for (const since of ['', '--output=x'])

@@ -414,6 +414,10 @@ function readReversalReceipt(directory: string, runId: string) {
       });
       receipt.reversalState = reversalState;
     },
+    // An apply that failed and restored every file left nothing to reverse.
+    discard() {
+      fs.rmSync(path.join(recordsDirectory, filename), { force: true });
+    },
   };
 }
 

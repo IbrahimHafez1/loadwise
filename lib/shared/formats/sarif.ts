@@ -2,7 +2,7 @@ import path from 'node:path';
 import { packageManifest } from '../package-root.js';
 const { version: toolVersion } = packageManifest;
 
-import { findingLevel, positivePosition, repositoryPathFor } from './finding-location.js';
+import { findingLevel, positivePosition, repositoryFilePath, repositoryPathFor } from './finding-location.js';
 import { conflictingFixes, createFixVerification, proposeFixes } from './sarif-fixes.js';
 import type { Finding, SkippedFile } from '../types.js';
 import type { FormatPillar, RanReportEntry, ReportEntry, RepositoryPath } from '../types/report-formats.js';
@@ -92,13 +92,15 @@ function sourceRange(startLine: number | undefined, startColumn: number | undefi
 
 function evidenceLocation(repositoryPath: RepositoryPath, evidence: Record<string, unknown>, message?: unknown) {
   if (typeof evidence.file !== 'string' || !evidence.file || evidence.file.includes('\0')) return;
-  let artifact: ReturnType<typeof artifactLocation>;
+  let file: string | undefined;
   try {
-    artifact = artifactLocation(repositoryPath(evidence.file));
+    file = repositoryFilePath(repositoryPath, evidence.file);
   } catch {
     // An unavailable evidence path cannot invalidate the primary finding.
     return;
   }
+  if (file === undefined) return;
+  const artifact = artifactLocation(file);
   const startLine = knownPosition(evidence.line);
   const startColumn = knownPosition(evidence.column);
   return {
@@ -157,22 +159,27 @@ function resultFor(
   finding: Finding,
   fix: VerifiedFix | undefined,
 ) {
+  const file = repositoryFilePath(repositoryPath, finding.file);
   return {
     ruleId: finding.ruleId,
     level: findingLevel(pillar, finding),
     message: { text: finding.message },
-    locations: [
-      {
-        physicalLocation: {
-          artifactLocation: artifactLocation(repositoryPath(finding.file)),
-          region: {
-            startLine: positivePosition(finding.line),
-            startColumn: positivePosition(finding.column),
-            ...sourceRange(knownPosition(finding.line), knownPosition(finding.column), finding),
-          },
-        },
-      },
-    ],
+    // SARIF 2.1.0 allows a result without a location; a directory or empty URI would point at no file.
+    locations:
+      file === undefined
+        ? []
+        : [
+            {
+              physicalLocation: {
+                artifactLocation: artifactLocation(file),
+                region: {
+                  startLine: positivePosition(finding.line),
+                  startColumn: positivePosition(finding.column),
+                  ...sourceRange(knownPosition(finding.line), knownPosition(finding.column), finding),
+                },
+              },
+            },
+          ],
     partialFingerprints: { [fingerprintKey]: finding.id },
     ...(finding.impactLevel ? { properties: { impact: finding.impactLevel } } : {}),
     ...evidenceFor(repositoryPath, finding),
@@ -183,17 +190,16 @@ function resultFor(
 // A skipped file is coverage the run lacks, so the run is marked unsuccessful and names each file.
 function invocationsFor(repositoryPath: RepositoryPath, skippedFiles: readonly SkippedFile[] | undefined) {
   if (!skippedFiles?.length) return {};
-  const notifications = skippedFiles.map(({ file, reason }) => ({
-    level: 'error',
-    message: { text: `Skipped ${file}: ${reason}` },
-    locations: [
-      {
-        physicalLocation: {
-          artifactLocation: artifactLocation(repositoryPath(file)),
-        },
-      },
-    ],
-  }));
+  const notifications = skippedFiles.map(({ file, reason }) => {
+    const location = repositoryFilePath(repositoryPath, file);
+    return {
+      level: 'error',
+      message: { text: `Skipped ${file}: ${reason}` },
+      ...(location !== undefined && {
+        locations: [{ physicalLocation: { artifactLocation: artifactLocation(location) } }],
+      }),
+    };
+  });
   return { invocations: [{ executionSuccessful: false, toolExecutionNotifications: notifications }] };
 }
 

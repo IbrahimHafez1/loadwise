@@ -37,8 +37,21 @@ function repositoryPathFor(findingRoot: string, repositoryDirectory = findingRoo
       .join('/');
 }
 
+// A repository-relative path that names a place inside the repository: not the root itself, not above it
+// and not on another drive.
+function localPath(relative: string): string | undefined {
+  if (relative && relative !== '..' && !relative.startsWith('../') && !/^(?:[A-Za-z]:)?\//.test(relative)) {
+    return relative;
+  }
+}
+
+// File-less findings and files outside the repository have no location a CI consumer can point at.
+function repositoryFilePath(repositoryPath: RepositoryPath, file: string | undefined): string | undefined {
+  return file ? localPath(repositoryPath(file)) : undefined;
+}
+
 function positivePosition(value: number | undefined): number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 1 ? Math.trunc(value) : 1;
 }
 
-export { findingLevel, findRepositoryRoot, positivePosition, repositoryPathFor };
+export { findingLevel, findRepositoryRoot, localPath, positivePosition, repositoryFilePath, repositoryPathFor };

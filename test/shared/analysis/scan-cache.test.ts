@@ -866,6 +866,26 @@ test('a hard-linked cache entry is neither replayed nor changed', async (context
   assert.equal(fs.statSync(retained).mtimeMs, old.getTime());
 });
 
+test('a cache entry with a missing or wrong header is replaced by the next run', async (context) => {
+  const isolated = isolateCache(context);
+  const cacheRoot = path.join(isolated, 'cache');
+  const results = path.join(cacheRoot, 'scan-results');
+  process.env.LOADWISE_SCAN_CACHE_ROOT = cacheRoot;
+  const root = project(context);
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  const entry = path.join(results, fs.readdirSync(results)[0]);
+  for (const damaged of ['', '{"kind":"other"}']) {
+    fs.writeFileSync(entry, damaged);
+    const before = counts();
+    const rerun = (await scan()).stdout;
+    assert.equal((await scan()).stdout, rerun);
+    assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
+  }
+});
+
 test('retention leaves tracked cache records and unrelated report-shaped files untouched', async (context) => {
   isolateCache(context);
   const root = project(context);

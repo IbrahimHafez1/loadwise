@@ -271,6 +271,56 @@ test('sarif locations are relative to the repository root, not the scanned folde
   assert.equal(sarif.runs[0].results[0].locations[0].physicalLocation.artifactLocation.uri, 'services/api/a.ts');
 });
 
+test('SARIF and github omit the location of a file-less finding or one outside the repository', (context) => {
+  const repository = project(context, {});
+  fs.mkdirSync(path.join(repository, '.git'));
+  const scanned = path.join(repository, 'packages', 'app');
+  fs.mkdirSync(scanned, { recursive: true });
+  const report: FormatReport = {
+    findings: [
+      { ruleId: 'pg-query-in-loop', message: 'No file.', id: 'nofile', target: 'db' },
+      { file: '', line: 2, ruleId: 'pg-query-in-loop', message: 'Empty file.', id: 'empty' },
+      { file: '../../../sibling/a.ts', line: 3, ruleId: 'pg-query-in-loop', message: 'Outside.', id: 'outside' },
+      { file: path.join('src', 'a.ts'), line: 4, column: 2, ruleId: 'pg-query-in-loop', message: 'Inside.', id: 'in' },
+    ],
+    skippedFiles: [
+      { file: '../../../sibling/b.ts', reason: 'outside' },
+      { file: path.join('src', 'b.ts'), reason: 'unreadable' },
+    ],
+  };
+  const reportEntries: ReportEntry[] = [{ pillar: 'performance', root: scanned, report }];
+  const run = JSON.parse(formatSarif(reportEntries)).runs[0];
+  assert.deepEqual(
+    run.results.map((result: SarifResult) => result.locations),
+    [
+      [],
+      [],
+      [],
+      [
+        {
+          physicalLocation: {
+            artifactLocation: { uri: 'packages/app/src/a.ts', uriBaseId: '%SRCROOT%' },
+            region: { startLine: 4, startColumn: 2 },
+          },
+        },
+      ],
+    ],
+  );
+  const notifications = run.invocations[0].toolExecutionNotifications;
+  assert.equal(notifications[0].locations, undefined);
+  assert.deepEqual(notifications[1].locations, [
+    { physicalLocation: { artifactLocation: { uri: 'packages/app/src/b.ts', uriBaseId: '%SRCROOT%' } } },
+  ]);
+  assert.deepEqual(formatGithub(reportEntries).split('\n'), [
+    '::warning title=pg-query-in-loop::No file.',
+    '::warning title=pg-query-in-loop::Empty file.',
+    '::warning title=pg-query-in-loop::Outside.',
+    '::warning file=packages/app/src/a.ts,line=4,col=2,title=pg-query-in-loop::Inside.',
+    '::warning title=skipped-file::outside',
+    '::warning file=packages/app/src/b.ts,title=skipped-file::unreadable',
+  ]);
+});
+
 test('SARIF preserves ordered evidence, sourced rule metadata and exact multi-file replacements', (context) => {
   const source = "const label = '😀old';";
   const helper = 'export const old = 1;';

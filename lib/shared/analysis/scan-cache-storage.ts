@@ -144,7 +144,9 @@ function writeCacheEntry(
     if (!tracked || tracked.has(name)) return;
     const filename = path.join(directory, name);
     const entry = fs.lstatSync(filename, { throwIfNoEntry: false });
-    if (entry && !ownedCacheRecord(filename)) return;
+    // A trusted entry with a missing or foreign header, such as one truncated by a full disk, is replaced
+    // so the key does not stay uncached.
+    if (entry && !trustedCacheEntry(entry)) return;
     writeResolvedFileAtomic(filename, recordPrefix(name) + JSON.stringify(report) + '}', 0o600);
     const candidates = fs.readdirSync(directory).filter((file) => cacheFilename.test(file) && !tracked.has(file));
     if (candidates.length <= maxEntries) return;

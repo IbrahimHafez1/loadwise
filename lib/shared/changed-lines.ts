@@ -108,6 +108,8 @@ function readChangedRanges(
       'diff.mnemonicPrefix=false',
       'diff',
       '-U0',
+      // diff.interHunkContext would fuse nearby hunks and count the unchanged lines between them.
+      '--inter-hunk-context=0',
       '--no-color',
       '--no-ext-diff',
       // A textconv filter would number lines of the converted text rather than of the file.

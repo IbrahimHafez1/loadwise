@@ -184,6 +184,63 @@ test('a recorded apply has private recovery evidence before the first project fi
   );
 });
 
+function twoFileReversalFixture(context: TestContext) {
+  const root = tempDirectory(context, 'loadwise-failed-apply-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  const files = ['first.txt', 'second.txt'].map((name) => path.join(root, name));
+  for (const file of files) fs.writeFileSync(file, 'original\n');
+  const directory = enableHistory(root);
+  const finding: FixableFinding = {
+    id: 'test',
+    checker: 'perf',
+    ruleId: 'test-rule',
+    message: 'Update both files',
+    fix: {
+      changes: ['first.txt', 'second.txt'].map((file) => ({ file, line: 1, before: 'original', after: 'updated' })),
+    },
+  };
+  return { root, files, directory, finding };
+}
+
+test('a recorded apply that rolls back cleanly leaves no receipt behind', (context) => {
+  const { root, files, directory, finding } = twoFileReversalFixture(context);
+  const rename = fs.renameSync;
+  context.mock.method(fs, 'renameSync', (source: string, destination: string) => {
+    if (destination === files[1]) throw new Error('simulated write failure');
+    rename(source, destination);
+  });
+  assert.throws(
+    () => applyBulkFixes([finding], root, { recordReversal: true, verifyTypes: false }),
+    /simulated write failure/,
+  );
+  for (const file of files) assert.equal(fs.readFileSync(file, 'utf8'), 'original\n');
+  assert.deepEqual(
+    fs.readdirSync(directory).filter((name) => name.endsWith('.json')),
+    [],
+  );
+  assert.deepEqual(historyReport(root, []).runs, []);
+});
+
+test('a recorded apply that cannot restore a file keeps its recovery receipt', (context) => {
+  const { root, files, directory, finding } = twoFileReversalFixture(context);
+  const rename = fs.renameSync;
+  context.mock.method(fs, 'renameSync', (source: string, destination: string) => {
+    if (destination === files[1]) {
+      // Another writer changes the first file before the rollback reaches it.
+      fs.writeFileSync(files[0], 'owner edit\n');
+      throw new Error('simulated write failure');
+    }
+    rename(source, destination);
+  });
+  assert.throws(
+    () => applyBulkFixes([finding], root, { recordReversal: true, verifyTypes: false }),
+    /could not be restored/,
+  );
+  const receipts = fs.readdirSync(directory).filter((name) => name.endsWith('.json'));
+  assert.equal(receipts.length, 1);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(directory, receipts[0]), 'utf8')).reversalState, 'applying');
+});
+
 test('a competing reversal must wait until the active run commits and releases its claim', (context) => {
   const root = tempDirectory(context, 'loadwise-reversal-claim-');
   fs.writeFileSync(path.join(root, 'package.json'), '{}');
