@@ -426,54 +426,51 @@ test('watch holds a queued refresh until a closed worker process group is gone',
   }
 });
 
-test(
-  'pruned watcher registers ordinary directories including newly created ones',
-  { timeout: 10000 },
-  async (context) => {
-    const root = tempProject(context, {
-      'src/page.html': '<p>Page</p>',
-      'src/node_modules/package/index.js': '',
-      '.git/refs/head': '',
-    });
-    const watch = context.mock.method(fs, 'watch');
-    let refreshes = 0;
-    const platform = Object.getOwnPropertyDescriptor(process, 'platform');
-    assert.ok(platform);
-    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
-    let watcher: ReturnType<typeof watchCheckInputs>;
-    try {
-      watcher = watchCheckInputs(root, [], () => refreshes++, assert.ifError);
-    } finally {
-      Object.defineProperty(process, 'platform', platform);
-    }
-    context.after(() => watcher.close());
-    const watched = () => watch.mock.calls.map(({ arguments: [directory] }) => directory);
-    assert.deepEqual(watched(), [root, path.join(root, 'src')]);
-    const added = path.join(root, 'added');
-    fs.mkdirSync(added);
-    async function waitFor(predicate: () => boolean) {
-      for (let attempt = 0; attempt < 100; attempt++) {
-        if (predicate()) return;
-        await delay(25);
-      }
-      assert.fail('Expected directory watch event');
-    }
-    await waitFor(() => watched().includes(added));
-    const addedWatcher = watch.mock.calls.find(({ arguments: [directory] }) => directory === added)?.result;
-    assert.ok(addedWatcher);
-    const beforeWrite = refreshes;
-    const changed = once(addedWatcher, 'change');
-    fs.writeFileSync(path.join(added, 'page.html'), '<p>Added page</p>');
-    const [, filename] = await changed;
-    assert.equal(filename, 'page.html');
-    assert.ok(refreshes > beforeWrite);
-    // macOS can deliver a late rename for `src` itself, which replaces its watcher with a new one.
-    assert.deepEqual([...new Set(watched())], [root, path.join(root, 'src'), added]);
-    assert.equal(addedWatcher.listenerCount('error'), 1);
-    watcher.close();
-    assert.ok(watch.mock.calls.every(({ result }) => result?.listenerCount('error') === 0));
-  },
-);
+test('pruned watcher registers ordinary directories including newly created ones', (context) => {
+  const root = tempProject(context, {
+    'src/page.html': '<p>Page</p>',
+    'src/node_modules/package/index.js': '',
+    '.git/refs/head': '',
+  });
+  // Exercise Linux directory registration without relying on another OS's fs.watch startup timing.
+  type Change = (event: string, file: string) => void;
+  const registrations = new Map<string, { change: Change; watcher: EventEmitter }>();
+  const watch = context.mock.method(fs, 'watch', (directory: string, change: Change) => {
+    const watcher = Object.assign(new EventEmitter(), { close() {} });
+    registrations.set(directory, { change, watcher });
+    return watcher;
+  });
+  let refreshes = 0;
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  assert.ok(platform);
+  Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+  let watcher: ReturnType<typeof watchCheckInputs>;
+  try {
+    watcher = watchCheckInputs(root, [], () => refreshes++, assert.ifError);
+  } finally {
+    Object.defineProperty(process, 'platform', platform);
+  }
+  context.after(() => watcher.close());
+  const watched = () => watch.mock.calls.map(({ arguments: [directory] }) => directory);
+  assert.deepEqual(watched(), [root, path.join(root, 'src')]);
+
+  const added = path.join(root, 'added');
+  fs.mkdirSync(added);
+  const rootChange = registrations.get(root)?.change;
+  assert.ok(rootChange);
+  rootChange('rename', 'added');
+  assert.deepEqual(watched(), [root, path.join(root, 'src'), added]);
+  assert.equal(refreshes, 1);
+
+  const addedChange = registrations.get(added)?.change;
+  assert.ok(addedChange);
+  addedChange('change', 'page.html');
+  assert.equal(refreshes, 2);
+  const addedWatcher = registrations.get(added)?.watcher;
+  assert.equal(addedWatcher?.listenerCount('error'), 1);
+  watcher.close();
+  assert.ok([...registrations.values()].every(({ watcher }) => watcher.listenerCount('error') === 0));
+});
 
 test('process-group shutdown escalates while a descendant remains', { timeout: 10000 }, async (context) => {
   const processGroup = 4321;

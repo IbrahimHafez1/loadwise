@@ -231,20 +231,24 @@ jobs:
       - run: node dist/bin/loadwise.js --version
       - run: node dist/bin/loadwise.js check examples/clean
 
-  # Each macOS runner covers a shard of both engines from the same checkout and build. Pull requests run it only
-  # with the `full-ci` label. Let VSIX packaging release its macOS runners before requesting test runners.
+  # Two macOS runners each cover two logical shards of both engines after VSIX packaging releases its runners.
+  # Pull requests run this job only with the `full-ci` label.
   macos:
-    name: tests (macos-latest, node 24, shard ${{ matrix.shard }}/4)
+    name: tests (macos-latest, node 24, shards ${{ matrix.first }} and ${{ matrix.second }} of 4)
     needs: [scope, editor-package]
     if: >-
       !cancelled() && needs.scope.result == 'success' && needs.scope.outputs.macos != 'false'
     runs-on: macos-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
+    env:
+      FIRST_SHARD: ${{ matrix.first }}
+      SECOND_SHARD: ${{ matrix.second }}
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
-        shard: [1, 2, 3, 4]
+        include:
+          - { first: 1, second: 3 }
+          - { first: 2, second: 4 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -256,14 +260,25 @@ jobs:
       - run: npm ci
       - id: build
         run: npm run build
-      - run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
-      - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: >-
-          node --import ./dist/test/manual-session.js --test --test-shard=${{ matrix.shard }}/4 --test-concurrency=2
-          dist/test/performance/*.test.js dist/test/performance/*/*.test.js
-          dist/test/shared/analysis/ast-semantics.test.js
-          dist/test/reliability/switch-exhaustive.test.js
-          dist/test/reliability/cli.test.js
+      - name: Run JavaScript test shards
+        run: |
+          status=0
+          for shard in "$FIRST_SHARD" "$SECOND_SHARD"; do
+            node dist/scripts/run-tests.js --ci-shard="$shard/4" || status=1
+          done
+          exit "$status"
+      - name: Run native test shards
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          status=0
+          for shard in "$FIRST_SHARD" "$SECOND_SHARD"; do
+            node --import ./dist/test/manual-session.js --test --test-shard="$shard/4" --test-concurrency=2 \
+              dist/test/performance/*.test.js dist/test/performance/*/*.test.js \
+              dist/test/shared/analysis/ast-semantics.test.js \
+              dist/test/reliability/switch-exhaustive.test.js \
+              dist/test/reliability/cli.test.js || status=1
+          done
+          exit "$status"
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 
