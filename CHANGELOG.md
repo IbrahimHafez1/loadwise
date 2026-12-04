@@ -6,6 +6,395 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-04
+
+### Corpus validation
+
+- This release has a one-time exception to the full corpus and per-rule precision gates. The pre-release benchmark completed 81 of 85 repository and checker combinations. The published corpus scorecard uses the previous baseline.
+- Juice Shop reliability and maintainability skipped 39 incomplete challenge snippets. Medusa maintainability skipped 22 API documentation examples with JavaScript syntax errors. Infisical maintainability skipped two Go 1.27 files that use generic methods and one generated Go file that exceeds the parser size limit.
+- Labelled performance precision was 87.3% across the 17 completed performance runs. `reduce-copy-accumulator` reported 7 true positives and 4 false positives, giving 63.6% precision against an 80% floor. The benchmark also recorded one contextual miss for that rule.
+
+### Added
+
+- The standalone accessibility checker can preview removing autoplay from static HTML media with visible playback controls. The contextual preview is opt-in and bulk automatic fixes leave the media unchanged.
+- The accessibility checker can report competing autofocus targets in complete static HTML documents when contextual findings are included.
+- Report action links with unusable destinations and custom checkbox or switch widgets without an explicit checked state.
+- The accessibility checker finds static markup in explicitly named Jinja HTML templates and preserves source positions through template comments, raw blocks, and dynamic branches.
+- Flag native buttons with no accessible name and native buttons nested in links or containing links when markup shows the controls statically.
+- Positive tabindex findings can preview changing a literal to zero on a natively tabbable control in static HTML. Applying the fix requires review of the resulting focus order.
+- The accessibility checker scans intrinsic static markup in Astro components. Frontmatter, expression islands, and unknown components are outside this coverage.
+- Report ambiguous or broken ID references in complete static HTML and exposed SVG images without accessible names. Attribute values that need HTML entity decoding stay outside the static proof.
+- Review named static HTML tables with rectangular data cells and no visible header associations.
+- Review whether static videos need captions when markup shows a media source and controls without a track.
+- Offer a reviewed edit for one static `user-scalable=no` or `user-scalable=0` directive in a plain HTML viewport without another zoom limit.
+- The GitHub Action accepts `base-sha`, `config`, `baseline`, `workspaces`, `skip`, `min-impact`, `ignore`, `include-contextual` and `online` inputs, and sets `exit-code` and `sarif-file` outputs.
+- The GitHub Action caches its built runtime with `actions/cache`. With only an `on: pull_request` trigger, each pull request saves its own copy; also run the workflow on `push` to the default branch to share one cache across pull requests.
+- `loadwise agent init` registers the after-edit hook and the `loadwise` MCP server for every supported AI coding tool from the locally installed package: Claude Code (`.claude/settings.json`, `.mcp.json`), GitHub Copilot (`.github/hooks/loadwise.json`, plus `.mcp.json`), Gemini CLI (`.gemini/settings.json`), Codex (`.codex/hooks.json`, `.codex/config.toml`), Cursor (`.cursor/hooks.json`, `.cursor/mcp.json`), Devin (`.devin/hooks.v1.json`, `.devin/mcp_config.json`) and Cline (`.cline/hooks/PostToolUse.sh`, `.clinerules/hooks/PostToolUse`, and its user-level MCP file). Every hook runs the same checks from a launcher that finds the installed script from any folder and does nothing before install, and returns the same feedback in that tool's documented format. Project MCP entries are portable (`node` plus a project-relative path). `--tools` adds a tool without its project folder, `--global` writes the Cline MCP file, and `--no-edit-hooks`, `--no-mcp`, `--edit-hooks off` and `--mcp off` skip or remove only Loadwise's entries.
+- Ship a JSON Schema for agent verification outcome files.
+- Compare statically resolvable tRPC procedure contracts and Protobuf field and service contracts across Git revisions.
+- Scan pinned crates.io packages from Cargo.lock with ecosystem-aware advisory requests and caching. Explain which Cargo identities were skipped and when reachability is unknown.
+- `loadwise check --watch` reruns the configured checker selection when project inputs change. JSON mode prints one combined snapshot per line.
+- Opt in to local Claude edit-hook status messages with `LOADWISE_HOOK_DEBUG=1`.
+- Report edited polyglot source, Dockerfiles, and SQL files in migration directories or beside a Drizzle journal in the Claude Code edit hook.
+- Expose GitLab Code Quality, JUnit, and Checkstyle reports from the combined check command.
+- Render combined check results as Markdown or standalone offline HTML, including coverage gaps.
+- Allow ordered exceptions in configuration ignore globs to scan selected files or subtrees within excluded directories.
+- Add contextual review guidance for explicitly configured security middleware and redirect predicates.
+- Add a contextual reliability finding for synchronous Node text edits that can change invalid UTF-8 bytes outside the intended edit.
+- Generate sorted rule metadata, a canonical rule page, and positive and control test stubs for new maintainability rules.
+- Offer a review edit for the literal newline delimiter on a proven CRLF-sensitive split. The edit is not offered when the split lines are joined again in the same file, where it would turn CRLF line endings into LF.
+- Review synchronous waits on known C# Task parameters inside async methods. Reading `.Result` after an earlier `await Task.WhenAll(...)` that lists the task in the same block is not reported.
+- Read npm identities from current Deno and Bun text lockfiles for opt-in advisory lookups. Report unsupported identities and distinguish unknown production reachability.
+- Report removed Node crypto helpers, recursive rmdir options and explicit use of deprecated built-in punycode or domain modules.
+- Warn about discarded byte counts in loops using low-level Node file writes.
+- Flag standalone calls that discard the result of Node.js synchronous signature verification.
+- Report returned Drizzle relational lists without limits and repeated execution of raw Drizzle SELECT queries.
+- Make the minimum syntax-tree size configurable for duplicate JavaScript and TypeScript implementations.
+- Report repeated AWS SDK v3 DynamoDB point reads and explain partial batch retry considerations.
+- Add an editor setting that uses each workspace folder’s configured checker list.
+- Expose workspace rescans and dismissal management in the VS Code command palette.
+- Add an offline editor doctor command for checking project setup and installed editor support.
+- Report Entity Framework Core DbSet queries that materialize rows only to count them.
+- Report Entity Framework Core queries executed for each item in a foreach loop.
+- Report request-derived Elasticsearch size and from parameters with no local upper cap.
+- Offer a review-only Error cause edit for simple catch and rethrow findings.
+- List and filter rule IDs using loadwise explain --list.
+- Accept comments in Loadwise configuration files explicitly selected with a `.jsonc` extension.
+- Offer individually reviewed edits for project-configured PostgreSQL connection acquisition timeouts and OpenAI output-token budgets when the installed types support the setting.
+- `loadwise fix --patch` exports a read-only Git patch with the same file changes as applying the selected fixes with `--no-format`.
+- An applied fix can opt in to exact reversal evidence. Preview the recorded inverse with `loadwise fix --reverse <run-id>` and confirm it with `--apply`. A changed or missing target blocks the complete reversal.
+- Offer a targeted edit for direct .only calls on proven Node and Vitest test registrations.
+- Report Go database/sql Rows iterators that return early without closing or return success after exhaustion without checking Rows.Err.
+- Report malformed static document language tags while accepting well-formed, private-use and grandfathered tags.
+  Offer a reviewed edit when a standalone HTML document can copy its explicit XML language into a missing HTML lang attribute.
+- Security rule `insecure-deserialization` (CWE-502) flags request data passed to deserializers that rebuild and run functions from their input: node-serialize `unserialize`, serialize-to-js `deserialize` and funcster `deepDeserialize`. node-serialize calls were reported as `code-injection` before and now report only under this rule. No fix: parse the input as data instead.
+- Preview and approve individual findings across checkers with `loadwise fix --interactive`.
+- Accept native Jaeger and Zipkin JSON exports in the repeated database trace evidence command.
+- Report unsynchronized use of shared Java SimpleDateFormat fields.
+- Report contextual advice when a stateless, fixed RegExp is allocated for one immediate match in a loop.
+- Accept comments in policy files named with a `.jsonc` extension, both the query policy passed with `--policy` and the maintainability policy passed with `maint --config`, matching `loadwise.config.jsonc`. Syntax errors in those files report the line and column.
+- Review direct Kotlin coroutine runBlocking calls inside suspend functions with `loadwise rel polyglot` and in the editor.
+- Security checks can verify a configured tenant predicate on a typed Kysely read. Dynamic or composed reads produce contextual findings when the scanner cannot prove their scope.
+- Document running Loadwise alongside a linter and assigning overlapping JSX accessibility checks.
+- Load validated project JSON rule packs for declarative static import checks with stable IDs across CLI reports, baselines, and editor diagnostics.
+- Report direct reads of locally owned Go HTTP response bodies and Python file handles that return their contents without closing the resource.
+- Set LOADWISE_MAINT_WORKERS to bound the number of maintainability analysis workers on memory-constrained runners, including a single-threaded scan.
+- Support staged, uncommitted, Git ref and workspace filters in the read-only MCP check tool.
+- Report the blocking index built by an inline UNIQUE constraint when adding a column to an existing PostgreSQL table.
+- Report unbounded MikroORM collection reads returned from request handlers when the receiver and overload are known.
+- `perf db` takes `DB_ALLOW_PUBLIC_KEY_RETRIEVAL=1` to pass `allowPublicKeyRetrieval: true` to mysql2, so MySQL users without TLS who connect with `DB_HOST`-style variables can log in on mysql2 3.26.0 and later. It is off by default, and a `PUBLIC_KEY_RETRIEVAL_NOT_ALLOWED` failure now explains the choices: TLS (preferred), the variable, or `?allowPublicKeyRetrieval=true` on the URL, and that opting in exposes the password to a man-in-the-middle.
+- Report MySQL filesort and temporary-table work when the query plan estimates a large input.
+- Add the reliability rule `numeric-array-default-sort`, which reports lexicographic default sorting on arrays of numbers.
+- Report repeated front removal in unbounded array FIFO drains.
+- Report contextual advice when a known Next.js Server Component page awaits two independent literal GETs in sequence.
+- Expose a typed, read-only `scan()` from the `loadwise` Node.js package with the CLI's findings and coverage notes.
+- Flag HTTPS agent callbacks that discard Node's built-in hostname verification result.
+- Show resolved npm dependency paths for known transitive advisory occurrences, with exact versions and declaring workspace paths.
+- Trace request data from Oak Router handlers and verified Oak context types.
+- Report incompatible changes to OpenAPI 3.1 schema type sets and removal of named webhook operations.
+- Add standalone PHP and Ruby performance checks for repeated Eloquent and Active Record key lookups.
+- Document the Loadwise finding that led to independent verification of a Playwright launch-server startup exit-status bug.
+- Apply the configured long-parameter-list limit to supported function signatures in Python, Go, Java, C#, and Rust.
+- An opt-in, read-only pilot can preview the exact standalone Python debugger statement replacement for a saved maintainability finding after verifying the source hash, scan scope and parser output.
+- Opt in to advisory Python requests timeout and Go HTTP handler deadline findings with `loadwise rel polyglot --include-contextual`.
+- Illustrate representative Go, Python and C# diagnostics in rule explanations and editor hovers.
+- Report PostgreSQL migrations that request ACCESS EXCLUSIVE locks on existing tables.
+- Detect current PostHog private key and PyPI token shapes in source literals and tracked files with matching placeholder handling.
+- Provide a pre-commit framework hook that runs the project's installed Loadwise on staged lines.
+- Set `LOADWISE_ALLOW_BIOME=1` to allow a package's configured local Biome formatter to format applied JavaScript and TypeScript fixes. Loadwise records formatting against each fix's own rows and keeps the unformatted fix when Biome would change unrelated lines or introduce a syntax error.
+- Report promise-returning predicates passed to native synchronous array methods. Without `strictNullChecks`, only async function predicates are reported, so a presence check on an optional promise field stays quiet.
+- Report async executors passed to the built-in Promise constructor.
+- Python maintainability checks report production debugger calls and exclude the script-only body of a main guard.
+- Report direct mutations of shared list, dictionary, or set defaults in Python functions. Parameters named as deliberate caches, such as `memo` or `_cache`, are not reported.
+- Review Python sqlite3 queries in function bodies that compose values in simple SELECT, UPDATE, INSERT and DELETE statements with f-strings instead of binding them.
+- Releases from 0.9.0 carry `loadwise-<version>.intoto.jsonl` next to the Sigstore bundle: the bundle's signed SLSA build provenance for the editor packages as DSSE envelopes, one per line, in the layout SLSA tooling and OpenSSF Scorecard read.
+- Preview an email autocomplete token for an explicitly labeled personal email field in static HTML or JSX. The review asks whether the field collects the user’s own address.
+- Rust reliability checks report direct blocking standard-library calls in async functions and explicitly typed standard mutex guards held over an adjacent await.
+- Detect directly connected Node file streams that truncate their own source.
+- Preserve ordered traces, related locations, known source ranges and registered rule metadata in SARIF. Export verified, nonconflicting single-line replacement suggestions with artifact hashes.
+- Include reviewed CWE tags in SARIF for security rules covering path traversal, command injection, cross-site scripting, SQL and LDAP injection, open redirects, server-side request forgery, and XML external entities.
+- Provide opt-in scan cache diagnostics and configurable retention for isolated cache roots.
+- Report independent Elasticsearch and OpenSearch get or search operations issued for each loop item.
+- `loadwise sec --json` reports the `engine` that scanned the sources (`js` or `native`), as `loadwise perf --json` and `loadwise rel --json` already do.
+- Review request data that selects the executable at a recognized process-launch call.
+- Review untrusted Content-Disposition filenames and Stripe webhook handlers that persist a body before verification.
+- Review raw HTML bindings in Vue and Svelte templates.
+- Review resolved js-yaml schemas that enable unsafe constructors.
+- Review DES selection in Java and distinguish adjacent encryption and decryption modes.
+- Review explicitly privileged containers in Kubernetes workloads.
+- Review use of legacy deserializers with explicitly identified request streams.
+- Allow an explicit four-hop caller trace for the security checker while retaining the three-hop default.
+- Allow workspace policies to inherit a shared local Loadwise config, with cache invalidation and editor refresh when inherited policies change.
+- Generate opt-in Bash and PowerShell 7 completion scripts from the supported Loadwise command help.
+- A manually run **sign published release** workflow attaches a Sigstore bundle to a release published before signing existed, after checking each file against the digest GitHub or npm recorded. `docs/release-signatures.md` shows how to verify it.
+- The migration checker recognizes SQLite projects and flags destructive drops and renames. It accounts for transactional table rebuilds and rollbacks, reports the column-list rebuilds that Prisma and drizzle-kit generate as contextual, reads index, view, trigger, pragma and `VACUUM` statements as safe, and reports other unsupported statements for review. The Postgres and MySQL fixes are not offered for SQLite findings.
+- Inspect SELECT query plans for local SQLite databases in read-only mode. A file that is not a readable SQLite database is reported as a usage error.
+- Flag supported offline SQL Server rowstore index builds on existing tables. A `ROLLBACK` in a `CATCH` block after the `TRY` block committed keeps the tables created earlier in the migration known as new.
+- Accept standalone polyglot rule IDs in project rule settings and per-file overrides.
+- Preview and optionally save a starter rule configuration from the agent setup command.
+- Allow selected console methods in production with the `stray-console` rule option `allowedMethods`, globally or in file overrides.
+- Report per-item Supabase reads and returned collections without an explicit requested page size.
+- Recognize Superstruct create and mask output for proven numeric and finite literal enum constraints while retaining provenance for open values.
+- Vue and inline Angular list tracking findings offer review edits when an existing row ID identifies a candidate key. External Angular templates stay manual because multiple components may share them.
+- Offer an individual review edit to wrap a thrown string literal in an unshadowed built-in Error.
+- Security rule `trust-boundary-violation` (CWE-501) flags request data stored without validation in application-wide state: Express `app.locals` (also through `req.app` or `res.app`, by assignment or `Object.assign`) and Koa `ctx.app.context`. Sessions and `res.locals` stay quiet. No fix: a human decides.
+- Maintainability rule `explicit-any` flags an explicit `any` in TypeScript source, once per signature, member, variable or cast. Exported signatures, types and public class members are reported by default; local uses, generic instantiations and lint-disabled lines are contextual, and `extends` constraints and overload implementations are skipped. No fix: narrowing an `unknown` needs a human.
+- Maintainability rule `unsafe-wide-type` flags the `Function`, `Object` and `{}` types, which accept almost any value, with the same default and contextual split. Idiomatic `string & {}`, `T | {}`, `T extends {}` and `Component<{}>` stay quiet.
+- Reliability rule `unchecked-json-cast` flags `JSON.parse(text) as T`, `(await response.json()) as T` and `req.body as T` when the same function validates nothing with a schema or type guard. Request bodies are reported by default; parsed text and fetch responses are contextual.
+- Preview a typechecked change for an explicitly disabled TypeScript strict setting.
+- Security rule `weak-hash` (CWE-328) flags a request credential (session token, `Authorization` header, API key) hashed with MD5 or SHA-1 through `crypto.createHash`, a stream piped into it, or `crypto.subtle.digest('SHA-1', ...)`. Checksums and cache keys of other data, passwords (left to `weak-password-hash`) and HMACs stay quiet. No fix: a human decides.
+- Security rule `xpath-injection` (CWE-643) flags request data concatenated into the expression text of the `xpath` package (`select`, `select1`, `evaluate`, `parse`), such as `xpath.select("//user[name='" + req.query.name + "']", doc)` over an `@xmldom/xmldom` document. Values passed as XPath variables stay quiet. No fix: a human decides.
+
+### Changed
+
+- The GitHub Action caches its built runtime with `actions/cache`, keyed by the Action's files and lock file, runner OS and architecture, and Node version. A later job reuses it only after verifying every file against the build's manifest and otherwise installs from scratch. Pull requests from forks never save the cache, and the cache staging directory is removed after each run.
+- Measure GitHub Action setup and scanning separately and remove the staged runtime after each run while keeping SARIF available for upload. SARIF upload and exit-code propagation now run only after a successful scan step, and not when the workflow is cancelled.
+- `committed-secret` findings now say the credential "is stored in a project file" instead of "is committed in a tracked file", because `--changed-since` also scans untracked files.
+- Run `score-corpus` as a single combined `loadwise check` per repository by default (keeping `--per-pillar` for isolated pillar timings and adding `--save-reports <dir>`), and run light corpus repositories concurrently while serializing the four largest monorepos (`n8n`, `cal.com`, `strapi`, `medusa`).
+- The pinned n8n credentialed-CORS finding is now labelled as a true positive, because the middleware is also registered when the environment mode is unset or blank.
+- Index declarations and aliases once per file for CRLF-sensitive line comparison checks.
+- The docs site lists the release signature guide and `SECURITY.md` links to it. The agent and Zed editor pages name every detected agent and the Zed extension install.
+- Document configurable rule thresholds, their units, and their effective defaults on the corresponding rule pages.
+- The `double-type-assertion` rule reports `as unknown as T` again when `T` is a bare type parameter with an `extends` constraint, because a plain `as T` is already checked against that constraint. Unconstrained type parameters, composite targets such as `Partial<Row>` and values whose own type is another type parameter stay skipped.
+- The `double-type-assertion` rule no longer flags `as unknown as T` when the target type uses a type parameter declared by an enclosing function, method or class, because TypeScript cannot relate a value to such a type.
+- Editor security diagnostics for TypeScript and JavaScript sources come from the incremental watcher, which already keeps the project's program for performance, reliability and accessibility, instead of a full `loadwise sec` type-check after every save. The separate security run now checks only secrets, Dockerfiles, workflows and other project files. Findings match a full `loadwise sec` run, and an edit to one file refreshes taint findings in the files it reaches.
+- Docs, editor setup help and `agent init` output now call Cursor "Grok Build (formerly Cursor)" and Windsurf "Devin (formerly Windsurf)"; the `cursor`, `windsurf` and `devin` selectors are unchanged.
+- Keep complete standalone polyglot reports during editor rescans triggered only by edits to existing JavaScript or TypeScript files.
+- Wait to start the VS Code language server until a trusted local workspace has a supported input or a user runs a Loadwise workspace command.
+- Reuse the original TypeScript program when isolating conflicting automatic fixes against the same file contents.
+- Client barrel import findings offer review edits for multiple named imports when the installed package resolves each compatible subpath.
+- Include Ruby, PHP, Kotlin, C and C++ in generated editor client setups.
+- **Breaking:** Reject unused numeric options for GraphQL depth and batching rules. Configure limits in the server and keep the rule levels in Loadwise. Remove `maxDepth` and `maxBatchSize` from global rules and file overrides before upgrading, since unsupported options stop configuration validation before scanning.
+- Internal maintenance with no effect on how Loadwise runs: quieter automated code review, CI and release workflow hardening (npm retries, editor packaging filters, approval-gated npm staging with resumable finalization), new contributor benchmarks and fuzz tests, corpus notes, generated changelog comparison links, Dependabot and repository config cleanup, and a contributing guide that explains the CI layout.
+- Show sender validation as advisory for diagnostic-only or provably bounded iframe layout message handlers.
+- Reuse invariant, non-stateful migration matcher expressions across clauses.
+- Dispatch native frontend and backend rule candidates in compiler order without traversing the entire JavaScript-facing syntax tree twice.
+- Document the JavaScript compiler fallback for npm registries that omit optional native binaries.
+- `--staged`, `--changed-since` and `--uncommitted` read git through one parser for every checker. Performance, security and the `check` scope now match source extensions case-insensitively, so an edited `Upper.TS` is checked, and they no longer scan a file whose only change was deleted lines, since no remaining line can hold a changed finding.
+- Changed-line filters ignore git `textconv` filters for maintainability too, so changed line numbers always refer to the file itself.
+- Maintainability reports a git failure the way the other checkers do (`--staged could not read git changes: ...`, `git must be on PATH.`), stops a git read after 60 seconds in every checker, and rejects an empty `--changed-since` ref before calling git.
+- Retry transient OSV responses within a shared retry budget while preserving initial request timeouts and support environment-configured trusted HTTPS mirrors with isolated, configurable cache freshness.
+- The performance checker no longer reports `orm-query-in-loop` for a loop over chunks whose TypeORM filter is an array of `where` objects that each use `In(chunk)`, including one held in a `const`. It no longer reports `json-stringify-in-loop` for a per-row value bound in the parameters array of a `query` or `execute` call.
+- The `pool-without-connection-timeout` message now asks for a timeout that fits the caller's connection acquisition budget instead of suggesting a few seconds, so snapshots or scripts that compare finding messages can change.
+- Without a generated Prisma client, performance checks now recognise a `PrismaClient` built from `import { PrismaClient } from '@prisma/client'` (`new PrismaClient()`, a type annotation, or a project module that re-exports the client), so the Prisma rules still run on a fresh clone, at reduced precision. When a `schema.prisma` exists, the delegate must match one of its models. A same-named object that no `@prisma/client` import builds is not treated as a client, and projects with a generated client get the same report as before.
+- Classify loop-copy findings as contextual when a fresh short array and a fixed literal loop bound prove the copied work is small.
+- Block release tags unless the tagged commit is on `main` with green `check`, `codeql` and `scorecard` runs, and run the macOS test job on four shards so it no longer times out.
+- Collect language, rule, and proposed edit details in the rule request form.
+- SARIF output now tags every security rule with its CWE ids (`external/cwe/cwe-NNN`), not only the injection, cross-site scripting, open redirect, request forgery and XML entity rules, so code scanning dashboards and benchmarks can group all security findings by weakness. A rule that reports two distinct weaknesses, such as `cookie-missing-security-flags` (CWE-1004 and CWE-614), carries both tags.
+- Reuse shared TypeScript configuration reads within each scan cache lookup and distinguish tracked from untracked inputs.
+- Identify unmodified tracked text files by their Git blob id when validating the scan cache, so replaying an unchanged scan no longer rereads them. Modified, untracked, config and flagged entries are still read.
+- Changed-line scans preload only files in scope and still read their dependencies on demand, reducing startup I/O for small changes in large projects.
+- Build and package the security rule example tables as ES modules alongside their CLI and editor consumers.
+- Add syntactic fast paths in `client-env`, `prototype-pollution`, `url-secrets`, and `sanitizers`, and memoize `declarationOf` in `bindings` to reduce TypeScript TypeChecker calls during security scans.
+- **Breaking:** Honor the configured minimum cost when reviewing bcrypt password hashing. If a configuration sets `minCost` above 31, change it to a supported value before upgrading.
+- `cookie-missing-security-flags` also checks hand-built `Set-Cookie` headers (`res.setHeader`, `res.set`, `res.header`, `res.append`, `ctx.set`, `res.writeHead`) whose cookie name and attributes are literal text, and `cookie.stringifySetCookie({ name, value, ... })`, with the same rules as `res.cookie`: a missing `HttpOnly` is reported by default, a missing `Secure` or `SameSite` is contextual.
+- Security taint tracking follows request data through three more local shapes: elements appended to a local array with `push` or `unshift` before it is read (including values taken with `shift` or `pop`), getters on object literals and classes plus fields a class constructor assigns when the instance is created in the same function (`new Box(input).value`), and a nested function that returns a value captured from the call that created it (`const read = capture(input); read()`). A sanitized or constant value in the same shape stays clean.
+- Without `node_modules`, performance checks now recognise `pg`, `ioredis`, `redis`, `knex` and `kysely` clients from their construction in the source (`new Pool()`, `new Redis()`, `createClient()`, `knex(config)`, `new Kysely()`) or a type annotation imported from the driver, so `pg-query-in-loop`, `redis-command-in-loop` and `orm-query-in-loop` still run on a fresh clone, at reduced precision. A same-named local object that no driver import builds is not treated as a client. Installed projects get the same report as before.
+- `unguarded-boundary-access` still trusts a project parsing its own `package.json`, and now checks the fields it reads when the path is relative to the source file (`import.meta.url`, `__dirname` or `__filename`) and read with Node's `fs`: a field missing from that file on disk, or read after the parsed object was changed or passed elsewhere, is reported where earlier versions stayed silent. Other `package.json` reads, such as `readFileSync('package.json')`, stay exempt, and the result does not depend on Git. `JSON.parse` of text that only mentions `package.json` without reading it is now reported.
+- A `--workspace` path that leaves the project, such as `../other` or a link to a folder outside it, now fails with "Workspace packages must stay within the configured project." instead of "matches no workspace package".
+- Runs with `--workspace` skip the scan cache, so repeating the same workspace-scoped check scans again.
+- `loadwise editor setup --editor zed` now installs a prebuilt Zed extension from the npm package, so Zed no longer needs Rust or a development extension. The extension chooses the server at launch from `lsp.loadwise.binary` settings, the project's `node_modules/loadwise`, the server recorded by setup or `loadwise` on `PATH`, so upgrading Loadwise never rebuilds it. Setup also turns off Zed registry auto-updates for this extension.
+
+### Removed
+
+- The Claude Code plugin and its `loadwise@loadwise` marketplace entry, and the Claude Code `/loadwise` command. Run `npx loadwise agent init` to install the same edit hook in the project; `--edit-hooks off` removes a `/loadwise` command that an earlier version wrote. If you installed the plugin, run `/plugin uninstall loadwise` in Claude Code first; until then `agent init` skips the Claude Code hook so edits are not checked twice.
+
+### Fixed
+
+- `a11y-button-missing-name` no longer reports a `<button />` template passed to a Base UI style `render` prop, written as `render={<button />}`, as `{ render: <button /> }` in story args, or returned by a local function called as `render={owner()}`. The component fills the button with its own children and label.
+- Form-label and heading-order checks now follow children through same-file JSX wrappers that pass them unchanged into a native container.
+- `loadwise agent history` accepts `--json` as a no-op, and unknown flags or checker names report a usage error with exit code 2 instead of the unexpected-error crash-report text.
+- Accept saved check and fix report paths from `loadwise agent pending` directly in `loadwise agent verify`.
+- Use proved Angular bootstrap and provider configuration to keep OnPush suggestions scoped to the affected application.
+- Account for proven local async fallback helpers before reporting an unhandled rejection in a timer or event callback.
+- Reliability rule `async-promise-executor` no longer flags an async executor whose whole body is one `try` whose `catch` calls the executor's `reject` parameter on every path, because every failure already settles the outer promise.
+- Recognize the explicit crash-reporting opt-in after loadwise check.
+- Combined JSON checks report an incomplete status and exit code when a failed checker returns no usable report.
+- `loadwise check --watch` refreshes when a config inherited from outside the project changes, including after switching to a different parent config.
+- Let independent Claude edit-hook checkers finish within a shared deadline when one checker hangs.
+- Combined checks report syntax skips from reliability's standalone source sweep only under reliability, while configured source skips remain visible to every affected checker.
+- Keep schema tooling findings contextual in both engines when a companion project shares the generator file, and show them as normal findings only when that project calls the generator.
+- Select a validated base for changed-only Action runs on pull requests, pushes, and merge queues.
+- Seed well-known `google/protobuf/*.proto` declarations and only mark Protobuf comparisons incomplete for unresolved imports that affect changed field types; match renamed OpenAPI path parameters by template position and prefer matching media types across revisions.
+- Preserve complete corpus benchmark results from individual checkers when another checker in the same combined scan reports incomplete coverage.
+- Saved corpus reports retain incomplete coverage when a scanner exits abnormally after writing JSON. Replaying those reports cannot count the affected checks as complete.
+- Keep credentialed CORS warnings when a deployment mode is unset or the guard does not prove development. A local `const` flag initialized with an explicit `process.env.NODE_ENV === 'development'` check still proves development.
+- Trace CRLF-sensitive line comparisons from deferred fs read promises and text delivered to Node fs callbacks.
+- Report CRLF-sensitive exact comparisons on file lines extracted by array destructuring after a bare newline split.
+- Avoid C# Process.Start findings for an inline literal executable and static argument list when shell execution is explicitly disabled.
+- Report proven cookie credential use on Express routers when a parent application installs cookie middleware before mounting the router.
+- Follow a router returned by a locally imported provider factory when its parent mount and cookie middleware cover every possible provider path.
+- Keep those routes contextual when project middleware, such as `app.use(requireSameOrigin)`, is mounted on the app or router before them, since it may be a hand-written CSRF check.
+- Dependency advisory scans no longer count the project's own Cargo crates, path dependencies and Bun `workspace:`, `link:` and `file:` packages as skipped identities, so they no longer block `--write-baseline`. Replaced, git and private-registry identities still do.
+- The duplicate-implementation fix keeps `async` on the shared function it creates from identical private async methods, so a body that awaits no longer fails the type-check guard.
+- The after-edit hook checks edits in a workspace package that has its own `package.json` when Loadwise is installed at the workspace or git root, instead of exiting silently. It never uses an install above that root.
+- Saving a newly introduced language refreshes editor checker discovery in clients without filesystem watching. Further saves reuse the cached inputs.
+- Reload external Loadwise configuration and dismissal changes when an editor runs the manual rescan command.
+- Combine compatible named import additions when applying independent editor fixes together.
+- The language server sends one code lens refresh after the last folder finishes scanning, instead of one for every folder or checker that finishes at a slightly different time.
+- Show actionable retry information when an editor extension release or asset is pending or rate limited.
+- `loadwise editor setup --editor windsurf` finds Windsurf's renamed Devin editor (`devin-desktop` launcher, `Devin.exe`), and `--editor devin` is accepted as an alias. A missing editor launcher is now reported as a usage error that suggests installing the editor, adding it to `PATH` or choosing another `--editor`, instead of an unexpected error pointing to a manual VSIX install.
+- Opening and closing editor tabs rebuild only affected diagnostics, and a multi-folder settings change refreshes the combined diagnostics and code lenses once.
+- Editor clients watch explicitly configured project files with custom names and replace their subscriptions when settings or workspace folders change.
+- Transaction, payment idempotency and session-store checks only treat a spread as setting an option when its source statically provides that key. Falsy values now count as unset, so `{ session: null }`, `{ lock: false }` and `{ idempotencyKey: '' }` now report. The session-memory-store check now also reports an explicit express-session `MemoryStore`, and skips options that use `__proto__` or are referenced elsewhere (passed on, shorthand, exported).
+- `loadwise perf` on the default/native engine now honours `allowNoSourceFiles` for Vue-only projects (including `"files": []` and configs without `allowJs`), avoiding unexpected errors or fallback notes.
+- The JS engine's shared `DocumentRegistry` now bounds live compiler-settings buckets to two LRU keys, preventing unbounded declaration AST memory growth across large monorepos with distinct `tsconfig.json` settings.
+- Editor quick fix and fix-all now map lines from the saved snapshot on dirty buffers instead of searching ±200 lines by text, so editing a flagged line no longer applies a stale fix to a different identical line nearby.
+- Stop reporting `escape-replace-incomplete` for a quote replacement returned from an inline or constant JSON.stringify replacer (arrow or function, including conditional returns), since the final JSON encoder escapes backslashes. A replacer that is also called directly or exported still reports.
+- Keep following an already escaped backslash through a map callback that returns its element with only backslash-keeping edits (a `slice(0, k) + slice(k)` split, trimming, or replacements that cannot match a backslash) and past conditional rewrites of the same kind, so a serializer that escapes backslashes first no longer receives an `escape-replace-incomplete` finding for its later delimiter pass.
+- Keep missing-backslash warnings when an array mapper may replace or cut previously escaped text.
+- Keep comparison-only replacements and verified JSON.stringify inputs out of the missing-backslash diagnostic.
+- Track explicit Express response content types when checking reflected HTML. Report direct request fields in explicitly HTML `send` and `end` calls by default, and keep uncertain `send` flows contextual.
+- Large projects scan faster with the TypeScript 7 native engine. The first symbol lookup in a file now resolves the callee and the method receiver of every call in that file in a few batched compiler requests. Previously each one was a separate request. On the n8n monorepo this cuts compiler round trips from about 1,060,000 to 226,000 for `loadwise perf`. Findings are unchanged.
+- Large TypeScript projects scan faster again. The per-program import inventory behind the schema-tooling check now runs only when a performance scan of a single project without references can use it, and resolves all import specifiers in one compiler request, so `--only a11y` and projects with references no longer pay for it. Findings are unchanged.
+- Scans of a monorepo with many tsconfig files are faster again: the native engine lists the workspace packages, their source entries and their installed links once per scan instead of once per config. Findings are unchanged.
+- Recognize exact membership in a local read-only Map whose literal keys are portable filename components.
+- Apply selected unused named-export removals together when the selection covers the entire local export list, preserving the empty module marker.
+- Keep independent automatic fixes eligible when another file fails binding validation.
+- Keep findings available when automatic fix builders fail, report affected rules without source details, and retry a failed builder load on the next scan. Bulk fix mode exits with status 2 when the builder registry is unavailable.
+- Record Windows orphan-cleanup `$ended` timestamps after `Stop-Process` so descendants spawned mid-teardown are still caught on the next cleanup round, start AI review rotation from a trusted default-branch workflow when a same-repository PR check is requested, and document the corpus scan improvement rule in `AGENTS.md`.
+
+Windows orphan cleanup waits for the stopped process before recording its exit time and rechecks the process inventory for late children. Watch-worker cleanup allows more time on busy Windows runners.
+
+- Follow a GraphQL list parent's key through short project service chains to recognized database and HTTP calls.
+- Recognize the synchronous grouping callback in built-in `Object.groupBy` and `Map.groupBy` calls.
+- Very large single `tsconfig.json` projects, such as one config that lists tens of thousands of files, no longer run out of memory in `loadwise sec` and the other source checkers. When a config holds more than about 24 MB of source, its files are analysed in several programs grouped by package, and each program is released before the next. Cross-file findings between batches can be missing, so the run prints a note and lists the config in `batchedConfigs` of `--json` output and in a SARIF notification. The note does not change the exit code. Smaller projects are analysed as before.
+- The iframe title check skips frames hidden by certain literal CSS on the iframe itself while continuing to report visible unnamed frames.
+- Require JDBC statement evidence before reporting Java execute-family calls inside loops.
+- `js-yaml-unsafe-schema` no longer goes silent when js-yaml is not installed: it judges the call as js-yaml 4 and reports an explicit `DEFAULT_SCHEMA.extend(...)` schema with the js-yaml-js-types aggregate, an API only version 4 has. Other forms still need the installed version.
+- A `package.json` saved with a UTF-8 byte order mark, as some Windows editors do, is now read everywhere loadwise reads one. Before, several checks treated it as unreadable: the `bcryptjs` to `bcrypt` site fix offered no edit, and the manifest checks behind reliability and security rules lost what it declares.
+- Skip one-off migration clones and intentional wire serialization, and offer a structural clone edit only for proven plain JSON literals.
+- Recognize intentional JSON wire conversions through local MongoDB group-key projections and explicit conversion comments while continuing to flag repeated plain-data clones.
+- Reduce false positives from `json-stringify-in-loop` on per-item output records, global `fetch` request bodies and console diagnostics just before an escaping throw.
+- Recognize composed Knex SQL when a dependency member carries a direct Knex type annotation and the package types are unavailable.
+- Knex raw-text detection now recognises `<dependency>.knex.raw(...)` when the dependency is untyped, such as a destructured plain-JS constructor parameter. Annotated receivers and bound-value calls behave as before.
+- Security taint rules now treat Koa middleware exported from route modules, such as `export const show = async (ctx) => { ... }`, as request handlers when the body uses the context the way only Koa does (`ctx.request`, `ctx.body =`, `ctx.status =`, `ctx.redirect()`, `ctx.throw()`), so `ctx.request.body`, `ctx.params`, `ctx.query`, `ctx.cookies.get()` and `ctx.get()` reach command, SQL, path, SSRF and redirect sinks. `ctx.request.rawBody` and `ctx.request.search` are also request data.
+- The DOM layout thrashing check gives contextual advice for proven binary searches whose next text prefix depends on measuring the current one.
+- Explain how to select supported review and fix history storage when the configured path is linked.
+- `node-event-listener-leak` no longer reports a listener added in a top-level `for...of` over an array literal (or a `const` bound to one) whose elements are distinct emitter bindings, because each emitter receives one listener once. Loops over dynamic collections, a single emitter, repeated emitters or inside a function are still reported.
+- `node-event-listener-leak` no longer reports `this.on(...)` or `this.addListener(...)` inside a class that has no base class and defines that method itself, because the call goes to the class's own registry rather than an event emitter. Classes that extend an emitter or inherit the method are still reported.
+- Keep non-Error throw diagnostics quiet for locally consumed parser sentinels that never escape the nearest fallback catch.
+- Keep repeated array lookups actionable when both collections are independent function arguments, even when a collection has a configuration-like name.
+- Maintainability scans no longer skip as unparsable Go files that pass an expression to `new` (Go 1.26 `new(expr)`, such as `new("dev")` or `new(time.Now())`), Kotlin files with annotated function types such as `@Composable () -> Unit`, or C files and headers with GNU `__typeof__(&name)`. The bundled parsers do not accept these yet. Loadwise now retries the file with a same-length stand-in for each construct and reports on the original text. A type-only argument such as `new([]byte)` is left as it is, so a composite literal such as `new([]string{"a"})` still marks its file as unparsable.
+- `unguarded-boundary-access` no longer flags built-in prototype reads on present `package.json` primitives/arrays (such as `pkg.version.split('.')`, `pkg.name.length`, `pkg.keywords.includes(x)`) or poisons later manifest reads after non-mutating inspections like `Object.keys(pkg.scripts)`.
+- `explicit-any` no longer reports `...args: any[]` in mixin constructor types (`new (...args: any[]) => T` and construct signatures), which TypeScript requires under TS2545.
+- Avoid listener leak warnings for elements a render creates through a mapped list and gives one listener each, while shared, mutated or nested lists keep their findings.
+- `agent init --mcp off` no longer deletes `.codex/config.toml` when the `[mcp_servers.loadwise]` table was its only content. It removes only that table and keeps the file, as it already does for the JSON MCP files.
+- `rel migrations` checks a project that lists a Postgres or MySQL driver next to a SQLite driver (such as `pg` with `sqlite3` for local development) as Postgres or MySQL, as v0.8.0 did, instead of stopping with exit code 2. A stderr note names the chosen dialect; pass `--dialect sqlite` to check the migrations as SQLite.
+- `mongoose-missing-lean` again reports calls to a repository wrapper that builds a Mongoose query in a variable, awaits it, null-checks the document and only calls `toObject()` on it, as in `if (!data) return null; return data.toObject();`. A wrapper that saves or otherwise uses the document is still not reported.
+- Reuse awaited types, contextual types, and named property lookups within the same native TypeScript program.
+- Validate parallel read groups and folder boundaries in the published Loadwise configuration schema.
+- Entry-point paths read from tool configs (mocha, jest and other config files, an ancestor monorepo's package.json `workspaces` or pnpm-workspace.yaml, and drizzle schemas) use the shared glob dialect. Nested brace alternatives such as `{unit,{e2e,smoke}}` now expand fully, a character class no longer matches a slash, and a pattern with an invalid class such as `[z-a]` matches that text literally instead of matching nothing. Config `ignore`, `overrides` and workspace patterns are unchanged.
+- Compare project-local OpenAPI JSON references against the correct Git snapshot, including external schema edits when the entry document is unchanged. Report affected comparisons with unresolved references as incomplete.
+- `loadwise rel contracts` still detects breaking OpenAPI response changes when an earlier media type omits its schema.
+- Keep required per-item console serialization and already-resolved batching results outside redundant-work warnings.
+- Match PostgreSQL `VALIDATE CONSTRAINT` to an active `NOT VALID` add on the same table and within the same transaction.
+- Read pnpm workspace package globs from YAML flow sequences as well as block lists.
+- `polyglot` now batches file arguments within OS command-line limits, avoiding `spawn ENAMETOOLONG` on Windows when directories have ignore rules.
+- `go-sql-query-in-loop` now requires at least one argument on `database/sql` methods so zero-argument `r.URL.Query()` calls are no longer reported.
+- `python-sync-requests-in-async` and `python-blocking-sleep-in-async` no longer flag blocking calls wrapped inside `lambda` expressions passed to `run_in_executor` or `asyncio.to_thread`.
+- `unbounded-list-query` and `orm-deep-offset` now recognise upper-bound comparisons (`<=`, `<`, `>`, `>=`) and numeric allowlists across alias variables.
+- Keep Go, Java and C# loop concatenation findings focused on string operands and string accumulators. Strings used inside numeric calls, numeric expressions or Go map indexes no longer count as operands of the surrounding addition. Refs #548.
+- Explain when the maintainability parser skips an oversized source file and continue to report its coverage as incomplete.
+- Recognize literal shell paths and Windows command modes in Go and Rust process diagnostics.
+- `switch-not-exhaustive` no longer reports a function whose declared return type admits `undefined` or `void`, such as `MessageDescriptor | undefined`, or an unset variable that is only rendered as a JSX child. A `readonly` literal array imported from another module now narrows the members a private function's switch can receive, as a same-file array already did.
+- `unguarded-boundary-access` accepts a guard on the value a `const` alias was read from (`if (res.data && res.data.me) { const user = res.data.me; user.uid }`). A write to one field of a verified `package.json` no longer withdraws proof for a different field.
+- `ssrf-redirect-bypass` treats a redirect-like query field set from an imported constant or a template of fixed parts as fixed, and accepts `fetch` options such as `headers` and `body` that change neither the destination nor the redirect policy. Such query-only requests to a fixed origin are now reported at the contextual level.
+- Preserve custom Git hooks during dependency installation and avoid changing hooks configuration from linked worktrees.
+- Qualify Prisma batching advice when a write consumes an earlier awaited result or its returned row feeds a later awaited operation for the same item.
+- `prisma-transaction-client-escape` now reports the outer Prisma client used inside callbacks that run during the transaction: standard array or collection iteration callbacks such as `items.map(...)` passed to `Promise.all`, and immediately invoked functions. Functions that are only stored or returned, and lazy queries that are never awaited, are still not reported.
+- The unbounded promise check accepts a fresh local array whose direct pushes have a small fixed total, including pushes in if branches.
+- Point editor diagnostics and SARIF to the published rule reference.
+- Explain Python's compiled-pattern cache when reporting repeated calls to `re.compile` inside a loop.
+- Respect PyYAML safe loaders passed positionally or by keyword, including verified imported BaseLoader and SafeLoader variants, imports from `yaml.loader` or `yaml.cyaml`, and imports inside `try`/`except ImportError` fallbacks.
+- Keep per-item database findings when a literal-union item type allows repeated values in a variable-length collection.
+- Avoid reporting `react-effect-sets-state-every-render` when a boolean updater negates a local variable that shadows its previous-state parameter.
+- Recognize matching React event-listener cleanup when the callback uses a TypeScript type assertion or non-null assertion, or when the branch that adds the listener returns its disposer directly.
+- Require a valid recall case, a complete checker scan, and an exact fixture-relative file match before scoring benchmark results. The additional fixtures cover nine distinct checker and rule pairs. They add three performance, four reliability, one maintainability, and one security rule to recall coverage. These counts measure fixture coverage separately from corpus precision.
+- `index-redundant-prefix` now applies a later migration's `DROP INDEX` (or `DROP CONSTRAINT`) written as a double-quoted name inside a template literal, so an index removed by a later migration is no longer reported at its original `CREATE INDEX` line. A drop that only appears in `down()` still leaves the finding.
+- `a11y-button-missing-name` no longer reports a button whose text a directive or library attribute can render: PrimeNG `label`, ngx-translate `translate`, custom Vue directives such as `v-t`, Svelte actions, Thymeleaf `th:text`, AngularJS `ng-bind`, Knockout `data-bind`, `data-i18n*` and `data-l10n-id`.
+- Jinja child templates that use `{% extends %}`, and `{% trans %}` blocks, are read instead of being skipped, so they no longer make `loadwise a11y` or `loadwise check` exit 2 or block `--fix` and `--write-baseline`.
+- `a11y-html-invalid-lang` no longer reports build-time placeholders such as `%lang%`, `%VITE_APP_LANG%` and `__LANG__`, or template expressions such as `${locale}`.
+- A bare JSX `aria-hidden` counts as `aria-hidden="true"`, so `a11y-svg-image-missing-name` stays quiet on a hidden SVG and `a11y-aria-hidden-focus` sees the hidden subtree.
+- `a11y-placeholder-link-action` treats UI-Router `uiSref`/`ui-sref` and ng-bootstrap `ngbNavLink` as link destinations.
+- The polyglot `long-parameter-list` check skips test files and decorated Python functions, and does not count annotated Java parameters, C# parameters with attributes, FastAPI `Depends(...)` parameters or Python keyword-only parameters.
+- The `tsconfig-strict-disabled` preview, which typechecks the project twice, is built only when a fix is requested with `loadwise maint --fix` or `loadwise fix`, not on every scan. A `tsconfig.json` deleted after the scan now gives no preview instead of an error.
+- Unused names from one single-line `export { … }` list share one edit when several of them are selected, so `loadwise maint --fix --only` and `loadwise fix --id` apply them together instead of failing all but the first. Selecting one name still removes only that name. Interactive `loadwise maint --fix` keeps one edit per name, so declining a name's prompt keeps it in the list.
+- `a11y-svg-image-missing-name` accepts a nonblank `title` attribute as a name, as axe-core does.
+- A tool-config glob such as `src/app/[locale]/**/*.spec.ts` also matches a real `[locale]` folder, so its files are entry points.
+- `focused-test-committed` no longer builds a type checker for `.only` on an unknown receiver in a file that never names vitest or mocha.
+- `--staged`, `--changed-since` and `--uncommitted` no longer count unchanged lines between two nearby edits as changed when git config sets `diff.interHunkContext`.
+- SARIF results and GitHub annotations for a finding without a file, or with a file outside the repository, now point at line 1 of the scanned project's `package.json` (or `Gemfile`), its `loadwise.config.json`, or the repository's `package.json`, instead of the project folder or a `../` path, so GitHub code scanning still shows them. SARIF marks these results with `properties.loadwiseLocation: "fallback"`. When none of those files exists, the result has no location.
+- SARIF skipped-file notifications name the file by the same repository-relative path as their location.
+- `--staged`, `--changed-since` and `--uncommitted` keep the path of a file that git reports as a pure copy, as they already did for a pure rename.
+- A scan cache entry with a missing or damaged header is replaced by the next run instead of leaving that scan uncached.
+- A valid scan cache entry is still used when its timestamp cannot be updated, such as on a read-only cache mount.
+- When the cache directory or a folder above it is owned by another user or writable by group or others, the scan cache is still turned off, and `loadwise check` now prints one note naming that folder instead of turning the cache off silently.
+- A `fix --record-reversal` run that fails and restores every file no longer leaves a receipt listed as planned in history.
+- `agent history` reports `enabled: true` only after `agent init` or in an agent session. A single `fix --record-reversal` run no longer turns it on.
+- Fold stranded `[Unreleased]` entries and new fragments into existing release headings when re-running `npm run changelog -- <version>`, fail `release-fragments` when `[Unreleased]` is non-empty or the release heading is missing, require `--allow-partial` before `score-corpus --write-scores` overwrites `scores.json` on partial scans, and fail `--scorecard` when `scores.json` labels are stale.
+- Avoid listener leak warnings for request-local Node.js file read streams with a matching disconnect cleanup.
+- The source checkers no longer stop at a monorepo root's own `tsconfig.json` or `jsconfig.json` when that config leaves workspace packages out, such as a root `jsconfig.json` that excludes `packages`. Each workspace package the root config does not list is now checked beside it, with its own config or the standalone defaults. A root config that lists its packages or uses project references is scanned as before, and `--watch` still follows the single root config.
+- `regex-catastrophic-backtracking` no longer reports a bounded repeat closed by a fixed character inside a loop whose turns start with a character nothing else in the loop matches, such as the domain labels of `[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)*`. That pattern runs in linear time.
+- `async-callback-unhandled-rejection` no longer reports a handler registered with `on(predicate, handler)`, such as a traversal visitor that awaits it. An event name is a string or symbol, never a function.
+- `json-stringify-in-loop` treats a throw out of a synchronous array callback like a throw out of a `for` loop: it ends the iteration, so the serialization runs once. A throw in an async callback still counts per item.
+- `promise-return-escapes-catch` no longer reports `return Promise.resolve()` or a `Promise.resolve` of a literal, which is already fulfilled.
+- `node-event-listener-leak` accepts `removeAllListeners` as listener cleanup, as it already accepted `off` and `removeListener`.
+- `unguarded-boundary-access` accepts `_.has(input, 'key')`, `hasIn` and `Object.hasOwn` as key checks, the same as `'key' in input`.
+- `jwt-decode-for-auth` treats `decoded.payload.exp` and a presence check of `decoded.payload` on a `{ complete: true }` decode as the housekeeping reads they are, the same as `decoded.exp` and `if (decoded)`.
+- Report repeated lookups in route strategy lists as contextual, while retaining actionable findings for lookups over stored records.
+- On Windows, git commands that time out or overflow their output limit no longer leave the real git process running after the `git.exe` wrapper is stopped, so the repository folder is not held open.
+- Require evidence of a raw pointer before reporting an unsafe Rust dereference. Follow simple local and parameter bindings through shadowing.
+- Fix `sec/cookie-missing-security-flags` to recognize intentionally script-readable noncredential JSON metadata cookies with explicit `httpOnly: false` while keeping `secure` and `sameSite` checks independent (#467).
+- Security rule `hardcoded-secret` no longer reports self-labelled test placeholders such as `ci-test-file-signing-secret-32-chars-min` (including env fallbacks). Security rule `secret-in-url-query` reports a `token` query parameter with the contextual link-token reason when the handler also reads an `expires`, `expiry` or `exp` query parameter, as presigned URLs do.
+- `ssrf-redirect-bypass` reads `maxRedirects`, `followRedirect` and `redirect` from a `const` options object passed by name, such as `axios.request(options)`, when nothing else can change that object.
+- `open-redirect` and `ssrf-request-url` accept a parsed host (`new URL(value).hostname`, `.host` or `.origin`) checked against a fixed allowlist with an early return or throw before the original value is used. The allowlist can be a `Set` or array of literals, a literal comparison or an anchored regex listing whole host names.
+- Allowlist guards on `String(value)` now protect the value when the checker proves it is already a string, such as the result of a `.filter(...).join(' ')` chain or a local helper returning `String(input)`. A type assertion such as `as string` is not proof.
+- Injection rules judge an anchored single-class pattern (`/^[a-zA-Z0-9_.%]+$/`) against the syntax of the sink it protects, in `.test()` guards and in zod `regex` and joi `pattern` schemas. A class without shell metacharacters, quotes or whitespace protects a command; a class without `*`, `(`, `)`, `\` or NUL protects an LDAP filter. Other sinks keep the stricter closed-alphabet check.
+- An anchored allowlist pattern that admits `*`, `(` or `)`, such as `/^[a-z*()]+$/`, no longer silences `ldap-filter-injection` or `command-injection`, and one that admits `(`, `)` or a backtick no longer silences `code-injection`. This applies to `.test()` guards, zod and joi patterns and class-validator `@Matches`. SQL identifier checks are unchanged.
+- Recognize proven shell token guards and immutable copies of paths with an existing directory containment check.
+  Recognize anchored filename guards that require a nonempty ASCII alphanumeric extension.
+- Preserve security scanner coverage for shadowed bindings and decoded option names while retaining the safe syntactic fast paths.
+- Remove stale JavaScript constructor taint and rate-limit examples from the native security engine's coverage warning.
+- `auth-route-without-rate-limit` no longer treats a NestJS handler on a compound token segment such as `queue-token` or `csrf-token` as a credential endpoint when the handler takes no input. `/token`, `/auth/token`, `/oauth/token` and compound token routes that accept a body or other argument are still reported.
+- `auth-route-without-rate-limit` no longer reports NestJS auth routes when a project-local limiter is applied with `app.use(...)` to the Nest application in a bootstrap, even when no limiter package is imported. A limiter applied to a different app or router still leaves the finding.
+- `path-traversal` follows a same-file helper that returns `null` for any path outside the base directory. A file call whose path comes from that helper is no longer reported when every non-nullish return is contained and the caller checks the result first. A helper with an unguarded return, or a caller that uses the result without the check, is still reported. The containment match also accepts a separator-terminated prefix held in a const (`base.endsWith(sep) ? base : \`${base}${sep}\``).
+- `path-traversal` accepts a Windows containment check written with backslashes on both sides, such as `path.resolve('C:\\data', name)` followed by `startsWith('C:\\data\\')`.
+- `kysely-scope-unverified` reads `selectFrom('invoice as i')` as the `invoice` table and accepts a scope predicate on the alias.
+- When one folder holds more than one of `Cargo.lock`, `deno.lock` and `bun.lock`, dependency advice prints a note naming the lockfiles it did not check.
+- A malformed OSV batch answer gives the "unexpected answer" error instead of a raw `TypeError`, and an unreadable YAML file no longer stops the editor or pillar check for security files.
+- `loadwise sec` and `loadwise check` list an unreadable or locked YAML or other security input file as skipped and scan the rest, instead of stopping.
+- `loadwise sec` and `loadwise check` no longer exit with code 2, withhold the security baseline or block bulk `sec --fix` because of Helm or other templated Kubernetes YAML. Only recognized workloads (Pods and the built-in apps and batch kinds) are reviewed by `kubernetes-privileged-container`; when one needs rendering or cannot be parsed, the scan prints a stderr coverage note and keeps the exit code. Services, ConfigMaps and other resources are left alone.
+- A Vue component whose `<template lang="pug">` (or another unsupported preprocessor) contains no `v-html` is no longer reported as a skipped file, so it no longer forces exit code 2. A preprocessed template that does contain `v-html` is still reported as skipped coverage by `template-raw-html-binding`.
+- `ssrf-request-url` and `open-redirect` now recognise host-allowlist guards on parsed `URL` objects when the sink receives `url.href`, `url.toString()`, `String(url)`, or `` `${url}` ``, and no longer treat a zero-argument `url.toString()` log call as an escape.
+- Taint guards (`includes`, `has`, regex `.test`, literal equality, and type guards) now apply to stable member expressions such as `req.query.dir` and `req.body.theme` in addition to local identifier bindings.
+- `service-query-in-loop` can follow an awaited Sequelize scope read when project source proves that the model inherits the scope and read methods and package declarations are unavailable.
+- `service-query-in-loop` no longer reports a not-found validation loop that calls a helper only for ids missing from a lookup built from a batched read, when the helper throws on that miss and so makes at most one query. This includes a helper that throws through a call whose return type is `never`, even after other awaited calls in the helper (#1085).
+- Keep first-hop origin authorization separate from redirect policy, and make fixed-endpoint requests with encoded query data contextual when no redirect parameter is evident.
+- `ssrf-request-url` no longer trusts an SSRF-filtering agent set on a `const` options object that is mutated (`Object.assign(options, ...)`, `options.httpsAgent = undefined`, including from a hoisted function or later in a loop that reuses an options object declared outside it) or aliased (`const alias = options`, passed to an unknown call) before the request, so the finding is no longer hidden. Read-only reuse of the options, logging them and destructuring them keep the suppression, as do writes to fields other than `agent`, `httpAgent`, `httpsAgent` or `dispatcher`, such as `options.headers = ...`.
+- Keep operator script output and build-only Vite plugin output out of stray-console findings when the source identifies their execution context. Production handlers in the same module still receive findings.
+- Honor an explicit Oxlint `no-console` exception on the next line.
+- The TypeScript suppression check ignores directives nested in commented-out code and accepts an adjacent explanation for deliberately invalid type-test cases.
+- Narrow incomplete-switch diagnostics using proven direct arguments to unexported top-level function declarations in modules.
+- Path traversal and XPath injection no longer report a value that an allowlist check already closed: a regex `.test(...)` guard followed by an early return or throw, or a Joi `.pattern(...)` validation. For path sinks the pattern must be unable to match `/`, `\`, NUL or a lone `.` or `..`, and for XPath sinks it must be unable to match quotes, brackets, parentheses or operators, so a class that allows spaces now counts.
+- Taint analysis no longer treats the second parameter of an ordinary function such as `(root: string, args: ...)` as GraphQL resolver input: a parent parameter annotated as `string`, `number` or `boolean` is not a resolver parent.
+- Taint tracing of a class field set in the constructor now survives a `this.method = this.method.bind(this)` rebinding, which previously counted as passing `this` to a call and left the field untraced.
+- Performance rule `orm-cartesian-include` no longer discards a TypeORM `where` filter because a sibling key is computed (`[column]: true`), so a proven unique child lookup next to it is still recognized. A non-literal value on a unique column is still not treated as proof. Refs #462.
+- The Cartesian include check accounts for TypeORM relations constrained by a literal equality on an explicitly unique column.
+- Restrict unused-export edits to the usage inventory's proven private candidates, including certain individual names in an export list.
+- JavaScript files that run as valid code are no longer skipped as unparsable, so a checker no longer lists them in `skippedFiles` or exits 2 because of them. This covers legacy octal forms such as `'\033'`, `0777` and `08` in a sloppy-mode script (a `.cjs` file, or a `.js` file without `import`, `export` or `'use strict'` outside a `"type": "module"` package), and a type the native engine cannot read inside a JSDoc comment, such as the Closure-style `@typedef {function(): Promise<object>}`. The same forms in an ES module, a class or strict code are still reported.
+- Refresh cached checker reports when package-local dependency installs change in a scanned workspace.
+- A root directory with a broad JavaScript project config uses a workspace package's own TypeScript configuration for overlapping package sources, so those files are analyzed with their package aliases and compiler options.
+- A workspace package without a `tsconfig.json` or `jsconfig.json` of its own, split into `admin/` and `server/` folders that each have one, as Strapi plugins are, is now checked through those folders' configs instead of being noted and skipped. Strapi's `content-manager`, `upload`, `i18n` and nine other packages are now checked. A source under a nested config of any other folder is still noted and skipped.
+- A monorepo root config checked beside the workspace packages it leaves out now reports only the files inside the project, as a single-project scan of that folder does, rather than files its `include` reaches outside it.
+- JavaScript in a workspace package without a config is now checked when the root `tsconfig.json` has no `allowJs` and its `exclude` names that package. Before, neither the package scan nor the root config's left-out JavaScript sweep checked it.
+- `node-event-listener-leak` accepts `removeAllListeners` as cleanup only when it clears the registration's own emitter, and the registered event when it names one.
+- `unguarded-boundary-access` accepts `has` and `hasIn` as key checks only from lodash or underscore, plus `Object.hasOwn` and `Reflect.has`. Any other function named `has` no longer hides an unsafe access.
+- `jwt-decode-for-auth` reports an unverified `exp` claim that an auth function returns or branches on, such as `return decoded.payload.exp > Date.now() / 1000`, unless the function also verifies the token. Elsewhere `exp` stays a housekeeping read.
+- `promise-return-escapes-catch` keeps the `Promise.resolve(literal)` exemption to the global `Promise`, not a local binding of that name.
+- Resolve the bundled quickstart sample from npm workspaces and standalone installs.
+- Explain how to install a shared Git hook or configure checkout-local hooks when setup runs in a linked worktree.
+
 ## [0.8.0] - 2026-12-02
 
 ### Added
@@ -443,3 +832,17 @@ Initial public open-source release of `loadwise` under the Apache-2.0 license.
 - Reliability rules: `unguarded-boundary-access` (fix adds optional chaining, marked for review), `assignment-in-condition`, `nan-comparison` and `invalid-typeof-comparison` (both only in JavaScript the compiler does not check), `unreachable-code` (only when `allowUnreachableCode` is not `false`), `loop-index-past-length`, and the resource leaks `file-handle-not-closed`, `query-runner-not-released`, `browser-not-closed` (try/finally fixes marked for review) and `interval-not-cleared`.
 - Reliability polyglot rules (`loadwise rel polyglot`): `python-bare-except`, `python-swallowed-exception`, `go-error-discarded`, `go-defer-before-error-check`, `java-resource-without-try`, `csharp-disposable-without-using` and `rust-unwrap-in-production`.
 - Maintainability rules: `unused-import` and `unused-local-variable` (skipped when `noUnusedLocals` is on, since the compiler reports them; names starting with `_` are ignored), `stray-console` (server code only; converts to an existing logger, marked for review) and `deprecated-node-api` (`new Buffer()`, `url.parse()`, `fs.exists()`).
+
+<!-- loadwise:release-links:start -->
+
+[Unreleased]: https://github.com/IbrahimHafez1/loadwise/compare/v0.9.0...main
+[0.9.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/IbrahimHafez1/loadwise/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/IbrahimHafez1/loadwise/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/IbrahimHafez1/loadwise/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/IbrahimHafez1/loadwise/releases/tag/v0.5.0
+
+<!-- loadwise:release-links:end -->

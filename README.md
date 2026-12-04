@@ -192,6 +192,8 @@ Run `loadwise <command> --help` for the options of each command. `loadwise` with
 - `--write-baseline [file]` records current findings and `--baseline [file]` reports only new ones. The default file is `loadwise-baseline.json`.
 - `--online` adds dependency advisory lookups. `--watch` rescans after saves. `--review` saves the report and prints an agent handoff.
 
+When a broad root `jsconfig.json` includes sources covered by a workspace package's `tsconfig.json`, Loadwise checks those sources with the package's compiler options and still checks the files owned by the root project.
+
 `fix` flags: `--apply` (alias `--yes`), `--interactive`, `--all`, `--dry-run`, `--id`, `--rule`, `--only`, `--handoff`, `--review`, `--json`, `--patch`, `--record-reversal`, `--reverse <run-id>`, `--polyglot-preview <sha256>`, `--recipe`, `--no-verify-types`, `--no-comments` and `--no-format`, plus the scope flags above.
 
 **Exit codes:** `0` passed, `1` a checker met its exit threshold, `2` invalid input or configuration, a checker that produced no result, or a scan that skipped a file. Skipped files are named on stderr and in `skippedFiles` in `--json` output.
