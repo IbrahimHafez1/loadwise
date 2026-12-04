@@ -18,10 +18,10 @@
   {
     "pillar": "maint",
     "ruleId": "dependency-cycle",
-    "file": "libs/application-generic/src/usecases/trigger-event/index.ts",
-    "line": 2,
+    "file": "libs/application-generic/src/usecases/trigger-broadcast/trigger-broadcast.command.ts",
+    "line": 5,
     "verdict": "tp",
-    "note": "barrel and usecase import each other"
+    "note": "The trigger-event barrel, the trigger-event usecase and the trigger-broadcast modules import each other. The cycle is now reported at the trigger-broadcast command import (previously trigger-event/index.ts:2)."
   },
   {
     "pillar": "maint",
@@ -372,8 +372,8 @@
     "ruleId": "reduce-copy-accumulator",
     "file": "libs/application-generic/src/utils/template-parser/new-liquid-parser.ts",
     "line": 905,
-    "verdict": "fp",
-    "note": "collects issues over the few liquid filters used in one template"
+    "verdict": "tp",
+    "note": "The reducer copies the accumulated issues on every filter. The filter count comes from the user-authored liquid template, so the code has no size bound, though the impact is usually small."
   },
   {
     "pillar": "perf",
@@ -884,8 +884,8 @@
     "ruleId": "mongoose-missing-lean",
     "file": "libs/dal/src/repositories/topic/topic.repository.ts",
     "line": 115,
-    "verdict": "tp",
-    "note": "TopicRepository delegates to the legacy BaseRepository.findOne without lean options. The base method hydrates the topic, immediately calls toObject(), and returns the mapped entity."
+    "verdict": "missed",
+    "note": "Known miss. TopicRepository delegates to the legacy BaseRepository.findOne without lean options. The base method now builds the query in a reassigned variable (read, session, enhanceQuery), null-checks the awaited document and then calls toObject(). It still hydrates the topic, but the detector no longer recognizes that conversion."
   },
   {
     "pillar": "sec",
