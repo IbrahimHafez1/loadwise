@@ -732,6 +732,41 @@ test('concise arrows can return mutable manifest objects without escaping primit
   assert.deepEqual(fixture.findings(), [{ ruleId, line: 11 }]);
 });
 
+test('present package.json primitive/array prototype reads and non-mutating inspections stay quiet', (context) => {
+  const source = [
+    "import fs from 'node:fs';",
+    "const filename = new URL('./package.json', import.meta.url);",
+    'const pkg = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export function scriptNames(): string[] { return Object.keys(pkg.scripts); }',
+    'export function startCommand(): string { return pkg.scripts.build; }',
+    'export function majorVersion(): string { return pkg.version.split(".")[0]; }',
+    'export function hasKeyword(word: string): boolean { return pkg.keywords.includes(word); }',
+    'export const nameLen: number = pkg.name.length;',
+    'export const missingEngine = pkg.engines.node;',
+    'export const missingScript = pkg.scripts.nothing.trim();',
+    'const escaped = JSON.parse(fs.readFileSync(filename, "utf8"));',
+    'export function helperReplace(patcher: { replace(x: unknown): void }) { patcher.replace(escaped); return escaped.scripts.build; }',
+    'export function mapCallback() { escaped.contributors.map((c: any) => { c.name = "x"; }); return escaped.contributors[0].name; }',
+  ].join('\n');
+  const fixture = manifestFixture(context, source);
+  fs.writeFileSync(
+    fixture.manifest,
+    JSON.stringify({
+      name: 'demo',
+      version: '1.2.3',
+      keywords: ['lint'],
+      contributors: [{ name: 'alice' }],
+      scripts: { build: 'tsc' },
+    }),
+  );
+  assert.deepEqual(fixture.findings(), [
+    { ruleId, line: 9 },
+    { ruleId, line: 10 },
+    { ruleId, line: 12 },
+    { ruleId, line: 13 },
+  ]);
+});
+
 test('only functions that can run before the read invalidate verified manifest proof', (context) => {
   const source = [
     "import fs from 'node:fs';",
