@@ -3,7 +3,7 @@ name: release
 on:
   push:
     tags:
-      - 'v*'
+      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       release-tag:
@@ -137,7 +137,7 @@ jobs:
           name: verified-npm-package
           path: ${{ runner.temp }}/release-package
       # Staged publishing through Trusted Publishing needs npm 11.20 or later, which Node 26 bundles from 26.11 and Node
-      # 24 does not. Switching Node for the publish alone keeps the tests on the version CI runs, and avoids installing
+      # 24 only from 24.23. Switching Node for the publish alone keeps the tests on the version CI runs, and avoids installing
       # an npm release that is not pinned by hash. The range keeps an older Node 26 cached on the runner from being used.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
@@ -152,7 +152,8 @@ jobs:
         run: |
           tarball="$RUNNER_TEMP/release-package/loadwise-${GITHUB_REF_NAME#v}.tgz"
           printf '%s  %s\n' "$PACKAGE_SHA256" "$tarball" | sha256sum --check --strict
-          # A re-run, or a version published by hand, skips straight to the release steps.
+          # A version already on npm skips the publish. A version published by hand still finalizes only when its
+          # registry integrity matches this run's tarball, which push-verification checks.
           if npm view "loadwise@${GITHUB_REF_NAME#v}" version > /dev/null 2>&1; then
             echo "loadwise@${GITHUB_REF_NAME#v} is already on npm"
             exit 0
