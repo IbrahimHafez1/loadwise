@@ -55,9 +55,11 @@ test('runGit writes input to stdin', (t) => {
   assert.equal(result.stdout.trim(), 'ce013625030ba8dba906f756967f9e9ca394464a');
 });
 
-test('runGit fails with an error when output exceeds maxBuffer', (t) => {
-  const repository = temporaryRepository(t);
-  const result = runGit(repository, ['hash-object', '--stdin'], { input: 'hello\n', maxBuffer: 4 });
+test('runGit fails with an error when output exceeds maxBuffer', () => {
+  // Node kills git on overflow, but Git for Windows' cmd\git.exe launcher dies without its real git child, which
+  // can still hold its -C directory open. Removing a temporary directory then fails with EPERM, so this test
+  // runs in the system temporary directory, which it never removes; hash-object --stdin needs no repository.
+  const result = runGit(os.tmpdir(), ['hash-object', '--stdin'], { input: 'hello\n', maxBuffer: 4 });
   // git can exit cleanly before Node stops it, so the exit status is racy; the buffer error is not.
   assert.equal(result.ok, false);
   assert.equal(result.notFound, false);
