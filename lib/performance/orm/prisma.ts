@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
+import { prismaClientReceiver } from '../models/client-imports.js';
 import { schemaDelegates, schemaOwnerDirectories } from '../schema/prisma-owners.js';
 import { loadPrismaSchema } from '../schema/prisma-schema.js';
 import {
@@ -121,9 +122,11 @@ function delegateName(owner: Node): string | undefined {
   }
 }
 
-// Without a generated client `prisma.user.findMany` resolves to nothing. A receiver named like a
-// client whose delegate property is unknown to the checker and matches a schema model is taken as
-// Prisma, at lower precision.
+// Without a generated client `prisma.user.findMany` resolves to nothing. A delegate property
+// unknown to the checker is taken as Prisma, at lower precision, when its receiver is a client
+// built from a verified `@prisma/client` import (never from its name) and left untyped by a missing
+// generated client, or is named like a client
+// and the delegate matches a schema model. A schema that exists must list the model.
 function modelNameFromSchema(methodName: Node, checker: CheckerAdapter): string | undefined {
   const access = methodName.parent;
   const operationName = ts.isIdentifier(methodName) || ts.isStringLiteralLike(methodName) ? methodName.text : undefined;
@@ -138,9 +141,16 @@ function modelNameFromSchema(methodName: Node, checker: CheckerAdapter): string 
   const delegate = access.expression;
   if (!ts.isPropertyAccessExpression(delegate) || checker.getSymbolAtLocation(delegate.name)) return;
   const client = delegate.expression;
+  const schemaModels = schemaDelegates(path.dirname(methodName.getSourceFile().fileName));
+  if (checker.getTypeAtLocation(client).flags & ts.TypeFlags.Any && prismaClientReceiver(client, checker)) {
+    const delegateText = delegate.name.text;
+    return schemaModels.size === 0
+      ? delegateText[0].toUpperCase() + delegateText.slice(1)
+      : schemaModels.get(delegateText);
+  }
   const clientName = ts.isIdentifier(client) ? client.text : ts.isPropertyAccessExpression(client) && client.name.text;
   if (!clientName || !CLIENT_RECEIVER_NAME.test(clientName)) return;
-  return schemaDelegates(path.dirname(methodName.getSourceFile().fileName)).get(delegate.name.text);
+  return schemaModels.get(delegate.name.text);
 }
 
 function prismaModelName(methodName: Node, checker: CheckerAdapter): string | undefined {

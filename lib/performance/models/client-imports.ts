@@ -23,6 +23,10 @@ interface DriverExports {
   readonly declared: ReadonlyMap<string, string>;
 }
 
+// Prisma's package is installed in a project whose client is not generated yet, so unlike the
+// drivers it is recognised whether or not it is installed. Only `prismaClientReceiver` reads it.
+const PRISMA_PACKAGE = '@prisma/client';
+
 const nodeRedisExports: DriverExports = {
   called: new Map([
     ['createClient', 'RedisClientType'],
@@ -69,6 +73,10 @@ const driverExports: Readonly<Record<string, DriverExports>> = {
     declared: new Map([['Knex', 'Knex']]),
   },
   kysely: { constructed: new Map([['Kysely', 'Kysely']]), declared: new Map([['Kysely', 'Kysely']]) },
+  [PRISMA_PACKAGE]: {
+    constructed: new Map([['PrismaClient', 'PrismaClient']]),
+    declared: new Map([['PrismaClient', 'PrismaClient']]),
+  },
 };
 
 // The members a Knex client starts a query with (calling the client itself, `knex('users')`, is the
@@ -119,7 +127,8 @@ function clientOf(
 ): ImportedClient | undefined {
   if (!binding?.exported || !Object.hasOwn(driverExports, binding.module)) return;
   const typeName = driverExports[binding.module][kind]?.get(binding.exported);
-  if (typeName === undefined || installedFrom(binding.module, at, checker)) return;
+  if (typeName === undefined) return;
+  if (binding.module !== PRISMA_PACKAGE && installedFrom(binding.module, at, checker)) return;
   return { packageName: binding.module, typeName };
 }
 
@@ -225,7 +234,18 @@ function importedClient(node: Node, checker: CheckerAdapter): ImportedClient | u
   const value = ts.skipOuterExpressions(node);
   if (!ts.isIdentifier(value) && !ts.isPropertyAccessExpression(value)) return;
   if (!(checker.getTypeAtLocation(value).flags & ts.TypeFlags.Any)) return;
-  return clientOfName(value, checker, 0);
+  const client = clientOfName(value, checker, 0);
+  return client?.packageName === PRISMA_PACKAGE ? undefined : client;
+}
+
+// True when `node` names a `PrismaClient` the source builds with `new PrismaClient()` or annotates
+// from a verified `@prisma/client` import, directly or through a project module that re-exports
+// it. Never recognised from the name alone.
+function prismaClientReceiver(node: Node, checker: CheckerAdapter): boolean {
+  if (!ts.isExpression(node)) return false;
+  const value = ts.skipOuterExpressions(node);
+  if (!ts.isIdentifier(value) && !ts.isPropertyAccessExpression(value)) return false;
+  return clientOfName(value, checker, 0)?.packageName === PRISMA_PACKAGE;
 }
 
 // `knex('users').where(...).first` or `db.selectFrom('users')...executeTakeFirst`: the query builder
@@ -244,4 +264,4 @@ function queryBuilderChainFamily(access: PropertyAccessExpression, checker: Chec
   }
 }
 
-export { importedClient, queryBuilderChainFamily };
+export { importedClient, prismaClientReceiver, queryBuilderChainFamily };
