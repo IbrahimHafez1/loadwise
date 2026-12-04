@@ -61,6 +61,16 @@ test('a local object with a subtle.digest method is not Web Crypto', () => {
   assert.deepEqual(findingLines(source), []);
 });
 
+test('a local window, self or globalThis object is not the global Web Crypto', () => {
+  const source = route(
+    'const window = { crypto: { subtle: { digest: (_format: string, data: Uint8Array) => data } } };',
+    "window.crypto.subtle.digest('SHA-1', Buffer.from(req.headers.authorization));",
+    'const self = { crypto: { subtle: { digest: (_format: string, data: Uint8Array) => data } } };',
+    "self.crypto.subtle.digest('SHA-1', Buffer.from(req.headers.authorization));",
+  );
+  assert.deepEqual(findingLines(source), []);
+});
+
 test('checksums, cache keys, strong algorithms, passwords and cursors are silent', () => {
   const source = route(
     "crypto.createHash('md5').update(req.body.content).digest('hex');",

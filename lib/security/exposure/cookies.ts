@@ -331,8 +331,8 @@ interface HeaderCookie {
 }
 
 // A hand-built cookie whose name and attributes are all literal text; undefined when any attribute
-// could come from a variable. Two values with no literal text between them (`'sid=' + id + flags`)
-// leave the second free to carry attributes.
+// could come from a variable. A second value carries attributes whatever literal text precedes it
+// (`'sid=' + id + flags`, `'sid=' + id + '-' + flags` with `flags = '; HttpOnly'`).
 function headerCookie(expression: Expression): HeaderCookie | undefined {
   const [first, ...rest] = stringPieces(expression);
   const nameEnd = first?.indexOf('=') ?? -1;
@@ -348,7 +348,6 @@ function headerCookie(expression: Expression): HeaderCookie | undefined {
       continue;
     }
     text += piece;
-    afterValue &&= piece === '';
     attributesStarted ||= piece.includes(';');
   }
   const valueEnd = text.indexOf(';');

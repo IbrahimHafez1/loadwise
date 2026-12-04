@@ -192,6 +192,8 @@ test('complete, cleared, non-session and partly dynamic Set-Cookie headers are c
     "res.setHeader('Set-Cookie', 'session=' + token + '; Path=/' + flags);",
     "res.setHeader('Set-Cookie', 'session=' + token + flags);",
     "res.setHeader('Set-Cookie', `sid=${token}${flags}`);",
+    "res.setHeader('Set-Cookie', 'session=' + token + '-' + flags);",
+    "res.setHeader('Set-Cookie', `sid=${token}.${flags}`);",
     "res.writeHead(200, { 'Set-Cookie': 'session=' + token, ...{ 'Set-Cookie': 'session=' + token + '; HttpOnly; Secure; SameSite=Lax' } });",
     "res.writeHead(200, { 'Set-Cookie': 'session=' + token, ['Set-' + 'Cookie']: header });",
     "res.setHeader('Set-Cookie', header);",

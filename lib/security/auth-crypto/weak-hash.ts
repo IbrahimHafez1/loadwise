@@ -125,11 +125,19 @@ function isCryptoImport(node: Expression, context: SecurityRuleContext, ...expor
   return binding?.module === 'crypto' && exports.includes(binding.exported ?? '');
 }
 
-// The global `crypto` (no declaration in the project, or one in a declaration file such as lib.dom).
-function isGlobalCrypto(node: Expression, context: SecurityRuleContext) {
-  if (!ts.isIdentifier(node) || node.text !== 'crypto') return false;
+// An identifier bound to a global (no declaration in the project, or one in a declaration file such
+// as lib.dom); a local `const window = {...}` shadows it.
+function isGlobalBinding(node: Expression, context: SecurityRuleContext, names: ReadonlySet<string>) {
+  if (!ts.isIdentifier(node) || !names.has(node.text)) return false;
   const declaration = context.checker.getSymbolAtLocation(node)?.declarations?.[0];
   return !declaration || declaration.getSourceFile().isDeclarationFile;
+}
+
+const globalCryptoNames = new Set(['crypto']);
+
+// The global `crypto`.
+function isGlobalCrypto(node: Expression, context: SecurityRuleContext) {
+  return isGlobalBinding(node, context, globalCryptoNames);
 }
 
 // Web Crypto's `SubtleCrypto`: `crypto.subtle` on the global, `globalThis`/`window`/`self`, or the
@@ -142,7 +150,7 @@ function isSubtleCrypto(receiver: Expression, context: SecurityRuleContext) {
     return isGlobalCrypto(owner, context) || isCryptoImport(owner, context, '*', 'default', 'webcrypto');
   if (!ts.isPropertyAccessExpression(owner)) return false;
   const root = ts.skipOuterExpressions(owner.expression);
-  if (owner.name.text === 'crypto') return ts.isIdentifier(root) && globalScopes.has(root.text);
+  if (owner.name.text === 'crypto') return isGlobalBinding(root, context, globalScopes);
   return owner.name.text === 'webcrypto' && isCryptoImport(root, context, '*', 'default');
 }
 
