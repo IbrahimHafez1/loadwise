@@ -1,11 +1,13 @@
 // Folds the changelog fragments in changes/ into the [Unreleased] section of CHANGELOG.md and deletes them.
-// Usage: npm run changelog. The format is described in changes/README.md.
+// Usage: npm run changelog [-- X.Y.Z]. With a release version it also starts the `## [X.Y.Z]` heading
+// below [Unreleased] and writes that version's link. The format is described in changes/README.md.
 
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { packageRoot } from '../lib/shared/package-root.js';
 import { writeFileAtomic } from '../lib/shared/system/atomic-write.js';
+import { isRecord } from '../lib/shared/system/is-record.js';
 
 // Keep a Changelog order, used to place a heading that [Unreleased] does not have yet.
 const SECTIONS = ['Added', 'Changed', 'Deprecated', 'Removed', 'Fixed', 'Security'] as const;
@@ -19,10 +21,17 @@ const RELEASE_LINKS_END = '<!-- loadwise:release-links:end -->';
 const RELEASE_HEADING = /^## \[([0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?)\]/gm;
 const RELEASE_REFERENCE = /^\[([0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?)\]: /gm;
 const RELEASE_REPOSITORY = 'https://github.com/IbrahimHafez1/loadwise';
+const RELEASE_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?$/;
 
 interface Fragment {
   section: Section;
   entries: string;
+}
+
+interface Release {
+  version: string;
+  /** The release date as YYYY-MM-DD. */
+  date: string;
 }
 
 const isSection = (value: string): value is Section => SECTIONS.some((section) => section === value);
@@ -86,7 +95,15 @@ function addToUnreleased(lines: string[], { section, entries }: Fragment): void 
   lines.splice(insertAt, 0, ...block);
 }
 
-function foldFragments(rootDir: string): string[] {
+// Starts the release heading below [Unreleased], so the folded notes become the release's notes.
+function startRelease(lines: string[], { version, date }: Release): void {
+  if (lines.some((line) => line.startsWith(`## [${version}]`))) return;
+  const start = lines.indexOf(UNRELEASED_HEADING);
+  if (start === -1) throw new Error(`CHANGELOG.md has no "${UNRELEASED_HEADING}" heading`);
+  lines.splice(start + 1, 0, '', `## [${version}] - ${date}`);
+}
+
+function foldFragments(rootDir: string, release?: Release): string[] {
   const changelogPath = path.join(rootDir, 'CHANGELOG.md');
   const changesDir = path.join(rootDir, 'changes');
   const fragments = readFragments(changesDir);
@@ -95,9 +112,16 @@ function foldFragments(rootDir: string): string[] {
   const original = fs.readFileSync(changelogPath, 'utf8');
   const lines = original.split(/\r?\n/);
   for (const { fragment } of fragments) addToUnreleased(lines, fragment);
+  if (release) startRelease(lines, release);
   const tags = spawnSync('git', ['tag', '--list', 'v*'], { cwd: rootDir, encoding: 'utf8', windowsHide: true });
   const text = lines.join('\n');
-  const updated = tags.status === 0 ? releaseLinks(text, new Set(tags.stdout.trim().split(/\r?\n/))) : text;
+  let updated = text;
+  if (tags.status === 0) {
+    const knownTags = new Set(tags.stdout.trim().split(/\r?\n/));
+    // The release tag is pushed after the release pull request merges, so its links are written ahead of it.
+    if (release) knownTags.add(`v${release.version}`);
+    updated = releaseLinks(text, knownTags);
+  }
   if (updated !== original) writeFileAtomic(changelogPath, updated);
   for (const { name } of fragments) fs.rmSync(path.join(changesDir, name));
   return fragments.map(({ name }) => name);
@@ -136,9 +160,22 @@ function releaseLinks(text: string, tags: ReadonlySet<string>): string {
   return text.trimEnd() + '\n\n' + block + '\n';
 }
 
+// Reads the optional release version and checks it against package.json, so the version is bumped first.
+function releaseFromArguments(args: readonly string[]): Release | undefined {
+  const [version] = args;
+  if (version === undefined) return undefined;
+  if (!RELEASE_VERSION.test(version)) throw new Error(`"${version}" is not a release version such as 1.2.3`);
+  const manifest: unknown = JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8'));
+  const packageVersion = isRecord(manifest) ? manifest.version : undefined;
+  if (packageVersion !== version) {
+    throw new Error(`package.json has version ${String(packageVersion)}; bump it to ${version} first`);
+  }
+  return { version, date: new Date().toISOString().slice(0, 10) };
+}
+
 function main(): number {
   try {
-    const folded = foldFragments(packageRoot);
+    const folded = foldFragments(packageRoot, releaseFromArguments(process.argv.slice(2)));
     console.log(
       folded.length === 0
         ? 'No changelog fragments to fold.'
@@ -153,4 +190,4 @@ function main(): number {
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) process.exitCode = main();
 
-export { parseFragment, readFragments, foldFragments, releaseLinks };
+export { parseFragment, readFragments, foldFragments, releaseFromArguments, releaseLinks };

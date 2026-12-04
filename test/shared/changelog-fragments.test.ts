@@ -2,7 +2,14 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { foldFragments, parseFragment, readFragments, releaseLinks } from '../../scripts/changelog.js';
+import { spawnSync } from 'node:child_process';
+import {
+  foldFragments,
+  parseFragment,
+  readFragments,
+  releaseFromArguments,
+  releaseLinks,
+} from '../../scripts/changelog.js';
 import type { TestContext } from 'node:test';
 import { packageRoot } from '../../lib/shared/package-root.js';
 import { tempDirectory } from './temp-project.js';
@@ -109,6 +116,44 @@ test('rejects an unknown section and an empty body without touching the changelo
   assert.throws(() => foldFragments(root), /bad\.md/);
   assert.equal(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'), sampleChangelog);
   assert.deepEqual(fs.readdirSync(path.join(root, 'changes')).sort(), ['bad.md', 'ok.md']);
+});
+
+test('a release version starts its heading and links it ahead of the tag', (context) => {
+  const root = project(context, { 'fix.md': fragmentText('Fixed', 'Release fix.') });
+  const git = (...args: string[]) =>
+    assert.equal(spawnSync('git', args, { cwd: root, windowsHide: true }).status, 0, `git ${args.join(' ')}`);
+  git('init', '-q');
+  git(
+    '-c',
+    'user.name=Test',
+    '-c',
+    'user.email=test@example.com',
+    '-c',
+    'commit.gpgsign=false',
+    'commit',
+    '-q',
+    '--allow-empty',
+    '-m',
+    'base',
+  );
+  git('-c', 'tag.gpgsign=false', 'tag', 'v1.0.0');
+  const release = { version: '1.1.0', date: '2026-12-04' };
+  foldFragments(root, release);
+  const changelogPath = path.join(root, 'CHANGELOG.md');
+  const changelog = fs.readFileSync(changelogPath, 'utf8');
+  assert.ok(changelog.includes('## [Unreleased]\n\n## [1.1.0] - 2026-12-04\n\n### Added\n\n- First existing entry.'));
+  assert.ok(changelog.includes('- Existing fix.\n- Release fix.\n'));
+  assert.match(changelog, /\[Unreleased\]: .*\/compare\/v1\.1\.0\.\.\.main/);
+  assert.match(changelog, /\[1\.1\.0\]: .*\/compare\/v1\.0\.0\.\.\.v1\.1\.0/);
+  assert.match(changelog, /\[1\.0\.0\]: .*\/releases\/tag\/v1\.0\.0/);
+  foldFragments(root, release);
+  assert.equal(fs.readFileSync(changelogPath, 'utf8'), changelog, 'a second run changes nothing');
+});
+
+test('the release version argument must be a version that package.json already has', () => {
+  assert.equal(releaseFromArguments([]), undefined);
+  assert.throws(() => releaseFromArguments(['v1.2.3']), /not a release version/);
+  assert.throws(() => releaseFromArguments(['999.0.0']), /bump it to 999\.0\.0 first/);
 });
 
 test('ignores the README in the changes directory', (context) => {
