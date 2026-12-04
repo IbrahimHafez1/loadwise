@@ -69,7 +69,9 @@ function insertMember(source: string, masked: string, objectStart: number, membe
   const isEmpty = masked[next] === '}';
   // Follow the object's layout: one member per line, or members on the opening line.
   const multiline = /[\r\n]/.test(masked.slice(objectStart + 1, next));
-  const inserted = (multiline ? `\n${indent}` : ' ') + member + (isEmpty ? (multiline ? '' : ' ') : ',');
+  // A CRLF file keeps CRLF, so the edit does not leave mixed line endings.
+  const lineEnding = source.includes('\r\n') ? '\r\n' : '\n';
+  const inserted = (multiline ? `${lineEnding}${indent}` : ' ') + member + (isEmpty ? (multiline ? '' : ' ') : ',');
   return source.slice(0, objectStart + 1) + inserted + source.slice(objectStart + 1);
 }
 

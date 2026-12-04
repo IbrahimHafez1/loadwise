@@ -243,9 +243,18 @@ function findInstalledPackage(root: string): string | undefined {
   }
 }
 
+// A relative override would resolve against wherever agent init runs, so only an absolute path is used.
+function clineSettingsOverride(): string | undefined {
+  const override = process.env.CLINE_MCP_SETTINGS_PATH;
+  if (!override) return undefined;
+  if (path.isAbsolute(override)) return override;
+  console.warn(`Ignored CLINE_MCP_SETTINGS_PATH=${override}: it is not an absolute path.`);
+  return undefined;
+}
+
 function targetFile(root: string, target: { file: string; global?: boolean }): string {
   // Cline documents CLINE_MCP_SETTINGS_PATH as an override for its settings file.
-  if (target.global) return process.env.CLINE_MCP_SETTINGS_PATH ?? path.join(os.homedir(), target.file);
+  if (target.global) return clineSettingsOverride() || path.join(os.homedir(), target.file);
   const filename = path.join(root, target.file);
   const rel = path.relative(realTarget(root), realTarget(filename));
   if (!rel || rel.startsWith('..') || path.isAbsolute(rel))
@@ -268,9 +277,13 @@ function resolveTarget(
   }
 }
 
+function parseJson(text: string): unknown {
+  return JSON.parse(text.replace(/^\uFEFF/, ''));
+}
+
 function readJsonObject(filename: string): JsonObject | undefined {
   try {
-    const value: unknown = JSON.parse(fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, ''));
+    const value: unknown = parseJson(fs.readFileSync(filename, 'utf8'));
     return isRecord(value) ? value : undefined;
   } catch {
     return undefined;
@@ -303,9 +316,15 @@ function updateJsonFile(
 ): string | undefined {
   const text = readText(filename);
   if (text === undefined && action === 'off') return undefined;
-  const value = text === undefined ? {} : readJsonObject(filename);
-  if (!value) {
-    console.warn(`Skipped ${filename}: it is not a valid JSON object. Fix it and rerun npx loadwise agent init.`);
+  let value: unknown;
+  try {
+    value = text === undefined ? {} : parseJson(text);
+  } catch {
+    console.warn(`Skipped ${filename}: it could not be parsed as JSON (comments are not supported); left unchanged.`);
+    return undefined;
+  }
+  if (!isRecord(value)) {
+    console.warn(`Skipped ${filename}: it is not a JSON object; left unchanged.`);
     return undefined;
   }
   const before = JSON.stringify(value);
@@ -313,6 +332,14 @@ function updateJsonFile(
   if (JSON.stringify(value) === before) return undefined;
   writeOrRemove(filename, JSON.stringify(value, null, text === undefined ? 2 : detectIndent(text)) + '\n');
   return filename;
+}
+
+// A value of the wrong type is the user's to fix; overwriting it would lose whatever it held.
+function hasMalformedValue(parent: JsonObject, key: string, file: string, isValid: (value: unknown) => boolean) {
+  const value = parent[key];
+  if (value === undefined || isValid(value)) return false;
+  console.warn(`Skipped ${file}: its "${key}" value has an unexpected type; left unchanged.`);
+  return true;
 }
 
 function childObject(parent: JsonObject, key: string): JsonObject {
@@ -389,7 +416,10 @@ function withOurHook(settings: JsonObject, target: HookTarget): void {
 
 // Codex keeps MCP servers in TOML. Loadwise owns one `[mcp_servers.loadwise]` table and edits only that table's text.
 function updateTomlFile(filename: string, action: IntegrationAction, entry: JsonObject): string | undefined {
-  const text = readText(filename) ?? '';
+  const original = readText(filename) ?? '';
+  // Compared and edited with LF endings, then written back with the file's own ending.
+  const lineEnding = original.includes('\r\n') ? '\r\n' : '\n';
+  const text = original.replaceAll('\r\n', '\n');
   const lines = tomlLines(text);
   if (hasUneditableServers(lines)) {
     console.warn(`Skipped ${filename}: it defines mcp_servers in a form agent init does not edit.`);
@@ -407,7 +437,7 @@ function updateTomlFile(filename: string, action: IntegrationAction, entry: Json
   const block = action === 'on' ? tomlBlock(entry, serverName) : '';
   const current = table ? text.slice(table.start, table.end) : '';
   if (current.trimEnd() === block.trimEnd()) return undefined;
-  writeOrRemove(filename, withTomlTable(text, table, block));
+  writeOrRemove(filename, withTomlTable(text, table, block).replaceAll('\n', lineEnding));
   return filename;
 }
 
@@ -527,6 +557,10 @@ function setUpHook(
   const hookFile = resolveTarget(root, target, action);
   if (!hookFile) return;
   const filename = updateJsonFile(hookFile, action, (file) => {
+    if (action === 'on' && target.shape !== 'root' && hasMalformedValue(file, 'hooks', hookFile, isRecord)) return;
+    const eventHooks = target.shape === 'root' ? file : file.hooks;
+    if (action === 'on' && isRecord(eventHooks) && hasMalformedValue(eventHooks, target.event, hookFile, Array.isArray))
+      return;
     const settings = target.shape === 'root' ? { hooks: file } : file;
     if (target.shape === 'flat') {
       if (action === 'on') withOurFlatHook(settings, target);
@@ -545,7 +579,11 @@ function setUpHook(
 function pointsAtProject(entry: unknown, root: string): boolean {
   if (!isRecord(entry) || !Array.isArray(entry.args)) return false;
   const directory: unknown = entry.args.at(-1);
-  return typeof directory === 'string' && path.resolve(directory) === path.resolve(root);
+  if (typeof directory !== 'string') return false;
+  // Windows paths are case-insensitive, and a drive letter can be spelled either way.
+  const comparable = (value: string) =>
+    process.platform === 'win32' ? path.resolve(value).toLowerCase() : path.resolve(value);
+  return comparable(directory) === comparable(root);
 }
 
 function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, written: string[]): void {
@@ -558,6 +596,7 @@ function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, writ
     target.format === 'toml'
       ? updateTomlFile(filename, action, entry)
       : updateJsonFile(filename, action, (value) => {
+          if (action === 'on' && hasMalformedValue(value, 'mcpServers', filename, isRecord)) return;
           const servers = action === 'on' ? childObject(value, 'mcpServers') : value.mcpServers;
           if (!isRecord(servers)) return;
           // A user-level file serves every project; leave the entry another project wrote.
@@ -573,8 +612,8 @@ function setUpMcp(root: string, tool: AgentTool, action: IntegrationAction, writ
             servers[serverName] = entry;
             return;
           }
+          // The file and its now-empty `mcpServers` stay: the user may have created them.
           delete servers[serverName];
-          dropIfEmpty(value, 'mcpServers');
         });
   if (!changed) return;
   written.push(

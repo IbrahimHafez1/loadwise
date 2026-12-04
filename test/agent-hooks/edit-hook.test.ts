@@ -480,6 +480,12 @@ console.log(JSON.stringify({ findings }));
     assert.doesNotMatch(result.stdout, /#other|--fix --only/);
     assert.deepEqual(fs.readFileSync(log, 'utf8').trim().split('\n').sort(), commands);
   }
+  for (const file of ['src/Dockerfile.js', 'src/dockerfile.test.ts']) {
+    fs.writeFileSync(path.join(root, file), 'export const edited = 1;\n');
+    fs.writeFileSync(log, '');
+    assert.equal(runHook(root, file).status, 0);
+    assert.doesNotMatch(fs.readFileSync(log, 'utf8'), /sec dockerfile/);
+  }
   fs.writeFileSync(log, '');
   fs.writeFileSync(path.join(root, 'src', 'workflow.yml'), 'name: no scan');
   assert.equal(runHook(root, 'src/workflow.yml').stdout, '');
@@ -982,6 +988,22 @@ test('a second hook run for the same edit within the window is silent, a changed
   assert.equal(repeated.stdout, '');
   fs.writeFileSync(path.join(root, 'src/a.ts'), 'export const a = 2;\n');
   assert.match(runHook(root, 'src/a.ts', environment).stdout, /abc123/);
+});
+
+test('the stale-marker sweep removes only marker-named files from a shared marker folder', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
+  const markers = path.join(root, 'shared');
+  fs.mkdirSync(markers);
+  const old = new Date(Date.now() - 10 * 60_000);
+  const staleMarker = path.join(markers, 'a'.repeat(32));
+  const userFiles = ['notes.txt', 'B'.repeat(32), 'b'.repeat(33)].map((name) => path.join(markers, name));
+  for (const file of [staleMarker, ...userFiles]) {
+    fs.writeFileSync(file, '');
+    fs.utimesSync(file, old, old);
+  }
+  runHook(root, 'src/a.ts', { LOADWISE_HOOK_DEDUPE_MS: '10000', LOADWISE_HOOK_MARKER_DIR: markers });
+  assert.equal(fs.existsSync(staleMarker), false);
+  for (const file of userFiles) assert.equal(fs.existsSync(file), true, file);
 });
 
 test('Cline modes ignore tools that do not change files, and Cursor accepts target_file', (context) => {

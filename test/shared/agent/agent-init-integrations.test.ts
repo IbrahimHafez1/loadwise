@@ -48,10 +48,18 @@ function installedProject(context: TestContext, { installed = true, folders = []
   return { root, home };
 }
 
-function init({ root, home }: Project, ...args: string[]) {
+function initWithEnv({ root, home }: Project, extraEnv: NodeJS.ProcessEnv, ...args: string[]) {
   const env: NodeJS.ProcessEnv = { ...process.env, HOME: home, USERPROFILE: home };
   delete env.CLINE_MCP_SETTINGS_PATH;
-  return spawnSync(process.execPath, [bin, 'agent', 'init', ...args], { cwd: root, encoding: 'utf8', env });
+  return spawnSync(process.execPath, [bin, 'agent', 'init', ...args], {
+    cwd: root,
+    encoding: 'utf8',
+    env: { ...env, ...extraEnv },
+  });
+}
+
+function init(project: Project, ...args: string[]) {
+  return initWithEnv(project, {}, ...args);
 }
 
 function readJson(root: string, file: string) {
@@ -223,8 +231,8 @@ test('agent init merges into existing files and removal keeps their other entrie
   });
   assert.deepEqual(readJson(root, '.cursor/mcp.json'), { mcpServers: { other: { command: 'x' } } });
   assert.equal(read(root, '.codex/config.toml'), codexConfig);
-  for (const removed of ['.mcp.json', '.codex/hooks.json'])
-    assert.equal(fs.existsSync(path.join(root, removed)), false, removed);
+  assert.equal(fs.existsSync(path.join(root, '.codex/hooks.json')), false);
+  assert.deepEqual(readJson(root, '.mcp.json'), { mcpServers: {} });
 });
 
 test('agent init leaves invalid JSON untouched and warns', (context) => {
@@ -235,8 +243,8 @@ test('agent init leaves invalid JSON untouched and warns', (context) => {
   fs.writeFileSync(path.join(root, '.gemini/settings.json'), '[]');
   const result = init(project);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(result.stderr, /Skipped .*\.mcp\.json: it is not a valid JSON object/);
-  assert.match(result.stderr, /Skipped .*settings\.json: it is not a valid JSON object/);
+  assert.match(result.stderr, /Skipped .*\.mcp\.json: it could not be parsed as JSON \(comments are not supported\)/);
+  assert.match(result.stderr, /Skipped .*settings\.json: it is not a JSON object; left unchanged/);
   assert.equal(read(root, '.mcp.json'), invalid);
   assert.equal(read(root, '.gemini/settings.json'), '[]');
   assert.ok(fs.existsSync(path.join(root, '.claude/settings.json')));
@@ -360,7 +368,7 @@ test('removal works after loadwise is uninstalled, while setup still asks for th
   assert.ok(fs.existsSync(path.join(root, '.mcp.json')));
 
   assert.equal(init(project, '--no-edit-hooks', '--mcp', 'off').status, 0);
-  assert.equal(fs.existsSync(path.join(root, '.mcp.json')), false);
+  assert.deepEqual(readJson(root, '.mcp.json'), { mcpServers: {} });
 });
 
 test('the Codex TOML edit ignores a table header inside a multi-line string', (context) => {
@@ -467,11 +475,11 @@ test('the Copilot hook command also runs under Windows PowerShell and every tool
     '.devin/hooks.v1.json',
     '.cline/hooks/PostToolUse.sh',
     '.clinerules/hooks/PostToolUse',
-    '.mcp.json',
     '.claude/settings.json',
   ])
     assert.equal(fs.existsSync(path.join(root, removed)), false, removed);
-  assert.equal(fs.existsSync(path.join(project.home, '.cline/data/settings/cline_mcp_settings.json')), false);
+  assert.deepEqual(readJson(root, '.mcp.json'), { mcpServers: {} });
+  assert.deepEqual(readJson(project.home, '.cline/data/settings/cline_mcp_settings.json'), { mcpServers: {} });
 });
 
 test('removal keeps other Copilot and Devin hooks and a user-written Cline script', (context) => {
@@ -565,7 +573,7 @@ test('--mcp off --global removes the Cline entry only when it points at this pro
   assert.match(other.stderr, /points at another project/);
   assert.ok(fs.existsSync(path.join(first.home, settings)));
   assert.equal(init(sharedHome, '--mcp', 'off', '--global').status, 0);
-  assert.equal(fs.existsSync(path.join(first.home, settings)), false);
+  assert.deepEqual(readJson(first.home, settings), { mcpServers: {} });
 });
 
 test('a detected Cline gets its home-folder MCP file only with --global, and --mcp off removes it without --global', (context) => {
@@ -577,7 +585,7 @@ test('a detected Cline gets its home-folder MCP file only with --global, and --m
   assert.deepEqual(readJson(project.home, settings).mcpServers.loadwise, printedServer(project));
   const removal = init(project, '--mcp', 'off');
   assert.equal(removal.status, 0, removal.stderr);
-  assert.equal(fs.existsSync(path.join(project.home, settings)), false);
+  assert.deepEqual(readJson(project.home, settings), { mcpServers: {} });
 });
 
 test('--tools is validated before any file is written, and a BOM does not make JSON invalid', (context) => {
@@ -589,7 +597,7 @@ test('--tools is validated before any file is written, and a BOM does not make J
   fs.writeFileSync(path.join(root, '.mcp.json'), '﻿' + JSON.stringify({ mcpServers: { other: { command: 'x' } } }));
   const result = init(project);
   assert.equal(result.status, 0, result.stderr);
-  assert.doesNotMatch(result.stderr, /not a valid JSON object/);
+  assert.doesNotMatch(result.stderr, /Skipped .*\.mcp\.json/);
   assert.deepEqual(readJson(root, '.mcp.json').mcpServers.other, { command: 'x' });
   assert.ok(readJson(root, '.mcp.json').mcpServers.loadwise);
 });
@@ -638,3 +646,83 @@ for (const [name, config] of [
     assert.equal(read(root, '.codex/config.toml'), config);
   });
 }
+
+test('--mcp off keeps a user-created MCP file and its remaining mcpServers object', (context) => {
+  const project = installedProject(context, { folders: ['.cursor'] });
+  const { root } = project;
+  fs.writeFileSync(path.join(root, '.cursor/mcp.json'), '{ "mcpServers": {} }\n');
+  assert.equal(init(project).status, 0);
+  assert.ok(readJson(root, '.cursor/mcp.json').mcpServers.loadwise);
+  assert.equal(init(project, '--mcp', 'off').status, 0);
+  assert.deepEqual(readJson(root, '.cursor/mcp.json'), { mcpServers: {} });
+});
+
+test('a malformed hooks or mcpServers value is left untouched with a warning naming the file and key', (context) => {
+  const project = installedProject(context, { folders: ['.cursor', '.gemini'] });
+  const { root } = project;
+  const files = {
+    '.claude/settings.json': '{ "hooks": [] }\n',
+    '.mcp.json': '{ "mcpServers": "mine" }\n',
+    '.cursor/hooks.json': '{ "version": 1, "hooks": { "postToolUse": "mine" } }\n',
+  };
+  fs.mkdirSync(path.join(root, '.claude'));
+  for (const [file, text] of Object.entries(files)) fs.writeFileSync(path.join(root, file), text);
+  const result = init(project);
+  assert.equal(result.status, 0, result.stderr);
+  for (const [file, text] of Object.entries(files)) assert.equal(read(root, file), text, file);
+  assert.match(result.stderr, /Skipped .*settings\.json: its "hooks" value has an unexpected type; left unchanged/);
+  assert.match(result.stderr, /Skipped .*\.mcp\.json: its "mcpServers" value has an unexpected type/);
+  assert.match(result.stderr, /Skipped .*hooks\.json: its "postToolUse" value has an unexpected type/);
+  assert.ok(readJson(root, '.gemini/settings.json').mcpServers.loadwise);
+});
+
+test('the Codex TOML edit keeps CRLF line endings and is idempotent in a CRLF file', (context) => {
+  const project = installedProject(context, { folders: ['.codex'] });
+  const { root } = project;
+  const config = 'model = "gpt-test"\r\n';
+  fs.writeFileSync(path.join(root, '.codex/config.toml'), config);
+  assert.equal(init(project).status, 0);
+  const written = read(root, '.codex/config.toml');
+  assert.ok(written.startsWith(config + '\r\n[mcp_servers.loadwise]\r\n'), written);
+  assert.doesNotMatch(written, /[^\r]\n/);
+  const again = init(project);
+  assert.doesNotMatch(again.stdout, /config\.toml/);
+  assert.equal(read(root, '.codex/config.toml'), written);
+  assert.equal(init(project, '--mcp', 'off').status, 0);
+  assert.equal(read(root, '.codex/config.toml'), config);
+});
+
+test('CLINE_MCP_SETTINGS_PATH is used only when it is an absolute path', (context) => {
+  const project = installedProject(context, { folders: ['.clinerules'] });
+  const settings = '.cline/data/settings/cline_mcp_settings.json';
+  const custom = path.join(project.home, 'custom', 'cline.json');
+  assert.equal(initWithEnv(project, { CLINE_MCP_SETTINGS_PATH: custom }, '--global').status, 0);
+  assert.ok(readJson(project.home, 'custom/cline.json').mcpServers.loadwise);
+  for (const override of ['', 'relative/cline.json']) {
+    const result = initWithEnv(project, { CLINE_MCP_SETTINGS_PATH: override }, '--global');
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(/Ignored CLINE_MCP_SETTINGS_PATH/.test(result.stderr), override !== '', result.stderr);
+    assert.ok(readJson(project.home, settings).mcpServers.loadwise);
+  }
+  assert.equal(fs.existsSync(path.join(project.root, 'relative')), false);
+});
+
+test(
+  'on Windows the Cline entry matches this project whatever the drive-letter case',
+  { skip: process.platform !== 'win32' },
+  (context) => {
+    const project = installedProject(context, { folders: ['.clinerules'] });
+    const settings = '.cline/data/settings/cline_mcp_settings.json';
+    assert.equal(init(project, '--global').status, 0);
+    const value = readJson(project.home, settings);
+    const args: string[] = value.mcpServers.loadwise.args;
+    const directory = args[args.length - 1];
+    const drive = directory[0];
+    const flipped = drive === drive.toUpperCase() ? drive.toLowerCase() : drive.toUpperCase();
+    args[args.length - 1] = flipped + directory.slice(1);
+    fs.writeFileSync(path.join(project.home, settings), JSON.stringify(value));
+    const removal = init(project, '--mcp', 'off', '--global');
+    assert.doesNotMatch(removal.stderr, /points at another project/);
+    assert.deepEqual(readJson(project.home, settings), { mcpServers: {} });
+  },
+);

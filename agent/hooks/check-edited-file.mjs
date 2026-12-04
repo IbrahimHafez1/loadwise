@@ -12,6 +12,8 @@ const MARKUP_EXTENSIONS = new Set(['.html', '.htm', '.vue', '.svelte']);
 const ACCESSIBILITY_EXTENSIONS = new Set(['.tsx', '.jsx', ...MARKUP_EXTENSIONS]);
 const POLYGLOT_EXTENSIONS = new Set(['.py', '.go', '.java', '.cs', '.rs']);
 const DOCKERFILE_NAME = /^(?:.+\.)?Dockerfile(?:\..+)?$/i;
+// Marker files are named by the first 32 hex digits of a SHA-256; the sweep touches nothing else in the folder.
+const MARKER_NAME = /^[0-9a-f]{32}$/;
 const NON_MIGRATION_DIRECTORIES = new Set([
   'node_modules',
   'dist',
@@ -490,6 +492,7 @@ function usableMarkerDirectory(directory) {
 
 function removeStaleMarkers(directory) {
   for (const name of fs.readdirSync(directory)) {
+    if (!MARKER_NAME.test(name)) continue;
     // Another run can remove or replace an entry at any moment; one failure must not stop the sweep.
     try {
       const entry = path.join(directory, name);
@@ -573,6 +576,11 @@ async function yieldsToNativeHook(mode, input) {
   return false;
 }
 
+// `Dockerfile.js` or `dockerfile.test.ts` is source code, not a Dockerfile.
+function isDockerfile(filePath) {
+  return DOCKERFILE_NAME.test(path.basename(filePath)) && !SOURCE_EXTENSIONS.has(path.extname(filePath).toLowerCase());
+}
+
 function isCheckedFile(filePath) {
   const extension = path.extname(filePath).toLowerCase();
   return (
@@ -580,7 +588,7 @@ function isCheckedFile(filePath) {
     MARKUP_EXTENSIONS.has(extension) ||
     POLYGLOT_EXTENSIONS.has(extension) ||
     extension === '.sql' ||
-    DOCKERFILE_NAME.test(path.basename(filePath))
+    isDockerfile(filePath)
   );
 }
 
@@ -615,8 +623,8 @@ async function checkEditedFile(filePath, cwd, deadline) {
   const isSourceFile = SOURCE_EXTENSIONS.has(extension);
   const isPolyglot = POLYGLOT_EXTENSIONS.has(extension);
   const isSql = extension === '.sql';
-  const isDockerfile = DOCKERFILE_NAME.test(path.basename(filePath));
-  if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension) && !isPolyglot && !isSql && !isDockerfile) return;
+  const isDockerfileEdit = isDockerfile(filePath);
+  if (!isSourceFile && !MARKUP_EXTENSIONS.has(extension) && !isPolyglot && !isSql && !isDockerfileEdit) return;
   const suppliedRoot = path.resolve(cwd ?? process.cwd());
   const suppliedFile = path.resolve(suppliedRoot, filePath);
   if (path.relative(suppliedRoot, suppliedFile).split(path.sep).includes('node_modules')) return;
@@ -631,7 +639,7 @@ async function checkEditedFile(filePath, cwd, deadline) {
     return;
   }
   const isMigration = isSql && isSqlMigration(absoluteFile, workspaceRoot);
-  if (isSql && !isMigration && !isDockerfile) return;
+  if (isSql && !isMigration && !isDockerfileEdit) return;
   const relativeFile = path.relative(local.projectRoot, absoluteFile);
   if (
     relativeFile === '..' ||
@@ -657,7 +665,7 @@ async function checkEditedFile(filePath, cwd, deadline) {
     for (const checker of ['perf', 'rel', 'sec']) checks.push({ args: [checker, 'polyglot', safeRelativeFile] });
   }
   if (isMigration) checks.push({ args: ['rel', 'migrations', safeRelativeFile] });
-  if (isDockerfile) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
+  if (isDockerfileEdit) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
   const findings = await checkFindings(local, relativeFile, deadline, checks);
   return findings.length ? { projectRoot: local.projectRoot, relativeFile, findings } : null;
 }
