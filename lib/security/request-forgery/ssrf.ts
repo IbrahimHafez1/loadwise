@@ -15,6 +15,7 @@ import {
 import type {
   Block,
   CallExpression,
+  ElementAccessExpression,
   Expression,
   Identifier,
   NewExpression,
@@ -133,6 +134,17 @@ function urlArguments(call: CallExpression, client: ClientCall): UrlArgument[] {
   return found;
 }
 
+// Options the filtering-agent proof reads, including got's `agent: { http, https }` object. A write
+// to another field, such as `headers` or `timeout`, cannot replace the agent.
+const transportOptionNames = new Set(['agent', 'httpAgent', 'httpsAgent', 'dispatcher', 'http', 'https']);
+
+function writesTransportOption(access: PropertyAccessExpression | ElementAccessExpression): boolean {
+  if (ts.isPropertyAccessExpression(access)) return transportOptionNames.has(access.name.text);
+  const key = unwrapExpression(access.argumentExpression);
+  // A computed key can name any field.
+  return !key || !ts.isStringLiteralLike(key) || transportOptionNames.has(key.text);
+}
+
 function isMutatedPropertyAccess(access: Node): boolean {
   const parent = access.parent;
   if (ts.isDeleteExpression(parent)) return true;
@@ -182,7 +194,7 @@ function isHazardousReference(reference: Identifier, context: SecurityRuleContex
   while (isWrapperNode(child.parent)) child = child.parent;
   const parent = child.parent;
   if ((ts.isPropertyAccessExpression(parent) || ts.isElementAccessExpression(parent)) && parent.expression === child)
-    return isMutatedPropertyAccess(parent);
+    return isMutatedPropertyAccess(parent) && writesTransportOption(parent);
   if (ts.isCallExpression(parent) || ts.isNewExpression(parent)) {
     if (!parent.arguments?.some((argument) => argument === child)) return false;
     if (ts.isNewExpression(parent)) return true;

@@ -130,6 +130,8 @@ test('an options object that is mutated or aliased no longer proves the SSRF-fil
     `const options = ${agents}; if (req.body.flag) { await axios.get(req.body.url, options); } else { await axios.post(req.body.url, {}, options); }`,
     `const options = ${agents}; console.log(options); await axios.get(req.body.url, options);`,
     `const options = ${agents}; const { httpAgent } = options; await axios.get(req.body.url, options);`,
+    `const options: Record<string, unknown> = ${agents}; if (req.body.token) options.headers = { Authorization: 'Bearer ' + req.body.token }; await axios.get(req.body.url, options);`,
+    `const options: Record<string, unknown> = ${agents}; options['timeout'] = 1000; delete options.headers; await axios.get(req.body.url, options);`,
   ];
   for (const body of readOnlyReuse) assert.equal(findings(expressRoute(body, filterImport)).length, 0, body);
   const freshPerIteration = `for (let i = 0; i < 2; i++) { const options: Record<string, unknown> = ${agents}; await axios.get(req.body.url, options); options.httpsAgent = undefined; }`;
@@ -158,6 +160,9 @@ test('an options object that is mutated or aliased no longer proves the SSRF-fil
     `const options = ${agents}; Object.assign(options, { httpsAgent: undefined }); await axios.get(req.body.url, options);`,
     `const options: Record<string, unknown> = ${agents}; options.httpsAgent = undefined; await axios.get(req.body.url, options);`,
     `const options = ${agents}; const alias = options; await axios.get(req.body.url, options);`,
+    `const options: Record<string, unknown> = ${agents}; options['http' + 'Agent'] = undefined; await axios.get(req.body.url, options);`,
+    `const options: Record<string, unknown> = ${agents}; options['httpsAgent'] = undefined; await axios.get(req.body.url, options);`,
+    `const options: Record<string, unknown> = ${agents}; delete options.httpAgent; await axios.get(req.body.url, options);`,
   ];
   for (const body of mutatedOrEscaped) {
     const result = findings(expressRoute(body, filterImport));
