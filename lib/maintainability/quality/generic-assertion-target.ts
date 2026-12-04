@@ -26,13 +26,14 @@ function mentionsTypeParameter(typeNode: ts.TypeNode, typeParameterNames: Readon
   return found;
 }
 
+// The checker resolves `(unknown)` and aliases of unknown/any to the intrinsic types themselves. An unresolved name
+// (an import, since the file is checked alone) becomes the separate error type, so it still counts as a constraint.
 function hasMeaningfulConstraint(parameter: ts.TypeParameterDeclaration): boolean {
   const constraint = parameter.constraint;
-  return (
-    constraint !== undefined &&
-    constraint.kind !== ts.SyntaxKind.UnknownKeyword &&
-    constraint.kind !== ts.SyntaxKind.AnyKeyword
-  );
+  if (constraint === undefined) return false;
+  const checker = originalProgram(parameter.getSourceFile()).getTypeChecker();
+  const constraintType = checker.getTypeFromTypeNode(constraint);
+  return constraintType !== checker.getUnknownType() && constraintType !== checker.getAnyType();
 }
 
 function isBareConstrainedTypeParameter(
@@ -58,8 +59,12 @@ function assertedValue(node: ts.AsExpression | ts.TypeAssertion): ts.Expression 
 function hasGenericSourceType(node: ts.AsExpression | ts.TypeAssertion): boolean {
   const checker = originalProgram(node.getSourceFile()).getTypeChecker();
   const sourceType = checker.getTypeAtLocation(assertedValue(node));
-  const parts = sourceType.isUnion() ? sourceType.types : [sourceType];
-  return parts.some((part) => (part.flags & ts.TypeFlags.Instantiable) !== 0);
+  return containsInstantiableType(sourceType);
+}
+
+function containsInstantiableType(type: ts.Type): boolean {
+  if (type.isUnionOrIntersection()) return type.types.some(containsInstantiableType);
+  return (type.flags & ts.TypeFlags.Instantiable) !== 0;
 }
 
 // TypeScript cannot relate a value to a composite target such as `Partial<Row>`, so the double cast is the standard

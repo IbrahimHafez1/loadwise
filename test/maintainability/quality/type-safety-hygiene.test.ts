@@ -131,8 +131,15 @@ test('double-type-assertion flags casts to a bare constrained type parameter', (
     'function between<V extends Row, U extends Row>(payload: U) { return payload as unknown as V; }',
     'function indexed<V extends Row, K extends keyof V>(row: V, key: K) { return row[key] as unknown as V; }',
     'function local<T extends Item>(value: string) { return value as unknown as T; }',
+    'function wrapped<T extends (unknown)>(value: Foo) { return value as unknown as T; }',
+    'type Loose = unknown;',
+    'function aliased<T extends Loose>(value: Foo) { return value as unknown as T; }',
+    'function anyish<T extends (any)>(value: Foo) { return value as unknown as T; }',
+    'function convert<U, T extends { id: string }>(value: U & { extra: boolean }) { return value as unknown as T; }',
+    'function nested<U, T extends { id: string }>(value: (U & { a: 1 }) | string) { return value as unknown as T; }',
+    'function shaped<T extends { id: string }>(value: { id: number } & { extra: boolean }) { return value as unknown as T; }',
   ].join('\n');
-  assert.deepEqual(lines('src/a.ts', source, 'double-type-assertion'), [2, 9]);
+  assert.deepEqual(lines('src/a.ts', source, 'double-type-assertion'), [2, 9, 16]);
 });
 
 test('double-type-assertion leaves single and typed casts alone', () => {
