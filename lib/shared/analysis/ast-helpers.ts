@@ -51,5 +51,11 @@ function isGlobalNamed(identifier: Identifier, name: string, checker: CheckerAda
   return checker ? isUnshadowedGlobal(identifier, name, checker) : identifier.text === name;
 }
 
+// An identifier that is not declared by the project: a global such as `fetch` or `Response`.
+function isGlobalIdentifier(identifier: Identifier, checker: CheckerAdapter): boolean {
+  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
+  return !declaration || declaration.getSourceFile().isDeclarationFile;
+}
+
 export type { LoopStatement };
-export { isAsyncFunction, isGlobalNamed, isLoopStatement, isMemberCall, withoutParentheses };
+export { isAsyncFunction, isGlobalIdentifier, isGlobalNamed, isLoopStatement, isMemberCall, withoutParentheses };

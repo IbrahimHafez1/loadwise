@@ -7,7 +7,6 @@ import {
   nameText,
   propertyValue,
   isResponseReceiver,
-  isGlobalIdentifier,
   hopReason,
   calleeName,
   isRelativeRedirect,
@@ -35,6 +34,7 @@ import type {
   TemplateExpression,
 } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext, SymbolAdapter, Trace } from '../../shared/types.js';
+import { isGlobalIdentifier } from '../../shared/analysis/ast-helpers.js';
 
 const ruleId = 'open-redirect';
 const message = (label: string) =>

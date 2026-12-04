@@ -2,7 +2,7 @@ import { ts } from '../../performance/engine/compiler.js';
 import { importedFrom } from '../bindings.js';
 import { assignmentsTo, isGuardedByCondition, isReassigned } from '../taint/guards.js';
 import { isUrlConstructor } from '../taint/url-parts.js';
-import { constantDeclaration, isGlobalIdentifier, nameText, propertyValue, scopeOf, strip } from './shared.js';
+import { constantDeclaration, nameText, propertyValue, scopeOf, strip } from './shared.js';
 import type {
   Block,
   CallExpression,
@@ -13,6 +13,7 @@ import type {
   VariableDeclaration,
 } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
+import { isGlobalIdentifier } from '../../shared/analysis/ast-helpers.js';
 
 type OriginProof = 'fixed' | 'configured';
 

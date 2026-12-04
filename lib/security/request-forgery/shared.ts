@@ -64,12 +64,6 @@ function isResponseReceiver(expression: Expression): boolean {
   );
 }
 
-// An identifier that is not declared by the project: a global such as `fetch` or `Response`.
-function isGlobalIdentifier(identifier: Identifier, checker: CheckerAdapter): boolean {
-  const declaration = checker.getSymbolAtLocation(identifier)?.declarations?.[0];
-  return !declaration || declaration.getSourceFile().isDeclarationFile;
-}
-
 function isHostHeader(trace: Trace): boolean {
   return hostHeaderLabel.test(trace.label);
 }
@@ -579,7 +573,6 @@ export {
   propertyValue,
   calleeName,
   isResponseReceiver,
-  isGlobalIdentifier,
   hopReason,
   isHostHeader,
   constantDeclaration,
