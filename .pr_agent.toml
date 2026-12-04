@@ -1,0 +1,52 @@
+# Qodo (free for open-source projects) reviews each pull request once, when it opens or leaves draft.
+# CodeRabbit and cubic review too, so Qodo stays quiet: no generated description, one review per PR,
+# and only action-required findings inline. Comment `/agentic_review` to request another review after pushes.
+# Qodo reads this file from the default branch.
+
+[config]
+ignore_pr_source_branches = ['^dependabot/']
+
+[github]
+# Dependabot and other bot pull requests are not worth a third review.
+ignore_bot_pr = true
+
+[github_app]
+# Review only: pull request descriptions are written by hand.
+pr_commands = ["/agentic_review"]
+feedback_on_draft_pr = false
+# No re-review on each push; agents push many small fixes.
+handle_push_trigger = false
+push_commands = []
+
+[review_agent]
+# A review posts once, without a temporary progress comment or "updated" notices.
+publish_in_progress_comment = false
+persistent_comment_notification = false
+# 3 = action required. Lower-severity findings stay in the summary comment instead of inline threads,
+# because unresolved threads block merging.
+inline_comments_severity_threshold = 3
+issues_user_guidelines = """
+Comment only on problems that change behavior or safety: bugs, false positives, crashes, wrong output, wrong fixes,
+security holes, data loss, and broken docs or config. Skip style, wording and formatting suggestions, and
+test-hardening suggestions unless the current test would miss a real regression. Loadwise is precision-first:
+a false positive costs more than a missed detection, so mark a suggestion that only widens recall as optional.
+Files under bench/recall/cases/ and examples/ are deliberately vulnerable or slow code that Loadwise must detect.
+"""
+compliance_user_guidelines = """
+Follow CONTRIBUTING.md: no `any`, no `as` type assertions except `as const`, imports use the runtime extension
+(`.js` or `.cjs`). A detector or parser change needs a buggy example and its closest safe counterpart as tests,
+and a new rule needs a rule page in docs/rules/. CHANGELOG.md is edited only at release by `npm run changelog`;
+changes go in fragments under changes/.
+"""
+
+[ignore]
+glob = [
+    # Deliberately vulnerable apps and example findings that Loadwise must detect, and generated benchmark output.
+    'bench/recall/cases/**',
+    'bench/corpus/scores.json',
+    'examples/**',
+    'package-lock.json',
+    'scripts/self-scan/loadwise-baseline.json',
+    # Third-party code vendored as is.
+    'lib/performance/vendor/**',
+]
