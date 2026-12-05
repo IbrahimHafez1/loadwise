@@ -401,6 +401,7 @@ async function scanSource({
 
 function workspaceSweepRoots(workspace: WorkspaceTarget | undefined, selectors: readonly string[]) {
   if (!workspace) return undefined;
+  if (workspace.standaloneScope) return workspace.standaloneScope;
   // Configless packages already supply their eligible files.
   if (selectors.length || !workspace.configs.length) return workspace.configs.map((config) => path.dirname(config));
   return [workspace.directory];

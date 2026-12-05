@@ -9,6 +9,7 @@ import type { TestContext } from 'node:test';
 
 import { runChecker, runPillars, selectPillars } from '../../../lib/shared/reporting/pillars.js';
 import { cachedRun, stats } from '../../../lib/shared/analysis/scan-cache.js';
+import { nextPublishedEnvKeys } from '../../../lib/shared/analysis/next-env-config.js';
 import { resetCoverageNotes } from '../../../lib/shared/reporting/coverage-notes.js';
 import { scanProjectFiles } from '../../../lib/security/files/index.js';
 import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
@@ -243,6 +244,52 @@ test('an install that rewrites node_modules misses even though git ignores it', 
   await runChecker(['maint', '.', '--json'], root);
   await runChecker(['maint', '.', '--json'], root);
   assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
+});
+
+test('inferred app and service installs invalidate their source scan cache', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const app = path.join(root, 'apps', 'web');
+  const modules = path.join(app, 'node_modules');
+  fs.mkdirSync(modules, { recursive: true });
+  fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules\n');
+  fs.writeFileSync(path.join(app, 'tsconfig.json'), '{"include":["index.ts"]}');
+  fs.writeFileSync(path.join(app, 'index.ts'), 'export const value = true;\n');
+  const installMarker = path.join(modules, '.package-lock.json');
+  fs.writeFileSync(installMarker, '{}');
+
+  let scans = 0;
+  const scan = () =>
+    cachedRun(['perf', '-p', '.', '--json'], root, async () => ({ code: 0, stdout: String(++scans), stderr: '' }));
+  assert.equal((await scan()).stdout, '1');
+  assert.equal((await scan()).stdout, '1');
+  fs.writeFileSync(installMarker, '{"packages":{}}');
+  assert.equal((await scan()).stdout, '2');
+});
+
+test('cached Next publication follows ignored config conflicts and package boundaries', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const sourceDirectory = path.join(root, 'src');
+  fs.mkdirSync(sourceDirectory);
+  const source = path.join(sourceDirectory, 'client.ts');
+  fs.writeFileSync(source, "'use client'; export const url = process.env.apiUrl;");
+  fs.writeFileSync(path.join(root, '.gitignore'), 'next.config.*\nsrc/package.json\n');
+  fs.writeFileSync(path.join(root, 'next.config.js'), "module.exports = { env: { apiUrl: '' } }");
+  const scan = () =>
+    cachedRun(['rel', '-p', '.', '--json'], root, async () => ({
+      code: 0,
+      stdout: String(nextPublishedEnvKeys(source).has('apiUrl')),
+      stderr: '',
+    }));
+  assert.equal((await scan()).stdout, 'true');
+  const conflict = path.join(root, 'next.config.mjs');
+  fs.mkdirSync(conflict);
+  assert.equal((await scan()).stdout, 'false');
+  fs.rmdirSync(conflict);
+  assert.equal((await scan()).stdout, 'true');
+  fs.writeFileSync(path.join(sourceDirectory, 'package.json'), '{}');
+  assert.equal((await scan()).stdout, 'false');
 });
 
 test('package-local installs refresh workspace findings that depend on installed types', async (context) => {

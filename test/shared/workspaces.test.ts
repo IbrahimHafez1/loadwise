@@ -160,6 +160,74 @@ function loadwise(root: string, ...args: string[]) {
   return { code: run.status, stdout: run.stdout, stderr: run.stderr };
 }
 
+test('a root with no config discovers immediate apps and services with their own configs', (context) => {
+  const emptyCatch = 'export function run(work: () => void) { try { work(); } catch {} }\n';
+  const root = monorepo(context, {
+    'apps/frontend/tsconfig.json': tsconfig,
+    'apps/frontend/index.ts': emptyCatch,
+    'apps/frontend/tools/build.ts': emptyCatch,
+    'services/api/tsconfig.json': tsconfig,
+    'services/api/index.ts': emptyCatch,
+    'services/vendor/tsconfig.json': tsconfig,
+    'services/vendor/index.ts': emptyCatch,
+    'services/ignored/tsconfig.json': tsconfig,
+    'services/ignored/index.ts': emptyCatch,
+    'examples/unrelated/tsconfig.json': tsconfig,
+    'examples/unrelated/index.ts': emptyCatch,
+    '.gitignore': 'services/ignored/\n',
+  });
+  const git = spawnSync('git', ['init', '--quiet'], { cwd: root, encoding: 'utf8' });
+  assert.equal(git.status, 0, git.stderr);
+  const options = { project: root, workspace: [] };
+  const target = workspaceTarget(options, []);
+  assert.deepEqual(target?.configs, [path.join(root, 'apps', 'frontend'), path.join(root, 'services', 'api')]);
+  assert.equal(workspaceTarget({ ...options, watch: true }, []), undefined);
+  assert.equal(workspaceTarget({ ...options, fix: true }, []), undefined);
+
+  const result = loadwise(root, 'check', '--only', 'perf,rel,sec', '--json');
+  assert.equal(result.code, 1, result.stderr);
+  const { performance, reliability, security } = JSON.parse(result.stdout);
+  assert.equal(performance.scannedFiles, 2);
+  assert.equal(security.scannedFiles, 2);
+  assert.deepEqual(findingFiles(reliability.findings), [
+    'apps/frontend/index.ts swallowed-error',
+    'apps/frontend/tools/build.ts swallowed-error',
+    'services/api/index.ts swallowed-error',
+  ]);
+
+  fs.writeFileSync(path.join(root, 'loadwise.config.json'), '{}');
+  assert.equal(workspaceTarget(options, []), undefined, 'a project policy keeps explicit project selection');
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), '{"files":[]}');
+  assert.equal(workspaceTarget(options, []), undefined, 'a root compiler config keeps its own inputs');
+});
+
+test('inferred projects, loose sources and other nested configs share one repository listing', (context) => {
+  const root = monorepo(context, {
+    'package.json': {},
+    'root.ts': quietSource,
+    'apps/one/tsconfig.json': tsconfig,
+    'apps/one/index.ts': quietSource,
+    'services/two/tsconfig.json': tsconfig,
+    'services/two/index.ts': quietSource,
+    'other/tsconfig.json': tsconfig,
+    'other/index.ts': quietSource,
+  });
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  const spawn = context.mock.method(childProcess, 'spawnSync');
+  syncBuiltinESMExports();
+  context.after(() => {
+    spawn.mock.restore();
+    syncBuiltinESMExports();
+  });
+  const target = workspaceTarget({ project: root, workspace: [] }, []);
+  assert.deepEqual(target?.standaloneFiles, [path.join(root, 'root.ts')]);
+  assert.deepEqual(target?.skippedSources, [path.join(root, 'other', 'index.ts')]);
+  const listings = spawn.mock.calls.filter(
+    ({ arguments: [command, args] }) => command === 'git' && Array.isArray(args) && args.includes('ls-files'),
+  );
+  assert.equal(listings.length, 1);
+});
+
 test('configless workspace discovery lists each package once and sees new files on the next call', (context) => {
   const packageNames = ['one', 'two', 'three'];
   const root = monorepo(context, {

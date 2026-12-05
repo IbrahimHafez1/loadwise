@@ -69,6 +69,38 @@ test('each watch refresh discovers Prisma schema packages once and updates count
   assert.equal(rootReads(), 2);
 });
 
+test('the watch refresh rereads Next env publication when its config or nearest package changes', (context) => {
+  const directory = createTempDirectory('loadwise-next-watch-');
+  const src = path.join(directory, 'src');
+  fs.mkdirSync(src);
+  const config = path.join(directory, 'tsconfig.json');
+  fs.writeFileSync(config, '{"compilerOptions":{"types":[],"noLib":true},"files":["src/client.ts"]}');
+  fs.writeFileSync(path.join(directory, 'package.json'), '{}');
+  fs.writeFileSync(path.join(src, 'client.ts'), "'use client'; export const url = process.env.apiUrl;");
+  const polls = context.mock.method(fs, 'watchFile');
+  const reports: boolean[] = [];
+  const watch = watchProject(config, {
+    onResult: ({ findings }) => reports.push(findings.some(({ ruleId }) => ruleId === 'next-server-env-in-client')),
+    onError: (error) => {
+      throw error;
+    },
+  });
+  context.after(() => {
+    watch.close();
+    removeTempDirectory(directory);
+  });
+  function writeWatchedFile(filename: string, content: string): void {
+    const poll = polls.mock.calls.find(({ arguments: [file] }) => path.resolve(String(file)) === filename)?.result;
+    assert.ok(poll, filename);
+    fs.writeFileSync(filename, content);
+    const stat = fs.statSync(filename);
+    poll.emit('change', stat, stat);
+  }
+  writeWatchedFile(path.join(directory, 'next.config.js'), "module.exports = { env: { apiUrl: '' } }");
+  writeWatchedFile(path.join(src, 'package.json'), '{}');
+  assert.deepEqual(reports, [true, false, true]);
+});
+
 test(
   'watch reports complete snapshots, follows dependency edits, and recovers from invalid inputs',
   { timeout: 90_000 },

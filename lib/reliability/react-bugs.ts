@@ -4,6 +4,7 @@
 import { ts } from '../performance/engine/compiler.js';
 import { walkSkippingFunctions } from '../performance/frontend/frontend-helpers.js';
 import { staticMemberName, unwrapExpression } from '../shared/analysis/ast-semantics.js';
+import { nextPublishedEnvKeys } from '../shared/analysis/next-env-config.js';
 import { reactEffectCall, stableEffectCallback } from './react-effect-bindings.js';
 import { checkStateMutations } from './react-state.js';
 import { stateSetterCalledBy } from './react-state-setter.js';
@@ -459,10 +460,20 @@ function isGuardedForServer(node: Node, checker: CheckerAdapter): boolean {
 
 function checkClientEnvironment(sourceFile: SourceFile, file: string, checker: CheckerAdapter, findings: Finding[]) {
   if (!isClientComponent(sourceFile) || !sourceFile.text.includes('process')) return;
+  let published: ReadonlySet<string> | undefined;
   walkNodes(sourceFile, (node: Node) => {
     for (const read of environmentReadsIn(node, checker)) {
       if (read.name !== undefined && browserSafeEnvironmentName.test(read.name)) continue;
       if (isGuardedForServer(read.at, checker)) continue;
+      if (
+        read.name !== undefined &&
+        ts.isPropertyAccessExpression(read.at) &&
+        !read.at.questionDotToken &&
+        ts.isPropertyAccessExpression(read.at.expression) &&
+        !read.at.expression.questionDotToken &&
+        (published ??= nextPublishedEnvKeys(sourceFile.fileName)).has(read.name)
+      )
+        continue;
       findings.push(
         findingAt(
           sourceFile,

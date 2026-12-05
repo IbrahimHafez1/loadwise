@@ -28,6 +28,8 @@ export interface WorkspaceTarget {
   ownership?: WorkspaceSourceOwnership;
   /** Sources of the packages without a config, checked with the standalone defaults. */
   standaloneFiles: string[];
+  /** Overrides the default reliability sweep when standalone sources are already inventoried. */
+  standaloneScope?: string[];
   skippedSources: string[];
   packages: WorkspacePackageSummary[];
 }
