@@ -150,7 +150,7 @@ npx loadwise fix --all performance security       # only the named checkers
 npx loadwise fix --all --dry-run                  # preview all edits eligible for bulk application
 ```
 
-A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
+`loadwise fix --help` opens with examples, then groups the options into edit mode, scope, and output and safety. A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
 
 Run `loadwise fix --interactive` in a terminal to preview all hunks for each finding. Enter `y` to approve, `n` to skip, or `a` to approve the remaining automatic edits. Review-marked edits each need their own `y`. Enter `q` or end input to stop prompting and apply the approved edits. Scope, source and type checks still apply before writing.
 
