@@ -1,0 +1,29 @@
+{
+  "description": "SEO rules of the performance checker for the per-rule detection-quality set; same marker format as manifest.json. highImpact follows the rule's own impact level.",
+  "rules": [
+    {
+      "ruleId": "frontend-navigation-without-link",
+      "pillar": "perf",
+      "highImpact": false,
+      "projects": ["detection-seo-app", "detection-seo-pages"]
+    },
+    {
+      "ruleId": "next-client-fetched-page-content",
+      "pillar": "perf",
+      "highImpact": false,
+      "projects": ["detection-seo-app", "detection-seo-pages"]
+    },
+    {
+      "ruleId": "next-missing-route-metadata",
+      "pillar": "perf",
+      "highImpact": false,
+      "projects": ["detection-seo-metadata"]
+    },
+    {
+      "ruleId": "next-sitewide-noindex",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-seo-app", "detection-seo-pages"]
+    }
+  ]
+}

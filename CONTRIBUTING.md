@@ -173,7 +173,7 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 
 ## Releasing (maintainers)
 
-1. In a pull request, bump the root and editor package versions and their lockfiles, verify the editor accepts the release version, and add the new release line to the supported versions in `SECURITY.md`. Then run `npm run changelog -- X.Y.Z`. It folds the fragments in `changes/`, moves the `[Unreleased]` notes in `CHANGELOG.md` under a new `## [X.Y.Z]` heading, and adds that version's compare link.
+1. In a pull request, bump the root and editor package versions and their lockfiles, verify the editor accepts the release version, and add the new minor line to the supported versions in `SECURITY.md`, and, once its first stable release is live on npm, remove the previous line and raise the unsupported cutoff to the start of the new line in a follow-up pull request. Then run `npm run changelog -- X.Y.Z`. It folds the fragments in `changes/`, moves the `[Unreleased]` notes in `CHANGELOG.md` under a new `## [X.Y.Z]` heading, and adds that version's compare link.
 
    The Zed extension in `integrations/zed` has its own version, independent of the npm package. Bump `version` in `integrations/zed/extension.toml` (a patch bump for fixes) only when files under `integrations/zed` changed since the last release tag; leave it alone otherwise. The release workflow fails when those files changed and the manifest version did not.
 
