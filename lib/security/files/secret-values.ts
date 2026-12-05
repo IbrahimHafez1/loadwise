@@ -1,5 +1,7 @@
 // What counts as a secret-looking key and a real (non-placeholder) value, shared by .env,
 // Dockerfile and compose checks.
+import { shannonEntropy } from '../credential-entropy.js';
+
 const secretWords = new Set(['SECRET', 'TOKEN', 'PASSWORD', 'PASSWD', 'APIKEY', 'CREDENTIALS']);
 const secretWordPairs = new Set(['API_KEY', 'PRIVATE_KEY', 'ACCESS_KEY', 'SECRET_KEY']);
 // A trailing word like these means the key holds a setting about a secret, not the secret itself.
@@ -80,6 +82,18 @@ function isPlaceholderValue(value: string, key = '') {
   return key !== '' && stripKey(trimmed) === stripKey(key);
 }
 
+// Templates commonly contain illustrative values. Require substantially more evidence than a secret-like key.
+const minimumTemplateSecretLength = 24;
+const randomTextEntropy = 4.3;
+const hexEntropy = 3.5;
+
+function isStrongTemplateSecret(value: string, key = ''): boolean {
+  if (value.length < minimumTemplateSecretLength || /\s|:\/\//.test(value) || isPlaceholderValue(value, key))
+    return false;
+  if (/^[0-9a-f]{32,}$/i.test(value)) return shannonEntropy(value) >= hexEntropy;
+  return /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value) && shannonEntropy(value) >= randomTextEntropy;
+}
+
 // Sample tokens in docs and tests: documented examples, repeated filler, an obvious placeholder, or
 // words only (a random token body of this length always contains a digit).
 function looksLikeSampleToken(token: string) {
@@ -89,12 +103,12 @@ function looksLikeSampleToken(token: string) {
 
 // { local } for a URL that embeds a non-placeholder password; local is true for default credentials
 // on a local host.
-function urlCredentials(value: string): { local: boolean } | undefined {
+function urlCredentials(value: string, strongOnly = false): { local: boolean } | undefined {
   const match = credentialedUrl.exec(value.trim());
   if (!match) return undefined;
   const [, user, password, host] = match;
   const knownDefault = isDefaultPassword(password);
-  if (!knownDefault && isPlaceholderValue(password)) return undefined;
+  if (strongOnly ? !isStrongTemplateSecret(password) : !knownDefault && isPlaceholderValue(password)) return;
   return { local: localHosts.has(host.toLowerCase()) && (knownDefault || user === password) };
 }
 
@@ -102,4 +116,12 @@ function redactedPrefix(value: string) {
   return value.slice(0, 4) + '…';
 }
 
-export { isDefaultPassword, isSecretKey, isPlaceholderValue, looksLikeSampleToken, urlCredentials, redactedPrefix };
+export {
+  isDefaultPassword,
+  isSecretKey,
+  isPlaceholderValue,
+  isStrongTemplateSecret,
+  looksLikeSampleToken,
+  urlCredentials,
+  redactedPrefix,
+};

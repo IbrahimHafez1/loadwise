@@ -4,6 +4,7 @@
 import { ts } from '../../performance/engine/compiler.js';
 import { reportTraced, methodName, createdBy, calledExport, initializerOf, fieldWritesOf } from './shared.js';
 import { isProjectSource, returnedExpressions } from '../taint/summaries.js';
+import { validatesOriginalString } from '../taint/original-string-validation.js';
 import type {
   ArrayLiteralExpression,
   CallExpression,
@@ -249,7 +250,7 @@ function reportValue(node: Expression, context: SecurityRuleContext, contextualR
     // }`.
     if (ts.isObjectLiteralExpression(leaf) || ts.isArrayLiteralExpression(leaf)) continue;
     const trace = context.taint.trace(leaf, 'nosql');
-    if (!trace || !isObjectCapable(trace)) continue;
+    if (!trace || !isObjectCapable(trace) || validatesOriginalString(leaf, context.checker, context.program)) continue;
     return reportTraced(context, node, ruleId, message(trace.label), trace, contextualReason);
   }
 }

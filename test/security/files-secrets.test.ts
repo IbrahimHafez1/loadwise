@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
@@ -70,12 +71,38 @@ test('database URLs with credentials are reported; local default credentials are
   assert.deepEqual(checkSecrets('.env', 'DATABASE_URL=postgres://user:${DB_PASSWORD}@db:5432/app'), []);
 });
 
-test('env templates are checked for token formats only', () => {
+test('env templates leave short examples alone and still report provider tokens', () => {
   assert.deepEqual(
     checkSecrets('.env.example', `JWT_SECRET=${realPassword}\nDATABASE_URL=postgres://a:${realPassword}@h/d`),
     [],
   );
   assert.deepEqual(ruleIds(checkSecrets('.env.sample', `AWS_KEY=${awsKey}`)), ['committed-secret']);
+});
+
+test('env templates report strong named secrets and credentialed URLs without exposing values', () => {
+  const randomSecret = randomBody(36);
+  const embeddedPassword = randomBody(42).slice(3);
+  const hexSecret = createHash('sha256').update('local-fixture-signing-key!').digest('hex');
+  const text = [
+    'export AUTH_SECRET="' + randomSecret + '" # synthetic test secret',
+    'DATABASE_URL=postgres://fixture:' + embeddedPassword + '@db.invalid/app',
+    'SIGNING_SECRET=' + hexSecret,
+    'JWT_SECRET=your-secret-value-for-this-example',
+    'BUILD_TOKEN=' + 'Ab9'.repeat(12),
+    'TEST_PASSWORD=short-fixture-password',
+    'DATABASE_URL=postgres://postgres:postgres@localhost/app',
+    'PUBLIC_MAPS_API_KEY=' + randomSecret,
+  ].join('\n');
+  const findings = checkSecrets('.env.example', text);
+  assert.deepEqual(
+    findings.map(({ line }) => line),
+    [1, 2, 3],
+  );
+  assert.match(findings[0].message, /AUTH_SECRET/);
+  assert.match(findings[1].message, /embeds credentials/);
+  assert.match(findings[2].message, /SIGNING_SECRET/);
+  for (const credential of [randomSecret, embeddedPassword, hexSecret])
+    assert.ok(!JSON.stringify(findings).includes(credential));
 });
 
 test('only default credentials on a local host get the local-service exception', () => {
@@ -107,6 +134,32 @@ test('high-confidence token formats are reported anywhere, never with the full v
   assert.match(findings[0].message, /AWS access key id \(AKIA…\)/);
   // `--changed-since` also scans untracked files, so the message does not claim the file is committed.
   assert.ok(findings.every(({ message }) => message.endsWith('is stored in a project file.')));
+});
+
+test('only a matching Firebase Web client configuration makes its Google API key contextual', () => {
+  const key = 'AIza' + randomBody(35);
+  const secondaryKey = 'AIza' + randomBody(35).slice(1) + '9';
+  const config = {
+    apiKey: key,
+    authDomain: 'fixture-app.firebaseapp.com',
+    projectId: 'fixture-app',
+    appId: '1:12345:web:abcd',
+  };
+  const line = (value: object) => "VITE_APP_FIREBASE_CONFIG='" + JSON.stringify(value) + "'";
+  const [firebase, secondary] = checkSecrets('.env.production', line({ ...config, secondaryKey }));
+  assert.match(firebase.contextualReason ?? '', /Firebase Web/);
+  assert.equal(secondary.contextualReason, undefined);
+  assert.ok(!JSON.stringify([firebase, secondary]).includes(key));
+  const duplicates = checkSecrets('.env.production', line({ ...config, otherKey: key }));
+  assert.deepEqual(
+    duplicates.map(({ contextualReason }) => contextualReason),
+    [undefined, undefined],
+  );
+  assert.equal(
+    checkSecrets('.env.production', line({ ...config, authDomain: 'other.firebaseapp.com' }))[0].contextualReason,
+    undefined,
+  );
+  assert.equal(checkSecrets('.env.production', 'GOOGLE_API_KEY=' + key)[0].contextualReason, undefined);
 });
 
 test('sample tokens and private key headers without a body are not reported', () => {
@@ -225,16 +278,22 @@ function scanProject(context: TestContext, { files, track = [], ignore = '' }: S
 
 test('in a git repository only tracked env files are read; the output never holds the value', (context) => {
   const { run, report } = scanProject(context, {
-    files: { '.env': `JWT_SECRET=${realPassword}\n`, '.env.production': `API_KEY=${realPassword}\n` },
-    track: ['.env.production', 'a.ts', 'tsconfig.json'],
+    files: {
+      '.env': `JWT_SECRET=${realPassword}\n`,
+      '.env.production': `API_KEY=${realPassword}\n`,
+      '.env.example': 'AUTH_SECRET=' + randomBody(36),
+    },
+    track: ['.env.production', '.env.example', 'a.ts', 'tsconfig.json'],
     ignore: '.env\n',
   });
   const secrets = report.findings.filter((finding: LocatedFinding) => finding.ruleId === 'committed-secret');
   assert.deepEqual(
     secrets.map((finding: LocatedFinding) => finding.file),
-    ['.env.production'],
+    ['.env.example', '.env.production'],
   );
-  assert.ok(!run.stdout.includes(realPassword) && !run.stderr.includes(realPassword));
+  for (const output of [run.stdout, run.stderr]) {
+    assert.ok(!output.includes(realPassword) && !output.includes(randomBody(36)));
+  }
 });
 
 test('tracked provider tokens agree with the source scanner and are redacted', (context) => {

@@ -12,6 +12,8 @@ fixable: inline
 
 Request data that can arrive as an object is a Mongoose or MongoDB filter, a filter value or a `$where` expression. Contextual when applicable Express sanitizer registration is visible.
 
+A filter value can be cleared by a completed Joi or Zod string validation immediately before the query. The check must validate the original constant binding in a literal input object against a plain string field and stop execution on failure. Unchecked validation results and request-derived strings used in `$where` remain reportable.
+
 ## How to review or fix
 
 Fix: wrap the value in `$eq`.

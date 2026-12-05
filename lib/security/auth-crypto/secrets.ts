@@ -1,7 +1,9 @@
 // Credentials written into source: known token shapes, signing keys and named secret values.
 import { ts } from '../../performance/engine/compiler.js';
+import { symbolOf } from '../../shared/analysis/ast-semantics.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { hasProviderCredential } from '../provider-credentials.js';
+import { shannonEntropy } from '../credential-entropy.js';
 import {
   fileMentions,
   libraryInfo,
@@ -156,17 +158,6 @@ function characterClasses(value: string) {
   return [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((pattern) => pattern.test(value)).length;
 }
 
-function shannonEntropy(value: string) {
-  const counts = new Map<string, number>();
-  for (const character of value) counts.set(character, (counts.get(character) ?? 0) + 1);
-  let entropy = 0;
-  for (const count of counts.values()) {
-    const probability = count / value.length;
-    entropy -= probability * Math.log2(probability);
-  }
-  return entropy;
-}
-
 function hasSecretName(name: string) {
   const normalized = name.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
   return namedSecretSuffixes.some((suffix) => normalized.endsWith(suffix));
@@ -291,6 +282,65 @@ function isEnvFallback(node: Node): boolean {
   return false;
 }
 
+function isEnvValidationSnippet(literal: StringLiteralLike, context: SecurityRuleContext): boolean {
+  if (literal.text !== 'Env.schema.secret()') return false;
+  const field = literal.parent;
+  if (!ts.isPropertyAssignment(field) || !ts.isObjectLiteralExpression(field.parent)) return false;
+  const selection = field.parent.parent;
+  if (!ts.isElementAccessExpression(selection) || selection.expression !== field.parent) return false;
+  const variable = selection.parent;
+  if (!ts.isVariableDeclaration(variable) || !ts.isIdentifier(variable.name)) return false;
+  const declarations = variable.parent;
+  if (!ts.isVariableDeclarationList(declarations) || !(declarations.flags & ts.NodeFlags.Const)) return false;
+  const declaration = declarations.parent;
+  if (!ts.isVariableStatement(declaration) || !ts.isBlock(declaration.parent)) return false;
+  const statements = declaration.parent.statements;
+  const next = statements[statements.indexOf(declaration) + 1];
+  if (!next || !ts.isExpressionStatement(next) || !ts.isAwaitExpression(next.expression)) return false;
+  const call = next.expression.expression;
+  if (!ts.isCallExpression(call) || !ts.isPropertyAccessExpression(call.expression)) return false;
+  const { expression: receiver, name } = call.expression;
+  if (name.text !== 'defineEnvValidations' || !ts.isIdentifier(receiver)) return false;
+  const binding = context.checker.getSymbolAtLocation(receiver)?.valueDeclaration;
+  if (!binding || !ts.isVariableDeclaration(binding) || !(binding.parent.flags & ts.NodeFlags.Const)) return false;
+  const factory = binding.initializer && ts.isAwaitExpression(binding.initializer) && binding.initializer.expression;
+  if (!factory || !ts.isCallExpression(factory) || !ts.isPropertyAccessExpression(factory.expression)) return false;
+  if (
+    factory.expression.expression.kind !== ts.SyntaxKind.ThisKeyword ||
+    factory.expression.name.text !== 'createCodemods'
+  )
+    return false;
+  const [options] = call.arguments;
+  if (!options || !ts.isObjectLiteralExpression(options) || options.properties.length !== 1) return false;
+  const [variables] = options.properties;
+  if (!ts.isPropertyAssignment(variables) || propertyKeyName(variables.name) !== 'variables') return false;
+  if (!ts.isObjectLiteralExpression(variables.initializer) || variables.initializer.properties.length !== 1)
+    return false;
+  const [configured] = variables.initializer.properties;
+  const validation = context.checker.getSymbolAtLocation(variable.name);
+  if (
+    !validation ||
+    !ts.isPropertyAssignment(configured) ||
+    !ts.isIdentifier(configured.initializer) ||
+    context.checker.getSymbolAtLocation(configured.initializer) !== validation
+  )
+    return false;
+  const selectedValue = configured.initializer;
+  const declarationName = variable.name;
+  function usedElsewhere(node: Node): boolean {
+    if (
+      ts.isIdentifier(node) &&
+      node !== declarationName &&
+      node !== selectedValue &&
+      node.text === selectedValue.text &&
+      symbolOf(node, context.checker) === validation
+    )
+      return true;
+    return ts.forEachChild(node, usedElsewhere) ?? false;
+  }
+  return !usedElsewhere(declaration.parent);
+}
+
 function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleContext) {
   const value = literal.text;
   if (value.length < shortestNamedSecret || /\s/.test(value)) return;
@@ -303,6 +353,13 @@ function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleConte
   if (!deployableFallback && isPlaceholder(value, name)) return;
   if (characterClasses(value) < 2) return;
   if (isRepeatedCharacters(value)) return;
+  if (isEnvValidationSnippet(literal, context))
+    return context.report(
+      literal,
+      'hardcoded-secret',
+      'This string is passed to an environment schema generator.',
+      'Matches an environment-schema code generation pattern.',
+    );
   const strong = characterClasses(value) >= highEntropyClasses && shannonEntropy(value) >= highEntropyBits;
   if (strong) return context.report(literal, 'hardcoded-secret', message);
   context.report(literal, 'hardcoded-secret', message, lowEntropyReason);
