@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkGitlabCi, isGitlabCiFile } from '../../lib/security/files/gitlab-ci.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 
 const pipeline = '.gitlab-ci.yml';
 const sha = '0123456789abcdef0123456789abcdef01234567';
@@ -163,11 +164,13 @@ test('job images without a tag or on :latest are reported', () => {
 
 test('unparseable YAML and large adversarial scripts finish quickly', () => {
   assert.deepEqual(rules('build: [unclosed'), []);
-  const started = performance.now();
-  const longLine = `    - ${'eval '.repeat(40_000)}${'"'.repeat(20_000)}${'$CI_COMMIT_MESSAGE'.repeat(5_000)}`;
-  const flags = `    - sh -${'c'.repeat(100_000)}x`;
-  const nested = `    - ${'$('.repeat(50_000)}`;
-  const text = ['build:', '  script:', longLine, flags, nested, `    - ${'bash -c '.repeat(30_000)}`].join('\n');
-  checkGitlabCi(pipeline, text);
-  assert.ok(performance.now() - started < 1000, `took ${performance.now() - started} ms`);
+  assertLinearTime((scale) => {
+    const longLine = `    - ${'eval '.repeat(40_000 * scale)}${'"'.repeat(20_000 * scale)}${'$CI_COMMIT_MESSAGE'.repeat(5_000 * scale)}`;
+    const flags = `    - sh -${'c'.repeat(100_000 * scale)}x`;
+    const nested = `    - ${'$('.repeat(50_000 * scale)}`;
+    const text = ['build:', '  script:', longLine, flags, nested, `    - ${'bash -c '.repeat(30_000 * scale)}`].join(
+      '\n',
+    );
+    checkGitlabCi(pipeline, text);
+  });
 });

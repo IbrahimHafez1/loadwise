@@ -104,12 +104,11 @@ function tokenize(text: string): Token[] {
   let lineStart = 0;
   const push = (kind: Token['kind'], start: number, tokenText: string, literal = true) =>
     tokens.push({ kind, text: tokenText, literal, line, column: start - lineStart + 1 });
+  // Reads only up to `to`: searching for the next line break would read past a comment on a long
+  // line, and a line of many comments would be read once per comment.
   const skipLines = (from: number, to: number) => {
-    for (
-      let position = text.indexOf('\n', from);
-      position !== -1 && position < to;
-      position = text.indexOf('\n', position + 1)
-    ) {
+    for (let position = from; position < to; position++) {
+      if (text[position] !== '\n') continue;
       line++;
       lineStart = position + 1;
     }

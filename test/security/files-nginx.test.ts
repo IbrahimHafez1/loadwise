@@ -3,6 +3,7 @@ import test from 'node:test';
 import path from 'node:path';
 import { checkWebServerConfig, isWebServerConfig } from '../../lib/security/files/nginx.js';
 import { hasInfrastructureFiles, scanProjectFiles } from '../../lib/security/files/index.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { tempProject } from '../shared/temp-project.js';
 
 function rules(text: string) {
@@ -199,12 +200,22 @@ test('Apache directives are checked with their own grammar', () => {
 });
 
 test('large adversarial input is scanned in linear time', () => {
-  const started = performance.now();
-  checkWebServerConfig('{'.repeat(200_000) + '"'.repeat(1001) + '${'.repeat(100_000) + ' a'.repeat(100_000));
-  checkWebServerConfig('Header set '.repeat(50_000) + '\n<'.repeat(50_000) + '\n</x>'.repeat(50_000));
+  assertLinearTime((scale) =>
+    checkWebServerConfig(
+      '{'.repeat(200_000 * scale) + '"'.repeat(1001) + '${'.repeat(100_000 * scale) + ' a'.repeat(100_000 * scale),
+    ),
+  );
+  assertLinearTime((scale) =>
+    checkWebServerConfig(
+      'Header set '.repeat(50_000 * scale) + '\n<'.repeat(50_000 * scale) + '\n</x>'.repeat(50_000 * scale),
+    ),
+  );
   // Deep nesting with many directives inside: no check walks up the block chain per directive.
-  checkWebServerConfig('if ($http_origin) {'.repeat(5_000) + 'add_header a b; proxy_pass http://$host;'.repeat(5_000));
-  assert.ok(performance.now() - started < 1000);
+  assertLinearTime((scale) =>
+    checkWebServerConfig(
+      'if ($http_origin) {'.repeat(5_000 * scale) + 'add_header a b; proxy_pass http://$host;'.repeat(5_000 * scale),
+    ),
+  );
 });
 
 test('the project scan reads Nginx files and attaches the example', (context) => {

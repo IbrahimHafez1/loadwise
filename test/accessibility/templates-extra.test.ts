@@ -10,6 +10,7 @@ import { scanMarkupFiles } from '../../lib/accessibility/markup-files.js';
 import type { MarkupElement } from '../../lib/accessibility/markup.js';
 import { checkMarkup } from '../../lib/accessibility/rules.js';
 import { templateDocument } from '../../lib/accessibility/template-elements.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { checkTemplateFile } from './check-template-file.js';
 import { tempDirectory } from '../shared/temp-project.js';
 
@@ -63,10 +64,8 @@ test('thousands of unclosed elements parse with bounded nesting', () => {
 });
 
 test('unmatched braces and interpolation openers parse in linear time', () => {
-  const started = Date.now();
-  templateDocument('Many.svelte', '<p>' + '{ '.repeat(100_000) + '</p>', 'svelte');
-  templateDocument('many.html', '<p>' + '{{ x '.repeat(100_000) + '</p>', 'html');
-  assert.ok(Date.now() - started < 5000);
+  assertLinearTime((scale) => templateDocument('Many.svelte', '<p>' + '{ '.repeat(100_000 * scale) + '</p>', 'svelte'));
+  assertLinearTime((scale) => templateDocument('many.html', '<p>' + '{{ x '.repeat(100_000 * scale) + '</p>', 'html'));
 });
 
 test('sibling templateUrl lookups are read once per folder', (context) => {
