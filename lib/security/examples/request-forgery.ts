@@ -4,7 +4,7 @@ import type { RuleExamples } from '../types/rule-example.js';
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const examples: RuleExamples = {
   'open-redirect': [
-    "const next = String(req.query.next ?? '/');\nconst target = next.startsWith('/') && !next.startsWith('//') ? next : '/';\nres.redirect(target);",
+    "const next = String(req.query.next ?? '/');\nconst target = next.startsWith('/') && !next.startsWith('//') && !/[\\\\\\t\\r\\n]/.test(next) ? next : '/';\nres.redirect(target);",
     'Redirect only to paths on this site, or compare `new URL(next).host` with an allowlist before redirecting.',
   ],
   'path-traversal': [

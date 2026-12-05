@@ -1,5 +1,5 @@
 // Runs the test suite: `npm test` and each CI shard share this one list of test files.
-// Full-suite CI uses --ci-shard=I/N for stable file assignments. Other options, including Node's
+// Full-suite CI uses --ci-shard=I/N (or I,J/N) for stable file assignments. Other options, including Node's
 // --test-shard, are forwarded before the test files so Node parses them as options.
 
 import { spawnSync } from 'node:child_process';
@@ -104,29 +104,41 @@ function discoverTests(expand: boolean): string[] {
 }
 
 function ciShard(files: readonly string[], option: string): string[] {
-  const match = /^--ci-shard=([1-9]\d*)\/([1-9]\d*)$/.exec(option);
-  const index = Number(match?.[1]);
+  // A comma list such as 1,3/4 runs several shards in one Node process, so a runner covering two shards has no idle
+  // tail between them.
+  const match = /^--ci-shard=([1-9]\d*(?:,[1-9]\d*)*)\/([1-9]\d*)$/.exec(option);
+  const indexes = match?.[1].split(',').map(Number) ?? [];
   const count = Number(match?.[2]);
-  if (!Number.isSafeInteger(index) || !Number.isSafeInteger(count) || index > count) {
-    throw new Error('Expected --ci-shard=I/N with 1 <= I <= N.');
+  if (
+    !Number.isSafeInteger(count) ||
+    !indexes.length ||
+    indexes.some((index) => !Number.isSafeInteger(index) || index > count)
+  ) {
+    throw new Error('Expected --ci-shard=I/N or I,J/N with 1 <= I <= N.');
   }
+  const selectedBuckets = new Set(indexes.map((index) => index - 1));
   // Node's sorted round-robin assignment repeatedly groups expensive suites together. The known slow suites are
   // placed by weight, and hashing the name of every other suite spreads the small ones evenly while adding a file
   // preserves every existing suite's assignment.
-  const slowBuckets = slowSuiteBuckets(count);
-  return files.filter((file) => {
-    const name = path.relative('dist/test', file).split(path.sep).join('/').slice(0, -'.test.js'.length);
-    const bucket = slowBuckets.get(name) ?? createHash('sha256').update(name).digest().readUInt32BE() % count;
-    return bucket === index - 1;
-  });
+  const suites = files.map((file) => ({
+    file,
+    name: path.relative('dist/test', file).split(path.sep).join('/').slice(0, -'.test.js'.length),
+  }));
+  const slowBuckets = slowSuiteBuckets(count, new Set(suites.map(({ name }) => name)));
+  return suites
+    .filter(({ name }) => {
+      const bucket = slowBuckets.get(name) ?? createHash('sha256').update(name).digest().readUInt32BE() % count;
+      return selectedBuckets.has(bucket);
+    })
+    .map(({ file }) => file);
 }
 
-// Longest-processing-time assignment over the whole weight table, so a suite's shard never depends on which files
-// the caller selected.
-function slowSuiteBuckets(count: number): Map<string, number> {
-  const bySize = Object.entries(slowSuiteWeights).sort(
-    ([nameA, weightA], [nameB, weightB]) => weightB - weightA || nameA.localeCompare(nameB),
-  );
+// Longest-processing-time assignment over the weighted suites in the selection, so an explicit subset such as the
+// native-engine files is balanced too. Every shard of one CI job passes the same file list, so they agree on it.
+function slowSuiteBuckets(count: number, selected: ReadonlySet<string>): Map<string, number> {
+  const bySize = Object.entries(slowSuiteWeights)
+    .filter(([name]) => selected.has(name))
+    .sort(([nameA, weightA], [nameB, weightB]) => weightB - weightA || nameA.localeCompare(nameB));
   // More shards than slow suites leave the extra shards with hashed suites only.
   const loads = Array.from({ length: Math.min(count, bySize.length) }, () => 0);
   const buckets = new Map<string, number>();

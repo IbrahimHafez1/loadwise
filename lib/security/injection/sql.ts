@@ -7,7 +7,7 @@
 // tell.
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { analyzeFragment } from '../../performance/datastores/pg-fragments.js';
-import { operandsOf, isValidatedIdentifier } from '../pg-identifier-guards.js';
+import { operandsOf, isFixedMapLookup, isValidatedIdentifier } from '../pg-identifier-guards.js';
 import { declaredPropertyTypeImport } from '../bindings.js';
 import { isPrunedType } from '../taint/sanitizers.js';
 import { assignmentsTo } from '../taint/guards.js';
@@ -111,7 +111,7 @@ function isFixedPart(part: Expression, call: CallExpression, context: Placeholde
   if (analyzeFragment(part, checker) !== undefined || isPrunedType(part, checker)) return true;
   if (isPlaceholderList(part, call, context) || isSequelizeEscape(part, context)) return true;
   if (ts.isIdentifier(part) && isLiteralLoopElement(part, checker)) return true;
-  if (isFixedPrivateField(part, call, context)) return true;
+  if (isFixedPrivateField(part, call, context) || isFixedMapLookup(part, checker)) return true;
   return ts.isIdentifier(part) && isValidatedIdentifier(part, call, checker);
 }
 

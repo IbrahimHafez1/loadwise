@@ -1,0 +1,6 @@
+{
+  "name": "detection-maint-types",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}

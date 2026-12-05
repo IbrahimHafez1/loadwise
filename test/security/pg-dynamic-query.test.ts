@@ -133,6 +133,105 @@ test('an identifier validated by an anchored regex or literal allowlist before t
   assert.deepEqual(findings, []);
 });
 
+test('string-literal unions and read-only literal map lookups are fixed text; strings and numbers are not', () => {
+  const findings = lint(
+    [
+      "import type {Pool} from 'pg';",
+      "const TABLES = { people: 'users', sales: 'orders' };",
+      'export async function count(pool: Pool, table: "users" | "orders", key: string, id: number, name: string) {',
+      '  await pool.query(`SELECT count(*) FROM ${table}`);',
+      "  await pool.query(`SELECT count(*) FROM ${TABLES[key] ?? 'users'}`);",
+      '  const chosen = TABLES[key];',
+      '  await pool.query(`SELECT count(*) FROM ${chosen}`);',
+      '  await pool.query(`SELECT count(*) FROM ${name}`);',
+      '  await pool.query(`SELECT count(*) FROM users WHERE id = ${id}`);',
+      '}',
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map((item) => [item.ruleId, item.line]),
+    [8, 9].map((line) => ['pg-dynamic-query-text', line]),
+  );
+});
+
+test('a decorated or reassigned literal-union parameter keeps the finding', () => {
+  const findings = lint(
+    [
+      "import type {Pool} from 'pg';",
+      'declare function Query(name: string): ParameterDecorator;',
+      'export class Orders {',
+      "  async list(pool: Pool, @Query('sort') sort: 'asc' | 'desc') {",
+      '    await pool.query(`SELECT id FROM orders ORDER BY id ${sort}`);',
+      '  }',
+      '}',
+      "export async function count(pool: Pool, table: 'users' | 'orders', raw: string) {",
+      '  table = raw as any;',
+      '  await pool.query(`SELECT count(*) FROM ${table}`);',
+      '}',
+    ].join('\n'),
+    files,
+  );
+  assert.deepEqual(
+    findings.map((item) => [item.ruleId, item.line]),
+    [5, 10].map((line) => ['pg-dynamic-query-text', line]),
+  );
+});
+
+test('a lookup table published through an export or an object keeps the finding', () => {
+  for (const publish of [
+    'export { TABLES };',
+    'export { TABLES as tables };',
+    'export default TABLES;',
+    'module.exports = { TABLES };',
+    'export const registry = { TABLES };',
+  ]) {
+    const findings = lint(
+      [
+        "import type {Pool} from 'pg';",
+        "const TABLES = { people: 'users', sales: 'orders' };",
+        publish,
+        'export async function count(pool: Pool, key: string) {',
+        "  await pool.query(`SELECT count(*) FROM ${TABLES[key] ?? 'users'}`);",
+        '}',
+      ].join('\n'),
+      files,
+    );
+    assert.deepEqual(
+      findings.map((item) => [item.ruleId, item.line]),
+      [['pg-dynamic-query-text', 5]],
+      publish,
+    );
+  }
+});
+
+test('a parenthesized, non-null, destructuring or for-of write to the lookup table keeps the finding', () => {
+  for (const write of [
+    "(TABLES[key]) = 'x';",
+    "TABLES[key]! = 'x';",
+    "[TABLES[key]] = ['x'];",
+    "for (TABLES[key] of ['x']) break;",
+    'delete (TABLES[key]);',
+  ]) {
+    const findings = lint(
+      [
+        "import type {Pool} from 'pg';",
+        "const TABLES = { people: 'users', sales: 'orders' };",
+        'export async function count(pool: Pool, key: string) {',
+        `  ${write}`,
+        "  await pool.query(`SELECT count(*) FROM ${TABLES[key] ?? 'users'}`);",
+        '}',
+      ].join('\n'),
+      files,
+    );
+    assert.deepEqual(
+      findings.map((item) => [item.ruleId, item.line]),
+      [['pg-dynamic-query-text', 5]],
+      write,
+    );
+  }
+});
+
 test('a guard that is unanchored, open, non-dominating or bypassed keeps the dynamic text finding', () => {
   const findings = lint(
     [

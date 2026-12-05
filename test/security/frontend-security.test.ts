@@ -6,6 +6,9 @@ import { createAnalyzer } from '../../lib/security/analyze.js';
 import * as frontend from '../../lib/security/exposure/frontend-security.js';
 import type { ProgramAdapter } from '../../lib/shared/types.js';
 import type { LocatedFinding } from '../types/security.js';
+import path from 'node:path';
+import { main as securityMain } from '../../lib/security/cli.js';
+import { tempProject } from '../shared/temp-project.js';
 
 const probe = {
   checks: {
@@ -181,6 +184,37 @@ test('react-dangerously-set-inner-html: sanitized, static, JSON-LD and non-React
   const notReact =
     'declare const props: { html: string };\nexport const V = () => <div dangerouslySetInnerHTML={{ __html: props.html }} />;';
   assert.equal(findingsOf('react-dangerously-set-inner-html', notReact, {}, 'view.tsx').length, 0);
+});
+
+test('react-dangerously-set-inner-html: a destructured prop of an arrow component is a runtime value', () => {
+  const header = "import * as React from 'react';\n";
+  for (const view of [
+    'export const View = ({ html }: { html: string }) => <div dangerouslySetInnerHTML={{ __html: html }} />;',
+    'export const View = function ({ html }: { html: string }) { return <div dangerouslySetInnerHTML={{ __html: html }} />; };',
+  ]) {
+    const found = findingsOf('react-dangerously-set-inner-html', header + view, stubs.react, 'view.tsx');
+    assert.equal(found.length, 1, view);
+    assert.ok(found[0].contextualReason, view);
+  }
+});
+
+test('react-dangerously-set-inner-html: untyped automatic-runtime JSX counts as React when the project depends on it', async (context) => {
+  const view =
+    'export const View = ({ html }: { html: string }) => <div dangerouslySetInnerHTML={{ __html: html }} />;\n';
+  const tsconfig = JSON.stringify({ compilerOptions: { jsx: 'react-jsx', strict: false, noEmit: true } });
+  const output = context.mock.method(console, 'log', () => {});
+  const scan = async (manifest: object) => {
+    const project = tempProject(
+      context,
+      { 'package.json': JSON.stringify(manifest), 'tsconfig.json': tsconfig, 'view.tsx': view },
+      { prefix: 'loadwise-app-' },
+    );
+    await securityMain(['--json', '--include-contextual', path.join(project, 'view.tsx')]);
+    const { findings } = JSON.parse(String(output.mock.calls.at(-1)?.arguments[0]));
+    return findings.filter((finding: LocatedFinding) => finding.ruleId === 'react-dangerously-set-inner-html').length;
+  };
+  assert.equal(await scan({ private: true, dependencies: { react: '^18.3.0' } }), 1);
+  assert.equal(await scan({ private: true, dependencies: { 'solid-js': '^1.8.0' } }), 0);
 });
 
 const angularClass = (body: string) =>

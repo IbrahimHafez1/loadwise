@@ -7,6 +7,7 @@ import { isLiteralList } from '../pg-identifier-guards.js';
 import { isGuardedByCondition, isReassigned } from '../taint/guards.js';
 import { argumentValidations } from '../taint/summaries.js';
 import { isUrlConstructor } from '../taint/url-parts.js';
+import { memberChain, passesChainOwner, samePath } from './member-chain.js';
 import type {
   CallExpression,
   Expression,
@@ -582,11 +583,24 @@ function isAllowedOriginPrefix(sink: Node, expression: Expression, checker: Chec
 // the path.
 const redirectSeparators = /[\\\t\r\n]/;
 
+// A guard reads the redirect target when it names the same const or parameter, or the same property
+// chain on a root that nothing reassigns, writes a property of or hands to a call before the redirect.
+function targetMatcher(sink: Node, expression: Expression, checker: CheckerAdapter) {
+  const target = stableIdentifier(expression, sink, checker);
+  if (target) return (node: Expression) => sameValue(node, target, checker);
+  const chain = memberChain(expression);
+  const root = chain && stableIdentifier(chain.root, sink, checker, true);
+  if (!chain || !root || passesChainOwner(scopeOf(sink), chain, (node) => sameValue(node, root, checker))) return;
+  return (node: Expression) => {
+    const candidate = memberChain(node);
+    return !!candidate && samePath(candidate.path, chain.path) && sameValue(candidate.root, root, checker);
+  };
+}
+
 function isRelativeRedirect(sink: Node, expression: Expression, context: SecurityRuleContext): boolean {
   const { checker } = context;
-  const target = stableIdentifier(expression, sink, checker);
-  if (!target) return false;
-  const matches = (node: Expression) => sameValue(node, target, checker);
+  const matches = targetMatcher(sink, expression, checker);
+  if (!matches) return false;
   if (isGuardedByCondition(sink, (condition, truth) => checkedAgainstLiteral(condition, truth, matches, checker))) {
     return true;
   }
