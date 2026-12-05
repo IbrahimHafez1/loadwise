@@ -30,10 +30,12 @@ const apacheDirectives = new Set(['options', 'servertokens', 'sslprotocol', 'hea
 const apacheHeaderActions = new Set(['set', 'add', 'append', 'merge']);
 const originVariable = /^\$\{?http_origin\}?$/i;
 // Origin regex checks: an alternative starting at the scheme cannot match inside another origin,
-// and `.*` or `.+` followed by a name character lets any prefix complete the host (`evilexample.com`).
+// and a `.*` or `.+` not followed by `\.` lets any text complete the host (`evilexample.com`,
+// or every origin for `^https://.*$`). A leading inline option such as `(?i)` is skipped.
+const inlineOptions = /^\(\?[a-z]+\)/i;
 const startsWithScheme = /^\(?https?/i;
 const endAnchor = /(?<!\\)\$$/;
-const hostWildcard = /(?<!\\)\.[*+][\w-]/;
+const hostWildcard = /(?<!\\)\.[*+](?!\\\.)/;
 // Map entries that configure the map instead of matching a value.
 const mapParameters = new Set(['hostnames', 'volatile', 'include']);
 
@@ -120,7 +122,8 @@ class NginxReader {
     this.beginWord(index);
     let cursor = index + 1;
     for (; cursor < this.text.length && this.text[cursor] !== quote; cursor++) {
-      if (this.text[cursor] === '\\' && cursor + 1 < this.text.length) cursor++;
+      // Nginx drops the backslash only before a quote or a backslash; regexes keep `\.` as written.
+      if (this.text[cursor] === '\\' && (this.text[cursor + 1] === quote || this.text[cursor + 1] === '\\')) cursor++;
       if (this.text[cursor] === '\n') this.newLine(cursor);
       this.word += this.text[cursor];
     }
@@ -271,7 +274,7 @@ function regexBranches(regex: string, unwrap = true): string[] {
 // True when every alternative ends with `$` and starts with `^` or a scheme, with no `.*` running
 // into a host name, so `evil-example.com` and `example.com.evil.net` cannot match.
 function isAnchoredOriginRegex(regex: string): boolean {
-  return regexBranches(regex).every(
+  return regexBranches(regex.replace(inlineOptions, '')).every(
     (branch) =>
       (branch.startsWith('^') || startsWithScheme.test(branch)) && endAnchor.test(branch) && !hostWildcard.test(branch),
   );
@@ -303,7 +306,7 @@ function classifyOriginMap(map: Directive, variables: OriginVariables) {
     return name === 'default' || (regex !== undefined && !isAnchoredOriginRegex(regex));
   });
   const values = unlisted.flatMap(({ args }) => args);
-  if (values.some((value) => /\$\{?http_origin\b/i.test(value))) variables.reflecting.add(target);
+  if (values.some((value) => originVariable.test(value))) variables.reflecting.add(target);
   else if (values.every((value) => value === '' || value === '0')) variables.trusted.add(target);
 }
 
@@ -325,20 +328,34 @@ interface FlagValues {
 // trusted variable, and blocks holding an `if` that returns for every other origin. A variable
 // set inside such a block becomes trusted. A value it is also set to elsewhere reaches every origin,
 // so a test that this value (or, for a plain test, any value but empty and 0) passes is not
-// trusted. Document order reaches each block before its children.
+// trusted. A `set` in an outer block runs before a nested `if` wherever it is written, so the
+// values a first pass finds are applied again in a second one.
 function listedOriginBlocks(directives: readonly Directive[], variables: OriginVariables): Set<Directive | undefined> {
-  const blocks = new Set<Directive | undefined>();
-  const elsewhere: FlagValues = { values: new Map(), truthy: new Set() };
+  const guarded = new Set<Directive | undefined>();
   for (const directive of directives) {
     const words = directive.name === 'if' ? conditionWords(directive.args) : [];
     const returns = directive.children.some(({ name }) => name === 'return');
-    if (returns && testsListedOrigins(words, true)) blocks.add(directive.parent);
+    if (returns && testsListedOrigins(words, true)) guarded.add(directive.parent);
   }
+  const first = flagPass(directives, variables, guarded, { values: new Map(), truthy: new Set() });
+  return flagPass(directives, variables, guarded, first.elsewhere).blocks;
+}
+
+// One pass in document order, which reaches each block before its children.
+function flagPass(
+  directives: readonly Directive[],
+  variables: OriginVariables,
+  guarded: ReadonlySet<Directive | undefined>,
+  known: FlagValues,
+): { blocks: Set<Directive | undefined>; elsewhere: FlagValues } {
+  const blocks = new Set(guarded);
+  const elsewhere: FlagValues = { values: new Map(), truthy: new Set() };
   for (const directive of directives) {
     const inListed = blocks.has(directive.parent);
     const words = directive.name === 'if' ? conditionWords(directive.args) : [];
     const tested = variableName(words[0] ?? '') ?? '';
-    const testsTrusted = variables.trusted.has(tested) && !passesElsewhere(words, elsewhere);
+    const testsTrusted =
+      variables.trusted.has(tested) && !passesElsewhere(words, known) && !passesElsewhere(words, elsewhere);
     if (inListed || testsListedOrigins(words, false) || testsTrusted) blocks.add(directive);
     const flag = directive.name === 'set' ? variableName(directive.args[0] ?? '') : undefined;
     const value = directive.args[1] ?? '';
@@ -348,7 +365,7 @@ function listedOriginBlocks(directives: readonly Directive[], variables: OriginV
       if (value !== '' && value !== '0') elsewhere.truthy.add(flag);
     }
   }
-  return blocks;
+  return { blocks, elsewhere };
 }
 
 function nginxHeaderFindings(directives: readonly Directive[]): FileFinding[] {

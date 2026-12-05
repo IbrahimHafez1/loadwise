@@ -160,9 +160,36 @@ test('a reflected origin counts as validated only behind an exact or anchored or
     `  if ($cors) { ${credentialed('$http_origin')} }`,
     '}',
   ].join('\n');
-  reported.push(truthyDefault);
+  // The same default written after the location still runs first, in the server block.
+  const truthyDefaultAfter = [
+    'server {',
+    '  location / {',
+    '    if ($http_origin ~* "^https://app\\.example\\.com$") { set $cors "true"; }',
+    `    if ($cors) { ${credentialed('$http_origin')} }`,
+    '  }',
+    '  set $cors "false";',
+    '}',
+  ].join('\n');
+  // Wildcards that end the host or the pattern accept every origin.
+  const everyOrigin = [
+    `location /a { if ($http_origin ~* "^https?://.*$") { ${credentialed('$http_origin')} } }`,
+    `location /b { if ($http_origin ~* "^https://.*(example\\.com)$") { ${credentialed('$http_origin')} } }`,
+    `map $http_origin $any { default ""; "~^https://.+$" $http_origin; }\nserver { ${credentialed('$any')} }`,
+  ];
+  reported.push(truthyDefault, truthyDefaultAfter, ...everyOrigin);
   for (const text of reported) assert.equal(rules(text).length, 1, text);
   assert.deepEqual(rules(truthyDefault.replace('if ($cors)', 'if ($cors = "true")')), []);
+  // An inline option before the anchor, and a map value that cannot equal an origin.
+  assert.deepEqual(
+    rules(
+      `location /a { if ($http_origin ~ "(?i)^https://app\\.example\\.com$") { ${credentialed('$http_origin')} } }`,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    rules(`map $http_origin $tagged { default "x-$http_origin"; }\nserver { ${credentialed('$tagged')} }`),
+    [],
+  );
   const validated = [
     `location /a { if ($http_origin = "https://app.example.com") { ${credentialed('$http_origin')} } }`,
     `location /b { if ($http_origin ~* (^https?://([^/]+\\.)*(one|two)\\.com$)) { ${credentialed('$http_origin')} } }`,

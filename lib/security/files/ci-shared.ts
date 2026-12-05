@@ -165,9 +165,24 @@ const commandEnd = new Set([';', '&', '|', ')']);
 const wordEnd = new Set([' ', '\t', ';', '&', '|', '<', '>', '(', ')']);
 const lookBehind = 32;
 const printsArguments = /^\s*(?:echo|printf)(?=\s|$)/;
+const quotingPrintf = /^\s*printf\s+(?:-v\b|["']?[^"'\s]*%q)/;
+// The descriptor before `>`: 2> and other numbered streams leave standard output in place.
+const otherStream = /[02-9]/;
 
 function isUnquoted(states: Uint8Array, index: number): boolean {
   return states[index] === unquoted;
+}
+
+// True when a substitution's command prints its arguments as they are to its output: echo or
+// printf, but not `printf '%q'`, which quotes them as one word, `printf -v`, which assigns them,
+// or a command that redirects its standard output elsewhere.
+function printsTextOut(command: string, states: Uint8Array): boolean {
+  if (!printsArguments.test(command) || quotingPrintf.test(command)) return false;
+  for (let index = 0; index < command.length; index++) {
+    if (command[index] === '>' && isUnquoted(states, index) && !otherStream.test(command[index - 1] ?? ''))
+      return false;
+  }
+  return true;
 }
 
 // `eval` must start a command; inside an echo or a string it is just a word.
@@ -229,7 +244,9 @@ function shellInjections(line: string, untrustedVariable: RegExp): ShellInjectio
     for (; nextSubstitution < substitutions.length && substitutions[nextSubstitution].end <= end; nextSubstitution++) {
       const { start: innerStart, end: innerEnd } = substitutions[nextSubstitution];
       const inner = line.slice(innerStart, innerEnd);
-      if (printsArguments.test(inner)) expandedVariables(inner, innerStart, untrustedVariable).forEach(add);
+      const innerStates = quoteStates(inner);
+      if (printsTextOut(inner, innerStates))
+        expandedVariables(inner, innerStart, untrustedVariable, innerStates).forEach(add);
     }
     // Later sinks inside the same command are already covered, which keeps the scan linear.
     sinks.lastIndex = Math.max(sinks.lastIndex, end);

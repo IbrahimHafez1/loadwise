@@ -97,6 +97,12 @@ test('echo and printf substitutions carry untrusted text into eval and inline co
   assert.deepEqual(sinks(`eval "$(printf '%s' '$CI_COMMIT_MESSAGE')"`), []);
   assert.deepEqual(sinks('sh -c "make" "$(echo $CI_COMMIT_MESSAGE)"'), []);
   assert.deepEqual(sinks('echo "$(echo $CI_COMMIT_MESSAGE)"; eval "$DEPLOY"'), []);
+  // Output quoted as one word, assigned, or sent elsewhere never reaches eval as code.
+  assert.deepEqual(sinks(`eval "deploy $(printf '%q' "$CI_COMMIT_MESSAGE")"`), []);
+  assert.deepEqual(sinks(`eval "$(printf -v msg '%s' "$CI_COMMIT_MESSAGE")"`), []);
+  assert.deepEqual(sinks(`eval "$(printf '%s' "$CI_COMMIT_MESSAGE" >/dev/null)"`), []);
+  assert.deepEqual(sinks('eval "$(echo $CI_COMMIT_MESSAGE &> log.txt)"'), []);
+  assert.deepEqual(sinks('eval "$(echo $CI_COMMIT_MESSAGE 2>/dev/null)"'), ['eval:CI_COMMIT_MESSAGE']);
   assertLinearTime((scale) =>
     checkGitlabCi(
       pipeline,
