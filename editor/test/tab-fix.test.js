@@ -11,7 +11,11 @@ function fixture() {
   const disposable = { dispose() {} };
   const position = { line: 4, character: 9 };
   const editor = {
-    document: { uri: { scheme: 'file' }, version: 1 },
+    document: {
+      uri: { scheme: 'file' },
+      version: 1,
+      lineAt: (line) => ({ range: { start: { line, character: 0 }, end: { line, character: 45 } } }),
+    },
     selections: [{ isEmpty: true, active: position }],
   };
   const problem = { source: 'loadwise perf', code: { value: 'sample' }, range: { start: position, end: position } };
@@ -103,8 +107,15 @@ test('Tab runs the existing Quick Fix command', async () => {
 });
 
 test('competing fixes leave Tab alone', async () => {
-  const { vscode, handlers, context, ready, action } = fixture();
-  vscode.actions = [action, { ...action, edit: {} }];
+  const { vscode, handlers, context, ready, action, editor, requests } = fixture();
+  const [first] = vscode.languages.getDiagnostics();
+  const otherPosition = { line: 4, character: 39 };
+  vscode.languages.getDiagnostics = () => [
+    first,
+    { ...first, code: 'another', range: { start: otherPosition, end: otherPosition } },
+  ];
+  vscode.actions = [action, { ...action, title: 'Apply fix: another', edit: {} }];
   await handlers.get('selection')();
   assert.equal(context.get(ready), false);
+  assert.deepEqual(requests.at(-1)[2], editor.document.lineAt(4).range);
 });

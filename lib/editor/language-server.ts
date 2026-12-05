@@ -29,7 +29,7 @@ import type {
   WorkDoneProgressServerReporter,
   WorkspaceFolder,
 } from 'vscode-languageserver/node';
-import { applyFixAction, codeActions, codeLenses, commands, fixAllKind } from './actions.js';
+import { codeActions, codeLenses, commands, fixAllKind } from './actions.js';
 import { buildDiagnostics, findingFixIsApplied, hoverFor, inlayHints } from './diagnostics.js';
 import { inlineFix, suggestFix } from './inline-fix.js';
 import { createDismissals } from './dismissals.js';
@@ -717,16 +717,8 @@ function startServer(connection: Connection): void {
     if (!folder || settingsFor(folder).inlineRecommendations === false) return [];
     const document = documentFor(findings[0].filename);
     if (!document) return [];
-    const workspace = fixWorkspace();
-    const canApplyWithTab =
-      settingsFor(folder).tabAutofix === true
-        ? (entry: PublishedFinding) => {
-            if (!entry.anchor.fix) return false;
-            const action = applyFixAction(entry, entry.anchor.fix, workspace);
-            return Boolean(action.edit || action.command?.command === commands.applyFix);
-          }
-        : undefined;
-    return inlayHints(document, findings, range, folder.root, canApplyWithTab);
+    const tabAutofix = !document.isDirty && settingsFor(folder).tabAutofix === true;
+    return inlayHints(document, findings, range, folder.root, tabAutofix);
   });
   function completionFix({ textDocument, position }: TextDocumentPositionParams) {
     const open = documents.get(textDocument.uri);

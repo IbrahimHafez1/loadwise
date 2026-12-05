@@ -585,11 +585,12 @@ function currentIssueRange(
   if (column >= 1) return sourceRange({ line, column }, document);
 }
 
-function fixLabel(fixes: readonly PublishedFinding[], canApplyWithTab?: (entry: PublishedFinding) => boolean): string {
+function fixLabel(fixes: readonly PublishedFinding[], tabAutofix: boolean): string {
   if (!fixes.length) return 'Manual';
   if (fixes.length !== 1) return 'Quick Fix';
   const [entry] = fixes;
-  if (canApplyWithTab?.(entry)) return entry.anchor.fix?.requiresExplicitSelection ? 'Tab to review' : 'Tab to fix';
+  // The extension verifies the actual Quick Fix before taking over Tab.
+  if (tabAutofix) return entry.anchor.fix?.requiresExplicitSelection ? 'Tab to review' : 'Tab to fix';
   return entry.anchor.fix?.requiresReview ? 'Review fix' : 'Quick Fix';
 }
 
@@ -598,7 +599,7 @@ function inlayHints(
   entries: readonly PublishedFinding[],
   visible: Range,
   root: string,
-  canApplyWithTab?: (entry: PublishedFinding) => boolean,
+  tabAutofix = false,
 ): InlayHint[] {
   const byLine = new Map<
     number,
@@ -629,7 +630,7 @@ function inlayHints(
     .sort((left, right) => left.position.line - right.position.line)
     .map(({ position, text, sections, fixes }) => ({
       position,
-      label: recommendationLabel(fixLabel(fixes, canApplyWithTab), text, sections.size - 1),
+      label: recommendationLabel(fixLabel(fixes, tabAutofix), text, sections.size - 1),
       paddingLeft: true,
       paddingRight: true,
       tooltip: { kind: 'markdown', value: [...sections].join('\n\n---\n\n') },
