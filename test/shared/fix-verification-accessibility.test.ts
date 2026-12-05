@@ -7,3 +7,10 @@ for (const { ruleId, files, policy, todo } of accessibilityCases) {
     verifyFix({ pillar: 'accessibility', ruleId, files, policy }),
   );
 }
+
+test('a reviewed correction to a quoted JSX role compiles and removes its finding', () =>
+  verifyFix({
+    pillar: 'accessibility',
+    ruleId: 'a11y-invalid-aria',
+    files: { 'App.tsx': 'export const view = <div role="buton" />;\n' },
+  }));
