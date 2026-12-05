@@ -19,7 +19,7 @@ description: "Commands, shared flags, exit codes, fixes, dismissals and changed-
 
 Use `loadwise check --review` to save a local report and print a handoff you can share with a coding agent. See [Using Loadwise with an active coding agent](/ai-agents#using-loadwise-with-an-active-coding-agent).
 
-Text output names the checker on each summary. A scan with multiple checkers ends with the total number of findings shown. An incomplete scan labels this total as partial.
+Text output names the checker on each summary. When multiple checkers report findings, the final line totals the findings shown after baseline and contextual filtering. An incomplete scan labels this total as partial. With `--write-baseline`, the output contains per-checker baseline write counts instead.
 
 For crash reporting, use the global option `npx loadwise --report-crashes check`. See the [security and data handling policy](https://github.com/IbrahimHafez1/loadwise/blob/main/SECURITY.md#scope) and the reporting details below.
 
