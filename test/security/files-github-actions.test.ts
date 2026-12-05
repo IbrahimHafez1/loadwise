@@ -154,6 +154,7 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     "${{ !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]' }}",
     "github.event.workflow_run.event == 'push'",
     "github.event_name == 'push'",
+    "${{ (github.event_name == 'push') && always() }}",
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['contextual'], condition);
     assert.deepEqual(contextual(guarded('', condition)), ['contextual'], condition);
@@ -166,6 +167,8 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     '${{ !github.event.pull_request.head.repo.fork == false }}',
     "${{ contains('github.event.pull_request.head.repo.fork == false', 'fork') }}",
     "${{ contains('false', github.event.pull_request.head.repo.full_name == github.repository) }}",
+    '${{ (github.event.pull_request.head.repo.fork == false) == false }}',
+    '${{ github.event.pull_request.head.repo.fork == false == false }}',
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['normal'], condition);
   }
@@ -373,6 +376,7 @@ test('case-insensitive, bracketed and serialized event text is reported', () => 
     '      - run: echo "${{ github.event.workflow_run.head_repository.default_branch }}"',
     '      - run: echo "${{ github.event.head_commit.committer.name }} ${{ github.event.commits[0].committer.email }}"',
     "      - run: echo '${{ toJSON(github.event.commits[0]) }}'",
+    "      - run: echo '${{ toJSON(github.event.workflow_run.head_commit) }}'",
   );
   assert.deepEqual(rules(forkRepository), [
     'github-actions-script-injection:6',
@@ -382,6 +386,7 @@ test('case-insensitive, bracketed and serialized event text is reported', () => 
     'github-actions-script-injection:11',
     'github-actions-script-injection:11',
     'github-actions-script-injection:12',
+    'github-actions-script-injection:13',
   ]);
 });
 
@@ -414,6 +419,87 @@ test('a script reached through a YAML alias and case-variant input names are che
     '          Ref: ${{ github.event.pull_request.head.sha }}',
   ].join('\n');
   assert.deepEqual(rules(checkout), ['github-actions-pull-request-target-checkout:8']);
+  const aliasedTrigger = [
+    'env:',
+    '  TRIGGER: &trigger pull_request_target',
+    'on: *trigger',
+    ...checkout.split('\n').slice(1),
+  ];
+  assert.deepEqual(rules(aliasedTrigger.join('\n')), ['github-actions-pull-request-target-checkout:10']);
+});
+
+test('aliased uses values and checkout inputs are checked and reported at the alias', () => {
+  const text = [
+    'on: pull_request_target',
+    'env:',
+    '  ACTION: &action someone/deploy@main',
+    '  CHECKOUT: &checkout actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    '  HEAD: &head ${{ github.event.pull_request.head.sha }}',
+    'jobs:',
+    '  build:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: *action',
+    '      - uses: *checkout',
+    '        with:',
+    '          ref: *head',
+  ].join('\n');
+  assert.deepEqual(rules(text), [
+    'github-actions-unpinned-action:10',
+    'github-actions-pull-request-target-checkout:13',
+  ]);
+  const aliasedInputs = [
+    'on: pull_request_target',
+    'jobs:',
+    '  build:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    `      - uses: ${pinnedCheckout}`,
+    '        with: &inputs',
+    '          ref: ${{ github.event.pull_request.head.sha }}',
+    `      - uses: ${pinnedCheckout}`,
+    '        with: *inputs',
+  ].join('\n');
+  assert.deepEqual(rules(aliasedInputs), [
+    'github-actions-pull-request-target-checkout:8',
+    'github-actions-pull-request-target-checkout:10',
+  ]);
+});
+
+test('a checkout of a literal pull request ref under pull_request_target is reported', () => {
+  const checkout = (ref: string) =>
+    [
+      'on: pull_request_target',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${pinnedCheckout}`,
+      '        with:',
+      `          ref: ${ref}`,
+    ].join('\n');
+  assert.deepEqual(rules(checkout('pull/123/head')), ['github-actions-pull-request-target-checkout:8']);
+  assert.deepEqual(rules(checkout('pull/123/merge')), ['github-actions-pull-request-target-checkout:8']);
+  assert.deepEqual(rules(checkout('feature/pull/123/head-start')), []);
+});
+
+test("a quoted '}}' inside an expression does not end it", () => {
+  const text = runStep(
+    '      - run: echo "${{ contains(github.event.issue.title, \'}}\') && github.event.issue.body }}"',
+    '      - run: echo "${{ format(\'{0}}}\', github.sha) }}"',
+    "      - run: echo \"${{ format('it''s }}', github.event.issue.body) }}\"",
+  );
+  assert.deepEqual(rules(text), ['github-actions-script-injection:6', 'github-actions-script-injection:8']);
+});
+
+test('many unterminated string literals in expressions do not make the scan quadratic', () => {
+  assertLinearTime((scale) => {
+    const script = Array.from({ length: 20_000 * scale }, () => "          echo ${{ 'x").join('\n');
+    assert.deepEqual(rules(runStep('      - run: |', script)), []);
+  });
+  assertLinearTime((scale) => {
+    assert.deepEqual(rules(runStep(`      - run: echo "\${{{{${"''".repeat(20_000 * scale)}"`)), []);
+  }, 'repeated quotes');
 });
 
 test('env values set from event text are reported when the script expands them', () => {
@@ -446,6 +532,20 @@ test('env values set from event text are reported when the script expands them',
   );
   assert.match(findings[0].message, /env\.TITLE.*set from `github\.event\.issue\.title`/);
   assert.match(findings[1].message, /env\.COPY.*set from `github\.event\.comment\.body`/);
+});
+
+test('an env value set from event text and evaluated by eval or sh -c is reported', () => {
+  const text = runStep(
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    '          SAFE: ${{ github.event.issue.number }}',
+    '        run: |',
+    '          echo "$TITLE"',
+    '          eval "$TITLE"',
+    '          bash -c "${TITLE}"',
+    '          eval "$SAFE"',
+  );
+  assert.deepEqual(rules(text), ['github-actions-script-injection:11', 'github-actions-script-injection:12']);
 });
 
 test('a duplicate key does not hide the findings of the rest of the workflow', () => {
