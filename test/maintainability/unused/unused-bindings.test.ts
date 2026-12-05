@@ -125,6 +125,36 @@ test('an import hidden by a parameter or local of the same name is unused', () =
   ]);
 });
 
+test('a var in a nested block hides the import from its whole function body', () => {
+  const text = [
+    "import { format, inspect } from 'x';",
+    'export function a(flag: boolean) { if (flag) { var format = 1; } return format; }',
+    'export function b(list: number[]) { for (var inspect of list) void inspect; return inspect; }',
+  ].join('\n');
+  assert.deepEqual(
+    scan(text).findings.map((finding) => [finding.ruleId, finding.line, finding.column]),
+    [
+      ['unused-import', 1, 10],
+      ['unused-import', 1, 18],
+    ],
+  );
+});
+
+test('a var stays inside its own function, and a block let inside its block', () => {
+  const text = [
+    "import { format, inspect, join, stamp } from 'x';",
+    'export function a() {',
+    '  function inner() { if (format) { var format = 1; } return format; }',
+    '  return format(inner());',
+    '}',
+    // Parameter initializers run before the body's `var` exists, so they read the import.
+    'export function b(value = inspect()) { if (value) { var inspect = 1; } return inspect; }',
+    'export function c(flag: boolean) { if (flag) { let join = 1; void join; } return join(); }',
+    'export function d() { const run = () => { var stamp = 1; return stamp; }; return stamp(run()); }',
+  ].join('\n');
+  assert.deepEqual(names(text), []);
+});
+
 test('a JSX attribute name is not a read of the import with the same name', () => {
   const text = ["import { label } from 'x';", 'export const view = <input label="name" />;'].join('\n');
   assert.deepEqual(names(text, 'view.tsx', { jsx: ts.JsxEmit.ReactJSX }), ['unused-import:label']);
@@ -325,6 +355,30 @@ test('--fix --only with two ids of one import applies once and reports the secon
   assert.equal(run.status, 0, run.stderr + run.stdout);
   assert.doesNotMatch(run.stdout, /changed since the scan/);
   assert.equal(fs.readFileSync(file, 'utf8'), "import { c } from 'x';\nexport const v = c;\n");
+});
+
+test('fixing an unused import keeps a sibling that only the configured JSX factory reads', (context) => {
+  const root = tempDirectory(context, 'unused-bindings-jsx-factory-');
+  fs.writeFileSync(path.join(root, 'package.json'), '{"type":"module"}');
+  fs.writeFileSync(
+    path.join(root, 'tsconfig.json'),
+    '{"compilerOptions":{"jsx":"react","jsxFactory":"h","module":"esnext","target":"es2022"}}',
+  );
+  fs.mkdirSync(path.join(root, 'src'));
+  const file = path.join(root, 'src', 'view.tsx');
+  const text = [
+    "import { h, unused, label } from 'preact';",
+    'export function identity(h: string) { return h; }',
+    'export const view = <div>{label}</div>;',
+    '',
+  ].join('\n');
+  fs.writeFileSync(file, text);
+  const run = spawnSync(process.execPath, [cli, 'maint', '--fix', '--yes', '--no-comments'], {
+    cwd: root,
+    encoding: 'utf8',
+  });
+  assert.equal(run.status, 0, run.stderr + run.stdout);
+  assert.equal(fs.readFileSync(file, 'utf8'), text.replace('h, unused, label', 'h, label'));
 });
 
 test('deletes an unused local only when its initializer cannot have effects', () => {

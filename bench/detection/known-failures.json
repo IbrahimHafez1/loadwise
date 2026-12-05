@@ -1,10 +1,6 @@
 {
   "description": "Misses and false positives the rules on main still have, plus every rule's expect and clean cases. CI runs the benchmark with --expected this file, so it fails on a new miss or false positive and on any case added to, removed from or moved in the inventory; remove a failure when a fix makes its case pass, and update the inventory when cases change on purpose.",
-  "failures": [
-    "MISS next-server-fetch-waterfall detection-frontend-next-data/app/account/layout.tsx:6",
-    "MISS next-server-fetch-waterfall detection-frontend-next-data/pages/catalog.tsx:5",
-    "MISS next-server-fetch-waterfall detection-frontend-next-data/pages/orders.tsx:5"
-  ],
+  "failures": [],
   "inventory": {
     "a11y-aria-hidden-focus": {
       "expect": ["detection-a11y-controls/toolbar.tsx:220", "detection-a11y-controls/toolbar.tsx:229"],
@@ -157,6 +153,25 @@
         "detection-frontend-angular/orders.component.ts:41",
         "detection-frontend-angular/orders.component.ts:44",
         "detection-frontend-angular/orders.component.ts:65"
+      ]
+    },
+    "angular-template-method-call": {
+      "expect": [
+        "detection-frontend-angular-templates/cart.component.ts:33",
+        "detection-frontend-angular-templates/cart.component.ts:38",
+        "detection-frontend-angular-templates/cart.component.ts:43",
+        "detection-frontend-angular-templates/cart.component.ts:50",
+        "detection-frontend-angular-templates/cart.component.ts:85",
+        "detection-frontend-angular-templates/cart.component.ts:90",
+        "detection-frontend-angular-templates/cart.component.ts:95"
+      ],
+      "clean": [
+        "detection-frontend-angular-templates/cart.component.ts:100",
+        "detection-frontend-angular-templates/cart.component.ts:105",
+        "detection-frontend-angular-templates/cart.component.ts:110",
+        "detection-frontend-angular-templates/cart.component.ts:55",
+        "detection-frontend-angular-templates/cart.component.ts:60",
+        "detection-frontend-angular-templates/cart.component.ts:65"
       ]
     },
     "arguments-object": {
@@ -327,6 +342,22 @@
         "detection-seo-app/app/products/page.tsx:45",
         "detection-seo-pages/components/site-nav.tsx:12",
         "detection-seo-pages/components/site-nav.tsx:14"
+      ]
+    },
+    "frontend-render-blocking-script": {
+      "expect": [
+        "detection-frontend-next-data/app/layout.tsx:10",
+        "detection-frontend-next-data/app/layout.tsx:9",
+        "detection-frontend-next-data/pages/_document.tsx:9"
+      ],
+      "clean": [
+        "detection-frontend-next-data/app/layout.tsx:11",
+        "detection-frontend-next-data/app/layout.tsx:13",
+        "detection-frontend-next-data/app/layout.tsx:14",
+        "detection-frontend-next-data/app/layout.tsx:16",
+        "detection-frontend-next-data/app/layout.tsx:20",
+        "detection-frontend-next-data/app/layout.tsx:22",
+        "detection-frontend-next-data/pages/_document.tsx:11"
       ]
     },
     "hardcoded-secret": {
@@ -589,6 +620,21 @@
       ],
       "clean": ["detection-rel-react/cart.tsx:38", "detection-rel-react/cart.tsx:44", "detection-rel-react/cart.tsx:48"]
     },
+    "react-unthrottled-input-fetch": {
+      "expect": [
+        "detection-frontend-react-input/search.tsx:25",
+        "detection-frontend-react-input/search.tsx:26",
+        "detection-frontend-react-input/search.tsx:27"
+      ],
+      "clean": [
+        "detection-frontend-react-input/search.tsx:54",
+        "detection-frontend-react-input/search.tsx:55",
+        "detection-frontend-react-input/search.tsx:57",
+        "detection-frontend-react-input/search.tsx:59",
+        "detection-frontend-react-input/search.tsx:63",
+        "detection-frontend-react-input/search.tsx:66"
+      ]
+    },
     "redis-command-in-loop": {
       "expect": ["detection-backend-sql/sessions.ts:16", "detection-backend-sql/sessions.ts:9"],
       "clean": [
@@ -724,6 +770,21 @@
     "vue-v-for-missing-key": {
       "expect": ["detection-frontend-vue/live-board.ts:82"],
       "clean": ["detection-frontend-vue/live-board.ts:89", "detection-frontend-vue/live-board.ts:97"]
+    },
+    "vue-v-if-with-v-for": {
+      "expect": [
+        "detection-frontend-vue-templates/OrderList.vue:11",
+        "detection-frontend-vue-templates/OrderList.vue:13",
+        "detection-frontend-vue-templates/OrderList.vue:15",
+        "detection-frontend-vue-templates/OrderList.vue:17"
+      ],
+      "clean": [
+        "detection-frontend-vue-templates/OrderList.vue:21",
+        "detection-frontend-vue-templates/OrderList.vue:23",
+        "detection-frontend-vue-templates/OrderList.vue:25",
+        "detection-frontend-vue-templates/OrderList.vue:27",
+        "detection-frontend-vue-templates/OrderList.vue:30"
+      ]
     },
     "vue-watch-missing-cleanup": {
       "expect": ["detection-frontend-vue/live-board.ts:15", "detection-frontend-vue/live-board.ts:50"],

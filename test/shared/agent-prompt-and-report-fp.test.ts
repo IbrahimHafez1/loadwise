@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { isAgentSession } from '../../lib/shared/agent/agent-session.js';
 import { buildFpIssueUrl, sanitizeFpText } from '../../lib/shared/report-fp.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
+import { assertLinearTime } from './linear-time.js';
 
 const binEntry = path.join(packageRoot, 'dist/bin/loadwise.js');
 
@@ -101,9 +102,7 @@ test('sanitizeFpText redacts whole quoted paths with escaped quotes or credentia
 });
 
 test('sanitizeFpText scans long unterminated quoted paths in linear time', () => {
-  const started = Date.now();
-  sanitizeFpText(`"${'/a'.repeat(50_000)}`);
-  assert.ok(Date.now() - started < 1000);
+  assertLinearTime((scale) => sanitizeFpText(`"${'/a'.repeat(50_000 * scale)}`));
 });
 
 test('CLI smoke: loadwise agent prompt and loadwise report-fp run without network or browser', () => {

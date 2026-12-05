@@ -5,6 +5,7 @@ import { walkNodes } from '../analysis/walk.js';
 import { hasModifier } from '../quality/modifiers.js';
 import type { Node, SourceFile, VariableStatement } from 'typescript';
 import type { FixResult, SiteFixBuilder, SiteFixInput, TextEdit } from '../../shared/types.js';
+import type { ProjectSiteFixInput } from '../types/site-fix-loader.js';
 
 // A statement alone on its line goes together with one line break, so no blank line is left behind.
 // The fix hunks are whole lines, so the break before it is dropped; on the first line the
@@ -47,11 +48,21 @@ function importBindingAt(node: Node): Node | undefined {
 // The unused-import findings of one file are judged against the same set, so one parse serves them all.
 const unusedAnchorsBySourceFile = new WeakMap<SourceFile, ReadonlySet<Node>>();
 
-// Siblings are judged without the project's compiler options, which can only keep more of them.
-function unusedAnchorsOf(sourceFile: SourceFile): ReadonlySet<Node> {
+// Siblings are judged without the project's compiler options, so a configured `jsxFactory` that only
+// JSX reads looks unused. In a fix run, only siblings the scan also reported under those options go.
+function unusedAnchorsOf(sourceFile: SourceFile, file: string, reported: ReadonlySet<string> | undefined) {
   const cached = unusedAnchorsBySourceFile.get(sourceFile);
   if (cached) return cached;
-  const anchors = new Set<Node>(unusedImportBindings(sourceFile, {}).map((binding) => binding.anchor));
+  const confirmed = (anchor: Node) => {
+    if (!reported) return true;
+    const { line, character } = sourceFile.getLineAndCharacterOfPosition(anchor.getStart(sourceFile));
+    return reported.has(`${file}:${line + 1}:${character + 1}`);
+  };
+  const anchors: ReadonlySet<Node> = new Set<Node>(
+    unusedImportBindings(sourceFile, {})
+      .map((binding) => binding.anchor)
+      .filter(confirmed),
+  );
   unusedAnchorsBySourceFile.set(sourceFile, anchors);
   return anchors;
 }
@@ -89,13 +100,13 @@ function clauseRewrite(
   };
 }
 
-function removeUnusedImport({ node, sourceFile }: SiteFixInput): FixResult | undefined {
-  if (!node || !sourceFile) return;
+function removeUnusedImport({ finding, node, sourceFile, load }: ProjectSiteFixInput): FixResult | undefined {
+  if (!node || !sourceFile || typeof finding.file !== 'string') return;
   const target = importBindingAt(node);
   const declaration = target && ts.findAncestor(target, ts.isImportDeclaration);
   const clause = declaration?.importClause;
   if (!target || !declaration || !clause) return;
-  const unused = new Set<Node>(unusedAnchorsOf(sourceFile));
+  const unused = new Set<Node>(unusedAnchorsOf(sourceFile, finding.file, load.reportedUnusedImports));
   unused.add(target);
   if (keptClauseParts(clause, unused).length === 0) {
     const removal = unusedDeclarationRemoval(sourceFile, declaration);

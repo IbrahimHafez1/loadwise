@@ -45,6 +45,7 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`database-error-in-response`](/rules/security/database-error-in-response) (medium): An HTTP response includes a raw database error message.
 - [`discarded-signature-verification-result`](/rules/security/discarded-signature-verification-result) (high): A standalone call discards the result of Node.js synchronous signature verification.
 - [`dockerfile-add-remote-url`](/rules/security/dockerfile-add-remote-url) (medium): A Dockerfile ADD instruction retrieves a resource from a remote URL.
+- [`dockerfile-npm-install`](/rules/security/dockerfile-npm-install) (low): A Dockerfile runs `npm install` after copying the lockfile, so the image can resolve versions the lockfile does not pin.
 - [`dockerfile-runs-as-root`](/rules/security/dockerfile-runs-as-root) (medium): The final image selects root or inherits an unverified base-image user.
 - [`dockerfile-secret-in-build`](/rules/security/dockerfile-secret-in-build) (high): A Dockerfile exposes a secret through a build argument or environment variable.
 - [`dockerfile-unpinned-base-image`](/rules/security/dockerfile-unpinned-base-image) (low): A Dockerfile uses a base image reference that can change between builds.
@@ -56,6 +57,9 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`express-cookie-auth-missing-csrf`](/rules/security/express-cookie-auth-missing-csrf) (high): Cookie-based session or auth is paired with state-changing routes without CSRF protection or `sameSite: "strict"`.
 - [`express-missing-helmet`](/rules/security/express-missing-helmet) (low): The Express or NestJS server starts without helmet security headers middleware (contextual: a proxy may set them).
 - [`frontend-storage-secret-token`](/rules/security/frontend-storage-secret-token) (medium): A token, JWT, password or API key is stored in localStorage or sessionStorage, readable by any script on the page.
+- [`github-actions-pull-request-target-checkout`](/rules/security/github-actions-pull-request-target-checkout) (high): A pull_request_target or workflow_run workflow checks out the pull request code with the base repository secrets.
+- [`github-actions-script-injection`](/rules/security/github-actions-script-injection) (high): A workflow script expands attacker-controlled event text such as an issue title or branch name.
+- [`github-actions-unpinned-action`](/rules/security/github-actions-unpinned-action) (medium): A workflow runs a third-party action from a tag or branch instead of a commit SHA.
 - [`gitlab-ci-script-injection`](/rules/security/gitlab-ci-script-injection) (high): A GitLab CI script passes commit, merge request or branch text to eval or inline code, which parses it as commands.
 - [`gitlab-ci-unpinned-image`](/rules/security/gitlab-ci-unpinned-image) (low): A GitLab CI job image has no version tag or uses :latest.
 - [`gitlab-ci-unpinned-include`](/rules/security/gitlab-ci-unpinned-include) (medium): A GitLab CI include loads another project, a remote URL or a component from a moving branch or version.

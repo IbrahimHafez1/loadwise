@@ -3,6 +3,7 @@ import test from 'node:test';
 import path from 'node:path';
 import { checkWebServerConfig, isWebServerConfig } from '../../lib/security/files/nginx.js';
 import { hasInfrastructureFiles, scanProjectFiles } from '../../lib/security/files/index.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { tempProject } from '../shared/temp-project.js';
 
 function rules(text: string) {
@@ -130,9 +131,81 @@ test('credentialed CORS with a wildcard or an unvalidated echoed origin is repor
   assert.deepEqual(rules(clean), []);
   const mapped = [
     'map $http_origin $cors { default ""; "~^https://app\\.example\\.com$" $http_origin; }',
-    'server { add_header Access-Control-Allow-Origin $http_origin; add_header Access-Control-Allow-Credentials true; }',
+    'server { add_header Access-Control-Allow-Origin $cors; add_header Access-Control-Allow-Credentials true; }',
   ].join('\n');
   assert.deepEqual(rules(mapped), []);
+});
+
+test('a reflected origin counts as validated only behind an exact or anchored origin check', () => {
+  const credentialed = (origin: string) =>
+    `add_header Access-Control-Allow-Origin ${origin}; add_header Access-Control-Allow-Credentials true;`;
+  const reported = [
+    // A presence test, an unanchored regex and a wildcard running into the host admit any site.
+    `location /a { if ($http_origin) { ${credentialed('$http_origin')} } }`,
+    `location /b { if ($http_origin ~* "example\\.com") { ${credentialed('$http_origin')} } }`,
+    `location /c { if ($http_origin ~ ^https://app\\.example\\.com) { ${credentialed('$http_origin')} } }`,
+    `location /d { if ($http_origin ~* "^https://.*example\\.com$") { ${credentialed('$http_origin')} } }`,
+    `location /e { if ($http_origin ~ "^https://a\\.example\\.com$|evil") { ${credentialed('$http_origin')} } }`,
+    // A map that copies any origin, and a map whose output the header does not use.
+    `map $http_origin $copy { default $http_origin; }\nserver { ${credentialed('$copy')} }`,
+    `map $http_origin $loose { default ""; "~example\\.com" $http_origin; }\nserver { ${credentialed('$loose')} }`,
+    `map $http_origin $cors { default ""; "~^https://a\\.example\\.com$" $http_origin; }\nserver { ${credentialed('$http_origin')} }`,
+    `server { if ($http_origin !~ "example") { return 403; } ${credentialed('$http_origin')} }`,
+  ];
+  // A flag whose default is a true value passes a plain test for every origin.
+  const truthyDefault = [
+    'server {',
+    '  set $cors "false";',
+    '  if ($http_origin ~* "^https://app\\.example\\.com$") { set $cors "true"; }',
+    `  if ($cors) { ${credentialed('$http_origin')} }`,
+    '}',
+  ].join('\n');
+  // The same default written after the location still runs first, in the server block.
+  const truthyDefaultAfter = [
+    'server {',
+    '  location / {',
+    '    if ($http_origin ~* "^https://app\\.example\\.com$") { set $cors "true"; }',
+    `    if ($cors) { ${credentialed('$http_origin')} }`,
+    '  }',
+    '  set $cors "false";',
+    '}',
+  ].join('\n');
+  // Wildcards that end the host or the pattern accept every origin.
+  const everyOrigin = [
+    `location /a { if ($http_origin ~* "^https?://.*$") { ${credentialed('$http_origin')} } }`,
+    `location /b { if ($http_origin ~* "^https://.*(example\\.com)$") { ${credentialed('$http_origin')} } }`,
+    `map $http_origin $any { default ""; "~^https://.+$" $http_origin; }\nserver { ${credentialed('$any')} }`,
+  ];
+  reported.push(truthyDefault, truthyDefaultAfter, ...everyOrigin);
+  for (const text of reported) assert.equal(rules(text).length, 1, text);
+  assert.deepEqual(rules(truthyDefault.replace('if ($cors)', 'if ($cors = "true")')), []);
+  // An inline option before the anchor, and a map value that cannot equal an origin.
+  assert.deepEqual(
+    rules(
+      `location /a { if ($http_origin ~ "(?i)^https://app\\.example\\.com$") { ${credentialed('$http_origin')} } }`,
+    ),
+    [],
+  );
+  assert.deepEqual(
+    rules(`map $http_origin $tagged { default "x-$http_origin"; }\nserver { ${credentialed('$tagged')} }`),
+    [],
+  );
+  const validated = [
+    `location /a { if ($http_origin = "https://app.example.com") { ${credentialed('$http_origin')} } }`,
+    `location /b { if ($http_origin ~* (^https?://([^/]+\\.)*(one|two)\\.com$)) { ${credentialed('$http_origin')} } }`,
+    `location /c { if ($http_origin ~ "https?://.*\\.example\\.com(:[0-9]+)?$") { ${credentialed('$http_origin')} } }`,
+    // The flag pattern: a variable set only for a listed origin.
+    [
+      'server {',
+      '  set $cors "";',
+      '  if ($http_origin ~* "^https://(app|admin)\\.example\\.com$") { set $cors "true"; }',
+      `  if ($cors = "true") { ${credentialed('$http_origin')} }`,
+      '}',
+    ].join('\n'),
+    `map $http_origin $allowed { default 0; "~^https://app\\.example\\.com$" 1; }\nserver { if ($allowed) { ${credentialed('$http_origin')} } }`,
+    `server { if ($http_origin !~ "^https://app\\.example\\.com$") { return 403; } ${credentialed('$http_origin')} }`,
+  ];
+  for (const text of validated) assert.deepEqual(rules(text), [], text);
 });
 
 test('headers set to values that remove protection are reported', () => {
@@ -199,12 +272,22 @@ test('Apache directives are checked with their own grammar', () => {
 });
 
 test('large adversarial input is scanned in linear time', () => {
-  const started = performance.now();
-  checkWebServerConfig('{'.repeat(200_000) + '"'.repeat(1001) + '${'.repeat(100_000) + ' a'.repeat(100_000));
-  checkWebServerConfig('Header set '.repeat(50_000) + '\n<'.repeat(50_000) + '\n</x>'.repeat(50_000));
+  assertLinearTime((scale) =>
+    checkWebServerConfig(
+      '{'.repeat(200_000 * scale) + '"'.repeat(1001) + '${'.repeat(100_000 * scale) + ' a'.repeat(100_000 * scale),
+    ),
+  );
+  assertLinearTime((scale) =>
+    checkWebServerConfig(
+      'Header set '.repeat(50_000 * scale) + '\n<'.repeat(50_000 * scale) + '\n</x>'.repeat(50_000 * scale),
+    ),
+  );
   // Deep nesting with many directives inside: no check walks up the block chain per directive.
-  checkWebServerConfig('if ($http_origin) {'.repeat(5_000) + 'add_header a b; proxy_pass http://$host;'.repeat(5_000));
-  assert.ok(performance.now() - started < 1000);
+  assertLinearTime((scale) =>
+    checkWebServerConfig(
+      'if ($http_origin) {'.repeat(5_000 * scale) + 'add_header a b; proxy_pass http://$host;'.repeat(5_000 * scale),
+    ),
+  );
 });
 
 test('the project scan reads Nginx files and attaches the example', (context) => {

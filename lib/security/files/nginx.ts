@@ -28,6 +28,16 @@ const maxBlockDepth = 64;
 const asciiSpace = new Set([' ', '\t', '\r', '\f', '\v']);
 const apacheDirectives = new Set(['options', 'servertokens', 'sslprotocol', 'header']);
 const apacheHeaderActions = new Set(['set', 'add', 'append', 'merge']);
+const originVariable = /^\$\{?http_origin\}?$/i;
+// Origin regex checks: an alternative starting at the scheme cannot match inside another origin,
+// and a `.*` or `.+` not followed by `\.` lets any text complete the host (`evilexample.com`,
+// or every origin for `^https://.*$`). A leading inline option such as `(?i)` is skipped.
+const inlineOptions = /^\(\?[a-z]+\)/i;
+const startsWithScheme = /^\(?https?/i;
+const endAnchor = /(?<!\\)\$$/;
+const hostWildcard = /(?<!\\)\.[*+](?!\\\.)/;
+// Map entries that configure the map instead of matching a value.
+const mapParameters = new Set(['hostnames', 'volatile', 'include']);
 
 function isWebServerConfig(file: string): boolean {
   const normalized = normalizeSlashes(file);
@@ -45,8 +55,6 @@ interface Directive {
   // walks up a deeply nested file.
   server?: Directive;
   location?: Directive;
-  // Inside an `if` block that tests $http_origin.
-  originChecked: boolean;
 }
 
 function childOf(block: Directive, name: string, args: string[], line: number, column: number): Directive {
@@ -59,15 +67,13 @@ function childOf(block: Directive, name: string, args: string[], line: number, c
     children: [],
     server: block.name === 'server' ? block : block.server,
     location: block.name === 'location' ? block : block.location,
-    originChecked:
-      block.originChecked || (block.name === 'if' && block.args.some((arg) => /\$http_origin\b/i.test(arg))),
   };
 }
 
 // Reads Nginx words, directives and blocks in one pass; quotes, `#` comments and `${var}` are
 // honoured, and an unbalanced `}` is ignored.
 class NginxReader {
-  readonly root: Directive = { name: '', args: [], line: 0, column: 0, children: [], originChecked: false };
+  readonly root: Directive = { name: '', args: [], line: 0, column: 0, children: [] };
   private block = this.root;
   private depth = 0;
   // Braces past maxBlockDepth, read as plain statement ends so they cost no block objects.
@@ -116,7 +122,8 @@ class NginxReader {
     this.beginWord(index);
     let cursor = index + 1;
     for (; cursor < this.text.length && this.text[cursor] !== quote; cursor++) {
-      if (this.text[cursor] === '\\' && cursor + 1 < this.text.length) cursor++;
+      // Nginx drops the backslash only before a quote or a backslash; regexes keep `\.` as written.
+      if (this.text[cursor] === '\\' && (this.text[cursor + 1] === quote || this.text[cursor + 1] === '\\')) cursor++;
       if (this.text[cursor] === '\n') this.newLine(cursor);
       this.word += this.text[cursor];
     }
@@ -227,30 +234,162 @@ function checkProxyPass(directive: Directive): FileFinding | undefined {
   };
 }
 
-function nginxHeaderFindings(directives: readonly Directive[], hasOriginMap: boolean): FileFinding[] {
+function variableName(word: string): string | undefined {
+  return /^\$\{?(\w+)\}?$/.exec(word)?.[1].toLowerCase();
+}
+
+// The words of an `if` condition without the parentheses the reader keeps on the first and last.
+function conditionWords(args: readonly string[]): string[] {
+  const words = args.map((arg, index) => {
+    const opened = index === 0 ? arg.replace(/^\(/, '') : arg;
+    return index === args.length - 1 ? opened.replace(/\)$/, '') : opened;
+  });
+  return words.filter(Boolean);
+}
+
+// The top-level alternatives of a regex, after removing one group around the whole pattern.
+function regexBranches(regex: string, unwrap = true): string[] {
+  const branches: string[] = [];
+  let depth = 0;
+  let inClass = false;
+  let start = 0;
+  let outerGroupEnd = -1;
+  for (let index = 0; index < regex.length; index++) {
+    const char = regex[index];
+    if (char === '\\') index++;
+    else if (inClass) inClass = char !== ']';
+    else if (char === '[') inClass = true;
+    else if (char === '(') depth++;
+    else if (char === ')' && --depth === 0 && regex[0] === '(' && outerGroupEnd < 0) outerGroupEnd = index;
+    else if (char === '|' && depth === 0) {
+      branches.push(regex.slice(start, index));
+      start = index + 1;
+    }
+  }
+  if (unwrap && !branches.length && outerGroupEnd === regex.length - 1) return regexBranches(regex.slice(1, -1), false);
+  branches.push(regex.slice(start));
+  return branches;
+}
+
+// True when every alternative ends with `$` and starts with `^` or a scheme, with no `.*` running
+// into a host name, so `evil-example.com` and `example.com.evil.net` cannot match.
+function isAnchoredOriginRegex(regex: string): boolean {
+  return regexBranches(regex.replace(inlineOptions, '')).every(
+    (branch) =>
+      (branch.startsWith('^') || startsWithScheme.test(branch)) && endAnchor.test(branch) && !hostWildcard.test(branch),
+  );
+}
+
+// True for a test that passes only listed origins: $http_origin compared (or, negated, rejected)
+// with `=` or an anchored regex.
+function testsListedOrigins(words: readonly string[], negated: boolean): boolean {
+  const [subject = '', operator = '', pattern = ''] = words;
+  if (!originVariable.test(subject) || !pattern || operator.startsWith('!') !== negated) return false;
+  const comparison = operator.replace(/^!/, '');
+  return comparison === '=' || (/^~\*?$/.test(comparison) && isAnchoredOriginRegex(pattern));
+}
+
+// Variables that reflect the request origin and variables that only a listed origin makes true.
+interface OriginVariables {
+  reflecting: Set<string>;
+  trusted: Set<string>;
+}
+
+// A map from $http_origin reflects any origin when a default or unanchored entry copies
+// $http_origin, and is a trusted check when every such entry yields an empty value or 0.
+function classifyOriginMap(map: Directive, variables: OriginVariables) {
+  const target = variableName(map.args[1] ?? '');
+  if (!target) return;
+  const unlisted = map.children.filter(({ name }) => {
+    if (mapParameters.has(name)) return false;
+    const regex = /^~\*?(.*)$/s.exec(name)?.[1];
+    return name === 'default' || (regex !== undefined && !isAnchoredOriginRegex(regex));
+  });
+  const values = unlisted.flatMap(({ args }) => args);
+  if (values.some((value) => originVariable.test(value))) variables.reflecting.add(target);
+  else if (values.every((value) => value === '' || value === '0')) variables.trusted.add(target);
+}
+
+// True when a value the flag gets for any origin passes the `if` test: `= value` matches it, and a
+// plain test passes anything but empty and 0. Other comparisons are not modelled.
+function passesElsewhere([flag = '', operator, pattern]: readonly string[], elsewhere: FlagValues): boolean {
+  const name = variableName(flag) ?? '';
+  if (operator === '=') return elsewhere.values.get(name)?.has(pattern ?? '') ?? false;
+  return operator === undefined && elsewhere.truthy.has(name);
+}
+
+// Values flags are set to outside listed-origin blocks, and the flags given a true value there.
+interface FlagValues {
+  values: Map<string, Set<string>>;
+  truthy: Set<string>;
+}
+
+// Blocks where only listed origins arrive: inside an `if` that matches them, or one that tests a
+// trusted variable, and blocks holding an `if` that returns for every other origin. A variable
+// set inside such a block becomes trusted. A value it is also set to elsewhere reaches every origin,
+// so a test that this value (or, for a plain test, any value but empty and 0) passes is not
+// trusted. A `set` in an outer block runs before a nested `if` wherever it is written, so the
+// values a first pass finds are applied again in a second one.
+function listedOriginBlocks(directives: readonly Directive[], variables: OriginVariables): Set<Directive | undefined> {
+  const guarded = new Set<Directive | undefined>();
+  for (const directive of directives) {
+    const words = directive.name === 'if' ? conditionWords(directive.args) : [];
+    const returns = directive.children.some(({ name }) => name === 'return');
+    if (returns && testsListedOrigins(words, true)) guarded.add(directive.parent);
+  }
+  const first = flagPass(directives, variables, guarded, { values: new Map(), truthy: new Set() });
+  return flagPass(directives, variables, guarded, first.elsewhere).blocks;
+}
+
+// One pass in document order, which reaches each block before its children.
+function flagPass(
+  directives: readonly Directive[],
+  variables: OriginVariables,
+  guarded: ReadonlySet<Directive | undefined>,
+  known: FlagValues,
+): { blocks: Set<Directive | undefined>; elsewhere: FlagValues } {
+  const blocks = new Set(guarded);
+  const elsewhere: FlagValues = { values: new Map(), truthy: new Set() };
+  for (const directive of directives) {
+    const inListed = blocks.has(directive.parent);
+    const words = directive.name === 'if' ? conditionWords(directive.args) : [];
+    const tested = variableName(words[0] ?? '') ?? '';
+    const testsTrusted =
+      variables.trusted.has(tested) && !passesElsewhere(words, known) && !passesElsewhere(words, elsewhere);
+    if (inListed || testsListedOrigins(words, false) || testsTrusted) blocks.add(directive);
+    const flag = directive.name === 'set' ? variableName(directive.args[0] ?? '') : undefined;
+    const value = directive.args[1] ?? '';
+    if (flag && inListed) variables.trusted.add(flag);
+    else if (flag) {
+      elsewhere.values.set(flag, (elsewhere.values.get(flag) ?? new Set()).add(value));
+      if (value !== '' && value !== '0') elsewhere.truthy.add(flag);
+    }
+  }
+  return { blocks, elsewhere };
+}
+
+function nginxHeaderFindings(directives: readonly Directive[]): FileFinding[] {
+  const variables: OriginVariables = { reflecting: new Set(), trusted: new Set() };
+  for (const directive of directives)
+    if (directive.name === 'map' && originVariable.test(directive.args[0] ?? ''))
+      classifyOriginMap(directive, variables);
+  const listedOrigins = listedOriginBlocks(directives, variables);
   const byBlock = new Map<Directive | undefined, ConfiguredHeader[]>();
-  const validatedOrigin = new Set<Directive | undefined>();
   for (const directive of directives) {
     if (directive.name !== 'add_header' || directive.args.length < 2) continue;
     const headers = byBlock.get(directive.parent) ?? [];
     headers.push({ name: directive.args[0], value: directive.args[1], line: directive.line, column: directive.column });
     byBlock.set(directive.parent, headers);
-    if (directive.originChecked) validatedOrigin.add(directive.parent);
   }
+  const reflects = (value: string) => originVariable.test(value) || variables.reflecting.has(variableName(value) ?? '');
   return [...byBlock].flatMap(([block, headers]) =>
-    checkConfiguredHeaders(
-      headers,
-      (value) => !hasOriginMap && !validatedOrigin.has(block) && /^\$\{?http_origin\}?$/i.test(value),
-    ),
+    checkConfiguredHeaders(headers, (value) => !listedOrigins.has(block) && reflects(value)),
   );
 }
 
 function checkNginx(text: string): FileFinding[] {
   const directives = directivesOf(parseNginx(text));
   const findings: FileFinding[] = [];
-  const hasOriginMap = directives.some(
-    ({ name, args }) => name === 'map' && args.some((arg) => /\$http_origin\b/i.test(arg)),
-  );
   for (const directive of directives) {
     const { name, args, line, column } = directive;
     const value = args[0]?.toLowerCase();
@@ -278,7 +417,7 @@ function checkNginx(text: string): FileFinding[] {
       if (finding) findings.push(finding);
     }
   }
-  findings.push(...nginxHeaderFindings(directives, hasOriginMap));
+  findings.push(...nginxHeaderFindings(directives));
   return findings;
 }
 

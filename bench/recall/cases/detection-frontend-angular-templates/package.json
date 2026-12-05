@@ -1,0 +1,8 @@
+{
+  "name": "detection-frontend-angular-templates",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@angular/core": "^22.3.2"
+  }
+}

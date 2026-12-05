@@ -275,3 +275,14 @@ test('a reducer over a parameter is contextual only when every project caller pa
     [8, false],
   ]);
 });
+
+test('a reducer in a method whose string-literal name holds regex metacharacters is still analyzed', () => {
+  const source = [
+    'export class Keys {',
+    "  'pick[keys'(names: string[]) {",
+    '    return names.reduce((memo, name) => ({ ...memo, [name]: true }), {});',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(reducerContexts(source), [[3, false]]);
+});
