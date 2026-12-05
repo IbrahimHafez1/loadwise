@@ -201,6 +201,11 @@ test('npm install after the lockfile is copied is reported; npm ci, package inst
     'FROM node:22.11\nRUN --mount=type=bind,source=package-lock.json,target=package-lock.json \\\n  npm install\nUSER node';
   assert.deepEqual(rules(bindMount), ['dockerfile-npm-install:2']);
 
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN ["npm", "install", "--omit=dev"]')), [
+    'dockerfile-npm-install:4',
+  ]);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN ["npm", "install", "left-pad"]')), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install --package-lock-only')), []);
   assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm ci --omit=dev')), []);
   assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install -g pnpm@9 && pnpm install')), []);
   assert.deepEqual(rules(stage('COPY package.json ./', 'RUN npm install')), []);

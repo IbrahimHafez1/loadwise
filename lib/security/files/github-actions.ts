@@ -22,7 +22,10 @@ const untrustedContext = new RegExp(
     String.raw`github\.head_ref`,
     // Serializing an object that holds those fields expands them too.
     String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head)?|discussion|comment|review|review_comment|pages|commits|head_commit|workflow_run))?)?\s*\)`,
-  ].join('|'),
+  ]
+    // A longer property name such as `github.head_ref_name` is a different, empty context.
+    .map((field) => String.raw`(?:${field})(?![\w-])`)
+    .join('|'),
   'gi',
 );
 // Stops at the next `${{`, so an unterminated expression cannot make the scan quadratic.
@@ -38,7 +41,7 @@ const booleanFunction = /(?:contains|startswith|endswith)\s*$/i;
 const lookBehind = 32;
 const pullRequestCode = new RegExp(
   [
-    String.raw`github\.event\.pull_request\.(?:head\.(?:sha|ref|repo\.full_name)|merge_commit_sha)`,
+    String.raw`github\.event\.pull_request\.(?:head\.(?:sha|ref|repo\.(?:full_name|owner\.login)|user\.login)|merge_commit_sha)`,
     String.raw`github\.head_ref`,
     String.raw`refs\/pull\/`,
     String.raw`pull\/\$\{\{\s*github\.event\.(?:pull_request\.)?number\s*\}\}`,
@@ -47,6 +50,21 @@ const pullRequestCode = new RegExp(
   'i',
 );
 const privilegedTriggers = ['pull_request_target', 'workflow_run'];
+// `if:` tests that limit a job or step to same-repository pull requests or to runs not started by
+// a pull request, where the checked-out code was pushed by someone with write access.
+const trustedCodeGuard = new RegExp(
+  [
+    String.raw`github\.event\.(?:pull_request\.head\.repo|workflow_run\.head_repository)\.full_name\s*==\s*github\.repository\b`,
+    String.raw`github\.repository\s*==\s*github\.event\.(?:pull_request\.head\.repo|workflow_run\.head_repository)\.full_name\b`,
+    String.raw`github\.event\.pull_request\.head\.repo\.fork\s*==\s*false\b`,
+    String.raw`!\s*github\.event\.pull_request\.head\.repo\.fork\b`,
+    String.raw`github\.event\.workflow_run\.event\s*==\s*'push'`,
+    String.raw`github\.event_name\s*==\s*'(?!pull_request_target'|workflow_run')[\w-]+'`,
+  ].join('|'),
+  'i',
+);
+const trustedCodeReason =
+  'An if: condition limits this checkout to same-repository or non-pull-request runs, whose code comes from someone with write access.';
 const firstPartyOwners = new Set(['actions', 'github']);
 const commitSha = /^[0-9a-f]{40}$/i;
 // A release tag such as v4, v4.2 or 0.11.0; any other ref is treated as a branch.
@@ -89,6 +107,7 @@ type TaintedEnvironment = Map<string, string>;
 interface StepGroup {
   steps: YAMLMap[];
   environment: TaintedEnvironment;
+  condition?: string;
 }
 
 // A narrower `env:` shadows the variables it redefines with a clean value.
@@ -117,11 +136,21 @@ function stepGroups(root: YAMLMap): StepGroup[] {
   for (const { value } of isMap(jobs) ? jobs.items : []) {
     if (!isMap(value)) continue;
     const environment = environmentOf(value.get('env', true), workflowEnvironment);
-    groups.push({ steps: stepsOf(value.get('steps', true)), environment });
+    groups.push({ steps: stepsOf(value.get('steps', true)), environment, condition: conditionOf(value) });
   }
   const runs = root.get('runs', true);
   if (isMap(runs)) groups.push({ steps: stepsOf(runs.get('steps', true)), environment: new Map() });
   return groups;
+}
+
+function conditionOf(node: YAMLMap): string | undefined {
+  const condition = node.get('if', true);
+  return isScalar(condition) ? String(condition.value) : undefined;
+}
+
+// A guard only holds when nothing is ORed with it.
+function isTrustedCodeGuard(condition: string | undefined): boolean {
+  return condition !== undefined && !condition.includes('||') && trustedCodeGuard.test(condition);
 }
 
 // Job-level `uses:` calls a reusable workflow; it is pinned the same way as a step action.
@@ -212,7 +241,12 @@ function reportScriptInjections(step: YAMLMap, environment: TaintedEnvironment, 
 }
 
 // A privileged trigger runs with secrets and a write token, so checking out the pull request's own ref runs its code.
-function reportPullRequestCheckout(step: YAMLMap, privilegedTrigger: string, report: Report): void {
+function reportPullRequestCheckout(
+  step: YAMLMap,
+  privilegedTrigger: string,
+  jobCondition: string | undefined,
+  report: Report,
+): void {
   const uses = stringNode(step.get('uses', true));
   const inputs = step.get('with', true);
   if (!uses || actionName(uses.value) !== 'actions/checkout' || !isMap(inputs)) return;
@@ -225,6 +259,7 @@ function reportPullRequestCheckout(step: YAMLMap, privilegedTrigger: string, rep
     'github-actions-pull-request-target-checkout',
     Math.min(...offsets),
     `A ${privilegedTrigger} workflow checks out the pull request's code, which then runs with this repository's secrets and write token. Check out the base ref, or move the build to a pull_request workflow.`,
+    [jobCondition, conditionOf(step)].some(isTrustedCodeGuard) ? trustedCodeReason : undefined,
   );
 }
 
@@ -278,10 +313,10 @@ function checkGithubActions(file: string, text: string): FileFinding[] {
   const triggers = triggersOf(root.get('on', true));
   const privilegedTrigger = triggers.find((trigger) => privilegedTriggers.includes(trigger));
   const groups = stepGroups(root);
-  for (const { steps, environment } of groups) {
+  for (const { steps, environment, condition } of groups) {
     for (const step of steps) {
       reportScriptInjections(step, environmentOf(step.get('env', true), environment), text, report);
-      if (privilegedTrigger) reportPullRequestCheckout(step, privilegedTrigger, report);
+      if (privilegedTrigger) reportPullRequestCheckout(step, privilegedTrigger, condition, report);
     }
   }
   const steps = groups.flatMap((group) => group.steps);

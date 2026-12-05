@@ -110,6 +110,7 @@ test('pull_request_target and workflow_run workflows that check out the pull req
     'ref: pull/${{ github.event.number }}/head',
     'ref: ${{ GitHub.Event.Pull_Request.Head.SHA }}',
     "ref: ${{ github.event.pull_request.head['sha'] }}",
+    'repository: ${{ github.event.pull_request.head.repo.owner.login }}/app',
   ]) {
     const variant = target.replace('ref: ${{ github.event.pull_request.head.sha }}', input);
     assert.deepEqual(rules(variant), ['github-actions-pull-request-target-checkout:12'], input);
@@ -127,6 +128,42 @@ test('pull_request_target and workflow_run workflows that check out the pull req
     '        with: { ref: "${{ github.event.workflow_run.head_sha }}" }',
   ].join('\n');
   assert.deepEqual(rules(run), ['github-actions-pull-request-target-checkout:10']);
+});
+
+test('a job or step if: that limits the checkout to trusted code makes it contextual unless ORed', () => {
+  const guarded = (jobCondition: string, stepCondition = '') =>
+    [
+      'on: [pull_request_target, push, workflow_run]',
+      'jobs:',
+      '  build:',
+      ...(jobCondition ? [`    if: ${jobCondition}`] : []),
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${pinnedCheckout}`,
+      ...(stepCondition ? [`        if: ${stepCondition}`] : []),
+      '        with:',
+      '          ref: ${{ github.event.pull_request.head.sha }}',
+    ].join('\n');
+  const contextual = (text: string) =>
+    checkGithubActions(workflow, text).map(({ contextualReason }) => (contextualReason ? 'contextual' : 'normal'));
+  for (const condition of [
+    'github.event.pull_request.head.repo.full_name == github.repository',
+    '${{ github.repository == github.event.pull_request.head.repo.full_name }}',
+    'github.event.pull_request.head.repo.fork == false',
+    "${{ !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]' }}",
+    "github.event.workflow_run.event == 'push'",
+    "github.event_name == 'push'",
+  ]) {
+    assert.deepEqual(contextual(guarded(condition)), ['contextual'], condition);
+    assert.deepEqual(contextual(guarded('', condition)), ['contextual'], condition);
+  }
+  for (const condition of [
+    "github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'pull_request_target'",
+    "github.event_name == 'pull_request_target'",
+    'github.repository_owner == github.event.pull_request.head.repo.owner.login',
+  ]) {
+    assert.deepEqual(contextual(guarded(condition)), ['normal'], condition);
+  }
 });
 
 test('the same checkout under pull_request, or of the base ref under pull_request_target, passes', () => {
@@ -265,6 +302,11 @@ test('untrusted text that only feeds a comparison or contains/startsWith/endsWit
     "      - run: echo ${{ endsWith(github.event.issue['body'], '?') && 'yes' || 'no' }}",
   );
   assert.deepEqual(rules(safe), []);
+  // A longer property name is another, empty context, not the branch name.
+  assert.deepEqual(
+    rules(runStep('      - run: echo ${{ github.head_ref_name }} ${{ github.event.issue.title-x }}')),
+    [],
+  );
   const unsafe = runStep(
     "      - run: echo ${{ github.event.issue.title == 'x' && 'a' || github.event.issue.body }}",
     "      - run: echo ${{ contains(github.event.issue.title, 'bug') && github.event.issue.title }}",

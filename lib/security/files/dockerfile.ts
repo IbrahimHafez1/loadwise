@@ -267,8 +267,20 @@ const lockfileNames = ['package-lock.json', 'npm-shrinkwrap.json'];
 // `npm ci` cannot replace.
 const bareNpmInstall =
   /(?:^|&&|\|\||[;|(])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)])/;
-// Without a lockfile, `npm ci` has nothing to install from.
-const withoutLockfile = /(?:^|\s)(?:--no-package-lock|--package-lock=false)(?=\s|$)/;
+// Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs nothing.
+const ciCannotReplace = /(?:^|\s)(?:--no-package-lock|--package-lock=false|--package-lock-only)(?=\s|$)/;
+
+// The RUN command without its flags, with an exec-form array (`["npm", "install"]`) joined into words.
+function runCommand(args: string): string {
+  const command = args.replace(/^(?:--\S+\s+)*/, '');
+  if (!command.startsWith('[')) return command;
+  try {
+    const words: unknown = JSON.parse(command);
+    return Array.isArray(words) && words.every((word) => typeof word === 'string') ? words.join(' ') : command;
+  } catch {
+    return command;
+  }
+}
 
 function npmInstallFindings(stage: DockerStage, lockfileBeside: boolean): FileFinding[] {
   const copiesLockfile = (args: string) => lockfileSource.test(args) || (lockfileBeside && lockfileGlob.test(args));
@@ -277,9 +289,8 @@ function npmInstallFindings(stage: DockerStage, lockfileBeside: boolean): FileFi
   for (const { name, args, line } of stage.instructions) {
     if ((name === 'COPY' || name === 'ADD') && copiesLockfile(args)) lockfileCopied = true;
     if (name !== 'RUN') continue;
-    const command = args.replace(/^(?:--\S+\s+)*/, '');
-    const install = bareNpmInstall.exec(command);
-    if (!install || withoutLockfile.test(install[1]) || (!lockfileCopied && !copiesLockfile(args))) continue;
+    const install = bareNpmInstall.exec(runCommand(args));
+    if (!install || ciCannotReplace.test(install[1]) || (!lockfileCopied && !copiesLockfile(args))) continue;
     findings.push({
       ruleId: 'dockerfile-npm-install',
       line,
