@@ -95,3 +95,11 @@ export function isLink(file: string): boolean {
     return false;
   }
 }
+
+export function insideGitRepository(directory: string): boolean {
+  if (process.env.GIT_DIR) return true;
+  for (let ancestor = directory; ; ancestor = path.dirname(ancestor)) {
+    if (fs.lstatSync(path.join(ancestor, '.git'), { throwIfNoEntry: false })) return true;
+    if (path.dirname(ancestor) === ancestor) return false;
+  }
+}

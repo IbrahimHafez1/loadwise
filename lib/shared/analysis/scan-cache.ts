@@ -21,6 +21,7 @@ import { normalizeSlashes, relativePosix, toPosixPath } from '../system/posix-pa
 import {
   addAncestorDirectories,
   hashIgnoredProjectConfigs,
+  insideGitRepository,
   isLink,
   linksOutside,
 } from './scan-cache-project-inputs.js';
@@ -472,14 +473,6 @@ function namedArgumentEntries(
   if (!stat?.isFile() || projectDirectory === directory) return entries;
   const fingerprint = directoryConfigFingerprint(projectDirectory, directory);
   return fingerprint === undefined ? undefined : [...entries, fingerprint];
-}
-
-function insideGitRepository(directory: string): boolean {
-  if (process.env.GIT_DIR) return true;
-  for (let ancestor = directory; ; ancestor = path.dirname(ancestor)) {
-    if (fs.lstatSync(path.join(ancestor, '.git'), { throwIfNoEntry: false })) return true;
-    if (path.dirname(ancestor) === ancestor) return false;
-  }
 }
 
 // The folder a checker child scans: its `-p`/`--project` value, or maintainability's positional folder.
