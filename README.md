@@ -122,9 +122,9 @@ Checkers: perf
 == Performance ==
 report.ts:6:43 [service-query-in-loop #683b1ea79177] high
   Why: `loadOrder()` makes a database call per item (pool.query in orders.ts:4), so the loop pays a
-       round trip for every item it handles. Add a batch variant that takes all ids (one `= ANY($1)`
-       read, one bulk write) and call it once outside the loop. Keep per-item validation, error
-       isolation, ordering and transaction needs.
+       round trip for every item it handles. Add a batch variant that takes all ids (one batched
+       query) and call it once outside the loop. Keep per-item validation, error isolation, ordering
+       and transaction needs.
   Impact: N round trips estimated -> ~1 round trip estimated; method: query count model.
 ...
 ```

@@ -1,0 +1,6 @@
+{
+  "name": "detection-maint-quality",
+  "private": true,
+  "type": "module",
+  "main": "src/index.ts"
+}

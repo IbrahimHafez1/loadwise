@@ -1,0 +1,8 @@
+{
+  "name": "detection-sec-requests",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "express": "^4.21.0"
+  }
+}

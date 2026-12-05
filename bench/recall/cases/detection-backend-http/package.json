@@ -1,0 +1,10 @@
+{
+  "name": "detection-backend-http",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "axios": "^1.7.0",
+    "express": "^4.21.0",
+    "p-limit": "^6.1.0"
+  }
+}
