@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { defaultCacheDirectory } from '../../../lib/security/deps/osv.js';
@@ -13,8 +14,14 @@ test('an empty cache environment variable uses the user cache directory', (conte
   try {
     process.chdir(directory);
     delete process.env[cacheVariable];
-    const fallback = defaultCacheDirectory();
-    assert.ok(path.isAbsolute(fallback));
+    const cacheFolder =
+      process.platform === 'win32'
+        ? ['AppData', 'Local']
+        : process.platform === 'darwin'
+          ? ['Library', 'Caches']
+          : ['.cache'];
+    const fallback = path.join(os.homedir(), ...cacheFolder, 'loadwise');
+    assert.equal(defaultCacheDirectory(), fallback);
 
     process.env[cacheVariable] = '';
     assert.equal(defaultCacheDirectory(), fallback);

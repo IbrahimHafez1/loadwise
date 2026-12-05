@@ -353,6 +353,7 @@ test('--only and --skip select checkers, and --json keys follow the selection', 
   ]);
   const maintOnly = loadwise(root, '--only', 'maint');
   assert.equal(maintOnly.code, 0, 'the performance findings are not checked');
+  assert.match(maintOnly.stdout, /1 source file, 0 findings, 0 contract findings\./);
   assert.doesNotMatch(maintOnly.stdout, /== Performance ==/);
 });
 

@@ -166,6 +166,7 @@ test('rollback and divergent pushes fall back instead of comparing an earlier co
   assert.equal(gatedRollback.outputs['exit-code'], '2', gatedRollback.stderr);
   assert.match(gatedRollback.stderr, /The contract-gated scan is incomplete/);
   assert.match(gatedRollback.stderr, /earlier commit is outside HEAD's history.*running a full scan/);
+  assert.match(gatedRollback.stdout, /^Scope: .* \(all files\)/m);
 
   fs.writeFileSync(path.join(actionRun.project, 'other.ts'), 'export const score = 1;\n');
   git('add', '--', 'other.ts');
