@@ -162,6 +162,8 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     "github.event_name == 'pull_request_target'",
     'github.repository_owner == github.event.pull_request.head.repo.owner.login',
     '${{ !(github.event.pull_request.head.repo.full_name == github.repository) }}',
+    '${{ !github.event.pull_request.head.repo.fork == false }}',
+    "${{ contains('github.event.pull_request.head.repo.fork == false', 'fork') }}",
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['normal'], condition);
   }
@@ -367,8 +369,13 @@ test('case-insensitive, bracketed and serialized event text is reported', () => 
     '      - run: echo "${{ github.event.pull_request.head.repo.description }}"',
     "      - run: echo '${{ toJSON(github.event.pull_request.head.repo) }}'",
     '      - run: echo "${{ github.event.pull_request.head.repo.name }}"',
+    '      - run: echo "${{ github.event.workflow_run.head_repository.description }}"',
   );
-  assert.deepEqual(rules(forkRepository), ['github-actions-script-injection:6', 'github-actions-script-injection:7']);
+  assert.deepEqual(rules(forkRepository), [
+    'github-actions-script-injection:6',
+    'github-actions-script-injection:7',
+    'github-actions-script-injection:9',
+  ]);
 });
 
 test('env values set from event text are reported when the script expands them', () => {

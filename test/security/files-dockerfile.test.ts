@@ -249,4 +249,19 @@ test('the lockfile beside the Dockerfile is read from disk by default', (context
   assert.deepEqual(checkDockerfile(join(bare, 'Dockerfile'), text), []);
   const root = tempProject(context, { 'package.json': '{}', 'package-lock.json': '{}' });
   assert.equal(checkDockerfile(join(root, 'Dockerfile'), text).length, 1);
+  // The glob matches package-lock.json but never npm-shrinkwrap.json.
+  const shrinkwrap = tempProject(context, { 'package.json': '{}', 'npm-shrinkwrap.json': '{}' });
+  assert.deepEqual(checkDockerfile(join(shrinkwrap, 'Dockerfile'), text), []);
+});
+
+test('npm install after a background job, behind a quoted hash or across heredoc continuations is reported', () => {
+  const stage = (run: string) => `FROM node:22.11-alpine\nWORKDIR /app\nCOPY package*.json ./\n${run}\nUSER node`;
+  assert.deepEqual(rules(stage('RUN sleep 1 & npm install')), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage(`RUN echo "# deps" && npm install`)), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage(`RUN echo '#' ; npm i # cached`)), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage(`RUN echo "skip # npm install" && echo done`)), []);
+  const continued = stage('RUN <<EOF\nnpm install \\\n  --omit=dev\nEOF');
+  assert.deepEqual(rules(continued), ['dockerfile-npm-install:5']);
+  const continuedPackage = stage('RUN <<EOF\nnpm install \\\n  left-pad\nEOF');
+  assert.deepEqual(rules(continuedPackage), []);
 });

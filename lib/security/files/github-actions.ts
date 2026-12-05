@@ -18,7 +18,7 @@ const untrustedContext = new RegExp(
     String.raw`github\.event\.commits\[[^\]]*\]\.(?:message|author\.(?:email|name))`,
     String.raw`github\.event\.head_commit\.(?:message|author\.(?:email|name))`,
     String.raw`github\.event\.pull_request\.head\.(?:ref|label|repo\.(?:default_branch|description))`,
-    String.raw`github\.event\.workflow_run\.(?:head_branch|display_title|head_commit\.(?:message|author\.(?:email|name)))`,
+    String.raw`github\.event\.workflow_run\.(?:head_branch|display_title|head_repository\.description|head_commit\.(?:message|author\.(?:email|name)))`,
     String.raw`github\.head_ref`,
     // Serializing an object that holds those fields expands them too.
     String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head(?:\.repo)?)?|discussion|comment|review|review_comment|pages|commits|head_commit|workflow_run))?)?\s*\)`,
@@ -59,13 +59,15 @@ const trustedCodeGuard = new RegExp(
     String.raw`github\.event\.(?:pull_request\.head\.repo|workflow_run\.head_repository)\.full_name\s*==\s*github\.repository\b`,
     String.raw`github\.repository\s*==\s*github\.event\.(?:pull_request\.head\.repo|workflow_run\.head_repository)\.full_name\b`,
     String.raw`github\.event\.pull_request\.head\.repo\.fork\s*==\s*false\b`,
-    String.raw`!\s*github\.event\.pull_request\.head\.repo\.fork\b`,
+    // Not when compared again: `!fork == false` means the run is a fork.
+    String.raw`!\s*github\.event\.pull_request\.head\.repo\.fork\b(?!\s*[=!<>])`,
     String.raw`github\.event\.workflow_run\.event\s*==\s*'push'`,
     String.raw`github\.event_name\s*==\s*'(?!pull_request_target'|workflow_run')[\w-]+'`,
   ].join('|'),
-  'i',
+  'gi',
 );
 const negatedGroup = /!\s*\(/;
+const negationBefore = /!\s*$/;
 const trustedCodeReason =
   'An if: condition limits this checkout to same-repository or non-pull-request runs, whose code comes from someone with write access.';
 const firstPartyOwners = new Set(['actions', 'github']);
@@ -181,13 +183,17 @@ function conditionOf(node: YAMLMap): string | undefined {
   return isScalar(condition) ? String(condition.value) : undefined;
 }
 
-// A guard only holds when nothing is ORed with it and no `!( ... )` inverts it.
+// A guard only holds when nothing is ORed with it, no `!` inverts it, and it is not text inside a
+// quoted string.
 function isTrustedCodeGuard(condition: string | undefined): boolean {
-  return (
-    condition !== undefined &&
-    !condition.includes('||') &&
-    !negatedGroup.test(condition) &&
-    trustedCodeGuard.test(condition)
+  if (condition === undefined || condition.includes('||') || negatedGroup.test(condition)) return false;
+  const literals = [...condition.matchAll(stringLiteral)].map(({ index, 0: literal }) => [
+    index,
+    index + literal.length,
+  ]);
+  return [...condition.matchAll(trustedCodeGuard)].some(
+    ({ index }) =>
+      !negationBefore.test(condition.slice(0, index)) && !literals.some(([start, end]) => index > start && index < end),
   );
 }
 

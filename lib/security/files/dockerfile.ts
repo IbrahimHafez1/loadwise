@@ -263,26 +263,37 @@ function remoteAddFindings({ name, args, line }: DockerInstruction): FileFinding
 
 // A COPY or bind mount that names the npm lockfile.
 const lockfileSource = /(?:^|[\s/"=,[])(?:package-lock\.json|npm-shrinkwrap\.json)(?=[\s",\]]|$)/;
-// The usual `package*.json` glob, which copies the lockfile only when one exists.
+// The usual `package*.json` glob, which copies package-lock.json only when one exists (it never
+// matches npm-shrinkwrap.json).
 const lockfileGlob = /(?:^|[\s/"=,[])package\*(?:\.json)?(?=[\s",\]]|$)/;
-const lockfileNames = ['package-lock.json', 'npm-shrinkwrap.json'];
 // `npm install` or `npm i` as a shell command, optionally after `NAME=value` assignments, with only
 // flags after it: installing named packages (`npm install -g pnpm`) is a different operation that
 // `npm ci` cannot replace.
 const bareNpmInstall =
-  /(?:^|&&|\|\||[;|(])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)])/;
+  /(?:^|&&|\|\||[;|(&])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&])/;
 // Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs nothing.
 const ciCannotReplace = /(?:^|\s)(?:--no-package-lock|--package-lock=false|--package-lock-only)(?=\s|$)/;
 
 // A RUN whose only argument is a heredoc runs the heredoc body with the default shell.
 const shellHeredocOnly = /^\d*<<-?\S+$/;
-const shellComment = /\s+#.*$/;
+// Quoted strings and single characters, so a `#` inside quotes is not read as a comment.
+const quotedOrCharacter = /'[^']*'|"(?:[^"\\]|\\.)*"|[\s\S]/g;
+
+// The command up to a `#` that starts a word outside quotes.
+function withoutShellComment(command: string): string {
+  let kept = '';
+  for (const [part] of command.matchAll(quotedOrCharacter)) {
+    if (part === '#' && (!kept || /\s$/.test(kept))) return kept.trimEnd();
+    kept += part;
+  }
+  return kept;
+}
 
 // The RUN command without its flags or a trailing shell comment, with an exec-form array
 // (`["npm", "install"]`) joined into words.
 function runCommand(args: string): string {
   const command = args.replace(/^(?:--\S+\s+)*/, '');
-  if (!command.startsWith('[')) return command.replace(shellComment, '');
+  if (!command.startsWith('[')) return withoutShellComment(command);
   try {
     const words: unknown = JSON.parse(command);
     return Array.isArray(words) && words.every((word) => typeof word === 'string') ? words.join(' ') : command;
@@ -295,7 +306,21 @@ function runCommand(args: string): string {
 function runCommands({ args, line, heredocLines }: DockerInstruction): { line: number; command: string }[] {
   const command = runCommand(args);
   if (!heredocLines || !shellHeredocOnly.test(command)) return [{ line, command }];
-  return heredocLines.map((body) => ({ line: body.line, command: body.text.replace(shellComment, '') }));
+  // A body line ending in a backslash continues on the next one, as in the shell.
+  const commands: { line: number; command: string }[] = [];
+  let pending: { line: number; command: string } | undefined;
+  for (const body of heredocLines) {
+    const continued = body.text.endsWith('\\');
+    const part = continued ? body.text.slice(0, -1) : body.text;
+    pending = pending
+      ? { line: pending.line, command: `${pending.command} ${part}` }
+      : { line: body.line, command: part };
+    if (continued) continue;
+    commands.push({ line: pending.line, command: withoutShellComment(pending.command) });
+    pending = undefined;
+  }
+  if (pending) commands.push({ line: pending.line, command: withoutShellComment(pending.command) });
+  return commands;
 }
 
 // `inherited` is true when the stage builds FROM an earlier stage that already has the lockfile.
@@ -325,8 +350,9 @@ function npmInstallFindings(
   return { findings, hasLockfile: lockfileCopied };
 }
 
+// Only package-lock.json counts, because the `package*.json` glob does not copy npm-shrinkwrap.json.
 function hasLockfileBeside(file: string): boolean {
-  return lockfileNames.some((name) => existsSync(join(dirname(file), name)));
+  return existsSync(join(dirname(file), 'package-lock.json'));
 }
 
 function checkDockerfile(file: string, text: string, lockfileBeside = hasLockfileBeside(file)): FileFinding[] {
