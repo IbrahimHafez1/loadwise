@@ -6,6 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'yaml';
 
 const repository = fileURLToPath(new URL('../..', import.meta.url));
 const workflow = fs.readFileSync(new URL('../workflows/release.yml', import.meta.url), 'utf8');
@@ -53,21 +54,28 @@ function workflowJob(source, name) {
 }
 
 test('tag release retains full checks and waits for every test shard before staging', () => {
-  const suites = workflowJob(workflow, 'test');
-  assert.match(suites, /if: github\.event_name == 'push'/);
-  assert.match(suites, /runs-on: ubuntu-latest/);
-  assert.match(suites, /node-version: 24\b/);
-  assert.match(suites, /fail-fast: false/);
-  assert.doesNotMatch(suites, /continue-on-error:/);
-  assert.match(suites, /shard: \[1, 2, 3, 4\]/);
-  assert.match(suites, /node dist\/scripts\/run-tests\.js --ci-shard=\$\{\{ matrix\.shard \}\}\/4\s*$/m);
-
-  const verify = workflowJob(workflow, 'verify');
-  for (const command of ['npm run format:check', 'npm run lint', 'npm run build', 'npm run bench:recall']) {
-    assert.ok(verify.includes(`run: ${command}\n`), `Expected release verification to run ${command}`);
+  const { jobs } = parse(workflow);
+  const suites = jobs.test;
+  assert.equal(suites.if, "github.event_name == 'push'");
+  assert.equal(suites['runs-on'], 'ubuntu-latest');
+  assert.equal(suites.steps.find((step) => step.uses?.startsWith('actions/setup-node@'))?.with['node-version'], 24);
+  assert.equal(suites.strategy['fail-fast'], false);
+  assert.deepEqual(suites.strategy.matrix.shard, [1, 2, 3, 4]);
+  assert.equal(jobs.verify.if, "github.event_name == 'push'");
+  for (const [job, commands] of [
+    [suites, ['npm ci', 'npm run build', 'node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4']],
+    [jobs.verify, ['npm ci', 'npm run format:check', 'npm run lint', 'npm run build', 'npm run bench:recall']],
+  ]) {
+    assert.equal(job['continue-on-error'], undefined);
+    for (const command of commands) {
+      const step = job.steps.find((candidate) => candidate.run === command);
+      assert.ok(step, `Missing release command: ${command}`);
+      assert.equal(step.if, undefined, `Conditional release command: ${command}`);
+      assert.equal(step['continue-on-error'], undefined, `Optional release command: ${command}`);
+    }
   }
-  assert.doesNotMatch(verify, /run: npm run check|run: npm test/);
-  assert.match(workflowJob(workflow, 'release'), /needs: \[pack-smoke, editor-package, verify, test, main-ci-green\]/);
+  assert.ok(jobs.verify.steps.every((step) => !['npm run check', 'npm test'].includes(step.run)));
+  assert.deepEqual(jobs.release.needs, ['pack-smoke', 'editor-package', 'verify', 'test', 'main-ci-green']);
 });
 
 test('manual release resumption requires the exact default branch before verifying the original run', () => {
