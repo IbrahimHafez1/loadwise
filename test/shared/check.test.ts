@@ -343,7 +343,6 @@ test('without a tsconfig or jsconfig the performance, reliability and security c
 test('--only and --skip select checkers, and --json keys follow the selection', (context) => {
   const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': slowSource });
   const keys = (...args: string[]) => Object.keys(JSON.parse(loadwise(root, '--json', ...args).stdout));
-  assert.deepEqual(keys('--only', 'maint'), ['maintainability']);
   assert.deepEqual(keys('--only', 'maint,performance,maintainability'), ['performance', 'maintainability']);
   assert.deepEqual(keys('--skip', 'performance'), [
     'reliability',
@@ -352,29 +351,16 @@ test('--only and --skip select checkers, and --json keys follow the selection', 
     'accessibility',
     '_coverage',
   ]);
-  assert.deepEqual(keys('--only', 'rel'), ['reliability']);
-  assert.deepEqual(keys('--only', 'sec'), ['security']);
-  assert.deepEqual(keys('--skip', 'sec'), [
-    'performance',
-    'reliability',
-    'maintainability',
-    'accessibility',
-    '_coverage',
-  ]);
   const maintOnly = loadwise(root, '--only', 'maint');
   assert.equal(maintOnly.code, 0, 'the performance findings are not checked');
   assert.doesNotMatch(maintOnly.stdout, /== Performance ==/);
 });
 
-test('invalid checker selections exit 2 and name the valid checkers', (context) => {
+test('an invalid checker name exits 2 and names the valid checkers', (context) => {
   const root = project(context, { 'tsconfig.json': tsconfig, 'a.ts': quietSource });
   const unknown = loadwise(root, '--only', 'perf,lint');
   assert.equal(unknown.code, 2);
   assert.match(unknown.stderr, /Unknown --only name "lint"; use perf, rel, maint, sec, a11y\./);
-  const both = loadwise(root, '--only', 'perf', '--skip', 'maint');
-  assert.equal(both.code, 2);
-  assert.match(both.stderr, /Choose either --only or --skip\./);
-  assert.equal(loadwise(root, '--skip', 'perf,rel,maint,sec,a11y').code, 2);
 });
 
 test('perf and sec selected together share one child whose envelope splits into two reports', (context) => {

@@ -196,7 +196,7 @@ function pythonPreviewHash(values: FixValues, ids: readonly string[] | undefined
   return sourceHash;
 }
 
-function fixOptions(args: string[], { values, positionals, tokens }: ReturnType<typeof parseFixArgs>) {
+function fixOptions(args: string[], { values, positionals, tokens } = parseFixArgs(args)) {
   const applyAutomatic = Boolean(values.apply || values.yes);
   validatePatchAndHandoff(values, applyAutomatic);
   const ids = values.id?.flatMap((entry) => entry.split(',').map((id) => id.trim()));
@@ -628,4 +628,4 @@ async function outputFixResult(
   return 0;
 }
 
-export { runFix, applyBulkFixes, realTarget };
+export { runFix, applyBulkFixes, fixOptions, realTarget };

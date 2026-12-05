@@ -1,0 +1,33 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { parseCheckArgs } from '../../lib/shared/check.js';
+import { tempDirectory } from './temp-project.js';
+
+test('check selection normalizes checker names and keeps report order', (context) => {
+  const directory = tempDirectory(context, 'loadwise-check-selection-');
+  const keys = (...args: string[]) =>
+    parseCheckArgs([directory, '--json', ...args]).selected.map(({ jsonKey }) => jsonKey);
+
+  assert.deepEqual(keys('--only', 'maint'), ['maintainability']);
+  assert.deepEqual(keys('--only', 'maint,performance,maintainability'), ['performance', 'maintainability']);
+  assert.deepEqual(keys('--only', 'rel'), ['reliability']);
+  assert.deepEqual(keys('--only', 'sec'), ['security']);
+  assert.deepEqual(keys('--skip', 'performance'), ['reliability', 'maintainability', 'security', 'accessibility']);
+  assert.deepEqual(keys('--skip', 'sec'), ['performance', 'reliability', 'maintainability', 'accessibility']);
+});
+
+test('check rejects conflicting and empty checker selections', (context) => {
+  const directory = tempDirectory(context, 'loadwise-check-selection-');
+  assert.throws(
+    () => parseCheckArgs([directory, '--only', 'perf,lint']),
+    /Unknown --only name "lint"; use perf, rel, maint, sec, a11y\./,
+  );
+  assert.throws(
+    () => parseCheckArgs([directory, '--only', 'perf', '--skip', 'maint']),
+    /Choose either --only or --skip\./,
+  );
+  assert.throws(
+    () => parseCheckArgs([directory, '--skip', 'perf,rel,maint,sec,a11y']),
+    /--skip leaves nothing to check\./,
+  );
+});
