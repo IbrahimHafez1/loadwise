@@ -31,7 +31,7 @@ own modules           lib/shared/reporting/pillars.ts
 
 ## `check` orchestration
 
-`lib/shared/check.ts` validates options such as `--staged`, `--uncommitted` and `--changed-since`, and builds the shared arguments for each checker. `lib/shared/reporting/pillars.ts` runs the selected checkers. Each runs as a child Node process of the same Loadwise entry point (`spawn(process.execPath, [cliEntryPath, ...])`), so one checker that fails or runs out of memory does not take down the others. When two or more source checkers are selected, `runSharedSourceCheck` runs them in one shared child so they share one source pass and type-check. The parent collects each child's JSON over stdout and IPC, merges the results and prints one report.
+`lib/shared/check.ts` validates options such as `--staged`, `--uncommitted` and `--changed-since`, and builds the shared arguments for each checker. `lib/shared/reporting/pillars.ts` runs the selected checkers. Each runs as a child Node process of the same Loadwise entry point (`spawn(process.execPath, [cliEntryPath, ...])`), so a checker in its own child that fails or runs out of memory does not take down the others. When two or more source checkers are selected, `runSharedSourceCheck` runs them in one shared child so they share one source pass and type-check. That shared child is one failure domain: if it fails, crashes, runs out of memory or returns a malformed result, every checker in it is reported as failed. The parent collects each child's JSON over stdout and IPC, merges the results and prints one report.
 
 ## TypeScript programs
 
@@ -39,13 +39,13 @@ own modules           lib/shared/reporting/pillars.ts
 
 ## Analysis
 
-- **Per-file analyzers.** Each checker folder (`lib/performance`, `lib/reliability`, `lib/maintainability`, `lib/security`, `lib/accessibility`) holds topic folders of rules that walk each source file's AST with the type checker. Accessibility also reads static markup (HTML, Vue, Angular, Astro and Jinja templates). Security also reads lockfiles, environment templates, Dockerfiles, Compose files and Kubernetes manifests.
+- **Per-file analyzers.** Each checker folder (`lib/performance`, `lib/reliability`, `lib/maintainability`, `lib/security`, `lib/accessibility`) holds topic folders of rules that walk each source file's AST. Performance, reliability, security and accessibility analyzers get the type checker from the TypeScript program. Maintainability's common analyzer (`lib/maintainability/analysis/analyze-source.ts`) parses each file on its own with `ts.createSourceFile` and has no type checker; only a few maintainability rules, such as `quality/type-safety-hygiene.ts`, are type-aware. Accessibility also reads static markup (HTML, Vue, Angular, Astro and Jinja templates). Security also reads lockfiles, environment templates, Dockerfiles, Compose files and Kubernetes manifests.
 - **Interprocedural summaries.** `lib/shared/analysis/function-summaries.ts` summarizes project functions (for example, which parameters a function validates) so rules can look through calls. The security checker's demand-driven backward taint analysis in `lib/security/taint/` starts at a sink and asks whether its argument traces to request data, using those summaries.
 - **Call graph.** `lib/shared/analysis/hot-path-graph.ts` ranks performance findings on hot paths.
 
 ## Scan cache
 
-`lib/shared/analysis/scan-cache.ts` caches each checker run's result, keyed by a SHA-256 hash of the Loadwise version, the arguments, the Git-tracked inputs, configs and installs. Entries live under the user cache directory, or `LOADWISE_SCAN_CACHE_ROOT` when it is an absolute path, and `scan-cache-storage.ts` reads and writes them. Before using a directory or an entry, `trustedCacheDirectory` and `trustedCacheEntry` check ownership, permissions, hard-link count and symlinks.
+`lib/shared/analysis/scan-cache.ts` caches each checker run's result, keyed by a SHA-256 hash of the Loadwise version, the arguments, the Git-tracked inputs, configs and installs. Entries live under the user cache directory, or `LOADWISE_SCAN_CACHE_ROOT` when it is an absolute path, and `scan-cache-storage.ts` reads and writes them. Before using a directory or an entry, `trustedCacheDirectory` and `trustedCacheEntry` check symlinks and hard-link count, and on POSIX systems also ownership and permissions. On Windows, `process.getuid` is unavailable, so the ownership and permission checks are skipped.
 
 ## Changed-line mode
 
