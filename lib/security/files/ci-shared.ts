@@ -258,7 +258,6 @@ export {
   reportMutableImage,
   reportShellInjections,
   scriptStrings,
-  shellInjections,
   sortFindings,
   stringNode,
 };

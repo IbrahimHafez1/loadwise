@@ -22,6 +22,11 @@ const proxyTarget = /^(?:(?:[a-z]+|\$\{?scheme\}?):\/\/)?/i;
 const regexCapture = /^\$\{?([1-9])\}?(?=$|[/:$?])/;
 const literalServerName = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;
 const exposingServerTokens = new Set(['full', 'os', 'min', 'minor', 'minimal']);
+// Real configurations nest a few levels; deeper braces are not tracked as blocks.
+const maxBlockDepth = 64;
+// Nginx separates words with ASCII whitespace only; the line break is handled on its own.
+const asciiSpace = new Set([' ', '\t', '\r', '\f', '\v']);
+const apacheDirectives = new Set(['options', 'servertokens', 'sslprotocol', 'header']);
 const apacheHeaderActions = new Set(['set', 'add', 'append', 'merge']);
 
 function isWebServerConfig(file: string): boolean {
@@ -36,77 +41,144 @@ interface Directive {
   column: number;
   parent?: Directive;
   children: Directive[];
+  // Nearest enclosing blocks, copied from the parent when the directive is created so no check
+  // walks up a deeply nested file.
+  server?: Directive;
+  location?: Directive;
+  // Inside an `if` block that tests $http_origin.
+  originChecked: boolean;
 }
 
-// Splits Nginx text into directives and blocks in one pass; quotes, `#` comments and `${var}`
-// are honoured, and an unbalanced `}` is ignored.
-function parseNginx(text: string): Directive {
-  const root: Directive = { name: '', args: [], line: 0, column: 0, children: [] };
-  let block = root;
-  let words: string[] = [];
-  let start: { line: number; column: number } | undefined;
-  let word = '';
-  let inWord = false;
-  let line = 1;
-  let lineStart = 0;
-  const endWord = () => {
-    if (inWord) words.push(word);
-    word = '';
-    inWord = false;
+function childOf(block: Directive, name: string, args: string[], line: number, column: number): Directive {
+  return {
+    name,
+    args,
+    line,
+    column,
+    parent: block,
+    children: [],
+    server: block.name === 'server' ? block : block.server,
+    location: block.name === 'location' ? block : block.location,
+    originChecked:
+      block.originChecked || (block.name === 'if' && block.args.some((arg) => /\$http_origin\b/i.test(arg))),
   };
-  const beginWord = (index: number) => {
-    if (!words.length && !inWord) start = { line, column: index - lineStart + 1 };
-    inWord = true;
-  };
-  const endStatement = (opensBlock: boolean) => {
-    endWord();
-    if (words.length && start) {
-      const directive: Directive = { name: words[0], args: words.slice(1), ...start, parent: block, children: [] };
-      block.children.push(directive);
-      if (opensBlock) block = directive;
-    } else if (opensBlock) {
-      const anonymous: Directive = { name: '', args: [], line, column: 1, parent: block, children: [] };
-      block.children.push(anonymous);
-      block = anonymous;
-    }
-    words = [];
-    start = undefined;
-  };
-  for (let index = 0; index < text.length; index++) {
-    const char = text[index];
-    if (char === '\n') {
-      endWord();
-      line++;
-      lineStart = index + 1;
-    } else if (char === '"' || char === "'") {
-      beginWord(index);
-      for (index++; index < text.length && text[index] !== char; index++) {
-        if (text[index] === '\\' && index + 1 < text.length) index++;
-        if (text[index] === '\n') {
-          line++;
-          lineStart = index + 1;
-        }
-        word += text[index];
-      }
-    } else if (char === '#' && !inWord) {
-      while (index + 1 < text.length && text[index + 1] !== '\n') index++;
-    } else if (char === ';') endStatement(false);
-    else if (char === '{' && !(inWord && word.endsWith('$'))) endStatement(true);
-    else if (char === '}') {
-      endStatement(false);
-      block = block.parent ?? root;
-    } else if (/\s/.test(char)) endWord();
-    else {
-      beginWord(index);
-      word += char;
-      if (char === '{') {
-        // `${name}` stays one word.
-        for (index++; index < text.length && text[index] !== '}' && text[index] !== '\n'; index++) word += text[index];
-        if (text[index] === '}') word += '}';
-      }
-    }
+}
+
+// Reads Nginx words, directives and blocks in one pass; quotes, `#` comments and `${var}` are
+// honoured, and an unbalanced `}` is ignored.
+class NginxReader {
+  readonly root: Directive = { name: '', args: [], line: 0, column: 0, children: [], originChecked: false };
+  private block = this.root;
+  private depth = 0;
+  // Braces past maxBlockDepth, read as plain statement ends so they cost no block objects.
+  private flattenedBlocks = 0;
+  private words: string[] = [];
+  private start: { line: number; column: number } | undefined;
+  private word = '';
+  private inWord = false;
+  private line = 1;
+  private lineStart = 0;
+
+  constructor(private readonly text: string) {}
+
+  read(): Directive {
+    for (let index = 0; index < this.text.length; index++) index = this.readAt(index);
+    return this.root;
   }
-  return root;
+
+  // Handles the character at index and returns the index of the last character it consumed.
+  private readAt(index: number): number {
+    const char = this.text[index];
+    if (char === '\n') {
+      this.endWord();
+      this.newLine(index);
+    } else if (char === '"' || char === "'") return this.readQuoted(index, char);
+    else if (char === '#' && !this.inWord) return this.lineEnd(index);
+    else if (char === ';') this.endStatement(false);
+    else if (char === '{' && !(this.inWord && this.word.endsWith('$'))) this.endStatement(true);
+    else if (char === '}') this.closeBlock();
+    else if (asciiSpace.has(char)) this.endWord();
+    else return this.readWordCharacter(index, char);
+    return index;
+  }
+
+  private newLine(index: number) {
+    this.line++;
+    this.lineStart = index + 1;
+  }
+
+  private lineEnd(index: number): number {
+    const end = this.text.indexOf('\n', index);
+    return end === -1 ? this.text.length - 1 : end - 1;
+  }
+
+  private readQuoted(index: number, quote: string): number {
+    this.beginWord(index);
+    let cursor = index + 1;
+    for (; cursor < this.text.length && this.text[cursor] !== quote; cursor++) {
+      if (this.text[cursor] === '\\' && cursor + 1 < this.text.length) cursor++;
+      if (this.text[cursor] === '\n') this.newLine(cursor);
+      this.word += this.text[cursor];
+    }
+    return cursor;
+  }
+
+  private readWordCharacter(index: number, char: string): number {
+    this.beginWord(index);
+    this.word += char;
+    if (char !== '{') return index;
+    // `${name}` stays one word.
+    let cursor = index + 1;
+    while (cursor < this.text.length && this.text[cursor] !== '}' && this.text[cursor] !== '\n') cursor++;
+    this.word += this.text.slice(index + 1, cursor);
+    if (this.text[cursor] === '}') this.word += '}';
+    return cursor;
+  }
+
+  private endWord() {
+    if (this.inWord) this.words.push(this.word);
+    this.word = '';
+    this.inWord = false;
+  }
+
+  private beginWord(index: number) {
+    if (!this.words.length && !this.inWord) this.start = { line: this.line, column: index - this.lineStart + 1 };
+    this.inWord = true;
+  }
+
+  private endStatement(requestsBlock: boolean) {
+    this.endWord();
+    const opensBlock = requestsBlock && this.depth < maxBlockDepth;
+    if (requestsBlock && !opensBlock) this.flattenedBlocks++;
+    if (opensBlock) this.depth++;
+    const [name, ...args] = this.words;
+    if (name !== undefined && this.start) {
+      const directive = childOf(this.block, name, args, this.start.line, this.start.column);
+      this.block.children.push(directive);
+      if (opensBlock) this.block = directive;
+    } else if (opensBlock) {
+      const anonymous = childOf(this.block, '', [], this.line, 1);
+      this.block.children.push(anonymous);
+      this.block = anonymous;
+    }
+    this.words = [];
+    this.start = undefined;
+  }
+
+  private closeBlock() {
+    this.endStatement(false);
+    if (this.flattenedBlocks) {
+      this.flattenedBlocks--;
+      return;
+    }
+    if (this.block === this.root) return;
+    this.depth--;
+    this.block = this.block.parent ?? this.root;
+  }
+}
+
+function parseNginx(text: string): Directive {
+  return new NginxReader(text).read();
 }
 
 function directivesOf(root: Directive): Directive[] {
@@ -119,15 +191,10 @@ function directivesOf(root: Directive): Directive[] {
   return all;
 }
 
-function enclosing(directive: Directive, name: string): Directive | undefined {
-  for (let parent = directive.parent; parent; parent = parent.parent) if (parent.name === name) return parent;
-  return undefined;
-}
-
 // Only a server block that can receive arbitrary Host values (the default server, or one with a
 // wildcard, regex or catch-all name) lets the client choose $host.
 function hostReason(directive: Directive): string | undefined {
-  const server = enclosing(directive, 'server');
+  const { server } = directive;
   if (!server) return undefined;
   const names = server.children.filter(({ name }) => name === 'server_name').flatMap(({ args }) => args);
   const isDefault = server.children.some(
@@ -140,7 +207,7 @@ function hostReason(directive: Directive): string | undefined {
 // A numbered capture of a regex location holds part of the request path, which the client chooses.
 function pathCapture(directive: Directive, host: string): string | undefined {
   const capture = regexCapture.exec(host)?.[1];
-  const location = enclosing(directive, 'location');
+  const { location } = directive;
   return capture && /^~\*?$/.test(location?.args[0] ?? '') ? capture : undefined;
 }
 
@@ -168,10 +235,7 @@ function nginxHeaderFindings(directives: readonly Directive[], hasOriginMap: boo
     const headers = byBlock.get(directive.parent) ?? [];
     headers.push({ name: directive.args[0], value: directive.args[1], line: directive.line, column: directive.column });
     byBlock.set(directive.parent, headers);
-    for (let parent = directive.parent; parent; parent = parent.parent) {
-      if (parent.name === 'if' && parent.args.some((arg) => /\$http_origin\b/i.test(arg)))
-        validatedOrigin.add(directive.parent);
-    }
+    if (directive.originChecked) validatedOrigin.add(directive.parent);
   }
   return [...byBlock].flatMap(([block, headers]) =>
     checkConfiguredHeaders(
@@ -312,6 +376,8 @@ function checkApache(text: string): FileFinding[] {
       sections.push([]);
       continue;
     }
+    // Only the directives this check reads are split into words.
+    if (!apacheDirectives.has(/^\S+/.exec(trimmed)?.[0].toLowerCase() ?? '')) continue;
     const finding = checkApacheDirective(apacheWords(trimmed), index + 1, column, sections[sections.length - 1]);
     if (finding) findings.push(finding);
   }

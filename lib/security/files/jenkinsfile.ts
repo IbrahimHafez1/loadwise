@@ -119,43 +119,67 @@ function readGString(text: string, start: number, nesting: number) {
   return { end: index, value: text.slice(start, index), interpolations };
 }
 
+// Index after whitespace or a comment at index, or undefined when neither starts there.
+function triviaEnd(text: string, index: number): number | undefined {
+  const char = text[index];
+  if (char === ' ' || char === '\t' || char === '\r') return index + 1;
+  if (char !== '/') return undefined;
+  if (text[index + 1] === '/') {
+    const end = text.indexOf('\n', index);
+    return end === -1 ? text.length : end;
+  }
+  if (text[index + 1] !== '*') return undefined;
+  const end = text.indexOf('*/', index + 2);
+  return end === -1 ? text.length : end + 2;
+}
+
+// A triple-quoted string, a single-quoted string or an interpolating GString starting at start.
+function stringToken(text: string, start: number): { end: number; token: Token } | undefined {
+  if (text.startsWith("'''", start)) {
+    const close = text.indexOf("'''", start + 3);
+    const end = close === -1 ? text.length : close + 3;
+    return { end, token: { kind: 'string', text: text.slice(start + 3, end - 3), offset: start } };
+  }
+  if (text[start] === "'") {
+    const end = singleQuotedEnd(text, start);
+    return { end, token: { kind: 'string', text: text.slice(start + 1, end - 1), offset: start } };
+  }
+  if (text[start] !== '"') return undefined;
+  const { end, value, interpolations } = readGString(text, start, 0);
+  return { end, token: { kind: 'string', text: value, offset: start, interpolations } };
+}
+
+function wordKind(char: string): Token['kind'] {
+  if (/[A-Za-z_$]/.test(char)) return 'ident';
+  return char >= '0' && char <= '9' ? 'number' : 'punct';
+}
+
+// An identifier, a number or one punctuation character starting at start.
+function wordToken(text: string, start: number): { end: number; token: Token } {
+  const kind = wordKind(text[start]);
+  if (kind === 'punct') return { end: start + 1, token: { kind, text: text[start], offset: start } };
+  const part = kind === 'ident' ? /[\w$]/ : /[\w.]/;
+  let end = start;
+  while (end < text.length && part.test(text[end])) end++;
+  return { end, token: { kind, text: text.slice(start, end), offset: start } };
+}
+
 function tokenize(text: string): Token[] {
   const tokens: Token[] = [];
   let index = text.startsWith('#!') ? Math.max(text.indexOf('\n'), 0) : 0;
   while (index < text.length) {
-    const char = text[index];
-    const next = text[index + 1];
-    const start = index;
-    if (char === '\n') {
-      tokens.push({ kind: 'newline', text: char, offset: index++ });
-    } else if (char === ' ' || char === '\t' || char === '\r') {
-      index++;
-    } else if (char === '/' && next === '/') {
-      const end = text.indexOf('\n', index);
-      index = end === -1 ? text.length : end;
-    } else if (char === '/' && next === '*') {
-      const end = text.indexOf('*/', index + 2);
-      index = end === -1 ? text.length : end + 2;
-    } else if (text.startsWith("'''", index)) {
-      const end = text.indexOf("'''", index + 3);
-      index = end === -1 ? text.length : end + 3;
-      tokens.push({ kind: 'string', text: text.slice(start + 3, index - 3), offset: start });
-    } else if (char === "'") {
-      index = singleQuotedEnd(text, index);
-      tokens.push({ kind: 'string', text: text.slice(start + 1, index - 1), offset: start });
-    } else if (char === '"') {
-      const gstring = readGString(text, index, 0);
-      index = gstring.end;
-      tokens.push({ kind: 'string', text: gstring.value, offset: start, interpolations: gstring.interpolations });
-    } else if (/[A-Za-z_$]/.test(char)) {
-      while (index < text.length && /[\w$]/.test(text[index])) index++;
-      tokens.push({ kind: 'ident', text: text.slice(start, index), offset: start });
-    } else if (char >= '0' && char <= '9') {
-      while (index < text.length && /[\w.]/.test(text[index])) index++;
-      tokens.push({ kind: 'number', text: text.slice(start, index), offset: start });
-    } else {
-      tokens.push({ kind: 'punct', text: char, offset: index++ });
+    if (text[index] === '\n') {
+      tokens.push({ kind: 'newline', text: '\n', offset: index++ });
+      continue;
     }
+    const skipped = triviaEnd(text, index);
+    if (skipped !== undefined) {
+      index = skipped;
+      continue;
+    }
+    const { end, token } = stringToken(text, index) ?? wordToken(text, index);
+    tokens.push(token);
+    index = end;
   }
   return tokens;
 }
@@ -201,11 +225,61 @@ function nextSignificant(tokens: readonly Token[], start: number): number {
   return index;
 }
 
+type Bind = (brace: number, name: string) => void;
+
+// The secret variable names of a withCredentials([...]) { } call at index, bound to its body.
+function bindWithCredentials(tokens: readonly Token[], index: number, closing: Map<number, number>, bind: Bind) {
+  const argumentsEnd = closing.get(index + 1);
+  if (argumentsEnd === undefined || argumentsEnd - index > maxArgumentTokens) return;
+  const body = nextSignificant(tokens, argumentsEnd + 1);
+  if (!isPunct(tokens[body], '{') || !closing.has(body)) return;
+  let binding = '';
+  for (let inner = index + 2; inner < argumentsEnd; inner++) {
+    const current = tokens[inner];
+    if (current.kind === 'ident' && isPunct(tokens[inner + 1], '(')) binding = current.text;
+    else if (isPunct(current, '[')) binding = '';
+    const value = tokens[inner + 2];
+    if (current.kind !== 'ident' || !isPunct(tokens[inner + 1], ':') || value?.kind !== 'string') continue;
+    const isPathBinding = current.text === 'variable' && pathBindings.has(binding);
+    if (secretVariableKeys.has(current.text) && !isPathBinding && !value.interpolations?.length)
+      bind(body, value.text.replace(/^"/, ''));
+  }
+}
+
+// `NAME = credentials('id')` entries of the environment { } block opening at open, bound to brace,
+// the block that holds the environment directive.
+function bindEnvironmentCredentials(
+  tokens: readonly Token[],
+  open: number,
+  brace: number,
+  closing: Map<number, number>,
+  bind: Bind,
+) {
+  const end = closing.get(open);
+  if (end === undefined) return;
+  for (let inner = open + 1; inner < end; inner++) {
+    const current = tokens[inner];
+    // A nested block belongs to its own scan, so every token is read once.
+    if (current.kind === 'punct' && closing.has(inner)) {
+      inner = closing.get(inner) ?? inner;
+      continue;
+    }
+    const isCredentialCall =
+      current.kind === 'ident' &&
+      isPunct(tokens[inner + 1], '=') &&
+      tokens[inner + 2]?.text === 'credentials' &&
+      isPunct(tokens[inner + 3], '(');
+    if (!isCredentialCall) continue;
+    bind(brace, current.text);
+    bind(brace, current.text + '_PSW');
+  }
+}
+
 // Names bound by withCredentials([...]) { } and by `NAME = credentials('id')` in an environment
 // block, keyed by the index of the brace whose block can read them (-1 for the whole file).
 function credentialScopes(tokens: readonly Token[], { closing, enclosingBrace }: Structure): Map<number, Set<string>> {
   const scopes = new Map<number, Set<string>>();
-  const bind = (brace: number, name: string) => {
+  const bind: Bind = (brace, name) => {
     const names = scopes.get(brace) ?? new Set<string>();
     names.add(name);
     scopes.set(brace, names);
@@ -213,44 +287,12 @@ function credentialScopes(tokens: readonly Token[], { closing, enclosingBrace }:
   tokens.forEach((token, index) => {
     if (token.kind !== 'ident') return;
     if (token.text === 'withCredentials' && isPunct(tokens[index + 1], '(')) {
-      const argumentsEnd = closing.get(index + 1);
-      if (argumentsEnd === undefined || argumentsEnd - index > maxArgumentTokens) return;
-      const body = nextSignificant(tokens, argumentsEnd + 1);
-      if (!isPunct(tokens[body], '{') || !closing.has(body)) return;
-      let binding = '';
-      for (let inner = index + 2; inner < argumentsEnd; inner++) {
-        const current = tokens[inner];
-        if (current.kind === 'ident' && isPunct(tokens[inner + 1], '(')) binding = current.text;
-        else if (isPunct(current, '[')) binding = '';
-        const value = tokens[inner + 2];
-        if (current.kind !== 'ident' || !isPunct(tokens[inner + 1], ':') || value?.kind !== 'string') continue;
-        if (!secretVariableKeys.has(current.text) || (current.text === 'variable' && pathBindings.has(binding)))
-          continue;
-        if (!value.interpolations?.length) bind(body, value.text.replace(/^"/, ''));
-      }
+      bindWithCredentials(tokens, index, closing, bind);
       return;
     }
     const open = nextSignificant(tokens, index + 1);
-    if (token.text !== 'environment' || !isPunct(tokens[open], '{')) return;
-    const end = closing.get(open);
-    if (end === undefined) return;
-    for (let inner = open + 1; inner < end; inner++) {
-      const current = tokens[inner];
-      // A nested block belongs to its own scan, so every token is read once.
-      if (current.kind === 'punct' && closing.has(inner)) {
-        inner = closing.get(inner) ?? inner;
-        continue;
-      }
-      if (
-        current.kind === 'ident' &&
-        isPunct(tokens[inner + 1], '=') &&
-        tokens[inner + 2]?.text === 'credentials' &&
-        isPunct(tokens[inner + 3], '(')
-      ) {
-        bind(enclosingBrace[index], current.text);
-        bind(enclosingBrace[index], current.text + '_PSW');
-      }
-    }
+    if (token.text === 'environment' && isPunct(tokens[open], '{'))
+      bindEnvironmentCredentials(tokens, open, enclosingBrace[index], closing, bind);
   });
   return scopes;
 }

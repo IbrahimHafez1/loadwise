@@ -1,18 +1,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkGitlabCi, isGitlabCiFile } from '../../lib/security/files/gitlab-ci.js';
-import { shellInjections } from '../../lib/security/files/ci-shared.js';
 
 const pipeline = '.gitlab-ci.yml';
 const sha = '0123456789abcdef0123456789abcdef01234567';
-const untrusted = /\$\{?(CI_COMMIT_MESSAGE|CI_COMMIT_BRANCH)(?!\w)/g;
 
 function rules(text: string, file = pipeline) {
   return checkGitlabCi(file, text).map(({ ruleId, line }) => `${ruleId}:${line}`);
 }
 
+// The sink and variable of each script-injection finding for one script line.
 function sinks(line: string) {
-  return shellInjections(line, untrusted).map(({ variable, sink }) => `${sink}:${variable}`);
+  return checkGitlabCi(pipeline, `job:\n  script:\n    - ${JSON.stringify(line)}`)
+    .filter(({ ruleId }) => ruleId === 'gitlab-ci-script-injection')
+    .map(({ message }) => {
+      const [, variable, sink] = /^`\$(\w+)` .*? and `([^`]+)` parses/.exec(message) ?? [];
+      return `${sink}:${variable}`;
+    });
 }
 
 test('GitLab CI paths are recognised by name', () => {

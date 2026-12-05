@@ -21,14 +21,18 @@ function nestingDepth(text: string): number {
   let deepest = 0;
   for (let index = 0; index < text.length; index++) {
     const char = text[index];
-    if (char === '"') {
-      for (index++; index < text.length && text[index] !== '"' && text[index] !== '\n'; index++) {
-        if (text[index] === '\\') index++;
-      }
-    } else if (char === '{' || char === '[') deepest = Math.max(deepest, ++depth);
+    if (char === '"') index = stringClose(text, index);
+    else if (char === '{' || char === '[') deepest = Math.max(deepest, ++depth);
     else if (char === '}' || char === ']') depth--;
   }
   return deepest;
+}
+
+// Index of the quote or line break that ends the JSON string opening at start.
+function stringClose(text: string, start: number): number {
+  let index = start + 1;
+  while (index < text.length && text[index] !== '"' && text[index] !== '\n') index += text[index] === '\\' ? 2 : 1;
+  return index;
 }
 
 function parseJsonValue(fileName: string, text: string): JsonValue {
