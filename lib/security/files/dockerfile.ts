@@ -272,19 +272,21 @@ const assignment = String.raw`[A-Za-z_]\w*=(?:'[^']*'|"(?:[^"\\]|\\.)*"|[^\s'"])
 const globalOption = String.raw`\s+-[^\s;&|)]+(?:\s+(?!(?:install|i)(?=\s|$))[^\s;&|)-][^\s;&|)]*)?`;
 // Options after the subcommand whose value is a separate word (`--registry https://...`), which
 // would otherwise look like a package name.
-const valueOption = String.raw`\s+--(?:registry|omit|include|cache|prefix|userconfig|loglevel|install-strategy|workspace)\s+[^\s;&|)-][^\s;&|)]*`;
-// `npm install` or `npm i` as a shell command, also after `then`, `do`, `else`, a `!` negation,
-// assignments or `sh -c "`, with only options after it: installing named packages
-// (`npm install -g pnpm`) is a different operation that `npm ci` cannot replace.
+const valueOption = String.raw`\s+--(?:registry|omit|include|cache|prefix|userconfig|loglevel|install-strategy|workspace|tag|before)\s+[^\s;&|)-][^\s;&|)]*`;
+// `npm install` or `npm i` as a shell command, also after `if`, `while`, `until`, `then`, `do`,
+// `else`, a `!` negation, assignments or `sh -c "`, with only options after it: installing named
+// packages (`npm install -g pnpm`) is a different operation that `npm ci` cannot replace. The
+// group holds the npm command without the assignments before it.
 const bareNpmInstall = new RegExp(
-  String.raw`(?:^|&&|\|\||[;|(&]|\b(?:ba|da)?sh\s+-c\s+["'])\s*(?:(?:then|do|else)\s+)?(?:!\s+)?(?:${assignment})*npm(?:${globalOption})*\s+(?:install|i)(?:${valueOption}|\s+-[^\s;&|)]+)*\s*(?=$|&&|\|\||[;|)&"'])`,
+  String.raw`(?:^|&&|\|\||[;|(&]|\b(?:ba|da|a)?sh\s+-c\s+["'])\s*(?:(?:if|while|until|then|do|else)\s+)?(?:!\s+)?(?:${assignment})*(npm(?:${globalOption})*\s+(?:install|i)(?:${valueOption}|\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&"'])`,
   'g',
 );
 // Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs
-// nothing. The options may come before or after the subcommand.
+// nothing. The options may come before or after the subcommand, but not in an assignment value.
 const ciCannotReplace = /(?:^|\s)(?:--no-package-lock|--package-lock=false|--package-lock-only)(?=[\s"']|$)/;
-// A shell that runs its `-c` script: `["sh", "-c", "npm install"]`.
-const shellWithScript = /^(?:\/(?:usr\/)?bin\/)?(?:ba|da)?sh$/;
+// A shell that runs its `-c` script: `["sh", "-c", "npm install"]`, with any later words as its
+// positional arguments.
+const shellWithScript = /^(?:\/(?:usr\/)?bin\/)?(?:ba|da|a)?sh$/;
 
 // A RUN whose only argument is a heredoc runs the heredoc body with the default shell.
 const shellHeredocOnly = /^\d*<<-?\S+$/;
@@ -309,7 +311,7 @@ function runCommand(args: string): string {
   try {
     const words: unknown = JSON.parse(command);
     if (!Array.isArray(words) || !words.every((word) => typeof word === 'string')) return command;
-    return words.length === 3 && shellWithScript.test(words[0]) && words[1] === '-c' ? words[2] : words.join(' ');
+    return words.length >= 3 && shellWithScript.test(words[0]) && words[1] === '-c' ? words[2] : words.join(' ');
   } catch {
     return command;
   }
@@ -352,7 +354,7 @@ function npmInstallFindings(
     for (const { line, command } of runCommands(instruction)) {
       // One finding per command line when any install on it is one `npm ci` could replace.
       const installs = [...command.matchAll(bareNpmInstall)];
-      if (!installs.some(([install]) => !ciCannotReplace.test(install))) continue;
+      if (!installs.some(([, npmCommand]) => !ciCannotReplace.test(npmCommand))) continue;
       findings.push({
         ruleId: 'dockerfile-npm-install',
         line,

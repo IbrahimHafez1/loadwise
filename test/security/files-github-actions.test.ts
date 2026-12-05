@@ -546,6 +546,66 @@ test('an env value set from event text and evaluated by eval or sh -c is reporte
     '          eval "$SAFE"',
   );
   assert.deepEqual(rules(text), ['github-actions-script-injection:11', 'github-actions-script-injection:12']);
+  const nested = runStep(
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    '        run: |',
+    '          eval "echo $TITLE"',
+    '          ash -c \'echo hi\'; ash -c "$TITLE"',
+    '          eval $TITLE',
+  );
+  assert.deepEqual(rules(nested), [
+    'github-actions-script-injection:9',
+    'github-actions-script-injection:10',
+    'github-actions-script-injection:11',
+  ]);
+});
+
+test('eval of event text that is only printed, commented out or single-quoted data passes', () => {
+  const text = runStep(
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    '        run: |',
+    `          echo 'eval "$TITLE"'`,
+    '          echo "run eval $TITLE later"',
+    '          # eval "$TITLE"',
+    "          sh -c 'echo $TITLE'",
+  );
+  assert.deepEqual(rules(text), []);
+});
+
+test('deeply nested parentheses or many guards in an if: do not make the scan quadratic', () => {
+  const guard = 'github.event.pull_request.head.repo.fork == false';
+  const checkout = (condition: string) =>
+    [
+      'on: pull_request_target',
+      'jobs:',
+      '  build:',
+      `    if: \${{ ${condition} }}`,
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${pinnedCheckout}`,
+      '        with:',
+      '          ref: ${{ github.event.pull_request.head.sha }}',
+    ].join('\n');
+  assertLinearTime((scale) => {
+    const depth = 20_000 * scale;
+    assert.equal(rules(checkout(`${'('.repeat(depth)}${guard}${') == true'.repeat(depth)}`)).length, 1);
+  }, 'nested parentheses');
+  assertLinearTime((scale) => {
+    const guards = Array.from({ length: 5_000 * scale }, () => `contains('x', ${guard})`).join(' && ');
+    assert.equal(rules(checkout(guards)).length, 1);
+  }, 'many guards');
+});
+
+test('many comments and quoted strings in a script do not make the eval scan quadratic', () => {
+  assertLinearTime((scale) => {
+    const script = Array.from({ length: 20_000 * scale }, () => `          echo 'a' "b" # c`).join('\n');
+    assert.deepEqual(
+      rules(runStep('      - env:', '          T: ${{ github.event.issue.title }}', '        run: |', script)),
+      [],
+    );
+  });
 });
 
 test('a duplicate key does not hide the findings of the rest of the workflow', () => {

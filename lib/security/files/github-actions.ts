@@ -205,42 +205,54 @@ function conditionOf(node: YAMLMap): string | undefined {
 // quoted string.
 function isTrustedCodeGuard(condition: string | undefined): boolean {
   if (condition === undefined || condition.includes('||') || negatedGroup.test(condition)) return false;
-  const literals = [...condition.matchAll(stringLiteral)].map(({ index, 0: literal }) => [
-    index,
-    index + literal.length,
-  ]);
-  return [...condition.matchAll(trustedCodeGuard)].some(
-    ({ index, 0: guard }) =>
-      !negationBefore.test(condition.slice(0, index)) &&
-      !literals.some(([start, end]) => index > start && index < end) &&
-      !comparisonAfter.test(condition.slice(index + guard.length)) &&
-      !isWrapped(condition, index),
-  );
+  const quoted = quotedPositions(condition);
+  const wrapped = wrappedPositions(condition);
+  return [...condition.matchAll(trustedCodeGuard)].some(({ index, 0: guard }) => {
+    const after = index + guard.length;
+    return (
+      !negationBefore.test(condition.slice(Math.max(0, index - lookBehind), index)) &&
+      !quoted[index] &&
+      !comparisonAfter.test(condition.slice(after, after + operandReach)) &&
+      !wrapped[index]
+    );
+  });
 }
 
-// A guard passed to a function such as `contains(...)`, or inside parentheses that are compared
-// again (`(guard) == false`), no longer decides the condition itself.
-function isWrapped(condition: string, index: number): boolean {
-  let depth = 0;
-  for (let position = index - 1; position >= 0; position--) {
-    if (condition[position] === ')') depth++;
-    else if (condition[position] === '(' && depth) depth--;
-    else if (condition[position] === '(') {
-      if (/\w\s*$/.test(condition.slice(0, position))) return true;
-      const close = closingParenthesis(condition, position);
-      if (close === undefined || comparisonAfter.test(condition.slice(close + 1))) return true;
-    }
-  }
-  return false;
+// Positions strictly inside a string literal.
+function quotedPositions(condition: string): boolean[] {
+  const quoted = Array.from({ length: condition.length }, () => false);
+  for (const { index, 0: literal } of condition.matchAll(stringLiteral))
+    quoted.fill(true, index + 1, index + literal.length - 1);
+  return quoted;
 }
 
-function closingParenthesis(text: string, open: number): number | undefined {
-  let depth = 0;
-  for (let position = open; position < text.length; position++) {
-    if (text[position] === '(') depth++;
-    else if (text[position] === ')' && --depth === 0) return position;
+// Positions inside parentheses that a function call (`contains(...)`) or a later comparison
+// (`(guard) == false`) consumes: a guard there no longer decides the condition itself. The
+// parentheses are matched once, so deep nesting stays linear.
+function wrappedPositions(condition: string): boolean[] {
+  const closeOf = new Map<number, number>();
+  const opens: number[] = [];
+  for (let position = 0; position < condition.length; position++) {
+    if (condition[position] === '(') opens.push(position);
+    const open = condition[position] === ')' ? opens.pop() : undefined;
+    if (open !== undefined) closeOf.set(open, position);
   }
-  return undefined;
+  const wrapped: boolean[] = [];
+  const consumes: boolean[] = [];
+  let consumingDepth = 0;
+  for (let position = 0; position < condition.length; position++) {
+    wrapped.push(consumingDepth > 0);
+    if (condition[position] === '(') {
+      const close = closeOf.get(position);
+      const consumed =
+        /\w\s*$/.test(condition.slice(Math.max(0, position - lookBehind), position)) ||
+        close === undefined ||
+        comparisonAfter.test(condition.slice(close + 1, close + 1 + operandReach));
+      consumes.push(consumed);
+      if (consumed) consumingDepth++;
+    } else if (condition[position] === ')' && consumes.length && consumes.pop()) consumingDepth--;
+  }
+  return wrapped;
 }
 
 // Job-level `uses:` calls a reusable workflow; it is pinned the same way as a step action.
@@ -357,22 +369,52 @@ function reportScriptInjections(
   reportEvaluatedVariables(step, environment, source.text, report);
 }
 
-// `eval "$TITLE"` or `bash -c "$TITLE"` parses a variable's value as shell code, so passing event
-// text through `env:` does not help when the script evaluates it.
-const evaluatedVariable = /\b(?:eval|(?:ba|z|da)?sh\s+-c)\s+["']?\$\{?([A-Za-z_]\w*)/g;
+// `eval "echo $TITLE"` or `bash -c "$TITLE"` parses a variable's value as shell code, so passing
+// event text through `env:` does not help when the script evaluates it. The outer shell expands
+// variables in a double-quoted or unquoted argument; in a single-quoted one only a leading
+// variable runs as the command itself.
+const evaluatorPattern = String.raw`\b(?:eval|(?:ba|z|da|a)?sh\s+-c)\s+`;
+const evaluatedArgument = new RegExp(
+  String.raw`${evaluatorPattern}(?:"((?:[^"\\]|\\.)*)"|'(\$\{?[A-Za-z_]\w*)[^']*'|([^\s;&|'"]+))`,
+  'g',
+);
+const evaluatorBefore = new RegExp(String.raw`${evaluatorPattern}$`);
+const variableReference = /\$\{?([A-Za-z_]\w*)/g;
+// Quoted strings, comments, and runs of other text, so the script can be read as the shell does.
+const shellToken = /'[^']*'|"(?:[^"\\]|\\.)*"|#[^\n]*|[^'"#]+|[\s\S]/g;
+
+// The script with its comments and quoted data blanked, keeping offsets: only a quoted string
+// passed straight to `eval` or `sh -c` is code. `echo 'eval "$TITLE"'` only prints.
+function executedShellText(script: string): string {
+  const kept: string[] = [];
+  // The last few characters kept, enough for the look-behind checks.
+  let tail = '';
+  for (const [token] of script.matchAll(shellToken)) {
+    const isComment = token.startsWith('#') && (!tail || /\s$/.test(tail));
+    const isQuotedData = token.length > 1 && /^['"]/.test(token) && !evaluatorBefore.test(tail);
+    const part = isComment || isQuotedData ? token.replaceAll(/[^\n]/g, ' ') : token;
+    kept.push(part);
+    tail = (tail + part.slice(-lookBehind)).slice(-lookBehind);
+  }
+  return kept.join('');
+}
 
 function reportEvaluatedVariables(step: YAMLMap, environment: TaintedEnvironment, text: string, report: Report): void {
   const run = stringNode(step.get('run', true));
   if (!run?.range) return;
   const [start, end] = run.range;
-  for (const match of text.slice(start, end).matchAll(evaluatedVariable)) {
-    const source = environment.get(match[1].toLowerCase());
-    if (!source) continue;
-    report(
-      'github-actions-script-injection',
-      start + match.index,
-      `\`$${match[1]}\` is set from \`${source}\` and the script evaluates it as shell code, so its author can inject commands. Use the variable as data instead of passing it to eval or sh -c.`,
-    );
+  for (const match of executedShellText(text.slice(start, end)).matchAll(evaluatedArgument)) {
+    const [, doubleQuoted, leadingVariable, word] = match;
+    for (const [, name] of (doubleQuoted ?? leadingVariable ?? word).matchAll(variableReference)) {
+      const source = environment.get(name.toLowerCase());
+      if (!source) continue;
+      report(
+        'github-actions-script-injection',
+        start + match.index,
+        `\`$${name}\` is set from \`${source}\` and the script evaluates it as shell code, so its author can inject commands. Use the variable as data instead of passing it to eval or sh -c.`,
+      );
+      break;
+    }
   }
 }
 
