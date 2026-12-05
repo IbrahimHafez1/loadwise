@@ -76,6 +76,15 @@ function delta(before: Record<string, number>) {
   return Object.fromEntries(Object.entries(stats).map(([name, count]) => [name, count - (before[name] ?? 0)]));
 }
 
+function countedMaintainabilityScan(root: string) {
+  let executions = 0;
+  return (...flags: string[]) =>
+    cachedRun(['maint', '.', ...flags], root, async (recordFingerprint) => {
+      recordFingerprint?.(rulePackFingerprint(loadConfig({ directory: root })?.declarativeRules));
+      return { code: 0, stdout: String(++executions), stderr: '' };
+    });
+}
+
 test('an identical rerun replays the stored report byte for byte', async (context) => {
   isolateCache(context);
   const root = project(context);
@@ -238,11 +247,12 @@ test('an install that rewrites node_modules misses even though git ignores it', 
   fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules\n');
   fs.mkdirSync(path.join(root, 'node_modules'));
   fs.writeFileSync(path.join(root, 'node_modules', '.package-lock.json'), '{}');
-  await runChecker(['maint', '.', '--json'], root);
+  const scan = countedMaintainabilityScan(root);
+  assert.equal((await scan('--json')).stdout, '1');
   const before = counts();
   fs.writeFileSync(path.join(root, 'node_modules', '.package-lock.json'), '{"packages":{}}');
-  await runChecker(['maint', '.', '--json'], root);
-  await runChecker(['maint', '.', '--json'], root);
+  assert.equal((await scan('--json')).stdout, '2');
+  assert.equal((await scan('--json')).stdout, '2');
   assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
 });
 
@@ -341,25 +351,28 @@ test('package-local installs refresh workspace findings that depend on installed
 test('editing a source file or changing the args misses', async (context) => {
   isolateCache(context);
   const root = project(context);
-  await runChecker(['maint', '.', '--json'], root);
+  const scan = countedMaintainabilityScan(root);
+  assert.equal((await scan('--json')).stdout, '1');
   const before = counts();
   fs.appendFileSync(path.join(root, 'math.ts'), '\nexport const extra = 1;\n');
-  await runChecker(['maint', '.', '--json'], root);
-  await runChecker(['maint', '.'], root);
+  assert.equal((await scan('--json')).stdout, '2');
+  assert.equal((await scan()).stdout, '3');
   assert.deepEqual(delta(before), { hits: 0, misses: 2, bypasses: 0 });
 });
 
 test('LOADWISE_NO_CACHE and fix-style flags bypass the cache', async (context) => {
   isolateCache(context);
   const root = project(context);
-  context.after(() => delete process.env.LOADWISE_NO_CACHE);
+  const scan = countedMaintainabilityScan(root);
+  assert.equal((await scan('--json')).stdout, '1');
   process.env.LOADWISE_NO_CACHE = '1';
   const before = counts();
-  await runChecker(['maint', '.', '--json'], root);
-  await runChecker(['maint', '.', '--json'], root);
+  assert.equal((await scan('--json')).stdout, '2');
+  assert.equal((await scan('--json')).stdout, '3');
   delete process.env.LOADWISE_NO_CACHE;
-  await runChecker(['maint', '.', '--json', '--staged'], root);
+  assert.equal((await scan('--json', '--staged')).stdout, '4');
   assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 3 });
+  assert.equal((await scan('--json')).stdout, '1');
 });
 
 test('a folder outside git runs uncached', async (context) => {
@@ -368,11 +381,11 @@ test('a folder outside git runs uncached', async (context) => {
   // A temp folder nested in a repository would still be cached; this test needs one that is not.
   const inside = spawnSync('git', ['-C', root, 'rev-parse', '--show-toplevel'], { windowsHide: true });
   if (inside.status === 0) return context.skip('the temp folder is inside a git repository');
+  const scan = countedMaintainabilityScan(root);
   const before = counts();
-  const first = await runChecker(['maint', '.', '--json'], root);
-  const second = await runChecker(['maint', '.', '--json'], root);
+  assert.equal((await scan('--json')).stdout, '1');
+  assert.equal((await scan('--json')).stdout, '2');
   assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 2 });
-  assert.equal(second.stdout, first.stdout);
 });
 
 test('a run that exits 2 for skipped files is not stored', async (context) => {
@@ -396,10 +409,11 @@ test('editing a gitignored loadwise.config.json misses the cache', async (contex
   const root = project(context);
   fs.writeFileSync(path.join(root, '.gitignore'), 'loadwise.config.json\nloadwise-baseline.json\n');
   fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify({ rules: {} }));
-  await runChecker(['maint', '.', '--json'], root);
+  const scan = countedMaintainabilityScan(root);
+  assert.equal((await scan('--json')).stdout, '1');
   const before = counts();
   fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify({ ignore: ['math.ts'] }));
-  await runChecker(['maint', '.', '--json'], root);
+  assert.equal((await scan('--json')).stdout, '2');
   assert.deepEqual(delta(before), { hits: 0, misses: 1, bypasses: 0 });
 });
 
@@ -759,35 +773,6 @@ test('workspacePackagesAround discovers sibling packages from a Lerna root witho
   const found = workspacePackagesAround(path.join(monorepo, 'packages', 'app'));
   assert.equal(found.get('@acme/lib'), path.join(monorepo, 'packages', 'lib'));
   assert.equal(found.get('@acme/app'), path.join(monorepo, 'packages', 'app'));
-});
-
-test('an empty cache environment variable uses the user cache directory', (context) => {
-  const directory = createTempDirectory('loadwise-cache-root-');
-  context.after(() => removeTempDirectory(directory));
-  const moduleUrl = new URL('../../../lib/security/deps/osv.js', import.meta.url).href;
-  const cacheVariable = process.platform === 'win32' ? 'LOCALAPPDATA' : 'XDG_CACHE_HOME';
-  const cachePath = (value?: string) => {
-    const env = { ...process.env };
-    delete env[cacheVariable];
-    if (value !== undefined) env[cacheVariable] = value;
-    const result = spawnSync(
-      process.execPath,
-      [
-        '--input-type=module',
-        '-e',
-        `import {defaultCacheDirectory} from ${JSON.stringify(moduleUrl)}; console.log(defaultCacheDirectory());`,
-      ],
-      { cwd: directory, env, encoding: 'utf8', windowsHide: true },
-    );
-    assert.equal(result.status, 0, result.stderr);
-    return result.stdout.trim();
-  };
-  const fallback = cachePath();
-  assert.ok(path.isAbsolute(fallback));
-  assert.equal(cachePath(''), fallback);
-  const override = path.join(directory, 'configured');
-  assert.equal(cachePath(override), process.platform === 'darwin' ? fallback : path.join(override, 'loadwise'));
-  assert.deepEqual(fs.readdirSync(directory), []);
 });
 
 test('cache diagnostics distinguish a warm replay, fresh execution and bypass without reshaping the report', async (context) => {

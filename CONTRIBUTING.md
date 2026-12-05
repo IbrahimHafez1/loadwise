@@ -47,6 +47,8 @@ Baseline fingerprints come from the text of each finding's line, so a refactor t
 
 The CLI, checkers and security example tables are TypeScript (`.ts`) compiled by `npm run build` to ES modules (`.js`) under `dist/`. `npm test` builds first and `npm run typecheck` checks without emitting. Import with the runtime extension (`.js` or `.cjs`). The compiler runs in `strict` mode.
 
+Run `npm run test:unit` for the isolated unit suites. To rerun just those tests after a build, use `node dist/scripts/run-tests.js --unit`. The full `npm test` command includes the unit suites and integration tests.
+
 - Write ES `import`/`export`, with imports at the top of the file. Oxlint rejects `require()`. Where load order or startup cost forbids a top-level import (the compiler must be chosen before the rules load, and `maint --staged` must not load TypeScript), load lazily in an async function with `await import()`.
 - No `any` and no `as` assertions (`as const` is fine) in new code. Narrow with type guards, give a function a precise type, or use overloads. A deliberate exception needs a lint-disable comment that says why.
 - Types shared by two or more files live in the `types/` folder of their area (`lib/performance/types/`, `lib/security/types/`, `lib/maintainability/types/`, `lib/shared/types/`, `test/types/`), one topic per file. Cross-pillar types are in `lib/shared/types.ts`. A type used by one file stays in that file.

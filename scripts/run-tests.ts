@@ -7,7 +7,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { userSetHeapLimit } from '../lib/shared/system/heap-limit.js';
-import { testFiles } from './test-files.js';
+import { testFiles, unitTestFiles } from './test-files.js';
 import { slowSuiteWeights } from './test-weights.js';
 
 function currentTests(glob: string, expand: boolean): string[] {
@@ -61,13 +61,16 @@ function runnerArguments(args: readonly string[]) {
   const options: string[] = [];
   const files: string[] = [];
   let shardOption: string | undefined;
+  let unitOnly = false;
   for (let index = 0; index < args.length; index += 1) {
     const argument = args[index];
     if (argument === '--') {
       files.push(...args.slice(index + 1));
       break;
     }
-    if (argument.startsWith('--ci-shard=')) {
+    if (argument === '--unit') {
+      unitOnly = true;
+    } else if (argument.startsWith('--ci-shard=')) {
       if (shardOption) throw new Error('Pass --ci-shard once.');
       shardOption = argument;
     } else if (argument.startsWith('-')) {
@@ -80,7 +83,18 @@ function runnerArguments(args: readonly string[]) {
       files.push(argument);
     }
   }
-  return { options, files, shardOption };
+  if (unitOnly && files.length) throw new Error('--unit cannot be combined with explicit test files.');
+  return { options, files, shardOption, unitOnly };
+}
+
+function discoverUnitTests(): string[] {
+  if (fs.existsSync('test/manual-session.ts')) return unitTestFiles.flatMap((file) => currentTests(file, false));
+  // Node's test patterns can silently skip missing literal paths in a compiled-only checkout.
+  for (const file of unitTestFiles) {
+    if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile())
+      throw new Error(`Missing compiled test ${file}. Run npm run build.`);
+  }
+  return unitTestFiles;
 }
 
 function discoverTests(expand: boolean): string[] {
@@ -137,8 +151,12 @@ function testEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --max-old-space-size=${megabytes}`.trim() };
 }
 
-const { options, files: explicitFiles, shardOption } = runnerArguments(process.argv.slice(2));
-const selectedTests = explicitFiles.length ? explicitFiles : discoverTests(Boolean(shardOption));
+const { options, files: explicitFiles, shardOption, unitOnly } = runnerArguments(process.argv.slice(2));
+const selectedTests = explicitFiles.length
+  ? explicitFiles
+  : unitOnly
+    ? discoverUnitTests()
+    : discoverTests(Boolean(shardOption));
 const files = shardOption ? ciShard(selectedTests, shardOption) : selectedTests;
 // Node treats an empty file list as automatic discovery.
 if (files.length) {
