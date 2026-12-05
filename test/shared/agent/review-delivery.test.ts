@@ -14,6 +14,7 @@ interface CliRun {
 }
 
 interface HandoffEvent {
+  format: unknown;
   report: unknown;
 }
 
@@ -21,7 +22,7 @@ interface PendingReviews {
   files: string[];
 }
 
-const bin = path.resolve(import.meta.dirname, '../../../bin/loadwise.js');
+const bin = packagePath('dist/bin/loadwise.js');
 const slowSource = fs.readFileSync(packagePath('examples/slow.ts'), 'utf8');
 
 function terminalFixture(context: TestContext) {
@@ -100,15 +101,18 @@ function parseHandoff(stderr: string): { file: string; event: HandoffEvent } {
   assert.ok(path.isAbsolute(file));
   const id = path.basename(path.dirname(file));
   assert.match(prompt, /loadwise_read_report/);
+  assert.match(prompt, /pass each nextOffset as offset until nextOffset is null/);
   assert.ok(prompt.replace(quoted, '').includes(id), prompt);
   return { file, event: JSON.parse(fs.readFileSync(file, 'utf8')) };
 }
 
-test('the review fallback hands off the exact scoped scan and fix receipts without a live agent', async (context) => {
+test('the default review hands off verifiable scoped scan and fix receipts without a live agent', async (context) => {
   const { project, run } = terminalFixture(context);
   const directory = project('consumer', slowSource);
-  const scan = await run(directory, ['--review', '--only', 'perf', '--json'], 1);
-  assert.deepEqual(parseHandoff(scan.stderr).event.report, JSON.parse(scan.stdout));
+  const scan = await run(directory, ['--review', '--only', 'perf'], 1);
+  const savedScan = parseHandoff(scan.stderr).event;
+  assert.equal(savedScan.format, 'json');
+  assert.deepEqual(savedScan.report, JSON.parse(scan.stdout));
   const fix = await run(directory, ['fix', 'performance', '--yes', '--json', '--review'], 0);
   assert.equal(JSON.parse(fix.stdout).applied.length, 3);
   assert.deepEqual(parseHandoff(fix.stderr).event.report, JSON.parse(fix.stdout));
@@ -146,6 +150,26 @@ test('the review fallback hands off the exact scoped scan and fix receipts witho
     const complete = JSON.parse((await verify(pending.files[index], 0)).stdout);
     assert.deepEqual(complete, JSON.parse((await verify(reportFile, 0)).stdout));
   }
+});
+
+test('review keeps explicit rendered output and saves structured findings', async (context) => {
+  const { project, run } = terminalFixture(context);
+  const directory = project('formatted', slowSource);
+  const result = await run(directory, ['check', '--review', '--only', 'perf', '--format', 'markdown'], 1);
+  assert.match(result.stdout, /array-repeated-membership/);
+  assert.match(result.stdout, /^#/m);
+  const event = parseHandoff(result.stderr).event;
+  assert.equal(event.format, 'json');
+  assert.ok(event.report && typeof event.report === 'object' && 'performance' in event.report);
+  const { performance } = event.report;
+  assert.ok(performance && typeof performance === 'object' && 'findings' in performance);
+  assert.ok(Array.isArray(performance.findings) && performance.findings.length > 0);
+
+  const text = await run(directory, ['check', '--review', '--format', 'text'], 2);
+  assert.match(text.stderr, /--review cannot be combined with --format text/);
+  assert.equal(text.stdout, '');
+  const pending: PendingReviews = JSON.parse((await run(directory, ['agent', 'pending'], 0)).stdout);
+  assert.equal(pending.files.length, 1);
 });
 
 test('a storage failure keeps the applied-fix report and explains how to share the original edits', async (context) => {

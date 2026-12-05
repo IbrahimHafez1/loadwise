@@ -17,7 +17,7 @@ description: "Commands, shared flags, exit codes, fixes, dismissals and changed-
 | Connect a coding agent                | `loadwise agent mcp --print-config`, `loadwise agent init`. Use `agent init --mode ask` or `--mode auto` to configure edit permissions. See `loadwise agent --help` for review prompts, pending reports, history, and verification. |
 | Report a false positive               | `loadwise report-fp --rule <rule-id>`                                                                                                                                                                                               |
 
-Use `loadwise check --review` to save a local report and print a handoff you can share with a coding agent. See [Using Loadwise with an active coding agent](/ai-agents#using-loadwise-with-an-active-coding-agent).
+Use `loadwise check --review` to save structured findings for a coding agent and print a handoff. Review runs print JSON by default and support rendered formats such as `--format markdown`. See [Using Loadwise with an active coding agent](/ai-agents#using-loadwise-with-an-active-coding-agent).
 
 For crash reporting, use the global option `npx loadwise --report-crashes check`. See the [security and data handling policy](https://github.com/IbrahimHafez1/loadwise/blob/main/SECURITY.md#scope) and the reporting details below.
 
