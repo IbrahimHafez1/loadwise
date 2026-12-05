@@ -129,7 +129,17 @@ report.ts:6:43 [service-query-in-loop #683b1ea79177] high
 ...
 ```
 
-This finding has no generated edit, because the batch query is a design choice. Replace the helper with `loadOrders(pool, ids)`, which runs `SELECT id, total FROM orders WHERE id = ANY($1)` once, and call it from `buildReport`. The same scan then reports `Performance: 2 files checked, 0 findings.`
+This finding has no generated edit, because the batch query is a design choice. This loop only reads, so only the batch read applies. Replace the helper with one query, and map the rows back by id so the report keeps the input order, repeated ids and `undefined` for a missing order:
+
+```ts
+export async function loadOrders(pool: Pool, ids: string[]) {
+  const result = await pool.query('SELECT id, total FROM orders WHERE id = ANY($1)', [ids]);
+  const ordersById = new Map(result.rows.map((row) => [String(row.id), row]));
+  return ids.map((id) => ordersById.get(id));
+}
+```
+
+`buildReport` then returns `loadOrders(pool, ids)`, and the same scan reports `Performance: 2 files checked, 0 findings.`
 
 ## What it checks
 

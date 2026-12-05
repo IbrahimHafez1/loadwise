@@ -14,7 +14,7 @@ npx loadwise fix --apply --only perf --id <id> # apply selected fixes, by the #i
 npx loadwise check --review                    # save findings and print a handoff for an agent
 ```
 
-Use the same directory, checkers and changed-line flags for the scan and the fix. An agent can read `npx loadwise check --json` directly; [AI coding agents](/ai-agents#scan-fix-and-verify-loop) shows the full loop.
+Use the same directory and checkers for the scan and the fix. After a changed-line scan, a targeted maintainability fix accepts the same `--staged` or `--changed-since` flag; for performance, reliability, security and accessibility, pass the ids from that filtered scan to the fix without the change flags. An agent can read `npx loadwise check --json` directly; [AI coding agents](/ai-agents#scan-fix-and-verify-loop) shows the full loop.
 
 ## All commands
 
