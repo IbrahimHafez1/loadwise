@@ -13,6 +13,7 @@ import { checkUnusedBindings } from '../unused/unused-bindings.js';
 import { checkStrayConsole } from '../quality/stray-console.js';
 import { checkDeprecatedApis } from '../quality/deprecated-apis.js';
 import { checkTypeSafetyHygiene } from '../quality/type-safety-hygiene.js';
+import { checkModernSyntax } from '../quality/modern-syntax.js';
 import { locateDiagnostic, remainingSyntaxFailures } from '../../shared/analysis/valid-javascript.js';
 import type {
   DiskFacts,
@@ -100,6 +101,7 @@ function analyzeSource(
       ...checkStrayConsole(source, file, compilerOptions ?? {}, limits?.allowedConsoleMethods),
       ...checkDeprecatedApis(source, file),
       ...checkTypeSafetyHygiene(source, file),
+      ...checkModernSyntax(source, file),
     ],
     edges: collectEdges(source, file, resolve, compilerOptions),
     constEnums: exportedConstEnums(source),

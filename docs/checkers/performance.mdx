@@ -57,6 +57,7 @@ Automatic engine selection also falls back to JavaScript when the optional binar
 - [`external-call-in-transaction`](/rules/performance/external-call-in-transaction) (high): An external call is awaited inside a database transaction, holding its connection and locks.
 - [`filter-for-existence`](/rules/performance/filter-for-existence) (low): filter(...).length is used only to test whether any element matches.
 - [`frontend-barrel-heavy-import`](/rules/performance/frontend-barrel-heavy-import) (low): A client module imports the whole of lodash or moment instead of subpaths or a lighter library.
+- [`frontend-navigation-without-link`](/rules/performance/frontend-navigation-without-link) (low): An onClick handler only navigates to an internal path, so the element has no href crawlers can follow.
 - [`frontend-render-blocking-script`](/rules/performance/frontend-render-blocking-script) (medium): A script src in the document head is not async, deferred or a module, so it blocks parsing and first paint until it downloads and runs.
 - [`graphql-n-plus-one-resolver`](/rules/performance/graphql-n-plus-one-resolver) (high): A GraphQL field resolver executes a database or HTTP query per parent item without DataLoader batching.
 - [`heavy-media-in-request-handler`](/rules/performance/heavy-media-in-request-handler) (medium): Heavy image (sharp) or PDF rendering runs directly inside an HTTP request handler.
@@ -69,6 +70,9 @@ Automatic engine selection also falls back to JavaScript when the optional binar
 - [`loop-copy-accumulator`](/rules/performance/loop-copy-accumulator) (medium): A loop copies its growing result on every iteration.
 - [`mongoose-hydrate-for-to-object`](/rules/performance/mongoose-hydrate-for-to-object) (medium): A Mongoose query hydrates full Documents only to convert them immediately via .toObject() or .toJSON().
 - [`mongoose-missing-lean`](/rules/performance/mongoose-missing-lean) (medium): A Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.
+- [`next-client-fetched-page-content`](/rules/performance/next-client-fetched-page-content) (medium): A public Next.js page fetches the content it renders inside useEffect, so the server HTML lacks it.
+- [`next-missing-route-metadata`](/rules/performance/next-missing-route-metadata) (medium): A Next.js App Router page and every layout above it set no metadata title or description.
+- [`next-sitewide-noindex`](/rules/performance/next-sitewide-noindex) (high): A Next.js root layout, \_app or \_document marks every route noindex unconditionally.
 - [`node-event-listener-leak`](/rules/performance/node-event-listener-leak) (high): An event listener is registered inside a repeated or per-request context without matching cleanup.
 - [`node-sync-compression-in-async`](/rules/performance/node-sync-compression-in-async) (medium): A synchronous zlib call blocks the event loop inside an async function.
 - [`node-sync-crypto-in-async`](/rules/performance/node-sync-crypto-in-async) (high): A synchronous crypto call blocks the event loop inside an async function.

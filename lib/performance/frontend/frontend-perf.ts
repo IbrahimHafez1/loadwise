@@ -27,6 +27,7 @@ import {
 } from './frontend-render-perf.js';
 import { checkTemplateMethodCalls } from './angular-template-calls.js';
 import { checkJsxElement } from './jsx-element-perf.js';
+import { checkNavigationWithoutLink } from './seo/navigation-without-link.js';
 import { returnedExpressions, unmanagedSubscription } from './rxjs-subscriptions.js';
 import {
   checkAddEventListener,
@@ -592,6 +593,7 @@ function checkFrontendNode(node: Node, context: PerformanceRuleContext) {
   else if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
     checkInlineObjectProps(node, context);
     checkJsxElement(node, context);
+    checkNavigationWithoutLink(node, context);
   } else if (ts.isClassDeclaration(node)) checkAngularClass(node, context);
   else if (isFunctionNode(node)) checkComponentInComponent(node, context);
   else if (isLoop(node)) checkLayoutThrashing(node, context);

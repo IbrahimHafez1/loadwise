@@ -526,11 +526,27 @@ function isEffectivelySet(object: ObjectLiteralExpression, key: string, checker:
   return true;
 }
 
+// The module export a callee names, through aliased, default, namespace and require bindings:
+// exported is a named export, 'default', or '*' for a whole required module. A member of a
+// namespace, required module or default import (`pg.Pool`, `pg['Pool']`) is that module's export.
+function importedMember(target: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
+  const callee = unwrapExpression(target);
+  if (ts.isIdentifier(callee)) {
+    return resolveImportedBinding(callee, checker, { includeNamespaceImports: false, includeDefaultMembers: true });
+  }
+  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
+  const member = staticMemberName(callee);
+  const owner = resolveImportedBinding(unwrapExpression(callee.expression), checker, { includeDefaultMembers: true });
+  if (member === undefined || !owner || (owner.exported !== '*' && owner.exported !== 'default')) return;
+  return { module: owner.module, exported: member };
+}
+
 export {
   constInitializer,
   effectiveProperty,
   forEachExecutedNode,
   immediateInvocation,
+  importedMember,
   isEffectivelySet,
   isUnshadowedGlobal,
   literalKey,

@@ -31,7 +31,8 @@
               "checkers/reliability",
               "checkers/maintainability",
               "checkers/security",
-              "checkers/accessibility"
+              "checkers/accessibility",
+              "infrastructure-coverage"
             ]
           },
           {
@@ -63,6 +64,7 @@
                   "rules/performance/external-call-in-transaction",
                   "rules/performance/filter-for-existence",
                   "rules/performance/frontend-barrel-heavy-import",
+                  "rules/performance/frontend-navigation-without-link",
                   "rules/performance/frontend-render-blocking-script",
                   "rules/performance/graphql-n-plus-one-resolver",
                   "rules/performance/heavy-media-in-request-handler",
@@ -75,6 +77,9 @@
                   "rules/performance/loop-copy-accumulator",
                   "rules/performance/mongoose-hydrate-for-to-object",
                   "rules/performance/mongoose-missing-lean",
+                  "rules/performance/next-client-fetched-page-content",
+                  "rules/performance/next-missing-route-metadata",
+                  "rules/performance/next-sitewide-noindex",
                   "rules/performance/node-event-listener-leak",
                   "rules/performance/node-sync-compression-in-async",
                   "rules/performance/node-sync-crypto-in-async",
@@ -353,6 +358,7 @@
           {
             "group": "Maintainability",
             "pages": [
+              "rules/maintainability/arguments-object",
               "rules/maintainability/data-access-boundary",
               "rules/maintainability/deep-control-flow",
               "rules/maintainability/dependency-cycle",
@@ -367,9 +373,12 @@
               "rules/maintainability/large-class",
               "rules/maintainability/large-module",
               "rules/maintainability/long-parameter-list",
+              "rules/maintainability/node-callback-api",
               "rules/maintainability/python-interactive-debugger",
               "rules/maintainability/query-mutates-state",
+              "rules/maintainability/redundant-promise-wrapper",
               "rules/maintainability/stray-console",
+              "rules/maintainability/then-chain-in-async",
               "rules/maintainability/ts-suppression-without-reason",
               "rules/maintainability/tsconfig-strict-disabled",
               "rules/maintainability/unreferenced-file",
@@ -378,7 +387,8 @@
               "rules/maintainability/unused-export",
               "rules/maintainability/unused-import",
               "rules/maintainability/unused-local-function",
-              "rules/maintainability/unused-local-variable"
+              "rules/maintainability/unused-local-variable",
+              "rules/maintainability/var-declaration"
             ]
           },
           {
@@ -389,12 +399,20 @@
                 "pages": [
                   "rules/security/angular-bypass-security-trust",
                   "rules/security/auth-route-without-rate-limit",
+                  "rules/security/azure-pipelines-script-injection",
                   "rules/security/bcrypt-low-cost",
+                  "rules/security/bitbucket-pipelines-script-injection",
+                  "rules/security/bitbucket-pipelines-unpinned-image",
+                  "rules/security/circleci-script-injection",
+                  "rules/security/circleci-unpinned-image",
+                  "rules/security/circleci-unpinned-orb",
                   "rules/security/client-env-secret-exposed",
                   "rules/security/code-injection",
                   "rules/security/command-injection",
                   "rules/security/committed-secret",
                   "rules/security/compose-hardcoded-secret",
+                  "rules/security/config-cors-credentials-any-origin",
+                  "rules/security/config-unsafe-security-header",
                   "rules/security/cookie-missing-security-flags",
                   "rules/security/cors-credentials-any-origin",
                   "rules/security/cors-origin-regex-unanchored",
@@ -412,13 +430,19 @@
                   "rules/security/express-cookie-auth-missing-csrf",
                   "rules/security/express-missing-helmet",
                   "rules/security/frontend-storage-secret-token",
+                  "rules/security/gitlab-ci-script-injection",
+                  "rules/security/gitlab-ci-unpinned-image",
+                  "rules/security/gitlab-ci-unpinned-include",
                   "rules/security/graphql-batching-unbounded",
                   "rules/security/graphql-introspection-enabled",
                   "rules/security/graphql-query-depth-unbounded",
                   "rules/security/hardcoded-secret",
+                  "rules/security/hosting-redirect-external-wildcard",
                   "rules/security/insecure-cipher",
                   "rules/security/insecure-deserialization",
                   "rules/security/insecure-random-for-secret",
+                  "rules/security/jenkinsfile-credential-interpolation",
+                  "rules/security/jenkinsfile-script-injection",
                   "rules/security/js-yaml-unsafe-schema",
                   "rules/security/jsx-javascript-url",
                   "rules/security/jwt-decode-for-auth",
@@ -434,8 +458,11 @@
                   "rules/security/mysql-dynamic-query-text",
                   "rules/security/nest-validation-without-whitelist",
                   "rules/security/next-image-any-remote-host",
+                  "rules/security/nginx-proxy-pass-request-host",
                   "rules/security/nosql-operator-injection",
                   "rules/security/open-redirect",
+                  "rules/security/package-script-remote-code",
+                  "rules/security/package-script-tls-verification-disabled",
                   "rules/security/password-hash-in-response",
                   "rules/security/path-traversal",
                   "rules/security/pg-dynamic-query-text",
@@ -461,6 +488,11 @@
                   "rules/security/template-autoescape-disabled",
                   "rules/security/template-injection",
                   "rules/security/template-raw-html-binding",
+                  "rules/security/terraform-admin-port-open-to-world",
+                  "rules/security/terraform-database-publicly-accessible",
+                  "rules/security/terraform-hardcoded-credential",
+                  "rules/security/terraform-storage-bucket-public",
+                  "rules/security/terraform-storage-encryption-disabled",
                   "rules/security/tls-verification-disabled",
                   "rules/security/trust-boundary-violation",
                   "rules/security/typeorm-dynamic-query-text",
@@ -469,6 +501,9 @@
                   "rules/security/vue-v-html-unsanitized",
                   "rules/security/weak-hash",
                   "rules/security/weak-password-hash",
+                  "rules/security/web-server-directory-listing",
+                  "rules/security/web-server-legacy-tls",
+                  "rules/security/web-server-version-exposed",
                   "rules/security/webhook-body-without-verification",
                   "rules/security/xml-external-entities",
                   "rules/security/xpath-injection",
@@ -687,6 +722,10 @@
       "destination": "/rules/reliability/api-type-changed"
     },
     {
+      "source": "/rules/arguments-object",
+      "destination": "/rules/maintainability/arguments-object"
+    },
+    {
       "source": "/rules/array-repeated-find",
       "destination": "/rules/performance/array-repeated-find"
     },
@@ -727,8 +766,20 @@
       "destination": "/rules/performance/await-before-early-exit"
     },
     {
+      "source": "/rules/azure-pipelines-script-injection",
+      "destination": "/rules/security/azure-pipelines-script-injection"
+    },
+    {
       "source": "/rules/bcrypt-low-cost",
       "destination": "/rules/security/bcrypt-low-cost"
+    },
+    {
+      "source": "/rules/bitbucket-pipelines-script-injection",
+      "destination": "/rules/security/bitbucket-pipelines-script-injection"
+    },
+    {
+      "source": "/rules/bitbucket-pipelines-unpinned-image",
+      "destination": "/rules/security/bitbucket-pipelines-unpinned-image"
     },
     {
       "source": "/rules/browser-not-closed",
@@ -741,6 +792,18 @@
     {
       "source": "/rules/child-process-without-error-listener",
       "destination": "/rules/reliability/child-process-without-error-listener"
+    },
+    {
+      "source": "/rules/circleci-script-injection",
+      "destination": "/rules/security/circleci-script-injection"
+    },
+    {
+      "source": "/rules/circleci-unpinned-image",
+      "destination": "/rules/security/circleci-unpinned-image"
+    },
+    {
+      "source": "/rules/circleci-unpinned-orb",
+      "destination": "/rules/security/circleci-unpinned-orb"
     },
     {
       "source": "/rules/client-env-secret-exposed",
@@ -761,6 +824,14 @@
     {
       "source": "/rules/compose-hardcoded-secret",
       "destination": "/rules/security/compose-hardcoded-secret"
+    },
+    {
+      "source": "/rules/config-cors-credentials-any-origin",
+      "destination": "/rules/security/config-cors-credentials-any-origin"
+    },
+    {
+      "source": "/rules/config-unsafe-security-header",
+      "destination": "/rules/security/config-unsafe-security-header"
     },
     {
       "source": "/rules/cookie-missing-security-flags",
@@ -1027,12 +1098,28 @@
       "destination": "/rules/performance/frontend-barrel-heavy-import"
     },
     {
+      "source": "/rules/frontend-navigation-without-link",
+      "destination": "/rules/performance/frontend-navigation-without-link"
+    },
+    {
       "source": "/rules/frontend-render-blocking-script",
       "destination": "/rules/performance/frontend-render-blocking-script"
     },
     {
       "source": "/rules/frontend-storage-secret-token",
       "destination": "/rules/security/frontend-storage-secret-token"
+    },
+    {
+      "source": "/rules/gitlab-ci-script-injection",
+      "destination": "/rules/security/gitlab-ci-script-injection"
+    },
+    {
+      "source": "/rules/gitlab-ci-unpinned-image",
+      "destination": "/rules/security/gitlab-ci-unpinned-image"
+    },
+    {
+      "source": "/rules/gitlab-ci-unpinned-include",
+      "destination": "/rules/security/gitlab-ci-unpinned-include"
     },
     {
       "source": "/rules/go-defer-before-error-check",
@@ -1113,6 +1200,10 @@
     {
       "source": "/rules/high-branch-complexity",
       "destination": "/rules/maintainability/high-branch-complexity"
+    },
+    {
+      "source": "/rules/hosting-redirect-external-wildcard",
+      "destination": "/rules/security/hosting-redirect-external-wildcard"
     },
     {
       "source": "/rules/http-call-without-timeout",
@@ -1197,6 +1288,14 @@
     {
       "source": "/rules/java-string-concat-in-loop",
       "destination": "/rules/performance/java-string-concat-in-loop"
+    },
+    {
+      "source": "/rules/jenkinsfile-credential-interpolation",
+      "destination": "/rules/security/jenkinsfile-credential-interpolation"
+    },
+    {
+      "source": "/rules/jenkinsfile-script-injection",
+      "destination": "/rules/security/jenkinsfile-script-injection"
     },
     {
       "source": "/rules/js-fixed-regexp-in-loop",
@@ -1415,8 +1514,16 @@
       "destination": "/rules/security/nest-validation-without-whitelist"
     },
     {
+      "source": "/rules/next-client-fetched-page-content",
+      "destination": "/rules/performance/next-client-fetched-page-content"
+    },
+    {
       "source": "/rules/next-image-any-remote-host",
       "destination": "/rules/security/next-image-any-remote-host"
+    },
+    {
+      "source": "/rules/next-missing-route-metadata",
+      "destination": "/rules/performance/next-missing-route-metadata"
     },
     {
       "source": "/rules/next-server-env-in-client",
@@ -1425,6 +1532,18 @@
     {
       "source": "/rules/next-server-fetch-waterfall",
       "destination": "/rules/performance/next-server-fetch-waterfall"
+    },
+    {
+      "source": "/rules/next-sitewide-noindex",
+      "destination": "/rules/performance/next-sitewide-noindex"
+    },
+    {
+      "source": "/rules/nginx-proxy-pass-request-host",
+      "destination": "/rules/security/nginx-proxy-pass-request-host"
+    },
+    {
+      "source": "/rules/node-callback-api",
+      "destination": "/rules/maintainability/node-callback-api"
     },
     {
       "source": "/rules/node-event-listener-leak",
@@ -1481,6 +1600,14 @@
     {
       "source": "/rules/orm-query-in-loop",
       "destination": "/rules/performance/orm-query-in-loop"
+    },
+    {
+      "source": "/rules/package-script-remote-code",
+      "destination": "/rules/security/package-script-remote-code"
+    },
+    {
+      "source": "/rules/package-script-tls-verification-disabled",
+      "destination": "/rules/security/package-script-tls-verification-disabled"
     },
     {
       "source": "/rules/parse-failure-resets-file",
@@ -1803,6 +1930,10 @@
       "destination": "/rules/performance/reduce-copy-accumulator"
     },
     {
+      "source": "/rules/redundant-promise-wrapper",
+      "destination": "/rules/maintainability/redundant-promise-wrapper"
+    },
+    {
       "source": "/rules/reflected-xss-response",
       "destination": "/rules/security/reflected-xss-response"
     },
@@ -1971,8 +2102,32 @@
       "destination": "/rules/security/template-raw-html-binding"
     },
     {
+      "source": "/rules/terraform-admin-port-open-to-world",
+      "destination": "/rules/security/terraform-admin-port-open-to-world"
+    },
+    {
+      "source": "/rules/terraform-database-publicly-accessible",
+      "destination": "/rules/security/terraform-database-publicly-accessible"
+    },
+    {
+      "source": "/rules/terraform-hardcoded-credential",
+      "destination": "/rules/security/terraform-hardcoded-credential"
+    },
+    {
+      "source": "/rules/terraform-storage-bucket-public",
+      "destination": "/rules/security/terraform-storage-bucket-public"
+    },
+    {
+      "source": "/rules/terraform-storage-encryption-disabled",
+      "destination": "/rules/security/terraform-storage-encryption-disabled"
+    },
+    {
       "source": "/rules/test-cleanup-after-await",
       "destination": "/rules/reliability/test-cleanup-after-await"
+    },
+    {
+      "source": "/rules/then-chain-in-async",
+      "destination": "/rules/maintainability/then-chain-in-async"
     },
     {
       "source": "/rules/throw-non-error",
@@ -2087,6 +2242,10 @@
       "destination": "/rules/reliability/upload-without-size-limit"
     },
     {
+      "source": "/rules/var-declaration",
+      "destination": "/rules/maintainability/var-declaration"
+    },
+    {
       "source": "/rules/vm-sandbox-escape",
       "destination": "/rules/security/vm-sandbox-escape"
     },
@@ -2113,6 +2272,18 @@
     {
       "source": "/rules/weak-password-hash",
       "destination": "/rules/security/weak-password-hash"
+    },
+    {
+      "source": "/rules/web-server-directory-listing",
+      "destination": "/rules/security/web-server-directory-listing"
+    },
+    {
+      "source": "/rules/web-server-legacy-tls",
+      "destination": "/rules/security/web-server-legacy-tls"
+    },
+    {
+      "source": "/rules/web-server-version-exposed",
+      "destination": "/rules/security/web-server-version-exposed"
     },
     {
       "source": "/rules/webhook-body-without-verification",

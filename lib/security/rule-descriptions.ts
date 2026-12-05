@@ -3,13 +3,26 @@ const descriptionByRule = {
   'angular-bypass-security-trust':
     "DomSanitizer.bypassSecurityTrust* is called on a dynamic value, which turns off Angular's built-in sanitization.",
   'auth-route-without-rate-limit': 'A login, signup or password-reset route has no rate limiter.',
+  'azure-pipelines-script-injection':
+    'An Azure Pipelines script pastes a commit message or branch name into its text with a $(...) macro.',
   'bcrypt-low-cost': 'A bcrypt password hash uses a work factor below the recommended minimum.',
+  'bitbucket-pipelines-script-injection':
+    'A Bitbucket Pipelines script passes the branch name to eval or inline code, which parses it as commands.',
+  'bitbucket-pipelines-unpinned-image': 'A Bitbucket Pipelines build image has no version tag or uses :latest.',
+  'circleci-script-injection':
+    'A CircleCI run command pastes a branch name or commit text into its text, or passes it to eval or inline code.',
+  'circleci-unpinned-image': 'A CircleCI Docker executor image has no version tag or uses :latest.',
+  'circleci-unpinned-orb': 'A CircleCI orb is used at the moving @volatile or a dev: version.',
   'client-env-secret-exposed':
     'A secret-named env variable is read under a browser prefix (NEXT_PUBLIC_, VITE_, REACT_APP_...), so the build ships it to every visitor.',
   'code-injection': 'Request-controlled input becomes source code evaluated by the application.',
   'command-injection': 'Request-controlled input reaches a shell command string.',
   'committed-secret': 'A tracked file contains a value that appears to be a credential.',
   'compose-hardcoded-secret': 'A Docker Compose service supplies a secret as a literal environment value.',
+  'config-cors-credentials-any-origin':
+    'A web server or hosting config sends Access-Control-Allow-Credentials: true with a wildcard or echoed request origin.',
+  'config-unsafe-security-header':
+    "A web server or hosting config sets a security header to a value that disables it, such as X-Frame-Options: ALLOWALL or CSP 'unsafe-eval'.",
   'cookie-missing-security-flags': 'A sensitive cookie is set without the expected security attributes.',
   'cors-credentials-any-origin': 'A credentialed CORS response allows arbitrary origins.',
   'cors-origin-regex-unanchored': 'A CORS origin regex also accepts look-alike hosts.',
@@ -40,6 +53,11 @@ const descriptionByRule = {
     'The Express or NestJS server starts without helmet security headers middleware (contextual: a proxy may set them).',
   'frontend-storage-secret-token':
     'A token, JWT, password or API key is stored in localStorage or sessionStorage, readable by any script on the page.',
+  'gitlab-ci-script-injection':
+    'A GitLab CI script passes commit, merge request or branch text to eval or inline code, which parses it as commands.',
+  'gitlab-ci-unpinned-image': 'A GitLab CI job image has no version tag or uses :latest.',
+  'gitlab-ci-unpinned-include':
+    'A GitLab CI include loads another project, a remote URL or a component from a moving branch or version.',
   'go-exec-command-shell': 'exec.Command invokes a shell, which risks command injection.',
   'go-sql-sprintf-injection': 'SQL text formatted with fmt.Sprintf risks SQL injection.',
   'go-tls-insecure-skip-verify':
@@ -49,6 +67,8 @@ const descriptionByRule = {
   'graphql-introspection-enabled': 'A GraphQL server explicitly enables schema introspection.',
   'graphql-query-depth-unbounded': 'A GraphQL server accepts queries of any depth.',
   'hardcoded-secret': 'The source supplies a literal credential or cryptographic secret.',
+  'hosting-redirect-external-wildcard':
+    'A vercel.json, netlify.toml or _redirects redirect takes its destination host from the request path (open redirect).',
   'insecure-cipher': 'A cryptographic operation selects an insecure cipher or mode.',
   'insecure-deserialization': 'Request data is deserialized by a library that can rebuild and run functions from it.',
   'insecure-random-for-secret': 'A sensitive token or secret uses a non-cryptographic random source.',
@@ -58,6 +78,10 @@ const descriptionByRule = {
   'java-runtime-exec':
     'Runtime.getRuntime().exec runs an OS command and risks command injection with untrusted arguments.',
   'java-sql-string-concat': 'A SQL query built by string concatenation risks SQL injection.',
+  'jenkinsfile-credential-interpolation':
+    'A Jenkinsfile shell step interpolates a bound credential with a Groovy double-quoted string.',
+  'jenkinsfile-script-injection':
+    'A Jenkinsfile shell step interpolates a branch name, pull request field or build parameter into its script.',
   'js-yaml-unsafe-schema': 'A resolved js-yaml loader enables JavaScript-specific YAML constructors.',
   'jsx-javascript-url':
     'In React 18 and older or Preact, a URL search parameter or location hash starts a JSX href, action or iframe src (javascript: XSS).',
@@ -77,8 +101,14 @@ const descriptionByRule = {
   'nest-validation-without-whitelist': 'A NestJS ValidationPipe permits properties outside the validated DTO.',
   'next-image-any-remote-host':
     "A Next.js images.remotePatterns entry sets hostname '**', so the image optimizer fetches and serves any host (open proxy).",
+  'nginx-proxy-pass-request-host':
+    'An Nginx proxy_pass takes its upstream host from a client-sent value such as $http_host or a query argument.',
   'nosql-operator-injection': 'Request data can introduce query operators into a NoSQL filter.',
   'open-redirect': 'An HTTP redirect destination is controlled by request data.',
+  'package-script-remote-code':
+    'A package.json install lifecycle script downloads code and runs it, for example `curl ... | sh`.',
+  'package-script-tls-verification-disabled':
+    'A package.json script turns off TLS certificate verification, for example NODE_TLS_REJECT_UNAUTHORIZED=0 or strict-ssl false.',
   'password-hash-in-response': 'A response returns a user record that still holds its password hash.',
   'path-traversal': 'Request data controls a filesystem path without a recognized containment check.',
   'pg-dynamic-query-text': 'Dynamic SQL text reaches the PostgreSQL client without parameter binding.',
@@ -122,6 +152,12 @@ const descriptionByRule = {
   'template-autoescape-disabled': 'A template engine is configured to render values without HTML escaping.',
   'template-injection': 'Request data is interpreted as template source rather than a template value.',
   'template-raw-html-binding': 'A Vue or Svelte template inserts a dynamic value as raw HTML.',
+  'terraform-admin-port-open-to-world':
+    'A Terraform firewall rule opens an SSH, RDP or database port to every internet address.',
+  'terraform-database-publicly-accessible': 'A Terraform database is reachable from the public internet.',
+  'terraform-hardcoded-credential': 'A Terraform provider, resource or module sets a credential to a literal value.',
+  'terraform-storage-bucket-public': 'A Terraform storage bucket or container grants anonymous public access.',
+  'terraform-storage-encryption-disabled': 'A Terraform resource explicitly turns off encryption at rest.',
   'tls-verification-disabled': 'A TLS client skips certificate or server hostname verification.',
   'trust-boundary-violation': 'Request data is stored in application-wide state that later requests trust.',
   'typeorm-dynamic-query-text': 'A dynamic SQL fragment reaches TypeORM without parameter binding.',
@@ -131,6 +167,10 @@ const descriptionByRule = {
   'vue-v-html-unsanitized': 'A Vue render function binds unsanitized dynamic HTML to innerHTML.',
   'weak-hash': 'A request credential is hashed with MD5 or SHA-1.',
   'weak-password-hash': 'A password is hashed with an algorithm unsuitable for password storage.',
+  'web-server-directory-listing':
+    'An Nginx or Apache config turns on directory listing (autoindex on or Options Indexes).',
+  'web-server-legacy-tls': 'An Nginx or Apache config enables SSLv3, TLSv1 or TLSv1.1.',
+  'web-server-version-exposed': 'An Nginx or Apache config explicitly adds the server version to response headers.',
   'webhook-body-without-verification':
     'A Stripe webhook writes request-body data before visible signature verification.',
   'xml-external-entities': 'An XML parser allows processing of external entities.',

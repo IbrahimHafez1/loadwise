@@ -20,6 +20,7 @@ const sourceRules = [
   'external-call-in-transaction',
   'filter-for-existence',
   'frontend-barrel-heavy-import',
+  'frontend-navigation-without-link',
   'frontend-render-blocking-script',
   'graphql-n-plus-one-resolver',
   'guard-query-per-request',
@@ -34,7 +35,10 @@ const sourceRules = [
   'loop-copy-accumulator',
   'mongoose-hydrate-for-to-object',
   'mongoose-missing-lean',
+  'next-client-fetched-page-content',
+  'next-missing-route-metadata',
   'next-server-fetch-waterfall',
+  'next-sitewide-noindex',
   'node-event-listener-leak',
   'node-sync-compression-in-async',
   'node-sync-crypto-in-async',
@@ -181,6 +185,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'external-call-in-transaction': 'high',
   'filter-for-existence': 'low',
   'frontend-barrel-heavy-import': 'low',
+  'frontend-navigation-without-link': 'low',
   'frontend-render-blocking-script': 'medium',
   'go-fixed-regexp-in-loop': 'medium',
   'go-sql-query-in-loop': 'high',
@@ -211,7 +216,10 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'mongo-disk-sort': 'medium',
   'mongoose-hydrate-for-to-object': 'medium',
   'mongoose-missing-lean': 'medium',
+  'next-client-fetched-page-content': 'medium',
+  'next-missing-route-metadata': 'medium',
   'next-server-fetch-waterfall': 'medium',
+  'next-sitewide-noindex': 'high',
   'node-event-listener-leak': 'high',
   'node-sync-compression-in-async': 'medium',
   'node-sync-crypto-in-async': 'high',
@@ -333,6 +341,8 @@ const descriptionByRule = {
   'filter-for-existence': 'filter(...).length is used only to test whether any element matches.',
   'frontend-barrel-heavy-import':
     'A client module imports the whole of lodash or moment instead of subpaths or a lighter library.',
+  'frontend-navigation-without-link':
+    'An onClick handler only navigates to an internal path, so the element has no href crawlers can follow.',
   'frontend-render-blocking-script':
     'A script src in the document head is not async, deferred or a module, so it blocks parsing and first paint until it downloads and runs.',
   'go-fixed-regexp-in-loop': 'A Go regexp with a fixed pattern is compiled inside a loop.',
@@ -370,8 +380,13 @@ const descriptionByRule = {
     'A Mongoose query hydrates full Documents only to convert them immediately via .toObject() or .toJSON().',
   'mongoose-missing-lean':
     'A Mongoose read query is returned or serialized without .lean(), paying full Document hydration overhead.',
+  'next-client-fetched-page-content':
+    'A public Next.js page fetches the content it renders inside useEffect, so the server HTML lacks it.',
+  'next-missing-route-metadata':
+    'A Next.js App Router page and every layout above it set no metadata title or description.',
   'next-server-fetch-waterfall':
     'A Next.js page, layout or Pages Router data function awaits independent GET requests in sequence.',
+  'next-sitewide-noindex': 'A Next.js root layout, _app or _document marks every route noindex unconditionally.',
   'node-event-listener-leak':
     'An event listener is registered inside a repeated or per-request context without matching cleanup.',
   'node-sync-compression-in-async': 'A synchronous zlib call blocks the event loop inside an async function.',
