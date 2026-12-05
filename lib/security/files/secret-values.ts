@@ -91,7 +91,7 @@ function isStrongTemplateSecret(value: string, key = ''): boolean {
   if (value.length < minimumTemplateSecretLength || /\s|:\/\//.test(value) || isPlaceholderValue(value, key))
     return false;
   if (/^[0-9a-f]{32,}$/i.test(value)) return shannonEntropy(value) >= hexEntropy;
-  return /[a-z]/.test(value) && /[A-Z]/.test(value) && /\d/.test(value) && shannonEntropy(value) >= randomTextEntropy;
+  return shannonEntropy(value) >= randomTextEntropy;
 }
 
 // Sample tokens in docs and tests: documented examples, repeated filler, an obvious placeholder, or
@@ -109,7 +109,7 @@ function urlCredentials(value: string, strongOnly = false): { local: boolean } |
   const [, user, password, host] = match;
   const knownDefault = isDefaultPassword(password);
   if (strongOnly ? !isStrongTemplateSecret(password) : !knownDefault && isPlaceholderValue(password)) return;
-  return { local: localHosts.has(host.toLowerCase()) && (knownDefault || user === password) };
+  return { local: !strongOnly && localHosts.has(host.toLowerCase()) && (knownDefault || user === password) };
 }
 
 function redactedPrefix(value: string) {

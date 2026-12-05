@@ -121,6 +121,18 @@ test('only default credentials on a local host get the local-service exception',
   assert.deepEqual(findingsFor('app:changeme', 'localhost'), []);
 });
 
+test('a high-entropy lowercase template secret also counts in a localhost URL', () => {
+  const password = 'qwertyuiopasdfghjklzxcvbnm';
+  const findings = checkSecrets(
+    '.env.example',
+    ['SIGNING_SECRET=' + password, 'DATABASE_URL=postgres://' + password + ':' + password + '@localhost/app'].join(
+      '\n',
+    ),
+  );
+  assert.equal(findings.length, 2);
+  assert.ok(findings.every(({ contextualReason }) => contextualReason === undefined));
+});
+
 test('a test env file is contextual', () => {
   const [finding] = checkSecrets('.env.test', `JWT_SECRET=${realPassword}`);
   assert.equal(finding.contextualReason, 'Test environment file.');
@@ -160,6 +172,7 @@ test('only a matching Firebase Web client configuration makes its Google API key
     undefined,
   );
   assert.equal(checkSecrets('.env.production', 'GOOGLE_API_KEY=' + key)[0].contextualReason, undefined);
+  assert.equal(checkSecrets('server/config.json', JSON.stringify(config))[0].contextualReason, undefined);
 });
 
 test('sample tokens and private key headers without a body are not reported', () => {

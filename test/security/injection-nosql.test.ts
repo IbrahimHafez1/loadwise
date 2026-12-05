@@ -89,6 +89,20 @@ test('a completed Joi or Zod string check narrows the same destructured binding 
   );
   assert.deepEqual(findings('ZodSchema.parse({ username, label });'), []);
   assert.deepEqual(findings('await ZodSchema.parseAsync({ username, label });'), []);
+  const withEscapedImport = {
+    ...files,
+    'retained.ts': "import { ZodSchema as renamed } from './validation'; export const retained = [renamed];",
+  };
+  const routes =
+    "import { JoiSchema, ZodSchema } from './validation';\n" +
+    route(
+      'const { username, label } = req.body;',
+      'ZodSchema.parse({ username, label });',
+      'User.findOne({ username });',
+      'await JoiSchema.validateAsync({ username, label });',
+      'User.findOne({ username });',
+    ).replace("app.post('/login',", "app.post('/login', async");
+  assert.equal(nosqlLines(routes, withEscapedImport).length, 1);
   for (const validation of [
     'JoiSchema.validateAsync({ username, label });',
     'JoiSchema.validate({ username, label });',

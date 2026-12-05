@@ -65,7 +65,44 @@ const directValidationMethods = new Set([
   'validate',
   'validateAsync',
 ]);
-const ordinarySchemaUses = new WeakMap<CheckerAdapter, WeakMap<Node, boolean>>();
+function indexPossibleEscapes(sources: readonly SourceFile[]) {
+  const candidates = new Map<string, Identifier[]>();
+  for (const source of sources) {
+    if (!isProjectSource(source)) continue;
+    const imports = new Map<string, string>();
+    for (const statement of source.statements) {
+      if (!ts.isImportDeclaration(statement)) continue;
+      const bindings = statement.importClause?.namedBindings;
+      if (!bindings || !ts.isNamedImports(bindings)) continue;
+      for (const specifier of bindings.elements)
+        if (specifier.propertyName) imports.set(specifier.name.text, specifier.propertyName.text);
+    }
+    function visit(node: Node): void {
+      if (!ts.isIdentifier(node)) return ts.forEachChild(node, visit);
+      const parent = node.parent;
+      if (ts.isImportSpecifier(parent) || (ts.isVariableDeclaration(parent) && node === parent.name)) return;
+      if (
+        ts.isPropertyAccessExpression(parent) &&
+        parent.expression === node &&
+        directValidationMethods.has(parent.name.text) &&
+        ts.isCallExpression(parent.parent) &&
+        parent.parent.expression === parent
+      )
+        return;
+      // A nested declaration may shadow an imported alias with the same spelling.
+      const imported = imports.get(node.text);
+      for (const name of imported && imported !== node.text ? [node.text, imported] : [node.text]) {
+        const uses = candidates.get(name);
+        if (uses) uses.push(node);
+        else candidates.set(name, [node]);
+      }
+    }
+    ts.forEachChild(source, visit);
+  }
+  return { candidates, escaped: new WeakSet<Node>() };
+}
+
+const schemaEscapes = new WeakMap<CheckerAdapter, ReturnType<typeof indexPossibleEscapes>>();
 
 function schemaUsesAreDirect(
   receiver: Identifier,
@@ -74,50 +111,22 @@ function schemaUsesAreDirect(
 ): boolean {
   const declaration = localDeclaration(receiver, checker);
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isIdentifier(declaration.name)) return false;
-  let byDeclaration = ordinarySchemaUses.get(checker);
-  if (!byDeclaration) ordinarySchemaUses.set(checker, (byDeclaration = new WeakMap()));
-  const known = byDeclaration.get(declaration);
-  if (known !== undefined) return known;
-  const declarationName = declaration.name;
-  const name = declarationName.text;
-  const sources = program?.getSourceFiles?.() ?? program?.getToolingSourceFiles?.();
-  if (!sources) return false;
-  function unexpected(node: Identifier): boolean {
-    if (node === declarationName || ts.isImportSpecifier(node.parent)) return false;
-    const member = node.parent;
-    if (
-      ts.isPropertyAccessExpression(member) &&
-      member.expression === node &&
-      directValidationMethods.has(member.name.text) &&
-      ts.isCallExpression(member.parent) &&
-      member.parent.expression === member
-    )
-      return false;
-    let symbol = symbolOf(node, checker);
+  let index = schemaEscapes.get(checker);
+  if (!index) {
+    const sources = program?.getSourceFiles?.() ?? program?.getToolingSourceFiles?.();
+    if (!sources) return false;
+    index = indexPossibleEscapes(sources);
+    schemaEscapes.set(checker, index);
+  }
+  // Resolve only the spellings of schemas reaching a query, once for each spelling.
+  const name = declaration.name.text;
+  for (const candidate of index.candidates.get(name) ?? []) {
+    let symbol = symbolOf(candidate, checker);
     if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-    return symbol?.valueDeclaration === declaration;
+    if (symbol?.valueDeclaration) index.escaped.add(symbol.valueDeclaration);
   }
-  function sourceHasEscape(source: SourceFile): boolean {
-    if (!isProjectSource(source) || (!source.text.includes(name) && !source.text.includes('\\u'))) return false;
-    const localNames = new Set([name]);
-    for (const statement of source.statements) {
-      if (!ts.isImportDeclaration(statement)) continue;
-      const bindings = statement.importClause?.namedBindings;
-      if (!bindings || !ts.isNamedImports(bindings)) continue;
-      for (const specifier of bindings.elements)
-        if (specifier.propertyName?.text === name) localNames.add(specifier.name.text);
-    }
-    function visit(node: Node): boolean | undefined {
-      if (ts.isIdentifier(node)) return localNames.has(node.text) && unexpected(node);
-      return ts.forEachChild(node, visit);
-    }
-    return Boolean(visit(source));
-  }
-  // Require ordinary direct use in the visible project. A write, alias or escape of the schema
-  // itself means the validation method's behavior is no longer established.
-  const safe = !sources.some(sourceHasEscape);
-  byDeclaration.set(declaration, safe);
-  return safe;
+  index.candidates.delete(name);
+  return !index.escaped.has(declaration);
 }
 
 function constantDestructuredBinding(value: Expression, checker: CheckerAdapter) {
