@@ -1,0 +1,33 @@
+# Governance
+
+Loadwise is a maintainer-led project. This file describes how decisions are made, who holds which role, and how the project keeps working if a maintainer becomes unavailable.
+
+## Decision model
+
+- **Proposals.** Every change, including maintainers' own, goes through a pull request against `main`. Bugs, false positives and feature ideas start as [issues](https://github.com/IbrahimHafez1/loadwise/issues). [CONTRIBUTING.md](CONTRIBUTING.md) lists the pull request rules: one or two rules per pull request, a changelog fragment in `changes/`, and tests.
+- **Merge requirements.** The `main` branch ruleset requires the `CI passed` check from [check.yml](.github/workflows/check.yml), resolved review threads, squash merges and linear history, and blocks force pushes and branch deletion. CodeQL results at error level, or security alerts of high severity or above, also block a merge. The ruleset does not require an approving review, so a maintainer can merge after CI passes and every review thread is resolved.
+- **Review standard.** Loadwise is precision-first. False positives, crashes, wrong output, wrong fixes and docs that misstate behavior block a merge until fixed. A missed case does not block; it gets a reply and a tracked follow-up ([CONTRIBUTING.md, Review comments](CONTRIBUTING.md#review-comments)).
+- **Decisions and disputes.** Maintainers discuss in the issue or pull request and aim for agreement. When they disagree, the lead maintainer makes the final decision and records the reason in that thread. Evidence decides accuracy questions: a reproducing fixture, a test, or the corpus and recall benchmarks described in CONTRIBUTING.md.
+- **Releases.** A maintainer opens a release pull request that bumps the versions and folds the changelog fragments with `npm run changelog -- X.Y.Z`. After it merges, the maintainer waits for `check`, `codeql` and `scorecard` to pass on that exact commit on `main`, then pushes the tag `vX.Y.Z` ([AGENTS.md](AGENTS.md), [CONTRIBUTING.md, Releasing](CONTRIBUTING.md#releasing-maintainers)). [release.yml](.github/workflows/release.yml) checks again in its `main-ci-green` job, runs the release checks, and stages the npm publish. The version goes live only after a maintainer approves the staged version on npmjs.com with 2FA. The release tags ruleset blocks deleting or moving `v*.*.*` tags.
+
+## Roles
+
+| Role             | Who                                                                                                                 | Responsibilities                                                                                                                                                                                                                                                        |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Lead maintainer  | Ibrahim Hafez ([@IbrahimHafez1](https://github.com/IbrahimHafez1))                                                  | Sets direction and the [roadmap](ROADMAP.md), makes final decisions, reviews and merges pull requests, handles security reports ([SECURITY.md](SECURITY.md)), cuts releases and approves npm publishes. Repository owner and default code owner (`.github/CODEOWNERS`). |
+| Co-maintainer    | [@AbdelrahmanHafez](https://github.com/AbdelrahmanHafez)                                                            | Triages issues, reviews and merges pull requests, and takes over releases and security response when the lead maintainer is unavailable (see [Continuity](#continuity)).                                                                                                |
+| Contributors     | Anyone                                                                                                              | Open issues and pull requests that follow [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).                                                                                                                                             |
+| Automated review | AI reviewers asked by [ai-review-rotation.yml](.github/workflows/ai-review-rotation.yml); CodeQL; OpenSSF Scorecard | Each ready pull request gets an automatic AI review from the rotation (CodeRabbit, Qodo, cubic, Sourcery, Greptile when enabled). Their comments are advisory, and a maintainer decides whether each one blocks the merge. CodeQL and Scorecard run on `main`.          |
+
+## Continuity
+
+If either maintainer is lost, the other can, within one week, triage and close issues, merge pull requests and publish a release. That requires the access below.
+
+| Access                                   | Needed for                                                  | Lead maintainer | Co-maintainer                                                             |
+| ---------------------------------------- | ----------------------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
+| GitHub write on `IbrahimHafez1/loadwise` | Triage issues, merge pull requests, push a `vX.Y.Z` tag     | Yes (owner)     | Yes, write role (checked with the GitHub API on 2026-12-05)               |
+| GitHub admin                             | Edit rulesets, secrets, workflow settings and collaborators | Yes (owner)     | Owner to confirm                                                          |
+| npm maintainer of `loadwise`, with 2FA   | Approve a staged release on npmjs.com so it goes live       | Yes             | Owner to confirm                                                          |
+| `SENTRY_AUTH_TOKEN` repository secret    | The optional Sentry release step only                       | Yes             | Not needed; a failed Sentry step does not block npm or GitHub publication |
+
+No private signing key exists to hand over. npm publishing uses Trusted Publishing through the workflow's GitHub OIDC identity (`id-token: write`, `npm stage publish --provenance`), so no npm token is stored. The editor packages are signed with Sigstore build provenance (`actions/attest-build-provenance`) through the same OIDC identity. Any maintainer who can push a release tag and approve the npm stage can therefore produce a fully signed release.

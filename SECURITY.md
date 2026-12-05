@@ -15,6 +15,16 @@ Please report security vulnerabilities privately through [GitHub Security Adviso
 
 Include a brief description of the issue, steps to reproduce (or a minimal fixture), and any affected CLI flags or modes. You can expect an initial response within 72 hours and updates as a fix is prepared.
 
+### What happens after you report
+
+1. A maintainer confirms receipt and checks whether the issue reproduces and is in scope (see [Scope](#scope)).
+2. For a confirmed vulnerability, the fix is prepared in the private advisory and released in a new version of each supported release line that is affected.
+3. The advisory is then published with the affected and fixed versions, and a CVE is requested through GitHub when the issue warrants one.
+
+If a report is not accepted, the maintainer explains why in the advisory thread.
+
+Reporters are credited in the published advisory unless they ask to stay anonymous.
+
 ## Verifying releases
 
 Releases carry a Sigstore attestation bundle named `loadwise-<version>.sigstore.json`. [Release signatures](docs/release-signatures.md) shows how to verify a download with the GitHub CLI.
