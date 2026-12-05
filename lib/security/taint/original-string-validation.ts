@@ -65,18 +65,24 @@ const directValidationMethods = new Set([
   'validate',
   'validateAsync',
 ]);
+
+function namedImportAliases(source: SourceFile) {
+  const imports = new Map<string, string>();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement)) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const specifier of bindings.elements)
+      if (specifier.propertyName) imports.set(specifier.name.text, specifier.propertyName.text);
+  }
+  return imports;
+}
+
 function indexPossibleEscapes(sources: readonly SourceFile[]) {
   const candidates = new Map<string, Identifier[]>();
   for (const source of sources) {
     if (!isProjectSource(source)) continue;
-    const imports = new Map<string, string>();
-    for (const statement of source.statements) {
-      if (!ts.isImportDeclaration(statement)) continue;
-      const bindings = statement.importClause?.namedBindings;
-      if (!bindings || !ts.isNamedImports(bindings)) continue;
-      for (const specifier of bindings.elements)
-        if (specifier.propertyName) imports.set(specifier.name.text, specifier.propertyName.text);
-    }
+    const imports = namedImportAliases(source);
     function visit(node: Node): void {
       if (!ts.isIdentifier(node)) return ts.forEachChild(node, visit);
       const parent = node.parent;
