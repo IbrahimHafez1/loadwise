@@ -101,15 +101,23 @@ function reportOutsideSource(): void {
   process.send(outsideSourceSignal, undefined, undefined, () => undefined);
 }
 
+// `fs.open` takes its callback where the flags would be, and opens for reading when they are left out.
+function opensForReading(flags: unknown): boolean {
+  if (flags === undefined || typeof flags === 'function') return true;
+  if (typeof flags === 'number')
+    return (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR)) !== fs.constants.O_WRONLY;
+  return typeof flags === 'string' && (flags.includes('r') || flags.includes('+'));
+}
+
 function watchSourceReads(topLevel: string): void {
   let reported = false;
   // Resolved once, on the first watched read.
   let roots: Roots | undefined;
   const watchedRoots = () => (roots ??= realRoots(topLevel));
   // Each wrapper forwards every overload unchanged, which its own signature cannot spell out.
-  const watched = (read: (...call: never[]) => unknown) =>
+  const watched = (read: (...call: never[]) => unknown, reads: (flags: unknown) => boolean = () => true) =>
     function watchedRead(this: unknown, ...call: unknown[]): unknown {
-      if (!reported && isOutsideSource(call[0], watchedRoots)) {
+      if (!reported && reads(call[1]) && isOutsideSource(call[0], watchedRoots)) {
         reported = true;
         reportOutsideSource();
       }
@@ -118,6 +126,13 @@ function watchSourceReads(topLevel: string): void {
   // Checkers read sources synchronously (TypeScript) and asynchronously (maintainability) alike.
   Object.assign(fs, { readFileSync: watched(fs.readFileSync), readFile: watched(fs.readFile) });
   Object.assign(fs.promises, { readFile: watched(fs.promises.readFile) });
+  // A descriptor or stream read starts with an open, so opening a source to read it counts as reading it.
+  Object.assign(fs, {
+    openSync: watched(fs.openSync, opensForReading),
+    open: watched(fs.open, opensForReading),
+    createReadStream: watched(fs.createReadStream),
+  });
+  Object.assign(fs.promises, { open: watched(fs.promises.open, opensForReading) });
   // Modules that imported these by name see the wrappers too.
   syncBuiltinESMExports();
 }

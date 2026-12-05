@@ -99,7 +99,12 @@ export function isLink(file: string): boolean {
 export function insideGitRepository(directory: string): boolean {
   if (process.env.GIT_DIR) return true;
   for (let ancestor = directory; ; ancestor = path.dirname(ancestor)) {
-    if (fs.lstatSync(path.join(ancestor, '.git'), { throwIfNoEntry: false })) return true;
+    try {
+      if (fs.lstatSync(path.join(ancestor, '.git'), { throwIfNoEntry: false })) return true;
+    } catch {
+      // Membership cannot be ruled out, so the scan is not keyed from another folder; the caller bypasses the cache.
+      return true;
+    }
     if (path.dirname(ancestor) === ancestor) return false;
   }
 }

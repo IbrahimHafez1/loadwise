@@ -1405,8 +1405,10 @@ test('a listed file link keys the scan by its target contents', async (context) 
   fs.writeFileSync(target, 'export const value = 1;\n');
   await scan();
   assert.equal(executions, 2, 'the target appearing misses');
-  // The child may read the outside target directly, since the key holds its contents.
-  assert.ok(keyedFiles.includes(link), keyedFiles.join(', '));
+  // The child may read the outside target directly, since the key holds its contents. Folders compare by real
+  // path: Git names the repository by its long name, while the temp folder may be a Windows short name.
+  const realFolder = (file: string) => path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+  assert.ok(keyedFiles.map(realFolder).includes(realFolder(link)), keyedFiles.join(', '));
   fs.writeFileSync(target, 'export const value = 2;\n');
   await scan();
   assert.equal(executions, 3, 'editing the link target misses');
@@ -1424,6 +1426,24 @@ test('an unreadable folder above the repository bypasses the cache instead of fa
   });
   const before = counts();
   const result = await cachedRun(['perf'], root, async () => ({ code: 0, stdout: 'ran', stderr: '' }));
+  assert.equal(result.stdout, 'ran');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
+});
+
+test('an unreadable .git entry above a launch folder bypasses the cache instead of failing the scan', async (context) => {
+  isolateCache(context);
+  const { outer } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  const blocked = path.join(outer, '.git');
+  const lstatSync = fs.lstatSync;
+  context.mock.method(fs, 'lstatSync', (...call: Parameters<typeof fs.lstatSync>) => {
+    if (path.resolve(String(call[0])) === blocked)
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    return Reflect.apply(lstatSync, fs, call);
+  });
+  const before = counts();
+  const result = await cachedRun(['maint', 'app'], outer, async () => ({ code: 0, stdout: 'ran', stderr: '' }));
   assert.equal(result.stdout, 'ran');
   assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
 });
@@ -1477,6 +1497,22 @@ test('the source watch reports outside sources read asynchronously', async (cont
     "import fs from 'node:fs'; await new Promise((done) => fs.readFile(process.argv[1], done));",
   ];
   for (const read of reads) assert.ok(await watchedReadSignals(repository, [], read, source), read);
+});
+
+test('the source watch reports outside sources read through a descriptor or a stream', async (context) => {
+  const repository = project(context);
+  const external = project(context, { git: false });
+  const source = path.join(external, 'util.ts');
+  fs.writeFileSync(source, 'export const value = 1;\n');
+  const reads = [
+    "import fs from 'node:fs'; const fd = fs.openSync(process.argv[1]); fs.readSync(fd, Buffer.alloc(8)); fs.closeSync(fd);",
+    "import fs from 'node:fs'; await new Promise((done) => fs.open(process.argv[1], (error, fd) => fs.close(fd, done)));",
+    "import { open } from 'node:fs/promises'; const handle = await open(process.argv[1], 'r'); await handle.read(); await handle.close();",
+    "import fs from 'node:fs'; for await (const chunk of fs.createReadStream(process.argv[1])) void chunk;",
+  ];
+  for (const read of reads) assert.ok(await watchedReadSignals(repository, [], read, source), read);
+  const write = "import fs from 'node:fs'; fs.closeSync(fs.openSync(process.argv[1], 'w'));";
+  assert.ok(!(await watchedReadSignals(repository, [], write, path.join(external, 'written.json'))), 'a write');
 });
 
 test('the source watch exempts only outside files the cache key holds', async (context) => {
