@@ -13,7 +13,7 @@ import type { SourceCheckValues } from '../types/source-check-values.js';
 import type { ChangedScope, ScanSettings } from '../types/source-scan-values.js';
 import { findProjectRoot } from '../schema/context.js';
 import { terminalPrinter } from '../../shared/system/terminal-safe.js';
-import { reportAutomaticFixes } from '../../shared/reporting/automatic-fix-signal.js';
+import { collectFixSignals, reportTextFindings } from '../../shared/reporting/automatic-fix-signal.js';
 import { assignFindingIds as assignFindingIdsFindingIds } from './finding-ids.js';
 import { keepChangedFindings, collectProjectChangedLines, fileKey } from './changed-lines.js';
 import { attachExample } from './finding-text.js';
@@ -146,7 +146,7 @@ function printSourceOutput(
   }
   const warningNote = values.settings.warningNote(result.findings);
   if (warningNote && format === 'text' && !values.changedLines) print(warningNote);
-  if (format === 'text') reportAutomaticFixes(result.findings);
+  if (format === 'text') reportTextFindings(result.findings);
 }
 
 // Finding paths are relative to the working directory.
@@ -207,10 +207,15 @@ export function printEmptyChangedReport(
     const reports: Record<string, PillarOutput> = {};
     for (const command of commands) {
       const rendered = output(jsonKeyByCommand[command]);
-      reports[jsonKeyByCommand[command]] = { code: 0, stdout: rendered ? rendered + '\n' : '' };
+      reports[jsonKeyByCommand[command]] = {
+        code: 0,
+        stdout: rendered ? rendered + '\n' : '',
+        ...(format === 'text' && process.env[collectFixSignals] === '1' && { findingCount: 0 }),
+      };
     }
     console.log(JSON.stringify(reports));
   } else {
+    if (format === 'text') reportTextFindings([]);
     const rendered = output(jsonKeyByCommand[commands[0] ?? 'perf']);
     if (rendered) console.log(rendered);
   }

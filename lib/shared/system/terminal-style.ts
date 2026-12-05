@@ -96,10 +96,10 @@ function styleTerminalLine(line: string, enabled = supportsColor()): string {
   }
 
   // Checker summary lines
-  if (/^\d+ (?:(?:source|graph) )?file(?:s|\(s\))?\b.*\b0 finding(?:s|\(s\))/.test(line)) {
+  if (/^(?:[A-Za-z]+: )?\d+ (?:(?:source|graph) )?file(?:s|\(s\))?\b.*\b0 finding(?:s|\(s\))/.test(line)) {
     return `${ansi.boldGreen}✓ ${line}${ansi.reset}`;
   }
-  if (/^\d+ (?:(?:source|graph) )?file(?:s|\(s\))?\b.*\b[1-9]\d* finding(?:s|\(s\))?/.test(line)) {
+  if (/^(?:[A-Za-z]+: )?\d+ (?:(?:source|graph) )?file(?:s|\(s\))?\b.*\b[1-9]\d* finding(?:s|\(s\))?/.test(line)) {
     return `${ansi.boldYellow}${line}${ansi.reset}`;
   }
 

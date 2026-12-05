@@ -7,6 +7,7 @@ import { configFileName, loadSettings } from '../../shared/config.js';
 import { baselineForScan } from '../../shared/reporting/baseline.js';
 import { recordSkippedFile } from '../../shared/reporting/coverage-notes.js';
 import { resolveFormat } from '../../shared/formats/index.js';
+import { collectFixSignals } from '../../shared/reporting/automatic-fix-signal.js';
 import { withReviewFixes } from '../../shared/fix/review-fix-mode.js';
 import { printWatchReport, watchSecurity } from './watch-security.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
@@ -546,6 +547,7 @@ async function checkWithPillars({
   } else if (withSecurity && !scope) {
     noteOffline(values.projectDirectory);
   }
+  const collectCounts = resolveFormat(values) === 'text' && process.env[collectFixSignals] === '1';
   async function reportPillar(command: SourceCommand): Promise<PillarOutput> {
     const jsonKey = jsonKeyByCommand[command];
     const isSecurity = command === 'sec';
@@ -591,16 +593,18 @@ async function checkWithPillars({
       ...(scope && { changedLines: scope.changedLines }),
     };
     const lines: string[] = [];
-    const print = (line: string): void => {
-      lines.push(line);
-    };
+    const print = (line: string) => lines.push(line);
     const code = exitCodeWithSkips(
       reportResult,
       isSecurity
         ? await sourceReport.printResult(reportResult, pillarValues, security.pillar, print)
         : await printResult(reportResult, pillarValues, print),
     );
-    return { code, stdout: lines.map((line) => line + '\n').join('') };
+    return {
+      code,
+      stdout: lines.map((line) => line + '\n').join(''),
+      findingCount: collectCounts ? reportResult.findings.length : undefined,
+    };
   }
   const outputs = await Promise.all(commands.map((command) => reportPillar(command)));
   const reports = Object.fromEntries(commands.map((command, index) => [jsonKeyByCommand[command], outputs[index]]));

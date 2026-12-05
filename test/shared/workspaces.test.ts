@@ -956,7 +956,7 @@ test("a root tsconfig keeps today's behaviour even when workspaces are declared"
   });
   const run = loadwise(root, 'check', '--only', 'perf');
   assert.equal(run.code, 0, run.stderr);
-  assert.match(run.stdout, /^== Performance ==\n2 files checked, 0 findings\./m);
+  assert.match(run.stdout, /^== Performance ==\nPerformance: 2 files checked, 0 findings\./m);
 });
 
 test('maint --workspace keeps only the chosen packages, by name or path, in check and maint', (context) => {

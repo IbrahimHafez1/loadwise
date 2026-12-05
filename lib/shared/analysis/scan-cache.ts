@@ -15,10 +15,11 @@ import { configFileName, loadConfig } from '../config.js';
 import { noteOnce } from '../reporting/coverage-notes.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
+import { isFindingCount } from '../reporting/automatic-fix-signal.js';
 import { normalizeSlashes, relativePosix, toPosixPath } from '../system/posix-path.js';
 
 // Legacy bare reports must not share a filename with the owned record format.
-const formatVersion = 3;
+const formatVersion = 4;
 const defaultMaxEntries = 20;
 const maximumMaxEntries = 1000;
 const cacheEnvironment = new Set([
@@ -628,7 +629,8 @@ function isStoredRun(value: unknown): value is ChildRun {
     typeof value.stdout === 'string' &&
     'stderr' in value &&
     typeof value.stderr === 'string' &&
-    (!('hasAutomaticFixes' in value) || value.hasAutomaticFixes === true)
+    (!('hasAutomaticFixes' in value) || value.hasAutomaticFixes === true) &&
+    (!('findingCount' in value) || isFindingCount(value.findingCount))
   );
 }
 
