@@ -13,7 +13,7 @@ Start here
   loadwise fix                      Preview automatic fixes
   loadwise fix --apply              Apply automatic fixes
   loadwise explain <rule-id>        Read about a finding's rule
-  loadwise explain --list          Discover rules by checker or keyword
+  loadwise explain --list           Discover rules by checker or keyword
 
 Command help
   loadwise check --help             Scan scope, filters, and output
@@ -22,7 +22,7 @@ Command help
   loadwise editor setup             Set up editor diagnostics (see editor --help)
   loadwise lsp [--stdio]            Start the editor language server
   loadwise report-fp --help         Report a false positive
-  loadwise completion <shell>      Print Bash or PowerShell completion
+  loadwise completion <shell>       Print Bash or PowerShell completion
 
 Checker help
   loadwise perf --help              Performance, databases, traces, and plans
@@ -51,25 +51,25 @@ Scope and configuration
   --only <checkers>                 Run the listed checkers
   --skip <checkers>                 Run every other checker
   --workspace <name|path>           Scope the scan to a workspace (repeatable)
-  --uncommitted                    Check staged, unstaged and untracked changes since HEAD
-  --staged                         Check lines changed in the Git index
+  --uncommitted                     Check staged, unstaged and untracked changes since HEAD
+  --staged                          Check lines changed in the Git index
   --changed-since <git-ref>         Check lines changed since a Git ref
   --config <file>                   Use a different Loadwise configuration
   --watch                           Refresh the selected checkers after saves and removals
-  --online                         Query OSV with lockfile package names and versions
+  --online                          Query OSV with lockfile package names and versions
 
 Reports and thresholds
-  --json                           Output JSON grouped by checker, with _coverage for incomplete or inapplicable checks
-                                   With --watch, print one JSON snapshot per line
-  --format <format>                text, json, sarif, github, gitlab, junit, checkstyle, markdown, or html
-  --include-contextual             Show contextual findings and their reasons
+  --json                            Output JSON grouped by checker, with _coverage for incomplete or inapplicable checks
+                                    With --watch, print one JSON snapshot per line
+  --format <format>                 text, json, sarif, github, gitlab, junit, checkstyle, markdown, or html
+  --include-contextual              Show contextual findings and their reasons
   --ignore <rule-id>                Hide findings for a rule (repeatable)
   --min-impact <level>              Select low, medium, high, or critical and above
-  --fail-on <contract|all>           Override each checker's exit threshold
+  --fail-on <contract|all>          Override each checker's exit threshold
   --baseline [file]                 Report findings new since the baseline
   --write-baseline [file]           Record the current findings
-  --review                         Save a structured report for agent review (defaults to JSON output)
-  --report-crashes                 Opt in to reporting unexpected CLI errors
+  --review                          Save a structured report for agent review (defaults to JSON output)
+  --report-crashes                  Opt in to reporting unexpected CLI errors
 
 Use either --only or --skip with comma-separated checker names.
 Checkers: perf, rel, maint, sec, a11y. Full names work too.

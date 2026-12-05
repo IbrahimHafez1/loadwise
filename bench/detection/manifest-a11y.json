@@ -1,0 +1,34 @@
+{
+  "description": "Accessibility rules for the per-rule detection-quality set; same marker format as manifest.json. highImpact follows the rule's own impact level.",
+  "rules": [
+    { "ruleId": "a11y-img-missing-alt", "pillar": "a11y", "highImpact": true, "projects": ["detection-a11y-media"] },
+    {
+      "ruleId": "a11y-button-missing-name",
+      "pillar": "a11y",
+      "highImpact": true,
+      "projects": ["detection-a11y-controls"]
+    },
+    {
+      "ruleId": "a11y-clickable-non-interactive",
+      "pillar": "a11y",
+      "highImpact": true,
+      "projects": ["detection-a11y-controls"]
+    },
+    { "ruleId": "a11y-invalid-aria", "pillar": "a11y", "highImpact": true, "projects": ["detection-a11y-controls"] },
+    {
+      "ruleId": "a11y-aria-hidden-focus",
+      "pillar": "a11y",
+      "highImpact": true,
+      "projects": ["detection-a11y-controls"]
+    },
+    {
+      "ruleId": "a11y-missing-form-label",
+      "pillar": "a11y",
+      "highImpact": true,
+      "projects": ["detection-a11y-forms"]
+    },
+    { "ruleId": "a11y-iframe-missing-title", "pillar": "a11y", "projects": ["detection-a11y-media"] },
+    { "ruleId": "a11y-positive-tabindex", "pillar": "a11y", "projects": ["detection-a11y-controls"] },
+    { "ruleId": "a11y-html-missing-lang", "pillar": "a11y", "projects": ["detection-a11y-forms"] }
+  ]
+}

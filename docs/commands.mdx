@@ -3,6 +3,21 @@ title: "Commands"
 description: "Commands, shared flags, exit codes, fixes, dismissals and changed-line scans."
 ---
 
+## Everyday commands
+
+```sh
+npx loadwise check                             # scan the project
+npx loadwise check --uncommitted               # scan lines changed since HEAD
+npx loadwise check --only perf                 # run one checker
+npx loadwise fix                               # preview automatic fixes
+npx loadwise fix --apply --only perf --id <id> # apply selected fixes, by the #id in the report
+npx loadwise check --review                    # save findings and print a handoff for an agent
+```
+
+Use the same directory and checkers for the scan and the fix. After a changed-line scan, a targeted maintainability fix accepts the same `--staged` or `--changed-since` flag; for performance, reliability, security and accessibility, pass the ids from that filtered scan to the fix without the change flags. An agent can read `npx loadwise check --json` directly; [AI coding agents](/ai-agents#scan-fix-and-verify-loop) shows the full loop.
+
+## All commands
+
 | Task                                  | Commands                                                                                                                                                                                                                            |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Scan a project or branch              | `loadwise check [directory]`, `loadwise check --uncommitted`, `loadwise check --changed-since origin/main`, `loadwise check --staged`                                                                                               |
@@ -135,7 +150,7 @@ npx loadwise fix --all performance security       # only the named checkers
 npx loadwise fix --all --dry-run                  # preview all edits eligible for bulk application
 ```
 
-A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
+`loadwise fix --help` opens with examples, then groups the options into edit mode, scope, and output and safety. A preview prints the diff and a matching apply command when automatic edits are available. The existing `--yes` spelling also applies automatic fixes. Add `--dry-run` to preview an explicit write mode such as `--all` or `--id`.
 
 Run `loadwise fix --interactive` in a terminal to preview all hunks for each finding. Enter `y` to approve, `n` to skip, or `a` to approve the remaining automatic edits. Review-marked edits each need their own `y`. Enter `q` or end input to stop prompting and apply the approved edits. Scope, source and type checks still apply before writing.
 

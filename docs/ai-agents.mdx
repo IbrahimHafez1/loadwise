@@ -102,6 +102,101 @@ If you ran a terminal command yourself and want to share it later, use `npx load
 For `check --review`, JSON is the default so the saved report includes finding IDs and works with the verifier. Use `--format html` or `--format markdown` for a readable terminal export with the same structured review receipt. For ordinary terminal text, run `npx loadwise check`.
 Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
 
+## Scan, fix and verify loop
+
+This loop runs on a copy of [`examples/slow.ts`](https://github.com/IbrahimHafez1/loadwise/blob/main/examples/slow.ts) and its `tsconfig.json` in an empty folder. Finding IDs depend on the file path, so yours can differ.
+
+**1. Scan a scope.** Keep the scan read-only and save the JSON outside the project, here in the parent folder.
+
+```sh
+npx loadwise check --only perf --json > ../before.json
+```
+
+In your own project, narrow the scope the same way: pass a directory such as `npx loadwise check src`, or limit the scan to changed lines with `--uncommitted`, `--staged` or `--changed-since origin/main`, which need a Git repository with at least one commit. In a monorepo, `--workspace <name|path>` limits the scan to packages.
+
+**2. Read the findings.** The report has one key per checker. Each finding has `ruleId`, `file`, `line`, `column`, `id`, `impactLevel` and `message` (the evidence and suggested change). A generated edit is in `fix.changes` with the exact `before` and `after` text and a `note` naming its assumption; `fixable: false` means a manual finding. Trimmed:
+
+```json
+{
+  "performance": {
+    "findings": [
+      {
+        "file": "slow.ts",
+        "line": 6,
+        "column": 50,
+        "ruleId": "array-repeated-membership",
+        "message": "Each includes() can rescan this array, so many lookups cost quadratic time. ...",
+        "hotPath": { "rank": "unknown", "reason": "no request or job entry found" },
+        "id": "34426942cc0d",
+        "impactLevel": "medium",
+        "fix": {
+          "changes": [{ "file": "slow.ts", "line": 6, "before": "...", "after": "..." }],
+          "note": "The Set is built once before the iteration. This assumes `allowed` stays unchanged while it runs."
+        },
+        "fixable": true
+      }
+    ]
+  }
+}
+```
+
+A checker that did not cover the project is listed in `_coverage`, and stderr explains why. A skipped checker has `"status": "not-applicable"` and a `reason`; a checker that failed partway has `"status": "incomplete"` and its `exitCode`. A full `check --json` on this folder reports `"_coverage": { "accessibility": { "status": "not-applicable", "reason": "no-frontend-sources" } }`.
+
+**3. Inspect the code** at `file:line`, its callers and tests, and decide whether the `note` holds. Here `allowed` is not changed during the `filter`, so the Set is safe.
+
+**4. Preview, then apply only the selected ID.**
+
+```text
+$ npx loadwise fix --only perf
+Previewing fixes
+Scope: . (all files)
+Checkers: perf
+
+Preview: 3 proposed fixes in 1 file.
+  slow.ts:6  perf/array-repeated-membership  #34426942cc0d
+    Why: A Set answers each membership test in constant time, where includes scanned the whole
+         array.
+...
+$ npx loadwise fix --apply --only perf --id 34426942cc0d
+Applying fixes
+Scope: . (all files)
+Checkers: perf
+
+Applied: 1 generated fix in 1 file.
+  slow.ts:6  perf/array-repeated-membership  #34426942cc0d
+...
+```
+
+**5. Verify.** Run the project's tests, rescan with the same scope, and record one outcome per finding in either report. `agent verify` expects every finding from every report you pass, so a finding that only the rescan reports needs an outcome too.
+
+```sh
+npx loadwise check --only perf --json > ../after.json
+npx loadwise agent verify --outcomes ../outcomes.json ../before.json ../after.json
+```
+
+```json
+{
+  "outcomes": [
+    { "checker": "perf", "id": "34426942cc0d", "status": "fixed", "evidence": "allowed is not mutated during filter; rescan no longer reports it" },
+    { "checker": "perf", "id": "1bfe45924c35", "status": "deferred", "evidence": "left for a later change" },
+    { "checker": "perf", "id": "0b4416229657", "status": "deferred", "evidence": "left for a later change" }
+  ]
+}
+```
+
+```text
+{
+  "complete": true,
+  "expected": 3,
+  "reviewed": 3,
+  "counts": { "fixed": 1, "verified": 0, "intentional": 0, "false-positive": 0, "deferred": 2 },
+  "missing": [],
+  ...
+}
+```
+
+The rescan still lists the two deferred findings with the same IDs. `agent verify` checks that every finding has an outcome; it does not prove behavior, so confirm a `fixed` claim against the rescan and the tests. In a project set up with `agent init`, save the history with `npx loadwise agent history perf > ../history.json` and run `npx loadwise agent verify --save --outcomes ../outcomes.json ../before.json ../history.json ../after.json`.
+
 ## Generate a review prompt
 
 Copy the output of this command into your coding agent. The prompt asks the agent to review changes since `origin/main` with the performance and reliability checkers by default.

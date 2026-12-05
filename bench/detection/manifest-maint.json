@@ -1,0 +1,57 @@
+{
+  "description": "Maintainability rules for the per-rule detection-quality set; same marker format as manifest.json.",
+  "rules": [
+    {
+      "ruleId": "dependency-cycle",
+      "pillar": "maint",
+      "highImpact": true,
+      "projects": ["detection-maint-architecture"]
+    },
+    {
+      "ruleId": "unused-export",
+      "pillar": "maint",
+      "highImpact": true,
+      "projects": ["detection-maint-architecture"]
+    },
+    {
+      "ruleId": "unused-import",
+      "pillar": "maint",
+      "highImpact": true,
+      "projects": ["detection-maint-architecture", "detection-maint-types"]
+    },
+    {
+      "ruleId": "duplicate-implementation",
+      "pillar": "maint",
+      "highImpact": true,
+      "projects": ["detection-maint-quality"]
+    },
+    {
+      "ruleId": "high-branch-complexity",
+      "pillar": "maint",
+      "highImpact": true,
+      "projects": ["detection-maint-quality"]
+    },
+    {
+      "ruleId": "deep-control-flow",
+      "pillar": "maint",
+      "highImpact": true,
+      "projects": ["detection-maint-quality"]
+    },
+    { "ruleId": "explicit-any", "pillar": "maint", "highImpact": true, "projects": ["detection-maint-types"] },
+    {
+      "ruleId": "double-type-assertion",
+      "pillar": "maint",
+      "highImpact": true,
+      "projects": ["detection-maint-types"]
+    },
+    {
+      "ruleId": "unused-local-variable",
+      "pillar": "maint",
+      "highImpact": true,
+      "projects": ["detection-maint-types"]
+    },
+    { "ruleId": "long-parameter-list", "pillar": "maint", "projects": ["detection-maint-quality"] },
+    { "ruleId": "unused-local-function", "pillar": "maint", "projects": ["detection-maint-types"] },
+    { "ruleId": "unsafe-wide-type", "pillar": "maint", "projects": ["detection-maint-types"] }
+  ]
+}
