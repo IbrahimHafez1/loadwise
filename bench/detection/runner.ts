@@ -7,7 +7,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import ts from 'typescript';
 import type { Finding, Pillar } from '../../lib/shared/types.js';
+import { openingTagEnd } from '../../lib/accessibility/template-file.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
 interface RuleEntry {
@@ -163,19 +165,170 @@ function sourceFiles(projectDir: string, extension = SOURCE_EXTENSION): string[]
     .sort();
 }
 
-function readMarkers(project: string): Marker[] {
-  const projectDir = path.join(CASES_DIR, project);
-  const markers: Marker[] = [];
-  for (const file of sourceFiles(projectDir, PERF_SOURCE_EXTENSION)) {
-    const lines = fs.readFileSync(path.join(projectDir, file), 'utf8').split(/\r?\n/);
-    lines.forEach((text, index) => {
-      for (const [, kind, next, ruleId] of text.matchAll(MARKER)) {
-        const markerKind = kind === 'expect' ? 'expect' : 'clean';
-        markers.push({ kind: markerKind, ruleId, project, file, line: index + 1 + (next ? 1 : 0) });
+interface TextRange {
+  pos: number;
+  end: number;
+}
+
+// Every comment in a script, read from the trivia around each token, so marker-shaped text in a string,
+// template or JSX text is fixture code rather than a case.
+function scriptCommentRanges(file: string, text: string, offset = 0): TextRange[] {
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const ranges = new Map<number, TextRange>();
+  const visit = (node: ts.Node): void => {
+    const children = node.getChildren(sourceFile);
+    if (!children.length && node.kind !== ts.SyntaxKind.JsxText) {
+      // Trailing ranges hold the comments on the previous token's line; leading ranges hold the rest.
+      for (const { pos, end } of [
+        ...(ts.getTrailingCommentRanges(text, node.pos) ?? []),
+        ...(ts.getLeadingCommentRanges(text, node.pos) ?? []),
+      ])
+        ranges.set(pos, { pos: pos + offset, end: end + offset });
+    }
+    children.forEach(visit);
+  };
+  visit(sourceFile);
+  return [...ranges.values()];
+}
+
+const TAG_NAME = /^<([A-Za-z][\w-]*)/;
+// One attribute of an opening tag, with its quoted or bare value, so text inside another value is never read as `lang`.
+const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const SCRIPT_LANGUAGES = new Set(['ts', 'tsx', 'js', 'jsx']);
+const TEMPLATE_LANGUAGES = new Set(['html']);
+// The end of an HTML comment; HTML also closes a comment at `--!>`.
+const COMMENT_CLOSE = /--!?>/g;
+const TAG_BOUNDARY = /[\s/>]/;
+// Template elements whose content is raw text, where comment-shaped text is not a comment.
+const RAW_TEXT_ELEMENTS = new Set(['script', 'style', 'textarea', 'title']);
+
+// One forward pass over a Vue component, so malformed input cannot make it quadratic. Markers come from HTML
+// comments at the top level and in the template's markup (not inside a tag, an interpolation or a raw-text
+// element) and from the comments of each script block, parsed in its declared language. Style and custom
+// blocks hold no markers. Unterminated syntax fails the run rather than silently dropping markers.
+function vueCommentRanges(file: string, text: string): TextRange[] {
+  const lowerText = text.toLowerCase();
+  const fail = (reason: string) => new Error(`Cannot read markers from ${file}: ${reason}.`);
+  const commentEnd = (start: number) => {
+    COMMENT_CLOSE.lastIndex = start + 4;
+    const close = COMMENT_CLOSE.exec(text);
+    if (!close) throw fail('unterminated HTML comment');
+    return close.index + close[0].length;
+  };
+  const isTagBoundary = (position: number) => TAG_BOUNDARY.test(text[position] ?? '');
+  // The block's declared `lang`, or the default when absent; a language the reader cannot parse fails the run.
+  const blockLanguage = (openingTag: string, supported: ReadonlySet<string>, fallback: string) => {
+    for (const [, name, ...values] of openingTag.slice(1).matchAll(ATTRIBUTE)) {
+      if (name.toLowerCase() !== 'lang') continue;
+      const language = (values.find((value) => value !== undefined) ?? '').toLowerCase();
+      if (!supported.has(language)) throw fail(`unsupported lang="${language}"`);
+      return language;
+    }
+    return fallback;
+  };
+  const openingEnd = (start: number) => {
+    const end = openingTagEnd(text, start);
+    if (end === -1) throw fail('unterminated tag');
+    return end;
+  };
+  const closingTag = (name: string, from: number) => {
+    for (let start = lowerText.indexOf(`</${name}`, from); start !== -1;) {
+      if (isTagBoundary(start + name.length + 2)) {
+        const close = text.indexOf('>', start);
+        if (close === -1) break;
+        return { start, end: close + 1 };
       }
-    });
+      start = lowerText.indexOf(`</${name}`, start + 1);
+    }
+    throw fail(`unterminated <${name}>`);
+  };
+  const ranges: TextRange[] = [];
+  const readTemplate = (from: number): number => {
+    const markup = /<|\{\{/g;
+    let depth = 1;
+    for (markup.lastIndex = from; ;) {
+      const match = markup.exec(text);
+      if (!match) throw fail('unterminated <template>');
+      const start = match.index;
+      if (match[0] === '{{') {
+        const close = text.indexOf('}}', start + 2);
+        if (close === -1) throw fail('unterminated interpolation');
+        markup.lastIndex = close + 2;
+      } else if (text.startsWith('<!--', start)) {
+        markup.lastIndex = commentEnd(start);
+        ranges.push({ pos: start, end: markup.lastIndex });
+      } else if (lowerText.startsWith('</template', start) && isTagBoundary(start + 10)) {
+        markup.lastIndex = closingTag('template', start).end;
+        if (--depth === 0) return markup.lastIndex;
+      } else {
+        const name = TAG_NAME.exec(text.slice(start, start + 64))?.[1].toLowerCase();
+        if (!name) continue;
+        const end = openingEnd(start);
+        const selfClosing = text[end - 2] === '/';
+        if (name === 'template' && !selfClosing) depth++;
+        markup.lastIndex = RAW_TEXT_ELEMENTS.has(name) && !selfClosing ? closingTag(name, end).end : end;
+      }
+    }
+  };
+  for (let start = text.indexOf('<'); start !== -1;) {
+    let next = start + 1;
+    const name = TAG_NAME.exec(text.slice(start, start + 64))?.[1].toLowerCase();
+    if (text.startsWith('<!--', start)) {
+      next = commentEnd(start);
+      ranges.push({ pos: start, end: next });
+    } else if (name) {
+      const end = openingEnd(start);
+      if (text[end - 2] === '/') next = end;
+      else if (name === 'template') {
+        blockLanguage(text.slice(start, end), TEMPLATE_LANGUAGES, 'html');
+        next = readTemplate(end);
+      } else {
+        const block = closingTag(name, end);
+        if (name === 'script')
+          ranges.push(
+            ...scriptCommentRanges(
+              `script.${blockLanguage(text.slice(start, end), SCRIPT_LANGUAGES, 'ts')}`,
+              text.slice(end, block.start),
+              end,
+            ),
+          );
+        next = block.end;
+      }
+    }
+    start = text.indexOf('<', next);
+  }
+  return ranges;
+}
+
+function markersInSource(project: string, file: string, text: string): Marker[] {
+  const ranges = file.endsWith('.vue') ? vueCommentRanges(file, text) : scriptCommentRanges(file, text);
+  const markers: Marker[] = [];
+  for (const range of ranges) {
+    for (const match of text.slice(range.pos, range.end).matchAll(MARKER)) {
+      const [, kind, next, ruleId] = match;
+      const line = text.slice(0, range.pos + match.index).split('\n').length + (next ? 1 : 0);
+      markers.push({ kind: kind === 'expect' ? 'expect' : 'clean', ruleId, project, file, line });
+    }
   }
   return markers;
+}
+
+function readMarkers(project: string): Marker[] {
+  const projectDir = path.join(CASES_DIR, project);
+  return sourceFiles(projectDir, PERF_SOURCE_EXTENSION).flatMap((file) =>
+    markersInSource(project, file, fs.readFileSync(path.join(projectDir, file), 'utf8')),
+  );
+}
+
+// Inventory and failure keys are locations, so a second marker of one rule at the same location would change
+// the scored case count without any inventory or failure change. Reject it instead.
+function assertUniqueMarkers(markers: Marker[]): void {
+  const seen = new Set<string>();
+  for (const { ruleId, project, file, line } of markers) {
+    const location = `${ruleId} ${project}/${file}:${line}`;
+    if (seen.has(location)) throw new Error(`Duplicate marker for ${location}.`);
+    seen.add(location);
+  }
 }
 
 interface CheckerReport {
@@ -390,6 +543,7 @@ async function main(argv: readonly string[]): Promise<number> {
     : manifest.rules;
   const projects = [...new Set(manifest.rules.flatMap((rule) => rule.projects))];
   const markers = projects.flatMap(readMarkers);
+  assertUniqueMarkers(markers);
   for (const marker of markers) {
     const owner = manifest.rules.find((rule) => rule.ruleId === marker.ruleId);
     if (!owner?.projects.includes(marker.project))
@@ -407,7 +561,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const failing = results.filter((result) => result.missed.length || result.falsePositives.length);
   const failures = results.flatMap((result) => [
     ...result.missed.map((miss) => `MISS ${failureKey(result.ruleId, miss)}`),
-    ...result.falsePositives.map((fp) => `FP ${failureKey(result.ruleId, fp)}`),
+    ...result.falsePositives.map((falsePositive) => `FP ${failureKey(result.ruleId, falsePositive)}`),
   ]);
   const unexpected = known ? failures.filter((failure) => !known.has(failure)) : failures;
   const evaluated = new Set(rules.map((rule) => rule.ruleId));
@@ -459,9 +613,9 @@ async function main(argv: readonly string[]): Promise<number> {
         const failure = `MISS ${failureKey(result.ruleId, miss)}`;
         console.log(`${failure}${mark(failure)}`);
       }
-      for (const fp of result.falsePositives) {
-        const failure = `FP ${failureKey(result.ruleId, fp)}`;
-        console.log(`${failure}${mark(failure)} ${fp.message ?? ''}`.trimEnd());
+      for (const falsePositive of result.falsePositives) {
+        const failure = `FP ${failureKey(result.ruleId, falsePositive)}`;
+        console.log(`${failure}${mark(failure)} ${falsePositive.message ?? ''}`.trimEnd());
       }
     }
     for (const failure of fixed) console.log(`FIXED ${failure}: remove it from ${options.expectedPath}.`);
@@ -496,4 +650,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     },
   );
 }
-export { main };
+export { assertUniqueMarkers, main, markersInSource };

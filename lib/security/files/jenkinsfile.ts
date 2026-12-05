@@ -25,9 +25,10 @@ const secretVariableKeys = new Set(['variable', 'passwordVariable', 'passphraseV
 const pathBindings = new Set(['file', 'zip']);
 const environmentReference = /(?<![\w.$])(?:env\s*\.\s*|env\s*\[\s*['"])?([A-Za-z_]\w*)/g;
 const parameterReference = /(?<![\w.$])params\s*(?:\??\.\s*|\[\s*['"])([A-Za-z_]\w*)/g;
-// An expression that compares or converts the value yields a fixed word or a number.
+// An expression that compares or converts the value yields a fixed word or a number. Top-level
+// ternaries are split into their results first, so `?` only matches one nested in brackets.
 const derivedValue = /==|!=|=~|\?(?![.:])|\.(?:toInteger|toBoolean|size|length|isEmpty)\s*\(|\binstanceof\b/;
-// A ternary can still return the credential, so only comparisons and size or type checks hide it.
+// A ternary nested in brackets can still return the credential, so only comparisons and size or type checks hide it.
 const derivedFromCredential = /==|!=|=~|\.(?:toInteger|toBoolean|size|length|isEmpty)\s*\(|\binstanceof\b/;
 // Boolean and choice parameters can only take values the pipeline declares.
 const constrainedParameter = /\b(?:booleanParam|choice)\s*\(([^()]*)\)/g;
@@ -361,6 +362,65 @@ function constrainedParameters(text: string): Set<string> {
   return names;
 }
 
+// Index after the quoted string that starts at start, honouring backslash escapes.
+function quotedEnd(expression: string, start: number): number {
+  for (let index = start + 1; index < expression.length; index++) {
+    if (expression[index] === '\\') index++;
+    else if (expression[index] === expression[start]) return index + 1;
+  }
+  return expression.length;
+}
+
+// The two results of a top-level `condition ? first : second`, or undefined when there is none.
+// Strings and brackets are skipped, and `?.`, `?[` and the Elvis `?:` are not ternaries.
+function ternaryBranches(expression: string): [string, string] | undefined {
+  let depth = 0;
+  let question = -1;
+  let open = 0;
+  for (let index = 0; index < expression.length; index++) {
+    const char = expression[index];
+    if (char === "'" || char === '"') index = quotedEnd(expression, index) - 1;
+    else if ('([{'.includes(char)) depth++;
+    else if (')]}'.includes(char)) depth--;
+    else if (depth !== 0) continue;
+    else if (char === '?' && '.[:'.includes(expression[index + 1] ?? '.')) index++;
+    else if (char === '?') {
+      if (question < 0) question = index;
+      open++;
+    } else if (char === ':' && question >= 0 && --open === 0)
+      return [expression.slice(question + 1, index), expression.slice(index + 1)];
+  }
+  return undefined;
+}
+
+// The expression without parentheses around all of it, as in `(a ? b : c)`.
+function withoutOuterParentheses(expression: string): string {
+  const trimmed = expression.trim();
+  if (!trimmed.startsWith('(')) return trimmed;
+  let depth = 0;
+  for (let index = 0; index < trimmed.length; index++) {
+    const char = trimmed[index];
+    if (char === "'" || char === '"') index = quotedEnd(trimmed, index) - 1;
+    else if (char === '(') depth++;
+    else if (char === ')' && --depth === 0) return index === trimmed.length - 1 ? trimmed.slice(1, -1) : trimmed;
+  }
+  return trimmed;
+}
+
+// The expressions whose value an interpolation can produce: each result of a ternary, but not its
+// condition, which only picks one of them. Splitting stops after maxNesting results.
+function resultExpressions(expression: string): string[] {
+  const results: string[] = [];
+  const pending = [expression];
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const branches =
+      results.length + pending.length < maxNesting ? ternaryBranches(withoutOuterParentheses(next)) : undefined;
+    if (branches) pending.push(branches[1], branches[0]);
+    else results.push(next);
+  }
+  return results;
+}
+
 function untrustedReference(expression: string, constrained: ReadonlySet<string>): string | undefined {
   if (derivedValue.test(expression)) return undefined;
   for (const [, name] of expression.matchAll(parameterReference)) {
@@ -402,8 +462,11 @@ function checkJenkinsfile(text: string): FileFinding[] {
     for (const script of scriptStrings(tokens, index, structure.closing)) {
       for (const { expression, offset } of script.interpolations ?? []) {
         const position = positionOf(lineStarts, offset);
+        const results = resultExpressions(expression);
         // A derived value such as ${TOKEN.length()} interpolates a number, not the secret.
-        const secret = derivedFromCredential.test(expression) ? undefined : boundCredential(expression, visible);
+        const secret = results
+          .map((result) => (derivedFromCredential.test(result) ? undefined : boundCredential(result, visible)))
+          .find(Boolean);
         if (secret) {
           findings.push({
             ruleId: 'jenkinsfile-credential-interpolation',
@@ -412,7 +475,7 @@ function checkJenkinsfile(text: string): FileFinding[] {
           });
           continue;
         }
-        const untrusted = untrustedReference(expression, constrained);
+        const untrusted = results.map((result) => untrustedReference(result, constrained)).find(Boolean);
         if (!untrusted) continue;
         findings.push({
           ruleId: 'jenkinsfile-script-injection',

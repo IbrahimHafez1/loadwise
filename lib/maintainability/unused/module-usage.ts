@@ -76,6 +76,7 @@ interface ModuleUsageDraft {
   uncertainTypeImports: UncertainTypeImport[];
   uncertainRuntimeImports: string[];
   exportEquals: boolean;
+  thenReadsModule?: boolean;
 }
 
 // `const { a, b: c } = await import('./m')` reads only `a` and `b`. Any other shape, a rest
@@ -95,6 +96,50 @@ function destructuredImportNames(call: CallExpression): ImportedNames {
     names.push(key.text);
   }
   return names;
+}
+
+// The local function behind an exported `then`: `export function then`, `export const then = function`
+// or `export { run as then }`.
+function exportedThen(statements: readonly Statement[]): Node | undefined {
+  let local = 'then';
+  for (const statement of statements) {
+    if (!ts.isExportDeclaration(statement) || statement.moduleSpecifier || !statement.exportClause) continue;
+    if (!ts.isNamedExports(statement.exportClause)) continue;
+    const item = statement.exportClause.elements.find((element) => element.name.text === 'then');
+    if (item) local = (item.propertyName ?? item.name).text;
+  }
+  for (const statement of statements) {
+    // An overloaded `then` lists its body-less signatures before the implementation.
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === local && statement.body) return statement;
+    if (!ts.isVariableStatement(statement)) continue;
+    const declaration = statement.declarationList.declarations.find(
+      (candidate) => ts.isIdentifier(candidate.name) && candidate.name.text === local,
+    );
+    if (declaration?.initializer) return declaration.initializer;
+  }
+}
+
+// Awaiting `import()` calls an exported `then` with the module namespace as `this`, so a `then` that
+// reads `this` can reach every export. Arrow functions take `this` from the module, which is undefined, and
+// nested functions, methods, accessors and classes bind their own.
+function readsNamespaceThis(then: Node): boolean {
+  if (!ts.isFunctionDeclaration(then) && !ts.isFunctionExpression(then)) return false;
+  // An explicit stack keeps operator chains thousands deep off the call stack.
+  const pending: Node[] = then.body ? [then.body] : [];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return true;
+    if ((ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || ts.isClassLike(node)) continue;
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return false;
+}
+
+function thenReadsModule(statements: readonly Statement[], exports: readonly ExportedName[]): boolean {
+  if (!exports.some(({ name }) => name === 'then')) return false;
+  const then = exportedThen(statements);
+  return then !== undefined && readsNamespaceThis(then);
 }
 
 const reflectionNames = new Set(['module', 'exports', 'require', 'eval', 'Function']);
@@ -416,6 +461,7 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
     for (const { name, node } of declaredExports(statement)) usage.exports.push({ name, ...position(node) });
   }
   for (const statement of sourceFile.statements) recordStatement(statement);
+  usage.thenReadsModule = thenReadsModule(sourceFile.statements, usage.exports);
   for (const [name, owners] of signatureExposure(sourceFile.statements)) {
     for (const exported of usage.exports) if (exported.name === name) exported.exposedBy = [...owners];
   }

@@ -144,14 +144,37 @@ function insideParameterScope(scope: ts.SignatureDeclaration, via: Node, viaChil
   return ts.isParameter(via) && !ts.isDecorator(viaChild);
 }
 
+// The names a `var` declares anywhere in a function body, outside nested functions and class static
+// blocks, since each binds its name for the whole body.
+const hoistedVarsByBody = new WeakMap<Node, Set<string>>();
+
+function hoistedVarNames(body: Node): Set<string> {
+  const cached = hoistedVarsByBody.get(body);
+  if (cached) return cached;
+  const names = new Set<string>();
+  (function visit(node: Node): void {
+    if (ts.isFunctionLike(node) || ts.isClassStaticBlockDeclaration(node)) return;
+    if (ts.isVariableDeclarationList(node) && !(node.flags & ts.NodeFlags.BlockScoped)) {
+      for (const declaration of node.declarations)
+        for (const binding of bindingNames(declaration.name)) names.add(binding.text);
+    }
+    ts.forEachChild(node, visit);
+  })(body);
+  hoistedVarsByBody.set(body, names);
+  return names;
+}
+
 // Whether this node, below the module scope, declares `text` for the code it contains. Unknown
-// scopes answer no, which keeps the import counted as used.
+// scopes answer no, which keeps the import counted as used. Parameter initializers run before the
+// body, so a body `var` hides the import only from the body.
 function scopeDeclares(scope: Node, text: string, via: Node, viaChild: Node): boolean {
   if (ts.isFunctionLike(scope)) {
     if (!insideParameterScope(scope, via, viaChild)) return false;
     if (ts.isFunctionExpression(scope) && scope.name?.text === text) return true;
+    if ('body' in scope && scope.body && via === scope.body && hoistedVarNames(scope.body).has(text)) return true;
     return scope.parameters.some((parameter) => bindsName(parameter.name, text));
   }
+  if (ts.isClassStaticBlockDeclaration(scope)) return hoistedVarNames(scope.body).has(text);
   if (ts.isClassExpression(scope)) return scope.name?.text === text;
   if (ts.isCatchClause(scope))
     return scope.variableDeclaration !== undefined && bindsName(scope.variableDeclaration.name, text);

@@ -71,6 +71,53 @@ test('destructured pg rows returned from a handler count as an unbounded list re
   assert.deepEqual(linesOf(lint(source), 'unbounded-list-query'), [6, 10]);
 });
 
+test('an aliased list reaches the response only through the binding the alias declares', () => {
+  const source = [
+    "import express from 'express';",
+    "import { Pool } from 'pg';",
+    'const pool = new Pool();',
+    'const app = express();',
+    "app.get('/nested', async (req, res) => {",
+    "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '  if (req.query.all) {',
+    '    res.json(rows);',
+    '    return;',
+    '  }',
+    '  res.json([]);',
+    '});',
+    "app.get('/hoisted', async (req, res) => {",
+    "  if (req.query.all) { var { rows } = await pool.query('SELECT id, name FROM products WHERE active = true'); }",
+    '  res.json(rows);',
+    '});',
+    // Each of these sends a different binding, or only a key, of the same name.
+    "app.get('/block', async (_req, res) => {",
+    "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '  const count = rows.length;',
+    '  {',
+    '    const rows = [count];',
+    '    res.json(rows);',
+    '  }',
+    '});',
+    "app.get('/callback', async (_req, res) => {",
+    "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '  [rows.length].forEach((rows) => res.json(rows));',
+    '});',
+    "app.get('/key', async (_req, res) => {",
+    "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '  res.json({ rows: rows.length });',
+    '});',
+    "app.get('/branch', async (req, res) => {",
+    '  const rows: string[] = [];',
+    '  if (req.query.all) {',
+    "    const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '    console.log(rows.length);',
+    '  }',
+    '  res.json(rows);',
+    '});',
+  ].join('\n');
+  assert.deepEqual(linesOf(lint(source), 'unbounded-list-query'), [6, 14]);
+});
+
 test('indexOf used as a membership test in a loop is reported like includes', () => {
   const source = [
     'export function pending(rows: { id: string }[], processedIds: string[]) {',
@@ -115,4 +162,43 @@ test('JSON.stringify passed to an injected write sink is per-item output', () =>
     '}',
   ].join('\n');
   assert.deepEqual(linesOf(lint(source), 'json-stringify-in-loop'), [4]);
+});
+
+test('JSON.stringify passed to a local write or push helper is per-item output only when the helper writes it', () => {
+  const source = [
+    "import { appendFileSync, createWriteStream } from 'node:fs';",
+    "const out = createWriteStream('rows.ndjson');",
+    'const seen = new Set<string>();',
+    // The overload signatures come before the implementation that writes.
+    'function write(line: string): void;',
+    'function write(line: string, flush: boolean): void;',
+    'function write(line: string) {',
+    '  out.write(line);',
+    '}',
+    'const push = (value: string) => seen.add(value);',
+    'export function writeRows(rows: { payload: object }[]) {',
+    '  for (const row of rows) {',
+    "    write(JSON.stringify(row.payload) + '\\n');",
+    '    push(JSON.stringify(row.payload));',
+    '  }',
+    '}',
+    'export function appendRows(rows: { payload: object }[]) {',
+    // A `this` parameter and a type assertion do not hide the forwarded line.
+    '  function push(this: void, line: string) {',
+    "    appendFileSync('rows.ndjson', line as string);",
+    '  }',
+    '  for (const row of rows) push(JSON.stringify(row.payload));',
+    '}',
+  ].join('\n');
+  assert.deepEqual(linesOf(lint(source), 'json-stringify-in-loop'), [13]);
+});
+
+test('JSON.stringify passed to an ambient write declaration is per-item output', () => {
+  const source = [
+    'declare function write(line: string): void;',
+    'export function writeRows(rows: { payload: object }[]) {',
+    '  for (const row of rows) write(JSON.stringify(row.payload));',
+    '}',
+  ].join('\n');
+  assert.deepEqual(linesOf(lint(source), 'json-stringify-in-loop'), []);
 });

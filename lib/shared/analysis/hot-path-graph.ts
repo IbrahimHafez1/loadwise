@@ -4,6 +4,7 @@ import { ts } from '../../performance/engine/compiler.js';
 import { isRequestHandler } from '../../performance/request/request-handlers.js';
 import { isTestSource, isSeedSource } from '../../performance/analysis/review-context.js';
 import { callerNames } from './caller-name-inventory.js';
+import { escapeRegExp } from '../system/text-helpers.js';
 import type {
   CallExpression,
   ClassDeclaration,
@@ -266,7 +267,8 @@ function mayBeRenamed(declaration: NamedFunctionDeclaration, program: ProgramAda
   const nameNode = declaration.name;
   const name = nameNode && 'text' in nameNode ? nameNode.text : undefined;
   if (name === undefined) return true;
-  const escaped = name.replaceAll('$', '\\$');
+  // A string-literal method name such as `'a['` can hold any regular-expression metacharacter.
+  const escaped = escapeRegExp(name);
   const renamed = new RegExp(`(?<![\\w$])${escaped}\\s+as(?![\\w$])|export\\s+default\\s+${escaped}(?![\\w$])`);
   return projectSources(program).some((source) => source.text.includes(name) && renamed.test(source.text));
 }
