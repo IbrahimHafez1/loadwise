@@ -266,11 +266,12 @@ const lockfileSource = /(?:^|[\s/"=,[])(?:package-lock\.json|npm-shrinkwrap\.jso
 // The usual `package*.json` glob, which copies package-lock.json only when one exists (it never
 // matches npm-shrinkwrap.json).
 const lockfileGlob = /(?:^|[\s/"=,[])package\*(?:\.json)?(?=[\s",\]]|$)/;
-// `npm install` or `npm i` as a shell command, optionally after `NAME=value` assignments, with only
-// flags after it: installing named packages (`npm install -g pnpm`) is a different operation that
-// `npm ci` cannot replace.
+// `npm install` or `npm i` as a shell command, optionally after `NAME=value` assignments and with
+// npm options before the subcommand (`npm --prefix /app install`), with only flags after it:
+// installing named packages (`npm install -g pnpm`) is a different operation that `npm ci` cannot
+// replace.
 const bareNpmInstall =
-  /(?:^|&&|\|\||[;|(&])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&])/g;
+  /(?:^|&&|\|\||[;|(&])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm(?:\s+-[^\s;&|)]+(?:\s+(?!(?:install|i)(?=\s|$))[^\s;&|)-][^\s;&|)]*)?)*\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&])/g;
 // Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs nothing.
 const ciCannotReplace = /(?:^|\s)(?:--no-package-lock|--package-lock=false|--package-lock-only)(?=\s|$)/;
 

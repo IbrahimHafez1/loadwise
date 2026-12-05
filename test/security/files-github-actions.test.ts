@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkGithubActions, isGithubActionsFile } from '../../lib/security/files/github-actions.js';
 import { hasInfrastructureFiles, scanProjectFiles } from '../../lib/security/files/index.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { tempProject } from '../shared/temp-project.js';
 
 const workflow = '.github/workflows/ci.yml';
@@ -318,19 +319,17 @@ function runStep(...lines: string[]) {
 }
 
 test('an unterminated expression does not make the scan quadratic', () => {
-  const script = Array.from({ length: 20_000 }, () => '          echo ${{ github.sha } }').join('\n');
-  const started = performance.now();
-  assert.deepEqual(rules(runStep('      - run: |', script)), []);
-  const elapsed = performance.now() - started;
-  assert.ok(elapsed < 1000, `took ${elapsed} ms`);
+  assertLinearTime((scale) => {
+    const script = Array.from({ length: 20_000 * scale }, () => '          echo ${{ github.sha } }').join('\n');
+    assert.deepEqual(rules(runStep('      - run: |', script)), []);
+  });
 });
 
 test('many boolean uses of event text in one expression do not make the scan quadratic', () => {
-  const checks = Array.from({ length: 20_000 }, () => "contains(github.event.issue.title, 'x')").join(' && ');
-  const started = performance.now();
-  assert.deepEqual(rules(runStep(`      - run: echo \${{ ${checks} }}`)), []);
-  const elapsed = performance.now() - started;
-  assert.ok(elapsed < 1000, `took ${elapsed} ms`);
+  assertLinearTime((scale) => {
+    const checks = Array.from({ length: 20_000 * scale }, () => "contains(github.event.issue.title, 'x')").join(' && ');
+    assert.deepEqual(rules(runStep(`      - run: echo \${{ ${checks} }}`)), []);
+  });
 });
 
 test('untrusted text that only feeds a comparison or contains/startsWith/endsWith passes', () => {

@@ -262,6 +262,10 @@ test('npm install after a background job, behind a quoted hash or across heredoc
   assert.deepEqual(rules(stage(`RUN echo "skip # npm install" && echo done`)), []);
   assert.deepEqual(rules(stage('RUN npm install --package-lock-only && npm install')), ['dockerfile-npm-install:4']);
   assert.deepEqual(rules(stage('RUN npm install --package-lock-only && npm ci')), []);
+  assert.deepEqual(rules(stage('RUN npm --prefix /app install')), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage('RUN npm --loglevel=warn --no-audit i --omit=dev')), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage('RUN npm --prefix /app install left-pad')), []);
+  assert.deepEqual(rules(stage('RUN npm --prefix /app ci')), []);
   const continued = stage('RUN <<EOF\nnpm install \\\n  --omit=dev\nEOF');
   assert.deepEqual(rules(continued), ['dockerfile-npm-install:5']);
   const continuedPackage = stage('RUN <<EOF\nnpm install \\\n  left-pad\nEOF');
