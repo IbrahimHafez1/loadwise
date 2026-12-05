@@ -8,7 +8,13 @@ import { checkDockerfile, hasLockfileBeside, isDockerfile } from './dockerfile.j
 import { checkCompose, isComposeFile } from './compose.js';
 import { checkComponentMarkup } from './component-markup.js';
 import { checkGithubActions, isGithubActionsFile } from './github-actions.js';
+import { checkCiPlatforms, isCiPlatformFile } from './ci-platforms.js';
 import { checkKubernetes, isKubernetesCandidate, kubernetesRule } from './kubernetes.js';
+import { checkWebServerConfig, isWebServerConfig } from './nginx.js';
+import { checkHostingConfig, isHostingConfigFile } from './hosting-config.js';
+import { checkPackageScripts, isPackageManifest } from './package-scripts.js';
+import { checkTerraform, isTerraformFile } from './terraform.js';
+import { checkJenkinsfile, isJenkinsfile } from './jenkinsfile.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
@@ -30,13 +36,38 @@ const skippedExtensions = new Set(
 const skippedNamePattern = /\.min\./i;
 const skippedNames = new Set(['npm-shrinkwrap.json', 'package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']);
 const exampleLanguages: Record<string, string> = {
+  'azure-pipelines-script-injection': 'yaml',
+  'bitbucket-pipelines-script-injection': 'yaml',
+  'bitbucket-pipelines-unpinned-image': 'yaml',
+  'circleci-script-injection': 'yaml',
+  'circleci-unpinned-image': 'yaml',
+  'circleci-unpinned-orb': 'yaml',
   'committed-secret': 'dotenv',
   'compose-hardcoded-secret': 'yaml',
+  'config-cors-credentials-any-origin': 'nginx',
+  'config-unsafe-security-header': 'nginx',
   'github-actions-pull-request-target-checkout': 'yaml',
   'github-actions-script-injection': 'yaml',
   'github-actions-unpinned-action': 'yaml',
+  'gitlab-ci-script-injection': 'yaml',
+  'gitlab-ci-unpinned-image': 'yaml',
+  'gitlab-ci-unpinned-include': 'yaml',
+  'hosting-redirect-external-wildcard': 'json',
+  'jenkinsfile-credential-interpolation': 'groovy',
+  'jenkinsfile-script-injection': 'groovy',
   'kubernetes-privileged-container': 'yaml',
+  'nginx-proxy-pass-request-host': 'nginx',
+  'package-script-remote-code': 'json',
+  'package-script-tls-verification-disabled': 'json',
   'template-raw-html-binding': 'html',
+  'terraform-admin-port-open-to-world': 'hcl',
+  'terraform-database-publicly-accessible': 'hcl',
+  'terraform-hardcoded-credential': 'hcl',
+  'terraform-storage-bucket-public': 'hcl',
+  'terraform-storage-encryption-disabled': 'hcl',
+  'web-server-directory-listing': 'nginx',
+  'web-server-legacy-tls': 'nginx',
+  'web-server-version-exposed': 'nginx',
 };
 const componentFile = /\.(vue|svelte)$/i;
 const yamlFile = /\.ya?ml$/i;
@@ -53,6 +84,12 @@ function findingsFor(file: string, absolute: string, text: string): FileFinding[
     ...(isDockerfile(file) ? checkDockerfile(file, text, hasLockfileBeside(absolute)) : []),
     ...(isComposeFile(file) ? checkCompose(text, file) : []),
     ...checkGithubActions(file, text),
+    ...checkCiPlatforms(file, text),
+    ...(isTerraformFile(file) ? checkTerraform(text) : []),
+    ...(isJenkinsfile(file) ? checkJenkinsfile(text) : []),
+    ...(isWebServerConfig(file) ? checkWebServerConfig(text) : []),
+    ...(isHostingConfigFile(file) ? checkHostingConfig(file, text) : []),
+    ...(isPackageManifest(file) ? checkPackageScripts(file, text) : []),
   ];
 }
 
@@ -70,7 +107,23 @@ function completeFinding(file: string, finding: FileFinding, reviewedReason: str
 
 function isNamedConfigFile(absolute: string) {
   const baseName = path.basename(absolute);
-  return isEnvFileName(baseName) || isDockerfile(baseName) || isComposeFile(baseName) || isGithubActionsFile(absolute);
+  return (
+    isEnvFileName(baseName) ||
+    isDockerfile(baseName) ||
+    isComposeFile(baseName) ||
+    isGithubActionsFile(absolute) ||
+    isCiPlatformFile(absolute) ||
+    isTerraformFile(baseName) ||
+    isJenkinsfile(baseName) ||
+    // Relative, so folders above the project (a clone inside ~/nginx/) do not count.
+    isWebServerConfig(reportPath(absolute)) ||
+    isHostingConfigFile(baseName)
+  );
+}
+
+// package.json is read for its scripts but does not by itself make a folder a security scan target.
+function isScannedConfigFile(absolute: string) {
+  return isNamedConfigFile(absolute) || isPackageManifest(absolute);
 }
 
 function isSkippedFile(absolute: string) {
@@ -120,7 +173,7 @@ function filesToRead(
     if (isSkippedFile(file) || isChangedFile?.(file) === false) continue;
     unverifiedPaths.add(reportPath(file));
   }
-  const topLevelConfig = topLevelFiles.filter(isNamedConfigFile);
+  const topLevelConfig = topLevelFiles.filter(isScannedConfigFile);
   function readable(selected: readonly string[]) {
     return selected
       .filter((file) => !isSkippedFile(file))
@@ -143,7 +196,7 @@ function filesToRead(
   const projectFiles = withTokens
     ? files.filter(
         (absolute) =>
-          isNamedConfigFile(absolute) ||
+          isScannedConfigFile(absolute) ||
           shouldCheckKubernetes(absolute) ||
           withTokens.has(absolute) ||
           includesMarkupCheck(absolute, shouldCheckMarkup),

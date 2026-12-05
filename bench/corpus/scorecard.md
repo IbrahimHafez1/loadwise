@@ -226,19 +226,24 @@ Manifest repositories: 17
 
 ## maint
 
-26 rules: 16 measured, 1 thin, 9 unmeasured
+31 rules: 16 measured, 1 thin, 14 unmeasured
 
 | Rule                          | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ----------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
+| arguments-object              | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | data-access-boundary          | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | explicit-any                  | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | file-placement                | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | folder-boundary               | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| node-callback-api             | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | python-interactive-debugger   | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | query-mutates-state           | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| redundant-promise-wrapper     | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| then-chain-in-async           | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | unsafe-wide-type              | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | unused-dependency             | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | unused-local-function         | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| var-declaration               | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | stray-console                 | low    |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
 | ts-suppression-without-reason | low    |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | no  | measured   |
 | double-type-assertion         | low    |   9 |   1 |      0 |     10 |      90% (10) |                 61% |   100% (9) |              72% | no  | measured   |
@@ -259,14 +264,22 @@ Manifest repositories: 17
 
 ## sec
 
-91 rules: 17 measured, 26 thin, 48 unmeasured
+116 rules: 17 measured, 26 thin, 73 unmeasured
 
 | Rule                                        | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | angular-bypass-security-trust               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| azure-pipelines-script-injection            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | bcrypt-low-cost                             | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| bitbucket-pipelines-script-injection        | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| bitbucket-pipelines-unpinned-image          | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| circleci-script-injection                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| circleci-unpinned-image                     | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| circleci-unpinned-orb                       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | client-env-secret-exposed                   | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | command-injection                           | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| config-cors-credentials-any-origin          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| config-unsafe-security-header               | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | dependency-known-vulnerability              | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | discarded-signature-verification-result     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | dockerfile-add-remote-url                   | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -278,11 +291,17 @@ Manifest repositories: 17
 | github-actions-pull-request-target-checkout | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | github-actions-script-injection             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | github-actions-unpinned-action              | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| gitlab-ci-script-injection                  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| gitlab-ci-unpinned-image                    | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| gitlab-ci-unpinned-include                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | graphql-batching-unbounded                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | graphql-introspection-enabled               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | graphql-query-depth-unbounded               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| hosting-redirect-external-wildcard          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | insecure-cipher                             | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | insecure-deserialization                    | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| jenkinsfile-credential-interpolation        | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| jenkinsfile-script-injection                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | js-yaml-unsafe-schema                       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | jsx-javascript-url                          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | jwt-none-algorithm                          | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -293,6 +312,9 @@ Manifest repositories: 17
 | mass-assignment                             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | mysql-dynamic-query-text                    | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | next-image-any-remote-host                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| nginx-proxy-pass-request-host               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| package-script-remote-code                  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| package-script-tls-verification-disabled    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | password-hash-in-response                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | pg-dynamic-query-text                       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | prisma-scope-unverified                     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -303,11 +325,19 @@ Manifest repositories: 17
 | request-selected-executable                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | template-injection                          | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | template-raw-html-binding                   | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-admin-port-open-to-world          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-database-publicly-accessible      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-hardcoded-credential              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-storage-bucket-public             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-storage-encryption-disabled       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | trust-boundary-violation                    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | upload-client-filename                      | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | vm-sandbox-escape                           | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | vue-v-html-unsanitized                      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | weak-hash                                   | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| web-server-directory-listing                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| web-server-legacy-tls                       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| web-server-version-exposed                  | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | webhook-body-without-verification           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | xml-external-entities                       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | xpath-injection                             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |

@@ -7,6 +7,10 @@ interface RuleExample {
 
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const examples: Record<string, RuleExample> = {
+  'arguments-object': {
+    before: ['function sum() {', '  return Array.from(arguments).reduce((a, b) => a + b, 0);', '}'],
+    after: ['function sum(...values: number[]) {', '  return values.reduce((a, b) => a + b, 0);', '}'],
+  },
   'data-access-boundary': {
     before: ['// src/http/handler.ts', 'import { Pool } from "pg";', 'const rows = await new Pool().query(sql);'],
     after: ['// src/http/handler.ts', 'import { loadUsers } from "../data/users";', 'const rows = await loadUsers();'],
@@ -102,15 +106,51 @@ const examples: Record<string, RuleExample> = {
       'send({ to: a, from: b, subject: c, body: d });',
     ],
   },
+  'node-callback-api': {
+    before: [
+      "import fs from 'node:fs';",
+      'fs.readFile(path, "utf8", (err, text) => {',
+      '  if (err) return done(err);',
+      '  done(null, text);',
+      '});',
+    ],
+    after: ["import { readFile } from 'node:fs/promises';", 'const text = await readFile(path, "utf8");'],
+  },
   'query-mutates-state': {
     before: ['/** @maintainabilityQuery */', 'current() { this.count += 1; return this.count; }'],
     after: ['/** @maintainabilityQuery */', 'current() { return this.count; }', 'increment() { this.count += 1; }'],
+  },
+  'redundant-promise-wrapper': {
+    before: [
+      'function load(id) {',
+      '  return new Promise((resolve, reject) => {',
+      '    fetchUser(id).then(resolve, reject);',
+      '  });',
+      '}',
+    ],
+    after: ['function load(id) {', '  return fetchUser(id);', '}'],
   },
   'stray-console': {
     before: ['export function placeOrder(order: Order) {', "  console.log('placing', order.id);", '}'],
     after: [
       'export function placeOrder(order: Order) {',
       "  logger.info({ orderId: order.id }, 'placing order');",
+      '}',
+    ],
+  },
+  'then-chain-in-async': {
+    before: [
+      'async function loadProfile(id) {',
+      '  return fetch(`/users/${id}`)',
+      '    .then((res) => res.json())',
+      '    .then((user) => user.profile);',
+      '}',
+    ],
+    after: [
+      'async function loadProfile(id) {',
+      '  const res = await fetch(`/users/${id}`);',
+      '  const user = await res.json();',
+      '  return user.profile;',
       '}',
     ],
   },
@@ -158,6 +198,10 @@ const examples: Record<string, RuleExample> = {
       '}',
     ],
     after: ['function total(items) {', '  return items.reduce((sum, item) => sum + item, 0);', '}'],
+  },
+  'var-declaration': {
+    before: ['for (var i = 0; i < items.length; i++) {', '  var item = items[i];', '}'],
+    after: ['for (let i = 0; i < items.length; i++) {', '  const item = items[i];', '}'],
   },
 };
 
