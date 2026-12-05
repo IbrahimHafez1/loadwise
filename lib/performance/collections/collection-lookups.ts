@@ -236,6 +236,7 @@ export function checkMembership(call: MethodCall, context: PerformanceRuleContex
   if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) return;
   const owner = reusableArrayOwner(call, context.checker);
   if (!owner) return;
+  const method = call.expression.name.text;
   const input = iterationInput(owner);
   let reason: string | undefined;
   if (
@@ -249,21 +250,20 @@ export function checkMembership(call: MethodCall, context: PerformanceRuleContex
     ['every', 'some'].includes(owner.parent.expression.name.text)
   ) {
     const statement = outerExpression(owner.parent).parent;
-    const method = statement.parent?.parent;
+    const enclosingMethod = statement.parent?.parent;
     if (
       ts.isReturnStatement(statement) &&
       ts.isBlock(statement.parent) &&
-      method &&
-      ts.isMethodDeclaration(method) &&
-      !ts.isPrivateIdentifier(method.name) &&
-      !(ts.getCombinedModifierFlags(method) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) &&
+      enclosingMethod &&
+      ts.isMethodDeclaration(enclosingMethod) &&
+      !ts.isPrivateIdentifier(enclosingMethod.name) &&
+      !(ts.getCombinedModifierFlags(enclosingMethod) & (ts.ModifierFlags.Private | ts.ModifierFlags.Protected)) &&
       [input, call.expression.expression].every((collection) => {
         const collectionDeclaration = context.checker.getSymbolAtLocation(collection)?.valueDeclaration;
-        return method.parameters.some((parameter) => parameter === collectionDeclaration);
+        return enclosingMethod.parameters.some((parameter) => parameter === collectionDeclaration);
       })
     ) {
-      reason =
-        'This public method receives both collections from its callers. Check how many keys they request; building a Set for a single lookup can cost more than includes().';
+      reason = `This public method receives both collections from its callers. Check how many keys they request; building a Set for a single lookup can cost more than ${method}().`;
     }
   }
   if (
@@ -286,12 +286,17 @@ export function checkMembership(call: MethodCall, context: PerformanceRuleContex
     reason = smallConfigListReason;
   }
   reason ??= isKnownDataSource(call.expression.expression, context.checker) ? undefined : unknownSizeReason;
+  // indexOf() uses strict equality, which never matches NaN; Set.has() does, so the advice says so
+  // when the searched value may be NaN.
+  const searched = context.checker.getTypeAtLocation(call.arguments[0]);
+  const mayBeNaN = typeParts(searched).some((part) => !(part.flags & neverNaNFlags));
+  const nanNote = method === 'indexOf' && mayBeNaN ? ' Unlike indexOf(), a Set also finds NaN.' : '';
   context.report(
     call.expression.name,
     'array-repeated-membership',
     copiedFromSet(call.expression.expression, context.checker)
-      ? 'This array was copied from a Set and is then searched with includes() repeatedly, scanning it each time. Keep the original Set and call `set.has(value)`; keep the array only where order matters.'
-      : 'Each includes() can rescan this array, so many lookups cost quadratic time. Build `const lookup = new Set(values)` once outside the iteration and call `lookup.has(value)` if membership is stable.',
+      ? `This array was copied from a Set and is then searched with ${method}() repeatedly, scanning it each time. Keep the original Set and call \`set.has(value)\`; keep the array only where order matters.${nanNote}`
+      : `Each ${method}() can rescan this array, so many lookups cost quadratic time. Build \`const lookup = new Set(values)\` once outside the iteration and call \`lookup.has(value)\` if membership is stable.${nanNote}`,
     reason,
   );
 }

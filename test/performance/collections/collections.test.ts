@@ -19,16 +19,16 @@ test('pure probes into typed data properties and caller-sized public predicates 
       private custom(holder:Custom, keys:string[]) { return keys.every(key => holder.keys.includes(key)); }
       private tiny(holder:Holder) { return ['a','b'].every(key=>holder.keys.includes(key)); }
     }`;
+  const findings = lint(source).filter((finding: Finding) => finding.ruleId === 'array-repeated-membership');
   assert.deepEqual(
-    lint(source)
-      .filter((finding: Finding) => finding.ruleId === 'array-repeated-membership')
-      .map((finding: Finding) => [finding.line, Boolean(finding.contextualReason)]),
+    findings.map((finding: Finding) => [finding.line, Boolean(finding.contextualReason)]),
     [
       [5, true],
       // Both receivers come from parameters, so neither array size is known.
       [6, true],
     ],
   );
+  assert.match(findings[0].contextualReason ?? '', /can cost more than includes\(\)\.$/);
 });
 
 test('membership checks identify reusable array scans in loops and built-in callbacks', () => {

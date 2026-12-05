@@ -310,9 +310,38 @@ function isWrittenByAnotherFunction(name: Identifier, checker: CheckerAdapter, w
   return owners !== undefined && (owners.size > 1 || !owners.has(declaringFunction));
 }
 
+// Array lookups that hand back one of the list's own elements, so changing the element changes the state value.
+const elementLookupMethods = new Set(['find', 'findLast', 'at']);
+
+// The list `items` in `items.find(...)`, `items.at(i)` or `items[i]`: the element shares the list's state value.
+// A getter such as `get 0()` may build a fresh value, so a read through one is not an element.
+function elementLookupReceiver(value: Expression, checker: CheckerAdapter): Identifier | undefined {
+  let receiver: Expression | undefined;
+  if (
+    ts.isElementAccessExpression(value) &&
+    mayBeIndexedList(value.expression, checker) &&
+    !readsGetter(value, checker)
+  )
+    receiver = value.expression;
+  else if (ts.isCallExpression(value)) {
+    const callee = unwrapExpression(value.expression);
+    const method = isAccess(callee) ? staticMemberName(callee) : undefined;
+    if (
+      isAccess(callee) &&
+      method !== undefined &&
+      elementLookupMethods.has(method) &&
+      mayBeIndexedList(callee.expression, checker) &&
+      isBuiltInMember(callee, indexedListOwner, checker)
+    )
+      receiver = callee.expression;
+  }
+  const root = receiver && unwrapExpression(receiver);
+  return root && ts.isIdentifier(root) ? root : undefined;
+}
+
 // `const alias = items` makes `alias` another name for the same state value, until it is assigned something else.
-// Only a plain name shares the value. The state binding itself stops referring to the state value when it is assigned
-// a replacement.
+// Only a plain name, or an element looked up in it (`items.find(...)`, `items[i]`), shares the value. The state
+// binding itself stops referring to the state value when it is assigned a replacement.
 function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writersByName: WritersByName) {
   let name: Node;
   let value: Expression;
@@ -327,7 +356,7 @@ function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writ
   const aliasSymbol = checker.getSymbolAtLocation(name);
   if (!aliasSymbol) return;
   const named = unwrapExpression(value);
-  const copied = ts.isIdentifier(named) ? named : undefined;
+  const copied = ts.isIdentifier(named) ? named : elementLookupReceiver(named, checker);
   const namedSymbol = copied && checker.getSymbolAtLocation(copied);
   const held = namedSymbol && referentOf(namedSymbol, aliases);
   const referent = held instanceof WithheldReferent ? copied && withheldValueAt(copied, held, checker) : held;

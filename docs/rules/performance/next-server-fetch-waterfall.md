@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A Next.js App Router server page awaits two consecutive built-in `fetch` GET calls to distinct literal URLs. The second request starts only after the first completes. The finding appears with `--include-contextual`.
+A Next.js App Router server page awaits two consecutive built-in `fetch` GET calls to distinct absolute URLs (a string or template starting with `http://` or `https://`, or a template starting with a substitution such as `${base}`) that do not read a value computed earlier in the page. The second request starts only after the first completes. Reading the first response's body in between, as in `const body = await response.json()`, does not make the second request dependent. The finding appears with `--include-contextual`.
 
 ## How to review or fix
 

@@ -152,6 +152,22 @@ test('forEach on an untyped receiver stays quiet without an awaiting async callb
   for (const source of quiet) assert.deepEqual(reported(source), [], source);
 });
 
+test('a plain forEach callback is judged by the function that calls forEach', () => {
+  const [finding, ...rest] = reported(`export async function notifyAll() {
+  items.forEach((item) => {
+    sendEmail(item);
+  });
+}`);
+  assert.equal(rest.length, 0);
+  assert.equal(finding.line, 10);
+  const quiet = [
+    'export function notifyAll() {\n  items.forEach((item) => { sendEmail(item); });\n}',
+    'export async function notifyAll() {\n  items.forEach((item) => { sendEmail(item).catch(() => 0); });\n}',
+    'export async function notifyAll() {\n  items.forEach(function* (item) { sendEmail(item); });\n}',
+  ];
+  for (const source of quiet) assert.deepEqual(reported(source), [], source);
+});
+
 test('a project helper named PromisePrototypeThen can still float a promise', () => {
   const source = `function PromisePrototypeThen(promise: Promise<void>, ..._values: unknown[]) {
   return promise;

@@ -1,6 +1,14 @@
 import { ts, isDefaultLibrary } from '../engine/compiler.js';
 import { outermostExpression as outerExpression } from '../../shared/analysis/ast-semantics.js';
-import type { BindingName, CallExpression, Expression, Node } from 'typescript';
+import type {
+  ArrowFunction,
+  BindingName,
+  CallExpression,
+  Expression,
+  FunctionExpression,
+  MethodDeclaration,
+  Node,
+} from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
 
@@ -126,6 +134,38 @@ function isRepeated(node: Node, checker: CheckerAdapter): boolean {
   return findRepeatOwner(node, checker) !== undefined;
 }
 
+const ITERATING_METHODS = new Set(['map', 'forEach', 'flatMap']);
+const UNTYPED_COLLECTION_REASON =
+  'The iterated collection is untyped, so its size is unknown. Review whether it can grow large.';
+
+// A callback passed to `.map`/`.forEach` on a receiver of type `any` is not recognised as an array
+// iteration, so its queries would never count as per-item. The callback is still the repeating
+// scope, at lower precision.
+function untypedIterationCallback(
+  call: CallExpression,
+  checker: CheckerAdapter,
+): ArrowFunction | FunctionExpression | MethodDeclaration | undefined {
+  const callback = ts.findAncestor(call, ts.isFunctionLike);
+  if (
+    !callback ||
+    (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback) && !ts.isMethodDeclaration(callback)) ||
+    callback.asteriskToken
+  )
+    return;
+  let argument: Node = callback;
+  while (ts.isOuterExpression(argument.parent) && argument.parent.expression === argument) argument = argument.parent;
+  const iteration = argument.parent;
+  if (
+    !ts.isCallExpression(iteration) ||
+    iteration.arguments[0] !== argument ||
+    !ts.isPropertyAccessExpression(iteration.expression) ||
+    !ITERATING_METHODS.has(iteration.expression.name.text)
+  )
+    return;
+  const receiverType = checker.getTypeAtLocation(iteration.expression.expression);
+  if (receiverType.flags & ts.TypeFlags.Any) return callback;
+}
+
 const promiseCombinators = new Set(['all', 'allSettled', 'any', 'race']);
 const mappingMethods = new Set(['map', 'flatMap']);
 
@@ -195,4 +235,6 @@ export {
   outerExpression,
   promiseCombinatorOf,
   standardInterface,
+  UNTYPED_COLLECTION_REASON,
+  untypedIterationCallback,
 };
