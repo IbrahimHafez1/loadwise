@@ -1237,6 +1237,8 @@ test('a CRLF checkout of an LF blob keeps the blob path and its line-ending clas
     assert.equal(run.status, 0, run.stderr);
     return run.stdout;
   };
+  // A global attributes file (such as `*.txt -text`) would stop the normalization this test relies on.
+  runGit('config', 'core.attributesFile', path.join(root, '.git', 'no-global-attributes'));
   runGit('config', 'core.autocrlf', 'true');
   const converted = path.join(root, 'converted.txt');
   fs.writeFileSync(converted, 'a\r\nb\r\n');
@@ -1459,6 +1461,24 @@ test('the source watch exempts only outside files the cache key holds', async (c
   assert.ok(await watchedReadSignals(repository, [], syncRead, manifest), 'an unkeyed outside manifest');
   assert.ok(!(await watchedReadSignals(repository, [manifest], syncRead, manifest)), 'a keyed outside manifest');
   assert.ok(await watchedReadSignals(repository, [], syncRead, schema), 'an outside Prisma schema');
+  for (const name of ['template.html', 'service.proto']) {
+    fs.writeFileSync(path.join(external, name), '\n');
+    assert.ok(await watchedReadSignals(repository, [], syncRead, path.join(external, name)), name);
+  }
+  // Install markers key the repository's node_modules and those above it, not another project's.
+  const otherInstall = path.join(external, 'node_modules', 'dependency');
+  fs.mkdirSync(otherInstall, { recursive: true });
+  fs.writeFileSync(path.join(otherInstall, 'index.d.ts'), 'export {};\n');
+  assert.ok(
+    await watchedReadSignals(repository, [], syncRead, path.join(otherInstall, 'index.d.ts')),
+    'another install',
+  );
+  const nestedRepository = path.join(external, 'nested');
+  fs.mkdirSync(nestedRepository);
+  assert.ok(
+    !(await watchedReadSignals(nestedRepository, [], syncRead, path.join(otherInstall, 'index.d.ts'))),
+    'an install in a folder above the repository',
+  );
   assert.ok(
     !(await watchedReadSignals(repository, [], syncRead, path.join(repository, 'math.ts'))),
     'a repository file',
@@ -1469,6 +1489,10 @@ test('the source watch exempts only outside files the cache key holds', async (c
     if (!linkOrSkip(context, external, path.join(repository, link), 'junction')) return;
     assert.ok(await watchedReadSignals(repository, [], syncRead, path.join(repository, link, 'math.ts')), link);
   }
+  // A file link resolves too, so an ignored one cannot hide its outside target.
+  const fileLink = path.join(repository, 'linked-math.ts');
+  if (!linkOrSkip(context, path.join(external, 'math.ts'), fileLink, 'file')) return;
+  assert.ok(await watchedReadSignals(repository, [], syncRead, fileLink), 'a file link');
 });
 
 test('a named Loadwise config outside the repository is keyed, so reading it still lets the scan replay', async (context) => {
