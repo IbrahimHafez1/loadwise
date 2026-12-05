@@ -21,7 +21,7 @@ Loadwise is a maintainer-led project. This file describes how decisions are made
 
 ## Continuity
 
-If either maintainer is lost, the other can, within one week, triage and close issues and merge pull requests. Publishing a release also needs the GitHub admin and npm access below. The co-maintainer holds the write role today; the lead maintainer grants the admin and npm access when it is needed.
+If either maintainer is lost, the other can, within one week, triage and close issues and merge pull requests. Publishing a release needs GitHub write access to push the tag and npm access to approve the staged version; GitHub admin is only for changing rulesets, secrets, workflow settings and collaborators. The co-maintainer holds the write role today; the lead maintainer grants the admin and npm access when it is needed.
 
 | Access                                   | Needed for                                                  | Lead maintainer | Co-maintainer                                                             |
 | ---------------------------------------- | ----------------------------------------------------------- | --------------- | ------------------------------------------------------------------------- |
