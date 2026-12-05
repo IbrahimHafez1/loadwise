@@ -1,5 +1,5 @@
 import { calleeName, skipParentheses } from '../analysis/call-syntax.js';
-import { ts } from '../engine/compiler.js';
+import { isDefaultLibrary, ts } from '../engine/compiler.js';
 import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import { isRequestHandler } from '../request/request-handlers.js';
 import { isStandardArrayCall } from '../collections/repeated.js';
@@ -77,8 +77,32 @@ function returnsReceiverType(call: CallExpression, checker: CheckerAdapter): boo
   return Boolean(resultSymbol) && resultSymbol === checker.getTypeAtLocation(callee.expression).getSymbol();
 }
 
-function runsInAsyncOrHandler(node: Node): boolean {
-  const owner = ts.findAncestor(node, ts.isFunctionLike);
+// A plain callback passed to `forEach` runs inside the function that calls `forEach`, so a promise it drops is
+// judged by that function: `emails.forEach((email) => { send(email); })` in an async function floats `send()`.
+// A generator callback's body never runs, since `forEach` only creates the generator. A `forEach` that project or
+// package code declares may store the callback for later, so only the standard one (or an untyped call) counts.
+function isForEachCallback(owner: Node, checker: CheckerAdapter): boolean {
+  const call = owner.parent;
+  return (
+    (ts.isArrowFunction(owner) || (ts.isFunctionExpression(owner) && !owner.asteriskToken)) &&
+    !isAsyncFunction(owner) &&
+    ts.isCallExpression(call) &&
+    call.arguments[0] === owner &&
+    calleeName(call, skipParentheses) === 'forEach' &&
+    !declaredOutsideDefaultLibrary(call, checker)
+  );
+}
+
+function declaredOutsideDefaultLibrary(call: CallExpression, checker: CheckerAdapter): boolean {
+  const callee = skipParentheses(call.expression);
+  const name = ts.isPropertyAccessExpression(callee) ? callee.name : callee;
+  const declarations = checker.getSymbolAtLocation(name)?.declarations ?? [];
+  return declarations.some((declaration: Node) => !isDefaultLibrary(checker, declaration.getSourceFile()));
+}
+
+function runsInAsyncOrHandler(node: Node, checker: CheckerAdapter): boolean {
+  let owner = ts.findAncestor(node, ts.isFunctionLike);
+  while (owner && isForEachCallback(owner, checker)) owner = ts.findAncestor(owner.parent, ts.isFunctionLike);
   return owner !== undefined && (isAsyncFunction(owner) || isRequestHandler(owner));
 }
 
@@ -275,7 +299,7 @@ function check(call: CallExpression, context: PerformanceRuleContext): void {
     );
     return;
   }
-  if (!runsInAsyncOrHandler(call)) return;
+  if (!runsInAsyncOrHandler(call, context.checker)) return;
   if (!isStatement(call) || (name !== undefined && context.fireAndForgetNames.has(name))) return;
   if (
     resolvesWithoutRejection(call, context.checker) ||

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkHostingConfig, isHostingConfigFile } from '../../lib/security/files/hosting-config.js';
 import { hasInfrastructureFiles, scanProjectFiles } from '../../lib/security/files/index.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { tempProject } from '../shared/temp-project.js';
 
 function rules(file: string, text: string) {
@@ -142,12 +143,12 @@ test('_headers and _redirects files are checked', () => {
 });
 
 test('large adversarial hosting files are scanned in linear time', () => {
-  const started = performance.now();
-  checkHostingConfig('vercel.json', '['.repeat(200_000));
-  checkHostingConfig('netlify.toml', '[[headers]]\n[headers.values]\nA = """' + ' x'.repeat(200_000));
-  checkHostingConfig('_redirects', '/a https://' + ':a'.repeat(200_000));
-  checkHostingConfig('_headers', '/a\n' + '  A: '.repeat(200_000));
-  assert.ok(performance.now() - started < 1000);
+  assertLinearTime((scale) => checkHostingConfig('vercel.json', '['.repeat(200_000 * scale)));
+  assertLinearTime((scale) =>
+    checkHostingConfig('netlify.toml', '[[headers]]\n[headers.values]\nA = """' + ' x'.repeat(200_000 * scale)),
+  );
+  assertLinearTime((scale) => checkHostingConfig('_redirects', '/a https://' + ':a'.repeat(200_000 * scale)));
+  assertLinearTime((scale) => checkHostingConfig('_headers', '/a\n' + '  A: '.repeat(200_000 * scale)));
 });
 
 test('the project scan reads hosting files', (context) => {

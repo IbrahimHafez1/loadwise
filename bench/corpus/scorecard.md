@@ -19,13 +19,14 @@ Manifest repositories: 17
 
 ## perf
 
-105 rules: 23 measured, 22 thin, 60 unmeasured
+109 rules: 23 measured, 22 thin, 64 unmeasured
 
 | Rule                                 | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ------------------------------------ | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
 | angular-default-change-detection     | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | angular-ngfor-missing-trackby        | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | angular-subscribe-without-cleanup    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| angular-template-method-call         | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | array-shift-in-fifo-drain            | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | count-then-page-serial               | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | db-duplicate-index                   | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -41,6 +42,7 @@ Manifest repositories: 17
 | express-missing-compression          | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | external-call-in-transaction         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | frontend-navigation-without-link     | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| frontend-render-blocking-script      | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | guard-query-per-request              | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | heavy-media-in-request-handler       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | js-fixed-regexp-in-loop              | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
@@ -71,6 +73,7 @@ Manifest repositories: 17
 | react-index-as-key                   | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | react-inline-object-in-jsx-prop      | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | react-missing-cleanup                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| react-unthrottled-input-fetch        | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | rebuild-lookup-in-loop               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | redis-command-in-loop                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | redis-keys-command                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
@@ -82,6 +85,7 @@ Manifest repositories: 17
 | typeorm-unused-count                 | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | typeorm-wide-projection              | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | vue-v-for-missing-key                | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| vue-v-if-with-v-for                  | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | vue-watch-missing-cleanup            | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | orm-cartesian-include                | high     |   0 |   1 |      0 |      2 |        0% (1) |                  0% |          - |                - | yes | thin       |
 | json-roundtrip-clone                 | low      |   1 |   9 |      0 |     10 |      10% (10) |                  1% |   100% (1) |               5% | yes | measured   |

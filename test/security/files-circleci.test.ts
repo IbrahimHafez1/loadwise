@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkCircleci, isCircleciFile } from '../../lib/security/files/circleci.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 
 const config = '.circleci/config.yml';
 
@@ -102,8 +103,10 @@ test('Docker executor images without a tag or on :latest are reported', () => {
 });
 
 test('a large adversarial command finishes quickly', () => {
-  const started = performance.now();
-  const text = `jobs:\n  a:\n    steps:\n      - run: ${'<< pipeline.git'.repeat(50_000)} ${'eval '.repeat(50_000)}`;
-  checkCircleci(config, text);
-  assert.ok(performance.now() - started < 1000, `took ${performance.now() - started} ms`);
+  assertLinearTime((scale) =>
+    checkCircleci(
+      config,
+      `jobs:\n  a:\n    steps:\n      - run: ${'<< pipeline.git'.repeat(50_000 * scale)} ${'eval '.repeat(50_000 * scale)}`,
+    ),
+  );
 });

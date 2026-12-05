@@ -1,6 +1,6 @@
 import { ts } from '../engine/compiler.js';
 import { shouldReportLoopQuery } from '../query-loops/query-loops.js';
-import { findRepeatOwner } from '../collections/repeated.js';
+import { findRepeatOwner, UNTYPED_COLLECTION_REASON, untypedIterationCallback } from '../collections/repeated.js';
 import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import {
   awaitedResult,
@@ -9,7 +9,7 @@ import {
   isDiscardedValue,
   outsideWrappers,
 } from '../query-loops/query-results.js';
-import type { CallExpression, Expression, Node, PropertyAccessExpression } from 'typescript';
+import type { CallExpression, ElementAccessExpression, Expression, Node, PropertyAccessExpression } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
 
@@ -175,70 +175,90 @@ function readsProjectedField(queryArgument: Expression, projectionText: string, 
   );
 }
 
+interface RowReads {
+  count?: PropertyAccessExpression;
+  first?: ElementAccessExpression;
+  clientSide?: ReturnType<typeof clientSideQuery>;
+}
+
 function checkPostgresCall(call: CallExpression, context: PerformanceRuleContext) {
   const method = queryMember(call);
   if (!method || !call.arguments.length) return;
 
   const repeated = context.isRepeated(call);
+  // pg ships no types, so untyped JavaScript leaves `result.rows.map(...)` unrecognised as an array.
+  const untypedOwner = repeated ? undefined : untypedIterationCallback(call, context.checker);
   const awaited = awaitedResult(call);
   const rows = awaited && accessedProperty(awaited, 'rows');
-  const count = rows && directRowCount(rows);
-  const first = rows && firstElementRead(rows);
-  const clientSide = rows && clientSideQuery(rows);
-  if (!repeated && !count && !first && !clientSide) return;
+  const reads: RowReads = rows
+    ? { count: directRowCount(rows), first: firstElementRead(rows), clientSide: clientSideQuery(rows) }
+    : {};
+  const readsRows = Boolean(reads.count || reads.first || reads.clientSide);
+  if (!repeated && !untypedOwner && !readsRows) return;
   if (!context.isPackageType(method.expression, PG_PACKAGES, PG_RECEIVERS)) return;
 
-  const owner = repeated ? findRepeatOwner(call, context.checker) : undefined;
-  if (
-    repeated &&
-    !runsNonBatchableCommand(call.arguments[0]) &&
-    !runsLoopItemAsSql(call, context.checker) &&
-    !(owner && appliesOrderedStatements(owner, context)) &&
-    !isSequentialByDesign(call, owner) &&
-    shouldReportLoopQuery(call, context.checker)
-  ) {
+  const owner = repeated ? findRepeatOwner(call, context.checker) : untypedOwner;
+  if (owner && reportsLoopQuery(call, owner, context)) {
     context.report(
       ts.isPropertyAccessExpression(method) ? method.name : method.argumentExpression,
       'pg-query-in-loop',
       'This pg query can run once per iteration, adding a round trip per item. Batch independent reads into one query such as `WHERE id = ANY($1)` and map rows by key; keep scope predicates and the transaction client.',
+      untypedOwner ? UNTYPED_COLLECTION_REASON : undefined,
     );
   }
-  if (count || first || clientSide) {
-    const queryText = literalQueryText(call.arguments[0]);
-    if (!queryText) return;
-    if (count && countRead.test(queryText)) {
-      context.report(
-        count.name,
-        'pg-count-materialization',
-        'This SELECT transfers every matching row just to count them. Use `SELECT count(*) AS total ...` and convert the bigint string result with `Number()` or `BigInt()`.',
-      );
-    }
-    if (first && firstRead.test(queryText)) {
-      context.report(
-        first.argumentExpression,
-        'pg-first-materialization',
-        'This SELECT transfers every matching row but only the first is read. Add `LIMIT 1` to the query and keep a deterministic `ORDER BY` when the chosen row matters.',
-      );
-    }
-    if (clientSide) {
-      const query = firstRead.exec(queryText);
-      const projectionText = query?.groups?.projection;
-      if (projectionText === undefined || !readsProjectedField(call.arguments[0], projectionText, clientSide.field))
-        return;
-      if (clientSide.method.text === 'filter') {
-        context.report(
-          clientSide.method,
-          'pg-filter-materialization',
-          'This SELECT transfers rows that JavaScript then filters by one field. Move the test into SQL with `WHERE field = $1`; check type, NULL and collation semantics match the JavaScript comparison.',
-        );
-      } else {
-        context.report(
-          clientSide.method,
-          'pg-top-k-materialization',
-          'This SELECT transfers all rows that JavaScript then sorts and truncates. Use `ORDER BY column DESC, id ASC LIMIT $1` in SQL; keep numeric conversion, NULL ordering and tie-breaking.',
-        );
-      }
-    }
+  if (readsRows) reportRowMaterialization(call, reads, context);
+}
+
+function reportsLoopQuery(call: CallExpression, owner: RepeatOwner, context: PerformanceRuleContext) {
+  return (
+    !runsNonBatchableCommand(call.arguments[0]) &&
+    !runsLoopItemAsSql(call, context.checker) &&
+    !appliesOrderedStatements(owner, context) &&
+    !isSequentialByDesign(call, owner) &&
+    shouldReportLoopQuery(call, context.checker, { owner })
+  );
+}
+
+function reportRowMaterialization(call: CallExpression, reads: RowReads, context: PerformanceRuleContext) {
+  const queryText = literalQueryText(call.arguments[0]);
+  if (!queryText) return;
+  if (reads.count && countRead.test(queryText)) {
+    context.report(
+      reads.count.name,
+      'pg-count-materialization',
+      'This SELECT transfers every matching row just to count them. Use `SELECT count(*) AS total ...` and convert the bigint string result with `Number()` or `BigInt()`.',
+    );
+  }
+  if (reads.first && firstRead.test(queryText)) {
+    context.report(
+      reads.first.argumentExpression,
+      'pg-first-materialization',
+      'This SELECT transfers every matching row but only the first is read. Add `LIMIT 1` to the query and keep a deterministic `ORDER BY` when the chosen row matters.',
+    );
+  }
+  if (reads.clientSide) reportClientSideQuery(call, queryText, reads.clientSide, context);
+}
+
+function reportClientSideQuery(
+  call: CallExpression,
+  queryText: string,
+  clientSide: NonNullable<RowReads['clientSide']>,
+  context: PerformanceRuleContext,
+) {
+  const projectionText = firstRead.exec(queryText)?.groups?.projection;
+  if (projectionText === undefined || !readsProjectedField(call.arguments[0], projectionText, clientSide.field)) return;
+  if (clientSide.method.text === 'filter') {
+    context.report(
+      clientSide.method,
+      'pg-filter-materialization',
+      'This SELECT transfers rows that JavaScript then filters by one field. Move the test into SQL with `WHERE field = $1`; check type, NULL and collation semantics match the JavaScript comparison.',
+    );
+  } else {
+    context.report(
+      clientSide.method,
+      'pg-top-k-materialization',
+      'This SELECT transfers all rows that JavaScript then sorts and truncates. Use `ORDER BY column DESC, id ASC LIMIT $1` in SQL; keep numeric conversion, NULL ordering and tie-breaking.',
+    );
   }
 }
 

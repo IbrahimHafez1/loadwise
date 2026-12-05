@@ -1,7 +1,7 @@
 ---
 id: next-server-fetch-waterfall
 title: next-server-fetch-waterfall
-description: "A Next.js Server Component page awaits independent GET requests in sequence."
+description: "A Next.js page, layout or Pages Router data function awaits independent GET requests in sequence."
 checker: performance
 group: "Async work and sorting"
 impact: medium
@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A Next.js App Router server page awaits two consecutive built-in `fetch` GET calls to distinct literal URLs. The second request starts only after the first completes. The finding appears with `--include-contextual`.
+Two consecutive built-in `fetch` GET calls to distinct absolute URLs (a string or template starting with `http://` or `https://`, or a template starting with a substitution such as `${base}`) that do not read a value computed earlier in the same function, where the second request starts only after the first completes. Loadwise checks the default export of an App Router `page` or `layout` server file, and `getServerSideProps` or `getStaticProps` in a Pages Router page. The finding appears with `--include-contextual`.
 
 ## How to review or fix
 

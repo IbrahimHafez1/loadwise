@@ -12,19 +12,16 @@ import {
   isDiscardedValue,
   outsideWrappers,
 } from '../query-loops/query-results.js';
-import { findRepeatOwner } from '../collections/repeated.js';
+import { findRepeatOwner, UNTYPED_COLLECTION_REASON, untypedIterationCallback } from '../collections/repeated.js';
 import { shouldReportLoopQuery } from '../query-loops/query-loops.js';
 import { awaitedWriteConstraint } from '../query-loops/query-write-context.js';
 import { isSequentialByDesign } from '../query-loops/sequential-loops.js';
 import type {
-  ArrowFunction,
   AwaitExpression,
   CallExpression,
   Expression,
-  FunctionExpression,
   Identifier,
   MemberName,
-  MethodDeclaration,
   Node,
   ObjectLiteralElementLike,
   PropertyAssignment,
@@ -64,9 +61,6 @@ const existenceThresholds = () =>
     [ts.SyntaxKind.GreaterThanEqualsToken, { left: 1, right: 0 }],
     [ts.SyntaxKind.LessThanToken, { left: 1, right: 0 }],
   ]);
-const ITERATING_METHODS = new Set(['map', 'forEach', 'flatMap']);
-const UNTYPED_COLLECTION_REASON =
-  'The iterated collection is untyped, so its size is unknown. Review whether it can grow large.';
 const FIRST_OPTIONS = new Set(['where', 'orderBy', 'select', 'include', 'omit']);
 const FILTER_SORT_OPTIONS = new Set(['where', 'orderBy', 'select']);
 const PRISMA_PACKAGE_PATH = /\/node_modules\/(?:@prisma\/client|\.prisma\/client)\//;
@@ -191,34 +185,6 @@ function modelIdField(sourceFile: SourceFile, modelName: string): string | undef
     if (table) idFields.add(singlePrimaryKeyField(table));
   }
   return idFields.size === 1 ? [...idFields][0] : undefined;
-}
-
-// A callback passed to `.map`/`.forEach` on a receiver of type `any` is not recognised as an array
-// iteration, so its queries would never count as per-item. The callback is still the repeating
-// scope, at lower precision.
-function untypedIterationCallback(
-  call: CallExpression,
-  checker: CheckerAdapter,
-): ArrowFunction | FunctionExpression | MethodDeclaration | undefined {
-  const callback = ts.findAncestor(call, ts.isFunctionLike);
-  if (
-    !callback ||
-    (!ts.isArrowFunction(callback) && !ts.isFunctionExpression(callback) && !ts.isMethodDeclaration(callback)) ||
-    callback.asteriskToken
-  )
-    return;
-  let argument: Node = callback;
-  while (ts.isOuterExpression(argument.parent) && argument.parent.expression === argument) argument = argument.parent;
-  const iteration = argument.parent;
-  if (
-    !ts.isCallExpression(iteration) ||
-    iteration.arguments[0] !== argument ||
-    !ts.isPropertyAccessExpression(iteration.expression) ||
-    !ITERATING_METHODS.has(iteration.expression.name.text)
-  )
-    return;
-  const receiverType = checker.getTypeAtLocation(iteration.expression.expression);
-  if (receiverType.flags & ts.TypeFlags.Any) return callback;
 }
 
 // An await earlier in the same callback defers the call past the tick in which the other items'

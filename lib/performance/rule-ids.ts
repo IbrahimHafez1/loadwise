@@ -5,6 +5,7 @@ const sourceRules = [
   'angular-default-change-detection',
   'angular-ngfor-missing-trackby',
   'angular-subscribe-without-cleanup',
+  'angular-template-method-call',
   'array-repeated-find',
   'array-repeated-membership',
   'array-shift-in-fifo-drain',
@@ -20,6 +21,7 @@ const sourceRules = [
   'filter-for-existence',
   'frontend-barrel-heavy-import',
   'frontend-navigation-without-link',
+  'frontend-render-blocking-script',
   'graphql-n-plus-one-resolver',
   'guard-query-per-request',
   'heavy-media-in-request-handler',
@@ -73,6 +75,7 @@ const sourceRules = [
   'react-index-as-key',
   'react-inline-object-in-jsx-prop',
   'react-missing-cleanup',
+  'react-unthrottled-input-fetch',
   'rebuild-lookup-in-loop',
   'redis-command-in-loop',
   'redis-keys-command',
@@ -91,6 +94,7 @@ const sourceRules = [
   'unbounded-list-query',
   'unbounded-module-cache',
   'vue-v-for-missing-key',
+  'vue-v-if-with-v-for',
   'vue-watch-missing-cleanup',
   'whole-payload-in-memory',
 ];
@@ -154,6 +158,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'angular-default-change-detection': 'low',
   'angular-ngfor-missing-trackby': 'low',
   'angular-subscribe-without-cleanup': 'medium',
+  'angular-template-method-call': 'low',
   'array-repeated-find': 'medium',
   'array-repeated-membership': 'medium',
   'array-shift-in-fifo-drain': 'low',
@@ -181,6 +186,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'filter-for-existence': 'low',
   'frontend-barrel-heavy-import': 'low',
   'frontend-navigation-without-link': 'low',
+  'frontend-render-blocking-script': 'medium',
   'go-fixed-regexp-in-loop': 'medium',
   'go-sql-query-in-loop': 'high',
   'go-string-concat-in-loop': 'medium',
@@ -260,6 +266,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'react-index-as-key': 'low',
   'react-inline-object-in-jsx-prop': 'low',
   'react-missing-cleanup': 'medium',
+  'react-unthrottled-input-fetch': 'medium',
   'rebuild-lookup-in-loop': 'high',
   'redis-command-in-loop': 'high',
   'redis-keys-command': 'high',
@@ -285,6 +292,7 @@ const impactByRule: Readonly<Record<string, ImpactLevel>> = {
   'unbounded-list-query': 'high',
   'unbounded-module-cache': 'medium',
   'vue-v-for-missing-key': 'low',
+  'vue-v-if-with-v-for': 'low',
   'vue-watch-missing-cleanup': 'medium',
   'whole-payload-in-memory': 'medium',
 };
@@ -300,6 +308,8 @@ const descriptionByRule = {
     'An *ngFor has no trackBy, so a list replaced with new objects recreates the DOM of every item.',
   'angular-subscribe-without-cleanup':
     'An RxJS subscription in a component has no completing operator or ngOnDestroy unsubscribe and keeps running after destruction.',
+  'angular-template-method-call':
+    'An Angular template binding calls a component method that loops over a collection, so the loop reruns on every change detection pass.',
   'array-repeated-find': 'An array is searched with find or findIndex repeatedly where a Map lookup would do.',
   'array-repeated-membership': 'An array is tested with includes or indexOf repeatedly where a Set would do.',
   'array-shift-in-fifo-drain': 'A FIFO drain repeatedly removes the first array element.',
@@ -333,6 +343,8 @@ const descriptionByRule = {
     'A client module imports the whole of lodash or moment instead of subpaths or a lighter library.',
   'frontend-navigation-without-link':
     'An onClick handler only navigates to an internal path, so the element has no href crawlers can follow.',
+  'frontend-render-blocking-script':
+    'A script src in the document head is not async, deferred or a module, so it blocks parsing and first paint until it downloads and runs.',
   'go-fixed-regexp-in-loop': 'A Go regexp with a fixed pattern is compiled inside a loop.',
   'go-sql-query-in-loop': 'A Go database query executes inside a loop instead of batching.',
   'go-string-concat-in-loop': 'String concatenation in a Go loop allocates repeatedly; use strings.Builder.',
@@ -372,7 +384,8 @@ const descriptionByRule = {
     'A public Next.js page fetches the content it renders inside useEffect, so the server HTML lacks it.',
   'next-missing-route-metadata':
     'A Next.js App Router page and every layout above it set no metadata title or description.',
-  'next-server-fetch-waterfall': 'A Next.js Server Component page awaits independent GET requests in sequence.',
+  'next-server-fetch-waterfall':
+    'A Next.js page, layout or Pages Router data function awaits independent GET requests in sequence.',
   'next-sitewide-noindex': 'A Next.js root layout, _app or _document marks every route noindex unconditionally.',
   'node-event-listener-leak':
     'An event listener is registered inside a repeated or per-request context without matching cleanup.',
@@ -430,9 +443,11 @@ const descriptionByRule = {
   'react-index-as-key':
     'A list item uses the map index as its React key, which breaks reconciliation when items are inserted or reordered.',
   'react-inline-object-in-jsx-prop':
-    'An inline object literal is passed to a memo() component, creating a new reference each render and defeating the memo.',
+    'An inline object, array or function is passed to a memo() component, creating a new reference each render and defeating the memo.',
   'react-missing-cleanup':
     'An effect starts a global listener, interval, socket or endless subscription and returns no cleanup, so it leaks on every remount.',
+  'react-unthrottled-input-fetch':
+    'A text input change handler calls fetch directly, so every keystroke sends a request.',
   'rebuild-lookup-in-loop': 'A Set or Map is rebuilt from the same data on every loop iteration.',
   'redis-command-in-loop': 'A per-key Redis command runs once per loop iteration.',
   'redis-keys-command': 'A Redis KEYS call blocks the server while it scans the keyspace.',
@@ -458,6 +473,8 @@ const descriptionByRule = {
   'unbounded-list-query': 'A request handler returns query results without an apparent row limit.',
   'unbounded-module-cache': 'A long-lived cache accepts dynamic keys without an apparent bound or eviction.',
   'vue-v-for-missing-key': 'A list rendered with h() or v-for has no key, so Vue cannot reliably reuse matching nodes.',
+  'vue-v-if-with-v-for':
+    'A v-if on the same element as v-for filters by the loop variable, re-checking every item each render instead of using a computed list.',
   'vue-watch-missing-cleanup': 'onMounted registers a global listener, timer or observer with no unmount cleanup.',
   'whole-payload-in-memory': 'An operation loads an entire file, stream, or response into memory.',
 };

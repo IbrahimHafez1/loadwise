@@ -32,6 +32,8 @@ function isOutputArgument(value: Node, checker: CheckerAdapter, allowWrappedCall
   const parent = value.parent;
   if (!ts.isCallExpression(parent) || !parent.arguments.some((argument) => argument === value)) return false;
   const output = allowWrappedCallee ? unwrapExpression(parent.expression) : parent.expression;
+  // A bare `write(line)` is an injected sink, such as a stream writer passed in by the caller.
+  if (ts.isIdentifier(output)) return OUTPUT_METHODS.has(output.text);
   return (
     ts.isPropertyAccessExpression(output) && (OUTPUT_METHODS.has(output.name.text) || isConsoleOutput(parent, checker))
   );

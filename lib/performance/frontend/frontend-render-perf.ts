@@ -412,7 +412,19 @@ function reportUntracked(
   );
 }
 
-function checkNgForTrackBy(metadata: ObjectLiteralExpression, context: PerformanceRuleContext) {
+type ExternalTemplate = { url: string; text: string };
+
+// The component's `templateUrl` file, read once per component so every template rule shares the text.
+function componentExternalTemplate(metadata: ObjectLiteralExpression): ExternalTemplate | undefined {
+  const external = metadataProperty(metadata, 'templateUrl');
+  return external && externalTemplate(external, metadata.getSourceFile().fileName);
+}
+
+function checkNgForTrackBy(
+  metadata: ObjectLiteralExpression,
+  template: ExternalTemplate | undefined,
+  context: PerformanceRuleContext,
+) {
   const inline = metadataProperty(metadata, 'template');
   const inlineText = inline && stringValueOf(inline.initializer);
   if (inline && inlineText) {
@@ -420,10 +432,19 @@ function checkNgForTrackBy(metadata: ObjectLiteralExpression, context: Performan
     if (loops.length) reportUntracked(inline, loops, context, inlineText);
   }
   const external = metadataProperty(metadata, 'templateUrl');
-  const template = external && externalTemplate(external, metadata.getSourceFile().fileName);
   if (!external || !template) return;
   const loops = untrackedLoops(template.text);
   if (loops.length) reportUntracked(external, loops, context, template.text, template.url);
 }
 
-export { checkComponentInComponent, checkNgForTrackBy, isFunctionNode };
+export type { ExternalTemplate };
+export {
+  HTML_COMMENT,
+  QUOTED_TEXT,
+  checkComponentInComponent,
+  checkNgForTrackBy,
+  componentExternalTemplate,
+  isFunctionNode,
+  metadataProperty,
+  stringValueOf,
+};

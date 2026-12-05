@@ -62,6 +62,12 @@
         },
         {
           "ruleId": "unused-export",
+          "file": "../../lib/maintainability/project.ts",
+          "fingerprint": "9794940ffd62",
+          "count": 1
+        },
+        {
+          "ruleId": "unused-export",
           "file": "../../lib/performance/analysis/review-context.ts",
           "fingerprint": "cd3080fbe9ab",
           "count": 1
@@ -202,6 +208,18 @@
           "ruleId": "unused-export",
           "file": "../../lib/shared/system/heap-limit.ts",
           "fingerprint": "977da8014d5f",
+          "count": 1
+        },
+        {
+          "ruleId": "unused-export",
+          "file": "../../lib/shared/system/sentry.ts",
+          "fingerprint": "51142588159f",
+          "count": 1
+        },
+        {
+          "ruleId": "unused-export",
+          "file": "../../lib/shared/system/sentry.ts",
+          "fingerprint": "e70f43a90ce4",
           "count": 1
         },
         {
