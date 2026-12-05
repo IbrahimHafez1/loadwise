@@ -124,6 +124,14 @@ function withoutShadowingCallbacks(expression: string, alias: string): string {
   return result;
 }
 
+// A key such as `item` in `{ item: true }` names a property and reads nothing; the shorthand `{ item }` is a read.
+const objectKeyBefore = /[{,]\s*$/;
+const objectKeyAfter = /^\s*:/;
+
+function isObjectKey(text: string, start: number, length: number): boolean {
+  return objectKeyBefore.test(text.slice(0, start)) && objectKeyAfter.test(text.slice(start + length));
+}
+
 function readsLoopVariable(loop: Attribute, condition: Attribute): boolean {
   const target = loop.value && vueLoopTarget.exec(loop.value);
   if (!target || !condition.value) return false;
@@ -131,8 +139,9 @@ function readsLoopVariable(loop: Attribute, condition: Attribute): boolean {
   const expression = condition.value.replaceAll(quotedText, "''");
   return aliases.some((alias) => {
     const escaped = alias.replaceAll('$', String.raw`\$`);
-    const reads = new RegExp(String.raw`(?<![.\w$])${escaped}(?![\w$])`);
-    return reads.test(withoutShadowingCallbacks(expression, alias));
+    const visible = withoutShadowingCallbacks(expression, alias);
+    const reads = new RegExp(String.raw`(?<![.\w$])${escaped}(?![\w$])`, 'g');
+    return Array.from(visible.matchAll(reads)).some((match) => !isObjectKey(visible, match.index, alias.length));
   });
 }
 

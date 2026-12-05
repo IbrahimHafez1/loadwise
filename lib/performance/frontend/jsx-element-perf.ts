@@ -120,6 +120,19 @@ function callsFetchDirectly(handler: Node, checker: CheckerAdapter): boolean {
   return calls;
 }
 
+// `Date.now()`, `performance.now()` or `event.timeStamp`: the handler compares times, which is how a hand-written
+// rate limit (`if (now - last.current < 300) return;`) looks, so it may not fetch on every keystroke.
+function readsClock(handler: Node): boolean {
+  let reads = false;
+  walkSkippingFunctions(handler, (node) => {
+    if (!ts.isPropertyAccessExpression(node)) return;
+    const owner = ts.isIdentifier(node.expression) ? node.expression.text : undefined;
+    const isNow = node.name.text === 'now' && (owner === 'Date' || owner === 'performance');
+    if (isNow || node.name.text === 'timeStamp') reads = true;
+  });
+  return reads;
+}
+
 function isTypedField(element: JsxOpeningLikeElement): boolean {
   if (!ts.isIdentifier(element.tagName) || hasSpread(element)) return false;
   if (element.tagName.text === 'textarea') return true;
@@ -136,7 +149,7 @@ function checkInputFetch(element: JsxOpeningLikeElement, context: PerformanceRul
     const value = attribute.initializer;
     const expression = value && ts.isJsxExpression(value) ? value.expression : undefined;
     const handler = expression && handlerFunction(expression, context.checker);
-    if (!handler || !callsFetchDirectly(handler, context.checker)) continue;
+    if (!handler || readsClock(handler) || !callsFetchDirectly(handler, context.checker)) continue;
     context.report(
       attribute,
       'react-unthrottled-input-fetch',

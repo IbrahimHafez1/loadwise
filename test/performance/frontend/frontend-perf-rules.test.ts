@@ -289,3 +289,56 @@ test('vue-v-if-with-v-for ignores destructuring defaults and callback parameters
     .map(({ line }) => line);
   assert.deepEqual(lines, [5, 6]);
 });
+
+test('react-unthrottled-input-fetch skips a handler with a time-based rate limit', (context) => {
+  const found = linesOf(context, 'react-unthrottled-input-fetch', {
+    'search.tsx': `export function Search() {
+  const last = { current: 0 };
+  return (
+    <form>
+      <input onChange={(event) => { const now = Date.now(); if (now - last.current < 300) return; last.current = now; void fetch('/api/q?' + event.target.value); }} />
+      <input onChange={(event) => { if (event.timeStamp - last.current < 300) return; void fetch('/api/q'); }} />
+      <input onChange={(event) => { if (!event.target.value) return; void fetch('/api/q?' + event.target.value); }} />
+    </form>
+  );
+}`,
+  });
+  assert.deepEqual(found, ['search.tsx:7']);
+});
+
+test('angular-template-method-call counts only members that run: getter reads, method calls, not pipe names', (context) => {
+  const found = linesOf(context, 'angular-template-method-call', {
+    ...angularStub,
+    'prices.component.ts': `import { Component } from '@angular/core';
+@Component({
+  selector: 'app-prices',
+  template: \`<app-button [action]="action"></app-button> {{ amount | currency }} {{ amount | number: digits }}
+    {{ fallback || subtotal }} {{ wrapped }}\`,
+})
+export class PricesComponent {
+  rows: { price: number }[] = [];
+  amount = 0;
+  calculate() { return this.rows.reduce((sum, row) => sum + row.price, 0); }
+  get action() { return this.calculate; }
+  get currency() { return this.rows.map((row) => row.price).join(','); }
+  get digits() { return this.rows.filter((row) => row.price > 0).length; }
+  fallback = 0;
+  get subtotal() { return this.rows.some((row) => row.price > 0) ? 1 : 0; }
+  get wrapped() { return this.calculate() * 2; }
+}`,
+  });
+  assert.deepEqual(found, ['prices.component.ts:13', 'prices.component.ts:15', 'prices.component.ts:16']);
+});
+
+test('vue-v-if-with-v-for ignores object keys named like the alias but keeps shorthand reads', () => {
+  const source = `<template>
+  <li v-for="item in items" v-if="accept({ item: true })" :key="item.id"></li>
+  <li v-for="item in items" v-if="accept({ id: 1, item: true })" :key="item.id"></li>
+  <li v-for="item in items" v-if="accept({ item })" :key="item.id"></li>
+  <li v-for="item in items" v-if="ready ? item : null" :key="item.id"></li>
+</template>`;
+  const lines = scanVueTracking('Items.vue', source)
+    .findings.filter((finding) => finding.ruleId === 'vue-v-if-with-v-for')
+    .map(({ line }) => line);
+  assert.deepEqual(lines, [4, 5]);
+});

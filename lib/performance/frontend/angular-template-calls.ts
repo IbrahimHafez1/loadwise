@@ -6,9 +6,9 @@ import { propertyName } from '../schema/ts-helpers.js';
 import {
   HTML_COMMENT,
   QUOTED_TEXT,
-  externalTemplate,
   metadataProperty,
   stringValueOf,
+  type ExternalTemplate,
 } from './frontend-render-perf.js';
 import { angularLocalNames } from './template-tracking.js';
 import { walkSkippingFunctions } from './frontend-helpers.js';
@@ -47,6 +47,8 @@ const INTERPOLATION = /\{\{([\s\S]*?)\}\}/g;
 const BOUND_ATTRIBUTE = /\s(?:\[[^\]\s(=]+\]|bind-[\w.-]+|\*[\w-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
 const CONTROL_FLOW_BLOCK = /@(?:else\s+if|if|switch|case|for|defer)\s*\(/g;
 const LET_DECLARATION = /@let\s+[$\w]+\s*=([^;]*);/g;
+// The pipe name after a single `|` (`amount | currency`) names a pipe, never a component member; `||` is not a pipe.
+const PIPE_NAME = /((?<!\|)\|(?!\|))\s*[$A-Z_a-z][$\w]*/g;
 
 function isArrayValue(expression: Node, checker: CheckerAdapter): boolean {
   const type = checker.getNonNullableType(checker.getTypeAtLocation(expression));
@@ -68,6 +70,12 @@ function isLoopStatement(node: Node): boolean {
 function thisMemberName(node: Node): string | undefined {
   if (!ts.isPropertyAccessExpression(node) || node.expression.kind !== ts.SyntaxKind.ThisKeyword) return;
   return node.name.text;
+}
+
+// A getter runs when read; a method runs only when called, so `return this.calculate;` hands back the function.
+function runsMember(node: Node, member: Member): boolean {
+  if (ts.isGetAccessorDeclaration(member)) return true;
+  return ts.isCallExpression(node.parent) && node.parent.expression === node;
 }
 
 // Nested functions are skipped: a callback the member only defines or returns does not run when the binding is read,
@@ -104,7 +112,8 @@ function loopingMembers(classNode: ClassDeclaration, checker: CheckerAdapter): M
       let usesLooping = false;
       walkSkippingFunctions(body, (node) => {
         const used = thisMemberName(node);
-        if (used && looping.has(used)) usesLooping = true;
+        const usedMember = used === undefined ? undefined : looping.get(used);
+        if (usedMember && runsMember(node, usedMember)) usesLooping = true;
       });
       if (usesLooping) {
         looping.set(name, member);
@@ -133,7 +142,9 @@ function boundExpressions(template: string): string[] {
     ...Array.from(text.matchAll(CONTROL_FLOW_BLOCK), (match) => parenthesized(text, match.index + match[0].length)),
     ...Array.from(text.matchAll(LET_DECLARATION), (match) => match[1]),
   ];
-  return expressions.map((expression) => expression.replaceAll(QUOTED_TEXT, "''"));
+  return expressions.map((expression) =>
+    expression.replaceAll(QUOTED_TEXT, "''").replaceAll(PIPE_NAME, (_match, operator: string) => operator),
+  );
 }
 
 // `total()` or `this.total()` for a method; any read of `total` for a getter.
@@ -167,23 +178,22 @@ function isOnPush(metadata: ObjectLiteralExpression): boolean {
   );
 }
 
-function templateTexts(metadata: ObjectLiteralExpression): string[] {
+function templateTexts(metadata: ObjectLiteralExpression, external: ExternalTemplate | undefined): string[] {
   const texts: string[] = [];
   const inline = metadataProperty(metadata, 'template');
   const inlineText = inline && stringValueOf(inline.initializer);
   if (inlineText) texts.push(inlineText);
-  const external = metadataProperty(metadata, 'templateUrl');
-  const template = external && externalTemplate(external, metadata.getSourceFile().fileName);
-  if (template) texts.push(template.text);
+  if (external) texts.push(external.text);
   return texts;
 }
 
 function checkTemplateMethodCalls(
   classNode: ClassDeclaration,
   metadata: ObjectLiteralExpression,
+  template: ExternalTemplate | undefined,
   context: PerformanceRuleContext,
 ): void {
-  const texts = templateTexts(metadata);
+  const texts = templateTexts(metadata, template);
   if (!texts.length) return;
   const looping = loopingMembers(classNode, context.checker);
   if (!looping.size) return;

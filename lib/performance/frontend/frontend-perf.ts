@@ -19,7 +19,12 @@ import { inZonelessAngularApp } from './angular-bootstrap.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { initializerOf, propertyName } from '../schema/ts-helpers.js';
 import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
-import { checkComponentInComponent, checkNgForTrackBy, isFunctionNode } from './frontend-render-perf.js';
+import {
+  checkComponentInComponent,
+  checkNgForTrackBy,
+  componentExternalTemplate,
+  isFunctionNode,
+} from './frontend-render-perf.js';
 import { checkTemplateMethodCalls } from './angular-template-calls.js';
 import { checkJsxElement } from './jsx-element-perf.js';
 import { returnedExpressions, unmanagedSubscription } from './rxjs-subscriptions.js';
@@ -419,8 +424,9 @@ function checkAngularClass(classNode: ClassDeclaration, context: PerformanceRule
   checkAngularChangeDetection(classNode, context);
   const component = componentMetadata(classNode, context.checker);
   if (component) {
-    checkNgForTrackBy(component.metadata, context);
-    checkTemplateMethodCalls(classNode, component.metadata, context);
+    const template = componentExternalTemplate(component.metadata);
+    checkNgForTrackBy(component.metadata, template, context);
+    checkTemplateMethodCalls(classNode, component.metadata, template, context);
   }
   if (!isAngularComponentOrDirective(classNode, context.checker)) return;
   const teardown = angularTeardown(classNode, context.checker);
