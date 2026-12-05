@@ -52,6 +52,24 @@ function workflowJob(source, name) {
   return lines.slice(start, end < 0 ? undefined : end).join('\n');
 }
 
+test('tag release retains full checks and waits for every test shard before staging', () => {
+  const suites = workflowJob(workflow, 'test');
+  assert.match(suites, /if: github\.event_name == 'push'/);
+  assert.match(suites, /runs-on: ubuntu-latest/);
+  assert.match(suites, /node-version: 24\b/);
+  assert.match(suites, /fail-fast: false/);
+  assert.doesNotMatch(suites, /continue-on-error:/);
+  assert.match(suites, /shard: \[1, 2, 3, 4\]/);
+  assert.match(suites, /node dist\/scripts\/run-tests\.js --ci-shard=\$\{\{ matrix\.shard \}\}\/4\s*$/m);
+
+  const verify = workflowJob(workflow, 'verify');
+  for (const command of ['npm run format:check', 'npm run lint', 'npm run build', 'npm run bench:recall']) {
+    assert.ok(verify.includes(`run: ${command}\n`), `Expected release verification to run ${command}`);
+  }
+  assert.doesNotMatch(verify, /run: npm run check|run: npm test/);
+  assert.match(workflowJob(workflow, 'release'), /needs: \[pack-smoke, editor-package, verify, test, main-ci-green\]/);
+});
+
 test('manual release resumption requires the exact default branch before verifying the original run', () => {
   const step = 'Require the default branch for manual resumption';
   const verifier = workflowJob(workflow, 'resume-verification');
@@ -183,14 +201,14 @@ test('tag pushes require exact registry bytes before GitHub release finalization
 test('map preparation stays outside npm staging and resumes only from the original tag run', () => {
   const maps = workflowJob(workflow, 'sentry-maps');
   assert.match(maps, /if: github\.event_name == 'push'/);
-  assert.match(maps, /needs: verify/);
+  assert.match(maps, /needs: \[verify, test\]/);
   assert.match(maps, /permissions:\n      contents: read/);
   assert.match(maps, /persist-credentials: false/);
   assert.match(maps, /npm run build:sentry/);
   assert.doesNotMatch(maps, /continue-on-error|inputs\.source-run-id/);
   assert.match(maps, /name: release-sentry-maps-\$\{\{ steps\.sourcemaps\.outputs\.commit \}\}/);
   assert.doesNotMatch(workflowJob(workflow, 'verify'), /build:sentry|release-sentry-maps/);
-  assert.match(workflowJob(workflow, 'release'), /needs: \[pack-smoke, editor-package, verify, main-ci-green\]/);
+  assert.doesNotMatch(workflowJob(workflow, 'release'), /^    needs: .*sentry-maps/m);
   const sentryRelease = workflowJob(workflow, 'sentry-release');
   assert.match(sentryRelease, /needs: \[github-release, sentry-maps\]/);
   assert.match(sentryRelease, /if: >-\n      !cancelled\(\) && needs\.github-release\.result == 'success'/);
