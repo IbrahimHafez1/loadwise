@@ -1,5 +1,7 @@
 // Dockerfile checks. Instructions are read as logical lines, so a backslash continuation is one
 // instruction.
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { isSecretKey, isPlaceholderValue } from './secret-values.js';
 import type { FileFinding } from '../types/file-finding.js';
 
@@ -255,12 +257,50 @@ function remoteAddFindings({ name, args, line }: DockerInstruction): FileFinding
   ];
 }
 
-function checkDockerfile(file: string, text: string): FileFinding[] {
+// A COPY or bind mount that names the npm lockfile.
+const lockfileSource = /(?:^|[\s/"=,[])(?:package-lock\.json|npm-shrinkwrap\.json)(?=[\s",\]]|$)/;
+// The usual `package*.json` glob, which copies the lockfile only when one exists.
+const lockfileGlob = /(?:^|[\s/"=,[])package\*(?:\.json)?(?=[\s",\]]|$)/;
+const lockfileNames = ['package-lock.json', 'npm-shrinkwrap.json'];
+// `npm install` or `npm i` as a shell command, optionally after `NAME=value` assignments, with only
+// flags after it: installing named packages (`npm install -g pnpm`) is a different operation that
+// `npm ci` cannot replace.
+const bareNpmInstall =
+  /(?:^|&&|\|\||[;|(])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)])/;
+// Without a lockfile, `npm ci` has nothing to install from.
+const withoutLockfile = /(?:^|\s)(?:--no-package-lock|--package-lock=false)(?=\s|$)/;
+
+function npmInstallFindings(stage: DockerStage, lockfileBeside: boolean): FileFinding[] {
+  const copiesLockfile = (args: string) => lockfileSource.test(args) || (lockfileBeside && lockfileGlob.test(args));
+  let lockfileCopied = false;
+  const findings: FileFinding[] = [];
+  for (const { name, args, line } of stage.instructions) {
+    if ((name === 'COPY' || name === 'ADD') && copiesLockfile(args)) lockfileCopied = true;
+    if (name !== 'RUN') continue;
+    const command = args.replace(/^(?:--\S+\s+)*/, '');
+    const install = bareNpmInstall.exec(command);
+    if (!install || withoutLockfile.test(install[1]) || (!lockfileCopied && !copiesLockfile(args))) continue;
+    findings.push({
+      ruleId: 'dockerfile-npm-install',
+      line,
+      message:
+        'RUN uses `npm install` although the stage has the lockfile. When package.json and the lockfile disagree, npm install resolves other versions and rewrites the lockfile instead of failing, and it is slower than `npm ci`. Use `npm ci`.',
+    });
+  }
+  return findings;
+}
+
+function hasLockfileBeside(file: string): boolean {
+  return lockfileNames.some((name) => existsSync(join(dirname(file), name)));
+}
+
+function checkDockerfile(file: string, text: string, lockfileBeside = hasLockfileBeside(file)): FileFinding[] {
   const instructions = logicalInstructions(text);
   const stages = parseStages(instructions);
   if (!stages.length) return [];
   const findings: (FileFinding | undefined)[] = [rootFinding(stages)];
   stages.forEach((stage, index) => findings.push(unpinnedFinding(stage, stages.slice(0, index))));
+  for (const stage of stages) findings.push(...npmInstallFindings(stage, lockfileBeside));
   for (const instruction of instructions) {
     findings.push(...secretBuildFindings(instruction), ...remoteAddFindings(instruction));
   }
@@ -291,4 +331,4 @@ function previousNumericUser(text: string, rootLine: number): string | undefined
   return user.split(':').every((id) => Number(id) <= maxId) ? user : undefined;
 }
 
-export { checkDockerfile, isDockerfile, previousNumericUser };
+export { checkDockerfile, hasLockfileBeside, isDockerfile, previousNumericUser };

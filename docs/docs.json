@@ -31,7 +31,8 @@
               "checkers/reliability",
               "checkers/maintainability",
               "checkers/security",
-              "checkers/accessibility"
+              "checkers/accessibility",
+              "infrastructure-coverage"
             ]
           },
           {
@@ -397,6 +398,7 @@
                   "rules/security/database-error-in-response",
                   "rules/security/discarded-signature-verification-result",
                   "rules/security/dockerfile-add-remote-url",
+                  "rules/security/dockerfile-npm-install",
                   "rules/security/dockerfile-runs-as-root",
                   "rules/security/dockerfile-secret-in-build",
                   "rules/security/dockerfile-unpinned-base-image",
@@ -408,6 +410,9 @@
                   "rules/security/express-cookie-auth-missing-csrf",
                   "rules/security/express-missing-helmet",
                   "rules/security/frontend-storage-secret-token",
+                  "rules/security/github-actions-pull-request-target-checkout",
+                  "rules/security/github-actions-script-injection",
+                  "rules/security/github-actions-unpinned-action",
                   "rules/security/graphql-batching-unbounded",
                   "rules/security/graphql-introspection-enabled",
                   "rules/security/graphql-query-depth-unbounded",
@@ -887,6 +892,10 @@
       "destination": "/rules/security/dockerfile-add-remote-url"
     },
     {
+      "source": "/rules/dockerfile-npm-install",
+      "destination": "/rules/security/dockerfile-npm-install"
+    },
+    {
       "source": "/rules/dockerfile-runs-as-root",
       "destination": "/rules/security/dockerfile-runs-as-root"
     },
@@ -1021,6 +1030,18 @@
     {
       "source": "/rules/frontend-storage-secret-token",
       "destination": "/rules/security/frontend-storage-secret-token"
+    },
+    {
+      "source": "/rules/github-actions-pull-request-target-checkout",
+      "destination": "/rules/security/github-actions-pull-request-target-checkout"
+    },
+    {
+      "source": "/rules/github-actions-script-injection",
+      "destination": "/rules/security/github-actions-script-injection"
+    },
+    {
+      "source": "/rules/github-actions-unpinned-action",
+      "destination": "/rules/security/github-actions-unpinned-action"
     },
     {
       "source": "/rules/go-defer-before-error-check",

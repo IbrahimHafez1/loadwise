@@ -16,6 +16,10 @@ const examples: RuleExamples = {
     'RUN curl -fsSL -o app.tgz https://example.com/app.tgz \\\n && echo "<sha256>  app.tgz" | sha256sum -c -',
     'Download with curl and verify a checksum, or COPY a file you vendored.',
   ],
+  'dockerfile-npm-install': [
+    'COPY package.json package-lock.json ./\nRUN npm ci',
+    'npm ci installs exactly the lockfile versions and fails when package.json and the lockfile disagree.',
+  ],
   'dockerfile-runs-as-root': [
     'RUN adduser --system app\nUSER app',
     'Create or reuse a non-root account in the final stage and switch to it with USER.',
@@ -27,6 +31,18 @@ const examples: RuleExamples = {
   'dockerfile-unpinned-base-image': [
     'FROM node:22.11-alpine',
     'Pin a version tag, or an image digest for fully reproducible builds.',
+  ],
+  'github-actions-pull-request-target-checkout': [
+    'on: pull_request\nsteps:\n  - uses: actions/checkout@<sha>',
+    'Build untrusted pull request code in a pull_request workflow, which gets a read-only token and no secrets.',
+  ],
+  'github-actions-script-injection': [
+    'env:\n  TITLE: ${{ github.event.issue.title }}\nrun: echo "$TITLE"',
+    'Pass event text through env: so the shell reads it as data instead of expanding it into the script.',
+  ],
+  'github-actions-unpinned-action': [
+    '- uses: owner/action@0123456789abcdef0123456789abcdef01234567 # v2.1.0',
+    'Pin the full commit SHA and keep the release in a comment so Dependabot or Renovate can update it.',
   ],
   'kubernetes-privileged-container': [
     'securityContext:\n  privileged: false',

@@ -1,0 +1,295 @@
+// GitHub Actions checks for workflow files (.github/workflows/*.yml) and composite action metadata
+// (action.yml): untrusted event text expanded into scripts, pull_request_target or workflow_run
+// workflows that check out the pull request's code, and third-party actions on a mutable ref.
+import { isMap, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
+import type { Scalar, YAMLMap } from 'yaml';
+import type { FileFinding } from '../types/file-finding.js';
+import { normalizeSlashes } from '../../shared/system/posix-path.js';
+
+const workflowPath = /(?:^|\/)\.github\/workflows\/[^/]+\.ya?ml$/i;
+const actionMetadataName = /(?:^|\/)action\.ya?ml$/i;
+// Event fields that whoever opens the issue, pull request, comment or commit fully controls
+// (GitHub Security Lab's list of untrusted input). Expressions are case-insensitive.
+const untrustedContext = new RegExp(
+  [
+    String.raw`github\.event\.(?:issue|pull_request|discussion)\.(?:title|body)`,
+    String.raw`github\.event\.(?:comment|review|review_comment)\.body`,
+    String.raw`github\.event\.pages\[[^\]]*\]\.page_name`,
+    String.raw`github\.event\.commits\[[^\]]*\]\.(?:message|author\.(?:email|name))`,
+    String.raw`github\.event\.head_commit\.(?:message|author\.(?:email|name))`,
+    String.raw`github\.event\.pull_request\.head\.(?:ref|label|repo\.default_branch)`,
+    String.raw`github\.event\.workflow_run\.(?:head_branch|display_title|head_commit\.(?:message|author\.(?:email|name)))`,
+    String.raw`github\.head_ref`,
+    // Serializing an object that holds those fields expands them too.
+    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head)?|discussion|comment|review|review_comment|pages|commits|head_commit|workflow_run))?)?\s*\)`,
+  ].join('|'),
+  'gi',
+);
+// Stops at the next `${{`, so an unterminated expression cannot make the scan quadratic.
+const expression = /\$\{\{((?:[^}$]|\}(?!\})|\$(?!\{\{))*)\}\}/g;
+const quotedProperty = /\[\s*'([A-Za-z_][\w-]*)'\s*\]/g;
+const stringLiteral = /'(?:[^']|'')*'/g;
+const environmentReference = /\benv\.([A-Za-z_][\w-]*)/gi;
+const propertyTail = /^(?:\.[\w-]+|\.\*|\[[^\]]*\])*/;
+const comparisonAfter = /^\s*(?:==|!=|<=|>=|<|>)/;
+const comparisonBefore = /(?:==|!=|<=|>=|<|>)\s*$/;
+const booleanFunction = /(?:contains|startswith|endswith)\s*$/i;
+// Operators and function names sit right before their operand; a bounded look-back keeps each check constant-time.
+const lookBehind = 32;
+const pullRequestCode = new RegExp(
+  [
+    String.raw`github\.event\.pull_request\.(?:head\.(?:sha|ref|repo\.full_name)|merge_commit_sha)`,
+    String.raw`github\.head_ref`,
+    String.raw`refs\/pull\/`,
+    String.raw`pull\/\$\{\{\s*github\.event\.(?:pull_request\.)?number\s*\}\}`,
+    String.raw`github\.event\.workflow_run\.(?:head_(?:sha|branch)|head_repository\.full_name)`,
+  ].join('|'),
+  'i',
+);
+const privilegedTriggers = ['pull_request_target', 'workflow_run'];
+const firstPartyOwners = new Set(['actions', 'github']);
+const commitSha = /^[0-9a-f]{40}$/i;
+// A release tag such as v4, v4.2 or 0.11.0; any other ref is treated as a branch.
+const versionTag = /^v?\d+(?:\.\d+)*$/i;
+const imageDigest = /@sha256:[0-9a-f]{64}$/i;
+const firstPartyReason =
+  'GitHub-owned action on a release tag: only GitHub can move the tag. Pin the SHA to rule out a retagged release.';
+// The SLSA generator verifies its own tag and fails when called by SHA, so it is pinned by tag by design.
+const tagPinnedWorkflow = /^slsa-framework\/slsa-github-generator\/\.github\/workflows\//i;
+const tagPinnedReason = 'The SLSA generator must be called by its release tag to verify its own provenance.';
+// Parse errors that still leave a usable document tree.
+const tolerableErrors = new Set(['DUPLICATE_KEY', 'KEY_OVER_1024_CHARS', 'TAG_RESOLVE_FAILED']);
+
+function isWorkflowFile(file: string): boolean {
+  return workflowPath.test(normalizeSlashes(file));
+}
+
+function isGithubActionsFile(file: string): boolean {
+  return isWorkflowFile(file) || actionMetadataName.test(normalizeSlashes(file));
+}
+
+function triggersOf(on: unknown): string[] {
+  if (isScalar(on) && typeof on.value === 'string') return [on.value];
+  if (isSeq(on)) return on.items.flatMap((item) => (isScalar(item) ? [String(item.value)] : []));
+  if (isMap(on)) return on.items.flatMap(({ key }) => (isScalar(key) ? [String(key.value)] : []));
+  return [];
+}
+
+function isStringScalar(node: unknown): node is Scalar<string> {
+  return isScalar(node) && typeof node.value === 'string';
+}
+
+function stringNode(node: unknown): Scalar<string> | undefined {
+  return isStringScalar(node) && node.range ? node : undefined;
+}
+
+// Environment variable names (lower-cased) set from untrusted event text, mapped to that text.
+type TaintedEnvironment = Map<string, string>;
+
+interface StepGroup {
+  steps: YAMLMap[];
+  environment: TaintedEnvironment;
+}
+
+// A narrower `env:` shadows the variables it redefines with a clean value.
+function environmentOf(node: unknown, inherited: TaintedEnvironment): TaintedEnvironment {
+  if (!isMap(node)) return inherited;
+  const environment = new Map(inherited);
+  for (const { key, value } of node.items) {
+    if (!isScalar(key)) continue;
+    const name = String(key.value).toLowerCase();
+    const source = isStringScalar(value) ? untrustedSourceIn(value.value, inherited) : undefined;
+    if (source) environment.set(name, source);
+    else environment.delete(name);
+  }
+  return environment;
+}
+
+function stepsOf(node: unknown): YAMLMap[] {
+  return isSeq(node) ? node.items.filter(isMap) : [];
+}
+
+// Steps of every job in a workflow, or of a composite action's `runs`, with the env they inherit.
+function stepGroups(root: YAMLMap): StepGroup[] {
+  const workflowEnvironment = environmentOf(root.get('env', true), new Map());
+  const groups: StepGroup[] = [];
+  const jobs = root.get('jobs', true);
+  for (const { value } of isMap(jobs) ? jobs.items : []) {
+    if (!isMap(value)) continue;
+    const environment = environmentOf(value.get('env', true), workflowEnvironment);
+    groups.push({ steps: stepsOf(value.get('steps', true)), environment });
+  }
+  const runs = root.get('runs', true);
+  if (isMap(runs)) groups.push({ steps: stepsOf(runs.get('steps', true)), environment: new Map() });
+  return groups;
+}
+
+// Job-level `uses:` calls a reusable workflow; it is pinned the same way as a step action.
+function jobUses(root: YAMLMap): unknown[] {
+  const jobs = root.get('jobs', true);
+  return isMap(jobs) ? jobs.items.map(({ value }) => (isMap(value) ? value.get('uses', true) : undefined)) : [];
+}
+
+function actionName(uses: string): string {
+  return uses.split('@')[0].toLowerCase();
+}
+
+function scriptNodes(step: YAMLMap): Scalar<string>[] {
+  const run = stringNode(step.get('run', true));
+  if (run) return [run];
+  const uses = stringNode(step.get('uses', true));
+  const inputs = step.get('with', true);
+  if (!uses || actionName(uses.value) !== 'actions/github-script' || !isMap(inputs)) return [];
+  const script = stringNode(inputs.get('script', true));
+  return script ? [script] : [];
+}
+
+type Report = (ruleId: string, offset: number, message: string, contextualReason?: string) => void;
+
+// Blanks string literal contents so quoted text is neither read as a context nor as an operator.
+function maskStringLiterals(body: string): string {
+  return body.replaceAll(stringLiteral, (literal) => `'${' '.repeat(literal.length - 2)}'`);
+}
+
+// `contains(x, 'a')` and `x == 'a'` expand to true or false, not to the text of x.
+function isBooleanOperand(body: string, start: number, end: number): boolean {
+  const rest = body.slice(end).replace(propertyTail, '');
+  if (comparisonAfter.test(rest) || comparisonBefore.test(body.slice(Math.max(0, start - lookBehind), start)))
+    return true;
+  let depth = 0;
+  for (let index = start - 1; index >= 0; index--) {
+    if (body[index] === ')') depth++;
+    else if (body[index] === '(' && depth) depth--;
+    else if (body[index] === '(' && booleanFunction.test(body.slice(Math.max(0, index - lookBehind), index)))
+      return true;
+  }
+  return false;
+}
+
+interface UntrustedText {
+  field: string;
+  source?: string;
+}
+
+function untrustedFieldIn(body: string, environment: TaintedEnvironment): UntrustedText | undefined {
+  const masked = maskStringLiterals(body.replaceAll(quotedProperty, '.$1'));
+  for (const match of masked.matchAll(untrustedContext)) {
+    if (!isBooleanOperand(masked, match.index, match.index + match[0].length)) return { field: match[0] };
+  }
+  for (const match of masked.matchAll(environmentReference)) {
+    const source = environment.get(match[1].toLowerCase());
+    if (source && !isBooleanOperand(masked, match.index, match.index + match[0].length))
+      return { field: match[0], source };
+  }
+  return undefined;
+}
+
+// The untrusted event text the first expression in `text` expands, if any.
+function untrustedSourceIn(text: string, environment: TaintedEnvironment): string | undefined {
+  for (const match of text.matchAll(expression)) {
+    const found = untrustedFieldIn(match[1], environment);
+    if (found) return found.source ?? found.field;
+  }
+  return undefined;
+}
+
+function reportScriptInjections(step: YAMLMap, environment: TaintedEnvironment, text: string, report: Report): void {
+  for (const script of scriptNodes(step)) {
+    // Expressions sit on one source line, so the raw scalar text keeps their positions.
+    if (!script.range) continue;
+    const [start, end] = script.range;
+    for (const match of text.slice(start, end).matchAll(expression)) {
+      const found = untrustedFieldIn(match[1], environment);
+      if (!found) continue;
+      const origin = found.source ? ` (set from \`${found.source}\`)` : '';
+      report(
+        'github-actions-script-injection',
+        start + match.index,
+        `\`\${{ ${found.field} }}\`${origin} is expanded into the script before it runs, so its author can inject commands. Pass it through \`env:\` and read the variable instead.`,
+      );
+    }
+  }
+}
+
+// A privileged trigger runs with secrets and a write token, so checking out the pull request's own ref runs its code.
+function reportPullRequestCheckout(step: YAMLMap, privilegedTrigger: string, report: Report): void {
+  const uses = stringNode(step.get('uses', true));
+  const inputs = step.get('with', true);
+  if (!uses || actionName(uses.value) !== 'actions/checkout' || !isMap(inputs)) return;
+  const offsets = ['ref', 'repository'].flatMap((key) => {
+    const value = stringNode(inputs.get(key, true));
+    return value?.range && pullRequestCode.test(value.value.replaceAll(quotedProperty, '.$1')) ? [value.range[0]] : [];
+  });
+  if (!offsets.length) return;
+  report(
+    'github-actions-pull-request-target-checkout',
+    Math.min(...offsets),
+    `A ${privilegedTrigger} workflow checks out the pull request's code, which then runs with this repository's secrets and write token. Check out the base ref, or move the build to a pull_request workflow.`,
+  );
+}
+
+// Whoever controls a tag or branch can point it at new code that runs with the workflow's token and secrets.
+function reportUnpinnedUse(uses: string, offset: number, report: Report): void {
+  if (uses.startsWith('./') || uses.includes('${{')) return;
+  if (uses.startsWith('docker://')) {
+    if (imageDigest.test(uses)) return;
+    report(
+      'github-actions-unpinned-action',
+      offset,
+      `Docker image "${uses}" runs from a mutable tag, so whoever controls the image can change the code it runs. Pin it to an image digest (@sha256:...).`,
+    );
+    return;
+  }
+  const separator = uses.indexOf('@');
+  if (separator < 0) return;
+  const name = uses.slice(0, separator);
+  const ref = uses.slice(separator + 1);
+  if (commitSha.test(ref)) return;
+  const owner = name.split('/')[0].toLowerCase();
+  const onTag = versionTag.test(ref);
+  const kind = firstPartyOwners.has(owner) ? 'GitHub-owned action' : 'Third-party action';
+  report(
+    'github-actions-unpinned-action',
+    offset,
+    `${kind} "${uses}" runs from the mutable ${onTag ? 'tag' : 'branch'} "${ref}", so whoever controls ${owner} can change the code it runs. Pin it to a full commit SHA and keep the version in a comment.`,
+    onTag ? tagReason(name, owner) : undefined,
+  );
+}
+
+// Release tags that are an accepted risk; a branch is always a normal finding.
+function tagReason(name: string, owner: string): string | undefined {
+  if (firstPartyOwners.has(owner)) return firstPartyReason;
+  if (tagPinnedWorkflow.test(name)) return tagPinnedReason;
+  return undefined;
+}
+
+function checkGithubActions(file: string, text: string): FileFinding[] {
+  if (!isGithubActionsFile(file)) return [];
+  const lineCounter = new LineCounter();
+  // Read only the parse tree; aliases and custom tags are not expanded.
+  const document = parseDocument(text, { lineCounter, prettyErrors: false });
+  if (document.errors.some(({ code }) => !tolerableErrors.has(code)) || !isMap(document.contents)) return [];
+  const root = document.contents;
+  const findings: FileFinding[] = [];
+  function report(ruleId: string, offset: number, message: string, contextualReason?: string) {
+    const { line, col } = lineCounter.linePos(offset);
+    findings.push({ ruleId, line, column: col, message, ...(contextualReason && { contextualReason }) });
+  }
+  const triggers = triggersOf(root.get('on', true));
+  const privilegedTrigger = triggers.find((trigger) => privilegedTriggers.includes(trigger));
+  const groups = stepGroups(root);
+  for (const { steps, environment } of groups) {
+    for (const step of steps) {
+      reportScriptInjections(step, environmentOf(step.get('env', true), environment), text, report);
+      if (privilegedTrigger) reportPullRequestCheckout(step, privilegedTrigger, report);
+    }
+  }
+  const steps = groups.flatMap((group) => group.steps);
+  for (const node of [...steps.map((step) => step.get('uses', true)), ...jobUses(root)]) {
+    const uses = stringNode(node);
+    if (uses?.range) reportUnpinnedUse(uses.value.trim(), uses.range[0], report);
+  }
+  return findings.sort((first, second) => first.line - second.line || (first.column ?? 0) - (second.column ?? 0));
+}
+
+export { checkGithubActions, isGithubActionsFile };

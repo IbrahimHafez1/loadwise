@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { listProjectFiles, searchTrackedText, isEnvFileName } from './project-files.js';
 import { checkSecrets, tokenSearchPattern } from './secrets.js';
-import { checkDockerfile, isDockerfile } from './dockerfile.js';
+import { checkDockerfile, hasLockfileBeside, isDockerfile } from './dockerfile.js';
 import { checkCompose, isComposeFile } from './compose.js';
 import { checkComponentMarkup } from './component-markup.js';
+import { checkGithubActions, isGithubActionsFile } from './github-actions.js';
 import { checkKubernetes, isKubernetesCandidate, kubernetesRule } from './kubernetes.js';
 import { isTestSource, testSourceReason } from '../file-context.js';
 import { fileReviewReason } from './review-directive.js';
@@ -31,6 +32,9 @@ const skippedNames = new Set(['npm-shrinkwrap.json', 'package-lock.json', 'pnpm-
 const exampleLanguages: Record<string, string> = {
   'committed-secret': 'dotenv',
   'compose-hardcoded-secret': 'yaml',
+  'github-actions-pull-request-target-checkout': 'yaml',
+  'github-actions-script-injection': 'yaml',
+  'github-actions-unpinned-action': 'yaml',
   'kubernetes-privileged-container': 'yaml',
   'template-raw-html-binding': 'html',
 };
@@ -43,11 +47,12 @@ function kubernetesScanFilter(settings?: LoadwiseSettings, ignoredRules: readonl
     !ignored && yamlFile.test(file) && settings?.isRuleEnabled(kubernetesRule, process.cwd(), file) !== false;
 }
 
-function findingsFor(file: string, text: string): FileFinding[] {
+function findingsFor(file: string, absolute: string, text: string): FileFinding[] {
   return [
     ...checkSecrets(file, text),
-    ...(isDockerfile(file) ? checkDockerfile(file, text) : []),
+    ...(isDockerfile(file) ? checkDockerfile(file, text, hasLockfileBeside(absolute)) : []),
     ...(isComposeFile(file) ? checkCompose(text, file) : []),
+    ...checkGithubActions(file, text),
   ];
 }
 
@@ -65,7 +70,7 @@ function completeFinding(file: string, finding: FileFinding, reviewedReason: str
 
 function isNamedConfigFile(absolute: string) {
   const baseName = path.basename(absolute);
-  return isEnvFileName(baseName) || isDockerfile(baseName) || isComposeFile(baseName);
+  return isEnvFileName(baseName) || isDockerfile(baseName) || isComposeFile(baseName) || isGithubActionsFile(absolute);
 }
 
 function isSkippedFile(absolute: string) {
@@ -238,7 +243,7 @@ function scanFiles(
     if (text === undefined) continue;
     unverifiedPaths.delete(file);
     scannedFiles++;
-    const fileFindings = findingsFor(file, text);
+    const fileFindings = findingsFor(file, absolute, text);
     const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
     if (configuration) {
       fileFindings.push(...configuration.findings);
