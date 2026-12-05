@@ -307,6 +307,35 @@ test('react-state-mutated-in-place follows looked-up elements and in-place sorts
   }`;
   assert.deepEqual(ruleIds(namedGetterList('const row = rows[index]; row.count++; setRows(rows);')), flagged);
   assert.deepEqual(ruleIds(namedGetterList('const row = rows.at(0); if (row) row.count++; setRows(rows);')), flagged);
+  assert.deepEqual(
+    ruleIds(getterList('const row = rows.findLast(() => true); if (row) row.count++; setRows(rows);')),
+    [],
+  );
+  const receiver = (declarations: string, initial: string) => `${reactImport}${declarations}
+  export function View() {
+    const [rows, setRows] = useState(${initial});
+    function update(index: number) {
+      const row = rows[index]; row.count++; setRows(rows);
+    }
+    return null;
+  }`;
+  const copying = 'class Rows extends Array<{ count: number }> { get 0() { return { count: 0 }; } }';
+  assert.deepEqual(
+    ruleIds(receiver(`${copying} class More extends Rows {} class Most extends More {}`, 'new Most(1)')),
+    [],
+  );
+  assert.deepEqual(
+    ruleIds(receiver('type Row = { count: number }; declare const list: Row[] & { get 0(): Row };', 'list')),
+    [],
+  );
+  const flaggedReceivers = [
+    receiver('class Rows extends Array<{ count: number }> { static get 0() { return 0; } }', 'new Rows(1)'),
+    receiver(
+      'const key: unique symbol = Symbol(); class Rows extends Array<{ count: number }> { get [key]() { return { count: 0 }; } }',
+      'new Rows(1)',
+    ),
+  ];
+  for (const source of flaggedReceivers) assert.deepEqual(ruleIds(source), flagged);
 });
 
 test('react-state-mutated-in-place does not treat an element assigned to the state binding as the state', () => {

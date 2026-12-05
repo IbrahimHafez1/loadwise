@@ -188,13 +188,17 @@ function checkLayoutThrashing(loopNode: LoopStatement, context: PerformanceRuleC
   if (hasEnclosingLoop(loopNode)) return;
   // The enclosing forEach callback's walk already covers this loop.
   const callback = enclosingFunction(loopNode);
-  const caller = callback?.parent;
+  // `cards.forEach(((card) => ...) as Handler)`: the call sits above any parentheses or type assertions.
+  let caller = callback?.parent;
+  while (caller && ts.isOuterExpression(caller)) caller = caller.parent;
   const scanned = caller && ts.isCallExpression(caller) ? forEachScan(caller, context.checker) : undefined;
   if (scanned?.some((node) => loopNode.pos >= node.pos && loopNode.end <= node.end)) return;
   reportLayoutThrashing(loopNode, [loopNode.statement], context);
 }
 
+// A function declared in the callback only waits when it is called, so its `await` does not end the prefix.
 function hasAwait(node: Node): boolean {
+  if (ts.isFunctionLike(node)) return false;
   let found = false;
   walkSkippingFunctions(node, (inner: Node) => {
     found ||= ts.isAwaitExpression(inner) || (ts.isForOfStatement(inner) && inner.awaitModifier !== undefined);

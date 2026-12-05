@@ -187,6 +187,104 @@ function refreshAuthorization() {
   ]);
 });
 
+test('next-server-fetch-waterfall checks defaults, loops, helpers, constructors and named callbacks in .then()', (context) => {
+  const page = (prelude: string, statements: string) => `${prelude}
+export default async function Page() {
+${statements}
+  return null;
+}`;
+  const request = "const request = { headers: { authorization: '' }, items: [{ seen: false }] };";
+  const then = (body: string) => `  const auth = await fetch('https://auth.example/token').then(async (response) => {
+${body}
+    return response;
+  });
+  const data = await fetch('https://api.example/data');`;
+  const found = linesOf(context, 'next-server-fetch-waterfall', {
+    'package.json': '{"dependencies":{"next":"*"}}',
+    'app/param-default/page.tsx': page(
+      request,
+      `  const auth = await fetch('https://auth.example/token').then(async (response, extra = request) => {
+    extra.headers.authorization = await response.text();
+  });
+  const data = await fetch('https://api.example/data');`,
+    ),
+    'app/loop-outer/page.tsx': page(request, then('    for (const item of request.items) item.seen = true;')),
+    'app/loop-local/page.tsx': page(
+      '',
+      then('    const parsed = await response.json();\n    for (const item of parsed.items) item.seen = true;'),
+    ),
+    'app/local-helper/page.tsx': page(
+      request,
+      then(
+        '    function pick() {\n      return request.headers;\n    }\n    const headers = pick();\n    headers.authorization = await response.text();',
+      ),
+    ),
+    'app/project-class/page.tsx': page(
+      `${request}
+class Holder {
+  headers = request.headers;
+}`,
+      then('    const holder = new Holder();\n    holder.headers.authorization = await response.text();'),
+    ),
+    'app/undefined-literal/page.tsx': page(
+      '',
+      then('    const state = { token: undefined as string | undefined };\n    state.token = await response.text();'),
+    ),
+    'app/then-undefined/page.tsx': page(
+      '',
+      `  const auth = await fetch('https://auth.example/token').then((response) => response.json(), undefined);
+  const data = await fetch('https://api.example/data');`,
+    ),
+    'app/named-local/page.tsx': page(
+      `async function readParsed(response: Response) {
+  const parsed = await response.json();
+  parsed.seen = true;
+  return parsed;
+}`,
+      `  const auth = await fetch('https://auth.example/token').then(readParsed);
+  const data = await fetch('https://api.example/data');`,
+    ),
+    'app/computed-key/page.tsx': page(
+      `let calls = 0;
+const nextKey = () => String(calls++);`,
+      `  const response = await fetch('https://auth.example/token');
+  const { [nextKey()]: token } = await response.json();
+  const data = await fetch(\`https://api.example/\${calls}\`);`,
+    ),
+  });
+  assert.deepEqual(found, [
+    'app/loop-local/page.tsx:8',
+    'app/named-local/page.tsx:8',
+    'app/then-undefined/page.tsx:4',
+    'app/undefined-literal/page.tsx:8',
+  ]);
+});
+
+test(
+  'next-server-fetch-waterfall resolves a wide chain of callback-local aliases once per binding',
+  { timeout: 60_000 },
+  (context) => {
+    const levels = Array.from({ length: 8 }, (_, level) => {
+      const previous = Array.from({ length: 16 }, () => `a${level}`).join(', ');
+      return `    const a${level + 1}: any = [${previous}];`;
+    });
+    const found = linesOf(context, 'next-server-fetch-waterfall', {
+      'package.json': '{"dependencies":{"next":"*"}}',
+      'app/fan/page.tsx': `export default async function Page() {
+  const auth = await fetch('https://auth.example/token').then(async (response) => {
+    const a0: any = {};
+${levels.join('\n')}
+    a8.seen = await response.text();
+    return a8;
+  });
+  const data = await fetch('https://api.example/data');
+  return [auth, data];
+}`,
+    });
+    assert.deepEqual(found, ['app/fan/page.tsx:15']);
+  },
+);
+
 test('next-server-fetch-waterfall finds App Router pages of a package nested in a monorepo', (context) => {
   const found = linesOf(context, 'next-server-fetch-waterfall', {
     'package.json': '{"private":true,"workspaces":["apps/*"]}',
@@ -319,6 +417,31 @@ test('dom-layout-thrashing reads the synchronous prefix of an async forEach call
   assert.deepEqual(found, ['grid.ts:22', 'grid.ts:27', 'grid.ts:3']);
 });
 
+test('dom-layout-thrashing reports a wrapped forEach callback once and finds the prefix around nested functions', (context) => {
+  const found = linesOf(context, 'dom-layout-thrashing', {
+    'grid.ts': `export function grid(cards: HTMLElement[], load: () => Promise<void>) {
+  cards.forEach(((card: HTMLElement) => {
+    for (const child of Array.from(card.children) as HTMLElement[]) {
+      child.style.width = child.clientWidth + 'px';
+    }
+  }) as (card: HTMLElement) => void);
+  cards.forEach(async (card) => (card.style.height = card.offsetWidth + 'px'));
+  cards.forEach(async (card) => {
+    for await (const _ of [load()]) card.dataset.ready = 'yes';
+    card.style.height = card.offsetWidth + 'px';
+  });
+  cards.forEach(async (card) => {
+    async function settle() {
+      await load();
+    }
+    card.style.height = card.offsetWidth + 'px';
+    await settle();
+  });
+}`,
+  });
+  assert.deepEqual(found, ['grid.ts:16', 'grid.ts:4', 'grid.ts:7']);
+});
+
 test('dom-listener-without-cleanup accepts a shorthand signal option', (context) => {
   const found = linesOf(context, 'dom-listener-without-cleanup', {
     'keys.ts': `export function keys(signal: AbortSignal, close: () => void) {
@@ -416,6 +539,14 @@ export const Helper = defineComponent({
 export const Reset = defineComponent({
   mounted() { setInterval(() => undefined, 1000); },
   unmounted() { this.timer = 0; },
+});
+export const Computed = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  ['before' + 'Unmount']() {},
+});
+export const InlineSpread = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  ...{ beforeUnmount() { stopAll(); } },
 });
 const extra: Record<string, unknown> = { data() { return {}; } };
 extra.beforeUnmount = cleanup;

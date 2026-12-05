@@ -317,16 +317,23 @@ const elementLookupMethods = new Set(['find', 'findLast', 'at']);
 const maxBaseDepth = 8;
 
 // Only a getter named by an array index, or by a computed key that may be one, can answer a numeric element read. A
-// well-known symbol such as `[Symbol.iterator]` never is.
-function mayAnswerNumericRead(name: Node): boolean {
+// symbol key, such as `[Symbol.iterator]` or a declared `unique symbol`, never is.
+function mayAnswerNumericRead(name: Node, checker: CheckerAdapter): boolean {
   const key = ts.isComputedPropertyName(name) ? unwrapExpression(name.expression) : name;
   if (ts.isNumericLiteral(key) || ts.isStringLiteral(key)) return isArrayIndexKey(key.text);
   if (!ts.isComputedPropertyName(name)) return false;
-  const root = ts.isPropertyAccessExpression(key) ? unwrapExpression(key.expression) : undefined;
-  return !(root && ts.isIdentifier(root) && root.text === 'Symbol');
+  return !(checker.getTypeAtLocation(key).flags & ts.TypeFlags.ESSymbolLike);
 }
 
-function declaresCopyingGetter(declaration: Node, numericOnly: boolean): boolean {
+// A static accessor belongs to the class, not to the instances whose elements are read.
+function isInstanceGetter(member: Node): member is GetAccessorDeclaration {
+  return (
+    ts.isGetAccessorDeclaration(member) &&
+    !member.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.StaticKeyword)
+  );
+}
+
+function declaresCopyingGetter(declaration: Node, numericOnly: boolean, checker: CheckerAdapter): boolean {
   const members =
     ts.isClassLike(declaration) || ts.isInterfaceDeclaration(declaration) || ts.isTypeLiteralNode(declaration)
       ? declaration.members
@@ -335,24 +342,26 @@ function declaresCopyingGetter(declaration: Node, numericOnly: boolean): boolean
         : [];
   return members.some(
     (member: Node) =>
-      ts.isGetAccessorDeclaration(member) &&
+      isInstanceGetter(member) &&
       !returnsOwnData(member) &&
-      (!numericOnly || mayAnswerNumericRead(member.name)),
+      (!numericOnly || mayAnswerNumericRead(member.name, checker)),
   );
 }
 
 // A getter such as `get 0()` may build a fresh value on every read. Element lookups by built-in methods read through
-// it too, and so may an index the analysis cannot resolve. The receiver's type and its base classes are searched, for
-// getters a numeric key can reach when `numericOnly` is set.
+// it too, and so may an index the analysis cannot resolve. The receiver's type, the members of a union or
+// intersection, and their base classes are searched, for getters a numeric key can reach when `numericOnly` is set.
 function declaresGetter(receiver: Expression, checker: CheckerAdapter, numericOnly: boolean): boolean {
   const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
-  const pending = (type.isUnion() && type.types ? type.types : [type]).map((member) => ({ type: member, depth: 0 }));
+  // Only a union or intersection has members; the native engine's `types` throws on any other type.
+  const isComposite = Boolean(type.flags & (ts.TypeFlags.Union | ts.TypeFlags.Intersection));
+  const pending = (isComposite && type.types ? type.types : [type]).map((member) => ({ type: member, depth: 0 }));
   const visited = new Set<object>();
   for (let next = pending.pop(); next; next = pending.pop()) {
     if (visited.has(next.type)) continue;
     visited.add(next.type);
     const declarations = next.type.getSymbol()?.declarations ?? [];
-    if (declarations.some((declaration: Node) => declaresCopyingGetter(declaration, numericOnly))) return true;
+    if (declarations.some((declaration: Node) => declaresCopyingGetter(declaration, numericOnly, checker))) return true;
     const isClassOrInterface = declarations.some(
       (declaration: Node) => ts.isClassLike(declaration) || ts.isInterfaceDeclaration(declaration),
     );
