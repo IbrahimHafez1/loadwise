@@ -439,12 +439,16 @@ function reportEvaluatedVariables(step: YAMLMap, environment: TaintedEnvironment
 }
 
 // A privileged trigger runs with secrets and a write token, so checking out the pull request's own ref runs its code.
+interface CheckoutContext {
+  privilegedTrigger: string;
+  jobCondition: string | undefined;
+  codeEnvironment: CodeEnvironment;
+  document: Document;
+}
+
 function reportPullRequestCheckout(
   step: YAMLMap,
-  privilegedTrigger: string,
-  jobCondition: string | undefined,
-  codeEnvironment: CodeEnvironment,
-  document: Document,
+  { privilegedTrigger, jobCondition, codeEnvironment, document }: CheckoutContext,
   report: Report,
 ): void {
   const uses = stringAt(step.get('uses', true), document);
@@ -521,7 +525,11 @@ function checkGithubActions(file: string, text: string): FileFinding[] {
       reportScriptInjections(step, environmentOf(step.get('env', true), environment), { text, document }, report);
       if (!privilegedTrigger) continue;
       const stepCodeEnvironment = codeEnvironmentOf(step.get('env', true), codeEnvironment);
-      reportPullRequestCheckout(step, privilegedTrigger, condition, stepCodeEnvironment, document, report);
+      reportPullRequestCheckout(
+        step,
+        { privilegedTrigger, jobCondition: condition, codeEnvironment: stepCodeEnvironment, document },
+        report,
+      );
     }
   }
   const steps = groups.flatMap((group) => group.steps);
