@@ -222,7 +222,7 @@ Manifest repositories: 17
 
 ## maint
 
-25 rules: 16 measured, 1 thin, 8 unmeasured
+26 rules: 16 measured, 1 thin, 9 unmeasured
 
 | Rule                          | Impact |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
 | ----------------------------- | ------ | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
@@ -233,6 +233,7 @@ Manifest repositories: 17
 | python-interactive-debugger   | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | query-mutates-state           | medium |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | unsafe-wide-type              | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| unused-dependency             | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
 | unused-local-function         | low    |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
 | stray-console                 | low    |   6 |   4 |      0 |     10 |      60% (10) |                 30% |   100% (6) |              61% | yes | measured   |
 | ts-suppression-without-reason | low    |   8 |   2 |      0 |     10 |      80% (10) |                 49% |   100% (8) |              69% | no  | measured   |

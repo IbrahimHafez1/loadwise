@@ -134,6 +134,10 @@ const examples: Record<string, RuleExample> = {
       '}',
     ],
   },
+  'unused-dependency': {
+    before: ['// package.json declares "legacy-formatter"', '// No source or configuration references it.'],
+    after: ['// Verify deployment and plug-in usage.', '// If unused, remove it with your package manager.'],
+  },
   'unused-export': {
     before: ['// helpers.ts', 'export const used = () => 1;', 'export const neverImported = () => 2;'],
     after: ['// helpers.ts', 'export const used = () => 1;', 'const neverImported = () => 2; // or delete it'],
