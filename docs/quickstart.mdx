@@ -45,6 +45,10 @@ npx loadwise perf loadwise-demo.ts
 
 The second scan should report two findings. Remove the disposable copy when finished. In your own application, install its dependencies and generate any ORM client it uses, then run `npx loadwise check` from its root. Check the coverage notes for skipped inputs. Start with `--min-impact high` to triage a large report, then run without that filter to review the rest.
 
+## Use Loadwise alongside an AI reviewer
+
+An AI reviewer reads the diff and the context that fits in its window, so it can miss a cost that spans files, such as a loop in the changed file that calls an imported helper running one query per item. Loadwise loads the whole project with the TypeScript compiler and follows calls between files, so it reports that loop as `service-query-in-loop` with the helper's query location. The [README example](https://github.com/IbrahimHafez1/loadwise#why-use-it-alongside-an-ai-reviewer) shows the two files, the finding and the batched fix that clears it.
+
 ## Use Loadwise alongside a linter
 
 Keep your existing linter for syntax-level rules and use Loadwise for checks that depend on how code behaves. In a local comparison with Oxlint 1.95.0 and Loadwise 0.7.0 at revision `f3a3342d`, Oxlint's `no-debugger` caught an added debugger statement. Loadwise's `array-repeated-membership` caught repeated array searches in the bundled example. Both reported a JSX image without alt text when the comparison enabled Oxlint's `jsx-a11y/alt-text` rule. Other projects may enable different rules and have different results. [Oxlint no-debugger](https://oxc.rs/docs/guide/usage/linter/rules/eslint/no-debugger) · [Oxlint rule reference](https://oxc.rs/docs/guide/usage/linter/rules)
