@@ -4,7 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { renameWithRetry, unlinkWithRetry, writeResolvedFileAtomic } from '../system/atomic-write.js';
+import { renameWithRetry, temporarySibling, unlinkWithRetry } from '../system/atomic-write.js';
 import { errorCode, errorMessage } from '../system/error-code.js';
 import { isPathInside, isPathInsideOrEqual } from '../system/path-inside.js';
 import { currentText, readBoundedFixText, readFixText } from './read-fix-text.js';
@@ -29,6 +29,8 @@ interface ProjectFileAccess {
 function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFileAccess {
   const limits = roots.map((root) => ({ root: path.resolve(root), realRoot: realTarget(path.resolve(root)) }));
   const marked = new Set<string>();
+  // The text each file had when this run last read or wrote it, so a write refuses a file changed meanwhile.
+  const knownText = new Map<string, string>();
   function resolveSafe(file: string, directory = false): { absolute: string; real: string } {
     if (file.includes('\0')) throw new Error('Invalid file path outside project root: ' + file);
     const absolute = path.resolve(base, file);
@@ -65,6 +67,7 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
     readFile(file) {
       const { absolute, real } = resolveSafe(file);
       const text = readFixText(real);
+      knownText.set(real, text);
       if (!text.startsWith(byteOrderMark)) return text;
       marked.add(absolute);
       return text.slice(1);
@@ -74,13 +77,39 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
       currentText(real); // Recheck the target before replacing it, including files created since the plan.
       // A fix can create a file, such as a migration, in a folder that does not exist yet.
       fs.mkdirSync(path.dirname(real), { recursive: true });
-      // The rename takes the path again, so a folder swapped for a link after the checks above would carry the
-      // write out of the project. The target must still resolve to itself just before the rename.
-      writeResolvedFileAtomic(real, (marked.has(absolute) ? byteOrderMark : '') + text, () => {
-        if (realTarget(real) !== real) throw new Error('File changed while applying fixes: ' + file);
+      const written = (marked.has(absolute) ? byteOrderMark : '') + text;
+      writeVerifiedFile(real, written, () => {
+        const known = knownText.get(real);
+        if (realTarget(real) !== real || (known !== undefined && currentText(real) !== known))
+          throw new Error('File changed while applying fixes: ' + file);
       });
+      knownText.set(real, written);
     },
   };
+}
+
+// Replaces `real` through a temporary sibling. Each step takes the path again, so a folder swapped for a link after
+// the checks would carry the write out of the project: the empty temporary file must resolve inside the checked
+// folder before it receives any text, and `assertUnchanged` runs just before the rename.
+function writeVerifiedFile(real: string, text: string, assertUnchanged: () => void): void {
+  const existing = fs.lstatSync(real, { throwIfNoEntry: false });
+  if (existing?.isSymbolicLink()) throw new Error('Refusing to replace a symbolic link: ' + real);
+  if (existing && existing.nlink > 1) throw new Error('Refusing to write a hard-linked file: ' + real);
+  const temporary = temporarySibling(real);
+  try {
+    const descriptor = fs.openSync(temporary, 'wx', existing ? 0o600 : 0o666);
+    try {
+      if (realTarget(temporary) !== temporary) throw new Error('File changed while applying fixes: ' + real);
+      fs.writeFileSync(descriptor, text);
+      // The umask narrows the creation mode, so set the replaced file's exact bits.
+      if (existing) fs.fchmodSync(descriptor, existing.mode & 0o7777);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    renameWithRetry(temporary, real, assertUnchanged);
+  } finally {
+    fs.rmSync(temporary, { force: true });
+  }
 }
 
 type StagedUpdate = ProjectEdit & { temporary: string };

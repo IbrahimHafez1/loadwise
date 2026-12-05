@@ -71,37 +71,66 @@ test('a link inside the project is written where it points', (context) => {
   assert.equal(fs.readFileSync(path.join(root, 'real.ts'), 'utf8'), 'const a = 2;\n');
 });
 
-test('a folder swapped for a link out of the project between the checks and the write is refused', (context) => {
-  const root = folder(context, 'loadwise-file-access-');
-  const outside = folder(context, 'loadwise-file-access-outside-');
-  const source = path.join(root, 'src');
-  fs.mkdirSync(source);
-  fs.writeFileSync(path.join(source, 'a.ts'), 'const a = 1;\n');
-  fs.writeFileSync(path.join(outside, 'a.ts'), 'outside\n');
-  const probe = path.join(root, 'probe');
-  if (!trySymlink(outside, probe, 'dir')) {
-    context.skip('symlinks need a privilege this run does not have');
-    return;
-  }
-  fs.unlinkSync(probe);
-  const files = projectFileAccess([root]);
-  files.readFile('src/a.ts');
-  const writeFileSync = fs.writeFileSync;
-  let swapped = false;
-  // Swap the folder at the last moment before the staged text is written, after every path check passed.
-  context.mock.method(fs, 'writeFileSync', (...args: Parameters<typeof fs.writeFileSync>) => {
-    if (!swapped && String(args[0]).endsWith('.tmp')) {
+for (const moment of ['before', 'after'] as const) {
+  test(`a folder swapped for a link out of the project ${moment} the staged file is written is refused`, (context) => {
+    const root = folder(context, 'loadwise-file-access-');
+    const outside = folder(context, 'loadwise-file-access-outside-');
+    const source = path.join(root, 'src');
+    fs.mkdirSync(source);
+    fs.writeFileSync(path.join(source, 'a.ts'), 'const a = 1;\n');
+    fs.writeFileSync(path.join(outside, 'a.ts'), 'outside\n');
+    const probe = path.join(root, 'probe');
+    if (!trySymlink(outside, probe, 'dir')) {
+      context.skip('symlinks need a privilege this run does not have');
+      return;
+    }
+    fs.unlinkSync(probe);
+    const files = projectFileAccess([root]);
+    files.readFile('src/a.ts');
+    const { closeSync, openSync } = fs;
+    let swapped = false;
+    let stagedDescriptor: number | undefined;
+    const swap = () => {
       swapped = true;
       fs.renameSync(source, source + '-moved');
       assert.equal(trySymlink(outside, source, 'dir'), true);
-    }
-    writeFileSync(...args);
+    };
+    // Swap the folder after every path check passed: before the staged file is created, or once it holds the text
+    // (Windows refuses to rename a folder while a file in it is open).
+    context.mock.method(fs, 'openSync', (...args: Parameters<typeof fs.openSync>) => {
+      const staged = !swapped && String(args[0]).endsWith('.tmp');
+      if (staged && moment === 'before') swap();
+      const descriptor = openSync(...args);
+      if (staged) stagedDescriptor = descriptor;
+      return descriptor;
+    });
+    context.mock.method(fs, 'closeSync', (descriptor: number) => {
+      closeSync(descriptor);
+      if (!swapped && descriptor === stagedDescriptor && moment === 'after') swap();
+    });
+    const writes = context.mock.method(fs, 'writeFileSync');
+    assert.throws(() => files.writeFile('src/a.ts', 'const a = 2;\n'), /File changed while applying fixes/);
+    assert.equal(swapped, true);
+    assert.equal(fs.readFileSync(path.join(outside, 'a.ts'), 'utf8'), 'outside\n');
+    // Text never reaches the outside folder: a staged file created there is checked while still empty and removed.
+    assert.equal(writes.mock.callCount(), moment === 'before' ? 0 : 1);
+    assert.deepEqual(fs.readdirSync(outside), ['a.ts']);
+    assert.equal(fs.readFileSync(path.join(source + '-moved', 'a.ts'), 'utf8'), 'const a = 1;\n');
   });
-  assert.throws(() => files.writeFile('src/a.ts', 'const a = 2;\n'), /File changed while applying fixes/);
-  assert.equal(swapped, true);
-  assert.equal(fs.readFileSync(path.join(outside, 'a.ts'), 'utf8'), 'outside\n');
-  assert.deepEqual(fs.readdirSync(outside), ['a.ts']);
-  assert.equal(fs.readFileSync(path.join(source + '-moved', 'a.ts'), 'utf8'), 'const a = 1;\n');
+}
+
+test('a write refuses a file that changed after this run read it', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  fs.writeFileSync(path.join(root, 'a.ts'), 'const a = 1;\n');
+  const files = projectFileAccess([root]);
+  files.readFile('a.ts');
+  fs.writeFileSync(path.join(root, 'a.ts'), 'const a = 3;\n');
+  assert.throws(() => files.writeFile('a.ts', 'const a = 2;\n'), /File changed while applying fixes/);
+  assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), 'const a = 3;\n');
+  files.readFile('a.ts');
+  files.writeFile('a.ts', 'const a = 4;\n');
+  files.writeFile('a.ts', 'const a = 5;\n');
+  assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), 'const a = 5;\n');
 });
 
 test('a byte order mark stays out of the read text and is written back', (context) => {

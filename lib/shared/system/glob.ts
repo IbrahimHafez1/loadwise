@@ -145,10 +145,12 @@ function compileSequence(nodes: readonly GlobNode[], next: number, states: GlobS
 // A set of automaton states reached after some prefix of the path, with its transitions as they are first needed.
 type GlobStep = { states: readonly number[]; accepting: boolean; next: Map<string, GlobStep> };
 
-// Paths share few distinct characters and state sets, so a few hundred cached steps cover a scan. Past either limit,
+// Paths share few distinct characters and state sets, so a few hundred cached steps cover a scan. Past any limit,
 // new steps and transitions are still computed but no longer cached, which bounds the memory of one pattern.
 const MAX_CACHED_STEPS = 512;
 const MAX_CACHED_TRANSITIONS = 4096;
+// The automaton states that all cached steps hold together, so wide brace groups cannot fill the cache with large sets.
+const MAX_CACHED_STATES = 65_536;
 
 // A compiled pattern. Matching follows every position of the pattern at once (a Thompson automaton), so its time is
 // linear in the path for any pattern: a regular expression of several `*` backtracks polynomially on a near miss,
@@ -160,6 +162,7 @@ class GlobPattern {
   private readonly steps = new Map<string, GlobStep>();
   private readonly initial: GlobStep;
   private cachedTransitions = 0;
+  private cachedStates = 0;
 
   constructor(nodes: readonly GlobNode[]) {
     this.initial = this.step([compileSequence(nodes, 0, this.states)]);
@@ -208,7 +211,10 @@ class GlobPattern {
     const cached = this.steps.get(key);
     if (cached) return cached;
     const created: GlobStep = { states, accepting: states.includes(0), next: new Map() };
-    if (this.steps.size < MAX_CACHED_STEPS) this.steps.set(key, created);
+    if (this.steps.size < MAX_CACHED_STEPS && this.cachedStates + states.length <= MAX_CACHED_STATES) {
+      this.steps.set(key, created);
+      this.cachedStates += states.length;
+    }
     return created;
   }
 }
