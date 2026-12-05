@@ -64,11 +64,16 @@ function listFiles(
   exclude: readonly string[] = [],
   isIgnored: (file: string, subtree?: boolean) => boolean = () => false,
   gitEntries?: GitEntrySource,
+  coverage?: { skippedLink: boolean },
 ): string[] {
   const directory = path.resolve(root);
   const exclusions = new Set(exclude.map((value) => path.posix.normalize(normalizeSlashes(value)).replace(/\/$/, '')));
   const files = new Set<string>();
   const folders = new Map<string, boolean>([['.', true]]);
+
+  function noteLink(entry: fs.Dirent | fs.Stats | undefined): void {
+    if (coverage && entry?.isSymbolicLink()) coverage.skippedLink = true;
+  }
 
   function ignoredFolder(relative: string): boolean {
     const name = path.posix.basename(relative);
@@ -84,11 +89,10 @@ function listFiles(
   function safeFolder(relative: string): boolean {
     const known = folders.get(relative);
     if (known !== undefined) return known;
-    const permitted =
-      !ignoredFolder(relative) &&
-      !exclusions.has(relative) &&
-      safeFolder(path.posix.dirname(relative)) &&
-      fs.lstatSync(path.join(directory, relative), { throwIfNoEntry: false })?.isDirectory() === true;
+    const visible = !ignoredFolder(relative) && !exclusions.has(relative) && safeFolder(path.posix.dirname(relative));
+    const stat = visible ? fs.lstatSync(path.join(directory, relative), { throwIfNoEntry: false }) : undefined;
+    noteLink(stat);
+    const permitted = stat?.isDirectory() === true;
     folders.set(relative, permitted);
     return permitted;
   }
@@ -105,6 +109,7 @@ function listFiles(
       if ((ignored && ignoredPath(file, true)) || !safeFolder(path.posix.dirname(file))) continue;
       const absolute = path.join(directory, file);
       const stat = fs.lstatSync(absolute, { throwIfNoEntry: false });
+      noteLink(stat);
       if (stat?.isFile() && !ignored) files.add(file);
       else if (stat?.isDirectory() && safeFolder(file) && fs.existsSync(path.join(absolute, '.git'))) scan(file, true);
     }
@@ -124,6 +129,7 @@ function listFiles(
     for (const entry of fs.readdirSync(absolute, { withFileTypes: true })) {
       const file = path.posix.join(relative, entry.name);
       if (ignoredPath(file, entry.isDirectory())) continue;
+      if (entry.isSymbolicLink() && !ignoredFolder(file)) noteLink(entry);
       if (entry.isFile()) files.add(file);
       else if (entry.isDirectory() && !ignoredFolder(file)) {
         scan(file, fs.existsSync(path.join(directory, file, '.git')));

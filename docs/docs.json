@@ -370,6 +370,7 @@
               "rules/maintainability/tsconfig-strict-disabled",
               "rules/maintainability/unreferenced-file",
               "rules/maintainability/unsafe-wide-type",
+              "rules/maintainability/unused-dependency",
               "rules/maintainability/unused-export",
               "rules/maintainability/unused-import",
               "rules/maintainability/unused-local-function",
@@ -2040,6 +2041,10 @@
     {
       "source": "/rules/unsafe-wide-type",
       "destination": "/rules/maintainability/unsafe-wide-type"
+    },
+    {
+      "source": "/rules/unused-dependency",
+      "destination": "/rules/maintainability/unused-dependency"
     },
     {
       "source": "/rules/unused-export",
