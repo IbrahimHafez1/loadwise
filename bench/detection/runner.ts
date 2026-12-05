@@ -195,6 +195,7 @@ const TAG_NAME = /^<([A-Za-z][\w-]*)/;
 // One attribute of an opening tag, with its quoted or bare value, so text inside another value is never read as `lang`.
 const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
 const SCRIPT_LANGUAGES = new Set(['ts', 'tsx', 'js', 'jsx']);
+const TEMPLATE_LANGUAGES = new Set(['html']);
 // The end of an HTML comment; HTML also closes a comment at `--!>`.
 const COMMENT_CLOSE = /--!?>/g;
 const TAG_BOUNDARY = /[\s/>]/;
@@ -215,14 +216,15 @@ function vueCommentRanges(file: string, text: string): TextRange[] {
     return close.index + close[0].length;
   };
   const isTagBoundary = (position: number) => TAG_BOUNDARY.test(text[position] ?? '');
-  const scriptLanguage = (openingTag: string) => {
+  // The block's declared `lang`, or the default when absent; a language the reader cannot parse fails the run.
+  const blockLanguage = (openingTag: string, supported: ReadonlySet<string>, fallback: string) => {
     for (const [, name, ...values] of openingTag.slice(1).matchAll(ATTRIBUTE)) {
       if (name.toLowerCase() !== 'lang') continue;
       const language = (values.find((value) => value !== undefined) ?? '').toLowerCase();
-      if (!SCRIPT_LANGUAGES.has(language)) throw fail(`unsupported script lang="${language}"`);
+      if (!supported.has(language)) throw fail(`unsupported lang="${language}"`);
       return language;
     }
-    return 'ts';
+    return fallback;
   };
   const openingEnd = (start: number) => {
     const end = openingTagEnd(text, start);
@@ -277,13 +279,15 @@ function vueCommentRanges(file: string, text: string): TextRange[] {
     } else if (name) {
       const end = openingEnd(start);
       if (text[end - 2] === '/') next = end;
-      else if (name === 'template') next = readTemplate(end);
-      else {
+      else if (name === 'template') {
+        blockLanguage(text.slice(start, end), TEMPLATE_LANGUAGES, 'html');
+        next = readTemplate(end);
+      } else {
         const block = closingTag(name, end);
         if (name === 'script')
           ranges.push(
             ...scriptCommentRanges(
-              `script.${scriptLanguage(text.slice(start, end))}`,
+              `script.${blockLanguage(text.slice(start, end), SCRIPT_LANGUAGES, 'ts')}`,
               text.slice(end, block.start),
               end,
             ),

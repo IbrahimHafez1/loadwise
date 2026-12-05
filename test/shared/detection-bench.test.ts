@@ -99,7 +99,11 @@ test('Vue end tags need a real boundary, --!> closes a comment and lang is read 
 test('an unsupported Vue script language fails instead of dropping markers', () => {
   assert.throws(
     () => markersInSource('demo', 'OrderList.vue', '<script lang="coffee">\n# expect: vue-rule\n</script>'),
-    /Cannot read markers from OrderList\.vue: unsupported script lang="coffee"\./,
+    /Cannot read markers from OrderList\.vue: unsupported lang="coffee"\./,
+  );
+  assert.throws(
+    () => markersInSource('demo', 'OrderList.vue', '<template lang="pug">\n//- expect: vue-rule\n</template>'),
+    /Cannot read markers from OrderList\.vue: unsupported lang="pug"\./,
   );
 });
 
