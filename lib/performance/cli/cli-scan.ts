@@ -13,11 +13,16 @@ import { printWatchReport, watchSecurity } from './watch-security.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import { isEditorScan } from '../../shared/system/environment.js';
 import { fixPresentation } from '../../shared/fix/fix-presentation.js';
-import { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult } from './scan-outcome.js';
+import {
+  editorAnalyzers,
+  exitCodeWithSkips,
+  isolatedPillarOutput,
+  noteEmptyIgnoredScan,
+  reportSourceResult,
+} from './scan-outcome.js';
 import type { Finding, SkippedFile } from '../../shared/types.js';
 import type { BaselineFlagOptions } from '../../shared/types/baseline.js';
 import type { SourceAnalyzer } from '../types/source-analyzer.js';
-import type { scanDependencies } from '../../security/deps/scan.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
 import {
   coveringConfig,
@@ -33,8 +38,7 @@ import { loadSnapshot, useSnapshot } from '../schema/context.js';
 import { appendPrismaSchemaFindings } from './prisma-schema-findings.js';
 import * as sourceReport from '../../shared/reporting/source-report.js';
 import * as security from '../../security/cli.js';
-import { scanDependencies as scanDependenciesScan } from '../../security/deps/scan.js';
-import { noteOffline } from '../../security/deps/cli.js';
+import { sharedSecurityInputs } from './shared-security-inputs.js';
 import {
   analyzeSources,
   performanceAnalyzers,
@@ -535,28 +539,19 @@ async function checkWithPillars({
   if (!namedFiles.length && commands.some((command) => command !== 'a11y'))
     appendPrismaSchemaFindings(result, workspace?.configs ?? [project ?? '.'], scope);
   if (workspace) result.packages = workspace.packages;
-  const securityFiles = withSecurity
-    ? security.scanFiles(values, securityProjectScope ? positionals : namedFiles, workspace, scope?.isChangedFile)
-    : undefined;
-  let dependencies: Awaited<ReturnType<typeof scanDependencies>> | undefined;
-  let dependencyError: unknown;
-  if (withSecurity && values.online) {
-    try {
-      dependencies = await scanDependenciesScan(values.projectDirectory);
-    } catch (error) {
-      dependencyError = error;
-    }
-  } else if (withSecurity && !scope) {
-    noteOffline(values.projectDirectory);
-  }
+  const securityInputs = withSecurity
+    ? await sharedSecurityInputs(values, securityProjectScope ? positionals : namedFiles, workspace, scope)
+    : {};
   const collectCounts = resolveFormat(values) === 'text' && process.env[collectFixSignals] === '1';
   async function reportPillar(command: SourceCommand): Promise<PillarOutput> {
     const jsonKey = jsonKeyByCommand[command];
     const isSecurity = command === 'sec';
+    const { files: securityFiles, dependencies, dependencyError } = securityInputs;
     if (isSecurity && dependencyError) {
       console.error(terminalSafe(errorMessage(dependencyError)));
       return { code: 2, stdout: '' };
     }
+    if (isSecurity && securityInputs.filesError) throw securityInputs.filesError;
     const findings = takePillar(result.findings, jsonKey);
     if (isSecurity) findings.push(...(securityFiles?.findings ?? []), ...(dependencies?.findings ?? []));
     const reportResult: PerformanceScanResult = { ...result, findings };
@@ -608,7 +603,9 @@ async function checkWithPillars({
       findingCount: collectCounts ? reportResult.findings.length : undefined,
     };
   }
-  const outputs = await Promise.all(commands.map((command) => reportPillar(command)));
+  const outputs = await Promise.all(
+    commands.map((command) => isolatedPillarOutput(jsonKeyByCommand[command], () => reportPillar(command))),
+  );
   const reports = Object.fromEntries(commands.map((command, index) => [jsonKeyByCommand[command], outputs[index]]));
   console.log(JSON.stringify(reports));
   notifyEditor(values.project ?? process.cwd());

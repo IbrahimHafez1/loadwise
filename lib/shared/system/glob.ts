@@ -54,45 +54,144 @@ function pairBraces(pattern: string, options: GlobOptions = {}): Map<number, boo
   return pairs;
 }
 
-function globSource(rawPattern: string, options: GlobOptions = {}) {
+type CharacterTest = (character: string) => boolean;
+
+// One character, any run of characters from a set, or alternative sequences.
+type GlobNode =
+  | { kind: 'one'; accepts: CharacterTest }
+  | { kind: 'many'; accepts: CharacterTest }
+  | { kind: 'either'; options: GlobNode[][] };
+
+// The automaton's states: one that reads a character, or one that moves on without reading. State 0 accepts.
+type GlobState = { accepts?: CharacterTest; next: number[] };
+
+const lineTerminators = new Set(['\n', '\r', '\u2028', '\u2029']);
+const notSlash: CharacterTest = (character) => character !== '/';
+// What a regular expression's `.` reads without the dotAll flag, which the earlier compiled patterns used.
+const notLineTerminator: CharacterTest = (character) => !lineTerminators.has(character);
+const anything: CharacterTest = () => true;
+
+function literal(expected: string): GlobNode {
+  return { kind: 'one', accepts: (character) => character === expected };
+}
+
+function characterClassTest(source: string): CharacterTest {
+  const expression = new RegExp(`^${source}$`);
+  return (character) => expression.test(character);
+}
+
+function parseGlob(rawPattern: string, options: GlobOptions = {}): GlobNode[] {
   const pattern = rawPattern.replaceAll(/(?:\*\*\/)+/g, '**/').replaceAll(/\*{3,}/g, '**');
-  let source = '';
+  let sequence: GlobNode[] = [];
   const bracePairs = pairBraces(pattern, options);
-  const openBraceIsGroup: boolean[] = [];
+  // Literal braces only mark their nesting; a group keeps its finished alternatives and the enclosing sequence.
+  const openBraces: ({ group: false } | { group: true; options: GlobNode[][]; enclosing: GlobNode[] })[] = [];
   for (let index = 0; index < pattern.length; index++) {
     const character = pattern[index];
     const characterClass = characterClassAt(pattern, index, options);
+    const innermost = openBraces.at(-1);
     if (characterClass) {
-      source += characterClass.source;
+      sequence.push({ kind: 'one', accepts: characterClassTest(characterClass.source) });
       index = characterClass.end;
     } else if (character === '*' && pattern[index + 1] === '*') {
       const slashFollows = pattern[index + 2] === '/';
-      source += slashFollows ? '(?:.*/)?' : '.*';
+      const anyDepth: GlobNode = { kind: 'many', accepts: notLineTerminator };
+      sequence.push(slashFollows ? { kind: 'either', options: [[], [anyDepth, literal('/')]] } : anyDepth);
       index += slashFollows ? 2 : 1;
-    } else if (character === '*') source += '[^/]*';
-    else if (character === '?') source += '[^/]';
+    } else if (character === '*') sequence.push({ kind: 'many', accepts: notSlash });
+    else if (character === '?') sequence.push({ kind: 'one', accepts: notSlash });
     else if (character === '{' && bracePairs.has(index)) {
-      const isGroup = bracePairs.get(index) === true;
-      openBraceIsGroup.push(isGroup);
-      source += isGroup ? '(?:' : String.raw`\{`;
-    } else if (character === ',' && openBraceIsGroup.at(-1)) source += '|';
-    else if (character === '}' && openBraceIsGroup.length) {
-      source += openBraceIsGroup.pop() ? ')' : String.raw`\}`;
-    } else source += character.replaceAll(/[.+^$[\]\\(){}|]/g, '\\$&');
+      if (bracePairs.get(index) === true) {
+        openBraces.push({ group: true, options: [], enclosing: sequence });
+        sequence = [];
+      } else {
+        openBraces.push({ group: false });
+        sequence.push(literal('{'));
+      }
+    } else if (character === ',' && innermost?.group) {
+      innermost.options.push(sequence);
+      sequence = [];
+    } else if (character === '}' && innermost) {
+      openBraces.pop();
+      if (innermost.group) {
+        innermost.options.push(sequence);
+        sequence = innermost.enclosing;
+        sequence.push({ kind: 'either', options: innermost.options });
+      } else sequence.push(literal('}'));
+    } else sequence.push(literal(character));
   }
-  return source;
+  return sequence;
 }
 
-function globExpression(pattern: string, options: GlobOptions = {}) {
-  return new RegExp(`^${globSource(pattern, options)}$`);
+// Builds the states for `nodes` that continue to state `next`, and returns the first one.
+function compileSequence(nodes: readonly GlobNode[], next: number, states: GlobState[]): number {
+  let start = next;
+  for (let index = nodes.length - 1; index >= 0; index--) {
+    const node = nodes[index];
+    if (node.kind === 'one') start = states.push({ accepts: node.accepts, next: [start] }) - 1;
+    else if (node.kind === 'either') {
+      const options = node.options.map((option) => compileSequence(option, start, states));
+      start = states.push({ next: options }) - 1;
+    } else {
+      const loop = states.push({ next: [] }) - 1;
+      const body = states.push({ accepts: node.accepts, next: [loop] }) - 1;
+      states[loop].next = [body, start];
+      start = loop;
+    }
+  }
+  return start;
+}
+
+// A compiled pattern. Matching simulates every position of the pattern at once (a Thompson automaton), so its time is
+// linear in the path for any pattern: a regular expression of several `*` backtracks polynomially on a near miss,
+// and config ignores, workspace lists and tool configs from a scanned repository all supply patterns.
+class GlobPattern {
+  private readonly states: GlobState[] = [{ next: [] }];
+  private readonly start: number;
+
+  constructor(nodes: readonly GlobNode[]) {
+    this.start = compileSequence(nodes, 0, this.states);
+  }
+
+  test(text: string): boolean {
+    let current = this.closure([this.start]);
+    // Code units, as a regular expression without the unicode flag reads them.
+    for (let index = 0; index < text.length && current.size; index++) {
+      const following: number[] = [];
+      for (const state of current) {
+        const { accepts, next } = this.states[state];
+        if (accepts?.(text[index])) following.push(...next);
+      }
+      current = this.closure(following);
+    }
+    return current.has(0);
+  }
+
+  // The states reachable from `from` without reading a character.
+  private closure(from: readonly number[]): Set<number> {
+    const reached = new Set<number>();
+    const pending = [...from];
+    for (let state = pending.pop(); state !== undefined; state = pending.pop()) {
+      if (reached.has(state)) continue;
+      reached.add(state);
+      if (!this.states[state].accepts) pending.push(...this.states[state].next);
+    }
+    return reached;
+  }
+}
+
+function globExpression(pattern: string, options: GlobOptions = {}): GlobPattern {
+  return new GlobPattern(parseGlob(pattern, options));
 }
 
 function normalizeGlob(pattern: string) {
   return normalizeSlashes(pattern).replace(/^\.\//, '').replace(/\/$/, '');
 }
 
-function globOrDescendant(pattern: string) {
-  return new RegExp(`^(?:${globSource(pattern)})(?:/|$)`);
+// The pattern itself or anything below the folder it names.
+function globOrDescendant(pattern: string): GlobPattern {
+  const below: GlobNode = { kind: 'either', options: [[], [literal('/'), { kind: 'many', accepts: anything }]] };
+  return new GlobPattern([...parseGlob(pattern), below]);
 }
 
 // A pattern also matches everything below a folder it names, so "generated" and "generated/**"
@@ -110,8 +209,8 @@ function createGlobMatcher(patterns: readonly string[]) {
 
 type IgnorePattern = string | { include: string };
 
-function anchoredSegments(pattern: string): RegExp[] {
-  const segments: RegExp[] = [];
+function anchoredSegments(pattern: string): GlobPattern[] {
+  const segments: GlobPattern[] = [];
   for (const segment of pattern.split('/')) {
     // Double stars and brace alternatives spanning a slash can consume multiple segments.
     if (segment.includes('**') || pairBraces(segment).size < [...segment.matchAll(/\{/g)].length) break;
@@ -151,5 +250,5 @@ function createIgnoreMatcher(patterns: readonly IgnorePattern[]): (relativeFile:
   };
 }
 
-export { createGlobMatcher, createIgnoreMatcher, globExpression };
+export { createGlobMatcher, createIgnoreMatcher, GlobPattern, globExpression };
 export type { IgnorePattern };

@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { loadConfig, loadSettings } from '../../lib/shared/config.js';
+import { GlobPattern } from '../../lib/shared/system/glob.js';
 import { createProjectCheckerReader } from '../../lib/editor/project-policy.js';
 import { javaDesModeEvidenceRule } from '../../lib/security/polyglot.js';
 import { configuredRuleIds, pillarNames } from '../../lib/shared/reporting/pillar-rules.js';
@@ -607,7 +608,7 @@ test('rule option lookup skips override globs for unrelated or optionless settin
   });
   const settings = loadSettings({ directory });
   const file = 'src/service.ts';
-  const matches = context.mock.method(RegExp.prototype, 'test');
+  const matches = context.mock.method(GlobPattern.prototype, 'test');
   const consoleOptions = settings.ruleOptions('stray-console', file);
   const consoleGlobs = matches.mock.callCount();
   const moduleOptions = settings.ruleOptions('large-module', file);
