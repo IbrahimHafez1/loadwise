@@ -131,9 +131,44 @@ test('credentialed CORS with a wildcard or an unvalidated echoed origin is repor
   assert.deepEqual(rules(clean), []);
   const mapped = [
     'map $http_origin $cors { default ""; "~^https://app\\.example\\.com$" $http_origin; }',
-    'server { add_header Access-Control-Allow-Origin $http_origin; add_header Access-Control-Allow-Credentials true; }',
+    'server { add_header Access-Control-Allow-Origin $cors; add_header Access-Control-Allow-Credentials true; }',
   ].join('\n');
   assert.deepEqual(rules(mapped), []);
+});
+
+test('a reflected origin counts as validated only behind an exact or anchored origin check', () => {
+  const credentialed = (origin: string) =>
+    `add_header Access-Control-Allow-Origin ${origin}; add_header Access-Control-Allow-Credentials true;`;
+  const reported = [
+    // A presence test, an unanchored regex and a wildcard running into the host admit any site.
+    `location /a { if ($http_origin) { ${credentialed('$http_origin')} } }`,
+    `location /b { if ($http_origin ~* "example\\.com") { ${credentialed('$http_origin')} } }`,
+    `location /c { if ($http_origin ~ ^https://app\\.example\\.com) { ${credentialed('$http_origin')} } }`,
+    `location /d { if ($http_origin ~* "^https://.*example\\.com$") { ${credentialed('$http_origin')} } }`,
+    `location /e { if ($http_origin ~ "^https://a\\.example\\.com$|evil") { ${credentialed('$http_origin')} } }`,
+    // A map that copies any origin, and a map whose output the header does not use.
+    `map $http_origin $copy { default $http_origin; }\nserver { ${credentialed('$copy')} }`,
+    `map $http_origin $loose { default ""; "~example\\.com" $http_origin; }\nserver { ${credentialed('$loose')} }`,
+    `map $http_origin $cors { default ""; "~^https://a\\.example\\.com$" $http_origin; }\nserver { ${credentialed('$http_origin')} }`,
+    `server { if ($http_origin !~ "example") { return 403; } ${credentialed('$http_origin')} }`,
+  ];
+  for (const text of reported) assert.equal(rules(text).length, 1, text);
+  const validated = [
+    `location /a { if ($http_origin = "https://app.example.com") { ${credentialed('$http_origin')} } }`,
+    `location /b { if ($http_origin ~* (^https?://([^/]+\\.)*(one|two)\\.com$)) { ${credentialed('$http_origin')} } }`,
+    `location /c { if ($http_origin ~ "https?://.*\\.example\\.com(:[0-9]+)?$") { ${credentialed('$http_origin')} } }`,
+    // The flag pattern: a variable set only for a listed origin.
+    [
+      'server {',
+      '  set $cors "";',
+      '  if ($http_origin ~* "^https://(app|admin)\\.example\\.com$") { set $cors "true"; }',
+      `  if ($cors = "true") { ${credentialed('$http_origin')} }`,
+      '}',
+    ].join('\n'),
+    `map $http_origin $allowed { default 0; "~^https://app\\.example\\.com$" 1; }\nserver { if ($allowed) { ${credentialed('$http_origin')} } }`,
+    `server { if ($http_origin !~ "^https://app\\.example\\.com$") { return 403; } ${credentialed('$http_origin')} }`,
+  ];
+  for (const text of validated) assert.deepEqual(rules(text), [], text);
 });
 
 test('headers set to values that remove protection are reported', () => {
