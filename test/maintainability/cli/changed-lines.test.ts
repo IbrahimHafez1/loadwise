@@ -290,6 +290,23 @@ test('changed-line scans report and note only skipped rules the config leaves on
   assert.doesNotMatch(allOff.stderr, /changed-lines maintainability scan skipped/);
 });
 
+test('changed-line scans do not report unused-dependency skipped where a full scan would not run it', (context) => {
+  const root = tempRepo(context);
+  fs.writeFileSync(path.join(root, 'app.js'), deepFunction.replace('"none"', '"empty"') + '\n');
+  const skippedWith = (config: object) => {
+    fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify(config));
+    return JSON.parse(run(root, '--changed-since', 'HEAD', '--json', '.').stdout).skippedRules;
+  };
+  // A full scan with an ignore policy or exclusions leaves dependency use unchecked.
+  for (const config of [{ ignore: ['vendor'] }, { maintainability: { exclude: ['vendor'] } }])
+    assert.deepEqual(
+      skippedWith(config),
+      ['duplicate-implementation', 'unreferenced-file', 'unused-export'],
+      JSON.stringify(config),
+    );
+  assert.ok(skippedWith({}).includes('unused-dependency'));
+});
+
 test('dependency cycles count as partly checked only while some source file is unchanged', (context) => {
   const root = tempRepo(context);
   const scan = () => JSON.parse(run(root, '--changed-since', 'HEAD', '--json', '.').stdout);

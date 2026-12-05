@@ -89,7 +89,11 @@ async function scanChangedFiles(
     findings.push(finding);
   reportUnparsablePolyglot(root, skippedFiles, polyglot);
   noteFlowSkips(skippedFiles);
-  const skippedRules = crossFileRules.filter(mayEnableRule);
+  // The full scan checks dependencies only over the whole unfiltered project, so only then is that coverage lost.
+  const dependenciesChecked = !inScope && !policy.isIgnored && !policy.exclude.length && sourceFiles.length > 0;
+  const skippedRules = crossFileRules.filter(
+    (ruleId) => mayEnableRule(ruleId) && (ruleId !== 'unused-dependency' || dependenciesChecked),
+  );
   // When every source file changed and parsed, the import graph is whole and cycles are fully checked.
   const wholeGraph = constEnums.size === sourceFiles.length;
   const partialRules = wholeGraph ? [] : partiallyCheckedRules.filter(mayEnableRule);

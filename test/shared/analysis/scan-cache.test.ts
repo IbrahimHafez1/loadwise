@@ -1378,7 +1378,9 @@ test('a source read through a link to a folder outside the repository is never r
       const beforeEdit = counts();
       const cached = await runChecker(args, root);
       // Every checker reads a listed link's target, so its edit must never replay, even when the report is unchanged.
-      if (!ignored) assert.equal(delta(beforeEdit).hits, 0, label);
+      // Behind an ignored link only TypeScript still follows index.ts's import; the other checkers never read the
+      // target, so replaying their report is exact, as the clean-scan comparison below confirms.
+      if (!ignored || args[0] === 'perf') assert.equal(delta(beforeEdit).hits, 0, label);
       assert.deepEqual(cached, await cleanScan(args), label);
     }
   }
