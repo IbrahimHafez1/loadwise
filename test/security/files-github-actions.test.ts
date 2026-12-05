@@ -154,6 +154,7 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     "${{ !github.event.pull_request.head.repo.fork && github.actor != 'dependabot[bot]' }}",
     "github.event.workflow_run.event == 'push'",
     "github.event_name == 'push'",
+    "${{ (github.event_name == 'push') && always() }}",
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['contextual'], condition);
     assert.deepEqual(contextual(guarded('', condition)), ['contextual'], condition);
@@ -166,6 +167,12 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     '${{ !github.event.pull_request.head.repo.fork == false }}',
     "${{ contains('github.event.pull_request.head.repo.fork == false', 'fork') }}",
     "${{ contains('false', github.event.pull_request.head.repo.full_name == github.repository) }}",
+    '${{ (github.event.pull_request.head.repo.fork == false) == false }}',
+    '${{ github.event.pull_request.head.repo.fork == false == false }}',
+    "${{ contains(')', github.event.pull_request.head.repo.fork == false) }}",
+    '${{ false == (github.event.pull_request.head.repo.fork == false) }}',
+    '${{ false == github.event.pull_request.head.repo.fork == false }}',
+    '${{ true != (github.event.pull_request.head.repo.full_name == github.repository) }}',
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['normal'], condition);
   }
@@ -373,6 +380,7 @@ test('case-insensitive, bracketed and serialized event text is reported', () => 
     '      - run: echo "${{ github.event.workflow_run.head_repository.default_branch }}"',
     '      - run: echo "${{ github.event.head_commit.committer.name }} ${{ github.event.commits[0].committer.email }}"',
     "      - run: echo '${{ toJSON(github.event.commits[0]) }}'",
+    "      - run: echo '${{ toJSON(github.event.workflow_run.head_commit) }}'",
   );
   assert.deepEqual(rules(forkRepository), [
     'github-actions-script-injection:6',
@@ -382,6 +390,7 @@ test('case-insensitive, bracketed and serialized event text is reported', () => 
     'github-actions-script-injection:11',
     'github-actions-script-injection:11',
     'github-actions-script-injection:12',
+    'github-actions-script-injection:13',
   ]);
 });
 
@@ -414,6 +423,88 @@ test('a script reached through a YAML alias and case-variant input names are che
     '          Ref: ${{ github.event.pull_request.head.sha }}',
   ].join('\n');
   assert.deepEqual(rules(checkout), ['github-actions-pull-request-target-checkout:8']);
+  const aliasedTrigger = [
+    'env:',
+    '  TRIGGER: &trigger pull_request_target',
+    'on: *trigger',
+    ...checkout.split('\n').slice(1),
+  ];
+  assert.deepEqual(rules(aliasedTrigger.join('\n')), ['github-actions-pull-request-target-checkout:10']);
+});
+
+test('aliased uses values and checkout inputs are checked and reported at the alias', () => {
+  const text = [
+    'on: pull_request_target',
+    'env:',
+    '  ACTION: &action someone/deploy@main',
+    '  CHECKOUT: &checkout actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1',
+    '  HEAD: &head ${{ github.event.pull_request.head.sha }}',
+    'jobs:',
+    '  build:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - uses: *action',
+    '      - uses: *checkout',
+    '        with:',
+    '          ref: *head',
+  ].join('\n');
+  assert.deepEqual(rules(text), [
+    'github-actions-unpinned-action:10',
+    'github-actions-pull-request-target-checkout:13',
+  ]);
+  const aliasedInputs = [
+    'on: pull_request_target',
+    'jobs:',
+    '  build:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    `      - uses: ${pinnedCheckout}`,
+    '        with: &inputs',
+    '          ref: ${{ github.event.pull_request.head.sha }}',
+    `      - uses: ${pinnedCheckout}`,
+    '        with: *inputs',
+  ].join('\n');
+  assert.deepEqual(rules(aliasedInputs), [
+    'github-actions-pull-request-target-checkout:8',
+    'github-actions-pull-request-target-checkout:10',
+  ]);
+});
+
+test('a checkout of a literal pull request ref under pull_request_target is reported', () => {
+  const checkout = (ref: string) =>
+    [
+      'on: pull_request_target',
+      'jobs:',
+      '  build:',
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${pinnedCheckout}`,
+      '        with:',
+      `          ref: ${ref}`,
+    ].join('\n');
+  assert.deepEqual(rules(checkout('pull/123/head')), ['github-actions-pull-request-target-checkout:8']);
+  assert.deepEqual(rules(checkout('pull/123/merge')), ['github-actions-pull-request-target-checkout:8']);
+  assert.deepEqual(rules(checkout('feature/pull/123/head-start')), []);
+  assert.deepEqual(rules(checkout('feature-pull/123/head-feature')), []);
+});
+
+test("a quoted '}}' inside an expression does not end it", () => {
+  const text = runStep(
+    '      - run: echo "${{ contains(github.event.issue.title, \'}}\') && github.event.issue.body }}"',
+    '      - run: echo "${{ format(\'{0}}}\', github.sha) }}"',
+    "      - run: echo \"${{ format('it''s }}', github.event.issue.body) }}\"",
+  );
+  assert.deepEqual(rules(text), ['github-actions-script-injection:6', 'github-actions-script-injection:8']);
+});
+
+test('many unterminated string literals in expressions do not make the scan quadratic', () => {
+  assertLinearTime((scale) => {
+    const script = Array.from({ length: 20_000 * scale }, () => "          echo ${{ 'x").join('\n');
+    assert.deepEqual(rules(runStep('      - run: |', script)), []);
+  });
+  assertLinearTime((scale) => {
+    assert.deepEqual(rules(runStep(`      - run: echo "\${{{{${"''".repeat(20_000 * scale)}"`)), []);
+  }, 'repeated quotes');
 });
 
 test('env values set from event text are reported when the script expands them', () => {
@@ -446,6 +537,163 @@ test('env values set from event text are reported when the script expands them',
   );
   assert.match(findings[0].message, /env\.TITLE.*set from `github\.event\.issue\.title`/);
   assert.match(findings[1].message, /env\.COPY.*set from `github\.event\.comment\.body`/);
+});
+
+test('an env value set from event text and evaluated by eval or sh -c is reported', () => {
+  const text = runStep(
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    '          SAFE: ${{ github.event.issue.number }}',
+    '        run: |',
+    '          echo "$TITLE"',
+    '          eval "$TITLE"',
+    '          bash -c "${TITLE}"',
+    '          eval "$SAFE"',
+  );
+  assert.deepEqual(rules(text), ['github-actions-script-injection:11', 'github-actions-script-injection:12']);
+  const nested = runStep(
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    '        run: |',
+    '          eval "echo $TITLE"',
+    '          ash -c \'echo hi\'; ash -c "$TITLE"',
+    '          eval $TITLE',
+    '          eval echo "$TITLE"',
+    '          eval -- "$TITLE"',
+    `          eval "$(printf '%s' "$TITLE")"`,
+    '          if true; then eval "$TITLE"; fi',
+  );
+  assert.deepEqual(rules(nested), [
+    'github-actions-script-injection:9',
+    'github-actions-script-injection:10',
+    'github-actions-script-injection:11',
+    'github-actions-script-injection:12',
+    'github-actions-script-injection:13',
+    'github-actions-script-injection:14',
+    'github-actions-script-injection:15',
+  ]);
+});
+
+test('eval of event text that is only printed, commented out or single-quoted data passes', () => {
+  const text = runStep(
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    '        run: |',
+    `          echo 'eval "$TITLE"'`,
+    '          echo "run eval $TITLE later"',
+    '          # eval "$TITLE"',
+    "          sh -c 'echo $TITLE'",
+    '          echo eval "$TITLE"',
+    `          echo 'x; eval "$TITLE"'`,
+    `          echo "x; eval $TITLE"`,
+  );
+  assert.deepEqual(rules(text), []);
+});
+
+test('deeply nested parentheses or many guards in an if: do not make the scan quadratic', () => {
+  const guard = 'github.event.pull_request.head.repo.fork == false';
+  const checkout = (condition: string) =>
+    [
+      'on: pull_request_target',
+      'jobs:',
+      '  build:',
+      `    if: \${{ ${condition} }}`,
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${pinnedCheckout}`,
+      '        with:',
+      '          ref: ${{ github.event.pull_request.head.sha }}',
+    ].join('\n');
+  assertLinearTime((scale) => {
+    const depth = 20_000 * scale;
+    assert.equal(rules(checkout(`${'('.repeat(depth)}${guard}${') == true'.repeat(depth)}`)).length, 1);
+  }, 'nested parentheses');
+  assertLinearTime((scale) => {
+    const guards = Array.from({ length: 5_000 * scale }, () => `contains('x', ${guard})`).join(' && ');
+    assert.equal(rules(checkout(guards)).length, 1);
+  }, 'many guards');
+});
+
+test('many comments and quoted strings in a script do not make the eval scan quadratic', () => {
+  assertLinearTime((scale) => {
+    const script = Array.from({ length: 20_000 * scale }, () => `          echo 'a' "b" # c`).join('\n');
+    assert.deepEqual(
+      rules(runStep('      - env:', '          T: ${{ github.event.issue.title }}', '        run: |', script)),
+      [],
+    );
+  });
+});
+
+test('keyword runs, unterminated quotes and assignment chains do not make the eval scan quadratic', () => {
+  for (const [label, prefix, unit] of [
+    ['keywords', '', 'do-'],
+    ['keyword paths', '', 'if/'],
+    ['escaped quotes', '"', '\\"'],
+    ['assignment chains', '', '(A=x'],
+  ]) {
+    assertLinearTime((scale) => {
+      rules(runStep('      - run: |', `          ${prefix}${unit.repeat(20_000 * scale)}`));
+    }, label);
+  }
+});
+
+function taintedScript(...lines: string[]) {
+  return runStep(
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    '        run: |',
+    ...lines.map((line) => `          ${line}`),
+  );
+}
+
+test('eval in a group, a case arm, after assignments, across a continuation or deeply indented is reported', () => {
+  const text = taintedScript(
+    '{ eval "$TITLE"; }',
+    'case x in a) eval "$TITLE" ;; esac',
+    'MODE=1 eval "$TITLE"',
+    'eval \\',
+    '  "$TITLE"',
+    `${' '.repeat(40)}eval "$TITLE"`,
+    'bash -lc "$TITLE"',
+    'bash -ec "echo $TITLE"',
+    'zsh -c "$TITLE"',
+    'echo "a \\',
+    '  b"',
+    'eval "$TITLE"',
+  );
+  assert.deepEqual(
+    rules(text),
+    [9, 10, 11, 12, 14, 15, 16, 17, 20].map((line) => `github-actions-script-injection:${line}`),
+  );
+});
+
+test('eval of an escaped, differently cased, printed or other-context variable passes', () => {
+  const text = taintedScript(
+    'eval "echo \\$TITLE"',
+    'bash -c "echo \\$TITLE"',
+    'title=safe; eval "$title"',
+    `echo \${#TITLE}; echo '; eval "$TITLE"'`,
+    'echo "usage: \\',
+    '  eval $TITLE"',
+    'echo "${{ matrix.env.TITLE }} ${{ steps.x.outputs.env.TITLE }}"',
+  );
+  assert.deepEqual(rules(text), []);
+  assert.deepEqual(rules(taintedScript('eval "echo \\\\$TITLE"')), ['github-actions-script-injection:9']);
+});
+
+test('a quoted one-line run: is decoded before the eval check', () => {
+  const step = (run: string) => [
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    `        run: ${run}`,
+  ];
+  const text = runStep(...step('"eval $TITLE"'), ...step(`'eval "$TITLE"'`), ...step(`"echo 'eval $TITLE'"`));
+  assert.deepEqual(rules(text), ['github-actions-script-injection:8', 'github-actions-script-injection:11']);
+});
+
+test('an eval finding is reported at the evaluating command', () => {
+  const [finding] = checkGithubActions(workflow, taintedScript(`ash -c 'echo hi'; ash -c "$TITLE"`));
+  assert.deepEqual([finding.line, finding.column], [9, 29]);
 });
 
 test('a duplicate key does not hide the findings of the rest of the workflow', () => {

@@ -1,8 +1,8 @@
 // GitHub Actions checks for workflow files (.github/workflows/*.yml) and composite action metadata
 // (action.yml): untrusted event text expanded into scripts, pull_request_target or workflow_run
 // workflows that check out the pull request's code, and third-party actions on a mutable ref.
-import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
-import type { Document, Scalar, YAMLMap } from 'yaml';
+import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument, Scalar } from 'yaml';
+import type { Document, YAMLMap } from 'yaml';
 import type { FileFinding } from '../types/file-finding.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
@@ -21,18 +21,21 @@ const untrustedContext = new RegExp(
     String.raw`github\.event\.workflow_run\.(?:head_branch|display_title|head_repository\.(?:default_branch|description)|head_commit\.(?:message|(?:author|committer)\.(?:email|name)))`,
     String.raw`github\.head_ref`,
     // Serializing an object that holds those fields expands them too.
-    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head(?:\.repo)?)?|discussion|comment|review|review_comment|pages|commits(?:\[[^\]]*\])?|head_commit|workflow_run))?)?\s*\)`,
+    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head(?:\.repo)?)?|discussion|comment|review|review_comment|pages|commits(?:\[[^\]]*\])?|head_commit|workflow_run(?:\.(?:head_repository|head_commit))?))?)?\s*\)`,
   ]
     // A longer property name such as `github.head_ref_name` is a different, empty context.
     .map((field) => String.raw`(?:${field})(?![\w-])`)
     .join('|'),
   'gi',
 );
-// Stops at the next `${{`, so an unterminated expression cannot make the scan quadratic.
-const expression = /\$\{\{((?:[^}$]|\}(?!\})|\$(?!\{\{))*)\}\}/g;
+// Stops at the next `${{`, so an unterminated expression cannot make the scan quadratic. A `}}`
+// inside a string literal (`contains(x, '}}')`) does not end the expression. An escaped quote
+// (`'it''s'`) reads as two adjacent literals, which keeps the pattern unambiguous.
+const expression = /\$\{\{((?:'(?:[^'$]|\$(?!\{\{))*'|[^}$']|\}(?!\})|\$(?!\{\{))*)\}\}/g;
 const quotedProperty = /\[\s*'([A-Za-z_][\w-]*)'\s*\]/g;
 const stringLiteral = /'(?:[^']|'')*'/g;
-const environmentReference = /\benv\.([A-Za-z_][\w-]*)/gi;
+// Not a property of another context, such as `matrix.env.NAME`.
+const environmentReference = /(?<![.\w-])env\.([A-Za-z_][\w-]*)/gi;
 const propertyTail = /^(?:\.[\w-]+|\.\*|\[[^\]]*\])*/;
 const comparisonAfter = /^\s*(?:==|!=|<=|>=|<|>)/;
 const comparisonBefore = /(?:==|!=|<=|>=|<|>)\s*$/;
@@ -47,6 +50,8 @@ const pullRequestCode = new RegExp(
     String.raw`github\.head_ref`,
     String.raw`refs\/pull\/`,
     String.raw`pull\/\$\{\{\s*github\.event\.(?:pull_request\.)?number\s*\}\}`,
+    // The whole ref, so a branch such as `feature-pull/123/head-x` is not one.
+    String.raw`(?<![\w./-])pull\/\d+\/(?:head|merge)(?![\w./-])`,
     String.raw`github\.event\.workflow_run\.(?:head_(?:sha|branch)|head_repository\.full_name)`,
   ].join('|'),
   'i',
@@ -107,13 +112,27 @@ function stringNode(node: unknown): Scalar<string> | undefined {
 }
 
 // Action input names are case-insensitive (`Script`, `REF`).
-function inputNode(inputs: YAMLMap, name: string): Scalar<string> | undefined {
+function inputNode(inputs: YAMLMap, name: string, document: Document): StringAt | undefined {
   const item = inputs.items.find(({ key }) => isScalar(key) && String(key.value).toLowerCase() === name);
-  return stringNode(item?.value);
+  return stringAt(item?.value, document);
 }
 
-// Environment variable names (lower-cased) set from untrusted event text, mapped to that text.
-type TaintedEnvironment = Map<string, string>;
+// A step's `with:` map, also when it is an alias (`with: *inputs`), which is where its inputs are
+// then reported.
+function stepInputs(step: YAMLMap, document: Document): { inputs: YAMLMap; aliasAt?: number } | undefined {
+  const node = step.get('with', true);
+  if (!isAlias(node)) return isMap(node) ? { inputs: node } : undefined;
+  const inputs = node.resolve(document);
+  return isMap(inputs) && node.range ? { inputs, aliasAt: node.range[0] } : undefined;
+}
+
+// Environment variables set from untrusted event text, keyed by the lower-cased name that
+// case-insensitive `env.NAME` expressions use. The shell reads `$NAME` with its exact case.
+interface TaintedVariable {
+  name: string;
+  source: string;
+}
+type TaintedEnvironment = Map<string, TaintedVariable>;
 
 interface StepGroup {
   steps: YAMLMap[];
@@ -151,10 +170,10 @@ function environmentOf(node: unknown, inherited: TaintedEnvironment): TaintedEnv
   const environment = new Map(inherited);
   for (const { key, value } of node.items) {
     if (!isScalar(key)) continue;
-    const name = String(key.value).toLowerCase();
+    const name = String(key.value);
     const source = isStringScalar(value) ? untrustedSourceIn(value.value, inherited) : undefined;
-    if (source) environment.set(name, source);
-    else environment.delete(name);
+    if (source) environment.set(name.toLowerCase(), { name, source });
+    else environment.delete(name.toLowerCase());
   }
   return environment;
 }
@@ -189,31 +208,64 @@ function conditionOf(node: YAMLMap): string | undefined {
   return isScalar(condition) ? String(condition.value) : undefined;
 }
 
-// A guard only holds when nothing is ORed with it, no `!` inverts it, and it is not text inside a
-// quoted string.
+// A guard only holds when nothing is ORed with it, no `!` inverts it, no comparison on either side
+// tests it again, and it is not text inside a quoted string.
 function isTrustedCodeGuard(condition: string | undefined): boolean {
   if (condition === undefined || condition.includes('||') || negatedGroup.test(condition)) return false;
-  const literals = [...condition.matchAll(stringLiteral)].map(({ index, 0: literal }) => [
-    index,
-    index + literal.length,
-  ]);
-  return [...condition.matchAll(trustedCodeGuard)].some(
-    ({ index }) =>
-      !negationBefore.test(condition.slice(0, index)) &&
-      !literals.some(([start, end]) => index > start && index < end) &&
-      !isFunctionArgument(condition, index),
-  );
+  const quoted = quotedPositions(condition);
+  const wrapped = wrappedPositions(condition, quoted);
+  return [...condition.matchAll(trustedCodeGuard)].some(({ index, 0: guard }) => {
+    const after = index + guard.length;
+    const before = condition.slice(Math.max(0, index - lookBehind), index);
+    return (
+      !negationBefore.test(before) &&
+      !comparisonBefore.test(before) &&
+      !quoted[index] &&
+      !comparisonAfter.test(condition.slice(after, after + operandReach)) &&
+      !wrapped[index]
+    );
+  });
 }
 
-// A comparison passed to a function such as `contains(...)` no longer decides the condition itself.
-function isFunctionArgument(condition: string, index: number): boolean {
-  let depth = 0;
-  for (let position = index - 1; position >= 0; position--) {
-    if (condition[position] === ')') depth++;
-    else if (condition[position] === '(' && depth) depth--;
-    else if (condition[position] === '(' && /\w\s*$/.test(condition.slice(0, position))) return true;
+// Positions strictly inside a string literal.
+function quotedPositions(condition: string): boolean[] {
+  const quoted = Array.from({ length: condition.length }, () => false);
+  for (const { index, 0: literal } of condition.matchAll(stringLiteral))
+    quoted.fill(true, index + 1, index + literal.length - 1);
+  return quoted;
+}
+
+// Positions inside parentheses that a function call (`contains(...)`) or a comparison
+// (`(guard) == false`, `false == (guard)`) consumes: a guard there no longer decides the condition itself. The
+// parentheses are matched once, so deep nesting stays linear, and parentheses inside a string
+// literal are text.
+function wrappedPositions(condition: string, quoted: readonly boolean[]): boolean[] {
+  const parenthesis = (position: number) => (quoted[position] ? undefined : condition[position]);
+  const closeOf = new Map<number, number>();
+  const opens: number[] = [];
+  for (let position = 0; position < condition.length; position++) {
+    if (parenthesis(position) === '(') opens.push(position);
+    const open = parenthesis(position) === ')' ? opens.pop() : undefined;
+    if (open !== undefined) closeOf.set(open, position);
   }
-  return false;
+  const wrapped: boolean[] = [];
+  const consumes: boolean[] = [];
+  let consumingDepth = 0;
+  for (let position = 0; position < condition.length; position++) {
+    wrapped.push(consumingDepth > 0);
+    if (parenthesis(position) === '(') {
+      const close = closeOf.get(position);
+      const before = condition.slice(Math.max(0, position - lookBehind), position);
+      const consumed =
+        /\w\s*$/.test(before) ||
+        comparisonBefore.test(before) ||
+        close === undefined ||
+        comparisonAfter.test(condition.slice(close + 1, close + 1 + operandReach));
+      consumes.push(consumed);
+      if (consumed) consumingDepth++;
+    } else if (parenthesis(position) === ')' && consumes.length && consumes.pop()) consumingDepth--;
+  }
+  return wrapped;
 }
 
 // Job-level `uses:` calls a reusable workflow; it is pinned the same way as a step action.
@@ -226,31 +278,35 @@ function actionName(uses: string): string {
   return uses.split('@')[0].toLowerCase();
 }
 
-// A script's text, and where to report it: an alias (`run: *script`) is reported at the alias, not
-// at its anchor, which may sit in a value that is not a script, such as an `env:` entry.
-interface ScriptText {
+// A string value, and where to report it: an alias (`run: *script`, `uses: *action`) is reported at
+// the alias, not at its anchor, which may sit in a value that is not checked, such as an `env:` entry.
+interface StringAt {
   scalar: Scalar<string>;
-  reportAt?: number;
+  aliasAt?: number;
 }
 
-function scriptText(node: unknown, document: Document): ScriptText | undefined {
+function stringAt(node: unknown, document: Document): StringAt | undefined {
   if (!isAlias(node)) {
     const scalar = stringNode(node);
     return scalar && { scalar };
   }
   const scalar = stringNode(node.resolve(document));
-  return scalar && node.range ? { scalar, reportAt: node.range[0] } : undefined;
+  return scalar && node.range ? { scalar, aliasAt: node.range[0] } : undefined;
 }
 
-function scriptNodes(step: YAMLMap, document: Document): ScriptText[] {
-  const run = scriptText(step.get('run', true), document);
+function offsetOf({ scalar, aliasAt }: StringAt): number {
+  return aliasAt ?? scalar.range?.[0] ?? 0;
+}
+
+function scriptNodes(step: YAMLMap, document: Document): StringAt[] {
+  const run = stringAt(step.get('run', true), document);
   if (run) return [run];
-  const uses = stringNode(step.get('uses', true));
-  const inputs = step.get('with', true);
-  if (!uses || actionName(uses.value) !== 'actions/github-script' || !isMap(inputs)) return [];
-  const item = inputs.items.find(({ key }) => isScalar(key) && String(key.value).toLowerCase() === 'script');
-  const script = scriptText(item?.value, document);
-  return script ? [script] : [];
+  const uses = stringAt(step.get('uses', true), document);
+  const withInputs = stepInputs(step, document);
+  if (!uses || actionName(uses.scalar.value) !== 'actions/github-script' || !withInputs) return [];
+  const script = inputNode(withInputs.inputs, 'script', document);
+  if (!script) return [];
+  return [{ ...script, aliasAt: script.aliasAt ?? withInputs.aliasAt }];
 }
 
 type Report = (ruleId: string, offset: number, message: string, contextualReason?: string) => void;
@@ -286,7 +342,7 @@ function untrustedFieldIn(body: string, environment: TaintedEnvironment): Untrus
     if (!isBooleanOperand(masked, match.index, match.index + match[0].length)) return { field: match[0] };
   }
   for (const match of masked.matchAll(environmentReference)) {
-    const source = environment.get(match[1].toLowerCase());
+    const source = environment.get(match[1].toLowerCase())?.source;
     if (source && !isBooleanOperand(masked, match.index, match.index + match[0].length))
       return { field: match[0], source };
   }
@@ -308,7 +364,7 @@ function reportScriptInjections(
   source: { text: string; document: Document },
   report: Report,
 ): void {
-  for (const { scalar, reportAt } of scriptNodes(step, source.document)) {
+  for (const { scalar, aliasAt } of scriptNodes(step, source.document)) {
     // Expressions sit on one source line, so the raw scalar text keeps their positions.
     if (!scalar.range) continue;
     const [start, end] = scalar.range;
@@ -318,27 +374,129 @@ function reportScriptInjections(
       const origin = found.source ? ` (set from \`${found.source}\`)` : '';
       report(
         'github-actions-script-injection',
-        reportAt ?? start + match.index,
+        aliasAt ?? start + match.index,
         `\`\${{ ${found.field} }}\`${origin} is expanded into the script before it runs, so its author can inject commands. Pass it through \`env:\` and read the variable instead.`,
       );
+    }
+  }
+  reportEvaluatedVariables(step, environment, source.text, report);
+}
+
+// `eval echo "$TITLE"` or `bash -c "$TITLE"` parses a variable's value as shell code, so passing
+// event text through `env:` does not help when the script evaluates it. Both count only as a
+// command (`echo eval "$TITLE"` prints), with every `eval` operand and the `sh -c` script read.
+// A quoted string on one line, which runs to the line end when it is not closed there, so the
+// pattern cannot fail on a stray quote and retry at every later position.
+const quotedOnLine = String.raw`'[^'\n]*(?:'|$)|"(?:[^"\\\n]|\\(?:[^\n]|$))*(?:"|$)`;
+// A shell word; a backslash-newline is a continuation between words, not part of one.
+const shellWord = String.raw`(?:${quotedOnLine}|[^\s;&|'"\\]|\\[^\n])+`;
+// A shell and its script flag, possibly combined with others (`-c`, `-lc`, `-ec`).
+const shellWithScriptFlag = String.raw`(?:[\w./-]*\/)?(?:ba|z|da|a)?sh[ \t]+-[A-Za-z]*c`;
+// `NAME=value` assignments before the command (`MODE=1 eval "$TITLE"`). The value stops at every
+// character that starts a command, so a scan from one command start never crosses into the next.
+const commandAssignments = String.raw`(?:[A-Za-z_]\w*=[^\s;&|(){}\x60!]*[ \t]+)*`;
+// Blanks between words, including a backslash-newline continuation.
+const wordGap = String.raw`(?:[ \t]|\\\n)+`;
+// The command start is matched, not looked behind at, so a long run of blanks stays linear, and a
+// keyword needs a blank after it, so `do-do-do` is not read as one path after each `do`.
+const evaluatedCommand = new RegExp(
+  String.raw`((?:^|[;&|(){\x60!])[ \t]*|\b(?:then|do|else|if|while|until)[ \t]+)${commandAssignments}(?:eval(?:[ \t]+--)?((?:${wordGap}${shellWord})+)|${shellWithScriptFlag}${wordGap}(${shellWord}))`,
+  'gm',
+);
+// The start of a command whose quoted arguments are code rather than data.
+const evaluatorCommand = new RegExp(
+  String.raw`^[ \t]*(?:(?:then|do|else|if|while|until|!)[ \t]+)*${commandAssignments}(?:eval\b|${shellWithScriptFlag}\b)`,
+);
+// Where a new command starts; `evaluatedCommand` accepts the same characters.
+const commandSeparator = /[;&|\n(){\x60]/g;
+// An escaped character (`\$TITLE` stays text) or a variable reference.
+const variableReference = /\\[\s\S]|\$\{?([A-Za-z_]\w*)/g;
+// A quoted string anywhere in the text, running to the end when it is never closed.
+const quotedString = String.raw`'[^']*(?:'|$)|"(?:[^"\\]|\\(?:[\s\S]|$))*(?:"|$)`;
+const quotedPart = new RegExp(quotedString, 'g');
+// Quoted strings, an escaped character, a comment at the start of a word, and runs of other text,
+// so the script can be read as the shell does.
+const shellToken = new RegExp(String.raw`${quotedString}|\\(?:[\s\S]|$)|(?<!\S)#[^\n]*|[^'"#\\]+|[\s\S]`, 'g');
+
+// The script with its comments and quoted data blanked, keeping offsets: only the quoted arguments
+// of an `eval` or `sh -c` command are code. `echo 'x; eval "$TITLE"'` only prints.
+function executedShellText(script: string): string {
+  const kept: string[] = [];
+  // The first characters of the current command, enough to tell whether it is an evaluator.
+  let commandHead = '';
+  for (const [token] of script.matchAll(shellToken)) {
+    const isComment = token.startsWith('#');
+    const isQuoted = /^['"]/.test(token);
+    const part =
+      isComment || (isQuoted && !evaluatorCommand.test(commandHead)) ? token.replaceAll(/[^\n]/g, ' ') : token;
+    kept.push(part);
+    const separators = isQuoted || token.startsWith('\\') ? [] : [...part.matchAll(commandSeparator)];
+    const command = separators.length ? part.slice((separators.at(-1)?.index ?? 0) + 1) : commandHead + part;
+    // Indentation does not count toward the head, so a deeply indented `eval` is still seen.
+    commandHead = command.trimStart().slice(0, lookBehind);
+  }
+  return kept.join('');
+}
+
+// Variables the shell expands into the evaluated code: all of them in unquoted or double-quoted
+// text, and in single quotes only a leading one, which then runs as the command itself. An
+// escaped `\$NAME` reaches the evaluated code as text, which expands it as data.
+function evaluatedVariables(operands: string): string[] {
+  const code = operands.trimStart();
+  const leading = /^'\$\{?([A-Za-z_]\w*)/.exec(code)?.[1];
+  const expanded = code.replaceAll(quotedPart, (part) => (part.startsWith("'") ? '' : part));
+  const names = Array.from(expanded.matchAll(variableReference), ([, name]) => name).filter((name) => name);
+  return [...(leading ? [leading] : []), ...names];
+}
+
+// A quoted YAML `run:` is decoded first, since its quotes and escapes are YAML syntax; its findings
+// are reported at the scalar. Plain and block scripts are read in place, so offsets stay exact.
+function shellScriptOf(run: Scalar<string>, text: string): { script: string; offset?: number } {
+  const [start, end] = run.range ?? [0, 0];
+  const quoted = run.type === Scalar.QUOTE_DOUBLE || run.type === Scalar.QUOTE_SINGLE;
+  return quoted ? { script: run.value, offset: start } : { script: text.slice(start, end) };
+}
+
+function reportEvaluatedVariables(step: YAMLMap, environment: TaintedEnvironment, text: string, report: Report): void {
+  const run = stringNode(step.get('run', true));
+  if (!run?.range) return;
+  const { script, offset } = shellScriptOf(run, text);
+  for (const match of executedShellText(script).matchAll(evaluatedCommand)) {
+    const [, commandStart, operands, shellScriptText] = match;
+    for (const name of evaluatedVariables(operands ?? shellScriptText)) {
+      // Shell variable names are case-sensitive, unlike `env.NAME` in an expression.
+      const tainted = environment.get(name.toLowerCase());
+      if (tainted?.name !== name) continue;
+      report(
+        'github-actions-script-injection',
+        offset ?? run.range[0] + match.index + commandStart.length,
+        `\`$${name}\` is set from \`${tainted.source}\` and the script evaluates it as shell code, so its author can inject commands. Use the variable as data instead of passing it to eval or sh -c.`,
+      );
+      break;
     }
   }
 }
 
 // A privileged trigger runs with secrets and a write token, so checking out the pull request's own ref runs its code.
+interface CheckoutContext {
+  privilegedTrigger: string;
+  jobCondition: string | undefined;
+  codeEnvironment: CodeEnvironment;
+  document: Document;
+}
+
 function reportPullRequestCheckout(
   step: YAMLMap,
-  privilegedTrigger: string,
-  jobCondition: string | undefined,
-  codeEnvironment: CodeEnvironment,
+  { privilegedTrigger, jobCondition, codeEnvironment, document }: CheckoutContext,
   report: Report,
 ): void {
-  const uses = stringNode(step.get('uses', true));
-  const inputs = step.get('with', true);
-  if (!uses || actionName(uses.value) !== 'actions/checkout' || !isMap(inputs)) return;
+  const uses = stringAt(step.get('uses', true), document);
+  const withInputs = stepInputs(step, document);
+  if (!uses || actionName(uses.scalar.value) !== 'actions/checkout' || !withInputs) return;
   const offsets = ['ref', 'repository'].flatMap((key) => {
-    const value = inputNode(inputs, key);
-    return value?.range && pointsAtPullRequestCode(value.value, codeEnvironment) ? [value.range[0]] : [];
+    const value = inputNode(withInputs.inputs, key, document);
+    if (!value || !pointsAtPullRequestCode(value.scalar.value, codeEnvironment)) return [];
+    return [withInputs.aliasAt ?? offsetOf(value)];
   });
   if (!offsets.length) return;
   report(
@@ -387,7 +545,8 @@ function tagReason(name: string, owner: string): string | undefined {
 function checkGithubActions(file: string, text: string): FileFinding[] {
   if (!isGithubActionsFile(file)) return [];
   const lineCounter = new LineCounter();
-  // Read only the parse tree; custom tags are not expanded, and aliases are resolved only for scripts.
+  // Read only the parse tree; custom tags are not expanded, and aliases are resolved only for
+  // `on:`, scripts, `uses:` and action inputs.
   const document = parseDocument(text, { lineCounter, prettyErrors: false });
   if (document.errors.some(({ code }) => !tolerableErrors.has(code)) || !isMap(document.contents)) return [];
   const root = document.contents;
@@ -396,7 +555,8 @@ function checkGithubActions(file: string, text: string): FileFinding[] {
     const { line, col } = lineCounter.linePos(offset);
     findings.push({ ruleId, line, column: col, message, ...(contextualReason && { contextualReason }) });
   }
-  const triggers = triggersOf(root.get('on', true));
+  const on = root.get('on', true);
+  const triggers = triggersOf(isAlias(on) ? on.resolve(document) : on);
   const privilegedTrigger = triggers.find((trigger) => privilegedTriggers.includes(trigger));
   const groups = stepGroups(root);
   for (const { steps, environment, codeEnvironment, condition } of groups) {
@@ -404,13 +564,17 @@ function checkGithubActions(file: string, text: string): FileFinding[] {
       reportScriptInjections(step, environmentOf(step.get('env', true), environment), { text, document }, report);
       if (!privilegedTrigger) continue;
       const stepCodeEnvironment = codeEnvironmentOf(step.get('env', true), codeEnvironment);
-      reportPullRequestCheckout(step, privilegedTrigger, condition, stepCodeEnvironment, report);
+      reportPullRequestCheckout(
+        step,
+        { privilegedTrigger, jobCondition: condition, codeEnvironment: stepCodeEnvironment, document },
+        report,
+      );
     }
   }
   const steps = groups.flatMap((group) => group.steps);
   for (const node of [...steps.map((step) => step.get('uses', true)), ...jobUses(root)]) {
-    const uses = stringNode(node);
-    if (uses?.range) reportUnpinnedUse(uses.value.trim(), uses.range[0], report);
+    const uses = stringAt(node, document);
+    if (uses) reportUnpinnedUse(uses.scalar.value.trim(), offsetOf(uses), report);
   }
   return findings.sort((first, second) => first.line - second.line || (first.column ?? 0) - (second.column ?? 0));
 }
