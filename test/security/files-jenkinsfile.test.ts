@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { checkJenkinsfile, isJenkinsfile } from '../../lib/security/files/jenkinsfile.js';
+import { scanProjectFiles } from '../../lib/security/files/index.js';
+import { tempProject } from '../shared/temp-project.js';
+
+function rules(text: string) {
+  return checkJenkinsfile(text).map(({ ruleId, line }) => `${ruleId}:${line}`);
+}
+
+test('Jenkinsfile names are recognised', () => {
+  for (const file of ['Jenkinsfile', 'ci/Jenkinsfile.release', 'deploy.jenkinsfile', 'jobs\\nightly.Jenkinsfile'])
+    assert.ok(isJenkinsfile(file), file);
+  for (const file of ['Jenkinsfile-notes.md', 'jenkins.groovy', 'README.jenkinsfile.md'])
+    assert.ok(!isJenkinsfile(file), file);
+});
+
+test('branch names, pull request fields and build parameters in GString shell steps are reported', () => {
+  const text = [
+    'pipeline {',
+    '  agent any',
+    '  stages {',
+    "    stage('Build') {",
+    '      steps {',
+    '        sh "git checkout ${env.BRANCH_NAME}"',
+    '        sh(script: "echo $CHANGE_TITLE", label: "title")',
+    '        bat "deploy.cmd ${params.TARGET}"',
+    '        sh """',
+    '          echo building',
+    '          ./notify.sh "${env.CHANGE_BRANCH}"',
+    '        """',
+    '        powershell(returnStdout: true, script: "Write-Output ${params[\'NOTE\']}")',
+    '        sh script: "git tag ${TAG_NAME}"',
+    '      }',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(rules(text), [
+    'jenkinsfile-script-injection:6',
+    'jenkinsfile-script-injection:7',
+    'jenkinsfile-script-injection:8',
+    'jenkinsfile-script-injection:11',
+    'jenkinsfile-script-injection:13',
+    'jenkinsfile-script-injection:14',
+  ]);
+  assert.match(checkJenkinsfile(text)[0].message, /env\.BRANCH_NAME/);
+});
+
+test('single quotes, escaped dollars, labels, trusted values and constrained parameters pass', () => {
+  const text = [
+    'pipeline {',
+    '  parameters {',
+    "    booleanParam(name: 'DRY_RUN', defaultValue: true)",
+    "    choice(choices: ['dev', 'prod'], name: 'ENVIRONMENT')",
+    "    string(name: 'VERSION')",
+    '  }',
+    '  stages {',
+    "    stage('Build') {",
+    '      steps {',
+    '        sh \'git checkout "$BRANCH_NAME"\'',
+    "        sh '''",
+    '          echo "${CHANGE_TITLE}"',
+    "        '''",
+    '        sh "git checkout \\${BRANCH_NAME}"',
+    '        sh(label: "Deploy ${params.VERSION}", script: \'./deploy.sh "$VERSION"\')',
+    '        sh "make build NUMBER=${env.BUILD_NUMBER} COMMIT=${GIT_COMMIT}"',
+    '        sh "./deploy.sh --dry-run=${params.DRY_RUN} --env=${params.ENVIRONMENT}"',
+    "        sh \"echo ${env.BRANCH_NAME == 'main' ? 'release' : 'snapshot'}\"",
+    '        echo "Building ${env.BRANCH_NAME}"',
+    '        // sh "git checkout ${env.BRANCH_NAME}"',
+    '        script { def sh = "x ${params.VERSION}" }',
+    '      }',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(rules(text), []);
+});
+
+test('credentials interpolated by Groovy inside withCredentials are reported', () => {
+  const text = [
+    'node {',
+    "  withCredentials([usernamePassword(credentialsId: 'repo', usernameVariable: 'USER', passwordVariable: 'PASS'),",
+    "                   string(credentialsId: 'token', variable: 'TOKEN'),",
+    "                   file(credentialsId: 'kubeconfig', variable: 'KUBECONFIG')]) {",
+    '    sh "curl -u ${USER}:${PASS} https://repo.example.com"',
+    '    sh "curl -H \'Authorization: Bearer $TOKEN\' https://api.example.com"',
+    '    sh "kubectl --kubeconfig ${KUBECONFIG} get pods"',
+    "    sh 'curl -u $USER:$PASS https://repo.example.com'",
+    '  }',
+    '  sh "echo ${PASS}"',
+    '}',
+  ].join('\n');
+  assert.deepEqual(rules(text), ['jenkinsfile-credential-interpolation:5', 'jenkinsfile-credential-interpolation:6']);
+  assert.match(checkJenkinsfile(text)[0].message, /credential PASS/);
+});
+
+test('credentials bound in a declarative environment block are reported within its stage', () => {
+  const text = [
+    'pipeline {',
+    '  stages {',
+    "    stage('Publish') {",
+    '      environment {',
+    "        NPM = credentials('npm-token')",
+    "        REGISTRY = credentials('registry-login')",
+    '      }',
+    '      steps {',
+    '        sh "npm publish --token ${NPM}"',
+    '        sh "docker login -p $REGISTRY_PSW -u $REGISTRY_USR"',
+    "        sh 'npm publish --token $NPM'",
+    '      }',
+    '    }',
+    "    stage('Other') {",
+    '      steps { sh "echo ${NPM}" }',
+    '    }',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(rules(text), ['jenkinsfile-credential-interpolation:9', 'jenkinsfile-credential-interpolation:10']);
+});
+
+test('the scanner stays linear on adversarial input', () => {
+  const inputs = [
+    'sh "${'.repeat(100_000),
+    'sh "' + '$a.'.repeat(100_000),
+    'withCredentials(['.repeat(50_000),
+    'environment {'.repeat(50_000),
+    "booleanParam(name: 'X'".repeat(50_000),
+    '/*'.repeat(100_000),
+  ];
+  for (const input of inputs) {
+    const started = performance.now();
+    checkJenkinsfile(input);
+    assert.ok(performance.now() - started < 1000, input.slice(0, 20));
+  }
+});
+
+test('the project scan reads Jenkinsfiles and reports them with Groovy examples', (context) => {
+  const root = tempProject(context, { Jenkinsfile: 'node {\n  sh "git checkout ${env.BRANCH_NAME}"\n}\n' });
+  const finding = scanProjectFiles([root]).findings.find(({ ruleId }) => ruleId === 'jenkinsfile-script-injection');
+  assert.equal(finding?.line, 2);
+  assert.equal(Reflect.get(Object(finding?.example), 'language'), 'groovy');
+});

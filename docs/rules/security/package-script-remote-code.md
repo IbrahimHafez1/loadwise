@@ -1,0 +1,31 @@
+---
+id: package-script-remote-code
+title: package-script-remote-code
+description: "A package.json install lifecycle script downloads code and runs it, for example `curl ... | sh`."
+checker: security
+group: "Rules"
+impact: high
+fixable: manual
+---
+
+## What it flags
+
+A `package.json` install lifecycle script (`preinstall`, `install`, `postinstall`, `preprepare`, `prepare`, `postprepare`), or a script it starts with `npm run`, `pnpm`, `yarn` or `bun run`, that downloads code and runs it in the same step: `curl ... | sh`, `wget -qO- ... | sudo bash`, `iwr ... | iex`, `node -e "$(curl ...)"`, `eval "$(curl ...)"` and `bash <(curl ...)`. The code runs on every machine that installs the project, with no checksum or pinned version, so whoever controls the URL or the network path controls those machines. [npm docs: scripts](https://docs.npmjs.com/cli/using-npm/scripts)
+
+Not reported: downloads saved to a file, data piped into a script file (`curl ... | node print.js`) or an archive tool, and scripts that do not run on install.
+
+```json
+"postinstall": "node scripts/install-binary.js"
+```
+
+No automatic fix: a human decides.
+
+## Configuration
+
+Set the rule to `"off"` in `loadwise.config.json` to drop its findings:
+
+```json
+{
+  "rules": { "package-script-remote-code": "off" }
+}
+```

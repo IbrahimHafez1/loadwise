@@ -25,12 +25,20 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 
 - [`angular-bypass-security-trust`](/rules/security/angular-bypass-security-trust) (high): DomSanitizer.bypassSecurityTrust\* is called on a dynamic value, which turns off Angular's built-in sanitization.
 - [`auth-route-without-rate-limit`](/rules/security/auth-route-without-rate-limit) (medium): A login, signup or password-reset route has no rate limiter.
+- [`azure-pipelines-script-injection`](/rules/security/azure-pipelines-script-injection) (high): An Azure Pipelines script pastes a commit message or branch name into its text with a $(...) macro.
 - [`bcrypt-low-cost`](/rules/security/bcrypt-low-cost) (medium): A bcrypt password hash uses a work factor below the recommended minimum.
+- [`bitbucket-pipelines-script-injection`](/rules/security/bitbucket-pipelines-script-injection) (high): A Bitbucket Pipelines script passes the branch name to eval or inline code, which parses it as commands.
+- [`bitbucket-pipelines-unpinned-image`](/rules/security/bitbucket-pipelines-unpinned-image) (low): A Bitbucket Pipelines build image has no version tag or uses :latest.
+- [`circleci-script-injection`](/rules/security/circleci-script-injection) (high): A CircleCI run command pastes a branch name or commit text into its text, or passes it to eval or inline code.
+- [`circleci-unpinned-image`](/rules/security/circleci-unpinned-image) (low): A CircleCI Docker executor image has no version tag or uses :latest.
+- [`circleci-unpinned-orb`](/rules/security/circleci-unpinned-orb) (medium): A CircleCI orb is used at the moving @volatile or a dev: version.
 - [`client-env-secret-exposed`](/rules/security/client-env-secret-exposed) (critical): A secret-named env variable is read under a browser prefix (NEXT_PUBLIC\_, VITE\_, REACT_APP\_...), so the build ships it to every visitor.
 - [`code-injection`](/rules/security/code-injection) (critical): Request-controlled input becomes source code evaluated by the application.
 - [`command-injection`](/rules/security/command-injection) (critical): Request-controlled input reaches a shell command string.
 - [`committed-secret`](/rules/security/committed-secret) (critical): A tracked file contains a value that appears to be a credential.
 - [`compose-hardcoded-secret`](/rules/security/compose-hardcoded-secret) (high): A Docker Compose service supplies a secret as a literal environment value.
+- [`config-cors-credentials-any-origin`](/rules/security/config-cors-credentials-any-origin) (medium): A web server or hosting config sends Access-Control-Allow-Credentials: true with a wildcard or echoed request origin.
+- [`config-unsafe-security-header`](/rules/security/config-unsafe-security-header) (low): A web server or hosting config sets a security header to a value that disables it, such as X-Frame-Options: ALLOWALL or CSP 'unsafe-eval'.
 - [`cookie-missing-security-flags`](/rules/security/cookie-missing-security-flags) (high): A sensitive cookie is set without the expected security attributes.
 - [`cors-credentials-any-origin`](/rules/security/cors-credentials-any-origin) (high): A credentialed CORS response allows arbitrary origins.
 - [`cors-origin-regex-unanchored`](/rules/security/cors-origin-regex-unanchored) (medium): A CORS origin regex also accepts look-alike hosts.
@@ -48,13 +56,19 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`express-cookie-auth-missing-csrf`](/rules/security/express-cookie-auth-missing-csrf) (high): Cookie-based session or auth is paired with state-changing routes without CSRF protection or `sameSite: "strict"`.
 - [`express-missing-helmet`](/rules/security/express-missing-helmet) (low): The Express or NestJS server starts without helmet security headers middleware (contextual: a proxy may set them).
 - [`frontend-storage-secret-token`](/rules/security/frontend-storage-secret-token) (medium): A token, JWT, password or API key is stored in localStorage or sessionStorage, readable by any script on the page.
+- [`gitlab-ci-script-injection`](/rules/security/gitlab-ci-script-injection) (high): A GitLab CI script passes commit, merge request or branch text to eval or inline code, which parses it as commands.
+- [`gitlab-ci-unpinned-image`](/rules/security/gitlab-ci-unpinned-image) (low): A GitLab CI job image has no version tag or uses :latest.
+- [`gitlab-ci-unpinned-include`](/rules/security/gitlab-ci-unpinned-include) (medium): A GitLab CI include loads another project, a remote URL or a component from a moving branch or version.
 - [`graphql-batching-unbounded`](/rules/security/graphql-batching-unbounded) (medium): GraphQL query batching is enabled without a batch size, query depth, or cost/complexity limit.
 - [`graphql-introspection-enabled`](/rules/security/graphql-introspection-enabled) (medium): A GraphQL server explicitly enables schema introspection.
 - [`graphql-query-depth-unbounded`](/rules/security/graphql-query-depth-unbounded) (medium): A GraphQL server accepts queries of any depth.
 - [`hardcoded-secret`](/rules/security/hardcoded-secret) (critical): The source supplies a literal credential or cryptographic secret.
+- [`hosting-redirect-external-wildcard`](/rules/security/hosting-redirect-external-wildcard) (medium): A vercel.json, netlify.toml or \_redirects redirect takes its destination host from the request path (open redirect).
 - [`insecure-cipher`](/rules/security/insecure-cipher) (medium): A cryptographic operation selects an insecure cipher or mode.
 - [`insecure-deserialization`](/rules/security/insecure-deserialization) (critical): Request data is deserialized by a library that can rebuild and run functions from it.
 - [`insecure-random-for-secret`](/rules/security/insecure-random-for-secret) (high): A sensitive token or secret uses a non-cryptographic random source.
+- [`jenkinsfile-credential-interpolation`](/rules/security/jenkinsfile-credential-interpolation) (medium): A Jenkinsfile shell step interpolates a bound credential with a Groovy double-quoted string.
+- [`jenkinsfile-script-injection`](/rules/security/jenkinsfile-script-injection) (high): A Jenkinsfile shell step interpolates a branch name, pull request field or build parameter into its script.
 - [`js-yaml-unsafe-schema`](/rules/security/js-yaml-unsafe-schema) (high): A resolved js-yaml loader enables JavaScript-specific YAML constructors.
 - [`jsx-javascript-url`](/rules/security/jsx-javascript-url) (high): In React 18 and older or Preact, a URL search parameter or location hash starts a JSX href, action or iframe src (javascript: XSS).
 - [`jwt-decode-for-auth`](/rules/security/jwt-decode-for-auth) (high): Authentication uses decoded JWT claims without verifying the token signature.
@@ -70,8 +84,11 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`mysql-dynamic-query-text`](/rules/security/mysql-dynamic-query-text) (critical): Dynamic SQL text reaches a MySQL client without parameter binding.
 - [`nest-validation-without-whitelist`](/rules/security/nest-validation-without-whitelist) (medium): A NestJS ValidationPipe permits properties outside the validated DTO.
 - [`next-image-any-remote-host`](/rules/security/next-image-any-remote-host) (medium): A Next.js images.remotePatterns entry sets hostname '\*\*', so the image optimizer fetches and serves any host (open proxy).
+- [`nginx-proxy-pass-request-host`](/rules/security/nginx-proxy-pass-request-host) (high): An Nginx proxy_pass takes its upstream host from a client-sent value such as $http_host or a query argument.
 - [`nosql-operator-injection`](/rules/security/nosql-operator-injection) (high): Request data can introduce query operators into a NoSQL filter.
 - [`open-redirect`](/rules/security/open-redirect) (medium): An HTTP redirect destination is controlled by request data.
+- [`package-script-remote-code`](/rules/security/package-script-remote-code) (high): A package.json install lifecycle script downloads code and runs it, for example `curl ... | sh`.
+- [`package-script-tls-verification-disabled`](/rules/security/package-script-tls-verification-disabled) (medium): A package.json script turns off TLS certificate verification, for example NODE_TLS_REJECT_UNAUTHORIZED=0 or strict-ssl false.
 - [`password-hash-in-response`](/rules/security/password-hash-in-response) (high): A response returns a user record that still holds its password hash.
 - [`path-traversal`](/rules/security/path-traversal) (high): Request data controls a filesystem path without a recognized containment check.
 - [`pg-dynamic-query-text`](/rules/security/pg-dynamic-query-text) (medium): Dynamic SQL text reaches the PostgreSQL client without parameter binding.
@@ -97,6 +114,11 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`template-autoescape-disabled`](/rules/security/template-autoescape-disabled) (medium): A template engine is configured to render values without HTML escaping.
 - [`template-injection`](/rules/security/template-injection) (critical): Request data is interpreted as template source rather than a template value.
 - [`template-raw-html-binding`](/rules/security/template-raw-html-binding) (medium): A Vue or Svelte template inserts a dynamic value as raw HTML.
+- [`terraform-admin-port-open-to-world`](/rules/security/terraform-admin-port-open-to-world) (high): A Terraform firewall rule opens an SSH, RDP or database port to every internet address.
+- [`terraform-database-publicly-accessible`](/rules/security/terraform-database-publicly-accessible) (high): A Terraform database is reachable from the public internet.
+- [`terraform-hardcoded-credential`](/rules/security/terraform-hardcoded-credential) (high): A Terraform provider, resource or module sets a credential to a literal value.
+- [`terraform-storage-bucket-public`](/rules/security/terraform-storage-bucket-public) (high): A Terraform storage bucket or container grants anonymous public access.
+- [`terraform-storage-encryption-disabled`](/rules/security/terraform-storage-encryption-disabled) (medium): A Terraform resource explicitly turns off encryption at rest.
 - [`tls-verification-disabled`](/rules/security/tls-verification-disabled) (high): A TLS client skips certificate or server hostname verification.
 - [`trust-boundary-violation`](/rules/security/trust-boundary-violation) (medium): Request data is stored in application-wide state that later requests trust.
 - [`typeorm-dynamic-query-text`](/rules/security/typeorm-dynamic-query-text) (critical): A dynamic SQL fragment reaches TypeORM without parameter binding.
@@ -105,6 +127,9 @@ It accepts the source-check flags of `loadwise perf`, including `--format`, `--m
 - [`vue-v-html-unsanitized`](/rules/security/vue-v-html-unsanitized) (high): A Vue render function binds unsanitized dynamic HTML to innerHTML.
 - [`weak-hash`](/rules/security/weak-hash) (medium): A request credential is hashed with MD5 or SHA-1.
 - [`weak-password-hash`](/rules/security/weak-password-hash) (high): A password is hashed with an algorithm unsuitable for password storage.
+- [`web-server-directory-listing`](/rules/security/web-server-directory-listing) (medium): An Nginx or Apache config turns on directory listing (autoindex on or Options Indexes).
+- [`web-server-legacy-tls`](/rules/security/web-server-legacy-tls) (medium): An Nginx or Apache config enables SSLv3, TLSv1 or TLSv1.1.
+- [`web-server-version-exposed`](/rules/security/web-server-version-exposed) (low): An Nginx or Apache config explicitly adds the server version to response headers.
 - [`webhook-body-without-verification`](/rules/security/webhook-body-without-verification) (high): A Stripe webhook writes request-body data before visible signature verification.
 - [`xml-external-entities`](/rules/security/xml-external-entities) (medium): An XML parser allows processing of external entities.
 - [`xpath-injection`](/rules/security/xpath-injection) (high): Request data is concatenated into an XPath expression.
