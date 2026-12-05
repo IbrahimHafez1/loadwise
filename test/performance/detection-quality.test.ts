@@ -116,3 +116,22 @@ test('JSON.stringify passed to an injected write sink is per-item output', () =>
   ].join('\n');
   assert.deepEqual(linesOf(lint(source), 'json-stringify-in-loop'), [4]);
 });
+
+test('JSON.stringify passed to a local write or push helper is per-item output only when the helper writes it', () => {
+  const source = [
+    "import { createWriteStream } from 'node:fs';",
+    "const out = createWriteStream('rows.ndjson');",
+    'const seen = new Set<string>();',
+    'function write(line: string) {',
+    '  out.write(line);',
+    '}',
+    'const push = (value: string) => seen.add(value);',
+    'export function writeRows(rows: { payload: object }[]) {',
+    '  for (const row of rows) {',
+    "    write(JSON.stringify(row.payload) + '\\n');",
+    '    push(JSON.stringify(row.payload));',
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(linesOf(lint(source), 'json-stringify-in-loop'), [11]);
+});

@@ -250,6 +250,38 @@ test('an awaited dynamic import destructured by name uses only those exports', a
   );
 });
 
+test('a destructured dynamic import uses every export when the exported then reads this', async () => {
+  const findings = await scanProject({
+    'package.json': '{"main":"src/index.ts"}',
+    'src/index.ts': [
+      'export async function run() {',
+      '  const { area } = await import("./math");',
+      '  const { size } = await import("./renamed");',
+      '  const { width } = await import("./nested");',
+      '  return [area, size, width];',
+      '}',
+    ].join('\n'),
+    'src/math.ts':
+      'export const area = 1;\nexport const helper = 2;\nexport function then(resolve) { resolve({ area: this.helper }); }',
+    'src/renamed.ts': [
+      'export const size = 1;',
+      'export const scale = 2;',
+      'const settle = function (resolve) { resolve(this.scale); };',
+      'export { settle as then };',
+    ].join('\n'),
+    // `this` inside the nested function is not the namespace, so `depth` stays unused.
+    'src/nested.ts': [
+      'export const width = 1;',
+      'export const depth = 2;',
+      'export function then(resolve) { resolve([1].map(function () { return this; })); }',
+    ].join('\n'),
+  });
+  assert.deepEqual(
+    findings.map((finding) => `${finding.file} ${finding.message.match(/`(\w+)`/)?.[1]}`),
+    ['src/nested.ts depth'],
+  );
+});
+
 test('literal import.meta.url module URLs are referenced without consuming their exports', async () => {
   const findings = await scanProject({
     'package.json': '{"main":"src/index.ts"}',
