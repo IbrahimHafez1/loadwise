@@ -82,13 +82,19 @@ test('indexOf used as a membership test in a loop is reported like includes', ()
     // Positions and string searches have no Set equivalent.
     '  return rows.map((row) => [order.indexOf(row.id), names.indexOf(row.id) !== -1, order.indexOf(row.id, 1) !== -1]);',
     '}',
+    'export function numeric(rows: number[], ids: number[]) {',
+    '  return rows.filter((row) => ids.indexOf(row) !== -1);',
+    '}',
   ].join('\n');
   const findings = lint(source).filter((finding) => finding.ruleId === 'array-repeated-membership');
   assert.deepEqual(
     findings.map((finding) => finding.line),
-    [4, 5, 6],
+    [4, 5, 6, 14],
   );
   assert.match(findings[0].message, /Each indexOf\(\) can rescan this array/);
+  // A string is never NaN, so only the numeric search mentions it.
+  assert.doesNotMatch(findings[0].message, /NaN/);
+  assert.match(findings[3].message, /Unlike indexOf\(\), a Set also finds NaN\.$/);
 });
 
 test('JSON.stringify passed to an injected write sink is per-item output', () => {

@@ -258,12 +258,27 @@ function callersOf(functionNode: SignatureDeclaration, program: ProgramAdapter):
   return findCallers(functionNode, program).calls;
 }
 
+// Calls are indexed by the declared name, so a default export or an `f as g` import or re-export
+// anywhere in the project hides the calls made through the new name.
+function mayBeRenamed(declaration: NamedFunctionDeclaration, program: ProgramAdapter): boolean {
+  if (ts.isFunctionDeclaration(declaration) && ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Default)
+    return true;
+  const nameNode = declaration.name;
+  const name = nameNode && 'text' in nameNode ? nameNode.text : undefined;
+  if (name === undefined) return true;
+  const escaped = name.replaceAll('$', '\\$');
+  const renamed = new RegExp(`(?<![\\w$])${escaped}\\s+as(?![\\w$])|export\\s+default\\s+${escaped}(?![\\w$])`);
+  return projectSources(program).some((source) => source.text.includes(name) && renamed.test(source.text));
+}
+
 // Every call to a named project function outside tests, or undefined when the search cannot vouch
-// for all of them: a common name, too many call sites, or a same-named call the checker cannot resolve.
-// References that are not calls (a function passed as a callback) are not seen.
+// for all of them: a common name, too many call sites, a same-named call the checker cannot resolve,
+// or a rename that hides calls. References that are not calls (a function passed as a callback) are not seen.
 function allProjectCallers(functionNode: SignatureDeclaration, program: ProgramAdapter): CallExpression[] | undefined {
   const search = findCallers(functionNode, program);
-  return search.complete ? search.calls : undefined;
+  const declaration = declarationOf(functionNode);
+  if (!search.complete || !declaration || mayBeRenamed(declaration, program)) return;
+  return search.calls;
 }
 
 // Request when a project function is called, within a few hops, from a request handler; otherwise

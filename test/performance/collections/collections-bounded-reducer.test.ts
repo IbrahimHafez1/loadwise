@@ -262,4 +262,16 @@ test('a reducer over a parameter is contextual only when every project caller pa
     [5, false],
     [8, false],
   ]);
+  const renamed = {
+    ...files,
+    'renamed.ts': [
+      "import { optionKeys as keysOf } from './main';",
+      'export function fromRequest(names: string[]) { return keysOf({}, names); }',
+    ].join('\n'),
+  };
+  assert.deepEqual(reducerContexts(source, renamed), [
+    [2, false],
+    [5, false],
+    [8, false],
+  ]);
 });
