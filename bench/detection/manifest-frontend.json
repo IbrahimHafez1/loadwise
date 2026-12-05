@@ -8,6 +8,23 @@
       "projects": ["detection-frontend-next", "detection-frontend-next-data"]
     },
     {
+      "ruleId": "frontend-render-blocking-script",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-frontend-next-data"]
+    },
+    {
+      "ruleId": "react-unthrottled-input-fetch",
+      "pillar": "perf",
+      "projects": ["detection-frontend-react-input"]
+    },
+    {
+      "ruleId": "angular-template-method-call",
+      "pillar": "perf",
+      "projects": ["detection-frontend-angular-templates"]
+    },
+    { "ruleId": "vue-v-if-with-v-for", "pillar": "perf", "projects": ["detection-frontend-vue-templates"] },
+    {
       "ruleId": "frontend-barrel-heavy-import",
       "pillar": "perf",
       "highImpact": true,
