@@ -1,0 +1,34 @@
+{
+  "description": "Security rules for the per-rule detection-quality set. Same marker format as manifest.json; projects live under bench/recall/cases/detection-sec-*.",
+  "rules": [
+    {
+      "ruleId": "mysql-dynamic-query-text",
+      "pillar": "sec",
+      "highImpact": true,
+      "projects": ["detection-sec-injection"]
+    },
+    { "ruleId": "pg-dynamic-query-text", "pillar": "sec", "highImpact": true, "projects": ["detection-sec-injection"] },
+    { "ruleId": "command-injection", "pillar": "sec", "highImpact": true, "projects": ["detection-sec-injection"] },
+    {
+      "ruleId": "nosql-operator-injection",
+      "pillar": "sec",
+      "highImpact": true,
+      "projects": ["detection-sec-injection"]
+    },
+    { "ruleId": "path-traversal", "pillar": "sec", "highImpact": true, "projects": ["detection-sec-requests"] },
+    { "ruleId": "ssrf-request-url", "pillar": "sec", "highImpact": true, "projects": ["detection-sec-requests"] },
+    { "ruleId": "hardcoded-secret", "pillar": "sec", "highImpact": true, "projects": ["detection-sec-auth"] },
+    { "ruleId": "weak-password-hash", "pillar": "sec", "highImpact": true, "projects": ["detection-sec-auth"] },
+    {
+      "ruleId": "jwt-verify-without-algorithms",
+      "pillar": "sec",
+      "highImpact": true,
+      "projects": ["detection-sec-auth"]
+    },
+    { "ruleId": "dom-xss-sink", "pillar": "sec", "highImpact": true, "projects": ["detection-sec-web"] },
+    { "ruleId": "prototype-pollution", "pillar": "sec", "highImpact": true, "projects": ["detection-sec-web"] },
+    { "ruleId": "open-redirect", "pillar": "sec", "projects": ["detection-sec-requests"] },
+    { "ruleId": "react-dangerously-set-inner-html", "pillar": "sec", "projects": ["detection-sec-web"] },
+    { "ruleId": "reflected-xss-response", "pillar": "sec", "projects": ["detection-sec-web"] }
+  ]
+}

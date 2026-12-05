@@ -45,7 +45,7 @@ own modules           lib/shared/reporting/pillars.ts
 
 ## Scan cache
 
-`lib/shared/analysis/scan-cache.ts` caches each checker run's result, keyed by a SHA-256 hash of the Loadwise version, the arguments, the Git-tracked inputs, configs and installs. Entries live under the user cache directory, or `LOADWISE_SCAN_CACHE_ROOT` when it is an absolute path, and `scan-cache-storage.ts` reads and writes them. Before using a directory or an entry, `trustedCacheDirectory` and `trustedCacheEntry` check symlinks and hard-link count, and on POSIX systems also ownership and permissions. On Windows, `process.getuid` is unavailable, so the ownership and permission checks are skipped.
+`lib/shared/analysis/scan-cache.ts` caches each checker run's result, keyed by a SHA-256 hash of the Loadwise version, the arguments, the Git-tracked inputs, configs and installs. Entries live under the user cache directory, or `LOADWISE_SCAN_CACHE_ROOT` when it is an absolute path, and `scan-cache-storage.ts` reads and writes them. Before using a directory or an entry, `trustedCacheDirectory` and `trustedCacheEntry` check symlinks and hard-link count, and on POSIX systems also ownership and permissions. Windows has no owner or mode bits in `fs.Stats`, so there the resolved cache directory must instead lie inside the user's profile or `LOCALAPPDATA`; otherwise the run is uncached.
 
 ## Changed-line mode
 

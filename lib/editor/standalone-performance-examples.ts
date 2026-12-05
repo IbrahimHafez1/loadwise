@@ -214,6 +214,12 @@ const standaloneExamples: Record<string, FixExample> = {
     code: "import debounce from 'lodash/debounce';",
     note: 'Import subpaths.',
   },
+  'frontend-navigation-without-link': {
+    language: 'tsx',
+    before: "<div onClick={() => router.push('/pricing')}>Pricing</div>",
+    code: '<Link href="/pricing">Pricing</Link>',
+    note: 'Link from next/link (or react-router) renders an <a href> that crawlers follow and users can open in a new tab.',
+  },
   'guard-query-per-request': {
     language: 'javascript',
     before: 'async function canActivate(context) {\n  const user = await this.users.findOne({ where: { id } });\n}',
@@ -398,6 +404,25 @@ const standaloneExamples: Record<string, FixExample> = {
     before: 'const doc = await User.findById(id); return doc.toObject();',
     code: 'return await User.findById(id).lean();',
     note: 'Using .lean() returns a plain JavaScript object directly without hydrating a Mongoose Document.',
+  },
+  'next-client-fetched-page-content': {
+    language: 'tsx',
+    before:
+      "'use client';\nexport default function Page() {\n  const [posts, setPosts] = useState([]);\n  useEffect(() => { fetch('/api/posts').then((r) => r.json()).then(setPosts); }, []);\n  return <PostList posts={posts} />;\n}",
+    code: 'export default async function Page() {\n  const posts = await getPosts();\n  return <PostList posts={posts} />;\n}',
+    note: 'Fetch on the server so the content is in the HTML; keep interactive parts in a client child component.',
+  },
+  'next-missing-route-metadata': {
+    language: 'tsx',
+    before: 'export default function Page() {\n  return <Pricing />;\n}',
+    code: "export const metadata = { title: 'Pricing', description: 'Plans for teams of every size.' };\n\nexport default function Page() {\n  return <Pricing />;\n}",
+    note: 'Or set title.template and a default description once in app/layout.tsx.',
+  },
+  'next-sitewide-noindex': {
+    language: 'tsx',
+    before: 'export const metadata = { robots: { index: false } };',
+    code: "export const metadata = {\n  robots: process.env.VERCEL_ENV === 'production' ? undefined : { index: false },\n};",
+    note: 'Keep preview and staging deploys out of search without hiding production.',
   },
   'notification-send-in-loop': {
     language: 'javascript',

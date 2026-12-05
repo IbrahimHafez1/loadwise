@@ -63,6 +63,7 @@
                   "rules/performance/external-call-in-transaction",
                   "rules/performance/filter-for-existence",
                   "rules/performance/frontend-barrel-heavy-import",
+                  "rules/performance/frontend-navigation-without-link",
                   "rules/performance/graphql-n-plus-one-resolver",
                   "rules/performance/heavy-media-in-request-handler",
                   "rules/performance/js-fixed-regexp-in-loop",
@@ -74,6 +75,9 @@
                   "rules/performance/loop-copy-accumulator",
                   "rules/performance/mongoose-hydrate-for-to-object",
                   "rules/performance/mongoose-missing-lean",
+                  "rules/performance/next-client-fetched-page-content",
+                  "rules/performance/next-missing-route-metadata",
+                  "rules/performance/next-sitewide-noindex",
                   "rules/performance/node-event-listener-leak",
                   "rules/performance/node-sync-compression-in-async",
                   "rules/performance/node-sync-crypto-in-async",
@@ -1077,6 +1081,10 @@
       "destination": "/rules/performance/frontend-barrel-heavy-import"
     },
     {
+      "source": "/rules/frontend-navigation-without-link",
+      "destination": "/rules/performance/frontend-navigation-without-link"
+    },
+    {
       "source": "/rules/frontend-storage-secret-token",
       "destination": "/rules/security/frontend-storage-secret-token"
     },
@@ -1485,8 +1493,16 @@
       "destination": "/rules/security/nest-validation-without-whitelist"
     },
     {
+      "source": "/rules/next-client-fetched-page-content",
+      "destination": "/rules/performance/next-client-fetched-page-content"
+    },
+    {
       "source": "/rules/next-image-any-remote-host",
       "destination": "/rules/security/next-image-any-remote-host"
+    },
+    {
+      "source": "/rules/next-missing-route-metadata",
+      "destination": "/rules/performance/next-missing-route-metadata"
     },
     {
       "source": "/rules/next-server-env-in-client",
@@ -1495,6 +1511,10 @@
     {
       "source": "/rules/next-server-fetch-waterfall",
       "destination": "/rules/performance/next-server-fetch-waterfall"
+    },
+    {
+      "source": "/rules/next-sitewide-noindex",
+      "destination": "/rules/performance/next-sitewide-noindex"
     },
     {
       "source": "/rules/nginx-proxy-pass-request-host",
