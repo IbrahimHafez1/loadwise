@@ -307,6 +307,13 @@ test('npm install in shell blocks, after negation, quoted assignments, sh -c or 
     'RUN ["/bin/sh", "-c", "npm install --omit=dev", "installer"]',
     'RUN ["sh", "-c", "npm install", "installer"]',
     'RUN FOO="text --no-package-lock" npm install',
+    'RUN sh -c "cd /app && npm install"',
+    'RUN bash -lc "npm install"',
+    'RUN sh -ec "npm install"',
+    'RUN ["bash", "-lc", "npm install"]',
+    'RUN zsh -c "npm install"',
+    'RUN npm install > /dev/null',
+    'RUN npm install 2>&1 | tee install.log',
   ])
     assert.deepEqual(rules(stage(run)), ['dockerfile-npm-install:4'], run);
   for (const run of [
@@ -318,13 +325,40 @@ test('npm install in shell blocks, after negation, quoted assignments, sh -c or 
     'RUN npm install "left-pad"',
     `RUN npm install 'left-pad' --omit=dev`,
     `RUN echo 'sh -c "npm install"'`,
+    'RUN echo "To start: cd app && npm install"',
+    'RUN echo "first; npm install"',
+    `RUN echo 'cd app && npm install && npm start'`,
   ])
     assert.deepEqual(rules(stage(run)), [], run);
 });
 
-test('many quoted assignments before a command do not make the npm install scan quadratic', () => {
-  assertLinearTime((scale) => {
-    const prefix = 'A="x y" '.repeat(20_000 * scale);
-    checkDockerfile('Dockerfile', `FROM node:22.11\nCOPY package*.json ./\nRUN ${prefix}npm instal\nUSER node`, true);
-  });
+test('npm install in the else branch of a package-lock.json test is a contextual fallback', () => {
+  const contextual = (run: string) =>
+    checkDockerfile('Dockerfile', `FROM node:22.11\nCOPY package*.json ./\n${run}\nUSER node`, true).map(
+      ({ ruleId, line, contextualReason }) => `${ruleId}:${line}:${contextualReason ? 'contextual' : 'normal'}`,
+    );
+  assert.deepEqual(contextual('RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi'), [
+    'dockerfile-npm-install:3:contextual',
+  ]);
+  assert.deepEqual(contextual('RUN if [ -f package-lock.json ]; then npm ci; else npm install; fi && npm install'), [
+    'dockerfile-npm-install:3:normal',
+  ]);
+  assert.deepEqual(contextual('RUN if [ -n "$CI" ]; then npm ci; else npm install; fi'), [
+    'dockerfile-npm-install:3:normal',
+  ]);
+});
+
+test('long RUN commands do not make the npm install scan quadratic', () => {
+  const scan = (command: string) =>
+    checkDockerfile('Dockerfile', `FROM node:22.11\nCOPY package*.json ./\nRUN ${command}\nUSER node`, true);
+  for (const [label, prefix, unit] of [
+    ['quoted assignments', '', 'A="x y" '],
+    ['assignment chains', 'x', ';A='],
+    ['option chains', '', 'npm -x('],
+    ['escaped quotes', '"', '\\"'],
+  ]) {
+    assertLinearTime((scale) => {
+      scan(`${prefix}${unit.repeat(20_000 * scale)}`);
+    }, label);
+  }
 });

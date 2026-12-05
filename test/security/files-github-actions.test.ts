@@ -170,6 +170,9 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     '${{ (github.event.pull_request.head.repo.fork == false) == false }}',
     '${{ github.event.pull_request.head.repo.fork == false == false }}',
     "${{ contains(')', github.event.pull_request.head.repo.fork == false) }}",
+    '${{ false == (github.event.pull_request.head.repo.fork == false) }}',
+    '${{ false == github.event.pull_request.head.repo.fork == false }}',
+    '${{ true != (github.event.pull_request.head.repo.full_name == github.repository) }}',
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['normal'], condition);
   }
@@ -482,6 +485,7 @@ test('a checkout of a literal pull request ref under pull_request_target is repo
   assert.deepEqual(rules(checkout('pull/123/head')), ['github-actions-pull-request-target-checkout:8']);
   assert.deepEqual(rules(checkout('pull/123/merge')), ['github-actions-pull-request-target-checkout:8']);
   assert.deepEqual(rules(checkout('feature/pull/123/head-start')), []);
+  assert.deepEqual(rules(checkout('feature-pull/123/head-feature')), []);
 });
 
 test("a quoted '}}' inside an expression does not end it", () => {
@@ -618,6 +622,78 @@ test('many comments and quoted strings in a script do not make the eval scan qua
       [],
     );
   });
+});
+
+test('keyword runs, unterminated quotes and assignment chains do not make the eval scan quadratic', () => {
+  for (const [label, prefix, unit] of [
+    ['keywords', '', 'do-'],
+    ['keyword paths', '', 'if/'],
+    ['escaped quotes', '"', '\\"'],
+    ['assignment chains', '', '(A=x'],
+  ]) {
+    assertLinearTime((scale) => {
+      rules(runStep('      - run: |', `          ${prefix}${unit.repeat(20_000 * scale)}`));
+    }, label);
+  }
+});
+
+function taintedScript(...lines: string[]) {
+  return runStep(
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    '        run: |',
+    ...lines.map((line) => `          ${line}`),
+  );
+}
+
+test('eval in a group, a case arm, after assignments, across a continuation or deeply indented is reported', () => {
+  const text = taintedScript(
+    '{ eval "$TITLE"; }',
+    'case x in a) eval "$TITLE" ;; esac',
+    'MODE=1 eval "$TITLE"',
+    'eval \\',
+    '  "$TITLE"',
+    `${' '.repeat(40)}eval "$TITLE"`,
+    'bash -lc "$TITLE"',
+    'bash -ec "echo $TITLE"',
+    'zsh -c "$TITLE"',
+    'echo "a \\',
+    '  b"',
+    'eval "$TITLE"',
+  );
+  assert.deepEqual(
+    rules(text),
+    [9, 10, 11, 12, 14, 15, 16, 17, 20].map((line) => `github-actions-script-injection:${line}`),
+  );
+});
+
+test('eval of an escaped, differently cased, printed or other-context variable passes', () => {
+  const text = taintedScript(
+    'eval "echo \\$TITLE"',
+    'bash -c "echo \\$TITLE"',
+    'title=safe; eval "$title"',
+    `echo \${#TITLE}; echo '; eval "$TITLE"'`,
+    'echo "usage: \\',
+    '  eval $TITLE"',
+    'echo "${{ matrix.env.TITLE }} ${{ steps.x.outputs.env.TITLE }}"',
+  );
+  assert.deepEqual(rules(text), []);
+  assert.deepEqual(rules(taintedScript('eval "echo \\\\$TITLE"')), ['github-actions-script-injection:9']);
+});
+
+test('a quoted one-line run: is decoded before the eval check', () => {
+  const step = (run: string) => [
+    '      - env:',
+    '          TITLE: ${{ github.event.issue.title }}',
+    `        run: ${run}`,
+  ];
+  const text = runStep(...step('"eval $TITLE"'), ...step(`'eval "$TITLE"'`), ...step(`"echo 'eval $TITLE'"`));
+  assert.deepEqual(rules(text), ['github-actions-script-injection:8', 'github-actions-script-injection:11']);
+});
+
+test('an eval finding is reported at the evaluating command', () => {
+  const [finding] = checkGithubActions(workflow, taintedScript(`ash -c 'echo hi'; ash -c "$TITLE"`));
+  assert.deepEqual([finding.line, finding.column], [9, 29]);
 });
 
 test('a duplicate key does not hide the findings of the rest of the workflow', () => {
