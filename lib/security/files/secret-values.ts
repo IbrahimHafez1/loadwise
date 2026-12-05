@@ -86,9 +86,25 @@ function isPlaceholderValue(value: string, key = '') {
 const minimumTemplateSecretLength = 24;
 const randomTextEntropy = 4.3;
 const hexEntropy = 3.5;
+const sampleSequences = ['0123456789abcdef', 'abcdefghijklmnopqrstuvwxyz', '0123456789'];
+
+function isSequentialSample(value: string): boolean {
+  const lower = value.toLowerCase();
+  return sampleSequences.some((sequence) => {
+    const start = sequence.indexOf(lower[0]);
+    if (start < 0) return false;
+    const repeated = sequence.repeat(Math.ceil((start + lower.length) / sequence.length));
+    return repeated.startsWith(lower, start);
+  });
+}
 
 function isStrongTemplateSecret(value: string, key = ''): boolean {
-  if (value.length < minimumTemplateSecretLength || /\s|:\/\//.test(value) || isPlaceholderValue(value, key))
+  if (
+    value.length < minimumTemplateSecretLength ||
+    /\s|:\/\//.test(value) ||
+    isPlaceholderValue(value, key) ||
+    isSequentialSample(value)
+  )
     return false;
   if (/^[0-9a-f]{32,}$/i.test(value)) return shannonEntropy(value) >= hexEntropy;
   return shannonEntropy(value) >= randomTextEntropy;

@@ -92,6 +92,8 @@ test('env templates report strong named secrets and credentialed URLs without ex
     'TEST_PASSWORD=short-fixture-password',
     'DATABASE_URL=postgres://postgres:postgres@localhost/app',
     'PUBLIC_MAPS_API_KEY=' + randomSecret,
+    'AUTH_SECRET=' + '0123456789abcdef'.repeat(2),
+    'JWT_SECRET=abcdefghijklmnopqrstuvwxyz',
   ].join('\n');
   const findings = checkSecrets('.env.example', text);
   assert.deepEqual(
