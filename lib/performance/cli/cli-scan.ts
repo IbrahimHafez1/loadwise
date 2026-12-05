@@ -549,6 +549,7 @@ async function checkWithPillars({
     const { files: securityFiles, dependencies, dependencyError } = securityInputs;
     if (isSecurity && dependencyError) {
       console.error(terminalSafe(errorMessage(dependencyError)));
+      if (securityInputs.filesError) throw securityInputs.filesError;
       return { code: 2, stdout: '' };
     }
     if (isSecurity && securityInputs.filesError) throw securityInputs.filesError;

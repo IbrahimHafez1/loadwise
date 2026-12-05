@@ -5,7 +5,7 @@ import { createGlobMatcher, createIgnoreMatcher, globExpression } from '../../..
 
 const shortLength = 400;
 const longLength = shortLength * 8;
-const repetitions = 20;
+const repetitions = 400;
 const attempts = 3;
 
 // The fastest of a few timed batches, so one pause of the machine does not decide the ratio.
@@ -58,4 +58,13 @@ test('the linear matcher keeps the glob dialect', () => {
   assert.equal(matcher('generated'), true);
   assert.equal(matcher('generated/a.ts'), true);
   assert.equal(matcher('generated-a.ts'), false);
+});
+
+test('long chains of optional groups and very wide brace groups compile and match', () => {
+  const optionalChain = globExpression('{,a}'.repeat(5000) + 'b');
+  assert.equal(optionalChain.test('a'.repeat(100) + 'b'), true);
+  assert.equal(optionalChain.test('a'.repeat(100) + 'c'), false);
+  const wide = globExpression('{' + Array.from({ length: 200_000 }, (_, index) => `x${index}`).join(',') + '}');
+  assert.equal(wide.test('x199999'), true);
+  assert.equal(wide.test('y1'), false);
 });

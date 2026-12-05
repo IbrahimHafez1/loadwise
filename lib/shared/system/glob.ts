@@ -145,9 +145,10 @@ function compileSequence(nodes: readonly GlobNode[], next: number, states: GlobS
 // A set of automaton states reached after some prefix of the path, with its transitions as they are first needed.
 type GlobStep = { states: readonly number[]; accepting: boolean; next: Map<string, GlobStep> };
 
-// Paths share few distinct characters and state sets, so a few hundred cached steps cover a scan. Past this many,
-// new steps are still computed but no longer cached, which bounds memory for a pattern with a large state space.
+// Paths share few distinct characters and state sets, so a few hundred cached steps cover a scan. Past either limit,
+// new steps and transitions are still computed but no longer cached, which bounds the memory of one pattern.
 const MAX_CACHED_STEPS = 512;
+const MAX_CACHED_TRANSITIONS = 4096;
 
 // A compiled pattern. Matching follows every position of the pattern at once (a Thompson automaton), so its time is
 // linear in the path for any pattern: a regular expression of several `*` backtracks polynomially on a near miss,
@@ -156,15 +157,12 @@ const MAX_CACHED_STEPS = 512;
 // map lookup per character.
 class GlobPattern {
   private readonly states: GlobState[] = [{ next: [] }];
-  // For each state, the reading states and the accepting state reachable from it without reading a character.
-  private readonly closures: number[][];
   private readonly steps = new Map<string, GlobStep>();
   private readonly initial: GlobStep;
+  private cachedTransitions = 0;
 
   constructor(nodes: readonly GlobNode[]) {
-    const start = compileSequence(nodes, 0, this.states);
-    this.closures = this.states.map((_, state) => this.closure(state));
-    this.initial = this.step(this.closures[start]);
+    this.initial = this.step([compileSequence(nodes, 0, this.states)]);
   }
 
   test(text: string): boolean {
@@ -175,7 +173,10 @@ class GlobPattern {
       let following = current.next.get(character);
       if (!following) {
         following = this.advance(current, character);
-        if (this.steps.size < MAX_CACHED_STEPS) current.next.set(character, following);
+        if (this.cachedTransitions < MAX_CACHED_TRANSITIONS) {
+          current.next.set(character, following);
+          this.cachedTransitions++;
+        }
       }
       current = following;
     }
@@ -183,36 +184,32 @@ class GlobPattern {
   }
 
   private advance(current: GlobStep, character: string): GlobStep {
-    const reached = new Set<number>();
+    const targets: number[] = [];
     for (const state of current.states) {
       const { accepts, next } = this.states[state];
-      if (!accepts?.(character)) continue;
-      for (const target of next) for (const closed of this.closures[target]) reached.add(closed);
+      if (accepts?.(character)) for (const target of next) targets.push(target);
     }
-    return this.step([...reached].sort((left, right) => left - right));
+    return this.step(targets);
   }
 
-  private step(states: readonly number[]): GlobStep {
+  // The step for the reading states and the accepting state reachable from `from` without reading a character.
+  private step(from: readonly number[]): GlobStep {
+    const reached = new Set<number>();
+    const pending = [...from];
+    for (let state = pending.pop(); state !== undefined; state = pending.pop()) {
+      if (reached.has(state)) continue;
+      reached.add(state);
+      if (!this.states[state].accepts) for (const target of this.states[state].next) pending.push(target);
+    }
+    const states = [...reached]
+      .filter((state) => state === 0 || this.states[state].accepts)
+      .sort((left, right) => left - right);
     const key = states.join(',');
     const cached = this.steps.get(key);
     if (cached) return cached;
     const created: GlobStep = { states, accepting: states.includes(0), next: new Map() };
     if (this.steps.size < MAX_CACHED_STEPS) this.steps.set(key, created);
     return created;
-  }
-
-  // The reading states and the accepting state reachable from `from` without reading a character.
-  private closure(from: number): number[] {
-    const reached = new Set<number>();
-    const pending = [from];
-    for (let state = pending.pop(); state !== undefined; state = pending.pop()) {
-      if (reached.has(state)) continue;
-      reached.add(state);
-      if (!this.states[state].accepts) pending.push(...this.states[state].next);
-    }
-    return [...reached]
-      .filter((state) => state === 0 || this.states[state].accepts)
-      .sort((left, right) => left - right);
   }
 }
 
