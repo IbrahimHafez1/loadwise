@@ -487,8 +487,9 @@ test("a quoted '}}' inside an expression does not end it", () => {
   const text = runStep(
     '      - run: echo "${{ contains(github.event.issue.title, \'}}\') && github.event.issue.body }}"',
     '      - run: echo "${{ format(\'{0}}}\', github.sha) }}"',
+    "      - run: echo \"${{ format('it''s }}', github.event.issue.body) }}\"",
   );
-  assert.deepEqual(rules(text), ['github-actions-script-injection:6']);
+  assert.deepEqual(rules(text), ['github-actions-script-injection:6', 'github-actions-script-injection:8']);
 });
 
 test('many unterminated string literals in expressions do not make the scan quadratic', () => {
@@ -496,6 +497,9 @@ test('many unterminated string literals in expressions do not make the scan quad
     const script = Array.from({ length: 20_000 * scale }, () => "          echo ${{ 'x").join('\n');
     assert.deepEqual(rules(runStep('      - run: |', script)), []);
   });
+  assertLinearTime((scale) => {
+    assert.deepEqual(rules(runStep(`      - run: echo "\${{{{${"''".repeat(20_000 * scale)}"`)), []);
+  }, 'repeated quotes');
 });
 
 test('env values set from event text are reported when the script expands them', () => {

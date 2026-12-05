@@ -29,8 +29,9 @@ const untrustedContext = new RegExp(
   'gi',
 );
 // Stops at the next `${{`, so an unterminated expression cannot make the scan quadratic. A `}}`
-// inside a string literal (`contains(x, '}}')`) does not end the expression.
-const expression = /\$\{\{((?:'(?:[^'$]|''|\$(?!\{\{))*'|[^}$']|\}(?!\})|\$(?!\{\{))*)\}\}/g;
+// inside a string literal (`contains(x, '}}')`) does not end the expression. An escaped quote
+// (`'it''s'`) reads as two adjacent literals, which keeps the pattern unambiguous.
+const expression = /\$\{\{((?:'(?:[^'$]|\$(?!\{\{))*'|[^}$']|\}(?!\})|\$(?!\{\{))*)\}\}/g;
 const quotedProperty = /\[\s*'([A-Za-z_][\w-]*)'\s*\]/g;
 const stringLiteral = /'(?:[^']|'')*'/g;
 const environmentReference = /\benv\.([A-Za-z_][\w-]*)/gi;
