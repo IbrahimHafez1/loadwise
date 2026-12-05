@@ -56,6 +56,8 @@ Run `npm run test:unit` for the isolated unit suites. To rerun just those tests 
 
 ## Where files belong
 
+The [repository map](docs/repository-map.md) lists where the CLI entry points, each checker, shared analysis, tests, fixtures, benchmarks, integrations and docs live, with the guidance file for each.
+
 - Add checker code to the existing topic under `lib/<checker>/`, such as `lib/performance/request/` or `lib/security/exposure/`. Keep each rule and its implementation helpers in the topic that owns the behavior.
 - Keep a helper next to its callers. Use `lib/shared/` when multiple checkers share the same behavior, and place the helper in the existing topic, such as `analysis/`, `fix/`, or `reporting/`. Keep checker-specific policy in the checker.
 - Put tests under `test/<checker>/` in the closest matching topic. If a regular test falls outside the existing patterns, update `scripts/test-files.ts`.
@@ -121,7 +123,7 @@ When moving a published rule page, keep a one-link Markdown alias at its old Git
 
 For a new rule or a large change, open an issue first so we can agree on the approach. Small fixes can go straight to a pull request. Report a vulnerability in Loadwise privately as [SECURITY.md](SECURITY.md) describes, not in an issue.
 
-Use the [rule request form](https://github.com/IbrahimHafez1/loadwise/issues/new?template=rule-request.yml) to propose a rule or edit. The [rule and fix walkthrough](docs/contributing.mdx#walkthrough-from-a-rule-to-a-verified-fix) traces an existing finding through its detector, report, editor guidance and fix tests.
+Use the [rule request form](https://github.com/IbrahimHafez1/loadwise/issues/new?template=rule-request.yml) to propose a rule or edit. The [rule and fix walkthrough](docs/contributing.mdx#walkthrough-from-a-rule-to-a-verified-fix) traces an existing finding through its detector, report, editor guidance and fix tests. Its [Validate one rule](docs/contributing.mdx#validate-one-rule) section lists the shortest checks for a single rule.
 
 Run the full verification suite from the repository root:
 
