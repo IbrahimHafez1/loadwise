@@ -375,6 +375,16 @@ test('LOADWISE_NO_CACHE and fix-style flags bypass the cache', async (context) =
   assert.equal((await scan('--json')).stdout, '1');
 });
 
+test('an uncommitted-lines scan bypasses the cache because the key does not include HEAD', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const scan = countedMaintainabilityScan(root);
+  const before = counts();
+  assert.equal((await scan('--json', '--uncommitted')).stdout, '1');
+  assert.equal((await scan('--json', '--uncommitted')).stdout, '2');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 2 });
+});
+
 test('a folder outside git runs uncached', async (context) => {
   isolateCache(context);
   const root = project(context, { git: false });
@@ -1094,4 +1104,158 @@ test('a text-attribute file with a bare CR is hashed from disk so a line-ending-
   // Normalization maps the CRLF edit back to the indexed blob, so a refresh leaves diff-files reporting it clean.
   runGit('status', '--short');
   assert.equal((await run()).stdout, '2');
+});
+
+test('a project scanned from a folder outside any repository replays and still sees edits', async (context) => {
+  isolateCache(context);
+  const outer = createTempDirectory('loadwise-scan-cache-outer-', os.tmpdir());
+  context.after(() => removeTempDirectory(outer));
+  const root = path.join(outer, 'app');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'math.ts'), duplicatedSource);
+  spawnSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
+  let executions = 0;
+  const scan = (args: string[]) =>
+    cachedRun(args, outer, async (recordFingerprint) => {
+      recordFingerprint?.(rulePackFingerprint(loadConfig({ directory: root })?.declarativeRules));
+      return { code: 0, stdout: String(++executions), stderr: '' };
+    });
+
+  for (const args of [
+    ['perf', '-p', 'app'],
+    ['maint', 'app'],
+  ]) {
+    const before = executions;
+    const first = await scan(args);
+    assert.equal((await scan(args)).stdout, first.stdout, `${args[0]} replays an unchanged project`);
+    assert.equal(executions, before + 1);
+  }
+
+  fs.appendFileSync(path.join(root, 'math.ts'), '\nexport const edited = 1;\n');
+  const afterEdit = executions;
+  await scan(['perf', '-p', 'app']);
+  assert.equal(executions, afterEdit + 1, 'a source edit misses');
+
+  // A config in the launch folder can apply to the scan, so changing it misses too.
+  fs.writeFileSync(path.join(outer, 'loadwise.config.json'), JSON.stringify({ ignore: ['some-rule'] }));
+  await scan(['perf', '-p', 'app']);
+  assert.equal(executions, afterEdit + 2, 'a launch-folder config change misses');
+  await scan(['perf', '-p', 'app']);
+  assert.equal(executions, afterEdit + 2);
+});
+
+function launchFolderProject(context: TestContext) {
+  const outer = createTempDirectory('loadwise-scan-cache-outer-', os.tmpdir());
+  context.after(() => removeTempDirectory(outer));
+  const root = path.join(outer, 'app');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'math.ts'), duplicatedSource);
+  spawnSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
+  return { outer, root };
+}
+
+test('a report that read a source outside the repository is not stored', async (context) => {
+  isolateCache(context);
+  const { outer, root } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  let executions = 0;
+  let readsOutside = true;
+  const scan = () =>
+    cachedRun(['perf', '-p', 'app'], outer, async (_recordFingerprint, sourceWatch) => {
+      assert.equal(path.resolve(sourceWatch?.topLevel ?? ''), fs.realpathSync.native(root));
+      if (readsOutside) sourceWatch?.onOutsideSource();
+      return { code: 0, stdout: String(++executions), stderr: '' };
+    });
+  await scan();
+  await scan();
+  assert.equal(executions, 2, 'an outside read leaves nothing to replay');
+  readsOutside = false;
+  await scan();
+  await scan();
+  assert.equal(executions, 3, 'a report confined to the repository is stored');
+});
+
+test('an import of a file outside the repository keeps a launch-folder scan uncached end to end', async (context) => {
+  isolateCache(context);
+  const { outer, root } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  fs.mkdirSync(path.join(outer, 'shared'));
+  fs.writeFileSync(path.join(outer, 'shared', 'util.ts'), 'export function helper() { return 1; }\n');
+  fs.writeFileSync(
+    path.join(root, 'index.ts'),
+    "import { helper } from '../shared/util';\nexport const value = helper();\n",
+  );
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ files: ['index.ts', 'math.ts'] }));
+  const args = ['perf', '-p', 'app', '--json', '--engine', 'js'];
+  const before = counts();
+  const first = await runChecker(args, outer);
+  assert.ok([0, 1].includes(first.code), first.stderr);
+  await runChecker(args, outer);
+  assert.deepEqual(delta(before), { hits: 0, misses: 2, bypasses: 0 });
+
+  // Without the outside import the same scan replays.
+  fs.writeFileSync(path.join(root, 'index.ts'), 'export const value = 1;\n');
+  const afterEdit = counts();
+  await runChecker(args, outer);
+  await runChecker(args, outer);
+  assert.deepEqual(delta(afterEdit), { hits: 1, misses: 1, bypasses: 0 });
+});
+
+test('a hoisted install between the repository and the launch folder invalidates the scan', async (context) => {
+  isolateCache(context);
+  const { outer } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '-p', 'app'], outer, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  await scan();
+  await scan();
+  assert.equal(executions, 1);
+  fs.mkdirSync(path.join(outer, 'node_modules'));
+  fs.writeFileSync(path.join(outer, 'node_modules', '.package-lock.json'), '{}');
+  await scan();
+  assert.equal(executions, 2, 'an outer install misses');
+  await scan();
+  assert.equal(executions, 2);
+  fs.writeFileSync(path.join(outer, 'node_modules', '.package-lock.json'), '{"lockfileVersion":3}');
+  await scan();
+  assert.equal(executions, 3, 'rewriting the outer install misses');
+});
+
+test('a CRLF checkout of an LF blob keeps the blob path and its line-ending class still keys the scan', async (context) => {
+  isolateCache(context);
+  const root = fs.realpathSync.native(project(context));
+  const runGit = (...gitArgs: string[]) => {
+    const run = spawnSync('git', gitArgs, { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout;
+  };
+  runGit('config', 'core.autocrlf', 'true');
+  const converted = path.join(root, 'converted.txt');
+  fs.writeFileSync(converted, 'a\r\nb\r\n');
+  runGit('add', '--', '.');
+  assert.match(runGit('ls-files', '--eol', '--', 'converted.txt'), /^i\/lf\s+w\/crlf\s/);
+  let executions = 0;
+  const run = () =>
+    cachedRun(['sec', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run()).stdout, '1');
+  const reads = context.mock.method(fs, 'readFileSync');
+  const readsOf = () =>
+    reads.mock.calls.filter(
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.resolve(filename) === converted,
+    ).length;
+  assert.equal((await run()).stdout, '1');
+  assert.equal(readsOf(), 0, 'the CRLF checkout is identified by its blob and line-ending class');
+  // Both spellings clean to the same blob, so Git calls each unmodified, yet the bytes the checkers read differ.
+  fs.writeFileSync(converted, 'a\nb\n');
+  runGit('status', '--short');
+  assert.equal((await run()).stdout, '2');
+  fs.writeFileSync(converted, 'a\r\nb\r\n');
+  runGit('status', '--short');
+  assert.equal((await run()).stdout, '1');
 });

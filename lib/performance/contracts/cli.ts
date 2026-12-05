@@ -13,6 +13,7 @@ import {
   listBaselineFiles,
   listProjectFiles,
   readAtBase,
+  readManyAtBase,
   readOpenApiAtBase,
   trpcBaselineCandidates,
 } from './git-files.js';
@@ -153,18 +154,23 @@ function cacheContractReads(read: (side: ContractSide, file: string) => string |
   const maxCachedCharacters = 4 * 1024 * 1024;
   const maxFilesPerSide = 256;
   let cachedCharacters = 0;
-  return (side: ContractSide, file: string) => {
+  // Texts read elsewhere, such as by a batched base read, are remembered under the same limits.
+  const remember = (side: ContractSide, file: string, text: string | null) => {
     const snapshot = documents[side];
-    const saved = snapshot.get(file);
-    if (saved !== undefined) return saved;
-    const text = read(side, file);
     const characters = text?.length ?? 0;
     if (snapshot.size < maxFilesPerSide && cachedCharacters + characters <= maxCachedCharacters) {
       snapshot.set(file, text);
       cachedCharacters += characters;
     }
+  };
+  const lookup = (side: ContractSide, file: string) => {
+    const saved = documents[side].get(file);
+    if (saved !== undefined) return saved;
+    const text = read(side, file);
+    remember(side, file, text);
     return text;
   };
+  return Object.assign(lookup, { remember });
 }
 
 function openApiFindings(context: ContractContext, projectFiles: Set<string>, inScope: (file: string) => boolean) {
@@ -520,13 +526,19 @@ function trpcFindings(
   return { findings, incomplete };
 }
 
-function mightUseTrpc(context: ContractContext, read: ReturnType<typeof cacheContractReads>): boolean {
+function mightUseTrpc(
+  context: ContractContext,
+  rememberBaseText: (file: string, text: string | null) => void,
+): boolean {
   const candidates = trpcBaselineCandidates(context.base, context.cwd);
   if (!candidates) return true;
-  return candidates.some((file) => {
-    const source = read('old', file);
-    return source === null || hasTrpcInitializerImport(source, file);
-  });
+  // An excluded path reads as unavailable, which cannot rule tRPC out.
+  if (candidates.some(excludedContractPath)) return true;
+  for (const [file, source] of readManyAtBase(context.base, candidates, context.cwd)) {
+    rememberBaseText(file, source);
+    if (source === null || hasTrpcInitializerImport(source, file)) return true;
+  }
+  return false;
 }
 
 // `side` says which version the finding's line belongs to; removals point at the base version.
@@ -560,9 +572,9 @@ function checkContracts({
   const comparedFormats = new Set<string>();
   context.forbidsUnknownInput = controllers.length > 0 && projectForbidsUnknownInput(context, files);
   const tsFiles = byFormat('.ts');
-  // Reuse preflight reads when the same initializer is needed by the comparison.
   const readTrpc = cacheContractReads((side, file) => readProjectFile(context, side, file));
-  const trpcFiles = tsFiles.length && mightUseTrpc(context, readTrpc) ? tsFiles : [];
+  const trpcFiles =
+    tsFiles.length && mightUseTrpc(context, (file, text) => readTrpc.remember('old', file, text)) ? tsFiles : [];
   const protobufFiles = byFormat('.proto');
   const baseline = trpcFiles.length || protobufFiles.length ? listBaselineFiles(base, cwd) : new Set<string>();
   const trpc = trpcFindings(context, trpcFiles, comparedFormats, { baseline, worktree: projectFiles }, readTrpc);

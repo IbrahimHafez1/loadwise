@@ -260,6 +260,36 @@ test('changed mode scans a staged Python file and skips unchanged and ignored so
   assert.match(invalid.stderr, /changed\.py/);
 });
 
+test('changed-line scans report and note only skipped rules the config leaves on', (context) => {
+  const root = tempRepo(context);
+  fs.writeFileSync(path.join(root, 'app.js'), deepFunction.replace('"none"', '"empty"') + '\n');
+  const scanWithRulesOff = (...ruleIds: string[]) => {
+    const rules = Object.fromEntries(ruleIds.map((ruleId) => [ruleId, 'off']));
+    fs.writeFileSync(path.join(root, 'loadwise.config.json'), JSON.stringify({ rules }));
+    const result = run(root, '--changed-since', 'HEAD', '--json', '.');
+    return { report: JSON.parse(result.stdout), stderr: result.stderr };
+  };
+
+  const partlyOff = scanWithRulesOff('duplicate-implementation', 'unused-export', 'dependency-cycle');
+  assert.deepEqual(partlyOff.report.skippedRules, ['unreferenced-file', 'unused-dependency']);
+  assert.equal(partlyOff.report.partialRules, undefined);
+  assert.match(
+    partlyOff.stderr,
+    /Note: the changed-lines maintainability scan skipped rules that need every file \(unreferenced-file, unused-dependency\)\. Run a full scan/,
+  );
+
+  const allOff = scanWithRulesOff(
+    'duplicate-implementation',
+    'unreferenced-file',
+    'unused-dependency',
+    'unused-export',
+    'dependency-cycle',
+  );
+  assert.equal(allOff.report.skippedRules, undefined);
+  assert.equal(allOff.report.partialRules, undefined);
+  assert.doesNotMatch(allOff.stderr, /changed-lines maintainability scan skipped/);
+});
+
 test('many changed files fall back to the full scan, which keeps cross-file rules', async (context) => {
   const root = tempRepo(context);
   fs.writeFileSync(path.join(root, 'one.js'), deepFunction + '\n');
