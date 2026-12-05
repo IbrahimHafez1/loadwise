@@ -61,6 +61,8 @@ Run `npm run test:unit` for the isolated unit suites. To rerun just those tests 
 
 ## Where files belong
 
+The [repository map](/repository-map) lists where the CLI entry points, each checker, shared analysis, tests, fixtures, benchmarks, integrations and docs live, with the guidance file for each.
+
 - Add checker code to the existing topic under `lib/<checker>/`, such as `lib/performance/request/` or `lib/security/exposure/`. Keep each rule and its implementation helpers in the topic that owns the behavior.
 - Keep a helper next to its callers. Use `lib/shared/` when multiple checkers share the same behavior, and place the helper in the existing topic, such as `analysis/`, `fix/`, or `reporting/`. Keep checker-specific policy in the checker.
 - Put tests under `test/<checker>/` in the closest matching topic. If a regular test falls outside the existing patterns, update `scripts/test-files.ts`.
@@ -86,12 +88,48 @@ For this performance rule, the detector reports through the shared rule context,
 
 The performance fix registry maps that same ID to the membership builder. Test a detected case, a nearby safe case, and a finding that must stay manual. For example, rebuilding the lookup can be necessary when the input array changes between calls. Mark a proposed edit `requiresReview` when a maintainer must confirm a behavioral assumption. [Fix registry](https://github.com/IbrahimHafez1/loadwise/blob/main/lib/performance/site-fixes/collections.ts) · [Membership builder](https://github.com/IbrahimHafez1/loadwise/blob/main/lib/performance/site-fixes/collection-membership.ts)
 
-```sh
-node --test dist/test/performance/accuracy-collections.test.js dist/test/performance/site-fixes-collections.test.js
-npm run docs:rules
-```
+The positive and safe cases are inline source strings in [accuracy-collections.test.ts](https://github.com/IbrahimHafez1/loadwise/blob/main/test/performance/accuracy-collections.test.ts), and the fix cases are in [site-fixes-collections.test.ts](https://github.com/IbrahimHafez1/loadwise/blob/main/test/performance/site-fixes-collections.test.ts). The recall case [`perf-array-repeated-membership`](https://github.com/IbrahimHafez1/loadwise/tree/main/bench/recall/cases/perf-array-repeated-membership) is a small Express handler; `bench/recall/manifest.json` requires the rule at `index.js:12`.
 
 When changing a generated edit, use the shared `verifyFix` helper to exercise a real checker and recheck the edited fixture. Add behavior assertions for decisions the static scan cannot verify. The checker-specific verification suites show how to supply the correct pillar, policy and fixtures. [Verification helper](https://github.com/IbrahimHafez1/loadwise/blob/main/test/shared/fix-verification.ts) · [Performance fixtures](https://github.com/IbrahimHafez1/loadwise/blob/main/test/shared/fix-verification-performance.test.ts)
+
+### Validate one rule
+
+The shortest loop after a change to this rule: build, run its two test files, and run its recall case.
+
+```text
+$ npm run build
+$ node --import ./dist/test/manual-session.js --test dist/test/performance/accuracy-collections.test.js dist/test/performance/site-fixes-collections.test.js
+ℹ tests 37
+ℹ pass 37
+ℹ fail 0
+$ node dist/bench/recall/runner.js --case perf-array-repeated-membership
+PASS [perf/array-repeated-membership] perf-array-repeated-membership (index.js:12)
+
+Recall: 1/1 (100.0%)
+```
+
+Then check the user-facing output on the example. The scan exits 1 because it reports findings:
+
+```text
+$ node dist/bin/loadwise.js perf examples/slow.ts
+examples/slow.ts:6:50 [array-repeated-membership #b6e872450d12] medium: Each includes() can rescan this array, so many lookups cost quadratic time. Build `const lookup = new Set(values)` once outside the iteration and call `lookup.has(value)` if membership is stable.
+  Fix (examples/slow.ts:6):
+    - const visible = orders.filter(order => allowed.includes(order.customerId));
+    + // Loadwise array-repeated-membership: A Set answers each membership test in
+    + // constant time, where includes scanned the whole array.
+    + const allowedSet = new Set(allowed);
+    + const visible = orders.filter(order => allowedSet.has(order.customerId));
+  Note: The Set is built once before the iteration. This assumes `allowed` stays unchanged while it
+        runs.
+...
+1 file(s) checked, 3 finding(s).
+```
+
+If you changed the rule page or rule metadata, run `npm run docs:rules`.
+
+### Checks before a release
+
+Before opening the pull request, run `npm run check` (format, lint, build and the full test suite) and `npm run bench:recall` (every recall case). The release workflow repeats the format, lint, build, recall and sharded test steps on the tagged commit. Use the [benchmarks](#benchmarks) below when a change raises a question about accuracy or speed.
 
 ## Benchmarks
 
