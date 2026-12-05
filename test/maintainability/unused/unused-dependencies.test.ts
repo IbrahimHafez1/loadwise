@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
 import { loadPolicy } from '../../../lib/maintainability/project.js';
 import { scan } from '../../../lib/maintainability/scan.js';
@@ -115,4 +117,37 @@ test('scripts and styles can load a package by its installed file path', async (
   const remaining = await findings(root);
   assert.equal(remaining.length, 1);
   assert.match(remaining[0].message, /tool-package/);
+});
+
+test('framework metadata and compiler helpers count as implicit runtime usage', async (context) => {
+  const root = project(context, {
+    manifest: { dependencies: { framework: '*', sharp: '*', pg: '*', tslib: '*' } },
+    sources: {
+      'node_modules/framework/package.json': JSON.stringify({
+        name: 'framework',
+        optionalDependencies: { sharp: '*' },
+        peerDependenciesMeta: { pg: { optional: true } },
+      }),
+      'node_modules/sharp/package.json': '{"name":"sharp"}',
+      'node_modules/pg/package.json': '{"name":"pg"}',
+      'node_modules/tslib/package.json': '{"name":"tslib"}',
+      'tsconfig.json': '{"compilerOptions":{"importHelpers":true}}',
+      'src/index.ts': 'import "framework";',
+    },
+  });
+  assert.deepEqual(await findings(root), []);
+});
+
+test('markup, templates and extensionless config contribute dependency evidence', async (context) => {
+  for (const filename of ['page.mdx', 'view.ejs', '.configrc', '.env.production', 'schema.prisma']) {
+    const root = project(context, { sources: { [filename]: 'import "unused-formatter";' } });
+    assert.deepEqual(await findings(root), [], filename);
+  }
+});
+
+test('a linked consumer withholds unused dependency findings without traversing its target', async (context) => {
+  const root = project(context);
+  const external = tempProject(context, { 'index.js': 'require("unused-formatter");' });
+  fs.symlinkSync(external, path.join(root, 'linked-consumer'), 'junction');
+  assert.deepEqual(await findings(root), []);
 });

@@ -15,8 +15,18 @@ const explicitDependencies = ['dependencies', 'devDependencies', 'optionalDepend
 const dependencyDeclarations = new Set<string>([...explicitDependencies, 'overrides', 'resolutions']);
 const packageToken = /[@a-zA-Z0-9._-]+(?:\/[@a-zA-Z0-9._-]+)*/g;
 const lockfiles = /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|pnpm-lock\.ya?ml|yarn\.lock|bun\.lockb?)$/i;
-const evidenceFile =
-  /(?:\.[cm]?[jt]sx?$|\.(?:jsonc?|ya?ml|toml|html?|vue|svelte|astro|css|scss|sass|less|sh|bash|zsh|ps1|cmd|bat|conf|ini)$|(?:^|\/)(?:dockerfile(?:\.[\w-]+)?|makefile|procfile|justfile|\.npmrc|\.babelrc|\.eslintrc)(?:$|\.))/i;
+const binaryAssets = /\.(?:png|jpe?g|gif|ico|webp|avif|woff2?|ttf|otf)$/i;
+// These packages can be injected into emitted output without a source-level import.
+const compilerRuntimes = new Set([
+  'tslib',
+  '@babel/runtime',
+  '@babel/runtime-corejs2',
+  '@babel/runtime-corejs3',
+  'core-js',
+  'core-js-pure',
+  'regenerator-runtime',
+  '@swc/helpers',
+]);
 const untrackedLoader =
   /\bcreateRequire\b|\b(?:import|require(?:\s*\.\s*resolve)?)\s*\(\s*(?:`(?!\.)[^`\\\r\n]*\$\{|(['"])(?!\.)[^'"\r\n]*\1\s*\+)/u;
 const manualReview = 'Check deployment, plug-in and integration usage before removing the dependency.';
@@ -62,13 +72,15 @@ function installedManifest(root: string, name: string): Record<string, unknown> 
 function candidatesFor(root: string, manifest: Record<string, unknown>): Set<string> {
   const dependencies = new Set(explicitDependencies.flatMap((section) => declaredNames(manifest, section)));
   const installed = new Map([...dependencies].map((name) => [name, installedManifest(root, name)]));
-  const peers = new Set(
-    [...installed.values()].flatMap((metadata) => (metadata ? declaredNames(metadata, 'peerDependencies') : [])),
-  );
   const implied = new Set([
     ...declaredNames(manifest, 'optionalDependencies'),
     ...declaredNames(manifest, 'peerDependencies'),
   ]);
+  for (const metadata of installed.values()) {
+    if (!metadata) continue;
+    for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'])
+      for (const name of declaredNames(metadata, section)) implied.add(name);
+  }
   return new Set(
     declaredNames(manifest, 'dependencies').filter((name) => {
       const metadata = installed.get(name);
@@ -76,7 +88,7 @@ function candidatesFor(root: string, manifest: Record<string, unknown>): Set<str
       return (
         metadata?.name === name &&
         !metadata.bin &&
-        !peers.has(name) &&
+        !compilerRuntimes.has(name) &&
         !implied.has(name) &&
         !name.startsWith('@types/')
       );
@@ -109,7 +121,7 @@ function hasCompleteEvidence(
   }
   for (const file of inventory) {
     if (!candidates.size) return false;
-    if (file === manifestFile || lockfiles.test(file) || !evidenceFile.test(file)) continue;
+    if (file === manifestFile || lockfiles.test(file) || binaryAssets.test(file)) continue;
     const text = readEvidence(path.join(root, file));
     if (text === undefined || untrackedLoader.test(text)) return false;
     if (file.endsWith('/package.json')) {
