@@ -16,7 +16,15 @@ function simulateWindowsProfile(context: TestContext) {
   const outside = path.join(base, 'outside');
   fs.mkdirSync(profile);
   fs.mkdirSync(outside);
-  const variables = ['HOME', 'USERPROFILE', 'LOCALAPPDATA', 'LOADWISE_NO_CACHE', 'LOADWISE_EDITOR_SCAN'];
+  const variables = [
+    'HOME',
+    'USERPROFILE',
+    'LOCALAPPDATA',
+    'LOADWISE_NO_CACHE',
+    'LOADWISE_EDITOR_SCAN',
+    'LOADWISE_SCAN_CACHE_DEBUG',
+    'LOADWISE_SCAN_CACHE_ROOT',
+  ];
   const saved = variables.map((name) => [name, process.env[name]] as const);
   for (const name of variables) delete process.env[name];
   // os.homedir() reads HOME on POSIX and USERPROFILE on Windows.
@@ -71,7 +79,6 @@ test('on Windows a cache root outside the profile bypasses the cache with a note
   resetCoverageNotes();
   context.after(resetCoverageNotes);
   process.env.LOADWISE_SCAN_CACHE_ROOT = outside;
-  context.after(() => delete process.env.LOADWISE_SCAN_CACHE_ROOT);
   const notes = context.mock.method(console, 'error', () => {});
   const bypassesBefore = stats.bypasses;
   const run = await cachedRun(['perf', '--json'], outside, async () => ({ code: 0, stdout: 'fresh', stderr: '' }));
