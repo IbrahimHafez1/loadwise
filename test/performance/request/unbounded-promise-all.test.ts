@@ -563,3 +563,90 @@ test('a limiter only bounds work scheduled by its binding; allSettled checks new
   assert.equal(findings('allSettled', 'request.body.pending.map(promise => reuse(promise))').length, 0);
   assert.equal(findings('allSettled', 'request.body.pending').length, 0);
 });
+
+test('a proven semaphore narrows an active warning to eager promise allocation', () => {
+  const source = `import { Sema as Gate } from 'async-sema';
+const concurrency = 5;
+export async function upload(items: string[], work: (item: string) => Promise<void>) {
+  const semaphore = new Gate(concurrency, { capacity: items.length });
+  const uploads = items.map(async (item) => {
+    try {
+      await semaphore.acquire();
+      await work(item);
+    } finally {
+      semaphore.release();
+    }
+  });
+  return await Promise.all(uploads);
+}`;
+  const findings = (input: string) => lint(input).filter(({ ruleId }) => ruleId === 'unbounded-promise-all');
+  const bounded = findings(source);
+  assert.equal(bounded.length, 1);
+  assert.match(bounded[0].message, /semaphore limits concurrent work.*one promise per item/i);
+  assert.equal(bounded[0].contextualReason, undefined);
+
+  for (const unsafe of [
+    source.replace("'async-sema'", "'./custom-semaphore'"),
+    source.replace('await semaphore.acquire();', 'semaphore.acquire();'),
+    source.replace(
+      'await semaphore.acquire();\n      await work(item);',
+      'await work(item);\n      await semaphore.acquire();',
+    ),
+    source.replace('await work(item);', 'semaphore.release();\n      await work(item);'),
+    source.replace('await work(item);', 'return work(item);'),
+    source.replace('await work(item);', 'void work(item);'),
+    source
+      .replace('const semaphore = new Gate(concurrency, { capacity: items.length });', '')
+      .replace('try {', 'const semaphore = new Gate(concurrency);\n    try {'),
+  ]) {
+    const warnings = findings(unsafe);
+    assert.equal(warnings.length, 1, unsafe);
+    assert.match(warnings[0].message, /without a concurrency limit/, unsafe);
+  }
+});
+
+test('a limiter also bounds a mapped promise list held in a single-use const', () => {
+  const source = `import pLimit from 'p-limit';
+export async function count(tasks: readonly string[], getCount: (task: string) => Promise<number>) {
+  const limit = pLimit(3);
+  const calls = tasks.map((task) => limit(getCount, task));
+  return await Promise.all(calls);
+}`;
+  const findings = (input: string) => lint(input).filter(({ ruleId }) => ruleId === 'unbounded-promise-all');
+  assert.deepEqual(findings(source), []);
+  assert.deepEqual(findings(source.replace('3', 'configuredConcurrency')), []);
+  for (const [module, method, option] of [
+    ['p-queue', 'add', 'concurrency'],
+    ['bottleneck', 'schedule', 'maxConcurrent'],
+  ]) {
+    const queued = source
+      .replace("import pLimit from 'p-limit'", `import Queue from '${module}'`)
+      .replace('pLimit(3)', `new Queue({ ${option}: 3 })`)
+      .replace('limit(getCount, task)', `limit.${method}(() => getCount(task))`);
+    assert.deepEqual(findings(queued), []);
+    assert.equal(findings(queued.replace(`{ ${option}: 3 }`, '')).length, 1);
+    assert.equal(findings(queued.replace(`{ ${option}: 3 }`, '{ otherOption: true }')).length, 1);
+    assert.equal(findings(queued.replace(`{ ${option}: 3 }`, `{ ${option}: Infinity }`)).length, 1);
+    const usingOptions = (declaration: string) =>
+      queued
+        .replace('const limit =', declaration + ' const limit =')
+        .replace(`new Queue({ ${option}: 3 })`, 'new Queue(options)');
+    assert.deepEqual(findings(usingOptions(`const options = { ${option}: 3 };`)), []);
+    assert.equal(findings(usingOptions('const options = {};')).length, 1);
+    assert.equal(findings(usingOptions(`const ${option} = Infinity; const options = { ${option} };`)).length, 1);
+  }
+  for (const unrelated of [
+    source.replace("'p-limit'", "'./custom-limiter'"),
+    source.replace('pLimit(3)', 'pLimit(Infinity)'),
+    source.replace('limit(getCount, task)', 'getCount(task)'),
+    source
+      .replace('const limit = pLimit(3);', '')
+      .replace('limit(getCount, task)', '{ const limit = pLimit(3); return limit(getCount, task); }'),
+    source.replace('limit(getCount, task)', 'limit(() => 0, getCount(task))'),
+    source.replace('return await', 'calls.push(getCount("extra")); return await'),
+    source.replace('const calls', 'let calls').replace('return await', 'calls = tasks.map(getCount); return await'),
+    source.replace('return await', 'console.log(calls); return await'),
+  ]) {
+    assert.equal(findings(unrelated).length, 1, unrelated);
+  }
+});
