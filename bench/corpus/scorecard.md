@@ -264,97 +264,122 @@ Manifest repositories: 17
 
 ## sec
 
-87 rules: 17 measured, 26 thin, 44 unmeasured
+112 rules: 17 measured, 26 thin, 69 unmeasured
 
-| Rule                                    | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
-| --------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
-| angular-bypass-security-trust           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| bcrypt-low-cost                         | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| client-env-secret-exposed               | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| command-injection                       | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| dependency-known-vulnerability          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| discarded-signature-verification-result | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| dockerfile-add-remote-url               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| dom-xss-sink                            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| drizzle-scope-unverified                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| drizzle-sql-raw-dynamic                 | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| express-missing-helmet                  | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| graphql-batching-unbounded              | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| graphql-introspection-enabled           | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| graphql-query-depth-unbounded           | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| insecure-cipher                         | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| insecure-deserialization                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| js-yaml-unsafe-schema                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| jsx-javascript-url                      | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| jwt-none-algorithm                      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| jwt-weak-secret-literal                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| kubernetes-privileged-container         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| kysely-scope-unverified                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| ldap-filter-injection                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| mass-assignment                         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| mysql-dynamic-query-text                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| next-image-any-remote-host              | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| password-hash-in-response               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| pg-dynamic-query-text                   | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| prisma-scope-unverified                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| raw-content-disposition-filename        | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| react-dangerously-set-inner-html        | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| reflected-xss-response                  | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| regex-from-input                        | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| request-selected-executable             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| template-injection                      | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| template-raw-html-binding               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| trust-boundary-violation                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| upload-client-filename                  | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| vm-sandbox-escape                       | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| vue-v-html-unsanitized                  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| weak-hash                               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| webhook-body-without-verification       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| xml-external-entities                   | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
-| xpath-injection                         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
-| path-traversal                          | high     |   0 |   3 |      4 |     10 |        0% (3) |                  0% |     0% (4) |               0% | yes | measured   |
-| express-cookie-auth-missing-csrf        | high     |   2 |   6 |      2 |     10 |       25% (8) |                  5% |    50% (4) |              10% | no  | measured   |
-| ssrf-request-url                        | high     |   4 |   4 |      0 |     12 |       50% (8) |                 19% |   100% (4) |              47% | no  | measured   |
-| ssrf-redirect-bypass                    | high     |   6 |   5 |      0 |     11 |      55% (11) |                 27% |   100% (6) |              61% | no  | measured   |
-| postmessage-missing-origin-check        | medium   |   3 |   2 |      0 |      5 |       60% (5) |                 19% |   100% (3) |              37% | yes | thin       |
-| cookie-missing-security-flags           | high     |   2 |   1 |      0 |      5 |       67% (3) |                 14% |   100% (2) |              22% | yes | thin       |
-| insecure-random-for-secret              | high     |   3 |   1 |      0 |      6 |       75% (4) |                 25% |   100% (3) |              37% | yes | thin       |
-| tls-verification-disabled               | high     |   3 |   1 |      0 |     10 |       75% (4) |                 25% |   100% (3) |              37% | yes | measured   |
-| secret-in-url-query                     | medium   |   7 |   2 |      0 |     10 |       78% (9) |                 45% |   100% (7) |              65% | no  | measured   |
-| auth-route-without-rate-limit           | medium   |   6 |   1 |      0 |     10 |       86% (7) |                 48% |   100% (6) |              61% | no  | measured   |
-| open-redirect                           | medium   |   9 |   1 |      0 |     22 |      90% (10) |                 61% |   100% (9) |              72% | yes | measured   |
-| code-injection                          | critical |   3 |   0 |      0 |      3 |      100% (3) |                 37% |   100% (3) |              37% | no  | thin       |
-| committed-secret                        | critical |   4 |   0 |      0 |     20 |      100% (4) |                 47% |   100% (4) |              47% | no  | measured   |
-| cors-credentials-any-origin             | high     |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
-| cors-origin-regex-unanchored            | medium   |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
-| database-error-in-response              | medium   |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
-| dockerfile-runs-as-root                 | medium   |   7 |   0 |      0 |     13 |      100% (7) |                 65% |   100% (7) |              65% | yes | measured   |
-| dockerfile-secret-in-build              | high     |   1 |   0 |      0 |      2 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
-| dockerfile-unpinned-base-image          | low      |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
-| error-stack-in-response                 | medium   |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
-| escape-replace-incomplete               | medium   |   7 |   0 |      0 |     10 |      100% (7) |                 65% |   100% (7) |              65% | no  | measured   |
-| frontend-storage-secret-token           | medium   |   6 |   0 |      0 |      6 |      100% (6) |                 61% |   100% (6) |              61% | no  | thin       |
-| hardcoded-secret                        | critical |   2 |   0 |      1 |     11 |      100% (2) |                 22% |    67% (3) |              14% | no  | measured   |
-| jwt-sign-without-expiry                 | medium   |   2 |   0 |      0 |      7 |      100% (2) |                 22% |   100% (2) |              22% | yes | thin       |
-| jwt-verify-without-algorithms           | high     |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | yes | thin       |
-| nest-validation-without-whitelist       | medium   |   3 |   0 |      0 |      3 |      100% (3) |                 37% |   100% (3) |              37% | yes | thin       |
-| nosql-operator-injection                | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
-| plaintext-password-storage              | critical |   3 |   0 |      0 |      3 |      100% (3) |                 37% |   100% (3) |              37% | no  | thin       |
-| regex-catastrophic-backtracking         | high     |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
-| secret-compared-non-constant-time       | medium   |  14 |   0 |      0 |     15 |     100% (14) |                 81% |  100% (14) |              81% | yes | measured   |
-| secret-in-log                           | high     |   1 |   0 |      0 |      7 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
-| sequelize-dynamic-query-text            | critical |   2 |   0 |      0 |      4 |      100% (2) |                 22% |   100% (2) |              22% | no  | thin       |
-| server-action-missing-auth              | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
-| storage-object-public-acl               | high     |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
-| template-autoescape-disabled            | medium   |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
-| weak-password-hash                      | high     |   5 |   0 |      0 |     10 |      100% (5) |                 55% |   100% (5) |              55% | no  | measured   |
-| zip-slip-extraction                     | high     |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
-| compose-hardcoded-secret                | high     |   0 |   0 |      0 |     14 |             - |                   - |          - |                - | no  | measured   |
-| jwt-decode-for-auth                     | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
-| knex-raw-dynamic-text                   | critical |   0 |   0 |      1 |      4 |             - |                   - |     0% (1) |               0% | no  | thin       |
-| prisma-raw-unsafe-dynamic               | critical |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | yes | thin       |
-| prototype-pollution                     | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
-| typeorm-dynamic-query-text              | critical |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
+| Rule                                     | Impact   |  TP |  FP | Missed | Labels | Precision (n) | Precision 95% lower | Recall (n) | Recall 95% lower | Fix | Status     |
+| ---------------------------------------- | -------- | --: | --: | -----: | -----: | ------------: | ------------------: | ---------: | ---------------: | --- | ---------- |
+| angular-bypass-security-trust            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| azure-pipelines-script-injection         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| bcrypt-low-cost                          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| bitbucket-pipelines-script-injection     | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| bitbucket-pipelines-unpinned-image       | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| circleci-script-injection                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| circleci-unpinned-image                  | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| circleci-unpinned-orb                    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| client-env-secret-exposed                | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| command-injection                        | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| config-cors-credentials-any-origin       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| config-unsafe-security-header            | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| dependency-known-vulnerability           | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| discarded-signature-verification-result  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| dockerfile-add-remote-url                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| dom-xss-sink                             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| drizzle-scope-unverified                 | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| drizzle-sql-raw-dynamic                  | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| express-missing-helmet                   | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| gitlab-ci-script-injection               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| gitlab-ci-unpinned-image                 | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| gitlab-ci-unpinned-include               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| graphql-batching-unbounded               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| graphql-introspection-enabled            | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| graphql-query-depth-unbounded            | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| hosting-redirect-external-wildcard       | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| insecure-cipher                          | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| insecure-deserialization                 | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| jenkinsfile-credential-interpolation     | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| jenkinsfile-script-injection             | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| js-yaml-unsafe-schema                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| jsx-javascript-url                       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| jwt-none-algorithm                       | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| jwt-weak-secret-literal                  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| kubernetes-privileged-container          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| kysely-scope-unverified                  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| ldap-filter-injection                    | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| mass-assignment                          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| mysql-dynamic-query-text                 | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| next-image-any-remote-host               | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| nginx-proxy-pass-request-host            | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| package-script-remote-code               | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| package-script-tls-verification-disabled | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| password-hash-in-response                | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| pg-dynamic-query-text                    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| prisma-scope-unverified                  | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| raw-content-disposition-filename         | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| react-dangerously-set-inner-html         | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| reflected-xss-response                   | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| regex-from-input                         | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| request-selected-executable              | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| template-injection                       | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| template-raw-html-binding                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-admin-port-open-to-world       | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-database-publicly-accessible   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-hardcoded-credential           | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-storage-bucket-public          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| terraform-storage-encryption-disabled    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| trust-boundary-violation                 | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| upload-client-filename                   | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| vm-sandbox-escape                        | critical |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| vue-v-html-unsanitized                   | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| weak-hash                                | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| web-server-directory-listing             | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| web-server-legacy-tls                    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| web-server-version-exposed               | low      |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| webhook-body-without-verification        | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| xml-external-entities                    | medium   |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | yes | unmeasured |
+| xpath-injection                          | high     |   0 |   0 |      0 |      0 |             - |                   - |          - |                - | no  | unmeasured |
+| path-traversal                           | high     |   0 |   3 |      4 |     10 |        0% (3) |                  0% |     0% (4) |               0% | yes | measured   |
+| express-cookie-auth-missing-csrf         | high     |   2 |   6 |      2 |     10 |       25% (8) |                  5% |    50% (4) |              10% | no  | measured   |
+| ssrf-request-url                         | high     |   4 |   4 |      0 |     12 |       50% (8) |                 19% |   100% (4) |              47% | no  | measured   |
+| ssrf-redirect-bypass                     | high     |   6 |   5 |      0 |     11 |      55% (11) |                 27% |   100% (6) |              61% | no  | measured   |
+| postmessage-missing-origin-check         | medium   |   3 |   2 |      0 |      5 |       60% (5) |                 19% |   100% (3) |              37% | yes | thin       |
+| cookie-missing-security-flags            | high     |   2 |   1 |      0 |      5 |       67% (3) |                 14% |   100% (2) |              22% | yes | thin       |
+| insecure-random-for-secret               | high     |   3 |   1 |      0 |      6 |       75% (4) |                 25% |   100% (3) |              37% | yes | thin       |
+| tls-verification-disabled                | high     |   3 |   1 |      0 |     10 |       75% (4) |                 25% |   100% (3) |              37% | yes | measured   |
+| secret-in-url-query                      | medium   |   7 |   2 |      0 |     10 |       78% (9) |                 45% |   100% (7) |              65% | no  | measured   |
+| auth-route-without-rate-limit            | medium   |   6 |   1 |      0 |     10 |       86% (7) |                 48% |   100% (6) |              61% | no  | measured   |
+| open-redirect                            | medium   |   9 |   1 |      0 |     22 |      90% (10) |                 61% |   100% (9) |              72% | yes | measured   |
+| code-injection                           | critical |   3 |   0 |      0 |      3 |      100% (3) |                 37% |   100% (3) |              37% | no  | thin       |
+| committed-secret                         | critical |   4 |   0 |      0 |     20 |      100% (4) |                 47% |   100% (4) |              47% | no  | measured   |
+| cors-credentials-any-origin              | high     |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
+| cors-origin-regex-unanchored             | medium   |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
+| database-error-in-response               | medium   |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
+| dockerfile-runs-as-root                  | medium   |   7 |   0 |      0 |     13 |      100% (7) |                 65% |   100% (7) |              65% | yes | measured   |
+| dockerfile-secret-in-build               | high     |   1 |   0 |      0 |      2 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
+| dockerfile-unpinned-base-image           | low      |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
+| error-stack-in-response                  | medium   |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
+| escape-replace-incomplete                | medium   |   7 |   0 |      0 |     10 |      100% (7) |                 65% |   100% (7) |              65% | no  | measured   |
+| frontend-storage-secret-token            | medium   |   6 |   0 |      0 |      6 |      100% (6) |                 61% |   100% (6) |              61% | no  | thin       |
+| hardcoded-secret                         | critical |   2 |   0 |      1 |     11 |      100% (2) |                 22% |    67% (3) |              14% | no  | measured   |
+| jwt-sign-without-expiry                  | medium   |   2 |   0 |      0 |      7 |      100% (2) |                 22% |   100% (2) |              22% | yes | thin       |
+| jwt-verify-without-algorithms            | high     |   2 |   0 |      0 |      2 |      100% (2) |                 22% |   100% (2) |              22% | yes | thin       |
+| nest-validation-without-whitelist        | medium   |   3 |   0 |      0 |      3 |      100% (3) |                 37% |   100% (3) |              37% | yes | thin       |
+| nosql-operator-injection                 | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | yes | measured   |
+| plaintext-password-storage               | critical |   3 |   0 |      0 |      3 |      100% (3) |                 37% |   100% (3) |              37% | no  | thin       |
+| regex-catastrophic-backtracking          | high     |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
+| secret-compared-non-constant-time        | medium   |  14 |   0 |      0 |     15 |     100% (14) |                 81% |  100% (14) |              81% | yes | measured   |
+| secret-in-log                            | high     |   1 |   0 |      0 |      7 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
+| sequelize-dynamic-query-text             | critical |   2 |   0 |      0 |      4 |      100% (2) |                 22% |   100% (2) |              22% | no  | thin       |
+| server-action-missing-auth               | high     |  10 |   0 |      0 |     10 |     100% (10) |                 74% |  100% (10) |              74% | no  | measured   |
+| storage-object-public-acl                | high     |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
+| template-autoescape-disabled             | medium   |   1 |   0 |      0 |      3 |      100% (1) |                  5% |   100% (1) |               5% | yes | thin       |
+| weak-password-hash                       | high     |   5 |   0 |      0 |     10 |      100% (5) |                 55% |   100% (5) |              55% | no  | measured   |
+| zip-slip-extraction                      | high     |   1 |   0 |      0 |      1 |      100% (1) |                  5% |   100% (1) |               5% | no  | thin       |
+| compose-hardcoded-secret                 | high     |   0 |   0 |      0 |     14 |             - |                   - |          - |                - | no  | measured   |
+| jwt-decode-for-auth                      | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
+| knex-raw-dynamic-text                    | critical |   0 |   0 |      1 |      4 |             - |                   - |     0% (1) |               0% | no  | thin       |
+| prisma-raw-unsafe-dynamic                | critical |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | yes | thin       |
+| prototype-pollution                      | high     |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
+| typeorm-dynamic-query-text               | critical |   0 |   0 |      0 |      1 |             - |                   - |          - |                - | no  | thin       |
 
 ## a11y
 
