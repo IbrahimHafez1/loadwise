@@ -35,7 +35,8 @@ const OUTCOME_REASONS = {
  * Fields: `trigger` is a label (the reviewer's own auto review is gated on it) or a comment.
  * `reviewCountsAsSuccess`: a submitted PR review by one of `botLogins` is a completed review.
  * `successComment` / `failureComment`: matched against bot issue comments (failure only against the first 800
- * characters). `checkRun`: a check run whose name matches; a conclusion in `failure` means the review did not happen.
+ * characters). A success comment counts only when it links the reviewed commit (`commit/<sha>`), because a comment
+ * carries no commit of its own and a review of an earlier push can land during this one's rotation. `checkRun`: a check run whose name matches; a conclusion in `failure` means the review did not happen.
  */
 export const REVIEWERS = [
   {
@@ -149,10 +150,10 @@ function laterThan(timestamp, sinceMs) {
 }
 
 /**
- * What one reviewer has done since `sinceMs`: 'success', 'failed' or 'pending'.
+ * What one reviewer has done for commit `headSha` since `sinceMs`: 'success', 'failed' or 'pending'.
  * `evidence` is { issueComments, reviews, checkRuns } as returned by the GitHub REST API.
  */
-export function evaluateReviewer(reviewer, evidence, sinceMs) {
+export function evaluateReviewer(reviewer, evidence, sinceMs, headSha) {
   const isBot = (login) => reviewer.botLogins.includes(login);
 
   const reviews = evidence.reviews.filter(
@@ -163,7 +164,8 @@ export function evaluateReviewer(reviewer, evidence, sinceMs) {
   const comments = evidence.issueComments.filter(
     (comment) => isBot(comment.user?.login) && laterThan(comment.updated_at ?? comment.created_at, sinceMs),
   );
-  if (reviewer.successComment && comments.some((comment) => reviewer.successComment.test(comment.body ?? ''))) {
+  const reviewsHead = (body) => reviewer.successComment.test(body) && body.includes(`commit/${headSha}`);
+  if (reviewer.successComment && comments.some((comment) => reviewsHead(comment.body ?? ''))) {
     return 'success';
   }
   if (
@@ -333,7 +335,8 @@ export async function runRotation({
     const stored = stateComment ? parseState(stateComment.body) : undefined;
     const commentId = stateComment?.id;
     // A rotation for this commit that began longer ago than the budget (a PR flipped back to draft and made ready
-    // much later, say) would only be marked deferred on resume; it starts again instead.
+    // much later, say) would only be marked deferred on resume; it starts again instead, still counting a review
+    // completed since the old start that a stopped run did not record.
     const staleRunning =
       stored?.sha === headSha &&
       stored.status === 'running' &&
@@ -358,6 +361,7 @@ export async function runRotation({
         status: 'running',
         attempts: [],
         askLast: carriedAskLast(stored),
+        ...(staleRunning ? { evidenceSince: stored.evidenceSince ?? stored.startedAt } : {}),
       },
       commentId,
     );
@@ -401,12 +405,12 @@ export async function runRotation({
         checkRuns: await client.listCheckRuns(headSha),
       };
       // Reviews from before this rotation began (a manual review of a draft, say) do not cover the PR as it is now.
-      const rotationStartMs = Date.parse(state.startedAt) - CLOCK_SLACK_MS;
+      const rotationStartMs = Date.parse(state.evidenceSince ?? state.startedAt) - CLOCK_SLACK_MS;
 
       // Never two: a completed review from any reviewer, including a manual request, ends the rotation.
       const finished = enabled.find(
         (reviewer) =>
-          reviewer.id !== current?.id && evaluateReviewer(reviewer, evidence, rotationStartMs) === 'success',
+          reviewer.id !== current?.id && evaluateReviewer(reviewer, evidence, rotationStartMs, headSha) === 'success',
       );
       if (finished) {
         if (current) {
@@ -420,7 +424,7 @@ export async function runRotation({
       // have gone out. It is waited out like a sent one: asking the next reviewer at once could post two reviews.
       if (current) {
         const reviewer = currentReviewer;
-        const verdict = evaluateReviewer(reviewer, evidence, Date.parse(current.since));
+        const verdict = evaluateReviewer(reviewer, evidence, Date.parse(current.since), headSha);
         const timedOut = now() >= Date.parse(current.since) + CLOCK_SLACK_MS + reviewer.timeoutMinutes * 60_000;
         if (verdict === 'success') {
           current.outcome = 'success';

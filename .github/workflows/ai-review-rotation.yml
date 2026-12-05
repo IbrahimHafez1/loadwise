@@ -15,11 +15,35 @@ permissions:
   checks: read
 
 jobs:
-  rotate:
+  # Outside the cancelling group below: a re-run of an older commit's rotation must stop here, before entering the
+  # group would cancel the rotation for the current head.
+  current-head:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
       github.event.workflow_run.head_repository.full_name == github.repository &&
       github.event.workflow_run.pull_requests[0].number != null
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      current: ${{ steps.head.outputs.current }}
+    steps:
+      - id: head
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVIEW_PR_NUMBER: ${{ github.event.workflow_run.pull_requests[0].number }}
+          REVIEW_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          live_head=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$REVIEW_PR_NUMBER" --jq .head.sha)
+          if [[ "$live_head" == "$REVIEW_HEAD_SHA" ]]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "AI review: commit ${REVIEW_HEAD_SHA:0:7} is no longer the PR head; nothing to do." >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+  rotate:
+    needs: current-head
+    if: needs.current-head.outputs.current == 'true'
     runs-on: ubuntu-latest
     # 90 minutes of reviewer time plus setup; the script stops asking new reviewers when its own budget is spent.
     timeout-minutes: 100

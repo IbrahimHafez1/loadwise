@@ -70,12 +70,14 @@ test('drafts, closed pull requests and bot authors are not eligible', () => {
 });
 
 const reviewer = (id) => REVIEWERS.find((candidate) => candidate.id === id);
+// Qodo's review comment links the commit it reviewed in a hidden HTML comment.
+const qodoCommitLink = (sha) => `<!-- https://github.com/IbrahimHafez1/loadwise/commit/${sha} -->`;
 
 test("evaluation recognises each reviewer's success and failure signals", () => {
   const since = START;
   const late = isoAfter(1000);
 
-  assert.equal(evaluateReviewer(reviewer('coderabbit'), emptyEvidence(), since), 'pending');
+  assert.equal(evaluateReviewer(reviewer('coderabbit'), emptyEvidence(), since, SHA), 'pending');
   assert.equal(
     evaluateReviewer(
       reviewer('coderabbit'),
@@ -84,6 +86,7 @@ test("evaluation recognises each reviewer's success and failure signals", () => 
         checkRuns: [{ name: 'CodeRabbit', status: 'completed', conclusion: 'success', completed_at: late }],
       },
       since,
+      SHA,
     ),
     'success',
   );
@@ -101,6 +104,7 @@ test("evaluation recognises each reviewer's success and failure signals", () => 
         ],
       },
       since,
+      SHA,
     ),
     'failed',
   );
@@ -112,6 +116,7 @@ test("evaluation recognises each reviewer's success and failure signals", () => 
         reviews: [{ user: { login: 'coderabbitai[bot]' }, state: 'COMMENTED', submitted_at: late }],
       },
       since,
+      SHA,
     ),
     'success',
   );
@@ -122,10 +127,16 @@ test("evaluation recognises each reviewer's success and failure signals", () => 
       {
         ...emptyEvidence(),
         issueComments: [
-          botComment('qodo-code-review[bot]', '<h3>Code Review by Qodo</h3> the rate limit handling is wrong', late),
+          botComment(
+            'qodo-code-review[bot]',
+            `<h3>Code Review by Qodo</h3> the rate limit handling is wrong
+${qodoCommitLink(SHA)}`,
+            late,
+          ),
         ],
       },
       since,
+      SHA,
     ),
     'success',
   );
@@ -137,6 +148,7 @@ test("evaluation recognises each reviewer's success and failure signals", () => 
         issueComments: [botComment('qodo-code-review[bot]', 'You have reached your usage limit.', late)],
       },
       since,
+      SHA,
     ),
     'failed',
   );
@@ -151,6 +163,7 @@ test("evaluation recognises each reviewer's success and failure signals", () => 
         ],
       },
       since,
+      SHA,
     ),
     'failed',
   );
@@ -159,9 +172,37 @@ test("evaluation recognises each reviewer's success and failure signals", () => 
     ...emptyEvidence(),
     checkRuns: [{ name: 'Sourcery review', status: 'completed', conclusion, completed_at: late }],
   });
-  assert.equal(evaluateReviewer(reviewer('sourcery'), sourceryCheck('skipped'), since), 'failed');
-  assert.equal(evaluateReviewer(reviewer('sourcery'), sourceryCheck('failure'), since), 'success');
-  assert.equal(evaluateReviewer(reviewer('sourcery'), sourceryCheck('success'), since), 'success');
+  assert.equal(evaluateReviewer(reviewer('sourcery'), sourceryCheck('skipped'), since, SHA), 'failed');
+  assert.equal(evaluateReviewer(reviewer('sourcery'), sourceryCheck('failure'), since, SHA), 'success');
+  assert.equal(evaluateReviewer(reviewer('sourcery'), sourceryCheck('success'), since, SHA), 'success');
+});
+
+test('a Qodo review comment counts only for the commit it links', () => {
+  const qodoReview = (sha) => ({
+    ...emptyEvidence(),
+    issueComments: [
+      botComment(
+        'qodo-code-review[bot]',
+        `<h3>Code Review by Qodo</h3>
+${qodoCommitLink(sha)}`,
+        isoAfter(1000),
+      ),
+    ],
+  });
+  assert.equal(evaluateReviewer(reviewer('qodo'), qodoReview(SHA), START, SHA), 'success');
+  assert.equal(evaluateReviewer(reviewer('qodo'), qodoReview(SHA), START, NEXT_SHA), 'pending');
+  assert.equal(
+    evaluateReviewer(
+      reviewer('qodo'),
+      {
+        ...emptyEvidence(),
+        issueComments: [botComment('qodo-code-review[bot]', '<h3>Code Review by Qodo</h3>', isoAfter(1000))],
+      },
+      START,
+      SHA,
+    ),
+    'pending',
+  );
 });
 
 test('evidence from before the request, or from other authors, is ignored', () => {
@@ -173,7 +214,7 @@ test('evidence from before the request, or from other authors, is ignored', () =
     ],
     reviews: [{ user: { login: 'coderabbitai[bot]' }, state: 'PENDING', submitted_at: isoAfter(1000) }],
   };
-  assert.equal(evaluateReviewer(reviewer('coderabbit'), evidence, START), 'pending');
+  assert.equal(evaluateReviewer(reviewer('coderabbit'), evidence, START, SHA), 'pending');
 });
 
 test('the state comment round-trips', () => {
@@ -189,7 +230,9 @@ test('the state comment round-trips', () => {
   assert.deepEqual(parseState(body), state);
 });
 
-// A fake GitHub: `script(reviewerId, minutesSinceRequest)` returns the evidence a reviewer produces.
+// A fake GitHub: `script(reviewerId, minutesSinceRequest)` returns the evidence a reviewer produces. In a comment,
+// COMMIT_PLACEHOLDER becomes the PR head at the time the reviewer was asked.
+const COMMIT_PLACEHOLDER = '{commit}';
 function simulate({
   prNumber,
   behaviours,
@@ -217,7 +260,8 @@ function simulate({
       if (!produced) continue;
       const stamp = new Date(clock).toISOString();
       const [kind, value] = produced;
-      if (kind === 'comment') evidence.issueComments.push(botComment(reviewer(request.id).botLogins[0], value, stamp));
+      const body = String(value).replaceAll(COMMIT_PLACEHOLDER, request.sha);
+      if (kind === 'comment') evidence.issueComments.push(botComment(reviewer(request.id).botLogins[0], body, stamp));
       if (kind === 'review')
         evidence.reviews.push({
           user: { login: reviewer(request.id).botLogins[0] },
@@ -245,7 +289,7 @@ function simulate({
   };
   const stampTrigger = (reviewerId) => {
     if (failingTriggers.includes(reviewerId)) throw new Error('GitHub is unavailable');
-    requested.push({ id: reviewerId, at: clock });
+    requested.push({ id: reviewerId, at: clock, sha: headAt(clock, pullCalls) });
   };
   const client = {
     getPull: async () => {
@@ -317,7 +361,13 @@ function simulate({
 
 const succeeds = (id) => (minutes) => {
   if (minutes < 3) return undefined;
-  return id === 'qodo' ? ['comment', '<h3>Code Review by Qodo</h3>'] : ['review', id];
+  return id === 'qodo'
+    ? [
+        'comment',
+        `<h3>Code Review by Qodo</h3>
+${qodoCommitLink(COMMIT_PLACEHOLDER)}`,
+      ]
+    : ['review', id];
 };
 const rateLimited = (id) => () =>
   ({
@@ -419,7 +469,7 @@ test('a rerun resumes the recorded attempt instead of triggering again', async (
     behaviours: { coderabbit: succeeds('coderabbit') },
     existing: [{ id: 7, body: renderState(state), user: { login: 'github-actions[bot]' } }],
   });
-  world.requested.push({ id: 'coderabbit', at: START - 60_000 });
+  world.requested.push({ id: 'coderabbit', at: START - 60_000, sha: SHA });
   const result = await world.run();
   assert.equal(result.reviewedBy, 'coderabbit');
   assert.equal(world.requested.length, 1);
@@ -502,7 +552,7 @@ test('a rerun waits out an attempt a cancelled run may have sent, so no second r
     existing: [{ id: 7, body: renderState(state), user: { login: 'github-actions[bot]' } }],
   });
   // The cancelled run's trigger went out before it could record `triggered`.
-  world.requested.push({ id: 'qodo', at: START - 60_000 });
+  world.requested.push({ id: 'qodo', at: START - 60_000, sha: SHA });
   const result = await world.run();
   assert.equal(result.reviewedBy, 'qodo');
   assert.deepEqual(
@@ -565,6 +615,29 @@ test('(b) a push after a completed review gets a new review of the new commit', 
   );
   assert.equal(world.comments.length, 1, 'the state comment is reused, not duplicated');
   assert.match(world.comments[0].body, /commit bbbbbbb: reviewed by Qodo/);
+});
+
+test("(b) Qodo's late review of the earlier commit does not count for the new one", async () => {
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: succeeds('qodo') },
+    headAt: () => NEXT_SHA,
+    existing: [
+      botComment(
+        'qodo-code-review[bot]',
+        `<h3>Code Review by Qodo</h3>
+${qodoCommitLink(SHA)}`,
+        isoAfter(30_000),
+      ),
+    ],
+  });
+  const state = await world.run({ headSha: NEXT_SHA });
+  assert.equal(state.reviewedBy, 'qodo');
+  assert.deepEqual(
+    world.requested.map((request) => request.id),
+    ['qodo'],
+    'Qodo is asked for the new commit instead of being credited with the old review',
+  );
 });
 
 test('(c) duplicate events for one commit produce one review', async () => {
@@ -696,6 +769,32 @@ test('a running rotation older than the time budget starts again instead of bein
   assert.equal(Date.parse(state.startedAt) >= START, true);
 });
 
+test('a restarted stale rotation still counts a review completed since the old start', async () => {
+  const stale = {
+    sha: SHA,
+    startedAt: isoAfter(-120 * 60_000),
+    status: 'running',
+    attempts: [{ id: 'qodo', since: isoAfter(-120 * 60_000), triggered: true }],
+  };
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: {},
+    existing: [
+      { id: 7, body: renderState(stale), user: { login: 'github-actions[bot]' } },
+      botComment(
+        'qodo-code-review[bot]',
+        `<h3>Code Review by Qodo</h3>
+${qodoCommitLink(SHA)}`,
+        isoAfter(-110 * 60_000),
+      ),
+    ],
+  });
+  const state = await world.run();
+  assert.equal(state.status, 'reviewed');
+  assert.equal(state.reviewedBy, 'qodo');
+  assert.deepEqual(world.requested, []);
+});
+
 test('a running state with no attempt yet still renders', () => {
   assert.match(statusLine({ sha: SHA, status: 'running', attempts: [] }), /commit aaaaaaa: starting\./);
 });
@@ -712,6 +811,9 @@ test('the workflow keeps the security-sensitive shape', () => {
     /group: ai-review-rotation-\$\{\{ github\.event\.workflow_run\.pull_requests\[0\]\.number \}\}/,
   );
   assert.match(workflow, /cancel-in-progress: true/);
+  // An obsolete re-run stops in a job outside the cancelling group, so it cannot cancel the current head's rotation.
+  assert.match(workflow, /rotate:\n\s*needs: current-head\n\s*if: needs\.current-head\.outputs\.current == 'true'/);
+  assert.ok(workflow.indexOf('concurrency:') > workflow.indexOf('rotate:'));
   assert.match(workflow, /REVIEW_HEAD_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \}\}/);
   assert.match(workflow, /actions\/checkout@[0-9a-f]{40} # v/);
   assert.match(workflow, /workflow_run\.event == 'pull_request'/);

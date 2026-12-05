@@ -72,10 +72,11 @@ jobs:
 
           # Read labels live: a re-run replays the original event, which would miss a label added since. Reacting to
           # label events instead would restart every check whenever any label changes.
-          # A rate limit or API error must not fail the run; it only loses the label's opt-in.
+          # A rate limit or API error must not fail the run, nor skip jobs the label may have asked for: it runs the
+          # full matrix instead.
           if ! HAS_FULL_CI_LABEL=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq 'any(.[]; .name == "full-ci")'); then
-            echo "::notice::Could not read the pull request labels; treating the 'full-ci' label as absent."
-            HAS_FULL_CI_LABEL=false
+            echo "::notice::Could not read the pull request labels; running the full matrix as if the 'full-ci' label were set."
+            HAS_FULL_CI_LABEL=true
           fi
           # Hosted macOS runners start one or two jobs at a time, so a pull request waiting on them can queue for
           # hours. Every push to main still runs them.
