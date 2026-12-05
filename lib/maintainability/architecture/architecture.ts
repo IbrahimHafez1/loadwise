@@ -220,6 +220,22 @@ function immediatelyInvoked(node: Node): node is ArrowFunction | FunctionExpress
   return ts.isCallExpression(callee.parent) && callee.parent.expression === callee && !callee.parent.questionDotToken;
 }
 
+// Whether a statement may leave its block through `return`, `throw`, `break` or `continue`. Only
+// statements can do that, so expressions, functions and classes are not searched.
+function mayExitEarly(node: Node): boolean {
+  if (ts.isReturnStatement(node) || ts.isThrowStatement(node) || ts.isBreakOrContinueStatement(node)) return true;
+  if (ts.isExpression(node) || ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  return ts.forEachChild(node, mayExitEarly) ?? false;
+}
+
+// Where the first statement of a block that may exit early ends. Statements after it may never run,
+// as in `(() => { if (!enabled) return; require('./b'); })()`.
+function earlyExitEnd(node: Node): number {
+  if (!ts.isBlock(node)) return Number.POSITIVE_INFINITY;
+  for (const statement of node.statements) if (mayExitEarly(statement)) return statement.end;
+  return Number.POSITIVE_INFINITY;
+}
+
 function alwaysEvaluatedChild(node: Node, child: Node): boolean {
   // A try block and its finally block always start; only the catch clause is conditional.
   if (ts.isTryStatement(node)) return child === node.tryBlock || child === node.finallyBlock;
@@ -439,9 +455,10 @@ function collectEdges(
     )
       used.add((compilerOptions.jsxFactory || 'React.createElement').split('.')[0]);
     const conditional = !deferred && conditionallyExecuted(node);
+    const exitEnd = deferred ? Number.POSITIVE_INFINITY : earlyExitEnd(node);
     for (let index = bufferChildren(node) - 1; index >= 0; index--) {
       const child = childBuffer[index];
-      pushNode(child, deferred || (conditional && !alwaysEvaluatedChild(node, child)));
+      pushNode(child, deferred || child.pos >= exitEnd || (conditional && !alwaysEvaluatedChild(node, child)));
       // Decorators run when the class is defined, even for members whose bodies run later.
       if (conditional && ts.isParameter(child))
         for (const decorator of ts.getDecorators(child) || []) pushNode(decorator, false);

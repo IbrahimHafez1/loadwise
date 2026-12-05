@@ -79,10 +79,11 @@ function returnsReceiverType(call: CallExpression, checker: CheckerAdapter): boo
 
 // A plain callback passed to `forEach` runs inside the function that calls `forEach`, so a promise it drops is
 // judged by that function: `emails.forEach((email) => { send(email); })` in an async function floats `send()`.
+// A generator callback's body never runs, since `forEach` only creates the generator.
 function isForEachCallback(owner: Node): boolean {
   const call = owner.parent;
   return (
-    (ts.isArrowFunction(owner) || ts.isFunctionExpression(owner)) &&
+    (ts.isArrowFunction(owner) || (ts.isFunctionExpression(owner) && !owner.asteriskToken)) &&
     !isAsyncFunction(owner) &&
     ts.isCallExpression(call) &&
     call.arguments[0] === owner &&

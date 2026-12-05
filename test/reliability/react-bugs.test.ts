@@ -261,6 +261,20 @@ test('react-state-mutated-in-place follows looked-up elements and in-place sorts
   assert.deepEqual(ruleIds(view('setTags([...tags].sort());')), []);
   assert.deepEqual(ruleIds(view('setTags(tags.toSorted());')), []);
   assert.deepEqual(ruleIds(view('setTags(tags.slice().reverse());')), []);
+  const copyingGetter = `${reactImport}class Rows {
+    [index: number]: { count: number };
+    get 0() {
+      return { count: 0 };
+    }
+  }
+  export function View() {
+    const [rows, setRows] = useState(new Rows());
+    function update() {
+      const row = rows[0]; row.count++; setRows(rows);
+    }
+    return null;
+  }`;
+  assert.deepEqual(ruleIds(copyingGetter), []);
 });
 
 test('react-list-missing-key resolves named callbacks, array unions and JavaScript files', () => {

@@ -163,6 +163,7 @@ test('a plain forEach callback is judged by the function that calls forEach', ()
   const quiet = [
     'export function notifyAll() {\n  items.forEach((item) => { sendEmail(item); });\n}',
     'export async function notifyAll() {\n  items.forEach((item) => { sendEmail(item).catch(() => 0); });\n}',
+    'export async function notifyAll() {\n  items.forEach(function* (item) { sendEmail(item); });\n}',
   ];
   for (const source of quiet) assert.deepEqual(reported(source), [], source);
 });

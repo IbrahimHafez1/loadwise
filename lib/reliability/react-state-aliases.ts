@@ -314,9 +314,15 @@ function isWrittenByAnotherFunction(name: Identifier, checker: CheckerAdapter, w
 const elementLookupMethods = new Set(['find', 'findLast', 'at']);
 
 // The list `items` in `items.find(...)`, `items.at(i)` or `items[i]`: the element shares the list's state value.
+// A getter such as `get 0()` may build a fresh value, so a read through one is not an element.
 function elementLookupReceiver(value: Expression, checker: CheckerAdapter): Identifier | undefined {
   let receiver: Expression | undefined;
-  if (ts.isElementAccessExpression(value) && mayBeIndexedList(value.expression, checker)) receiver = value.expression;
+  if (
+    ts.isElementAccessExpression(value) &&
+    mayBeIndexedList(value.expression, checker) &&
+    !readsGetter(value, checker)
+  )
+    receiver = value.expression;
   else if (ts.isCallExpression(value)) {
     const callee = unwrapExpression(value.expression);
     const method = isAccess(callee) ? staticMemberName(callee) : undefined;

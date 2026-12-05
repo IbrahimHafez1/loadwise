@@ -29,6 +29,13 @@ function readUrl(expression: Expression | undefined): string | undefined {
   if (!url) return;
   if (ts.isStringLiteralLike(url)) return ABSOLUTE_URL.test(url.text) ? url.text : undefined;
   if (!ts.isTemplateExpression(url)) return;
+  // `${'items'}` substitutions are text too, so the URL compares equal to the plain literal it spells.
+  const literals = url.templateSpans.map((span) => unwrapExpression(span.expression));
+  if (literals.every(ts.isStringLiteralLike)) {
+    const text =
+      url.head.text + url.templateSpans.map((span, index) => literals[index].text + span.literal.text).join('');
+    return ABSOLUTE_URL.test(text) ? text : undefined;
+  }
   return ABSOLUTE_URL.test(url.head.text) || url.head.text === '' ? url.getText() : undefined;
 }
 
@@ -47,6 +54,36 @@ function isGetOptions(expression: Expression | undefined): boolean {
   });
 }
 
+// The variable or object an assignment or `++`/`--` writes, if the node is one.
+function writeTarget(node: Node): Node | undefined {
+  if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)) return node.left;
+  if (!ts.isPrefixUnaryExpression(node) && !ts.isPostfixUnaryExpression(node)) return;
+  const increments = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
+  return increments ? node.operand : undefined;
+}
+
+// `.then(async (response) => { token = await response.text(); })` can set state the next request reads, so a
+// callback that writes anything declared outside itself ties the requests together.
+function writesOuterState(callback: Node, checker: CheckerAdapter): boolean {
+  let writes = false;
+  const visit = (node: Node): void => {
+    if (writes) return;
+    const target = writeTarget(node);
+    if (target) {
+      let root = unwrapExpression(target);
+      while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root))
+        root = unwrapExpression(root.expression);
+      const declarations = ts.isIdentifier(root) ? (checker.getSymbolAtLocation(root)?.declarations ?? []) : [];
+      writes =
+        declarations.length === 0 ||
+        declarations.some((declaration) => declaration.pos < callback.pos || declaration.end > callback.end);
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(callback);
+  return writes;
+}
+
 // `fetch(url)`, `fetch(url).then(...)` or `(await fetch(url)).json()`: the fetch call the statement waits on.
 function awaitedFetch(expression: Expression, checker: CheckerAdapter): CallExpression | undefined {
   const call = unwrapExpression(expression);
@@ -55,7 +92,10 @@ function awaitedFetch(expression: Expression, checker: CheckerAdapter): CallExpr
   const callee = unwrapExpression(call.expression);
   if (!ts.isPropertyAccessExpression(callee)) return;
   const receiver = unwrapExpression(callee.expression);
-  if (callee.name.text === 'then') return awaitedFetch(receiver, checker);
+  if (callee.name.text === 'then')
+    return call.arguments.some((argument) => writesOuterState(argument, checker))
+      ? undefined
+      : awaitedFetch(receiver, checker);
   if (BODY_READERS.has(callee.name.text) && ts.isAwaitExpression(receiver))
     return awaitedFetch(receiver.expression, checker);
 }

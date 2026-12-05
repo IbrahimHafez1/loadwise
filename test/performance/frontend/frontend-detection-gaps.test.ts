@@ -16,7 +16,8 @@ const config = JSON.stringify({
 });
 const reactStub = {
   'node_modules/react/package.json': '{"name":"react","types":"index.d.ts"}',
-  'node_modules/react/index.d.ts': 'export declare function memo<T>(component: T): T;',
+  'node_modules/react/index.d.ts':
+    'export declare function memo<T>(component: T, compare?: (prev: any, next: any) => boolean): T;',
 };
 const vueStub = {
   'node_modules/vue/package.json': '{"name":"vue","types":"index.d.ts"}',
@@ -57,6 +58,16 @@ ${statements}
   const second = await fetch(\`\${API}/b\`);`),
     'app/write/page.tsx': page(`  const first = await fetch(\`\${API}/a\`);
   const second = await fetch(\`\${API}/b\`, { method: 'POST', body: '{}' });`),
+    'app/same-url/page.tsx': page(`  const first = await fetch('https://api.example.test/items');
+  const second = await fetch(\`https://api.example.test/\${'items'}\`);`),
+    'app/captured/page.tsx': `let authorization = '';
+export default async function Page() {
+  const auth = await fetch('https://auth.example/token').then(async (response) => {
+    authorization = await response.text();
+  });
+  const data = await fetch('https://api.example/data', { headers: { Authorization: authorization } });
+  return [auth, data];
+}`,
   });
   assert.deepEqual(found, ['app/read-body/page.tsx:5', 'app/then/page.tsx:4']);
 });
@@ -91,6 +102,10 @@ test('react-index-as-key reports keys derived only from the index', (context) =>
     rows.map((row, i) => <li key={\`\${row.id}-\${i}\`} />),
     rows.map((row, i) => <li key={row.id + i} />),
   ];
+}
+export function ShadowedString({ rows }: { rows: { id: string }[] }) {
+  const String = (position: number) => rows[position].id;
+  return rows.map((row, i) => <li key={String(i)} />);
 }`,
   });
   assert.deepEqual(found, ['list.tsx:3', 'list.tsx:4', 'list.tsx:5', 'list.tsx:6']);
@@ -110,8 +125,11 @@ export function View({ open }: { open: () => void }) {
     <Row onOpen={function () { open(); }} />,
     <Row tags={TAGS} onOpen={open} label={\`x\`} />,
     <Plain tags={['a']} onOpen={() => open()} />,
+    <ById onOpen={() => open()} />,
   ];
-}`,
+}
+const ById = memo((props: { id?: string; onOpen?: () => void }) => null, (prev, next) => prev.id === next.id);
+export const element = <Row onOpen={() => {}} />;`,
   });
   assert.deepEqual(found, ['view.tsx:7', 'view.tsx:8', 'view.tsx:9']);
 });
@@ -133,6 +151,14 @@ test('dom-layout-thrashing reports forEach callbacks over arrays and NodeLists o
   });
   sizes.forEach((card) => {
     card.style.height = card.offsetWidth + 'px';
+  });
+  cards.forEach((card) => () => {
+    card.style.width = card.offsetWidth + 'px';
+  });
+  cards.forEach(async (card) => {
+    const width = card.offsetWidth;
+    await Promise.resolve();
+    card.style.width = width + 'px';
   });
 }`,
   });
@@ -176,7 +202,13 @@ export const Quiet = defineComponent({
     setTimeout(() => undefined, 10);
   },
 });
-export const NotVue = { mounted() { setInterval(() => undefined, 1000); } };`,
+export const NotVue = { mounted() { setInterval(() => undefined, 1000); } };
+export const SelfReleased = defineComponent({
+  mounted() {
+    const timer = setInterval(() => undefined, 1000);
+    clearInterval(timer);
+  },
+});`,
   });
   assert.deepEqual(found, ['board.ts:17', 'board.ts:3']);
 });

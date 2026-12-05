@@ -81,6 +81,9 @@ test('top-level try blocks and immediately invoked functions read imports at loa
     "import { b } from './b';\nexport function run() { try { b.start(); } catch {} }",
     "import { b } from './b';\nvoid (async () => { await ready; b.start(); })();",
     "import { b } from './b';\nexport const later = () => b.start();",
+    "import { b } from './b';\nexport const config = (() => { if (!enabled) return; b.start(); })();",
+    "import { b } from './b';\nexport const config = (() => { return 1; b.start(); })();",
+    "import { b } from './b';\ntry { throw 0; b.start(); } catch {}",
   ]) {
     const { findings } = fixture({ 'a.ts': source, 'b.ts': "import { a } from './a';\nexport const b = a;" });
     assert.equal(findings.length, 0, source);

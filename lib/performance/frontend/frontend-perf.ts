@@ -16,6 +16,7 @@ import { angularTeardown, subscriptionField } from './angular-teardown.js';
 import { inZonelessAngularApp } from './angular-bootstrap.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { initializerOf, propertyName } from '../schema/ts-helpers.js';
+import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
 import { checkComponentInComponent, checkNgForTrackBy, isFunctionNode } from './frontend-render-perf.js';
 import { returnedExpressions, unmanagedSubscription } from './rxjs-subscriptions.js';
 import {
@@ -254,38 +255,42 @@ function jsxAttributesOf(element: Expression): readonly JsxAttributeLike[] {
   return ts.isJsxElement(element) ? element.openingElement.attributes.properties : [];
 }
 
-function indexKeyAttribute(element: Expression, indexName: string): JsxAttributeLike | undefined {
+function indexKeyAttribute(
+  element: Expression,
+  indexName: string,
+  checker: CheckerAdapter,
+): JsxAttributeLike | undefined {
   return jsxAttributesOf(element).find((attribute) => {
     if (!ts.isJsxAttribute(attribute) || !ts.isIdentifier(attribute.name) || attribute.name.text !== 'key')
       return false;
     const value = attribute.initializer;
     const expression =
       value && ts.isJsxExpression(value) && value.expression && ts.skipOuterExpressions(value.expression);
-    return Boolean(expression && isIndexDerived(expression, indexName));
+    return Boolean(expression && isIndexDerived(expression, indexName, checker));
   });
 }
 
 // `i`, `` `row-${i}` ``, `'row-' + i`, `String(i)` or `i.toString()`: a key that changes with the position alone.
-function isIndexDerived(expression: Expression, indexName: string): boolean {
+function isIndexDerived(expression: Expression, indexName: string, checker: CheckerAdapter): boolean {
   const target = ts.skipOuterExpressions(expression);
   if (ts.isIdentifier(target)) return target.text === indexName;
   if (ts.isTemplateExpression(target))
-    return target.templateSpans.every((span) => isIndexDerived(span.expression, indexName));
+    return target.templateSpans.every((span) => isIndexDerived(span.expression, indexName, checker));
   if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.PlusToken) {
     const parts = [target.left, target.right].map((part) => ts.skipOuterExpressions(part));
     const literal = parts.find(ts.isStringLiteralLike);
     const other = parts.find((part) => part !== literal);
-    return literal !== undefined && other !== undefined && isIndexDerived(other, indexName);
+    return literal !== undefined && other !== undefined && isIndexDerived(other, indexName, checker);
   }
   if (!ts.isCallExpression(target)) return false;
   const callee = ts.skipOuterExpressions(target.expression);
-  if (ts.isIdentifier(callee) && callee.text === 'String' && target.arguments.length === 1)
-    return isIndexDerived(target.arguments[0], indexName);
+  if (isUnshadowedGlobal(callee, 'String', checker) && target.arguments.length === 1)
+    return isIndexDerived(target.arguments[0], indexName, checker);
   return (
     ts.isPropertyAccessExpression(callee) &&
     callee.name.text === 'toString' &&
     target.arguments.length === 0 &&
-    isIndexDerived(callee.expression, indexName)
+    isIndexDerived(callee.expression, indexName, checker)
   );
 }
 
@@ -297,7 +302,7 @@ function checkReactIndexKey(call: CallExpression, context: PerformanceRuleContex
   if (!indexParameter || !ts.isIdentifier(indexParameter)) return;
   const attributes: JsxAttributeLike[] = [];
   for (const item of returnedExpressions(callback)) {
-    const attribute = indexKeyAttribute(item, indexParameter.text);
+    const attribute = indexKeyAttribute(item, indexParameter.text, context.checker);
     if (attribute) attributes.push(attribute);
   }
   if (!attributes.length) return;
@@ -313,19 +318,22 @@ function checkReactIndexKey(call: CallExpression, context: PerformanceRuleContex
 }
 
 // A fresh object only defeats React.memo when the child is memoised, so the tag must resolve to a
-// memo() call.
+// memo() call. A custom comparator may ignore the prop, so memo() with one does not count.
 function isMemoComponent(tagName: JsxTagNameExpression, checker: CheckerAdapter) {
   if (!ts.isIdentifier(tagName)) return false;
   const initializer = initializerOf(tagName, checker);
   return (
     initializer !== undefined &&
     ts.isCallExpression(initializer) &&
+    initializer.arguments.length < 2 &&
     importedName(initializer.expression, checker, REACT_MODULES) === 'memo'
   );
 }
 
 function checkInlineObjectProps(element: JsxOpeningLikeElement, context: PerformanceRuleContext) {
   const tagName = element.tagName;
+  // JSX outside any function, such as a module-scope element, is created once, not on every render.
+  if (!ts.findAncestor(element, ts.isFunctionLike)) return;
   if (!ts.isIdentifier(tagName) || !isMemoComponent(tagName, context.checker)) return;
   for (const attribute of element.attributes.properties) {
     const value = ts.isJsxAttribute(attribute) && attribute.initializer;
@@ -453,12 +461,16 @@ function scopeRegistersUnmount(scope: Node | undefined, checker: CheckerAdapter)
   return registers;
 }
 
+// The first resource the hook starts and does not release itself, as `clearInterval(timer)` in the same hook does.
 function vueLeakInCallback(callback: Node, checker: CheckerAdapter): Leak | undefined {
-  let leak: Leak | undefined;
+  const acquired: { node: Node; leak: Leak }[] = [];
+  const calls: CallExpression[] = [];
   walkAll(callback, (node: Node) => {
-    leak ??= leakOfNode(node, checker);
+    const leak = leakOfNode(node, checker);
+    if (leak) acquired.push({ node, leak });
+    if (ts.isCallExpression(node)) calls.push(node);
   });
-  return leak;
+  return acquired.find(({ node, leak }) => !calls.some((call) => releases(node, leak.release, call, checker)))?.leak;
 }
 
 function checkVueMounted(call: CallExpression, context: PerformanceRuleContext) {

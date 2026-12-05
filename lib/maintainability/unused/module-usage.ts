@@ -80,14 +80,14 @@ interface ModuleUsageDraft {
 
 // `const { a, b: c } = await import('./m')` reads only `a` and `b`. Any other shape, a rest
 // element, a computed key or a `default` key (which can stand for a CommonJS module's whole
-// exports) uses the whole module.
+// exports) uses the whole module. Awaiting the import also calls an exported `then`.
 function destructuredImportNames(call: CallExpression): ImportedNames {
   if (call.expression.kind !== ts.SyntaxKind.ImportKeyword) return 'all';
   const awaited = call.parent;
   const declaration = ts.isAwaitExpression(awaited) ? awaited.parent : undefined;
   if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isObjectBindingPattern(declaration.name))
     return 'all';
-  const names: string[] = [];
+  const names = ['then'];
   for (const element of declaration.name.elements) {
     const key = element.propertyName ?? element.name;
     if (element.dotDotDotToken || !(ts.isIdentifier(key) || ts.isStringLiteral(key)) || key.text === 'default')

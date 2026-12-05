@@ -239,7 +239,8 @@ test('an awaited dynamic import destructured by name uses only those exports', a
       '  return [area(1), edge, legacy, shapes];',
       '}',
     ].join('\n'),
-    'src/math.ts': 'export const area = (x) => x;\nexport const side = 1;\nexport const perimeter = (x) => x;',
+    'src/math.ts':
+      'export const area = (x) => x;\nexport const side = 1;\nexport const perimeter = (x) => x;\nexport function then(resolve) { resolve({ area }); }',
     'src/legacy.ts': 'export default 1;\nexport const extra = 2;',
     'src/shapes.ts': 'export const circle = 1;',
   });

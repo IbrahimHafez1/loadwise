@@ -59,6 +59,10 @@ test('destructured pg rows returned from a handler count as an unbounded list re
     "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
     '  res.json(rows.length);',
     '});',
+    "app.get('/count', async (_req, res) => {",
+    "  const { rowCount } = await pool.query('SELECT id FROM products');",
+    '  res.json(rowCount);',
+    '});',
   ].join('\n');
   assert.deepEqual(linesOf(lint(source), 'unbounded-list-query'), [6, 10]);
 });
