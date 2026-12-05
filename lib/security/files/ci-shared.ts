@@ -107,24 +107,39 @@ const doubleQuoted = 2;
 // re-reads as part of the outer command.
 const masked = 3;
 
-function quoteStates(line: string): Uint8Array {
+// The text between the parentheses or backticks of a command substitution.
+interface Substitution {
+  start: number;
+  end: number;
+}
+
+// Masks the command substitution opening at start, through its closing `)` or backtick or the end
+// of the line, and returns the index of its last character.
+function maskSubstitution(line: string, states: Uint8Array, start: number, substitutions?: Substitution[]): number {
+  const backtick = line[start] === '`';
+  const inner = start + (backtick ? 1 : 2);
+  const close = line.indexOf(backtick ? '`' : ')', inner);
+  const end = close < 0 ? line.length : close;
+  states.fill(masked, start, end + 1);
+  substitutions?.push({ start: inner, end });
+  return end;
+}
+
+// Quoting state of each character; the inner text of each command substitution is pushed to
+// substitutions when given.
+function quoteStates(line: string, substitutions?: Substitution[]): Uint8Array {
   const states = new Uint8Array(line.length);
   let state = unquoted;
-  let substitutionEnd: string | undefined;
   for (let index = 0; index < line.length; index++) {
     const character = line[index];
-    if (substitutionEnd) {
-      states[index] = masked;
-      if (character === substitutionEnd) substitutionEnd = undefined;
-    } else if (state === singleQuoted) {
+    if (state === singleQuoted) {
       states[index] = singleQuoted;
       if (character === "'") state = unquoted;
     } else if (character === '\\') {
       states[index] = masked;
       if (index + 1 < line.length) states[++index] = masked;
     } else if (character === '`' || (character === '$' && line[index + 1] === '(')) {
-      states[index] = masked;
-      substitutionEnd = character === '`' ? '`' : ')';
+      index = maskSubstitution(line, states, index, substitutions);
     } else if (state === doubleQuoted) {
       states[index] = doubleQuoted;
       if (character === '"') state = unquoted;
@@ -149,9 +164,25 @@ const commandPosition = /(?:[;&|({]|\b(?:then|do|else|exec|sudo|time|command|bui
 const commandEnd = new Set([';', '&', '|', ')']);
 const wordEnd = new Set([' ', '\t', ';', '&', '|', '<', '>', '(', ')']);
 const lookBehind = 32;
+const printsArguments = /^\s*(?:echo|printf)(?=\s|$)/;
+const quotingPrintf = /^\s*printf\s+(?:-v\b|["']?[^"'\s]*%q)/;
+// The descriptor before `>`: 2> and other numbered streams leave standard output in place.
+const otherStream = /[02-9]/;
 
 function isUnquoted(states: Uint8Array, index: number): boolean {
   return states[index] === unquoted;
+}
+
+// True when a substitution's command prints its arguments as they are to its output: echo or
+// printf, but not `printf '%q'`, which quotes them as one word, `printf -v`, which assigns them,
+// or a command that redirects its standard output elsewhere.
+function printsTextOut(command: string, states: Uint8Array): boolean {
+  if (!printsArguments.test(command) || quotingPrintf.test(command)) return false;
+  for (let index = 0; index < command.length; index++) {
+    if (command[index] === '>' && isUnquoted(states, index) && !otherStream.test(command[index - 1] ?? ''))
+      return false;
+  }
+  return true;
 }
 
 // `eval` must start a command; inside an echo or a string it is just a word.
@@ -181,23 +212,41 @@ interface ShellInjection {
   sink: string;
 }
 
+// Untrusted variables in text whose quoting leaves them expanded, offset by the text's position.
+function expandedVariables(text: string, offset: number, untrustedVariable: RegExp, states = quoteStates(text)) {
+  return [...text.matchAll(untrustedVariable)].flatMap((variable) => {
+    const state = states[variable.index];
+    return state === unquoted || state === doubleQuoted ? [{ index: offset + variable.index, name: variable[1] }] : [];
+  });
+}
+
 // Untrusted variables the shell expands into text that eval or an interpreter then parses as code.
 // A reference in single quotes or escaped with a backslash stays literal and is not reported.
 function shellInjections(line: string, untrustedVariable: RegExp): ShellInjection[] {
-  const states = quoteStates(line);
+  const substitutions: Substitution[] = [];
+  const states = quoteStates(line, substitutions);
   const firstWord = line.length - line.trimStart().length;
   const injections: ShellInjection[] = [];
   const sinks = new RegExp(codeSink.source, codeSink.flags);
+  let nextSubstitution = 0;
   for (let match = sinks.exec(line); match; match = sinks.exec(line)) {
     if (!isUnquoted(states, match.index) || (match[1] && !startsCommand(line, match.index, firstWord))) continue;
     const afterSink = match.index + match[0].length;
     const [start, end] = match[1]
       ? [afterSink, endOfCommand(line, states, afterSink)]
       : nextWord(line, states, afterSink);
-    for (const variable of line.slice(start, end).matchAll(untrustedVariable)) {
-      const index = start + variable.index;
-      if (states[index] === unquoted || states[index] === doubleQuoted)
-        injections.push({ index, variable: variable[1], sink: match[0].replaceAll(/\s+/g, ' ') });
+    const sink = match[0].replaceAll(/\s+/g, ' ');
+    const add = ({ index, name }: { index: number; name: string }) => injections.push({ index, variable: name, sink });
+    expandedVariables(line.slice(start, end), start, untrustedVariable, states.subarray(start, end)).forEach(add);
+    // `eval "$(printf '%s' "$VAR")"` hands the variable's text to eval through the substitution's
+    // output. Other commands print their own output, so only echo and printf are followed.
+    while (nextSubstitution < substitutions.length && substitutions[nextSubstitution].start < start) nextSubstitution++;
+    for (; nextSubstitution < substitutions.length && substitutions[nextSubstitution].end <= end; nextSubstitution++) {
+      const { start: innerStart, end: innerEnd } = substitutions[nextSubstitution];
+      const inner = line.slice(innerStart, innerEnd);
+      const innerStates = quoteStates(inner);
+      if (printsTextOut(inner, innerStates))
+        expandedVariables(inner, innerStart, untrustedVariable, innerStates).forEach(add);
     }
     // Later sinks inside the same command are already covered, which keeps the scan linear.
     sinks.lastIndex = Math.max(sinks.lastIndex, end);
@@ -251,14 +300,17 @@ function reportMutableImage(node: unknown, ruleId: string, platform: string, rep
 }
 
 export {
+  isUnquoted,
   listItemMaps,
   mapNode,
   mapValues,
   parseCiDocuments,
+  printsArguments,
+  quoteStates,
   reportMutableImage,
   reportShellInjections,
   scriptStrings,
   sortFindings,
   stringNode,
 };
-export type { Report };
+export type { Report, Substitution };

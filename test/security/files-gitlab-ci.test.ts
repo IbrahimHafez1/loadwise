@@ -86,6 +86,31 @@ test('the shell analysis tracks quotes, substitutions and command ends', () => {
   assert.deepEqual(sinks('echo $CI_COMMIT_MESSAGEX | eval cat'), []);
 });
 
+test('echo and printf substitutions carry untrusted text into eval and inline code', () => {
+  assert.deepEqual(sinks(`eval "$(printf '%s' "$CI_COMMIT_MESSAGE")"`), ['eval:CI_COMMIT_MESSAGE']);
+  assert.deepEqual(sinks('eval `echo $CI_COMMIT_BRANCH`'), ['eval:CI_COMMIT_BRANCH']);
+  assert.deepEqual(sinks('sh -c "$(echo "$CI_COMMIT_TITLE" | tr a-z A-Z)"'), ['sh -c:CI_COMMIT_TITLE']);
+  assert.deepEqual(sinks('eval "x=1; $(echo $CI_COMMIT_MESSAGE)"'), ['eval:CI_COMMIT_MESSAGE']);
+  // Look-alikes: other commands print their own output, single quotes keep the name literal, and a
+  // substitution outside the sink's argument is never parsed again.
+  assert.deepEqual(sinks('eval "$(git log -1 --format=%s "$CI_COMMIT_SHA" $CI_COMMIT_MESSAGE)"'), []);
+  assert.deepEqual(sinks(`eval "$(printf '%s' '$CI_COMMIT_MESSAGE')"`), []);
+  assert.deepEqual(sinks('sh -c "make" "$(echo $CI_COMMIT_MESSAGE)"'), []);
+  assert.deepEqual(sinks('echo "$(echo $CI_COMMIT_MESSAGE)"; eval "$DEPLOY"'), []);
+  // Output quoted as one word, assigned, or sent elsewhere never reaches eval as code.
+  assert.deepEqual(sinks(`eval "deploy $(printf '%q' "$CI_COMMIT_MESSAGE")"`), []);
+  assert.deepEqual(sinks(`eval "$(printf -v msg '%s' "$CI_COMMIT_MESSAGE")"`), []);
+  assert.deepEqual(sinks(`eval "$(printf '%s' "$CI_COMMIT_MESSAGE" >/dev/null)"`), []);
+  assert.deepEqual(sinks('eval "$(echo $CI_COMMIT_MESSAGE &> log.txt)"'), []);
+  assert.deepEqual(sinks('eval "$(echo $CI_COMMIT_MESSAGE 2>/dev/null)"'), ['eval:CI_COMMIT_MESSAGE']);
+  assertLinearTime((scale) =>
+    checkGitlabCi(
+      pipeline,
+      `job:\n  script:\n    - eval ${'$(echo x)`printf y` eval '.repeat(20_000 * scale)}${'$(x'.repeat(20_000 * scale)}`,
+    ),
+  );
+});
+
 test('includes from another project, a URL or a component on a moving ref are reported', () => {
   const text = [
     'include:',
