@@ -270,7 +270,7 @@ const lockfileGlob = /(?:^|[\s/"=,[])package\*(?:\.json)?(?=[\s",\]]|$)/;
 // flags after it: installing named packages (`npm install -g pnpm`) is a different operation that
 // `npm ci` cannot replace.
 const bareNpmInstall =
-  /(?:^|&&|\|\||[;|(&])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&])/;
+  /(?:^|&&|\|\||[;|(&])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&])/g;
 // Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs nothing.
 const ciCannotReplace = /(?:^|\s)(?:--no-package-lock|--package-lock=false|--package-lock-only)(?=\s|$)/;
 
@@ -337,8 +337,9 @@ function npmInstallFindings(
     if ((name === 'COPY' || name === 'ADD') && copiesLockfile(args)) lockfileCopied = true;
     if (name !== 'RUN' || (!lockfileCopied && !copiesLockfile(args))) continue;
     for (const { line, command } of runCommands(instruction)) {
-      const install = bareNpmInstall.exec(command);
-      if (!install || ciCannotReplace.test(install[1])) continue;
+      // One finding per command line when any install on it is one `npm ci` could replace.
+      const installs = [...command.matchAll(bareNpmInstall)];
+      if (!installs.some(([, flags]) => !ciCannotReplace.test(flags))) continue;
       findings.push({
         ruleId: 'dockerfile-npm-install',
         line,

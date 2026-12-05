@@ -1,8 +1,8 @@
 // GitHub Actions checks for workflow files (.github/workflows/*.yml) and composite action metadata
 // (action.yml): untrusted event text expanded into scripts, pull_request_target or workflow_run
 // workflows that check out the pull request's code, and third-party actions on a mutable ref.
-import { isMap, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
-import type { Scalar, YAMLMap } from 'yaml';
+import { isAlias, isMap, isScalar, isSeq, LineCounter, parseDocument } from 'yaml';
+import type { Document, Scalar, YAMLMap } from 'yaml';
 import type { FileFinding } from '../types/file-finding.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
@@ -15,13 +15,13 @@ const untrustedContext = new RegExp(
     String.raw`github\.event\.(?:issue|pull_request|discussion)\.(?:title|body)`,
     String.raw`github\.event\.(?:comment|review|review_comment)\.body`,
     String.raw`github\.event\.pages\[[^\]]*\]\.page_name`,
-    String.raw`github\.event\.commits\[[^\]]*\]\.(?:message|author\.(?:email|name))`,
-    String.raw`github\.event\.head_commit\.(?:message|author\.(?:email|name))`,
+    String.raw`github\.event\.commits\[[^\]]*\]\.(?:message|(?:author|committer)\.(?:email|name))`,
+    String.raw`github\.event\.head_commit\.(?:message|(?:author|committer)\.(?:email|name))`,
     String.raw`github\.event\.pull_request\.head\.(?:ref|label|repo\.(?:default_branch|description))`,
-    String.raw`github\.event\.workflow_run\.(?:head_branch|display_title|head_repository\.description|head_commit\.(?:message|author\.(?:email|name)))`,
+    String.raw`github\.event\.workflow_run\.(?:head_branch|display_title|head_repository\.(?:default_branch|description)|head_commit\.(?:message|(?:author|committer)\.(?:email|name)))`,
     String.raw`github\.head_ref`,
     // Serializing an object that holds those fields expands them too.
-    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head(?:\.repo)?)?|discussion|comment|review|review_comment|pages|commits|head_commit|workflow_run))?)?\s*\)`,
+    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head(?:\.repo)?)?|discussion|comment|review|review_comment|pages|commits(?:\[[^\]]*\])?|head_commit|workflow_run))?)?\s*\)`,
   ]
     // A longer property name such as `github.head_ref_name` is a different, empty context.
     .map((field) => String.raw`(?:${field})(?![\w-])`)
@@ -104,6 +104,12 @@ function isStringScalar(node: unknown): node is Scalar<string> {
 
 function stringNode(node: unknown): Scalar<string> | undefined {
   return isStringScalar(node) && node.range ? node : undefined;
+}
+
+// Action input names are case-insensitive (`Script`, `REF`).
+function inputNode(inputs: YAMLMap, name: string): Scalar<string> | undefined {
+  const item = inputs.items.find(({ key }) => isScalar(key) && String(key.value).toLowerCase() === name);
+  return stringNode(item?.value);
 }
 
 // Environment variable names (lower-cased) set from untrusted event text, mapped to that text.
@@ -193,8 +199,21 @@ function isTrustedCodeGuard(condition: string | undefined): boolean {
   ]);
   return [...condition.matchAll(trustedCodeGuard)].some(
     ({ index }) =>
-      !negationBefore.test(condition.slice(0, index)) && !literals.some(([start, end]) => index > start && index < end),
+      !negationBefore.test(condition.slice(0, index)) &&
+      !literals.some(([start, end]) => index > start && index < end) &&
+      !isFunctionArgument(condition, index),
   );
+}
+
+// A comparison passed to a function such as `contains(...)` no longer decides the condition itself.
+function isFunctionArgument(condition: string, index: number): boolean {
+  let depth = 0;
+  for (let position = index - 1; position >= 0; position--) {
+    if (condition[position] === ')') depth++;
+    else if (condition[position] === '(' && depth) depth--;
+    else if (condition[position] === '(' && /\w\s*$/.test(condition.slice(0, position))) return true;
+  }
+  return false;
 }
 
 // Job-level `uses:` calls a reusable workflow; it is pinned the same way as a step action.
@@ -207,13 +226,30 @@ function actionName(uses: string): string {
   return uses.split('@')[0].toLowerCase();
 }
 
-function scriptNodes(step: YAMLMap): Scalar<string>[] {
-  const run = stringNode(step.get('run', true));
+// A script's text, and where to report it: an alias (`run: *script`) is reported at the alias, not
+// at its anchor, which may sit in a value that is not a script, such as an `env:` entry.
+interface ScriptText {
+  scalar: Scalar<string>;
+  reportAt?: number;
+}
+
+function scriptText(node: unknown, document: Document): ScriptText | undefined {
+  if (!isAlias(node)) {
+    const scalar = stringNode(node);
+    return scalar && { scalar };
+  }
+  const scalar = stringNode(node.resolve(document));
+  return scalar && node.range ? { scalar, reportAt: node.range[0] } : undefined;
+}
+
+function scriptNodes(step: YAMLMap, document: Document): ScriptText[] {
+  const run = scriptText(step.get('run', true), document);
   if (run) return [run];
   const uses = stringNode(step.get('uses', true));
   const inputs = step.get('with', true);
   if (!uses || actionName(uses.value) !== 'actions/github-script' || !isMap(inputs)) return [];
-  const script = stringNode(inputs.get('script', true));
+  const item = inputs.items.find(({ key }) => isScalar(key) && String(key.value).toLowerCase() === 'script');
+  const script = scriptText(item?.value, document);
   return script ? [script] : [];
 }
 
@@ -266,18 +302,23 @@ function untrustedSourceIn(text: string, environment: TaintedEnvironment): strin
   return undefined;
 }
 
-function reportScriptInjections(step: YAMLMap, environment: TaintedEnvironment, text: string, report: Report): void {
-  for (const script of scriptNodes(step)) {
+function reportScriptInjections(
+  step: YAMLMap,
+  environment: TaintedEnvironment,
+  source: { text: string; document: Document },
+  report: Report,
+): void {
+  for (const { scalar, reportAt } of scriptNodes(step, source.document)) {
     // Expressions sit on one source line, so the raw scalar text keeps their positions.
-    if (!script.range) continue;
-    const [start, end] = script.range;
-    for (const match of text.slice(start, end).matchAll(expression)) {
+    if (!scalar.range) continue;
+    const [start, end] = scalar.range;
+    for (const match of source.text.slice(start, end).matchAll(expression)) {
       const found = untrustedFieldIn(match[1], environment);
       if (!found) continue;
       const origin = found.source ? ` (set from \`${found.source}\`)` : '';
       report(
         'github-actions-script-injection',
-        start + match.index,
+        reportAt ?? start + match.index,
         `\`\${{ ${found.field} }}\`${origin} is expanded into the script before it runs, so its author can inject commands. Pass it through \`env:\` and read the variable instead.`,
       );
     }
@@ -296,7 +337,7 @@ function reportPullRequestCheckout(
   const inputs = step.get('with', true);
   if (!uses || actionName(uses.value) !== 'actions/checkout' || !isMap(inputs)) return;
   const offsets = ['ref', 'repository'].flatMap((key) => {
-    const value = stringNode(inputs.get(key, true));
+    const value = inputNode(inputs, key);
     return value?.range && pointsAtPullRequestCode(value.value, codeEnvironment) ? [value.range[0]] : [];
   });
   if (!offsets.length) return;
@@ -346,7 +387,7 @@ function tagReason(name: string, owner: string): string | undefined {
 function checkGithubActions(file: string, text: string): FileFinding[] {
   if (!isGithubActionsFile(file)) return [];
   const lineCounter = new LineCounter();
-  // Read only the parse tree; aliases and custom tags are not expanded.
+  // Read only the parse tree; custom tags are not expanded, and aliases are resolved only for scripts.
   const document = parseDocument(text, { lineCounter, prettyErrors: false });
   if (document.errors.some(({ code }) => !tolerableErrors.has(code)) || !isMap(document.contents)) return [];
   const root = document.contents;
@@ -360,7 +401,7 @@ function checkGithubActions(file: string, text: string): FileFinding[] {
   const groups = stepGroups(root);
   for (const { steps, environment, codeEnvironment, condition } of groups) {
     for (const step of steps) {
-      reportScriptInjections(step, environmentOf(step.get('env', true), environment), text, report);
+      reportScriptInjections(step, environmentOf(step.get('env', true), environment), { text, document }, report);
       if (!privilegedTrigger) continue;
       const stepCodeEnvironment = codeEnvironmentOf(step.get('env', true), codeEnvironment);
       reportPullRequestCheckout(step, privilegedTrigger, condition, stepCodeEnvironment, report);

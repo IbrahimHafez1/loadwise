@@ -164,6 +164,7 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     '${{ !(github.event.pull_request.head.repo.full_name == github.repository) }}',
     '${{ !github.event.pull_request.head.repo.fork == false }}',
     "${{ contains('github.event.pull_request.head.repo.fork == false', 'fork') }}",
+    "${{ contains('false', github.event.pull_request.head.repo.full_name == github.repository) }}",
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['normal'], condition);
   }
@@ -370,12 +371,50 @@ test('case-insensitive, bracketed and serialized event text is reported', () => 
     "      - run: echo '${{ toJSON(github.event.pull_request.head.repo) }}'",
     '      - run: echo "${{ github.event.pull_request.head.repo.name }}"',
     '      - run: echo "${{ github.event.workflow_run.head_repository.description }}"',
+    '      - run: echo "${{ github.event.workflow_run.head_repository.default_branch }}"',
+    '      - run: echo "${{ github.event.head_commit.committer.name }} ${{ github.event.commits[0].committer.email }}"',
+    "      - run: echo '${{ toJSON(github.event.commits[0]) }}'",
   );
   assert.deepEqual(rules(forkRepository), [
     'github-actions-script-injection:6',
     'github-actions-script-injection:7',
     'github-actions-script-injection:9',
+    'github-actions-script-injection:10',
+    'github-actions-script-injection:11',
+    'github-actions-script-injection:11',
+    'github-actions-script-injection:12',
   ]);
+});
+
+test('a script reached through a YAML alias and case-variant input names are checked', () => {
+  const aliased = [
+    'on: issues',
+    'env:',
+    '  GREETING: &greeting echo "${{ github.event.issue.title }}"',
+    'jobs:',
+    '  triage:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    '      - run: *greeting',
+  ].join('\n');
+  assert.deepEqual(rules(aliased), ['github-actions-script-injection:8']);
+  const githubScript = runStep(
+    '      - uses: actions/github-script@60a0d83039c74a4aee543508d2ffcb1c3799cdea',
+    '        with:',
+    '          Script: console.log("${{ github.event.issue.title }}")',
+  );
+  assert.deepEqual(rules(githubScript), ['github-actions-script-injection:8']);
+  const checkout = [
+    'on: pull_request_target',
+    'jobs:',
+    '  build:',
+    '    runs-on: ubuntu-latest',
+    '    steps:',
+    `      - uses: ${pinnedCheckout}`,
+    '        with:',
+    '          Ref: ${{ github.event.pull_request.head.sha }}',
+  ].join('\n');
+  assert.deepEqual(rules(checkout), ['github-actions-pull-request-target-checkout:8']);
 });
 
 test('env values set from event text are reported when the script expands them', () => {
