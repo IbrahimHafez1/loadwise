@@ -7,7 +7,10 @@ import { createTempDirectory, removeTempDirectory } from '../shared/temp-project
 import type { Node, SourceFile } from 'typescript';
 import type { ProgramAdapter } from '../../lib/shared/types.js';
 import { findPrismaSchemaFiles } from '../../lib/performance/schema/prisma-schema.js';
-import { formatMissingPackagesNote } from '../../lib/performance/analysis/missing-packages.js';
+import {
+  formatMissingPackagesNote,
+  formatUninstalledDependencyNote,
+} from '../../lib/performance/analysis/missing-packages.js';
 import type { FileMap } from '../types/project-files.js';
 import { loadSyntax, selectNativeSyntax } from '../../lib/performance/engine/compiler.js';
 import nativeSyntax from '../../lib/performance/engine/native-syntax.js';
@@ -265,7 +268,15 @@ test('the missing-package note says source models are recognised at reduced prec
   for (const packageName of ['pg', 'ioredis', 'redis', 'knex', 'kysely']) {
     assert.match(formatMissingPackagesNote(packageName), /reduced precision from client construction in the source/);
   }
-  assert.match(formatMissingPackagesNote('mysql2'), /were skipped/);
+  assert.match(formatMissingPackagesNote('@mikro-orm/core'), /its checks need `npm install` and were skipped/);
+});
+
+test('the mysql2 missing-package note distinguishes skipped type-based checks from source checks', () => {
+  for (const formatNote of [formatMissingPackagesNote, formatUninstalledDependencyNote]) {
+    const note = formatNote('mysql2');
+    assert.match(note, /type-based checks need `npm install` and were skipped/);
+    assert.match(note, /source checks still run/);
+  }
 });
 
 test('A decorator outside the Nest injection list on a parameter does not break the fallback', () => {

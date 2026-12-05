@@ -112,6 +112,9 @@ const PRISMA_OUTCOME =
 
 function missingOutcome(packageName: string): string {
   if (packageName === '@prisma/client') return PRISMA_OUTCOME;
+  if (packageName === 'mysql2') {
+    return 'its type-based checks need `npm install` and were skipped; source checks still run where supported';
+  }
   if (declarationRecognisedPackages.has(packageName)) {
     return 'its checks run with reduced precision from declarations until `npm install`';
   }

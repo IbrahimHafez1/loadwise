@@ -1,9 +1,9 @@
 import { ts } from '../engine/compiler.js';
-import { importedFrom } from '../../security/bindings.js';
 import { hasPromiseType } from '../async/awaits.js';
 import { declaredTypeNode, smallLiteralLimit, syncCallback } from '../collections/collection-bindings.js';
 import { hasSmallReadonlyTuple } from '../collections/collection-bounds.js';
 import { standardInterface } from '../collections/repeated.js';
+import { mappedTask, schedulesLimitedWork, usesSharedSemaphore } from './promise-schedulers.js';
 import {
   effectiveProperty,
   isUnshadowedGlobal,
@@ -35,55 +35,6 @@ function isChunkingLoop(loopNode: Node): boolean {
       (ts.isPropertyAccessExpression(node) && node.name.text === 'slice') ||
       (ts.isIdentifier(node) && /(?:chunk|batch)/i.test(node.text)),
     false,
-  );
-}
-
-function mappedTask(input: Expression, checker: CheckerAdapter): CallExpression | undefined {
-  if (
-    !ts.isCallExpression(input) ||
-    !ts.isPropertyAccessExpression(input.expression) ||
-    input.expression.name.text !== 'map'
-  )
-    return;
-  const mapper = unwrapExpression(input.arguments[0]);
-  if (!mapper || (!ts.isArrowFunction(mapper) && !ts.isFunctionExpression(mapper))) return;
-  let result: Expression | undefined;
-  if (ts.isBlock(mapper.body)) {
-    const setup = mapper.body.statements.slice(0, -1);
-    if (
-      !setup.every(
-        (statement) =>
-          ts.isVariableStatement(statement) &&
-          !containsMatchingNode(
-            statement,
-            (node) => ts.isCallExpression(node) && hasPromiseType(checker.getTypeAtLocation(node), checker),
-          ),
-      )
-    )
-      return;
-    const last = mapper.body.statements.at(-1);
-    if (last && ts.isReturnStatement(last)) result = last.expression;
-  } else result = mapper.body;
-  let task = unwrapExpression(result);
-  if (task && ts.isAwaitExpression(task)) task = unwrapExpression(task.expression);
-  return task && ts.isCallExpression(task) ? task : undefined;
-}
-
-function schedulesLimitedWork(task: CallExpression, checker: CheckerAdapter): boolean {
-  const callee = unwrapExpression(task.expression);
-  const member = ts.isPropertyAccessExpression(callee) ? callee : undefined;
-  const receiver = member ? unwrapExpression(member.expression) : callee;
-  if (!ts.isIdentifier(receiver)) return false;
-  const origin = constSource(receiver, checker);
-  if (!origin || (!ts.isCallExpression(origin) && !ts.isNewExpression(origin))) return false;
-  const binding = importedFrom(origin.expression, checker);
-  const [work] = task.arguments;
-  if (!binding || !work || (!ts.isArrowFunction(work) && !ts.isFunctionExpression(work) && !ts.isIdentifier(work)))
-    return false;
-  return (
-    (binding.module === 'p-limit' && !member) ||
-    (binding.module === 'p-queue' && member?.name.text === 'add') ||
-    (binding.module === 'bottleneck' && member?.name.text === 'schedule')
   );
 }
 
@@ -581,9 +532,12 @@ function awaitsLocalSettledBatches(source: Expression, checker: CheckerAdapter):
   return references.length > 0 && references.every((reference) => pushesSettledBatch(reference, checker));
 }
 
-function isAlreadyResolvedCollection(value: Expression, checker: CheckerAdapter): boolean {
+function isAlreadyResolvedCollection(
+  value: Expression,
+  source: Expression | undefined,
+  checker: CheckerAdapter,
+): boolean {
   if (!ts.isIdentifier(value)) return false;
-  const source = singleUseConstSource(value, checker);
   if (!source || !ts.isAwaitExpression(source)) return false;
   const array = checker.getTypeAtLocation(value);
   if (!checker.isArrayType(array)) return false;
@@ -601,7 +555,8 @@ function checkUnboundedPromiseAll(call: CallExpression, context: PerformanceRule
   if ((!settled && !isGlobalMethodCall(call, 'Promise', 'all', context.checker)) || call.arguments.length === 0) return;
   const arg = promiseAllInput(call.arguments[0]);
   if (ts.isArrayLiteralExpression(arg) || hasDeclaredReadonlyTupleBound(arg, context.checker)) return;
-  if (isAlreadyResolvedCollection(arg, context.checker)) return;
+  const singleUseSource = ts.isIdentifier(arg) ? singleUseConstSource(arg, context.checker) : undefined;
+  if (isAlreadyResolvedCollection(arg, singleUseSource, context.checker)) return;
   if (
     ts.isIdentifier(arg) &&
     (isFreshLiteralAlias(arg, context.checker) ||
@@ -611,7 +566,8 @@ function checkUnboundedPromiseAll(call: CallExpression, context: PerformanceRule
     return;
   const loop = enclosingLoop(call);
   if (loop && isChunkingLoop(loop)) return;
-  const task = mappedTask(arg, context.checker);
+  const schedulerInput = (!settled && singleUseSource) || arg;
+  const task = mappedTask(schedulerInput, context.checker);
   if (
     settled &&
     (!task ||
@@ -619,17 +575,19 @@ function checkUnboundedPromiseAll(call: CallExpression, context: PerformanceRule
       task.arguments.some((argument) => hasPromiseType(context.checker.getTypeAtLocation(argument), context.checker)))
   )
     return;
-  if (task && schedulesLimitedWork(task, context.checker)) return;
+  if (task && schedulesLimitedWork(task, schedulerInput, context.checker)) return;
   if (isDbQueryInMap(arg)) return;
   if (ts.isCallExpression(arg) && !isUnboundedCollection(arg, context.checker)) return;
-  const reason = cliReason;
+  const semaphore = !settled && usesSharedSemaphore(schedulerInput, context.checker);
   context.report(
     call,
     'unbounded-promise-all',
-    settled
-      ? 'Promise.allSettled runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.'
-      : 'Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.',
-    reason,
+    semaphore
+      ? 'The semaphore limits concurrent work. Mapping the collection still creates one promise per item before awaiting Promise.all.'
+      : settled
+        ? 'Promise.allSettled runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.'
+        : 'Promise.all runs over an unbounded collection without a concurrency limit, risking memory spikes or downstream saturation.',
+    cliReason,
   );
 }
 
