@@ -1,4 +1,5 @@
 import fs from 'node:fs';
+import { createRequire } from 'node:module';
 import path from 'node:path';
 import ts from 'typescript';
 import { readBoundedFixText } from '../../shared/fix/read-fix-text.js';
@@ -30,6 +31,8 @@ const compilerRuntimes = new Set([
 const untrackedLoader =
   /\bcreateRequire\b|\b(?:import|require(?:\s*\.\s*resolve)?)\s*\(\s*(?:`(?!\.)[^`\\\r\n]*\$\{|(['"])(?!\.)[^'"\r\n]*\1\s*\+)/u;
 const manualReview = 'Check deployment, plug-in and integration usage before removing the dependency.';
+const installedSections = ['dependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'];
+const variablePreload = /(?:--(?:require|import|loader)|(?:^|\s)-r)(?:[=\s]+)["']?(?:\$|%)/;
 
 interface PackageInventory {
   inventory: readonly string[];
@@ -60,40 +63,74 @@ function declaredNames(manifest: Record<string, unknown>, section: string): stri
   return isRecord(names) ? Object.keys(names).filter((name) => packageName.test(name)) : [];
 }
 
-function installedManifest(root: string, name: string): Record<string, unknown> | undefined {
+function installedFile(root: string, directory: string, name: string): string | undefined {
   try {
-    const filename = fs.realpathSync(path.join(root, 'node_modules', name, manifestFile));
-    if (isPathInside(root, filename)) return manifestObject(readEvidence(filename));
+    const manifest = path.join(directory, name, manifestFile);
+    if (!fs.existsSync(manifest)) return;
+    const filename = fs.realpathSync(manifest);
+    if (isPathInside(root, filename)) return filename;
   } catch {
     return;
   }
 }
 
-function candidatesFor(root: string, manifest: Record<string, unknown>): Set<string> {
+function candidatesFor(root: string, manifest: Record<string, unknown>, pending: Set<string>): Set<string> {
   const dependencies = new Set(explicitDependencies.flatMap((section) => declaredNames(manifest, section)));
-  const installed = new Map([...dependencies].map((name) => [name, installedManifest(root, name)]));
+  const installed = new Map<string, Record<string, unknown>>();
+  for (const name of dependencies) {
+    const filename = installedFile(root, path.join(root, 'node_modules'), name);
+    if (!filename) continue;
+    const metadata = manifestObject(readEvidence(filename));
+    if (!metadata) return new Set();
+    installed.set(name, metadata);
+    pending.add(filename);
+  }
   const implied = new Set([
     ...declaredNames(manifest, 'optionalDependencies'),
     ...declaredNames(manifest, 'peerDependencies'),
   ]);
-  for (const metadata of installed.values()) {
-    if (!metadata) continue;
-    for (const section of ['dependencies', 'optionalDependencies', 'peerDependencies', 'peerDependenciesMeta'])
-      for (const name of declaredNames(metadata, section)) implied.add(name);
-  }
+  const runtime = isRecord(manifest.dependencies) ? manifest.dependencies : {};
   return new Set(
     declaredNames(manifest, 'dependencies').filter((name) => {
       const metadata = installed.get(name);
+      const target = metadata?.name;
+      const range = runtime[name];
+      if (typeof target !== 'string' || !metadata) return false;
+      const alias = typeof range === 'string' && (range === 'npm:' + target || range.startsWith('npm:' + target + '@'));
       // A package providing a CLI can be invoked under a separate executable name or by a deployment script.
       return (
-        metadata?.name === name &&
+        (target === name || alias) &&
         !metadata.bin &&
-        !compilerRuntimes.has(name) &&
+        !compilerRuntimes.has(target) &&
         !implied.has(name) &&
-        !name.startsWith('@types/')
+        !target.startsWith('@types/')
       );
     }),
   );
+}
+
+function omitInstalledRequirements(root: string, pending: Set<string>, candidates: Set<string>): void {
+  for (const filename of pending) {
+    if (!candidates.size) return;
+    const metadata = manifestObject(readEvidence(filename));
+    if (!metadata) return candidates.clear();
+    const directories = (createRequire(filename).resolve.paths('package') ?? []).filter((directory) =>
+      isPathInside(root, directory),
+    );
+    const names = new Set(installedSections.flatMap((section) => declaredNames(metadata, section)));
+    for (const name of names) {
+      candidates.delete(name);
+      const target = firstInstalledFile(root, directories, name);
+      if (target) pending.add(target);
+    }
+  }
+}
+
+function firstInstalledFile(root: string, directories: readonly string[], name: string) {
+  for (const directory of directories) {
+    const target = installedFile(root, directory, name);
+    if (target) return target;
+  }
 }
 
 function omitTextReferences(candidates: Set<string>, text: string): void {
@@ -123,7 +160,13 @@ function hasCompleteEvidence(
     if (!candidates.size) return false;
     if (file === manifestFile || lockfiles.test(file) || binaryAssets.test(file)) continue;
     const text = readEvidence(path.join(root, file));
-    if (text === undefined || untrackedLoader.test(text)) return false;
+    if (
+      text === undefined ||
+      untrackedLoader.test(text) ||
+      variablePreload.test(text) ||
+      /\bmodule\s*\.\s*require\b/.test(text)
+    )
+      return false;
     if (file.endsWith('/package.json')) {
       const nested = manifestObject(text);
       if (!nested || nested.workspaces !== undefined) return false;
@@ -174,7 +217,17 @@ function checkUnusedDependencies(root: string, inputs: PackageInventory): Findin
   const manifest = manifestObject(manifestText);
   if (manifestText === undefined || manifest?.private !== true || manifest.workspaces !== undefined) return [];
 
-  const candidates = candidatesFor(fs.realpathSync(root), manifest);
+  const scripts = isRecord(manifest.scripts) ? Object.values(manifest.scripts) : [];
+  if (
+    scripts.some(
+      (script) =>
+        typeof script === 'string' && (variablePreload.test(script) || /\b(?:require|import)\s*\(/.test(script)),
+    )
+  )
+    return [];
+  const directory = fs.realpathSync(root);
+  const pending = new Set<string>();
+  const candidates = candidatesFor(directory, manifest, pending);
   if (inventory.some((file) => /\.[jt]sx$/i.test(file))) {
     // JSX can load the configured JSX runtime even without a literal React or Preact import.
     for (const name of ['react', 'react-dom', 'preact']) candidates.delete(name);
@@ -182,6 +235,7 @@ function checkUnusedDependencies(root: string, inputs: PackageInventory): Findin
   const usage = Object.entries(manifest).filter(([name]) => !dependencyDeclarations.has(name));
   omitTextReferences(candidates, JSON.stringify(usage));
   if (!candidates.size || !hasCompleteEvidence(root, candidates, inputs)) return [];
+  omitInstalledRequirements(directory, pending, candidates);
   return manifestFindings(manifestText, candidates);
 }
 

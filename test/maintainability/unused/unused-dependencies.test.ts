@@ -151,3 +151,52 @@ test('a linked consumer withholds unused dependency findings without traversing 
   fs.symlinkSync(external, path.join(root, 'linked-consumer'), 'junction');
   assert.deepEqual(await findings(root), []);
 });
+
+test('computed module and script loaders leave package usage uncertain', async (context) => {
+  const computed = project(context, { sources: { 'src/load.js': 'module.require(process.env.PLUGIN);' } });
+  assert.deepEqual(await findings(computed), []);
+  const preload = project(context, { manifest: { scripts: { start: 'node --require="$PLUGIN" server.js' } } });
+  assert.deepEqual(await findings(preload), []);
+});
+
+test('a nested installed peer or an escaped external re-export supplies usage evidence', async (context) => {
+  const root = project(context, {
+    sources: {
+      'node_modules/peer-provider/package.json':
+        '{"name":"peer-provider","dependencies":{"nested":"*"},"peerDependencies":{"tool-package":"*"}}',
+      'node_modules/peer-provider/node_modules/nested/package.json':
+        '{"name":"nested","peerDependencies":{"unused-formatter":"*"}}',
+    },
+  });
+  assert.deepEqual(await findings(root), []);
+  const reexport = project(context, {
+    sources: {
+      'node_modules/unused-formatter/index.js': 'exports.run = () => {};',
+      'src/reexports.js': 'export { run } from "unused\\x2dformatter";',
+    },
+  });
+  assert.deepEqual(await findings(reexport), []);
+});
+
+test('a verified npm alias is reported under its declared name', async (context) => {
+  const root = project(context, {
+    manifest: { dependencies: { 'old-name': 'npm:@example/other@^1' } },
+    sources: {
+      'node_modules/old-name/package.json': '{"name":"@example/other"}',
+    },
+  });
+  const [finding] = await findings(root);
+  assert.match(finding.message, /"old-name"/);
+});
+
+test('project-local pnpm virtual-store manifests count as installed', async (context) => {
+  const name = 'pnpm-fixture';
+  const packageDirectory = 'node_modules/.pnpm/pnpm-fixture@1/node_modules/' + name;
+  const root = project(context, {
+    manifest: { dependencies: { [name]: '*' } },
+    sources: { [packageDirectory + '/package.json']: JSON.stringify({ name }) },
+  });
+  fs.symlinkSync(path.join(root, packageDirectory), path.join(root, 'node_modules', name), 'junction');
+  const [finding] = await findings(root);
+  assert.match(finding.message, /"pnpm-fixture"/);
+});
