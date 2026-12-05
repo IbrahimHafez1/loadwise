@@ -152,7 +152,17 @@ test('a reflected origin counts as validated only behind an exact or anchored or
     `map $http_origin $cors { default ""; "~^https://a\\.example\\.com$" $http_origin; }\nserver { ${credentialed('$http_origin')} }`,
     `server { if ($http_origin !~ "example") { return 403; } ${credentialed('$http_origin')} }`,
   ];
+  // A flag whose default is a true value passes a plain test for every origin.
+  const truthyDefault = [
+    'server {',
+    '  set $cors "false";',
+    '  if ($http_origin ~* "^https://app\\.example\\.com$") { set $cors "true"; }',
+    `  if ($cors) { ${credentialed('$http_origin')} }`,
+    '}',
+  ].join('\n');
+  reported.push(truthyDefault);
   for (const text of reported) assert.equal(rules(text).length, 1, text);
+  assert.deepEqual(rules(truthyDefault.replace('if ($cors)', 'if ($cors = "true")')), []);
   const validated = [
     `location /a { if ($http_origin = "https://app.example.com") { ${credentialed('$http_origin')} } }`,
     `location /b { if ($http_origin ~* (^https?://([^/]+\\.)*(one|two)\\.com$)) { ${credentialed('$http_origin')} } }`,

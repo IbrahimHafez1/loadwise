@@ -307,11 +307,28 @@ function classifyOriginMap(map: Directive, variables: OriginVariables) {
   else if (values.every((value) => value === '' || value === '0')) variables.trusted.add(target);
 }
 
+// True when a value the flag gets for any origin passes the `if` test: `= value` matches it, and a
+// plain test passes anything but empty and 0. Other comparisons are not modelled.
+function passesElsewhere([flag = '', operator, pattern]: readonly string[], elsewhere: FlagValues): boolean {
+  const name = variableName(flag) ?? '';
+  if (operator === '=') return elsewhere.values.get(name)?.has(pattern ?? '') ?? false;
+  return operator === undefined && elsewhere.truthy.has(name);
+}
+
+// Values flags are set to outside listed-origin blocks, and the flags given a true value there.
+interface FlagValues {
+  values: Map<string, Set<string>>;
+  truthy: Set<string>;
+}
+
 // Blocks where only listed origins arrive: inside an `if` that matches them, or one that tests a
 // trusted variable, and blocks holding an `if` that returns for every other origin. A variable
-// set inside such a block becomes trusted. Document order reaches each block before its children.
+// set inside such a block becomes trusted. A value it is also set to elsewhere reaches every origin,
+// so a test that this value (or, for a plain test, any value but empty and 0) passes is not
+// trusted. Document order reaches each block before its children.
 function listedOriginBlocks(directives: readonly Directive[], variables: OriginVariables): Set<Directive | undefined> {
   const blocks = new Set<Directive | undefined>();
+  const elsewhere: FlagValues = { values: new Map(), truthy: new Set() };
   for (const directive of directives) {
     const words = directive.name === 'if' ? conditionWords(directive.args) : [];
     const returns = directive.children.some(({ name }) => name === 'return');
@@ -320,10 +337,16 @@ function listedOriginBlocks(directives: readonly Directive[], variables: OriginV
   for (const directive of directives) {
     const inListed = blocks.has(directive.parent);
     const words = directive.name === 'if' ? conditionWords(directive.args) : [];
-    const testsTrusted = variables.trusted.has(variableName(words[0] ?? '') ?? '');
+    const tested = variableName(words[0] ?? '') ?? '';
+    const testsTrusted = variables.trusted.has(tested) && !passesElsewhere(words, elsewhere);
     if (inListed || testsListedOrigins(words, false) || testsTrusted) blocks.add(directive);
     const flag = directive.name === 'set' ? variableName(directive.args[0] ?? '') : undefined;
-    if (inListed && flag) variables.trusted.add(flag);
+    const value = directive.args[1] ?? '';
+    if (flag && inListed) variables.trusted.add(flag);
+    else if (flag) {
+      elsewhere.values.set(flag, (elsewhere.values.get(flag) ?? new Set()).add(value));
+      if (value !== '' && value !== '0') elsewhere.truthy.add(flag);
+    }
   }
   return blocks;
 }
