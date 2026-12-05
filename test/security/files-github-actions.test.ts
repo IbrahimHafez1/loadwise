@@ -161,9 +161,36 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     "github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'pull_request_target'",
     "github.event_name == 'pull_request_target'",
     'github.repository_owner == github.event.pull_request.head.repo.owner.login',
+    '${{ !(github.event.pull_request.head.repo.full_name == github.repository) }}',
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['normal'], condition);
   }
+});
+
+test('a checkout of an env variable set to the pull request code is reported at the input', () => {
+  const checkout = (stepEnv: string[], jobEnv: string[] = [], trigger = 'pull_request_target') =>
+    [
+      `on: ${trigger}`,
+      'jobs:',
+      '  build:',
+      ...jobEnv,
+      '    runs-on: ubuntu-latest',
+      '    steps:',
+      `      - uses: ${pinnedCheckout}`,
+      ...stepEnv,
+      '        with:',
+      '          ref: ${{ env.PR_REF }}',
+    ].join('\n');
+  const stepEnv = ['        env:', '          PR_REF: ${{ github.event.pull_request.head.sha }}'];
+  assert.deepEqual(rules(checkout(stepEnv)), ['github-actions-pull-request-target-checkout:10']);
+  const jobEnv = ['    env:', '      PR_REF: ${{ github.event.pull_request.head.sha }}'];
+  assert.deepEqual(rules(checkout([], jobEnv)), ['github-actions-pull-request-target-checkout:10']);
+  // A step env can build on the job env it inherits.
+  const chained = ['        env:', '          PR_REF: refs/heads/${{ env.PR_REF }}'];
+  assert.deepEqual(rules(checkout(chained, jobEnv)), ['github-actions-pull-request-target-checkout:12']);
+  const shadowed = ['        env:', '          PR_REF: ${{ github.base_ref }}'];
+  assert.deepEqual(rules(checkout(shadowed, jobEnv)), []);
+  assert.deepEqual(rules(checkout(stepEnv, [], 'pull_request')), []);
 });
 
 test('the same checkout under pull_request, or of the base ref under pull_request_target, passes', () => {
@@ -295,6 +322,14 @@ test('an unterminated expression does not make the scan quadratic', () => {
   assert.ok(elapsed < 1000, `took ${elapsed} ms`);
 });
 
+test('many boolean uses of event text in one expression do not make the scan quadratic', () => {
+  const checks = Array.from({ length: 20_000 }, () => "contains(github.event.issue.title, 'x')").join(' && ');
+  const started = performance.now();
+  assert.deepEqual(rules(runStep(`      - run: echo \${{ ${checks} }}`)), []);
+  const elapsed = performance.now() - started;
+  assert.ok(elapsed < 1000, `took ${elapsed} ms`);
+});
+
 test('untrusted text that only feeds a comparison or contains/startsWith/endsWith passes', () => {
   const safe = runStep(
     "      - run: echo ${{ contains(github.event.issue.title, 'bug') }} ${{ github.event.issue.title == 'x' }}",
@@ -328,6 +363,12 @@ test('case-insensitive, bracketed and serialized event text is reported', () => 
     'github-actions-script-injection:8',
     'github-actions-script-injection:8',
   ]);
+  const forkRepository = runStep(
+    '      - run: echo "${{ github.event.pull_request.head.repo.description }}"',
+    "      - run: echo '${{ toJSON(github.event.pull_request.head.repo) }}'",
+    '      - run: echo "${{ github.event.pull_request.head.repo.name }}"',
+  );
+  assert.deepEqual(rules(forkRepository), ['github-actions-script-injection:6', 'github-actions-script-injection:7']);
 });
 
 test('env values set from event text are reported when the script expands them', () => {

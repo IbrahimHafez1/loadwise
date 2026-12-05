@@ -206,6 +206,15 @@ test('npm install after the lockfile is copied is reported; npm ci, package inst
   ]);
   assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN ["npm", "install", "left-pad"]')), []);
   assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install --package-lock-only')), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install # production deps')), [
+    'dockerfile-npm-install:4',
+  ]);
+  const heredoc = stage('COPY package*.json ./', 'RUN <<EOF\nset -e\nnpm install\nEOF');
+  assert.deepEqual(rules(heredoc), ['dockerfile-npm-install:6']);
+  const pythonHeredoc = stage('COPY package*.json ./', 'RUN python3 <<EOF\nnpm install\nEOF');
+  assert.deepEqual(rules(pythonHeredoc), []);
+  const copiedHeredoc = stage('COPY package*.json ./', 'COPY <<EOF /app/setup.sh\nnpm install\nEOF');
+  assert.deepEqual(rules(copiedHeredoc), []);
   assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm ci --omit=dev')), []);
   assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install -g pnpm@9 && pnpm install')), []);
   assert.deepEqual(rules(stage('COPY package.json ./', 'RUN npm install')), []);
@@ -214,6 +223,9 @@ test('npm install after the lockfile is copied is reported; npm ci, package inst
   const otherStage =
     'FROM node:22.11 AS deps\nCOPY package*.json ./\nRUN npm ci\nFROM node:22.11\nRUN npm install\nUSER node';
   assert.deepEqual(rules(otherStage), []);
+  const derivedStage =
+    'FROM node:22.11 AS deps\nCOPY package*.json ./\nRUN npm ci\nFROM deps AS build\nRUN npm install\nFROM build\nRUN npm i\nUSER node';
+  assert.deepEqual(rules(derivedStage), ['dockerfile-npm-install:5', 'dockerfile-npm-install:7']);
 });
 
 test('npm install counts the package*.json glob only with a lockfile beside the Dockerfile and honours no-lockfile flags', () => {

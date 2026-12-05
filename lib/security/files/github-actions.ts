@@ -17,11 +17,11 @@ const untrustedContext = new RegExp(
     String.raw`github\.event\.pages\[[^\]]*\]\.page_name`,
     String.raw`github\.event\.commits\[[^\]]*\]\.(?:message|author\.(?:email|name))`,
     String.raw`github\.event\.head_commit\.(?:message|author\.(?:email|name))`,
-    String.raw`github\.event\.pull_request\.head\.(?:ref|label|repo\.default_branch)`,
+    String.raw`github\.event\.pull_request\.head\.(?:ref|label|repo\.(?:default_branch|description))`,
     String.raw`github\.event\.workflow_run\.(?:head_branch|display_title|head_commit\.(?:message|author\.(?:email|name)))`,
     String.raw`github\.head_ref`,
     // Serializing an object that holds those fields expands them too.
-    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head)?|discussion|comment|review|review_comment|pages|commits|head_commit|workflow_run))?)?\s*\)`,
+    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head(?:\.repo)?)?|discussion|comment|review|review_comment|pages|commits|head_commit|workflow_run))?)?\s*\)`,
   ]
     // A longer property name such as `github.head_ref_name` is a different, empty context.
     .map((field) => String.raw`(?:${field})(?![\w-])`)
@@ -39,6 +39,8 @@ const comparisonBefore = /(?:==|!=|<=|>=|<|>)\s*$/;
 const booleanFunction = /(?:contains|startswith|endswith)\s*$/i;
 // Operators and function names sit right before their operand; a bounded look-back keeps each check constant-time.
 const lookBehind = 32;
+// How far around a field the operand checks read, so many fields in one huge expression stay linear.
+const operandReach = 1024;
 const pullRequestCode = new RegExp(
   [
     String.raw`github\.event\.pull_request\.(?:head\.(?:sha|ref|repo\.(?:full_name|owner\.login)|user\.login)|merge_commit_sha)`,
@@ -63,6 +65,7 @@ const trustedCodeGuard = new RegExp(
   ].join('|'),
   'i',
 );
+const negatedGroup = /!\s*\(/;
 const trustedCodeReason =
   'An if: condition limits this checkout to same-repository or non-pull-request runs, whose code comes from someone with write access.';
 const firstPartyOwners = new Set(['actions', 'github']);
@@ -107,7 +110,31 @@ type TaintedEnvironment = Map<string, string>;
 interface StepGroup {
   steps: YAMLMap[];
   environment: TaintedEnvironment;
+  codeEnvironment: CodeEnvironment;
   condition?: string;
+}
+
+// Environment variable names (lower-cased) set to the pull request's ref, SHA or repository.
+type CodeEnvironment = ReadonlySet<string>;
+
+function pointsAtPullRequestCode(text: string, codeEnvironment: CodeEnvironment): boolean {
+  const normalized = text.replaceAll(quotedProperty, '.$1');
+  if (pullRequestCode.test(normalized)) return true;
+  return [...normalized.matchAll(expression)].some(([, body]) =>
+    [...body.matchAll(environmentReference)].some(([, name]) => codeEnvironment.has(name.toLowerCase())),
+  );
+}
+
+function codeEnvironmentOf(node: unknown, inherited: CodeEnvironment): CodeEnvironment {
+  if (!isMap(node)) return inherited;
+  const names = new Set(inherited);
+  for (const { key, value } of node.items) {
+    if (!isScalar(key)) continue;
+    const name = String(key.value).toLowerCase();
+    if (isStringScalar(value) && pointsAtPullRequestCode(value.value, inherited)) names.add(name);
+    else names.delete(name);
+  }
+  return names;
 }
 
 // A narrower `env:` shadows the variables it redefines with a clean value.
@@ -131,15 +158,21 @@ function stepsOf(node: unknown): YAMLMap[] {
 // Steps of every job in a workflow, or of a composite action's `runs`, with the env they inherit.
 function stepGroups(root: YAMLMap): StepGroup[] {
   const workflowEnvironment = environmentOf(root.get('env', true), new Map());
+  const workflowCodeEnvironment = codeEnvironmentOf(root.get('env', true), new Set());
   const groups: StepGroup[] = [];
   const jobs = root.get('jobs', true);
   for (const { value } of isMap(jobs) ? jobs.items : []) {
     if (!isMap(value)) continue;
-    const environment = environmentOf(value.get('env', true), workflowEnvironment);
-    groups.push({ steps: stepsOf(value.get('steps', true)), environment, condition: conditionOf(value) });
+    groups.push({
+      steps: stepsOf(value.get('steps', true)),
+      environment: environmentOf(value.get('env', true), workflowEnvironment),
+      codeEnvironment: codeEnvironmentOf(value.get('env', true), workflowCodeEnvironment),
+      condition: conditionOf(value),
+    });
   }
   const runs = root.get('runs', true);
-  if (isMap(runs)) groups.push({ steps: stepsOf(runs.get('steps', true)), environment: new Map() });
+  if (isMap(runs))
+    groups.push({ steps: stepsOf(runs.get('steps', true)), environment: new Map(), codeEnvironment: new Set() });
   return groups;
 }
 
@@ -148,9 +181,14 @@ function conditionOf(node: YAMLMap): string | undefined {
   return isScalar(condition) ? String(condition.value) : undefined;
 }
 
-// A guard only holds when nothing is ORed with it.
+// A guard only holds when nothing is ORed with it and no `!( ... )` inverts it.
 function isTrustedCodeGuard(condition: string | undefined): boolean {
-  return condition !== undefined && !condition.includes('||') && trustedCodeGuard.test(condition);
+  return (
+    condition !== undefined &&
+    !condition.includes('||') &&
+    !negatedGroup.test(condition) &&
+    trustedCodeGuard.test(condition)
+  );
 }
 
 // Job-level `uses:` calls a reusable workflow; it is pinned the same way as a step action.
@@ -182,11 +220,11 @@ function maskStringLiterals(body: string): string {
 
 // `contains(x, 'a')` and `x == 'a'` expand to true or false, not to the text of x.
 function isBooleanOperand(body: string, start: number, end: number): boolean {
-  const rest = body.slice(end).replace(propertyTail, '');
+  const rest = body.slice(end, end + operandReach).replace(propertyTail, '');
   if (comparisonAfter.test(rest) || comparisonBefore.test(body.slice(Math.max(0, start - lookBehind), start)))
     return true;
   let depth = 0;
-  for (let index = start - 1; index >= 0; index--) {
+  for (let index = start - 1; index >= Math.max(0, start - operandReach); index--) {
     if (body[index] === ')') depth++;
     else if (body[index] === '(' && depth) depth--;
     else if (body[index] === '(' && booleanFunction.test(body.slice(Math.max(0, index - lookBehind), index)))
@@ -245,6 +283,7 @@ function reportPullRequestCheckout(
   step: YAMLMap,
   privilegedTrigger: string,
   jobCondition: string | undefined,
+  codeEnvironment: CodeEnvironment,
   report: Report,
 ): void {
   const uses = stringNode(step.get('uses', true));
@@ -252,7 +291,7 @@ function reportPullRequestCheckout(
   if (!uses || actionName(uses.value) !== 'actions/checkout' || !isMap(inputs)) return;
   const offsets = ['ref', 'repository'].flatMap((key) => {
     const value = stringNode(inputs.get(key, true));
-    return value?.range && pullRequestCode.test(value.value.replaceAll(quotedProperty, '.$1')) ? [value.range[0]] : [];
+    return value?.range && pointsAtPullRequestCode(value.value, codeEnvironment) ? [value.range[0]] : [];
   });
   if (!offsets.length) return;
   report(
@@ -313,10 +352,12 @@ function checkGithubActions(file: string, text: string): FileFinding[] {
   const triggers = triggersOf(root.get('on', true));
   const privilegedTrigger = triggers.find((trigger) => privilegedTriggers.includes(trigger));
   const groups = stepGroups(root);
-  for (const { steps, environment, condition } of groups) {
+  for (const { steps, environment, codeEnvironment, condition } of groups) {
     for (const step of steps) {
       reportScriptInjections(step, environmentOf(step.get('env', true), environment), text, report);
-      if (privilegedTrigger) reportPullRequestCheckout(step, privilegedTrigger, condition, report);
+      if (!privilegedTrigger) continue;
+      const stepCodeEnvironment = codeEnvironmentOf(step.get('env', true), codeEnvironment);
+      reportPullRequestCheckout(step, privilegedTrigger, condition, stepCodeEnvironment, report);
     }
   }
   const steps = groups.flatMap((group) => group.steps);

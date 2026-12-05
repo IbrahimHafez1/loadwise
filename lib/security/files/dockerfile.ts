@@ -50,6 +50,8 @@ interface DockerInstruction {
   line: number;
   name: string;
   args: string;
+  // Body lines of the RUN heredocs that follow the instruction.
+  heredocLines?: { line: number; text: string }[];
 }
 
 interface DockerStage {
@@ -97,6 +99,7 @@ function logicalInstructions(text: string) {
     const delimiter = delimiters[nextDelimiter];
     if (delimiter) {
       if ((delimiter.stripTabs ? rawLine.replace(/^\t+/, '') : rawLine) === delimiter.name) nextDelimiter++;
+      else instructions.at(-1)?.heredocLines?.push({ line: index + 1, text: rawLine.trim() });
       return;
     }
     const trimmed = rawLine.trim();
@@ -115,9 +118,10 @@ function logicalInstructions(text: string) {
     if (continued) return;
     const match = /^(\w+)\s*(.*)$/.exec(pending.text);
     if (match) {
-      const instruction = { line: pending.line, name: match[1].toUpperCase(), args: match[2] };
-      instructions.push(instruction);
+      const instruction: DockerInstruction = { line: pending.line, name: match[1].toUpperCase(), args: match[2] };
       delimiters = heredocDelimiters(instruction);
+      if (delimiters.length && instruction.name === 'RUN') instruction.heredocLines = [];
+      instructions.push(instruction);
       nextDelimiter = 0;
     }
     pending = undefined;
@@ -270,10 +274,15 @@ const bareNpmInstall =
 // Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs nothing.
 const ciCannotReplace = /(?:^|\s)(?:--no-package-lock|--package-lock=false|--package-lock-only)(?=\s|$)/;
 
-// The RUN command without its flags, with an exec-form array (`["npm", "install"]`) joined into words.
+// A RUN whose only argument is a heredoc runs the heredoc body with the default shell.
+const shellHeredocOnly = /^\d*<<-?\S+$/;
+const shellComment = /\s+#.*$/;
+
+// The RUN command without its flags or a trailing shell comment, with an exec-form array
+// (`["npm", "install"]`) joined into words.
 function runCommand(args: string): string {
   const command = args.replace(/^(?:--\S+\s+)*/, '');
-  if (!command.startsWith('[')) return command;
+  if (!command.startsWith('[')) return command.replace(shellComment, '');
   try {
     const words: unknown = JSON.parse(command);
     return Array.isArray(words) && words.every((word) => typeof word === 'string') ? words.join(' ') : command;
@@ -282,23 +291,38 @@ function runCommand(args: string): string {
   }
 }
 
-function npmInstallFindings(stage: DockerStage, lockfileBeside: boolean): FileFinding[] {
+// The shell commands a RUN executes, each with the line it is on.
+function runCommands({ args, line, heredocLines }: DockerInstruction): { line: number; command: string }[] {
+  const command = runCommand(args);
+  if (!heredocLines || !shellHeredocOnly.test(command)) return [{ line, command }];
+  return heredocLines.map((body) => ({ line: body.line, command: body.text.replace(shellComment, '') }));
+}
+
+// `inherited` is true when the stage builds FROM an earlier stage that already has the lockfile.
+function npmInstallFindings(
+  stage: DockerStage,
+  lockfileBeside: boolean,
+  inherited: boolean,
+): { findings: FileFinding[]; hasLockfile: boolean } {
   const copiesLockfile = (args: string) => lockfileSource.test(args) || (lockfileBeside && lockfileGlob.test(args));
-  let lockfileCopied = false;
+  let lockfileCopied = inherited;
   const findings: FileFinding[] = [];
-  for (const { name, args, line } of stage.instructions) {
+  for (const instruction of stage.instructions) {
+    const { name, args } = instruction;
     if ((name === 'COPY' || name === 'ADD') && copiesLockfile(args)) lockfileCopied = true;
-    if (name !== 'RUN') continue;
-    const install = bareNpmInstall.exec(runCommand(args));
-    if (!install || ciCannotReplace.test(install[1]) || (!lockfileCopied && !copiesLockfile(args))) continue;
-    findings.push({
-      ruleId: 'dockerfile-npm-install',
-      line,
-      message:
-        'RUN uses `npm install` although the stage has the lockfile. When package.json and the lockfile disagree, npm install resolves other versions and rewrites the lockfile instead of failing, and it is slower than `npm ci`. Use `npm ci`.',
-    });
+    if (name !== 'RUN' || (!lockfileCopied && !copiesLockfile(args))) continue;
+    for (const { line, command } of runCommands(instruction)) {
+      const install = bareNpmInstall.exec(command);
+      if (!install || ciCannotReplace.test(install[1])) continue;
+      findings.push({
+        ruleId: 'dockerfile-npm-install',
+        line,
+        message:
+          'RUN uses `npm install` although the stage has the lockfile. When package.json and the lockfile disagree, npm install resolves other versions and rewrites the lockfile instead of failing, and it is slower than `npm ci`. Use `npm ci`.',
+      });
+    }
   }
-  return findings;
+  return { findings, hasLockfile: lockfileCopied };
 }
 
 function hasLockfileBeside(file: string): boolean {
@@ -311,7 +335,13 @@ function checkDockerfile(file: string, text: string, lockfileBeside = hasLockfil
   if (!stages.length) return [];
   const findings: (FileFinding | undefined)[] = [rootFinding(stages)];
   stages.forEach((stage, index) => findings.push(unpinnedFinding(stage, stages.slice(0, index))));
-  for (const stage of stages) findings.push(...npmInstallFindings(stage, lockfileBeside));
+  const stagesWithLockfile = new Set<string>();
+  for (const stage of stages) {
+    const inherited = stagesWithLockfile.has(stage.image.toLowerCase());
+    const install = npmInstallFindings(stage, lockfileBeside, inherited);
+    findings.push(...install.findings);
+    if (install.hasLockfile && stage.alias) stagesWithLockfile.add(stage.alias);
+  }
   for (const instruction of instructions) {
     findings.push(...secretBuildFindings(instruction), ...remoteAddFindings(instruction));
   }
