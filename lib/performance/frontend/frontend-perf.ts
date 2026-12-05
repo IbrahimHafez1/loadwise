@@ -617,7 +617,7 @@ function checkVueOptionsMounted(call: CallExpression, context: PerformanceRuleCo
   context.report(
     mounted,
     'vue-watch-missing-cleanup',
-    `\`mounted\` registers \`${leak.label}\` without a \`beforeUnmount\` or \`unmounted\` hook, leaking resources when the Vue component unmounts. Release it in \`beforeUnmount\`.`,
+    `\`mounted\` registers \`${leak.label}\` without a \`beforeUnmount\` or \`unmounted\` hook that releases it, leaking resources when the Vue component unmounts. Release it in \`beforeUnmount\`.`,
     leak.reason,
   );
 }

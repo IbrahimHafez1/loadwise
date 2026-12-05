@@ -294,6 +294,9 @@ test('react-state-mutated-in-place follows looked-up elements and in-place sorts
     get total() {
       return this.length;
     }
+    get [Symbol.toStringTag]() {
+      return 'Rows';
+    }
   }
   export function View() {
     const [rows, setRows] = useState(new Rows(1));

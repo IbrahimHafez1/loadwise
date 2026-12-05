@@ -108,7 +108,9 @@ function readsOuterName(expression: Node, callback: Node, checker: CheckerAdapte
     const parent = node.parent;
     const isPropertyName =
       (ts.isPropertyAssignment(parent) || ts.isPropertyAccessExpression(parent)) && parent.name === node;
-    if (ts.isIdentifier(node) && !isPropertyName) {
+    // `new Headers()` builds a fresh object; only its arguments can carry outer state into it.
+    const isConstructor = ts.isNewExpression(parent) && parent.expression === node;
+    if (ts.isIdentifier(node) && !isPropertyName && !isConstructor) {
       const declarations = symbolOf(node, checker)?.declarations ?? [];
       reads =
         declarations.length === 0 ||
@@ -128,8 +130,14 @@ function readsOuterName(expression: Node, callback: Node, checker: CheckerAdapte
 function mayAliasOuterState(declaration: Node, callback: Node, checker: CheckerAdapter, depth: number): boolean {
   if (depth > MAX_ALIAS_DEPTH) return true;
   let variable: Node = declaration;
-  while (ts.isBindingElement(variable) || ts.isObjectBindingPattern(variable) || ts.isArrayBindingPattern(variable))
+  const defaults: Expression[] = [];
+  while (ts.isBindingElement(variable) || ts.isObjectBindingPattern(variable) || ts.isArrayBindingPattern(variable)) {
+    if (ts.isBindingElement(variable) && variable.initializer) defaults.push(variable.initializer);
     variable = variable.parent;
+  }
+  // `{ headers = request.headers }` or `(response, extra = request) => ...`: a default may supply an outer object.
+  if (ts.isParameter(variable) && variable.initializer) defaults.push(variable.initializer);
+  if (defaults.some((value) => readsOuterName(value, callback, checker, depth))) return true;
   if (!ts.isVariableDeclaration(variable)) return false;
   const list = variable.parent;
   if (!ts.isVariableDeclarationList(list) || !(list.flags & ts.NodeFlags.Const)) return true;

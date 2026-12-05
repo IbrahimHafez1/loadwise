@@ -120,6 +120,24 @@ ${statements}
   });
   const data = await fetch('https://api.example/data', { headers: { Authorization: request.headers.authorization } });`,
     ),
+    'app/default-alias/page.tsx': page(
+      request,
+      `  const auth = await fetch('https://auth.example/token').then(async (response) => {
+    const { headers = request.headers } = {} as { headers?: { authorization: string } };
+    headers.authorization = await response.text();
+    return response;
+  });
+  const data = await fetch('https://api.example/data', { headers: { Authorization: request.headers.authorization } });`,
+    ),
+    'app/fresh-headers/page.tsx': page(
+      '',
+      `  const auth = await fetch('https://auth.example/token').then(async (response) => {
+    const headers = new Headers();
+    headers.set('authorization', await response.text());
+    return headers;
+  });
+  const data = await fetch('https://api.example/data');`,
+    ),
     'app/named/page.tsx': page(
       `let authorization = '';
 async function saveAuthorization(response: Response) {
@@ -161,7 +179,12 @@ function refreshAuthorization() {
   const data = await fetch('https://api.example/data');`,
     ),
   });
-  assert.deepEqual(found, ['app/default-plain/page.tsx:5', 'app/local-copy/page.tsx:8', 'app/named-pure/page.tsx:4']);
+  assert.deepEqual(found, [
+    'app/default-plain/page.tsx:5',
+    'app/fresh-headers/page.tsx:8',
+    'app/local-copy/page.tsx:8',
+    'app/named-pure/page.tsx:4',
+  ]);
 });
 
 test('next-server-fetch-waterfall finds App Router pages of a package nested in a monorepo', (context) => {

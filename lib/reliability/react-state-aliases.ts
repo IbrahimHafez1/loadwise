@@ -316,10 +316,14 @@ const elementLookupMethods = new Set(['find', 'findLast', 'at']);
 // Bounds the walk up a class hierarchy; real element classes sit a few levels below `Array`.
 const maxBaseDepth = 8;
 
-// Only a getter named by an array index, or by a computed key, can answer a numeric element read.
+// Only a getter named by an array index, or by a computed key that may be one, can answer a numeric element read. A
+// well-known symbol such as `[Symbol.iterator]` never is.
 function mayAnswerNumericRead(name: Node): boolean {
-  if (ts.isComputedPropertyName(name)) return true;
-  return (ts.isNumericLiteral(name) || ts.isStringLiteral(name)) && isArrayIndexKey(name.text);
+  const key = ts.isComputedPropertyName(name) ? unwrapExpression(name.expression) : name;
+  if (ts.isNumericLiteral(key) || ts.isStringLiteral(key)) return isArrayIndexKey(key.text);
+  if (!ts.isComputedPropertyName(name)) return false;
+  const root = ts.isPropertyAccessExpression(key) ? unwrapExpression(key.expression) : undefined;
+  return !(root && ts.isIdentifier(root) && root.text === 'Symbol');
 }
 
 function declaresCopyingGetter(declaration: Node, numericOnly: boolean): boolean {
