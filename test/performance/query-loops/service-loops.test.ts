@@ -652,3 +652,27 @@ test('a throw-on-miss helper that throws through a never-returning call after an
     reportedLines(source),
   );
 });
+
+test('advises a batch read for a read-only loop, a bulk write for a write-only loop, and a neutral batch otherwise', () => {
+  const files = {
+    ...packages,
+    'services.ts': `import { Repository } from 'typeorm';
+      export class OrderService {
+        constructor(private orders: Repository<{ id: string }>) {}
+        async getOrder(id: string) { return this.orders.findOne({ where: { id } }); }
+        async saveOrder(id: string) { await this.orders.save({ id }); }
+        async stampOrder(id: string) { await this.orders.createQueryBuilder().update().set({ id }).execute(); }
+      }`,
+  };
+  const source = `import { OrderService } from './services.js';
+    declare const ids: string[], service: OrderService;
+    async function run() {
+      for (const id of ids) await service.getOrder(id);
+      for (const id of ids) await service.saveOrder(id);
+      for (const id of ids) await service.stampOrder(id);
+    }`;
+  const [reads, writes, unclear] = lint(source, files).filter(({ ruleId }) => ruleId === RULE_ID);
+  assert.match(reads.message, /\(one `In\(ids\)` read\) and call it once/);
+  assert.match(writes.message, /\(one bulk write over `In\(ids\)`\) and call it once/);
+  assert.match(unclear.message, /\(one batched query\) and call it once/);
+});
