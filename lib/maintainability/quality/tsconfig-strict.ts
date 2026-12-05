@@ -6,6 +6,7 @@ import { isVendoredOrSamplePath } from '../analysis/source-exclusions.js';
 import { isPathInside } from '../../shared/system/path-inside.js';
 import type { Finding, FixResult, LoadedFile } from '../../shared/types.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
+import { isRecord } from '../../shared/system/is-record.js';
 
 const TSCONFIG_FILE = /(?:^|\/)tsconfig(?:\.[\w-]+)*\.json$/i;
 // Configs that exist to compile tests, tooling or sample projects are allowed to be looser.
@@ -50,21 +51,266 @@ function compilerOptionsOf(
   return initializer && ts.isObjectLiteralExpression(initializer) ? initializer : undefined;
 }
 
-function strictnessProblem(options: ts.ObjectLiteralExpression): ts.PropertyAssignment | undefined {
-  const strict = objectProperty(options, 'strict');
-  if (isFalse(strict)) return strict;
-  // An explicit opt-out of the two checks that matter most is the same decision, with or without `strict: true`.
-  return LOOSENED_CHECKS.map((name) => objectProperty(options, name)).find(isFalse);
+interface StrictnessProblem {
+  node: ts.Node;
+  message: string;
 }
 
-function checkTsconfig(root: string, file: string): Finding[] {
-  const text = fs.readFileSync(path.join(root, file), 'utf8');
-  const sourceFile = ts.parseJsonText(file, text);
-  const options = compilerOptionsOf(sourceFile);
-  const problem = options && strictnessProblem(options);
-  if (!problem) return [];
-  const { line, character } = sourceFile.getLineAndCharacterOfPosition(problem.getStart(sourceFile));
-  const endLine = sourceFile.getLineAndCharacterOfPosition(problem.getEnd()).line;
+// `unknown` is a value the scan cannot see, such as a package `extends` or a config outside the project.
+type OptionValue = boolean | 'absent' | 'unknown';
+
+interface ConfigSource {
+  sourceFile: ts.JsonSourceFile;
+  root: ts.ObjectLiteralExpression;
+  options: ts.ObjectLiteralExpression | undefined;
+}
+
+interface ScanContext {
+  root: string;
+  configs: Map<string, ConfigSource | undefined>;
+  typescriptMajors: Map<string, number | undefined>;
+  extendedConfigs?: ReadonlySet<string>;
+}
+
+const DISABLED_MESSAGE =
+  'This tsconfig turns off strict type checking, so null and undefined values and implicit `any` types pass the compiler and fail at runtime. Enable `"strict": true`, or turn it on in steps by fixing the errors per flag.';
+// `strict: false` beside `strictNullChecks` and `noImplicitAny` set to true still leaves the rest of the family off.
+const PARTLY_DISABLED_MESSAGE =
+  'This tsconfig turns off strict mode while keeping `strictNullChecks` and `noImplicitAny`, so callbacks with incompatible parameter types, wrongly typed `bind`, `call` and `apply` arguments, implicit `any` in `this` and untyped catch variables still pass the compiler. Enable `"strict": true`, or turn it on in steps by fixing the errors per flag.';
+const MISSING_MESSAGE =
+  'This tsconfig never sets `strict`, and TypeScript before 6.0 leaves it off by default, so null and undefined values and implicit `any` types pass the compiler and fail at runtime. Add `"strict": true`, or turn it on in steps by fixing the errors per flag.';
+// Strict-family flags that `strict: true` turns on and a config can turn back off. `strictPropertyInitialization`
+// is left out because decorator-based frameworks (TypeORM, class-validator, DI containers) disable it by design;
+// `alwaysStrict` only controls emitted "use strict" prologues, not type checking.
+const STRICT_FAMILY_EFFECTS: Record<string, string> = {
+  strictFunctionTypes: 'callbacks with incompatible parameter types pass the compiler',
+  strictBindCallApply: '`bind`, `call` and `apply` accept arguments of the wrong type',
+  noImplicitThis: 'a `this` with an implicit `any` type passes unchecked',
+  useUnknownInCatchVariables: 'catch clause variables are typed `any` instead of `unknown`',
+  strictBuiltinIteratorReturn: 'results of built-in iterators are typed `any` instead of `undefined`',
+};
+// TypeScript 6.0 turned `strict` on by default.
+const STRICT_BY_DEFAULT_MAJOR = 6;
+const MAX_EXTENDS_DEPTH = 16;
+// One plain comparator such as `5.4.2`, `^5.4.0` or `~4.9`; `>=5`, `*`, `latest` and unions are unknown.
+const SINGLE_VERSION_RANGE = /^(?:npm:typescript@)?[\^~=v]?\s*(\d+)(?:\.(?:\d+|[x*]))*(?:-[\w.]+)?$/;
+
+function readConfig(context: ScanContext, absolute: string): ConfigSource | undefined {
+  const key = path.resolve(absolute);
+  if (context.configs.has(key)) return context.configs.get(key);
+  let config: ConfigSource | undefined;
+  if (fs.statSync(key, { throwIfNoEntry: false })?.isFile()) {
+    const sourceFile = ts.parseJsonText(key, fs.readFileSync(key, 'utf8'));
+    const rootObject = sourceFile.statements[0]?.expression;
+    if (rootObject && ts.isObjectLiteralExpression(rootObject))
+      config = { sourceFile, root: rootObject, options: compilerOptionsOf(sourceFile) };
+  }
+  context.configs.set(key, config);
+  return config;
+}
+
+function literalBoolean(property: ts.PropertyAssignment | undefined): boolean | undefined {
+  if (property?.initializer.kind === ts.SyntaxKind.TrueKeyword) return true;
+  if (property?.initializer.kind === ts.SyntaxKind.FalseKeyword) return false;
+  return undefined;
+}
+
+// Same lookup as TypeScript: the path as written, then with `.json` appended. Package names stay unresolved.
+function extendedConfigPath(context: ScanContext, configFile: string, parent: string): string | undefined {
+  const normalized = normalizeSlashes(parent);
+  if (!normalized.startsWith('.') && !path.isAbsolute(normalized)) return;
+  const target = path.resolve(path.dirname(configFile), normalized);
+  if (!isPathInside(path.resolve(context.root), target)) return;
+  if (fs.statSync(target, { throwIfNoEntry: false })?.isFile()) return target;
+  return normalized.endsWith('.json') ? undefined : target + '.json';
+}
+
+function parentsOf(config: ConfigSource): unknown[] {
+  const property = objectProperty(config.root, 'extends');
+  if (!property) return [];
+  const value = property.initializer;
+  if (ts.isStringLiteral(value)) return [value.text];
+  if (ts.isArrayLiteralExpression(value))
+    return value.elements.map((element) => (ts.isStringLiteral(element) ? element.text : undefined));
+  return [undefined];
+}
+
+function resolvedOption(context: ScanContext, configFile: string, name: string, depth = 0): OptionValue {
+  const config = readConfig(context, configFile);
+  if (!config || depth > MAX_EXTENDS_DEPTH) return 'unknown';
+  const own = config.options && literalBoolean(objectProperty(config.options, name));
+  if (own !== undefined) return own;
+  // A later `extends` entry overrides an earlier one.
+  for (const parent of parentsOf(config).reverse()) {
+    const target = typeof parent === 'string' ? extendedConfigPath(context, configFile, parent) : undefined;
+    const value = target ? resolvedOption(context, target, name, depth + 1) : 'unknown';
+    if (value !== 'absent') return value;
+  }
+  return 'absent';
+}
+
+function versionMajor(version: unknown): number | undefined {
+  if (typeof version !== 'string') return;
+  const match = SINGLE_VERSION_RANGE.exec(version.trim());
+  return match ? Number(match[1]) : undefined;
+}
+
+function readJson(file: string): Record<string, unknown> | undefined {
+  if (!fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return;
+  try {
+    const value: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    return isRecord(value) ? value : undefined;
+  } catch {
+    return;
+  }
+}
+
+function declaredTypescript(manifest: Record<string, unknown> | undefined): unknown {
+  for (const field of ['devDependencies', 'dependencies', 'peerDependencies']) {
+    const dependencies = manifest?.[field];
+    if (isRecord(dependencies) && 'typescript' in dependencies) return dependencies.typescript;
+  }
+  return undefined;
+}
+
+// The repository root ends the climb; a workspace package scanned alone takes its TypeScript from there.
+function isClimbEnd(directory: string): boolean {
+  return path.dirname(directory) === directory || fs.existsSync(path.join(directory, '.git'));
+}
+
+// The nearest installed or declared TypeScript decides what a missing `strict` means.
+function typescriptMajor(context: ScanContext, directory: string): number | undefined {
+  const key = path.resolve(directory);
+  if (context.typescriptMajors.has(key)) return context.typescriptMajors.get(key);
+  const installed = readJson(path.join(key, 'node_modules', 'typescript', 'package.json'));
+  const declared = declaredTypescript(readJson(path.join(key, 'package.json')));
+  let major: number | undefined;
+  if (installed) major = versionMajor(installed.version);
+  else if (declared !== undefined) major = versionMajor(declared);
+  else if (!isClimbEnd(key)) major = typescriptMajor(context, path.dirname(key));
+  context.typescriptMajors.set(key, major);
+  return major;
+}
+
+function strictIsOn(context: ScanContext, configFile: string): boolean {
+  const strict = resolvedOption(context, configFile, 'strict');
+  if (strict === 'absent') return (typescriptMajor(context, path.dirname(configFile)) ?? 0) >= STRICT_BY_DEFAULT_MAJOR;
+  return strict === true;
+}
+
+function extendedConfigs(context: ScanContext): ReadonlySet<string> {
+  if (context.extendedConfigs) return context.extendedConfigs;
+  const targets = new Set<string>();
+  const configs = ts.sys.readDirectory(
+    context.root,
+    ['.json'],
+    ['**/.git', '**/node_modules'],
+    ['**/tsconfig*.json', '**/jsconfig.json'],
+  );
+  for (const configFile of configs) {
+    const config = readConfig(context, configFile);
+    if (!config) continue;
+    for (const parent of parentsOf(config)) {
+      const target = typeof parent === 'string' && extendedConfigPath(context, configFile, parent);
+      if (target) targets.add(caseKey(target));
+    }
+  }
+  context.extendedConfigs = targets;
+  return targets;
+}
+
+function caseKey(file: string): string {
+  const resolved = path.resolve(file);
+  return ts.sys.useCaseSensitiveFileNames ? resolved : resolved.toLowerCase();
+}
+
+function isEmptyArray(config: ConfigSource, name: string): boolean {
+  const value = objectProperty(config.root, name)?.initializer;
+  return Boolean(value && ts.isArrayLiteralExpression(value) && value.elements.length === 0);
+}
+
+// A config that compiles nothing itself (a solution config) or that another config extends without
+// selecting files of its own (a shared base) leaves strictness to the configs that use it.
+function leavesStrictnessToOthers(context: ScanContext, configFile: string, config: ConfigSource): boolean {
+  if (isEmptyArray(config, 'files') || isEmptyArray(config, 'include')) return true;
+  const selectsFiles = objectProperty(config.root, 'files') || objectProperty(config.root, 'include');
+  return !selectsFiles && extendedConfigs(context).has(caseKey(configFile));
+}
+
+// Whether this config compiles files without `strict` on a TypeScript that leaves it off by default.
+function hasMissingStrictGap(context: ScanContext, configFile: string, config: ConfigSource): boolean {
+  if (resolvedOption(context, configFile, 'strict') !== 'absent') return false;
+  const major = typescriptMajor(context, path.dirname(configFile));
+  if (major === undefined || major >= STRICT_BY_DEFAULT_MAJOR) return false;
+  // Turning on the two checks that matter most one by one is a deliberate setup, not a forgotten flag.
+  if (LOOSENED_CHECKS.every((name) => resolvedOption(context, configFile, name) === true)) return false;
+  return !leavesStrictnessToOthers(context, configFile, config);
+}
+
+// A `tsconfig.build.json` extending a `tsconfig.json` that has the same gap inherits it, and the finding on
+// that parent (or on its own parent) already covers it.
+function inheritsReportedGap(context: ScanContext, configFile: string, config: ConfigSource): boolean {
+  return parentsOf(config).some((parent) => {
+    const target = typeof parent === 'string' ? extendedConfigPath(context, configFile, parent) : undefined;
+    const parentConfig = target && readConfig(context, target);
+    return Boolean(
+      target &&
+      parentConfig &&
+      isProductionTsconfig(context.root, path.relative(context.root, target)) &&
+      hasMissingStrictGap(context, target, parentConfig),
+    );
+  });
+}
+
+function missingStrictProblem(
+  context: ScanContext,
+  configFile: string,
+  config: ConfigSource,
+): StrictnessProblem | undefined {
+  if (!hasMissingStrictGap(context, configFile, config) || inheritsReportedGap(context, configFile, config)) return;
+  const anchor = objectProperty(config.root, 'compilerOptions') ?? objectProperty(config.root, 'extends');
+  return { node: anchor ?? config.root, message: MISSING_MESSAGE };
+}
+
+function strictFamilyProblem(
+  context: ScanContext,
+  configFile: string,
+  options: ts.ObjectLiteralExpression,
+): StrictnessProblem | undefined {
+  const name = Object.keys(STRICT_FAMILY_EFFECTS).find((option) => isFalse(objectProperty(options, option)));
+  const disabled = name && objectProperty(options, name);
+  if (!name || !disabled || !strictIsOn(context, configFile)) return;
+  return {
+    node: disabled,
+    message: `This tsconfig enables strict mode but turns \`${name}\` back off, so ${STRICT_FAMILY_EFFECTS[name]}. Remove the override, or fix the errors it hides.`,
+  };
+}
+
+function strictnessProblem(context: ScanContext, configFile: string): StrictnessProblem | undefined {
+  const config = readConfig(context, configFile);
+  if (!config) return;
+  const { options } = config;
+  const strict = options && objectProperty(options, 'strict');
+  if (isFalse(strict)) {
+    const keepsMainChecks = LOOSENED_CHECKS.every((name) => resolvedOption(context, configFile, name) === true);
+    return { node: strict, message: keepsMainChecks ? PARTLY_DISABLED_MESSAGE : DISABLED_MESSAGE };
+  }
+  // An explicit opt-out of the two checks that matter most is the same decision, with or without `strict: true`.
+  const loosened = options && LOOSENED_CHECKS.map((name) => objectProperty(options, name)).find(isFalse);
+  if (loosened) return { node: loosened, message: DISABLED_MESSAGE };
+  return (
+    (options && strictFamilyProblem(context, configFile, options)) || missingStrictProblem(context, configFile, config)
+  );
+}
+
+function checkTsconfig(context: ScanContext, file: string): Finding[] {
+  const configFile = path.resolve(context.root, file);
+  const problem = strictnessProblem(context, configFile);
+  const config = readConfig(context, configFile);
+  if (!problem || !config) return [];
+  const { sourceFile } = config;
+  const { line, character } = sourceFile.getLineAndCharacterOfPosition(problem.node.getStart(sourceFile));
+  const endLine = sourceFile.getLineAndCharacterOfPosition(problem.node.getEnd()).line;
   return [
     {
       file,
@@ -72,8 +318,7 @@ function checkTsconfig(root: string, file: string): Finding[] {
       column: character + 1,
       ...(endLine > line ? { rangeEndLine: endLine + 1 } : {}),
       ruleId: 'tsconfig-strict-disabled',
-      message:
-        'This tsconfig turns off strict type checking, so null and undefined values and implicit `any` types pass the compiler and fail at runtime. Enable `"strict": true`, or turn it on in steps by fixing the errors per flag.',
+      message: problem.message,
     },
   ];
 }
@@ -91,11 +336,12 @@ function isProductionTsconfig(root: string, file: string): boolean {
 }
 
 function checkTsconfigStrictness(root: string, inventory: readonly string[]): Finding[] {
+  const context: ScanContext = { root, configs: new Map(), typescriptMajors: new Map() };
   return inventory
     .filter((file) => isProductionTsconfig(root, file))
     .flatMap((file) => {
       try {
-        return checkTsconfig(root, file);
+        return checkTsconfig(context, file);
       } catch {
         // An unreadable config is not this rule's finding.
         return [];
