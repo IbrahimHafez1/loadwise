@@ -74,7 +74,11 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
       currentText(real); // Recheck the target before replacing it, including files created since the plan.
       // A fix can create a file, such as a migration, in a folder that does not exist yet.
       fs.mkdirSync(path.dirname(real), { recursive: true });
-      writeResolvedFileAtomic(real, (marked.has(absolute) ? byteOrderMark : '') + text);
+      // The rename takes the path again, so a folder swapped for a link after the checks above would carry the
+      // write out of the project. The target must still resolve to itself just before the rename.
+      writeResolvedFileAtomic(real, (marked.has(absolute) ? byteOrderMark : '') + text, () => {
+        if (realTarget(real) !== real) throw new Error('File changed while applying fixes: ' + file);
+      });
     },
   };
 }

@@ -71,6 +71,39 @@ test('a link inside the project is written where it points', (context) => {
   assert.equal(fs.readFileSync(path.join(root, 'real.ts'), 'utf8'), 'const a = 2;\n');
 });
 
+test('a folder swapped for a link out of the project between the checks and the write is refused', (context) => {
+  const root = folder(context, 'loadwise-file-access-');
+  const outside = folder(context, 'loadwise-file-access-outside-');
+  const source = path.join(root, 'src');
+  fs.mkdirSync(source);
+  fs.writeFileSync(path.join(source, 'a.ts'), 'const a = 1;\n');
+  fs.writeFileSync(path.join(outside, 'a.ts'), 'outside\n');
+  const probe = path.join(root, 'probe');
+  if (!trySymlink(outside, probe, 'dir')) {
+    context.skip('symlinks need a privilege this run does not have');
+    return;
+  }
+  fs.unlinkSync(probe);
+  const files = projectFileAccess([root]);
+  files.readFile('src/a.ts');
+  const writeFileSync = fs.writeFileSync;
+  let swapped = false;
+  // Swap the folder at the last moment before the staged text is written, after every path check passed.
+  context.mock.method(fs, 'writeFileSync', (...args: Parameters<typeof fs.writeFileSync>) => {
+    if (!swapped && String(args[0]).endsWith('.tmp')) {
+      swapped = true;
+      fs.renameSync(source, source + '-moved');
+      assert.equal(trySymlink(outside, source, 'dir'), true);
+    }
+    writeFileSync(...args);
+  });
+  assert.throws(() => files.writeFile('src/a.ts', 'const a = 2;\n'), /File changed while applying fixes/);
+  assert.equal(swapped, true);
+  assert.equal(fs.readFileSync(path.join(outside, 'a.ts'), 'utf8'), 'outside\n');
+  assert.deepEqual(fs.readdirSync(outside), ['a.ts']);
+  assert.equal(fs.readFileSync(path.join(source + '-moved', 'a.ts'), 'utf8'), 'const a = 1;\n');
+});
+
 test('a byte order mark stays out of the read text and is written back', (context) => {
   const root = folder(context, 'loadwise-file-access-');
   fs.writeFileSync(path.join(root, 'marked.ts'), '\uFEFFconst a = 1;\n');

@@ -1,5 +1,6 @@
 import { testPathKindInProject } from '../../shared/analysis/execution-context.js';
 import { globExpression } from '../../shared/system/glob.js';
+import type { GlobPattern } from '../../shared/system/glob.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
@@ -180,7 +181,7 @@ const toolGlobOptions = { characterClasses: true };
 
 // A bracketed path such as `src/app/[locale]/**/*.spec.ts` may name a real Next.js-style folder, which the class
 // reading never matches, so a bracketed glob also matches with its brackets taken literally.
-function toolGlobExpressions(pattern: string): RegExp[] {
+function toolGlobExpressions(pattern: string): GlobPattern[] {
   const classReading = globExpression(pattern, toolGlobOptions);
   return pattern.includes('[') ? [classReading, globExpression(pattern)] : [classReading];
 }
@@ -238,7 +239,7 @@ function workspaceGlobs(folder: string): string[] | undefined {
 }
 
 // Member globs are shallow (apps/*, packages/**), so a bounded walk of folders is enough.
-function matchingMemberFolders(folder: string, included: readonly RegExp[]): string[] {
+function matchingMemberFolders(folder: string, included: readonly GlobPattern[]): string[] {
   const members: string[] = [];
   const pending = [''];
   for (let relative = pending.pop(); relative !== undefined; relative = pending.pop()) {
@@ -424,7 +425,7 @@ function createEntryPoints(
 
   // Mocha loads every file in a folder named as a spec; other tools resolve a folder to its index,
   // so only mocha paths expand.
-  function addFolderFiles(directory: string, entry: string, excluded: readonly RegExp[] = []): void {
+  function addFolderFiles(directory: string, entry: string, excluded: readonly GlobPattern[] = []): void {
     const folder = path.posix.normalize(path.posix.join(directory, normalizeSlashes(entry))).replace(/\/$/, '');
     if (folder === '.' || folder.startsWith('..')) return;
     for (const file of known)
@@ -435,7 +436,7 @@ function createEntryPoints(
     directory: string,
     entry: string,
     loadsFolder = false,
-    excluded: readonly RegExp[] = [],
+    excluded: readonly GlobPattern[] = [],
   ): void {
     const normalized = normalizeSlashes(entry);
     if (normalized.startsWith('!')) return;

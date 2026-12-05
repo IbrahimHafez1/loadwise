@@ -17,6 +17,8 @@ import type { TestContext } from 'node:test';
 import type { FileMap } from '../types/project-files.js';
 
 import type { ReportEntry } from '../../lib/shared/types/report-formats.js';
+import { isolatedPillarOutput } from '../../lib/performance/cli/scan-outcome.js';
+import { sharedSecurityInputs } from '../../lib/performance/cli/shared-security-inputs.js';
 import { tempProject } from './temp-project.js';
 const cli = path.resolve(import.meta.dirname, '../../bin/loadwise.js');
 const bytesPerGigabyte = 1024 ** 3;
@@ -149,6 +151,90 @@ test('invalid contract output preserves a completed source report', (context) =>
     scannedFiles: 1,
     findings: [{ id: 'source' }],
   });
+});
+
+test('a checker that fails in the shared pass reports incomplete and keeps the others', async (context) => {
+  const errors = context.mock.method(console, 'error', () => {});
+  const unexpected: unknown[] = [];
+  const bug = new TypeError('Cannot read properties of undefined');
+  const outputs = await Promise.all([
+    isolatedPillarOutput('performance', async () => ({ code: 1, stdout: 'kept\n', findingCount: 1 }), unexpected),
+    isolatedPillarOutput(
+      'security',
+      async () => {
+        throw new Error('ENOENT: no such file \u001b[2J');
+      },
+      unexpected,
+    ),
+    isolatedPillarOutput(
+      'accessibility',
+      async () => {
+        throw bug;
+      },
+      unexpected,
+    ),
+  ]);
+  assert.deepEqual(outputs, [
+    { code: 1, stdout: 'kept\n', findingCount: 1 },
+    { code: 2, stdout: '' },
+    { code: 2, stdout: '' },
+  ]);
+  // An expected failure gets one line; a bug is left for the CLI's crash reporting with its stack.
+  assert.equal(errors.mock.callCount(), 1);
+  assert.match(String(errors.mock.calls[0].arguments[0]), /^The security checker failed: ENOENT: no such file /);
+  assert.ok(!String(errors.mock.calls[0].arguments[0]).includes('\u001b'));
+  assert.deepEqual(unexpected, [bug]);
+});
+
+test('a failed security file scan in the shared pass is kept for the security report alone', async (context) => {
+  const missing = path.join(quietProject(context), 'missing');
+  const values = { project: missing, workspace: [], ignore: [], online: false, projectDirectory: missing };
+  const inputs = await sharedSecurityInputs(values, [], undefined, undefined);
+  assert.equal(inputs.files, undefined);
+  assert.match(String(inputs.filesError), /ENOENT/);
+});
+
+test('check keeps the finished reports of a shared child whose other checker failed', (context) => {
+  const envelope = {
+    performance: { code: 1, stdout: JSON.stringify({ scannedFiles: 1, findings: [{ id: 'kept' }] }) },
+    security: { code: 2, stdout: '' },
+  };
+  const mockLauncher = `
+    import childProcess from 'node:child_process';
+    import { EventEmitter } from 'node:events';
+    import { syncBuiltinESMExports } from 'node:module';
+    import { PassThrough } from 'node:stream';
+
+    childProcess.spawn = () => {
+      const child = new EventEmitter();
+      child.stdout = new PassThrough();
+      child.stderr = new PassThrough();
+      setImmediate(() => {
+        child.stdout.end(${JSON.stringify(JSON.stringify(envelope))});
+        child.stderr.end('The security checker failed: boom\\n');
+        child.emit('close', 2, null);
+      });
+      return child;
+    };
+    syncBuiltinESMExports();
+    process.argv.splice(1, 0, ${JSON.stringify(cli)});
+    await import(${JSON.stringify(pathToFileURL(cli).href)});
+  `;
+  const run = spawnSync(
+    process.execPath,
+    ['--input-type=module', '-e', mockLauncher, 'check', '--only', 'perf,sec', '--json'],
+    {
+      cwd: quietProject(context),
+      encoding: 'utf8',
+      env: { ...process.env, LOADWISE_AGENT: '0', LOADWISE_NO_CACHE: '1' },
+    },
+  );
+  assert.equal(run.status, 2, run.stderr);
+  const report = JSON.parse(run.stdout);
+  assert.deepEqual(report.performance, { scannedFiles: 1, findings: [{ id: 'kept' }] });
+  assert.equal(report.security, null);
+  assert.deepEqual(report._coverage, { security: { status: 'incomplete', exitCode: 2 } });
+  assert.match(run.stderr, /The security checker failed: boom/);
 });
 
 // Replaces the checker child with one whose diagnostics hold terminal control characters.
