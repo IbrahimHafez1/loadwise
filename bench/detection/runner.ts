@@ -91,13 +91,56 @@ function failureKey(ruleId: string, location: Location): string {
   return `${ruleId} ${location.project}/${location.file}:${location.line}`;
 }
 
+interface CaseCounts {
+  expect: number;
+  clean: number;
+}
+
+interface Baseline {
+  failures: Set<string>;
+  inventory: Record<string, CaseCounts>;
+}
+
+const isCount = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+
+function isInventory(value: unknown): value is Record<string, CaseCounts> {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    Object.values(value).every((counts: Partial<CaseCounts>) => isCount(counts?.expect) && isCount(counts?.clean))
+  );
+}
+
 // The known-failures file lists the misses and false positives the current rules still have, in the same
 // `MISS <rule> <project>/<file>:<line>` and `FP ...` form the runner prints, so CI fails only on new ones.
-function readKnownFailures(file: string): Set<string> {
-  const parsed: { failures?: unknown } = JSON.parse(fs.readFileSync(file, 'utf8'));
+// Its inventory pins each rule's expect and clean case counts, so dropping a manifest entry or a marker
+// fails the gate instead of quietly shrinking the comparison set.
+function readBaseline(file: string): Baseline {
+  const parsed: { failures?: unknown; inventory?: unknown } = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!Array.isArray(parsed.failures) || !parsed.failures.every((failure) => typeof failure === 'string'))
     throw new Error(`${file} must hold a "failures" array of strings.`);
-  return new Set(parsed.failures);
+  if (!isInventory(parsed.inventory))
+    throw new Error(`${file} must hold an "inventory" object of { "expect": n, "clean": n } per rule.`);
+  return { failures: new Set(parsed.failures), inventory: parsed.inventory };
+}
+
+function inventoryChanges(results: RuleResult[], inventory: Record<string, CaseCounts>, fullRun: boolean): string[] {
+  const changes: string[] = [];
+  for (const result of results) {
+    const listed = inventory[result.ruleId];
+    const found = `${result.expected} expect, ${result.negatives} clean`;
+    if (!listed) changes.push(`INVENTORY ${result.ruleId}: ${found}; not in the baseline inventory.`);
+    else if (listed.expect !== result.expected || listed.clean !== result.negatives)
+      changes.push(
+        `INVENTORY ${result.ruleId}: ${found}; the baseline has ${listed.expect} expect, ${listed.clean} clean.`,
+      );
+  }
+  if (fullRun) {
+    const evaluated = new Set(results.map((result) => result.ruleId));
+    for (const ruleId of Object.keys(inventory))
+      if (!evaluated.has(ruleId)) changes.push(`INVENTORY ${ruleId}: in the baseline inventory but in no manifest.`);
+  }
+  return changes;
 }
 
 function sourceFiles(projectDir: string, extension = SOURCE_EXTENSION): string[] {
@@ -127,6 +170,7 @@ function readMarkers(project: string): Marker[] {
 interface CheckerReport {
   findings?: Finding[];
   scannedFiles?: number;
+  sourceScannedFiles?: number;
   skippedFiles?: unknown[];
 }
 
@@ -136,8 +180,10 @@ function pillarFindings(project: string, pillar: Pillar, output: Record<string, 
   const report = output[PILLAR_KEYS[pillar]];
   if (!report || !Array.isArray(report.findings)) throw new Error(`${incomplete}: missing checker findings.`);
   const expectedFiles = sourceFiles(projectDir, pillar === 'perf' ? PERF_SOURCE_EXTENSION : SOURCE_EXTENSION).length;
-  if (report.scannedFiles !== expectedFiles)
-    throw new Error(`${incomplete}: expected ${expectedFiles} source files; scanned ${report.scannedFiles}.`);
+  // The security total also counts auxiliary files (CI, IaC, configs); compare its source-only count.
+  const scannedFiles = pillar === 'sec' ? (report.sourceScannedFiles ?? report.scannedFiles) : report.scannedFiles;
+  if (scannedFiles !== expectedFiles)
+    throw new Error(`${incomplete}: expected ${expectedFiles} source files; scanned ${scannedFiles}.`);
   if (Array.isArray(report.skippedFiles) && report.skippedFiles.length)
     throw new Error(`${incomplete}: checker reported skipped files.`);
   return report.findings;
@@ -192,12 +238,33 @@ function evaluateRule(rule: RuleEntry, markers: Marker[], findings: Map<string, 
       ruleId === rule.ruleId && file && line ? [{ project, file: file.replaceAll('\\', '/'), line, message }] : [],
     ),
   );
-  const near = (location: Location, marker: Marker) =>
-    location.project === marker.project &&
-    location.file === marker.file &&
-    Math.abs(location.line - marker.line) <= LINE_TOLERANCE;
-  const missed = expects.filter((marker) => !ruleFindings.some((location) => near(location, marker)));
-  const falsePositives = ruleFindings.filter((location) => !expects.some((marker) => near(location, marker)));
+  const distance = (location: Location, marker: Marker) =>
+    location.project === marker.project && location.file === marker.file
+      ? Math.abs(location.line - marker.line)
+      : Infinity;
+  const closest = (location: Location, kind: Marker['kind']) =>
+    Math.min(...ruleMarkers.filter((marker) => marker.kind === kind).map((marker) => distance(location, marker)));
+  // A finding on a clean look-alike's line, or closer to one than to any expect marker, is a false positive,
+  // so a neighbouring positive cannot absorb it. An equal off-line gap stays with the expect marker: fixtures
+  // that put each marker after its target leave a positive one line from the previous look-alike's marker.
+  const candidates = ruleFindings.filter((location) => {
+    const cleanGap = closest(location, 'clean');
+    return cleanGap > 0 && closest(location, 'expect') <= cleanGap;
+  });
+  // Pair findings with expect markers one to one, closest first, so one finding never counts as two hits.
+  const pairs = candidates
+    .flatMap((location) => expects.map((marker) => ({ location, marker, gap: distance(location, marker) })))
+    .filter((pair) => pair.gap <= LINE_TOLERANCE)
+    .sort((left, right) => left.gap - right.gap);
+  const matchedFindings = new Set<Location>();
+  const matchedExpects = new Set<Marker>();
+  for (const { location, marker } of pairs) {
+    if (matchedFindings.has(location) || matchedExpects.has(marker)) continue;
+    matchedFindings.add(location);
+    matchedExpects.add(marker);
+  }
+  const missed = expects.filter((marker) => !matchedExpects.has(marker));
+  const falsePositives = ruleFindings.filter((location) => !matchedFindings.has(location));
   return {
     ruleId: rule.ruleId,
     pillar: rule.pillar,
@@ -223,6 +290,57 @@ function printTable(title: string, results: RuleResult[]): void {
         String(result.missed.length).padStart(8) +
         String(result.falsePositives.length).padStart(5) +
         String(result.negatives).padStart(11),
+    );
+  }
+}
+
+interface CheckerSummary {
+  checker: string;
+  truePositives: number;
+  missed: number;
+  falsePositives: number;
+  recall: number;
+  precision: number;
+}
+
+const ratio = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 1000 : 1);
+
+function summarizeCheckers(results: RuleResult[]): CheckerSummary[] {
+  return [...new Set(results.map((result) => result.pillar))].map((pillar) => {
+    const checkerResults = results.filter((result) => result.pillar === pillar);
+    const truePositives = checkerResults.reduce((sum, result) => sum + result.hits, 0);
+    const missed = checkerResults.reduce((sum, result) => sum + result.missed.length, 0);
+    const falsePositives = checkerResults.reduce((sum, result) => sum + result.falsePositives.length, 0);
+    return {
+      checker: PILLAR_KEYS[pillar],
+      truePositives,
+      missed,
+      falsePositives,
+      recall: ratio(truePositives, truePositives + missed),
+      precision: ratio(truePositives, truePositives + falsePositives),
+    };
+  });
+}
+
+function printCheckers(summaries: CheckerSummary[]): void {
+  console.log('\nCheckers');
+  const width = Math.max(...summaries.map((summary) => summary.checker.length)) + 2;
+  console.log(
+    'checker'.padEnd(width) +
+      'TP'.padStart(5) +
+      'missed'.padStart(8) +
+      'FP'.padStart(5) +
+      'recall'.padStart(8) +
+      'precision'.padStart(11),
+  );
+  for (const summary of summaries) {
+    console.log(
+      summary.checker.padEnd(width) +
+        String(summary.truePositives).padStart(5) +
+        String(summary.missed).padStart(8) +
+        String(summary.falsePositives).padStart(5) +
+        summary.recall.toFixed(3).padStart(8) +
+        summary.precision.toFixed(3).padStart(11),
     );
   }
 }
@@ -254,7 +372,8 @@ async function main(argv: readonly string[]): Promise<number> {
     for (const project of rule.projects)
       pillarsByProject.set(project, (pillarsByProject.get(project) ?? new Set<Pillar>()).add(rule.pillar));
   }
-  const known = options.expectedPath ? readKnownFailures(options.expectedPath) : undefined;
+  const baseline = options.expectedPath ? readBaseline(options.expectedPath) : undefined;
+  const known = baseline?.failures;
   const findings = await scanProjects(pillarsByProject);
   const results = rules.map((rule) => evaluateRule(rule, markers, findings));
   const failing = results.filter((result) => result.missed.length || result.falsePositives.length);
@@ -267,19 +386,30 @@ async function main(argv: readonly string[]): Promise<number> {
   const fixed = known
     ? [...known].filter((failure) => evaluated.has(failure.split(' ')[1]) && !failures.includes(failure))
     : [];
+  const inventory = baseline ? inventoryChanges(results, baseline.inventory, !options.ruleIds.length) : [];
+  const checkers = summarizeCheckers(results);
   const caseCount = results.reduce((sum, result) => sum + result.expected + result.negatives, 0);
   const comparisonSet = `${rules.length} rules, ${pillarsByProject.size} projects, ${caseCount} cases`;
 
   if (options.json) {
     console.log(
       JSON.stringify(
-        { comparisonSet, results, failingRules: failing.map((result) => result.ruleId), unexpected, fixed },
+        {
+          comparisonSet,
+          checkers,
+          results,
+          failingRules: failing.map((result) => result.ruleId),
+          unexpected,
+          fixed,
+          inventory,
+        },
         null,
         2,
       ),
     );
   } else {
     console.log(`Comparison set: ${comparisonSet}.`);
+    printCheckers(checkers);
     printTable(
       'High-impact rules',
       results.filter((result) => result.highImpact),
@@ -300,6 +430,7 @@ async function main(argv: readonly string[]): Promise<number> {
       }
     }
     for (const failure of fixed) console.log(`FIXED ${failure}: remove it from ${options.expectedPath}.`);
+    for (const change of inventory) console.log(`${change} Update the inventory in ${options.expectedPath}.`);
     const totals = results.reduce(
       (sum, result) => ({
         hits: sum.hits + result.hits,
@@ -314,7 +445,7 @@ async function main(argv: readonly string[]): Promise<number> {
         `${unexpected.length} unexpected, ${failures.length - unexpected.length} known, ${fixed.length} fixed.`,
       );
   }
-  return unexpected.length ? 1 : 0;
+  return unexpected.length || inventory.length ? 1 : 0;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {

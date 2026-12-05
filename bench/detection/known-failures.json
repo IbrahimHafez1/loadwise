@@ -1,5 +1,5 @@
 {
-  "description": "Misses and false positives the rules on main still have. CI runs the benchmark with --expected this file, so only a new miss or false positive fails it; remove an entry when a fix makes its case pass.",
+  "description": "Misses and false positives the rules on main still have, plus each rule's expect and clean case counts. CI runs the benchmark with --expected this file, so it fails on a new miss or false positive and on any change to the inventory; remove a failure when a fix makes its case pass, and update the inventory when cases are added or removed on purpose.",
   "failures": [
     "MISS a11y-button-missing-name detection-a11y-controls/toolbar.tsx:29",
     "MISS a11y-button-missing-name detection-a11y-controls/toolbar.tsx:62",
@@ -41,5 +41,311 @@
     "MISS unbounded-list-query detection-backend-sql/listings.ts:9",
     "MISS array-repeated-membership detection-collections/reports.ts:16",
     "FP json-stringify-in-loop detection-collections/reports.ts:55"
-  ]
+  ],
+  "inventory": {
+    "a11y-aria-hidden-focus": {
+      "expect": 2,
+      "clean": 3
+    },
+    "a11y-button-missing-name": {
+      "expect": 7,
+      "clean": 13
+    },
+    "a11y-clickable-non-interactive": {
+      "expect": 5,
+      "clean": 5
+    },
+    "a11y-html-missing-lang": {
+      "expect": 2,
+      "clean": 2
+    },
+    "a11y-iframe-missing-title": {
+      "expect": 2,
+      "clean": 4
+    },
+    "a11y-img-missing-alt": {
+      "expect": 4,
+      "clean": 11
+    },
+    "a11y-invalid-aria": {
+      "expect": 3,
+      "clean": 5
+    },
+    "a11y-missing-form-label": {
+      "expect": 7,
+      "clean": 12
+    },
+    "a11y-positive-tabindex": {
+      "expect": 2,
+      "clean": 3
+    },
+    "angular-default-change-detection": {
+      "expect": 1,
+      "clean": 2
+    },
+    "angular-ngfor-missing-trackby": {
+      "expect": 1,
+      "clean": 2
+    },
+    "angular-subscribe-without-cleanup": {
+      "expect": 1,
+      "clean": 3
+    },
+    "array-repeated-membership": {
+      "expect": 2,
+      "clean": 3
+    },
+    "async-route-unhandled-rejection": {
+      "expect": 2,
+      "clean": 3
+    },
+    "command-injection": {
+      "expect": 2,
+      "clean": 3
+    },
+    "db-pool-client-not-released": {
+      "expect": 2,
+      "clean": 3
+    },
+    "deep-control-flow": {
+      "expect": 1,
+      "clean": 2
+    },
+    "dependency-cycle": {
+      "expect": 5,
+      "clean": 12
+    },
+    "dom-layout-thrashing": {
+      "expect": 3,
+      "clean": 2
+    },
+    "dom-listener-without-cleanup": {
+      "expect": 3,
+      "clean": 3
+    },
+    "dom-unthrottled-scroll-resize": {
+      "expect": 1,
+      "clean": 1
+    },
+    "dom-xss-sink": {
+      "expect": 3,
+      "clean": 3
+    },
+    "double-type-assertion": {
+      "expect": 1,
+      "clean": 2
+    },
+    "duplicate-implementation": {
+      "expect": 2,
+      "clean": 1
+    },
+    "explicit-any": {
+      "expect": 4,
+      "clean": 2
+    },
+    "file-handle-not-closed": {
+      "expect": 2,
+      "clean": 3
+    },
+    "floating-promise": {
+      "expect": 4,
+      "clean": 5
+    },
+    "frontend-barrel-heavy-import": {
+      "expect": 2,
+      "clean": 3
+    },
+    "hardcoded-secret": {
+      "expect": 3,
+      "clean": 5
+    },
+    "high-branch-complexity": {
+      "expect": 1,
+      "clean": 2
+    },
+    "http-call-without-timeout": {
+      "expect": 2,
+      "clean": 3
+    },
+    "interval-not-cleared": {
+      "expect": 1,
+      "clean": 2
+    },
+    "json-parse-unguarded": {
+      "expect": 2,
+      "clean": 2
+    },
+    "json-stringify-in-loop": {
+      "expect": 2,
+      "clean": 2
+    },
+    "jwt-verify-without-algorithms": {
+      "expect": 2,
+      "clean": 2
+    },
+    "long-parameter-list": {
+      "expect": 2,
+      "clean": 2
+    },
+    "mysql-dynamic-query-text": {
+      "expect": 2,
+      "clean": 3
+    },
+    "next-server-fetch-waterfall": {
+      "expect": 7,
+      "clean": 9
+    },
+    "node-sync-crypto-in-async": {
+      "expect": 2,
+      "clean": 2
+    },
+    "node-sync-fs-in-async": {
+      "expect": 1,
+      "clean": 2
+    },
+    "nosql-operator-injection": {
+      "expect": 1,
+      "clean": 2
+    },
+    "open-redirect": {
+      "expect": 2,
+      "clean": 3
+    },
+    "parse-failure-resets-file": {
+      "expect": 3,
+      "clean": 4
+    },
+    "password-hash-sync-in-async": {
+      "expect": 1,
+      "clean": 1
+    },
+    "path-traversal": {
+      "expect": 2,
+      "clean": 3
+    },
+    "pg-dynamic-query-text": {
+      "expect": 1,
+      "clean": 2
+    },
+    "pg-query-in-loop": {
+      "expect": 3,
+      "clean": 3
+    },
+    "pool-without-connection-timeout": {
+      "expect": 2,
+      "clean": 3
+    },
+    "prisma-query-in-loop": {
+      "expect": 2,
+      "clean": 1
+    },
+    "prototype-pollution": {
+      "expect": 3,
+      "clean": 3
+    },
+    "react-component-defined-in-component": {
+      "expect": 1,
+      "clean": 1
+    },
+    "react-context-value-recreated": {
+      "expect": 1,
+      "clean": 1
+    },
+    "react-dangerously-set-inner-html": {
+      "expect": 1,
+      "clean": 3
+    },
+    "react-effect-sets-state-every-render": {
+      "expect": 2,
+      "clean": 5
+    },
+    "react-fetch-in-effect-no-abort": {
+      "expect": 1,
+      "clean": 2
+    },
+    "react-index-as-key": {
+      "expect": 3,
+      "clean": 1
+    },
+    "react-inline-object-in-jsx-prop": {
+      "expect": 3,
+      "clean": 2
+    },
+    "react-missing-cleanup": {
+      "expect": 2,
+      "clean": 1
+    },
+    "react-state-mutated-in-place": {
+      "expect": 4,
+      "clean": 3
+    },
+    "redis-command-in-loop": {
+      "expect": 2,
+      "clean": 3
+    },
+    "reflected-xss-response": {
+      "expect": 1,
+      "clean": 2
+    },
+    "sequential-http-in-loop": {
+      "expect": 1,
+      "clean": 2
+    },
+    "ssrf-request-url": {
+      "expect": 2,
+      "clean": 2
+    },
+    "swallowed-error": {
+      "expect": 3,
+      "clean": 5
+    },
+    "switch-not-exhaustive": {
+      "expect": 2,
+      "clean": 4
+    },
+    "unbounded-list-query": {
+      "expect": 3,
+      "clean": 5
+    },
+    "unbounded-promise-all": {
+      "expect": 1,
+      "clean": 2
+    },
+    "uncaught-exception-continues": {
+      "expect": 2,
+      "clean": 2
+    },
+    "unsafe-wide-type": {
+      "expect": 2,
+      "clean": 2
+    },
+    "unused-export": {
+      "expect": 7,
+      "clean": 1
+    },
+    "unused-import": {
+      "expect": 4,
+      "clean": 2
+    },
+    "unused-local-function": {
+      "expect": 1,
+      "clean": 2
+    },
+    "unused-local-variable": {
+      "expect": 4,
+      "clean": 7
+    },
+    "vue-v-for-missing-key": {
+      "expect": 1,
+      "clean": 2
+    },
+    "vue-watch-missing-cleanup": {
+      "expect": 2,
+      "clean": 3
+    },
+    "weak-password-hash": {
+      "expect": 2,
+      "clean": 4
+    }
+  }
 }
