@@ -6,6 +6,7 @@ import { intrinsicTagPattern } from '../markup.js';
 
 const ordinaryAriaName = /^aria-[a-z]+$/;
 const ordinaryRoleName = /^[a-z][a-z-]*$/;
+const maxRoleFixDistance = 1;
 
 function roleTypo(initializer: StringLiteral, sourceFile: SourceFile): FixResult | undefined {
   const quotedRole = initializer.getText(sourceFile);
@@ -17,7 +18,7 @@ function roleTypo(initializer: StringLiteral, sourceFile: SourceFile): FixResult
     validRoleNames.has(role)
   )
     return;
-  const replacement = closestRoleName(role);
+  const replacement = closestRoleName(role, maxRoleFixDistance);
   if (!replacement) return;
 
   return {

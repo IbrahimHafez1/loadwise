@@ -83,6 +83,8 @@ test('ARIA role typos stay manual when the edit might change role fallbacks or o
   assert.ok(await loadBuilders());
   for (const source of [
     '<div role="tabe" />',
+    '<div role="nav" />',
+    '<div role="text" />',
     '<div role="buton dailog" />',
     '<div role={"buton"} />',
     '<div role="buton" {...props} />',

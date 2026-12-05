@@ -211,14 +211,14 @@ function editDistance(first: string, second: string): number {
 }
 
 // The one valid name closest to the misspelling; a tie at the best distance has no clear answer.
-function closestName(candidates: readonly string[], misspelled: string): string | undefined {
+function closestName(candidates: readonly string[], misspelled: string, maximumDistance: number): string | undefined {
   let best: string | undefined;
-  let bestDistance = maxSuggestionDistance + 1;
+  let bestDistance = maximumDistance + 1;
   let isTied = false;
   for (const candidate of candidates) {
-    if (Math.abs(candidate.length - misspelled.length) > maxSuggestionDistance) continue;
+    if (Math.abs(candidate.length - misspelled.length) > maximumDistance) continue;
     const distance = editDistance(misspelled, candidate);
-    if (distance > maxSuggestionDistance) continue;
+    if (distance > maximumDistance) continue;
     if (distance < bestDistance) {
       best = candidate;
       bestDistance = distance;
@@ -232,11 +232,11 @@ function closestName(candidates: readonly string[], misspelled: string): string 
 
 function closestAttributeName(misspelled: string): string | undefined {
   if (validAttributeNames.has(misspelled)) return misspelled;
-  return closestName(ariaAttributeNames, misspelled);
+  return closestName(ariaAttributeNames, misspelled, maxSuggestionDistance);
 }
 
-function closestRoleName(misspelled: string): string | undefined {
-  return closestName(ariaRoleNames, misspelled);
+function closestRoleName(misspelled: string, maximumDistance = maxSuggestionDistance): string | undefined {
+  return closestName(ariaRoleNames, misspelled, maximumDistance);
 }
 
 export { validAttributeNames, validRoleNames, closestAttributeName, closestRoleName };

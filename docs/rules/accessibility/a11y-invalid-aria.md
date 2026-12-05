@@ -16,7 +16,7 @@ An ARIA attribute or role is misspelled or invalid, so assistive technology igno
 
 Review the misspelled ARIA attribute or role against the WAI-ARIA names and use the suggested one.
 
-Loadwise offers a reviewable edit for a quoted ARIA attribute or single quoted role on a built-in JSX element when there is one closest valid name. Role fallback lists, spreads, duplicate attributes, and competing names need manual review. Verify that the existing value fits the suggested attribute or that the role matches the element's behavior.
+Loadwise offers a reviewable edit for a quoted ARIA attribute or single quoted role on a built-in JSX element when there is one closest valid name. A role edit requires a single inserted, deleted, or substituted character. Role fallback lists, spreads, duplicate attributes, and competing names need manual review. Verify that the existing value fits the suggested attribute or that the role matches the element's behavior.
 
 ## Configuration
 
