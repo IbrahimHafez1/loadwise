@@ -59,11 +59,12 @@ function elementVisibility(element: MarkupElement, cache: WeakMap<MarkupElement,
 function svgAncestorMayHide(
   ancestors: readonly MarkupElement[],
   cache: WeakMap<MarkupElement, SvgVisibility>,
+  mayHide: (element: MarkupElement) => boolean = (element) => elementVisibility(element, cache).mayHide,
 ): boolean {
   let inSvg = false;
   for (const ancestor of ancestors) {
     const visibility = elementVisibility(ancestor, cache);
-    if (visibility.mayHide) return true;
+    if (mayHide(ancestor)) return true;
     inSvg ||= ancestor.tagName === 'svg';
     if (inSvg && visibility.hasDisplayNone) return true;
     // The presentation attribute has no effect on HTML descendants of foreignObject.
@@ -108,6 +109,17 @@ function svgImageMissingName(
 function idRefTokens(value: string): string[] {
   // HTML space-separated tokens recognize only ASCII whitespace.
   return [...new Set(value.split(/[\t\n\f\r ]+/).filter(Boolean))];
+}
+
+// A blank aria-labelledby names nothing, and neither does one whose IDs a complete document proves absent; elsewhere the
+// target may be rendered by another file.
+function labelledByMaySupplyName(element: MarkupElement, documentIds: DocumentIds | undefined): boolean {
+  const reference = attributeNamed(element, 'aria-labelledby');
+  if (!reference) return false;
+  if (reference.value.kind === 'dynamic') return true;
+  return idRefTokens(reference.value.text).some(
+    (token) => !documentIds || possibleCharacterReference.test(token) || documentIds.has(token),
+  );
 }
 
 function invalidIdReference(element: MarkupElement, { document, documentIds }: DocumentReferenceContext): Finding[] {
@@ -165,5 +177,13 @@ function indexCompleteDocumentIds(document: MarkupDocument, includesOtherTemplat
   return ids;
 }
 
-export { elementVisibility, indexCompleteDocumentIds, invalidIdReference, svgAncestorMayHide, svgImageMissingName };
+export {
+  elementVisibility,
+  indexCompleteDocumentIds,
+  invalidIdReference,
+  labelledByMaySupplyName,
+  styleMayHide,
+  svgAncestorMayHide,
+  svgImageMissingName,
+};
 export type { DocumentReferenceContext };

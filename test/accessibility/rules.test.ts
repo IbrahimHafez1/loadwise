@@ -219,6 +219,22 @@ test('missing-form-label accepts names, wrapping labels, label for ids and uncer
   ]);
 });
 
+test('missing-form-label does not count a blank aria-label, title or aria-labelledby as a label', () => {
+  assertFlags('a11y-missing-form-label', [
+    '<input aria-label="" />',
+    '<input aria-label="   " />',
+    '<textarea aria-labelledby="" />',
+    '<select title=" " />',
+  ]);
+  assertSilent(['<input aria-label={label} />', '<input aria-labelledby={labelId} />', '<input title={hint} />']);
+  const document = (field: string) => `<html lang="en"><body><h2 id="heading">Name</h2>${field}</body></html>`;
+  const labelFindings = (field: string) =>
+    checkTemplateFile('page.html', document(field)).filter(({ ruleId }) => ruleId === 'a11y-missing-form-label');
+  assert.equal(labelFindings('<input aria-labelledby="missing">').length, 1);
+  assert.deepEqual(labelFindings('<input aria-labelledby="heading">'), []);
+  assert.deepEqual(labelFindings('<input aria-labelledby="missing heading">'), []);
+});
+
 test('html-missing-lang flags a missing or empty lang', () => {
   assertFlags('a11y-html-missing-lang', ['<html><body /></html>', '<html lang="" />']);
   assertSilent(['<html lang="en" />', '<html lang={locale} />', '<html {...props} />', '<Html />']);

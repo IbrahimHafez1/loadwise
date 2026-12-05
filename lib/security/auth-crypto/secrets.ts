@@ -19,6 +19,7 @@ import type {
   Node,
   PropertyAssignment,
   StringLiteralLike,
+  TemplateHead,
   TemplateLiteralLikeNode,
 } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
@@ -132,6 +133,12 @@ function isEnvironmentVariableName(value: string) {
 // Letters in any script, so translated labels such as 'API-Schlüssel' count too.
 function isIdentifierLike(value: string) {
   return /^\p{L}+(?:[-_. :/]\p{L}+)*$/u.test(value);
+}
+
+// Words ending in "here", such as `session_cookie_secret_key_here`: an instruction to fill in a value.
+function isFillInPhrase(value: string) {
+  const words = nameWords(value);
+  return isIdentifierLike(value) && words.length > 1 && words.at(-1) === 'here';
 }
 
 function isUrlOrPath(value: string) {
@@ -346,10 +353,12 @@ function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleConte
   if (value.length < shortestNamedSecret || /\s/.test(value)) return;
   const name = targetNames(literal).find(hasSecretName);
   if (!name) return;
-  if (isEnvironmentVariableName(value) || isUrlOrPath(value) || isIdentifierLike(value)) return;
-  if (publicKeyShape.test(value)) return;
+  if (isEnvironmentVariableName(value) || isUrlOrPath(value)) return;
   if (hasStrongPlaceholder(value) || selfLabelledPlaceholder.test(value)) return;
   const deployableFallback = runtimeConfigFile.test(context.sourceFile.fileName) || isEnvFallback(literal);
+  // `'session_secret_key_here'` was never filled in, so every deployment shares this known value.
+  if (deployableFallback && isFillInPhrase(value)) return context.report(literal, 'hardcoded-secret', message);
+  if (isIdentifierLike(value) || publicKeyShape.test(value)) return;
   if (!deployableFallback && isPlaceholder(value, name)) return;
   if (characterClasses(value) < 2) return;
   if (isRepeatedCharacters(value)) return;
@@ -363,6 +372,40 @@ function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleConte
   const strong = characterClasses(value) >= highEntropyClasses && shannonEntropy(value) >= highEntropyBits;
   if (strong) return context.report(literal, 'hardcoded-secret', message);
   context.report(literal, 'hardcoded-secret', message, lowEntropyReason);
+}
+
+// `postgres://app:Pa55-word@db.internal/app`: the password in a URL's user information. In a
+// template head such as `postgres://app:Pa55-word@${host}`, the host is interpolated after the `@`.
+const urlPassword = /^[a-z][a-z0-9+.-]*:\/\/[^\s:/?#@]*:([^\s/?#@]+)@[^\s/?#@]/i;
+const templateHeadUrlPassword = /^[a-z][a-z0-9+.-]*:\/\/[^\s:/?#@]*:([^\s/?#@]+)@$/i;
+const shortestUrlPassword = 8;
+// `{{ db_password }}`, `$(DB_PASSWORD)`, `%DB_PASSWORD%` and `__DB_PASSWORD__` are filled in by a template or deploy step.
+const templatePlaceholder = /^(?:\{\{.*\}\}|\$\(.*\)|%[^%]+%|__.+__)$/s;
+
+function decodedUrlPart(part: string) {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    // Malformed escapes: judge the text as written.
+    return part;
+  }
+}
+
+// Only passwords that look generated are reported; `postgres:postgres@localhost` style defaults
+// and placeholders stay quiet.
+function checkUrlPassword(
+  literal: StringLiteralLike | TemplateHead,
+  context: SecurityRuleContext,
+  pattern = urlPassword,
+) {
+  const written = pattern.exec(literal.text)?.[1];
+  if (!written) return;
+  const password = decodedUrlPart(written);
+  if (password.length < shortestUrlPassword || isEnvironmentVariableName(password)) return;
+  if (templatePlaceholder.test(password)) return;
+  if (isPlaceholder(password, '') || selfLabelledPlaceholder.test(password) || isRepeatedCharacters(password)) return;
+  if (characterClasses(password) < highEntropyClasses || shannonEntropy(password) < highEntropyBits) return;
+  context.report(literal, 'hardcoded-secret', message);
 }
 
 function isSampleName(name: string | undefined) {
@@ -401,11 +444,15 @@ function checkStringLiteral(literal: StringLiteralLike, context: SecurityRuleCon
   if (literal.text === undefined) return;
   checkKnownCredential(literal, context);
   if (context.fileContext.isTestSource || context.sourceFile.isDeclarationFile) return;
-  if (!isDocumentationSample(literal, context)) checkNamedSecret(literal, context);
+  if (isDocumentationSample(literal, context)) return;
+  checkNamedSecret(literal, context);
+  checkUrlPassword(literal, context);
 }
 
 function checkTemplateText(template: TemplateLiteralLikeNode, context: SecurityRuleContext) {
   checkKnownCredential(template, context);
+  if (!ts.isTemplateHead(template) || context.fileContext.isTestSource || context.sourceFile.isDeclarationFile) return;
+  if (!isDocumentationSample(template, context)) checkUrlPassword(template, context, templateHeadUrlPassword);
 }
 
 // The literal behind a signing-key argument, through `process.env.X || 'literal'` and a same-file

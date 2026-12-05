@@ -1,4 +1,9 @@
-import { elementVisibility, svgAncestorMayHide } from './document-reference-rules.js';
+import {
+  elementVisibility,
+  labelledByMaySupplyName,
+  styleMayHide,
+  svgAncestorMayHide,
+} from './document-reference-rules.js';
 import { labelMayTargetId } from './form-context.js';
 import { attributeNamed, staticAttributeText } from './markup.js';
 import type { MarkupElement } from './markup.js';
@@ -11,15 +16,27 @@ import {
   isPresentationalRole,
   maySupplyName,
 } from './rule-utilities.js';
-import type { ElementRule } from './rules.js';
+import type { ElementRule, RuleContext } from './rules.js';
 
-function isUncertainInteractiveMarkup(element: MarkupElement): boolean {
+function isUncertainInteractiveMarkup(element: MarkupElement, allowsRenderedAsWritten = false): boolean {
   return (
     !element.isIntrinsic ||
     element.hasSpreadAttributes ||
-    element.isConditional === true ||
+    (element.isConditional === true && !(allowsRenderedAsWritten && element.rendersAsWritten)) ||
     ['iframe', 'slot', 'template'].includes(element.tagName)
   );
+}
+
+// Whether a button has a name does not depend on whether it renders, so a JSX branch or list item that renders as
+// written is as certain as unconditional markup; only a template a component may fill in stays open.
+function isUncertainNamingMarkup(element: MarkupElement): boolean {
+  return isUncertainInteractiveMarkup(element, true);
+}
+
+function mayHideNamedMarkup(element: MarkupElement, svgVisibility: RuleContext['svgVisibility']): boolean {
+  if (!element.rendersAsWritten) return elementVisibility(element, svgVisibility).mayHide;
+  // isUncertainNamingMarkup already covers components, spreads and templates.
+  return isPossiblyHidden(element) || styleMayHide(element);
 }
 
 function isOutsideButtonNamingTree(element: MarkupElement): boolean {
@@ -71,34 +88,68 @@ function mayRenderNameFromAttribute(element: MarkupElement): boolean {
   );
 }
 
+function maySupplyOwnName(element: MarkupElement, documentIds: RuleContext['documentIds']): boolean {
+  return (
+    ['aria-label', 'title'].some((name) => maySupplyName(element, name)) ||
+    labelledByMaySupplyName(element, documentIds) ||
+    ['children', 'dangerouslysetinnerhtml', ...contentSettingAttributes].some((name) => hasAttribute(element, name)) ||
+    mayRenderNameFromAttribute(element)
+  );
+}
+
+// Icon-font classes: Font Awesome (`fa`, its `fas`/`far`/`fab`/`fal`/`fad`/`fat` styles and `fa-*`), Bootstrap
+// Icons, Material Design Icons, Glyphicons and any class with `icon` as a whole segment, not `lexicon` or `fare`.
+const iconClassToken = /^(?:fa[bdlrst]?|fa-.+|bi|bi-.+|mdi|mdi-.+|glyphicon.*|(?:.*[-_])?icons?(?:[-_].*)?)$/i;
+
+// An icon font draws its glyph with CSS, which gives a button no text: `<i class="fa fa-trash">` or an empty
+// `<span class="icon">`. Any other empty span stays open, since CSS generated content can supply a name.
+function isEmptyIconElement(element: MarkupElement, documentIds: RuleContext['documentIds']): boolean {
+  if (isUncertainInteractiveMarkup(element) || !element.hasOnlyElementChildren || element.children.length) return false;
+  if (maySupplyOwnName(element, documentIds)) return false;
+  if (element.tagName === 'i') return true;
+  const classes = staticAttributeText(element, 'class');
+  return element.tagName === 'span' && !!classes?.split(/\s+/).some((token) => iconClassToken.test(token));
+}
+
+// `alt=""` marks an image as decorative, so it adds nothing to the button's name.
+function isDecorativeImage(element: MarkupElement, documentIds: RuleContext['documentIds']): boolean {
+  return (
+    element.tagName === 'img' &&
+    !isUncertainInteractiveMarkup(element) &&
+    staticAttributeText(element, 'alt')?.trim() === '' &&
+    !maySupplyOwnName(element, documentIds)
+  );
+}
+
 const buttonMissingName: ElementRule = (element, context) => {
   const { document, ancestors, includesOtherTemplates, svgVisibility } = context;
   if (element.tagName !== 'button' || !element.hasOnlyElementChildren || includesOtherTemplates) return [];
   if (
-    isUncertainInteractiveMarkup(element) ||
-    elementVisibility(element, svgVisibility).mayHide ||
+    isUncertainNamingMarkup(element) ||
+    mayHideNamedMarkup(element, svgVisibility) ||
     isOutsideButtonNamingTree(element) ||
     isPresentationalRole(element)
   )
     return [];
   if (
-    svgAncestorMayHide(ancestors, svgVisibility) ||
+    svgAncestorMayHide(ancestors, svgVisibility, (ancestor) => mayHideNamedMarkup(ancestor, svgVisibility)) ||
     ancestors.some(
       (ancestor, index) =>
-        isUncertainInteractiveMarkup(ancestor) ||
+        isUncertainNamingMarkup(ancestor) ||
         isOutsideButtonNamingTree(ancestor) ||
         hidesDetailsBranch(ancestor, ancestors[index + 1] ?? element) ||
         ancestor.tagName === 'label',
     )
   )
     return [];
-  if (['aria-label', 'aria-labelledby', 'title'].some((name) => maySupplyName(element, name))) return [];
-  if (['children', 'dangerouslysetinnerhtml', ...contentSettingAttributes].some((name) => hasAttribute(element, name)))
-    return [];
-  if (mayRenderNameFromAttribute(element)) return [];
+  if (maySupplyOwnName(element, context.documentIds)) return [];
   const id = attributeNamed(element, 'id');
   if (id && labelMayTargetId(id, context)) return [];
-  if (element.children.some((child) => isUncertainInteractiveMarkup(child) || !isCertainlyHidden(child))) return [];
+  const isSilentChild = (child: MarkupElement) =>
+    (!isUncertainInteractiveMarkup(child) && isCertainlyHidden(child)) ||
+    isEmptyIconElement(child, context.documentIds) ||
+    isDecorativeImage(child, context.documentIds);
+  if (!element.children.every(isSilentChild)) return [];
   return [
     finding(
       document,

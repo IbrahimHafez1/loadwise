@@ -15,7 +15,12 @@ import type { FormContext } from './form-context.js';
 import { buttonMissingName, nestedInteractive } from './native-interactive.js';
 import { hasPageScriptingOrStyles, mediaAutoplay, videoCaptionsReview } from './media-rules.js';
 import { placeholderLinkAction, roleMissingChecked } from './interaction-semantics.js';
-import { indexCompleteDocumentIds, invalidIdReference, svgImageMissingName } from './document-reference-rules.js';
+import {
+  indexCompleteDocumentIds,
+  invalidIdReference,
+  labelledByMaySupplyName,
+  svgImageMissingName,
+} from './document-reference-rules.js';
 import type { DocumentReferenceContext } from './document-reference-rules.js';
 import { dataTableMissingHeaders } from './table-headers.js';
 import {
@@ -325,7 +330,12 @@ const missingFormLabel: ElementRule = (element, context) => {
   if (hasAttribute(element, 'hidden') || isHiddenFromAssistiveTechnology(element) || isPresentationalRole(element))
     return [];
   if (context.includesOtherTemplates) return [];
-  if (hasAccessibleNameAttribute(element) || hasAttribute(element, 'title')) return [];
+  // A blank aria-label or title, or an aria-labelledby that names nothing, leaves the control unlabelled.
+  if (
+    ['aria-label', 'title'].some((name) => maySupplyName(element, name)) ||
+    labelledByMaySupplyName(element, context.documentIds)
+  )
+    return [];
   if (hasLabelFromContext(element, context)) return [];
   return [
     finding(

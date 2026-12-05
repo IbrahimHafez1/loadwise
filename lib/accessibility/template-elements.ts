@@ -27,6 +27,8 @@ const captionTextClosingTag = /([^<{}]*)<\/caption(?=[\s>])/iy;
 // Rules and the tree walks recurse once per nesting level; deeper tags of a pathological file become siblings so the
 // recursion stays shallow.
 const maxOpenElements = 500;
+// Buttons, and the icon elements whose emptiness decides a button's name.
+const textTrackedTags: ReadonlySet<string> = new Set(['button', 'i', 'span']);
 const maxBracePasses = 4;
 
 class TemplateBraceBudgetError extends Error {
@@ -182,7 +184,7 @@ class TemplateParser {
     while (this.position < this.end) {
       const element = this.top();
       const next = this.readConstruct(this.position, singleRoot && this.stack.length === 1);
-      if (element.tagName === 'button' && isPossibleButtonText(this.text, this.position, next))
+      if (textTrackedTags.has(element.tagName) && isPossibleButtonText(this.text, this.position, next))
         element.hasPossibleDirectText = true;
       this.position = next === -1 ? this.position + 1 : next;
       if (singleRoot && this.stack.length === 1) break;
@@ -401,7 +403,7 @@ class TemplateParser {
       attributes: frame.attributes,
       hasSpreadAttributes: frame.hasSpreadAttributes,
       ...(frame.staticText === undefined ? {} : { staticText: frame.staticText }),
-      ...(frame.tagName === 'button' && !frame.hasPossibleDirectText && { hasOnlyElementChildren: true }),
+      ...(textTrackedTags.has(frame.tagName) && !frame.hasPossibleDirectText && { hasOnlyElementChildren: true }),
       ...(frame.isConditional ? { isConditional: true } : {}),
       ...(frame.vuePre ? { vuePre: true } : {}),
       children: frame.children,
@@ -464,7 +466,7 @@ class TemplateParser {
     if (isIntrinsicLower && rawTextElements.has(tagName)) return this.readRawText(frame, parsed.next);
     if (frame.isTransparent) {
       frame.children = parent.children;
-      if (parent.tagName === 'button') parent.hasPossibleDirectText = true;
+      if (textTrackedTags.has(parent.tagName)) parent.hasPossibleDirectText = true;
     }
     this.stack.push(frame);
     return parsed.next;
