@@ -36,7 +36,6 @@ export function registerTabFix(vscode, subscriptions, options = {}) {
       return;
     return {
       editor,
-      selection,
       version: document.version,
       line: selection.active.line,
       column: selection.active.character,
@@ -62,14 +61,10 @@ export function registerTabFix(vscode, subscriptions, options = {}) {
     const actions = await vscode.commands.executeCommand(
       'vscode.executeCodeActionProvider',
       uri,
-      site.selection,
+      site.editor.document.lineAt(site.line).range,
       vscode.CodeActionKind.QuickFix.value,
     );
-    const onToken = diagnostics.filter(
-      ({ range }) =>
-        range.start.character <= site.column && (range.end.line > site.line || range.end.character >= site.column),
-    );
-    return lineFix(actions, onToken.length ? onToken : diagnostics);
+    return lineFix(actions, diagnostics);
   }
 
   async function refresh() {
