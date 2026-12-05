@@ -1,6 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { importedFrom } from '../../security/bindings.js';
 import { hasPromiseType } from '../async/awaits.js';
+import { mayWriteLimit } from './http-options-writes.js';
 import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import { effectiveProperty, isUnshadowedGlobal, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import { constSource, containsMatchingNode, identifiersByName, valueSymbol } from './phase5-ast.js';
@@ -54,6 +55,7 @@ function hasConcurrencySetting(argument: Expression | undefined, key: string, ch
       seen.add(value);
       const source = constSource(value, checker);
       if (!source) break;
+      if (ts.isObjectLiteralExpression(source) && mayWriteLimit(source, value, [key], [key], checker)) break;
       value = source;
     }
     return value;
@@ -65,12 +67,17 @@ function hasConcurrencySetting(argument: Expression | undefined, key: string, ch
     if (property === 'unknown') return true;
     if (ts.isShorthandPropertyAssignment(property)) setting = resolveAlias(property.name);
     else if (ts.isPropertyAssignment(property)) setting = resolveAlias(unwrapExpression(property.initializer));
-    else return true;
+    else if (ts.isGetAccessorDeclaration(property) && property.body?.statements.length === 1) {
+      const [statement] = property.body.statements;
+      if (!ts.isReturnStatement(statement) || !statement.expression) return false;
+      setting = resolveAlias(unwrapExpression(statement.expression));
+    } else return false;
   }
   return (
     !isUnshadowedGlobal(setting, 'Infinity', checker) &&
     !isUnshadowedGlobal(setting, 'undefined', checker) &&
-    setting.kind !== ts.SyntaxKind.NullKeyword
+    setting.kind !== ts.SyntaxKind.NullKeyword &&
+    !ts.isVoidExpression(setting)
   );
 }
 
@@ -87,7 +94,7 @@ function schedulesLimitedWork(task: CallExpression, input: Expression, checker: 
     !declaration ||
     !ts.isVariableDeclaration(declaration) ||
     !ts.isIdentifier(declaration.name) ||
-    declaration.getStart() >= mapper.getStart()
+    ts.findAncestor(declaration, (node) => node === mapper)
   )
     return false;
   const origin = constSource(receiver, checker);
@@ -149,7 +156,7 @@ function usesSharedSemaphore(input: Expression, checker: CheckerAdapter): boolea
     !declaration ||
     !ts.isVariableDeclaration(declaration) ||
     !ts.isIdentifier(declaration.name) ||
-    declaration.getStart() >= mapper.getStart() ||
+    ts.findAncestor(declaration, (node) => node === mapper) ||
     valueSymbol(released, checker) !== binding
   )
     return false;

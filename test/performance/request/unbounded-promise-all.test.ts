@@ -615,6 +615,8 @@ export async function count(tasks: readonly string[], getCount: (task: string) =
   const findings = (input: string) => lint(input).filter(({ ruleId }) => ruleId === 'unbounded-promise-all');
   assert.deepEqual(findings(source), []);
   assert.deepEqual(findings(source.replace('3', 'configuredConcurrency')), []);
+  const lateSharedLimit = source.replace('const limit = pLimit(3);', '') + '\nconst limit = pLimit(4);';
+  assert.deepEqual(findings(lateSharedLimit), []);
   for (const [module, method, option] of [
     ['p-queue', 'add', 'concurrency'],
     ['bottleneck', 'schedule', 'maxConcurrent'],
@@ -627,12 +629,16 @@ export async function count(tasks: readonly string[], getCount: (task: string) =
     assert.equal(findings(queued.replace(`{ ${option}: 3 }`, '')).length, 1);
     assert.equal(findings(queued.replace(`{ ${option}: 3 }`, '{ otherOption: true }')).length, 1);
     assert.equal(findings(queued.replace(`{ ${option}: 3 }`, `{ ${option}: Infinity }`)).length, 1);
+    assert.equal(findings(queued.replace(`{ ${option}: 3 }`, `{ ${option}: void 0 }`)).length, 1);
+    assert.equal(findings(queued.replace(`{ ${option}: 3 }`, `{ get ${option}() { return Infinity; } }`)).length, 1);
+    assert.deepEqual(findings(queued.replace(`{ ${option}: 3 }`, `{ get ${option}() { return 3; } }`)), []);
     const usingOptions = (declaration: string) =>
       queued
         .replace('const limit =', declaration + ' const limit =')
         .replace(`new Queue({ ${option}: 3 })`, 'new Queue(options)');
     assert.deepEqual(findings(usingOptions(`const options = { ${option}: 3 };`)), []);
     assert.equal(findings(usingOptions('const options = {};')).length, 1);
+    assert.deepEqual(findings(usingOptions(`const options = {}; options.${option} = 3;`)), []);
     assert.equal(findings(usingOptions(`const ${option} = Infinity; const options = { ${option} };`)).length, 1);
   }
   for (const unrelated of [
