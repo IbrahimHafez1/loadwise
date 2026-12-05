@@ -304,7 +304,7 @@ test('npm install in shell blocks, after negation, quoted assignments, sh -c or 
     'RUN if ! npm install; then exit 1; fi',
     'RUN if npm install; then echo ok; fi',
     `RUN ash -c 'npm install'`,
-    'RUN ["/bin/sh", "-c", "npm install \\"$0\\"", "installer"]',
+    'RUN ["/bin/sh", "-c", "npm install --omit=dev", "installer"]',
     'RUN ["sh", "-c", "npm install", "installer"]',
     'RUN FOO="text --no-package-lock" npm install',
   ])
@@ -315,6 +315,9 @@ test('npm install in shell blocks, after negation, quoted assignments, sh -c or 
     'RUN ["sh", "-c", "npm ci"]',
     'RUN npm install --registry https://registry.npmmirror.com left-pad',
     'RUN echo "then npm install"',
+    'RUN npm install "left-pad"',
+    `RUN npm install 'left-pad' --omit=dev`,
+    `RUN echo 'sh -c "npm install"'`,
   ])
     assert.deepEqual(rules(stage(run)), [], run);
 });

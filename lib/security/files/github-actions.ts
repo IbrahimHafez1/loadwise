@@ -206,7 +206,7 @@ function conditionOf(node: YAMLMap): string | undefined {
 function isTrustedCodeGuard(condition: string | undefined): boolean {
   if (condition === undefined || condition.includes('||') || negatedGroup.test(condition)) return false;
   const quoted = quotedPositions(condition);
-  const wrapped = wrappedPositions(condition);
+  const wrapped = wrappedPositions(condition, quoted);
   return [...condition.matchAll(trustedCodeGuard)].some(({ index, 0: guard }) => {
     const after = index + guard.length;
     return (
@@ -228,13 +228,15 @@ function quotedPositions(condition: string): boolean[] {
 
 // Positions inside parentheses that a function call (`contains(...)`) or a later comparison
 // (`(guard) == false`) consumes: a guard there no longer decides the condition itself. The
-// parentheses are matched once, so deep nesting stays linear.
-function wrappedPositions(condition: string): boolean[] {
+// parentheses are matched once, so deep nesting stays linear, and parentheses inside a string
+// literal are text.
+function wrappedPositions(condition: string, quoted: readonly boolean[]): boolean[] {
+  const parenthesis = (position: number) => (quoted[position] ? undefined : condition[position]);
   const closeOf = new Map<number, number>();
   const opens: number[] = [];
   for (let position = 0; position < condition.length; position++) {
-    if (condition[position] === '(') opens.push(position);
-    const open = condition[position] === ')' ? opens.pop() : undefined;
+    if (parenthesis(position) === '(') opens.push(position);
+    const open = parenthesis(position) === ')' ? opens.pop() : undefined;
     if (open !== undefined) closeOf.set(open, position);
   }
   const wrapped: boolean[] = [];
@@ -242,7 +244,7 @@ function wrappedPositions(condition: string): boolean[] {
   let consumingDepth = 0;
   for (let position = 0; position < condition.length; position++) {
     wrapped.push(consumingDepth > 0);
-    if (condition[position] === '(') {
+    if (parenthesis(position) === '(') {
       const close = closeOf.get(position);
       const consumed =
         /\w\s*$/.test(condition.slice(Math.max(0, position - lookBehind), position)) ||
@@ -250,7 +252,7 @@ function wrappedPositions(condition: string): boolean[] {
         comparisonAfter.test(condition.slice(close + 1, close + 1 + operandReach));
       consumes.push(consumed);
       if (consumed) consumingDepth++;
-    } else if (condition[position] === ')' && consumes.length && consumes.pop()) consumingDepth--;
+    } else if (parenthesis(position) === ')' && consumes.length && consumes.pop()) consumingDepth--;
   }
   return wrapped;
 }
@@ -369,48 +371,66 @@ function reportScriptInjections(
   reportEvaluatedVariables(step, environment, source.text, report);
 }
 
-// `eval "echo $TITLE"` or `bash -c "$TITLE"` parses a variable's value as shell code, so passing
-// event text through `env:` does not help when the script evaluates it. The outer shell expands
-// variables in a double-quoted or unquoted argument; in a single-quoted one only a leading
-// variable runs as the command itself.
-const evaluatorPattern = String.raw`\b(?:eval|(?:ba|z|da|a)?sh\s+-c)\s+`;
-const evaluatedArgument = new RegExp(
-  String.raw`${evaluatorPattern}(?:"((?:[^"\\]|\\.)*)"|'(\$\{?[A-Za-z_]\w*)[^']*'|([^\s;&|'"]+))`,
-  'g',
+// `eval echo "$TITLE"` or `bash -c "$TITLE"` parses a variable's value as shell code, so passing
+// event text through `env:` does not help when the script evaluates it. Both count only as a
+// command (`echo eval "$TITLE"` prints), with every `eval` operand and the `sh -c` script read.
+const shellWord = String.raw`(?:"(?:[^"\\]|\\.)*"|'[^']*'|[^\s;&|'"])+`;
+// The command start is matched, not looked behind at, so a long run of blanks stays linear.
+const evaluatedCommand = new RegExp(
+  String.raw`((?:^|[;&|(\x60{!]|\b(?:then|do|else|if|while|until)\b)[ \t]*)(?:eval(?:[ \t]+--)?((?:[ \t]+${shellWord})+)|(?:[\w./-]*\/)?(?:ba|z|da|a)?sh[ \t]+-c[ \t]+(${shellWord}))`,
+  'gm',
 );
-const evaluatorBefore = new RegExp(String.raw`${evaluatorPattern}$`);
+// The start of a command whose quoted arguments are code rather than data.
+const evaluatorCommand =
+  /^[ \t]*(?:(?:then|do|else|if|while|until|!)[ \t]+)*(?:eval\b|(?:[\w./-]*\/)?(?:ba|z|da|a)?sh[ \t]+-c\b)/;
+const commandSeparator = /[;&|\n(\x60]/g;
 const variableReference = /\$\{?([A-Za-z_]\w*)/g;
+const quotedPart = /"(?:[^"\\]|\\.)*"|'[^']*'/g;
 // Quoted strings, comments, and runs of other text, so the script can be read as the shell does.
 const shellToken = /'[^']*'|"(?:[^"\\]|\\.)*"|#[^\n]*|[^'"#]+|[\s\S]/g;
 
-// The script with its comments and quoted data blanked, keeping offsets: only a quoted string
-// passed straight to `eval` or `sh -c` is code. `echo 'eval "$TITLE"'` only prints.
+// The script with its comments and quoted data blanked, keeping offsets: only the quoted arguments
+// of an `eval` or `sh -c` command are code. `echo 'x; eval "$TITLE"'` only prints.
 function executedShellText(script: string): string {
   const kept: string[] = [];
-  // The last few characters kept, enough for the look-behind checks.
-  let tail = '';
+  // The first characters of the current command, enough to tell whether it is an evaluator.
+  let commandHead = '';
+  let previous = '';
   for (const [token] of script.matchAll(shellToken)) {
-    const isComment = token.startsWith('#') && (!tail || /\s$/.test(tail));
-    const isQuotedData = token.length > 1 && /^['"]/.test(token) && !evaluatorBefore.test(tail);
-    const part = isComment || isQuotedData ? token.replaceAll(/[^\n]/g, ' ') : token;
+    const isComment = token.startsWith('#') && (!previous || /\s/.test(previous));
+    const isQuoted = token.length > 1 && /^['"]/.test(token);
+    const part =
+      isComment || (isQuoted && !evaluatorCommand.test(commandHead)) ? token.replaceAll(/[^\n]/g, ' ') : token;
     kept.push(part);
-    tail = (tail + part.slice(-lookBehind)).slice(-lookBehind);
+    previous = part.at(-1) ?? previous;
+    const separators = isQuoted ? [] : [...part.matchAll(commandSeparator)];
+    const command = separators.length ? part.slice((separators.at(-1)?.index ?? 0) + 1) : commandHead + part;
+    commandHead = command.slice(0, lookBehind);
   }
   return kept.join('');
+}
+
+// Variables the shell expands into the evaluated code: all of them in unquoted or double-quoted
+// text, and in single quotes only a leading one, which then runs as the command itself.
+function evaluatedVariables(operands: string): string[] {
+  const code = operands.trimStart();
+  const leading = /^'\$\{?([A-Za-z_]\w*)/.exec(code)?.[1];
+  const expanded = code.replaceAll(quotedPart, (part) => (part.startsWith("'") ? '' : part));
+  return [...(leading ? [leading] : []), ...Array.from(expanded.matchAll(variableReference), ([, name]) => name)];
 }
 
 function reportEvaluatedVariables(step: YAMLMap, environment: TaintedEnvironment, text: string, report: Report): void {
   const run = stringNode(step.get('run', true));
   if (!run?.range) return;
   const [start, end] = run.range;
-  for (const match of executedShellText(text.slice(start, end)).matchAll(evaluatedArgument)) {
-    const [, doubleQuoted, leadingVariable, word] = match;
-    for (const [, name] of (doubleQuoted ?? leadingVariable ?? word).matchAll(variableReference)) {
+  for (const match of executedShellText(text.slice(start, end)).matchAll(evaluatedCommand)) {
+    const [, commandStart, operands, shellScript] = match;
+    for (const name of evaluatedVariables(operands ?? shellScript)) {
       const source = environment.get(name.toLowerCase());
       if (!source) continue;
       report(
         'github-actions-script-injection',
-        start + match.index,
+        start + match.index + commandStart.length,
         `\`$${name}\` is set from \`${source}\` and the script evaluates it as shell code, so its author can inject commands. Use the variable as data instead of passing it to eval or sh -c.`,
       );
       break;

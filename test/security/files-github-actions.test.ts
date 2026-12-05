@@ -169,6 +169,7 @@ test('a job or step if: that limits the checkout to trusted code makes it contex
     "${{ contains('false', github.event.pull_request.head.repo.full_name == github.repository) }}",
     '${{ (github.event.pull_request.head.repo.fork == false) == false }}',
     '${{ github.event.pull_request.head.repo.fork == false == false }}',
+    "${{ contains(')', github.event.pull_request.head.repo.fork == false) }}",
   ]) {
     assert.deepEqual(contextual(guarded(condition)), ['normal'], condition);
   }
@@ -553,11 +554,19 @@ test('an env value set from event text and evaluated by eval or sh -c is reporte
     '          eval "echo $TITLE"',
     '          ash -c \'echo hi\'; ash -c "$TITLE"',
     '          eval $TITLE',
+    '          eval echo "$TITLE"',
+    '          eval -- "$TITLE"',
+    `          eval "$(printf '%s' "$TITLE")"`,
+    '          if true; then eval "$TITLE"; fi',
   );
   assert.deepEqual(rules(nested), [
     'github-actions-script-injection:9',
     'github-actions-script-injection:10',
     'github-actions-script-injection:11',
+    'github-actions-script-injection:12',
+    'github-actions-script-injection:13',
+    'github-actions-script-injection:14',
+    'github-actions-script-injection:15',
   ]);
 });
 
@@ -570,6 +579,9 @@ test('eval of event text that is only printed, commented out or single-quoted da
     '          echo "run eval $TITLE later"',
     '          # eval "$TITLE"',
     "          sh -c 'echo $TITLE'",
+    '          echo eval "$TITLE"',
+    `          echo 'x; eval "$TITLE"'`,
+    `          echo "x; eval $TITLE"`,
   );
   assert.deepEqual(rules(text), []);
 });

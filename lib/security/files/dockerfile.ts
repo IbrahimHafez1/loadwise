@@ -276,9 +276,11 @@ const valueOption = String.raw`\s+--(?:registry|omit|include|cache|prefix|userco
 // `npm install` or `npm i` as a shell command, also after `if`, `while`, `until`, `then`, `do`,
 // `else`, a `!` negation, assignments or `sh -c "`, with only options after it: installing named
 // packages (`npm install -g pnpm`) is a different operation that `npm ci` cannot replace. The
-// group holds the npm command without the assignments before it.
+// `sh -c` form counts only as a command, and its closing quote must follow the install directly,
+// so `npm install "left-pad"` stays a package install. The group holds the npm command without
+// the assignments before it.
 const bareNpmInstall = new RegExp(
-  String.raw`(?:^|&&|\|\||[;|(&]|\b(?:ba|da|a)?sh\s+-c\s+["'])\s*(?:(?:if|while|until|then|do|else)\s+)?(?:!\s+)?(?:${assignment})*(npm(?:${globalOption})*\s+(?:install|i)(?:${valueOption}|\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&"'])`,
+  String.raw`(?:^|&&|\|\||[;|(&])\s*(?:(?:if|while|until|then|do|else)\s+)?(?:!\s+)?(?:${assignment})*(?:(?:[\w./-]*\/)?(?:ba|da|a)?sh\s+-c\s+["']\s*)?(npm(?:${globalOption})*\s+(?:install|i)(?:${valueOption}|\s+-[^\s;&|)]+)*)(?:\s*(?=$|&&|\|\||[;|)&])|(?=["']))`,
   'g',
 );
 // Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs
