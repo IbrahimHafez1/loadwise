@@ -144,6 +144,16 @@ async function saveAuthorization(response: Response) {
   const { token = (authorization = 'fallback') } = await response.json();
   const data = await fetch('https://api.example/data', { headers: { Authorization: authorization } });`,
     ),
+    'app/default-call/page.tsx': page(
+      `let authorization = '';
+function refreshAuthorization() {
+  authorization = 'fresh';
+  return authorization;
+}`,
+      `  const response = await fetch('https://auth.example/token');
+  const { token = refreshAuthorization() } = await response.json();
+  const data = await fetch('https://api.example/data', { headers: { Authorization: authorization } });`,
+    ),
     'app/default-plain/page.tsx': page(
       '',
       `  const response = await fetch('https://auth.example/token');
