@@ -35,7 +35,7 @@ own modules           lib/shared/reporting/pillars.ts
 
 ## TypeScript programs
 
-`lib/performance/projects.ts` finds the project's `tsconfig.json` or `jsconfig.json`, or the workspace packages without one, and creates the TypeScript program with `ts.createProgram`. The bundled TypeScript is 6.0.3. When the optional `@typescript/typescript-*` package for the platform is installed, one-shot checks use the TypeScript 7 native engine through the vendored API in `lib/performance/vendor/typescript`, loaded by `lib/performance/engine/`. `--engine js` or `--engine native` selects one.
+`lib/performance/projects.ts` finds the project's `tsconfig.json` or `jsconfig.json`, or the workspace packages without one, and creates the TypeScript program with `ts.createProgram`. The bundled TypeScript is 6.0.3. The optional `@typescript/typescript-*` package for the platform provides the TypeScript 7 native engine, used through the vendored API in `lib/performance/vendor/typescript` and loaded by `lib/performance/engine/`. `--engine js` or `--engine native` selects one. In the default `auto` mode, a one-shot scan tries the native engine and falls back to the JS engine when native cannot load the project; a direct `sec` scan and the shared source child of `check` use the JS engine.
 
 ## Analysis
 
@@ -49,11 +49,11 @@ own modules           lib/shared/reporting/pillars.ts
 
 ## Changed-line mode
 
-`lib/shared/changed-lines.ts` reads `git diff` for `--staged`, `--uncommitted` or `--changed-since <ref>` and returns the changed line ranges per file. The reports keep only findings that overlap those ranges.
+`lib/shared/changed-lines.ts` reads `git diff` for `--staged`, `--uncommitted` or `--changed-since <ref>` and returns the changed line ranges per file. The reports keep only findings that overlap those ranges, except dependency vulnerability findings, which are always kept, and maintainability's file-level `file-placement` findings, which are kept for every changed file.
 
 ## Fix pipeline
 
-`lib/shared/fix.ts` and `lib/shared/fix/` select fixes by checker, id or scope, and preview them by default. Each checker's `site-fixes/` folder builds the edits. On apply, `fix-safety.ts` refuses a file whose new text parses worse than the original, and `fix-typecheck.ts` refuses edits that add type errors. `project-file-access.ts` keeps every write inside the project root and writes atomically. `fix-history.ts` and `fix-reverse.ts` record and undo applied fixes. Applied edits are formatted with the project's own Prettier, or Biome when `LOADWISE_ALLOW_BIOME=1`, unless `--no-format` is passed.
+`lib/shared/fix.ts` and `lib/shared/fix/` select fixes by checker, id or scope, and preview them by default. Each checker's `site-fixes/` folder builds the edits. On apply, `fix-safety.ts` refuses a JavaScript or TypeScript file whose new text parses worse than the original; other files get no syntax check. `fix-typecheck.ts` refuses edits that add selected type errors to modified TypeScript files covered by a usable `tsconfig.json`, and `--no-verify-types` turns it off. Neither replaces your own build and tests. `project-file-access.ts` keeps every write inside the project root and writes atomically. `fix-history.ts` and `fix-reverse.ts` record and undo applied fixes. Applied edits are formatted with the project's own Prettier, or Biome when `LOADWISE_ALLOW_BIOME=1`, unless `--no-format` is passed.
 
 ## Reporting formats
 
@@ -69,4 +69,4 @@ own modules           lib/shared/reporting/pillars.ts
 
 ## GitHub Action
 
-`action.yml` runs `bin/github-action.ts`, which runs `loadwise check` on the workspace, writes SARIF and a job summary, and sets the `exit-code` and `sarif-file` outputs.
+`action.yml` runs `bin/github-action.ts`, which runs `loadwise check` on the workspace, writes a job summary and sets the `exit-code` output. When `upload-sarif` is true (the default) and the scan is complete, it also writes a SARIF file and sets the `sarif-file` output; otherwise that output is empty.

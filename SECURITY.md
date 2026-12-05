@@ -18,7 +18,7 @@ Include a brief description of the issue, steps to reproduce (or a minimal fixtu
 ### What happens after you report
 
 1. A maintainer confirms receipt and checks whether the issue reproduces and is in scope (see [Scope](#scope)).
-2. For a confirmed vulnerability, the fix is prepared in the private advisory and released in a new version of each supported release line that is affected.
+2. For a confirmed vulnerability, the fix is prepared in the private advisory and released in a new version from `main`. The release workflow publishes only commits on `main`, so it has no path yet for a fix release on an older line such as 0.8.x or 0.7.x.
 3. The advisory is then published with the affected and fixed versions, and a CVE is requested through GitHub when the issue warrants one.
 
 If a report is not accepted, the maintainer explains why in the advisory thread.
