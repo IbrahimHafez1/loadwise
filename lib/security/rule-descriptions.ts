@@ -37,6 +37,8 @@ const descriptionByRule = {
   'discarded-signature-verification-result':
     'A standalone call discards the result of Node.js synchronous signature verification.',
   'dockerfile-add-remote-url': 'A Dockerfile ADD instruction retrieves a resource from a remote URL.',
+  'dockerfile-npm-install':
+    'A Dockerfile runs `npm install` after copying the lockfile, so the image can resolve versions the lockfile does not pin.',
   'dockerfile-runs-as-root': 'The final image selects root or inherits an unverified base-image user.',
   'dockerfile-secret-in-build': 'A Dockerfile exposes a secret through a build argument or environment variable.',
   'dockerfile-unpinned-base-image': 'A Dockerfile uses a base image reference that can change between builds.',
@@ -53,6 +55,12 @@ const descriptionByRule = {
     'The Express or NestJS server starts without helmet security headers middleware (contextual: a proxy may set them).',
   'frontend-storage-secret-token':
     'A token, JWT, password or API key is stored in localStorage or sessionStorage, readable by any script on the page.',
+  'github-actions-pull-request-target-checkout':
+    'A pull_request_target or workflow_run workflow checks out the pull request code with the base repository secrets.',
+  'github-actions-script-injection':
+    'A workflow script expands attacker-controlled event text such as an issue title or branch name.',
+  'github-actions-unpinned-action':
+    'A workflow runs a third-party action from a tag or branch instead of a commit SHA.',
   'gitlab-ci-script-injection':
     'A GitLab CI script passes commit, merge request or branch text to eval or inline code, which parses it as commands.',
   'gitlab-ci-unpinned-image': 'A GitLab CI job image has no version tag or uses :latest.',

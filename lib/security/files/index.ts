@@ -4,9 +4,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { listProjectFiles, searchTrackedText, isEnvFileName } from './project-files.js';
 import { checkSecrets, tokenSearchPattern } from './secrets.js';
-import { checkDockerfile, isDockerfile } from './dockerfile.js';
+import { checkDockerfile, hasLockfileBeside, isDockerfile } from './dockerfile.js';
 import { checkCompose, isComposeFile } from './compose.js';
 import { checkComponentMarkup } from './component-markup.js';
+import { checkGithubActions, isGithubActionsFile } from './github-actions.js';
 import { checkCiPlatforms, isCiPlatformFile } from './ci-platforms.js';
 import { checkKubernetes, isKubernetesCandidate, kubernetesRule } from './kubernetes.js';
 import { checkWebServerConfig, isWebServerConfig } from './nginx.js';
@@ -45,6 +46,9 @@ const exampleLanguages: Record<string, string> = {
   'compose-hardcoded-secret': 'yaml',
   'config-cors-credentials-any-origin': 'nginx',
   'config-unsafe-security-header': 'nginx',
+  'github-actions-pull-request-target-checkout': 'yaml',
+  'github-actions-script-injection': 'yaml',
+  'github-actions-unpinned-action': 'yaml',
   'gitlab-ci-script-injection': 'yaml',
   'gitlab-ci-unpinned-image': 'yaml',
   'gitlab-ci-unpinned-include': 'yaml',
@@ -74,11 +78,12 @@ function kubernetesScanFilter(settings?: LoadwiseSettings, ignoredRules: readonl
     !ignored && yamlFile.test(file) && settings?.isRuleEnabled(kubernetesRule, process.cwd(), file) !== false;
 }
 
-function findingsFor(file: string, text: string): FileFinding[] {
+function findingsFor(file: string, absolute: string, text: string): FileFinding[] {
   return [
     ...checkSecrets(file, text),
-    ...(isDockerfile(file) ? checkDockerfile(file, text) : []),
+    ...(isDockerfile(file) ? checkDockerfile(file, text, hasLockfileBeside(absolute)) : []),
     ...(isComposeFile(file) ? checkCompose(text, file) : []),
+    ...checkGithubActions(file, text),
     ...checkCiPlatforms(file, text),
     ...(isTerraformFile(file) ? checkTerraform(text) : []),
     ...(isJenkinsfile(file) ? checkJenkinsfile(text) : []),
@@ -106,6 +111,7 @@ function isNamedConfigFile(absolute: string) {
     isEnvFileName(baseName) ||
     isDockerfile(baseName) ||
     isComposeFile(baseName) ||
+    isGithubActionsFile(absolute) ||
     isCiPlatformFile(absolute) ||
     isTerraformFile(baseName) ||
     isJenkinsfile(baseName) ||
@@ -290,7 +296,7 @@ function scanFiles(
     if (text === undefined) continue;
     unverifiedPaths.delete(file);
     scannedFiles++;
-    const fileFindings = findingsFor(file, text);
+    const fileFindings = findingsFor(file, absolute, text);
     const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
     if (configuration) {
       fileFindings.push(...configuration.findings);
