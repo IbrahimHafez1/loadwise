@@ -3,6 +3,7 @@
 import { spawn } from 'node:child_process';
 import { cliEntryPath } from '../package-root.js';
 import { allowedHeapMegabytes, childHeapFlags, isHeapExhaustion } from '../system/heap-limit.js';
+import { conventionalProjects } from '../conventional-projects.js';
 import {
   configlessSources,
   coveringConfig,
@@ -203,6 +204,12 @@ function mergeContractReport(
   };
 }
 
+function hasConventionalSources(directory: string, flags: readonly string[]): boolean {
+  return (
+    !flags.includes('--loadwise-config') && !flags.includes('--policy') && conventionalProjects(directory).length > 0
+  );
+}
+
 // `command` is perf, rel or a11y, which run the same source check.
 function runSourceChecker(
   command: 'perf' | 'rel' | 'a11y',
@@ -214,6 +221,7 @@ function runSourceChecker(
     workspaces.length ||
     projectConfig(directory) ||
     hasWorkspaceSources(directory) ||
+    hasConventionalSources(directory, flags) ||
     configlessSources(directory) ||
     coveringConfig(directory) ||
     (command === 'perf' && mayHaveVueTemplates(directory))
@@ -313,6 +321,7 @@ const pillars: PillarDefinition[] = [
         workspaces.length ||
         projectConfig(directory) ||
         hasWorkspaceSources(directory) ||
+        hasConventionalSources(directory, flags) ||
         configlessSources(directory) ||
         coveringConfig(directory)
       ) {
@@ -437,6 +446,7 @@ async function runSharedSourceCheck(
     !workspaces.length &&
     !projectConfig(directory) &&
     !hasWorkspaceSources(directory) &&
+    !hasConventionalSources(directory, flags) &&
     !configlessSources(directory) &&
     !coveringConfig(directory)
   ) {

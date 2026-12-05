@@ -17,6 +17,7 @@ import { hasInfrastructureFiles } from '../security/files/index.js';
 import { createProjectCheckerReader } from './project-policy.js';
 import { createPolyglotSelectionReader } from './polyglot-selection.js';
 import { configlessSources, coveringConfig, hasWorkspaceSources } from '../shared/workspaces.js';
+import { conventionalProjects } from '../shared/conventional-projects.js';
 import type { PerfWatchHandle } from './perf-watch.js';
 import { isRecord } from '../shared/system/is-record.js';
 import { errorMessage } from '../shared/system/error-code.js';
@@ -227,7 +228,9 @@ async function configTarget(root: string, setting: string): Promise<SourceTarget
 // These walk the tree synchronously, so they run only for a folder without a config, once per
 // change of its files.
 function probeConfiglessInputs(root: string): ConfiglessInputs {
-  const hasSources = Boolean(hasWorkspaceSources(root) || configlessSources(root) || coveringConfig(root));
+  const hasSources = Boolean(
+    hasWorkspaceSources(root) || conventionalProjects(root).length || configlessSources(root) || coveringConfig(root),
+  );
   return { hasSources, hasInfrastructure: !hasSources && hasInfrastructureFiles(root) };
 }
 

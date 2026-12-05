@@ -201,6 +201,7 @@ export async function checkCode(
   );
   const values: ScanValues = {
     ...parsedValues,
+    readOnly: workspace?.readOnly,
     // CLI --ignore ids are filtered by selectFindings, so the settings only add the config's own
     // filters.
     settings: loadSettings({ directory, explicit: parsedValues['loadwise-config'] }),
@@ -402,6 +403,7 @@ async function scanSource({
 
 function workspaceSweepRoots(workspace: WorkspaceTarget | undefined, selectors: readonly string[]) {
   if (!workspace) return undefined;
+  if (workspace.standaloneScope) return workspace.standaloneScope;
   // Configless packages already supply their eligible files.
   if (selectors.length || !workspace.configs.length) return workspace.configs.map((config) => path.dirname(config));
   return [workspace.directory];

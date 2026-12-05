@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import test from 'node:test';
+import ts from 'typescript';
 import { checkReactBugs } from '../../lib/reliability/react-bugs.js';
 import { withProgram } from '../performance/helpers.js';
+import { tempProject } from '../shared/temp-project.js';
 import { options, ruleIds } from './react-bugs-fixtures.js';
 
 test('next-server-env-in-client reports server variables in a use client file only', () => {
@@ -122,4 +126,65 @@ test('next-server-env-in-client does not trust an asserted isServer flag by name
   assert.deepEqual(reports('(isServer as boolean)'), ['next-server-env-in-client']);
   assert.deepEqual(reports('isServer!'), ['next-server-env-in-client']);
   assert.deepEqual(reports('!((!isServer) as boolean)'), ['next-server-env-in-client']);
+});
+
+const nextClientFixture = `'use client';
+const available = process.env.apiUrl;
+const missing = process.env.missing;
+const maybe = process.env.maybe;
+const secret = process.env.apiSecret;
+const indirectSecret = process.env.looksPublic;
+const reserved = process.env.NODE_REDIRECT;
+const bracket = process.env['apiUrl'];
+const { apiUrl } = process.env;
+`;
+
+function nextFixtureLines(root: string, file = 'src/client.ts') {
+  const absolute = path.join(root, file);
+  const program = ts.createProgram([absolute], { noLib: true, types: [] });
+  const sourceFile = program.getSourceFile(absolute);
+  assert.ok(sourceFile);
+  return checkReactBugs(sourceFile, file, program.getTypeChecker()).map(({ line }) => line);
+}
+
+test('next-server-env-in-client trusts only configured nonsecret dot reads in its own package', (context) => {
+  const root = tempProject(context, {
+    'src/client.ts': nextClientFixture,
+    'nested/package.json': '{}',
+    'nested/src/client.ts': nextClientFixture,
+    'next.config.js': `module.exports = {
+      env: {
+        apiUrl: '',
+        maybe: process.env.MAYBE,
+        apiSecret: 'placeholder',
+        looksPublic: process.env.PRIVATE_KEY || '',
+        NODE_REDIRECT: '/',
+      },
+    };`,
+  });
+  assert.deepEqual(nextFixtureLines(root), [3, 4, 5, 6, 7, 8, 9]);
+  assert.deepEqual(nextFixtureLines(root, 'nested/src/client.ts'), [2, 3, 4, 5, 6, 7, 8, 9]);
+  fs.writeFileSync(path.join(root, 'next.config.js'), 'module.exports = { env: { apiUrl: undefined } };');
+  assert.deepEqual(nextFixtureLines(root), [2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+test('next-server-env-in-client follows exact next-intl config wrapping but no unknown wrapper', (context) => {
+  const root = tempProject(context, {
+    'src/client.ts': "'use client';\nconst endpoint = process.env.apiUrl;",
+    'next.config.ts': `
+      import createNextIntlPlugin from 'next-intl/plugin';
+      const withIntl = createNextIntlPlugin();
+      const apiUrl = process.env.API_URL || '';
+      export default withIntl({ env: { apiUrl } });`,
+  });
+  assert.deepEqual(nextFixtureLines(root), []);
+  fs.writeFileSync(
+    path.join(root, 'next.config.ts'),
+    "import custom from './custom.js'; export default custom({ env: { apiUrl: '' } });",
+  );
+  assert.deepEqual(nextFixtureLines(root), [2]);
+  fs.writeFileSync(path.join(root, 'next.config.ts'), "const config = { env: { apiUrl: '' } }; export default config;");
+  assert.deepEqual(nextFixtureLines(root), []);
+  fs.writeFileSync(path.join(root, 'next.config.ts'), "export default { env: { apiUrl: '', ...unknown } };");
+  assert.deepEqual(nextFixtureLines(root), [2]);
 });

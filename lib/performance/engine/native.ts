@@ -22,6 +22,7 @@ import { remainingSyntaxFailures } from '../../shared/analysis/valid-javascript.
 import { withCallNameInventory } from '../../shared/analysis/caller-name-inventory.js';
 import { withPrismaPackageInventory } from '../schema/prisma-owners.js';
 import { withManifestInventory } from '../../reliability/manifest-snapshot.js';
+import { withNextEnvInventory } from '../../shared/analysis/next-env-config.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
 import type { CompilerOptions, SourceFile } from 'typescript';
 import type { Finding, RulePolicy, ScanResult, SkippedFile } from '../../shared/types.js';
@@ -171,7 +172,7 @@ function withoutRemovedOptions(
 // `analyzeFile` must load its rules lazily, after the native syntax is selected.
 function analyzeNative(options: NativeAnalysisOptions): NativeOutcome {
   return withManifestInventory(() =>
-    withPrismaPackageInventory(() => withCallNameInventory(() => scanNative(options))),
+    withNextEnvInventory(() => withPrismaPackageInventory(() => withCallNameInventory(() => scanNative(options)))),
   );
 }
 

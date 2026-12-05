@@ -23,11 +23,14 @@ interface WorkspacePackageSummary {
 
 export interface WorkspaceTarget {
   directory: string;
+  readOnly?: true;
   /** Package configs, and the root directory itself when its own config is checked beside them. */
   configs: string[];
   ownership?: WorkspaceSourceOwnership;
   /** Sources of the packages without a config, checked with the standalone defaults. */
   standaloneFiles: string[];
+  /** Overrides the default reliability sweep when standalone sources are already inventoried. */
+  standaloneScope?: string[];
   skippedSources: string[];
   packages: WorkspacePackageSummary[];
 }

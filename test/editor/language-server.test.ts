@@ -1485,6 +1485,19 @@ test('a folder without a config is scanned the way loadwise check scans it', asy
   assert.doesNotMatch(runLog(workspace), /--watch/);
 });
 
+test('a conventional app gets source diagnostics from a configless editor root', async (context) => {
+  const file = 'apps/shop/orders.ts';
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'apps/shop/tsconfig.json': '{}', [file]: ordersText });
+  writeReport(workspace, 'rel.json', [finding(file, 'swallowed-error')]);
+  const client = await startServer(context, workspace);
+  await until(
+    () => codes(client.diagnostics.get(fileUri(workspace, file))).includes('swallowed-error'),
+    'app diagnostics',
+  );
+  assert.match(runLog(workspace), /^rel -p \. --json$/m);
+  assert.doesNotMatch(runLog(workspace), /--watch/);
+});
+
 test('a tsconfig.json beside a jsconfig.json is scanned as the folder, like loadwise check', async (context) => {
   const workspace = createWorkspace(temporaryBase(), 'shop', {
     'tsconfig.json': '{}',

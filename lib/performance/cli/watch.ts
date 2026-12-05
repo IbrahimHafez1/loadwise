@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import ts from 'typescript';
+import { withNextEnvInventory } from '../../shared/analysis/next-env-config.js';
 import {
   analysisOptions,
   analyzeProgram,
@@ -77,28 +78,36 @@ function watchProject(
     for (const node of candidates) checkNode(node);
   }
   function refresh(): void {
-    if (!program) return;
+    const currentProgram = program;
+    if (!currentProgram) return;
     let result: ReturnType<typeof analyzeProgram>;
     let security: ReturnType<typeof analyzeProgram> | undefined;
     try {
       if (!ts.sys.fileExists(config)) throw new Error('Project config does not exist: ' + config);
-      if (program.getProjectReferences()?.length) {
+      if (currentProgram.getProjectReferences()?.length) {
         throw new Error('Watch a leaf project with -p. This config contains project references.');
       }
-      const configErrors = program.getConfigFileParsingDiagnostics();
+      const configErrors = currentProgram.getConfigFileParsingDiagnostics();
       if (configErrors.length) throw new Error(configErrors.map(diagnosticText).join('\n'));
       const policy = policySource?.read();
-      result = analyzeProgram({
-        program,
-        policy,
-        forEachSourceCandidate,
-        // The editor shows reliability and accessibility findings beside performance ones, from the same Program.
-        analyzers: [...reliabilityAnalyzers, accessibilityAnalyzer],
-      });
+      const nextEnvInputs = new Set<string>();
+      result = withNextEnvInventory(
+        () =>
+          analyzeProgram({
+            program: currentProgram,
+            policy,
+            forEachSourceCandidate,
+            // The editor shows reliability and accessibility findings beside performance ones, from the same Program.
+            analyzers: [...reliabilityAnalyzers, accessibilityAnalyzer],
+          }),
+        nextEnvInputs,
+      );
+      updateNextEnvWatches(nextEnvInputs);
       if (!result.scannedFiles) throw new Error('No JavaScript or TypeScript source files to check.');
       // A pass of its own reports exactly what `loadwise sec` finds, on the same Program and type checker. Every
       // refresh rechecks all files, so a change in one file also updates the taint findings of its importers.
-      if (securityAnalyzer) security = analyzeProgram({ program, policy, analyzers: [securityAnalyzer] });
+      if (securityAnalyzer)
+        security = analyzeProgram({ program: currentProgram, policy, analyzers: [securityAnalyzer] });
     } catch (error) {
       onError(error);
       return;
@@ -116,9 +125,22 @@ function watchProject(
   function policyChanged(current: fs.Stats, previous: fs.Stats): void {
     if (current.nlink || previous.nlink) refresh();
   }
+  const watchedNextEnvInputs = new Set<string>();
   for (const file of watchedPolicyFiles) fs.watchFile(file, { interval: 250 }, policyChanged);
+  function updateNextEnvWatches(inputs: ReadonlySet<string>): void {
+    for (const file of watchedNextEnvInputs) {
+      if (inputs.has(file)) continue;
+      fs.unwatchFile(file, policyChanged);
+      watchedNextEnvInputs.delete(file);
+    }
+    for (const file of inputs) {
+      if (watchedPolicyFiles.has(file) || watchedNextEnvInputs.has(file)) continue;
+      fs.watchFile(file, { interval: 250 }, policyChanged);
+      watchedNextEnvInputs.add(file);
+    }
+  }
   function unwatchPolicy(): void {
-    for (const file of watchedPolicyFiles) fs.unwatchFile(file, policyChanged);
+    for (const file of [...watchedPolicyFiles, ...watchedNextEnvInputs]) fs.unwatchFile(file, policyChanged);
   }
   let watcher: WatchOfConfigFile<BuilderProgram>;
   try {

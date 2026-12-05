@@ -4,6 +4,7 @@ import { watchCheckInputs } from './check-watch-inputs.js';
 import { stopWatchWorker, verifyClosedWatchWorker } from './check-watch-process.js';
 import { cliEntryPath } from './package-root.js';
 import { terminalSafe } from './system/terminal-safe.js';
+import { nextEnvAncestorDependencies } from './analysis/next-env-config.js';
 
 interface WatchInput {
   args: readonly string[];
@@ -67,8 +68,8 @@ function watchCheck({ args, directory, format, dependencyFiles, inheritedConfigF
     function scan(): void {
       if (closing || worker) return;
       dirty = false;
-      const inherited = inheritedConfigFiles?.();
-      if (inherited) inputs.updateDependencies([...dependencyFiles, ...inherited]);
+      const inherited = inheritedConfigFiles?.() ?? [];
+      inputs.updateDependencies([...dependencyFiles, ...inherited, ...nextEnvAncestorDependencies(directory)]);
       let stdout = '';
       let errorMessage: string | undefined;
       // No childHeapFlags here: `check` only orchestrates, and it passes them to each checker it spawns.

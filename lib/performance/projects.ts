@@ -5,6 +5,7 @@ import { withPrismaPackageInventory } from './schema/prisma-owners.js';
 import { analyzeFile } from './analyze.js';
 import { analyzeFile as analyzeReliabilityFile } from '../reliability/analyze.js';
 import { withManifestInventory } from '../reliability/manifest-snapshot.js';
+import { withNextEnvInventory } from '../shared/analysis/next-env-config.js';
 import { standaloneFindings, sweptFolders } from '../reliability/standalone-sources.js';
 import { analyzeFile as analyzeAccessibilityFile } from '../accessibility/analyze.js';
 import { sourcePillarOf } from '../shared/rule-registry.js';
@@ -308,7 +309,9 @@ function runAnalyzers({
 }
 
 function analyzeProgram(options: ProgramScanOptions): ScanResult {
-  return withManifestInventory(() => withPrismaPackageInventory(() => scanProgram(options)));
+  return withManifestInventory(() =>
+    withNextEnvInventory(() => withPrismaPackageInventory(() => scanProgram(options))),
+  );
 }
 
 function scanProgram({
@@ -400,7 +403,7 @@ function standaloneReliabilityFindings({
 // imports still resolve through the config.
 function analyzeSources(options: SourceScanOptions): ScanResult {
   return withManifestInventory(() =>
-    withPrismaPackageInventory(() => withCallNameInventory(() => scanSources(options))),
+    withNextEnvInventory(() => withPrismaPackageInventory(() => withCallNameInventory(() => scanSources(options)))),
   );
 }
 
