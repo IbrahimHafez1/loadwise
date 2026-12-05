@@ -328,6 +328,23 @@
         "detection-frontend-next/lib/export-csv.ts:2"
       ]
     },
+    "frontend-navigation-without-link": {
+      "expect": [
+        "detection-seo-app/app/blog/page.tsx:24",
+        "detection-seo-app/app/products/page.tsx:32",
+        "detection-seo-app/app/products/page.tsx:36",
+        "detection-seo-pages/components/site-nav.tsx:10"
+      ],
+      "clean": [
+        "detection-seo-app/app/blog/page.tsx:16",
+        "detection-seo-app/app/blog/page.tsx:20",
+        "detection-seo-app/app/blog/page.tsx:22",
+        "detection-seo-app/app/products/page.tsx:39",
+        "detection-seo-app/app/products/page.tsx:45",
+        "detection-seo-pages/components/site-nav.tsx:12",
+        "detection-seo-pages/components/site-nav.tsx:14"
+      ]
+    },
     "hardcoded-secret": {
       "expect": [
         "detection-sec-auth/config.ts:10",
@@ -385,6 +402,23 @@
         "detection-sec-injection/db.ts:34"
       ]
     },
+    "next-client-fetched-page-content": {
+      "expect": ["detection-seo-app/app/products/page.tsx:17", "detection-seo-pages/pages/recipes/index.tsx:9"],
+      "clean": [
+        "detection-seo-app/app/blog/page.tsx:10",
+        "detection-seo-app/app/dashboard/page.tsx:9",
+        "detection-seo-pages/pages/recipes/[slug].tsx:14"
+      ]
+    },
+    "next-missing-route-metadata": {
+      "expect": ["detection-seo-metadata/src/app/page.tsx:3", "detection-seo-metadata/src/app/terms/page.tsx:6"],
+      "clean": [
+        "detection-seo-metadata/src/app/_drafts/page.tsx:3",
+        "detection-seo-metadata/src/app/about/page.tsx:5",
+        "detection-seo-metadata/src/app/docs/getting-started/page.tsx:3",
+        "detection-seo-metadata/src/app/trips/[id]/page.tsx:10"
+      ]
+    },
     "next-server-fetch-waterfall": {
       "expect": [
         "detection-frontend-next-data/app/account/layout.tsx:6",
@@ -406,6 +440,10 @@
         "detection-frontend-next/app/reports/page.tsx:7",
         "detection-frontend-next/app/reports/page.tsx:8"
       ]
+    },
+    "next-sitewide-noindex": {
+      "expect": ["detection-seo-app/app/layout.tsx:7", "detection-seo-pages/pages/_document.tsx:8"],
+      "clean": ["detection-seo-app/app/layout.tsx:15", "detection-seo-app/app/layout.tsx:16"]
     },
     "node-sync-crypto-in-async": {
       "expect": ["detection-backend-sync/accounts.ts:23", "detection-backend-sync/accounts.ts:28"],
