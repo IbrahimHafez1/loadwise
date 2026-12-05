@@ -1,0 +1,6 @@
+<section>
+  <h2>{{ itemCount() }} items</h2>
+  <p *ngIf="hasDiscount()">{{ discountedTotal() | currency }}</p>
+  <!-- {{ legacyTotal() }} -->
+  <button (click)="recalculate()">Recalculate</button>
+</section>
