@@ -290,6 +290,20 @@ test('react-state-mutated-in-place follows looked-up elements and in-place sorts
   assert.deepEqual(ruleIds(getterList('const row = rows[index]; row.count++; setRows(rows);')), []);
   assert.deepEqual(ruleIds(getterList('const row = rows.at(0); if (row) row.count++; setRows(rows);')), []);
   assert.deepEqual(ruleIds(view('const row = rows[id]; row.count++; setRows(rows);')), flagged);
+  const namedGetterList = (statements: string) => `${reactImport}class Rows extends Array<{ count: number }> {
+    get total() {
+      return this.length;
+    }
+  }
+  export function View() {
+    const [rows, setRows] = useState(new Rows(1));
+    function update(index: number) {
+      ${statements}
+    }
+    return null;
+  }`;
+  assert.deepEqual(ruleIds(namedGetterList('const row = rows[index]; row.count++; setRows(rows);')), flagged);
+  assert.deepEqual(ruleIds(namedGetterList('const row = rows.at(0); if (row) row.count++; setRows(rows);')), flagged);
 });
 
 test('react-state-mutated-in-place does not treat an element assigned to the state binding as the state', () => {

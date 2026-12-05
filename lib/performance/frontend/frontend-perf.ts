@@ -54,6 +54,7 @@ import type {
   ClassDeclaration,
   Decorator,
   Expression,
+  Identifier,
   JsxAttributeLike,
   JsxOpeningLikeElement,
   JsxTagNameExpression,
@@ -522,13 +523,26 @@ function addOption(effective: Map<string, ObjectLiteralElementLike>, property: O
   return name !== undefined;
 }
 
-// The properties a spread adds: those of a local `const` object literal. Any other spread may supply or replace any
-// hook, so its properties are unknown.
+// True when the file uses the object `name` holds only by spreading it, so no write can add or remove a hook first.
+function onlySpread(name: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = symbolOf(name, checker);
+  let other = false;
+  walkAll(name.getSourceFile(), (node: Node) => {
+    if (other || !ts.isIdentifier(node) || node.text !== name.text || symbolOf(node, checker) !== symbol) return;
+    const parent = node.parent;
+    other = !ts.isSpreadAssignment(parent) && !(ts.isVariableDeclaration(parent) && parent.name === node);
+  });
+  return !other;
+}
+
+// The properties a spread adds: those of a local `const` object literal the file only spreads. Any other spread may
+// supply or replace any hook, so its properties are unknown.
 function spreadProperties(
   spread: SpreadAssignment,
   checker: CheckerAdapter,
 ): readonly ObjectLiteralElementLike[] | undefined {
   const expression = ts.skipOuterExpressions(spread.expression);
+  if (ts.isIdentifier(expression) && !onlySpread(expression, checker)) return;
   const source = ts.isIdentifier(expression) ? constInitializer(expression, checker) : expression;
   if (!source || !ts.isObjectLiteralExpression(source) || source.properties.some(ts.isSpreadAssignment)) return;
   return source.properties;

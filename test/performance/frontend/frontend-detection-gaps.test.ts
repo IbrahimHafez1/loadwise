@@ -110,6 +110,16 @@ ${statements}
   });
   const data = await fetch('https://api.example/data');`,
     ),
+    'app/alias-chain/page.tsx': page(
+      request,
+      `  const auth = await fetch('https://auth.example/token').then(async (response) => {
+    const outer = request;
+    const headers = outer.headers;
+    headers.authorization = await response.text();
+    return response;
+  });
+  const data = await fetch('https://api.example/data', { headers: { Authorization: request.headers.authorization } });`,
+    ),
     'app/named/page.tsx': page(
       `let authorization = '';
 async function saveAuthorization(response: Response) {
@@ -373,6 +383,12 @@ export const Helper = defineComponent({
 export const Reset = defineComponent({
   mounted() { setInterval(() => undefined, 1000); },
   unmounted() { this.timer = 0; },
+});
+const extra: Record<string, unknown> = { data() { return {}; } };
+extra.beforeUnmount = cleanup;
+export const Extended = defineComponent({
+  ...extra,
+  mounted() { setInterval(() => undefined, 1000); },
 });`,
     'shared.ts': 'export const mixin = {};\nexport function stopAll() {}\n',
   });

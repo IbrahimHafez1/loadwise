@@ -96,8 +96,12 @@ function declaredOutside(declaration: Node, callback: Node): boolean {
   return declaration.pos < callback.pos || declaration.end > callback.end;
 }
 
-// True when `expression` reads a name declared outside the callback, or one it cannot resolve.
-function readsOuterName(expression: Node, callback: Node, checker: CheckerAdapter): boolean {
+// Bounds how far a chain of callback-local aliases is followed; a longer one counts as reaching outer state.
+const MAX_ALIAS_DEPTH = 8;
+
+// True when `expression` reads a name declared outside the callback, one it cannot resolve, or a callback-local alias
+// of outer state (`const a = request; const b = a;`).
+function readsOuterName(expression: Node, callback: Node, checker: CheckerAdapter, depth: number): boolean {
   let reads = false;
   const visit = (node: Node): void => {
     if (reads || ts.isTypeNode(node)) return;
@@ -106,7 +110,12 @@ function readsOuterName(expression: Node, callback: Node, checker: CheckerAdapte
       (ts.isPropertyAssignment(parent) || ts.isPropertyAccessExpression(parent)) && parent.name === node;
     if (ts.isIdentifier(node) && !isPropertyName) {
       const declarations = symbolOf(node, checker)?.declarations ?? [];
-      reads = declarations.length === 0 || declarations.some((declaration) => declaredOutside(declaration, callback));
+      reads =
+        declarations.length === 0 ||
+        declarations.some(
+          (declaration) =>
+            declaredOutside(declaration, callback) || mayAliasOuterState(declaration, callback, checker, depth + 1),
+        );
     }
     ts.forEachChild(node, visit);
   };
@@ -116,7 +125,8 @@ function readsOuterName(expression: Node, callback: Node, checker: CheckerAdapte
 
 // `const headers = context.req.headers` inside the callback still points at the page's object, so a write through
 // it changes outer state. Only a `const` whose value reads nothing from outside the callback is its own.
-function mayAliasOuterState(declaration: Node, callback: Node, checker: CheckerAdapter): boolean {
+function mayAliasOuterState(declaration: Node, callback: Node, checker: CheckerAdapter, depth: number): boolean {
+  if (depth > MAX_ALIAS_DEPTH) return true;
   let variable: Node = declaration;
   while (ts.isBindingElement(variable) || ts.isObjectBindingPattern(variable) || ts.isArrayBindingPattern(variable))
     variable = variable.parent;
@@ -125,7 +135,7 @@ function mayAliasOuterState(declaration: Node, callback: Node, checker: CheckerA
   if (!ts.isVariableDeclarationList(list) || !(list.flags & ts.NodeFlags.Const)) return true;
   const loop = list.parent;
   const value = ts.isForOfStatement(loop) || ts.isForInStatement(loop) ? loop.expression : variable.initializer;
-  return !value || readsOuterName(value, callback, checker);
+  return !value || readsOuterName(value, callback, checker, depth);
 }
 
 // `.then(saveToken)`: a named callback is read through its declaration in this file. Any other value's effect is
@@ -175,7 +185,7 @@ function writesOuterState(argument: Expression, checker: CheckerAdapter): boolea
         declarations.some(
           (declaration) =>
             declaredOutside(declaration, callback) ||
-            (throughAlias && mayAliasOuterState(declaration, callback, checker)),
+            (throughAlias && mayAliasOuterState(declaration, callback, checker, 0)),
         );
     }
     ts.forEachChild(node, visit);

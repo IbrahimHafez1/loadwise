@@ -316,19 +316,31 @@ const elementLookupMethods = new Set(['find', 'findLast', 'at']);
 // Bounds the walk up a class hierarchy; real element classes sit a few levels below `Array`.
 const maxBaseDepth = 8;
 
-function declaresCopyingGetter(declaration: Node): boolean {
+// Only a getter named by an array index, or by a computed key, can answer a numeric element read.
+function mayAnswerNumericRead(name: Node): boolean {
+  if (ts.isComputedPropertyName(name)) return true;
+  return (ts.isNumericLiteral(name) || ts.isStringLiteral(name)) && isArrayIndexKey(name.text);
+}
+
+function declaresCopyingGetter(declaration: Node, numericOnly: boolean): boolean {
   const members =
     ts.isClassLike(declaration) || ts.isInterfaceDeclaration(declaration) || ts.isTypeLiteralNode(declaration)
       ? declaration.members
       : ts.isObjectLiteralExpression(declaration)
         ? declaration.properties
         : [];
-  return members.some((member: Node) => ts.isGetAccessorDeclaration(member) && !returnsOwnData(member));
+  return members.some(
+    (member: Node) =>
+      ts.isGetAccessorDeclaration(member) &&
+      !returnsOwnData(member) &&
+      (!numericOnly || mayAnswerNumericRead(member.name)),
+  );
 }
 
 // A getter such as `get 0()` may build a fresh value on every read. Element lookups by built-in methods read through
-// it too, and so may an index the analysis cannot resolve. The receiver's type and its base classes are searched.
-function declaresGetter(receiver: Expression, checker: CheckerAdapter): boolean {
+// it too, and so may an index the analysis cannot resolve. The receiver's type and its base classes are searched, for
+// getters a numeric key can reach when `numericOnly` is set.
+function declaresGetter(receiver: Expression, checker: CheckerAdapter, numericOnly: boolean): boolean {
   const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
   const pending = (type.isUnion() && type.types ? type.types : [type]).map((member) => ({ type: member, depth: 0 }));
   const visited = new Set<object>();
@@ -336,7 +348,7 @@ function declaresGetter(receiver: Expression, checker: CheckerAdapter): boolean 
     if (visited.has(next.type)) continue;
     visited.add(next.type);
     const declarations = next.type.getSymbol()?.declarations ?? [];
-    if (declarations.some(declaresCopyingGetter)) return true;
+    if (declarations.some((declaration: Node) => declaresCopyingGetter(declaration, numericOnly))) return true;
     const isClassOrInterface = declarations.some(
       (declaration: Node) => ts.isClassLike(declaration) || ts.isInterfaceDeclaration(declaration),
     );
@@ -346,10 +358,18 @@ function declaresGetter(receiver: Expression, checker: CheckerAdapter): boolean 
   return false;
 }
 
+function isNumericKey(key: Expression, checker: CheckerAdapter): boolean {
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(key));
+  const members = type.isUnion() && type.types ? type.types : [type];
+  return members.every((member) => Boolean(member.flags & ts.TypeFlags.NumberLike));
+}
+
 // `items[i]` reads an element unless a getter may answer it.
 function readsElement(access: AccessExpression, checker: CheckerAdapter): boolean {
   const read = getterRead(access, checker);
-  return read === undefined ? !declaresGetter(access.expression, checker) : !read;
+  if (read !== undefined) return !read;
+  const numericOnly = ts.isElementAccessExpression(access) && isNumericKey(access.argumentExpression, checker);
+  return !declaresGetter(access.expression, checker, numericOnly);
 }
 
 // The list `items` in `items.find(...)`, `items.at(i)` or `items[i]`: the element shares the list's state value.
@@ -371,7 +391,7 @@ function elementLookupReceiver(value: Expression, checker: CheckerAdapter): Iden
       elementLookupMethods.has(method) &&
       mayBeIndexedList(callee.expression, checker) &&
       isBuiltInMember(callee, indexedListOwner, checker) &&
-      !declaresGetter(callee.expression, checker)
+      !declaresGetter(callee.expression, checker, true)
     )
       receiver = callee.expression;
   }
