@@ -26,6 +26,7 @@ import {
   checkLayoutThrashing,
   isLoop,
 } from './frontend-dom-perf.js';
+import { checkNavigationWithoutLink } from './seo/navigation-without-link.js';
 import {
   ANGULAR_MODULES,
   REACT_MODULES,
@@ -577,8 +578,10 @@ function checkCall(call: CallExpression, context: PerformanceRuleContext) {
 function checkFrontendNode(node: Node, context: PerformanceRuleContext) {
   if (ts.isImportDeclaration(node)) checkHeavyBarrelImport(node, context);
   else if (ts.isCallExpression(node)) checkCall(node, context);
-  else if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) checkInlineObjectProps(node, context);
-  else if (ts.isClassDeclaration(node)) checkAngularClass(node, context);
+  else if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
+    checkInlineObjectProps(node, context);
+    checkNavigationWithoutLink(node, context);
+  } else if (ts.isClassDeclaration(node)) checkAngularClass(node, context);
   else if (isFunctionNode(node)) checkComponentInComponent(node, context);
   else if (isLoop(node)) checkLayoutThrashing(node, context);
 }

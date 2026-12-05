@@ -62,6 +62,7 @@
                   "rules/performance/external-call-in-transaction",
                   "rules/performance/filter-for-existence",
                   "rules/performance/frontend-barrel-heavy-import",
+                  "rules/performance/frontend-navigation-without-link",
                   "rules/performance/graphql-n-plus-one-resolver",
                   "rules/performance/heavy-media-in-request-handler",
                   "rules/performance/js-fixed-regexp-in-loop",
@@ -73,6 +74,9 @@
                   "rules/performance/loop-copy-accumulator",
                   "rules/performance/mongoose-hydrate-for-to-object",
                   "rules/performance/mongoose-missing-lean",
+                  "rules/performance/next-client-fetched-page-content",
+                  "rules/performance/next-missing-route-metadata",
+                  "rules/performance/next-sitewide-noindex",
                   "rules/performance/node-event-listener-leak",
                   "rules/performance/node-sync-compression-in-async",
                   "rules/performance/node-sync-crypto-in-async",
@@ -349,6 +353,7 @@
           {
             "group": "Maintainability",
             "pages": [
+              "rules/maintainability/arguments-object",
               "rules/maintainability/data-access-boundary",
               "rules/maintainability/deep-control-flow",
               "rules/maintainability/dependency-cycle",
@@ -363,9 +368,12 @@
               "rules/maintainability/large-class",
               "rules/maintainability/large-module",
               "rules/maintainability/long-parameter-list",
+              "rules/maintainability/node-callback-api",
               "rules/maintainability/python-interactive-debugger",
               "rules/maintainability/query-mutates-state",
+              "rules/maintainability/redundant-promise-wrapper",
               "rules/maintainability/stray-console",
+              "rules/maintainability/then-chain-in-async",
               "rules/maintainability/ts-suppression-without-reason",
               "rules/maintainability/tsconfig-strict-disabled",
               "rules/maintainability/unreferenced-file",
@@ -374,7 +382,8 @@
               "rules/maintainability/unused-export",
               "rules/maintainability/unused-import",
               "rules/maintainability/unused-local-function",
-              "rules/maintainability/unused-local-variable"
+              "rules/maintainability/unused-local-variable",
+              "rules/maintainability/var-declaration"
             ]
           },
           {
@@ -677,6 +686,10 @@
     {
       "source": "/rules/api-type-changed",
       "destination": "/rules/reliability/api-type-changed"
+    },
+    {
+      "source": "/rules/arguments-object",
+      "destination": "/rules/maintainability/arguments-object"
     },
     {
       "source": "/rules/array-repeated-find",
@@ -1017,6 +1030,10 @@
     {
       "source": "/rules/frontend-barrel-heavy-import",
       "destination": "/rules/performance/frontend-barrel-heavy-import"
+    },
+    {
+      "source": "/rules/frontend-navigation-without-link",
+      "destination": "/rules/performance/frontend-navigation-without-link"
     },
     {
       "source": "/rules/frontend-storage-secret-token",
@@ -1403,8 +1420,16 @@
       "destination": "/rules/security/nest-validation-without-whitelist"
     },
     {
+      "source": "/rules/next-client-fetched-page-content",
+      "destination": "/rules/performance/next-client-fetched-page-content"
+    },
+    {
       "source": "/rules/next-image-any-remote-host",
       "destination": "/rules/security/next-image-any-remote-host"
+    },
+    {
+      "source": "/rules/next-missing-route-metadata",
+      "destination": "/rules/performance/next-missing-route-metadata"
     },
     {
       "source": "/rules/next-server-env-in-client",
@@ -1413,6 +1438,14 @@
     {
       "source": "/rules/next-server-fetch-waterfall",
       "destination": "/rules/performance/next-server-fetch-waterfall"
+    },
+    {
+      "source": "/rules/next-sitewide-noindex",
+      "destination": "/rules/performance/next-sitewide-noindex"
+    },
+    {
+      "source": "/rules/node-callback-api",
+      "destination": "/rules/maintainability/node-callback-api"
     },
     {
       "source": "/rules/node-event-listener-leak",
@@ -1787,6 +1820,10 @@
       "destination": "/rules/performance/reduce-copy-accumulator"
     },
     {
+      "source": "/rules/redundant-promise-wrapper",
+      "destination": "/rules/maintainability/redundant-promise-wrapper"
+    },
+    {
       "source": "/rules/reflected-xss-response",
       "destination": "/rules/security/reflected-xss-response"
     },
@@ -1959,6 +1996,10 @@
       "destination": "/rules/reliability/test-cleanup-after-await"
     },
     {
+      "source": "/rules/then-chain-in-async",
+      "destination": "/rules/maintainability/then-chain-in-async"
+    },
+    {
       "source": "/rules/throw-non-error",
       "destination": "/rules/reliability/throw-non-error"
     },
@@ -2069,6 +2110,10 @@
     {
       "source": "/rules/upload-without-size-limit",
       "destination": "/rules/reliability/upload-without-size-limit"
+    },
+    {
+      "source": "/rules/var-declaration",
+      "destination": "/rules/maintainability/var-declaration"
     },
     {
       "source": "/rules/vm-sandbox-escape",
