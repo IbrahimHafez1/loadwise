@@ -72,7 +72,12 @@ jobs:
 
           # Read labels live: a re-run replays the original event, which would miss a label added since. Reacting to
           # label events instead would restart every check whenever any label changes.
-          HAS_FULL_CI_LABEL=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq 'any(.[]; .name == "full-ci")')
+          # A rate limit or API error must not fail the run, nor skip jobs the label may have asked for: it runs the
+          # full matrix instead.
+          if ! HAS_FULL_CI_LABEL=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq 'any(.[]; .name == "full-ci")'); then
+            echo "::notice::Could not read the pull request labels; running the full matrix as if the 'full-ci' label were set."
+            HAS_FULL_CI_LABEL=true
+          fi
           # Hosted macOS runners start one or two jobs at a time, so a pull request waiting on them can queue for
           # hours. Every push to main still runs them.
           echo "macos=$HAS_FULL_CI_LABEL" >> "$GITHUB_OUTPUT"
@@ -162,16 +167,8 @@ jobs:
       - run: npm ci --include=optional
       - id: build
         run: npm run build
-      - name: Smoke-test the installed tarball
-        if: matrix.shard == 1 && needs.scope.outputs.package-smoke == 'true'
-        run: node dist/scripts/pack-smoke.js
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
-      - name: Run representative recall cases
-        if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.docs-only != 'true' && matrix.shard == 1 && !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          ./node_modules/.bin/ast-grep --version
-          npm run bench:recall:smoke
 
   # Node 22 and Windows run on main pushes and on OS/packaging/CI-sensitive PRs (or with the `full-ci` label).
   check-compat:
@@ -211,27 +208,42 @@ jobs:
         run: node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
 
   # The Node 22 shards use the newest 22.x, so this pins the exact engines.node minimum to catch newer runtime APIs.
+  # It also runs the package and recall smoke tests, which kept the first Node 24 shard on the critical path. A busy
+  # queue runs both in `check-serial` instead, and a README-only change still runs the package smoke test here.
   node-minimum:
     name: smoke test (ubuntu-latest, node 22.13.0)
     needs: scope
-    if: needs.scope.outputs.docs-only != 'true'
+    if: >-
+      needs.scope.outputs.docs-only != 'true' ||
+      (needs.scope.outputs.package-smoke == 'true' && needs.scope.outputs.serial != 'true')
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 2
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           # Keep in step with engines.node in package.json.
           node-version: 22.13.0
           cache: npm
-      - run: npm ci
-      - run: npm run build
+      - run: npm ci --include=optional
+      - id: build
+        run: npm run build
       - run: node dist/bin/loadwise.js --version
       - run: node dist/bin/loadwise.js check examples/clean
+      - name: Smoke-test the installed tarball
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.scope.outputs.package-smoke == 'true' && needs.scope.outputs.serial != 'true' }}
+        run: node dist/scripts/pack-smoke.js
+      - name: Run representative recall cases
+        if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.docs-only != 'true' && needs.scope.outputs.serial != 'true' && !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          ./node_modules/.bin/ast-grep --version
+          npm run bench:recall:smoke
 
-  # Two macOS runners each cover two logical shards of both engines after VSIX packaging releases its runners.
+  # Two macOS runners each cover two logical shards of both engines after VSIX packaging releases its runners. Each
+  # engine runs its shards in one Node process, so the slowest suites of both shards overlap instead of running in turn.
   # Pull requests run this job only with the `full-ci` label.
   macos:
     name: tests (macos-latest, node 24, shards ${{ matrix.first }} and ${{ matrix.second }} of 4)
@@ -243,12 +255,14 @@ jobs:
     env:
       FIRST_SHARD: ${{ matrix.first }}
       SECOND_SHARD: ${{ matrix.second }}
+      NATIVE_SHARD: ${{ matrix.native }}
     strategy:
       fail-fast: false
       matrix:
+        # `native` is this runner's half of the native-engine files: the same split as the native-engine job.
         include:
-          - { first: 1, second: 3 }
-          - { first: 2, second: 4 }
+          - { first: 1, second: 3, native: 1 }
+          - { first: 2, second: 4, native: 2 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -261,24 +275,15 @@ jobs:
       - id: build
         run: npm run build
       - name: Run JavaScript test shards
-        run: |
-          status=0
-          for shard in "$FIRST_SHARD" "$SECOND_SHARD"; do
-            node dist/scripts/run-tests.js --ci-shard="$shard/4" || status=1
-          done
-          exit "$status"
+        run: node dist/scripts/run-tests.js --ci-shard="$FIRST_SHARD,$SECOND_SHARD/4"
       - name: Run native test shards
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: |
-          status=0
-          for shard in "$FIRST_SHARD" "$SECOND_SHARD"; do
-            node --import ./dist/test/manual-session.js --test --test-shard="$shard/4" --test-concurrency=2 \
-              dist/test/performance/*.test.js dist/test/performance/*/*.test.js \
-              dist/test/shared/analysis/ast-semantics.test.js \
-              dist/test/reliability/switch-exhaustive.test.js \
-              dist/test/reliability/cli.test.js || status=1
-          done
-          exit "$status"
+        run: >-
+          node dist/scripts/run-tests.js --ci-shard="$NATIVE_SHARD/2" --test-concurrency=2 --
+          dist/test/performance/*.test.js dist/test/performance/*/*.test.js
+          dist/test/shared/analysis/ast-semantics.test.js
+          dist/test/reliability/switch-exhaustive.test.js
+          dist/test/reliability/cli.test.js
         env:
           PERF_CHECK_TEST_NATIVE: '1'
 
@@ -302,8 +307,9 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+      # Weighted like the other shards, so the two halves of the native files finish closer together.
       - run: >-
-          node --import ./dist/test/manual-session.js --test --test-shard=${{ matrix.shard }}/2 --test-concurrency=2
+          node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/2 --test-concurrency=2 --
           dist/test/performance/*.test.js dist/test/performance/*/*.test.js
           dist/test/shared/analysis/ast-semantics.test.js
           dist/test/reliability/switch-exhaustive.test.js
@@ -383,7 +389,8 @@ jobs:
             'check-serial': !serial,
             'editor-package': skipEditor,
             'check-compat': skipFullMatrix,
-            'node-minimum': outputs['docs-only'] === 'true',
+            'node-minimum':
+              outputs['docs-only'] === 'true' && (outputs['package-smoke'] !== 'true' || serial),
             macos: outputs.macos === 'false',
             'native-engine': skipNative,
           };
