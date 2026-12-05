@@ -5,7 +5,7 @@ description: "The html element has a malformed static language tag."
 checker: accessibility
 group: "Rules"
 impact: medium
-fixable: manual
+fixable: inline
 related: [a11y-html-missing-lang]
 ---
 
@@ -18,3 +18,5 @@ Values replaced before the browser reads the page are left alone: build-time pla
 ## How to review or fix
 
 Set the language tag for the actual page content, for example `lang="en-US"`.
+
+A review edit can replace the underscore in a literal HTML language and region pair such as `en_US`. Confirm the page uses that language and region before applying the edit.

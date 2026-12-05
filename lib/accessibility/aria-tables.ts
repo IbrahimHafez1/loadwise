@@ -216,6 +216,7 @@ function closestName(candidates: readonly string[], misspelled: string): string 
   let bestDistance = maxSuggestionDistance + 1;
   let isTied = false;
   for (const candidate of candidates) {
+    if (Math.abs(candidate.length - misspelled.length) > maxSuggestionDistance) continue;
     const distance = editDistance(misspelled, candidate);
     if (distance > maxSuggestionDistance) continue;
     if (distance < bestDistance) {
@@ -230,6 +231,7 @@ function closestName(candidates: readonly string[], misspelled: string): string 
 }
 
 function closestAttributeName(misspelled: string): string | undefined {
+  if (validAttributeNames.has(misspelled)) return misspelled;
   return closestName(ariaAttributeNames, misspelled);
 }
 
