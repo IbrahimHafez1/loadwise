@@ -74,6 +74,35 @@ test('Vue attributes, interpolations, raw-text elements, style blocks and TSX te
   ]);
 });
 
+test('Vue end tags need a real boundary, --!> closes a comment and lang is read from its own attribute', () => {
+  const source = [
+    '<template>',
+    '  <!-- expect: vue-rule --!>',
+    '  <p>text</template.not-an-end-tag> more</p>',
+    '  <!-- clean: vue-rule -->',
+    '</template>',
+    `<script data-note=" lang='tsx'" lang="ts">`,
+    'const total = <number>value; // clean: vue-rule',
+    '</script:not-an-end-tag>',
+    '// expect: vue-rule',
+    '</script>',
+  ].join('\n');
+
+  assert.deepEqual(locations('demo', 'OrderList.vue', source), [
+    'expect vue-rule:2',
+    'clean vue-rule:4',
+    'clean vue-rule:7',
+    'expect vue-rule:9',
+  ]);
+});
+
+test('an unsupported Vue script language fails instead of dropping markers', () => {
+  assert.throws(
+    () => markersInSource('demo', 'OrderList.vue', '<script lang="coffee">\n# expect: vue-rule\n</script>'),
+    /Cannot read markers from OrderList\.vue: unsupported script lang="coffee"\./,
+  );
+});
+
 test('an unterminated Vue comment fails instead of dropping markers', () => {
   assert.throws(
     () => markersInSource('demo', 'OrderList.vue', '<template>\n  <!-- expect: vue-rule\n</template>'),

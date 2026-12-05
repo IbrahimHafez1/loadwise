@@ -192,7 +192,12 @@ function scriptCommentRanges(file: string, text: string, offset = 0): TextRange[
 }
 
 const TAG_NAME = /^<([A-Za-z][\w-]*)/;
-const SCRIPT_LANGUAGE = /\slang\s*=\s*["']?(tsx|jsx|ts|js)\b/i;
+// One attribute of an opening tag, with its quoted or bare value, so text inside another value is never read as `lang`.
+const ATTRIBUTE = /([^\s"'<>/=]+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+const SCRIPT_LANGUAGES = new Set(['ts', 'tsx', 'js', 'jsx']);
+// The end of an HTML comment; HTML also closes a comment at `--!>`.
+const COMMENT_CLOSE = /--!?>/g;
+const TAG_BOUNDARY = /[\s/>]/;
 // Template elements whose content is raw text, where comment-shaped text is not a comment.
 const RAW_TEXT_ELEMENTS = new Set(['script', 'style', 'textarea', 'title']);
 
@@ -204,9 +209,20 @@ function vueCommentRanges(file: string, text: string): TextRange[] {
   const lowerText = text.toLowerCase();
   const fail = (reason: string) => new Error(`Cannot read markers from ${file}: ${reason}.`);
   const commentEnd = (start: number) => {
-    const close = text.indexOf('-->', start + 4);
-    if (close === -1) throw fail('unterminated HTML comment');
-    return close + 3;
+    COMMENT_CLOSE.lastIndex = start + 4;
+    const close = COMMENT_CLOSE.exec(text);
+    if (!close) throw fail('unterminated HTML comment');
+    return close.index + close[0].length;
+  };
+  const isTagBoundary = (position: number) => TAG_BOUNDARY.test(text[position] ?? '');
+  const scriptLanguage = (openingTag: string) => {
+    for (const [, name, ...values] of openingTag.slice(1).matchAll(ATTRIBUTE)) {
+      if (name.toLowerCase() !== 'lang') continue;
+      const language = (values.find((value) => value !== undefined) ?? '').toLowerCase();
+      if (!SCRIPT_LANGUAGES.has(language)) throw fail(`unsupported script lang="${language}"`);
+      return language;
+    }
+    return 'ts';
   };
   const openingEnd = (start: number) => {
     const end = openingTagEnd(text, start);
@@ -215,7 +231,7 @@ function vueCommentRanges(file: string, text: string): TextRange[] {
   };
   const closingTag = (name: string, from: number) => {
     for (let start = lowerText.indexOf(`</${name}`, from); start !== -1;) {
-      if (!/[\w-]/.test(text[start + name.length + 2] ?? '')) {
+      if (isTagBoundary(start + name.length + 2)) {
         const close = text.indexOf('>', start);
         if (close === -1) break;
         return { start, end: close + 1 };
@@ -239,7 +255,7 @@ function vueCommentRanges(file: string, text: string): TextRange[] {
       } else if (text.startsWith('<!--', start)) {
         markup.lastIndex = commentEnd(start);
         ranges.push({ pos: start, end: markup.lastIndex });
-      } else if (lowerText.startsWith('</template', start) && !/[\w-]/.test(text[start + 10] ?? '')) {
+      } else if (lowerText.startsWith('</template', start) && isTagBoundary(start + 10)) {
         markup.lastIndex = closingTag('template', start).end;
         if (--depth === 0) return markup.lastIndex;
       } else {
@@ -264,9 +280,14 @@ function vueCommentRanges(file: string, text: string): TextRange[] {
       else if (name === 'template') next = readTemplate(end);
       else {
         const block = closingTag(name, end);
-        const language = SCRIPT_LANGUAGE.exec(text.slice(start, end))?.[1].toLowerCase() ?? 'ts';
         if (name === 'script')
-          ranges.push(...scriptCommentRanges(`script.${language}`, text.slice(end, block.start), end));
+          ranges.push(
+            ...scriptCommentRanges(
+              `script.${scriptLanguage(text.slice(start, end))}`,
+              text.slice(end, block.start),
+              end,
+            ),
+          );
         next = block.end;
       }
     }
