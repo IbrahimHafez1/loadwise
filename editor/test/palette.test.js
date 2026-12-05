@@ -7,7 +7,7 @@ const manifest = JSON.parse(await readFile(new URL('../package.json', import.met
 const mocks = new Map([
   [
     'vscode',
-    'export const { CancellationTokenSource, commands, workspace, window } = globalThis.loadwisePaletteMocks;',
+    'export const { CancellationTokenSource, commands, languages, workspace, window } = globalThis.loadwisePaletteMocks;',
   ],
   ['vscode-languageclient/node', 'export default globalThis.loadwisePaletteMocks.languageClient;'],
 ]);
@@ -37,6 +37,8 @@ test('palette commands start a trusted workspace client and invoke the existing 
     onDidChangeConfiguration: () => disposable,
     onDidGrantWorkspaceTrust: () => disposable,
     onDidOpenTextDocument: () => disposable,
+    onDidChangeTextDocument: () => disposable,
+    onDidSaveTextDocument: () => disposable,
   };
   globalThis.loadwisePaletteMocks = {
     CancellationTokenSource: class {
@@ -46,14 +48,20 @@ test('palette commands start a trusted workspace client and invoke the existing 
       }
       dispose() {}
     },
+    languages: { onDidChangeDiagnostics: () => disposable },
     commands: {
+      executeCommand: async () => {},
       registerCommand(command, callback) {
         callbacks.set(command, callback);
         return disposable;
       },
     },
     workspace,
-    window: { showInformationMessage: (message) => messages.push(message) },
+    window: {
+      showInformationMessage: (message) => messages.push(message),
+      onDidChangeActiveTextEditor: () => disposable,
+      onDidChangeTextEditorSelection: () => disposable,
+    },
     languageClient: {
       TransportKind: { stdio: 0 },
       LanguageClient: class {
@@ -73,7 +81,7 @@ test('palette commands start a trusted workspace client and invoke the existing 
   await extension.activate({ subscriptions: [], asAbsolutePath: (relative) => relative });
   const commands = manifest.contributes.commands.map(({ command }) => command);
   assert.deepEqual(commands, ['loadwise.rescanWorkspace', 'loadwise.manageDismissed']);
-  assert.deepEqual([...callbacks.keys()], commands);
+  assert.deepEqual([...callbacks.keys()], ['loadwise.acceptTabAutofix', ...commands]);
   await callbacks.get(commands[0])();
   assert.equal(requests.length, 0);
   assert.match(messages[0], /trusted local workspace/i);

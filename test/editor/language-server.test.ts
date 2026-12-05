@@ -476,12 +476,7 @@ test('diagnostics carry the checker, rule link, severity and related locations, 
     /^https:\/\/loadwise\.mintlify\.app\/rules\/performance\/array-repeated-membership$/,
   );
   assert.deepEqual(record(first.range).start, { line: 0, character: 0 });
-  assert.deepEqual(
-    String(first.message).split('\n').slice(1),
-    ['Each call is slow.', 'Use `a.b(). Then` instead, e.g. a batch.'],
-    'the first line previews the rewrite and the finding keeps one sentence per line',
-  );
-  assert.equal(String(first.message).split('\n')[0], 'Code: one(); → ONE();');
+  assert.equal(first.message, 'Each call is slow.', 'Problems shows only the finding summary');
   const [related] = list(first.relatedInformation).map(record);
   assert.equal(related.message, 'Matching implementation');
   assert.equal(startLine(related.location), 2);
@@ -625,10 +620,11 @@ test('hover, code actions, fix-all, code lenses and the apply command edit only 
   );
   const markdown = String(record(hover.contents).value);
   const order = [
-    '**Code: one\\(\\); → ONE\\(\\);**',
+    '**Why this was flagged**',
     'Each call is slow\\.',
+    '**What to change**',
     '```typescript\none();\n```',
-    'Suggested rewrite',
+    '**Suggested replacement**',
     '```typescript\nONE();\n```',
   ];
   const positions = order.map((part) => markdown.indexOf(part));
@@ -639,8 +635,9 @@ test('hover, code actions, fix-all, code lenses and the apply command edit only 
   assert.deepEqual(
     [...positions].sort((left, right) => left - right),
     positions,
-    'recommendation, finding, then comparison',
+    'explanation, current code, then replacement',
   );
+  assert.ok(markdown.includes('instead, e\\.g\\. a batch\\.'), markdown);
 
   const lineActions = await codeActions(client, uri, 0);
   assert.deepEqual(titles(lineActions), [
@@ -736,6 +733,7 @@ test('hover shows rule explanation and docs link when finding has no fix, sugges
   );
   const markdown = String(record(hover.contents).value);
   assert.match(markdown, /Concatenating strings in a loop allocates repeatedly/);
+  assert.match(markdown, /\*\*Illustrative replacement\*\*/);
   assert.match(markdown, /var result strings\.Builder/);
   const diagnostic = record(client.diagnostics.get(uri)?.[0]);
   assert.equal(
@@ -1512,6 +1510,212 @@ test('a tsconfig.json beside a jsconfig.json is scanned as the folder, like load
   assert.ok(client.child.exitCode === null);
 });
 
+test('inline recommendations show exact and manual guidance at the end of each visible line', async (context) => {
+  const text = ordersText.replace('three();', 'three(' + 'argument, '.repeat(12) + 'last);  ') + 'four();\n';
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': text });
+  const longAdvice =
+    'Review the lookup keys before changing the call. '.repeat(12) + 'Confirm the lookup contract afterwards.';
+  const advisory = { file: 'orders.ts', line: 2, column: 1, message: 'The call needs review.' };
+  const replacement = 'four("a long replacement that should remain  visible in the editor");';
+  const review = fixed(4, 'four();', replacement);
+  writeReport(workspace, 'watch.json', [
+    fixed(1, 'one();', '// Loadwise example: generated comment.\nONE();'),
+    { ...advisory, ruleId: 'manual-lookup', suggestion: longAdvice },
+    { ...advisory, ruleId: 'manual-secondary', suggestion: 'Use the primary connection.' },
+    { ...advisory, line: 3, ruleId: 'manual-long-line', suggestion: 'Group the arguments.' },
+    { ...review, fix: { ...review.fix, requiresReview: true } },
+  ]);
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: workspace.cli, tabAutofix: true } },
+    clientCapabilities: {
+      ...capabilities,
+      workspace: { ...capabilities.workspace, inlayHint: { refreshSupport: true } },
+    },
+  });
+  let refreshes = 0;
+  client.onRequest('workspace/inlayHint/refresh', () => {
+    refreshes++;
+    return null;
+  });
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => client.diagnostics.get(uri)?.length === 5, 'recommendation diagnostics');
+  await until(() => refreshes > 0, 'initial inlay hint refresh');
+  const hints = (start: number, end: number) =>
+    client.request('textDocument/inlayHint', {
+      textDocument: { uri },
+      range: { start: { line: start, character: 0 }, end: { line: end, character: 0 } },
+    });
+  const [first, second] = list(await hints(0, 2)).map(record);
+  assert.deepEqual(first.position, { line: 0, character: 6 });
+  assert.equal(first.label, 'Tab to fix · ONE();');
+  assert.equal(first.textEdits, undefined);
+  assert.deepEqual(second.position, { line: 1, character: 6 });
+  assert.equal(second.label, 'Manual · ' + longAdvice + ' +1');
+  const details = String(record(second.tooltip).value);
+  assert.match(details, /Confirm the lookup contract afterwards/);
+  assert.match(details, /Use the primary connection/);
+  assert.deepEqual(
+    list(await hints(1, 2))
+      .map(record)
+      .map(({ position }) => position),
+    [second.position],
+  );
+
+  const [longLine] = list(await hints(2, 3)).map(record);
+  assert.deepEqual(longLine.position, { line: 2, character: text.split('\n')[2].length });
+  assert.equal(longLine.label, 'Manual · Group the arguments.');
+
+  const [reviewLine] = list(await hints(3, 4)).map(record);
+  assert.equal(reviewLine.label, 'Tab to fix · ' + replacement);
+  const beforeTabToggle = refreshes;
+  client.notify('workspace/didChangeConfiguration', { settings: { loadwise: { tabAutofix: false } } });
+  await until(() => refreshes > beforeTabToggle, 'disabled direct Tab refresh');
+  const [quickFix] = list(await hints(0, 1)).map(record);
+  assert.equal(quickFix.label, 'Quick Fix · ONE();');
+
+  const beforeToggle = refreshes;
+  client.notify('workspace/didChangeConfiguration', { settings: { loadwise: { inlineRecommendations: false } } });
+  await until(() => refreshes > beforeToggle, 'disabled inlay hint refresh');
+  assert.deepEqual(await hints(0, 2), []);
+  assert.equal(client.diagnostics.get(uri)?.length, 5);
+});
+
+test('an exact unsaved fix clears its diagnostics and inline hint, and undo restores them', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  writeReport(workspace, 'watch.json', [fixed(1, 'one();', 'ONE();'), fixed(2, 'two();', 'TWO();')]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, version: 1, languageId: 'typescript', text: ordersText },
+  });
+  await until(() => client.diagnostics.get(uri)?.length === 2, 'both initial findings');
+  const change = (version: number, text: string) =>
+    client.notify('textDocument/didChange', { textDocument: { uri, version }, contentChanges: [{ text }] });
+  change(2, ordersText.replace('one();', 'ONE();'));
+  await until(() => client.diagnostics.get(uri)?.length === 1, 'only the fixed finding clears');
+  const hints = list(
+    await client.request('textDocument/inlayHint', {
+      textDocument: { uri },
+      range: { start: { line: 0, character: 0 }, end: { line: 3, character: 0 } },
+    }),
+  ).map(record);
+  assert.deepEqual(
+    hints.map(({ position }) => record(position).line),
+    [1],
+  );
+  change(3, ordersText);
+  await until(() => client.diagnostics.get(uri)?.length === 2, 'undo restores both findings');
+  assert.equal(fs.readFileSync(path.join(workspace.root, 'orders.ts'), 'utf8'), ordersText);
+});
+
+test('Tab completion offers one exact saved edit and leaves ambiguous, stale and review fixes to Quick Fix', async (context) => {
+  const text = 'return fetchItem();\nreturn fetchOther();\nreturn stale();\nreturn choose();\nmanual();\n';
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': text });
+  const review = fixed(2, 'return fetchOther();', 'return await fetchOther();');
+  writeReport(workspace, 'watch.json', [
+    fixed(1, 'return fetchItem();', 'return await fetchItem();'),
+    { ...review, fix: { ...review.fix, requiresReview: true } },
+    fixed(3, 'return old();', 'return await old();'),
+    fixed(4, 'return choose();', 'return await choose();'),
+    { ...fixed(4, 'return choose();', 'return await chooseAgain();'), column: 8 },
+    { file: 'orders.ts', line: 5, column: 1, ruleId: 'manual-only', message: 'Review this manually.' },
+  ]);
+  const client = await startServer(context, workspace, {
+    clientCapabilities: { ...capabilities, textDocument: { inlineCompletion: {} } },
+  });
+  const uri = fileUri(workspace, 'orders.ts');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, version: 1, languageId: 'typescript', text },
+  });
+  await until(() => client.diagnostics.get(uri)?.length === 6, 'Tab fix diagnostics');
+  const complete = (line: number, character: number, selected = false) =>
+    client.request('textDocument/inlineCompletion', {
+      textDocument: { uri },
+      position: { line, character },
+      context: {
+        triggerKind: 1,
+        ...(selected && {
+          selectedCompletionInfo: {
+            range: { start: { line, character: 0 }, end: { line, character } },
+            text: 'other completion',
+          },
+        }),
+      },
+    });
+  const [eligible] = list(await complete(0, 7)).map(record);
+  assert.deepEqual(eligible, {
+    insertText: 'return await fetchItem();',
+    filterText: 'return fetchItem();',
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 19 } },
+  });
+  for (const line of [1, 2, 3, 4]) assert.deepEqual(await complete(line, 7), []);
+  assert.deepEqual(await complete(0, 7, true), []);
+
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 2 },
+    contentChanges: [{ text: text.replace('fetchItem', 'fetchEdited') }],
+  });
+  assert.deepEqual(await complete(0, 7), [], 'do not propose a stale or unsaved edit');
+});
+
+test('clients without inline completion offer the same exact fix in the suggestion list', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  writeReport(workspace, 'watch.json', [fixed(1, 'one();', 'await one();')]);
+  const client = await startServer(context, workspace, {
+    clientCapabilities: { ...capabilities, textDocument: { completion: {} } },
+  });
+  const uri = fileUri(workspace, 'orders.ts');
+  client.notify('textDocument/didOpen', {
+    textDocument: { uri, version: 1, languageId: 'typescript', text: ordersText },
+  });
+  await until(() => client.diagnostics.get(uri)?.length === 1, 'suggestion list diagnostics');
+  const items = list(
+    await client.request('textDocument/completion', {
+      textDocument: { uri },
+      position: { line: 0, character: 6 },
+      context: { triggerKind: 1 },
+    }),
+  ).map(record);
+  assert.equal(items.length, 1);
+  assert.equal(items[0].label, 'Apply Loadwise fix');
+  assert.deepEqual(items[0].textEdit, {
+    newText: 'await one();',
+    range: { start: { line: 0, character: 0 }, end: { line: 0, character: 6 } },
+  });
+});
+
+test('findings sharing the same compact diagnostic keep their distinct full messages', async (context) => {
+  const workspace = createWorkspace(temporaryBase(), 'shop', { 'tsconfig.json': '{}', 'orders.ts': ordersText });
+  const sameSite = { file: 'orders.ts', line: 1, column: 1, ruleId: 'pg-transaction-on-pool' };
+  writeReport(workspace, 'watch.json', [
+    { ...sameSite, message: 'A contract failed. Use the primary connection.' },
+    { ...sameSite, message: 'A contract failed. Check for a conflicting transaction.' },
+  ]);
+  const client = await startServer(context, workspace);
+  const uri = fileUri(workspace, 'orders.ts');
+  await until(() => (client.diagnostics.get(uri)?.length ?? 0) > 0, 'contract diagnostics');
+  const diagnostics = client.diagnostics.get(uri)?.map(record);
+  assert.deepEqual(
+    diagnostics?.map(({ message }) => message),
+    ['A contract failed.', 'A contract failed.'],
+  );
+  assert.notEqual(diagnostics?.[0].data, diagnostics?.[1].data);
+  const hover = record(
+    await client.request('textDocument/hover', { textDocument: { uri }, position: { line: 0, character: 1 } }),
+  );
+  const markdown = String(record(hover.contents).value);
+  assert.match(markdown, /Use the primary connection/);
+  assert.match(markdown, /Check for a conflicting transaction/);
+  const [first] = diagnostics ?? [];
+  assert.ok(first);
+  const actions = await client.request('textDocument/codeAction', {
+    textDocument: { uri },
+    range: first.range,
+    context: { diagnostics: [{ ...first, data: undefined }], only: ['quickfix'] },
+  });
+  assert.deepEqual(actions, [], 'two findings at the same range still need an echoed identity');
+});
+
 test('nested workspace folders show one diagnostic per finding and both rescan on a change', async (context) => {
   const base = temporaryBase();
   const shop = createWorkspace(base, 'shop', { 'pkg/orders.ts': ordersText });
@@ -1633,9 +1837,18 @@ test('editor actions show the ownership note before applying an email autocomple
       },
     },
   ]);
-  const client = await startServer(context, workspace);
+  const client = await startServer(context, workspace, {
+    initializationOptions: { loadwise: { cli: workspace.cli, tabAutofix: true } },
+  });
   const uri = fileUri(workspace, file);
   await until(() => codes(client.diagnostics.get(uri)).includes(ruleId), 'email diagnostic');
+  const [hint] = list(
+    await client.request('textDocument/inlayHint', {
+      textDocument: { uri },
+      range: { start: { line: 0, character: 0 }, end: { line: 1, character: 0 } },
+    }),
+  ).map(record);
+  assert.match(String(hint.label), /^Tab to review · /);
   const [review] = (await codeActions(client, uri, 0)).map(record);
   assert.equal(review.title, 'Review fix: ' + ruleId);
   assert.equal(review.isPreferred, false);
@@ -2078,6 +2291,14 @@ test('a tracked fix never edits an identical line left at its former position', 
   client.notify('textDocument/didOpen', {
     textDocument: { uri, languageId: 'typescript', version: 1, text: repeatedText },
   });
+  const savedActions = list(
+    await client.request('textDocument/codeAction', {
+      textDocument: { uri },
+      range: original.range,
+      context: { only: ['quickfix'], diagnostics: [{ ...original, data: undefined }] },
+    }),
+  );
+  assert.ok(savedActions.some((action) => String(record(action).title).startsWith('Apply fix:')));
   client.notify('textDocument/didChange', {
     textDocument: { uri, version: 2 },
     contentChanges: [{ text: 'one();\n' + repeatedText }],
@@ -2094,8 +2315,22 @@ test('a tracked fix never edits an identical line left at its former position', 
   assert.match(String(record(fix.disabled).reason), /Save and rescan/);
   assert.equal(fix.edit, undefined);
   assert.equal(fix.command, undefined);
+  // This time the first tracked range lands exactly on the second finding's published range.
+  client.notify('textDocument/didChange', {
+    textDocument: { uri, version: 3 },
+    contentChanges: [{ text: '// header\n// details\n' + repeatedText }],
+  });
+  const collisionRange = record(client.diagnostics.get(uri)?.[1]).range;
+  const collision = () =>
+    client.request('textDocument/codeAction', {
+      textDocument: { uri },
+      range: collisionRange,
+      context: { only: ['quickfix'], diagnostics: [{ ...original, data: undefined, range: collisionRange }] },
+    });
+  assert.deepEqual(await collision(), []);
   // Saving makes the buffer clean before the next scan. An old range cannot disambiguate results.
   client.notify('textDocument/didSave', { textDocument: { uri } });
+  assert.deepEqual(await collision(), []);
   const noIdentity = { ...original, data: undefined, range };
   const ambiguous = await client.request('textDocument/codeAction', {
     textDocument: { uri },

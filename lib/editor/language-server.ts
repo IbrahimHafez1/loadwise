@@ -25,11 +25,13 @@ import type {
   FileEvent,
   InitializeParams,
   InitializeResult,
+  TextDocumentPositionParams,
   WorkDoneProgressServerReporter,
   WorkspaceFolder,
 } from 'vscode-languageserver/node';
 import { codeActions, codeLenses, commands, fixAllKind } from './actions.js';
-import { buildDiagnostics, hoverFor } from './diagnostics.js';
+import { buildDiagnostics, findingFixIsApplied, hoverFor, inlayHints } from './diagnostics.js';
+import { inlineFix, suggestFix } from './inline-fix.js';
 import { createDismissals } from './dismissals.js';
 import { createEditorDocument, readDiskDocument } from './editor-document.js';
 import { createScanSession, explicitProject } from './scan-session.js';
@@ -78,6 +80,7 @@ const defaultSettings: LoadwiseSettings = {
   cli: '',
   severity: 'default',
   codeLens: true,
+  inlineRecommendations: true,
   useProjectCheckers: false,
 };
 // Only these change what the checkers report; severity and code lenses only change how it is shown.
@@ -92,6 +95,9 @@ function settingsFrom(value: unknown): Partial<LoadwiseSettings> {
   if (typeof section.cli === 'string') settings.cli = section.cli;
   if (typeof section.severity === 'string' && severities.has(section.severity)) settings.severity = section.severity;
   if (typeof section.codeLens === 'boolean') settings.codeLens = section.codeLens;
+  if (typeof section.tabAutofix === 'boolean') settings.tabAutofix = section.tabAutofix;
+  if (typeof section.inlineRecommendations === 'boolean')
+    settings.inlineRecommendations = section.inlineRecommendations;
   if (typeof section.useProjectCheckers === 'boolean') settings.useProjectCheckers = section.useProjectCheckers;
   return settings;
 }
@@ -102,8 +108,8 @@ function scanSettingsKey(settings: LoadwiseSettings): string {
 
 // A parent folder and a folder nested in it both report the nested files. One diagnostic is shown
 // for each, taken from the deepest folder, whose settings and dismissals own the file.
-function findingKey({ uri, diagnostic }: PublishedFinding): string {
-  return JSON.stringify([uri, diagnostic.source, diagnostic.code, diagnostic.range, diagnostic.message]);
+function findingKey({ uri, diagnostic, anchor }: PublishedFinding): string {
+  return JSON.stringify([uri, diagnostic.source, diagnostic.code, diagnostic.range, anchor.message]);
 }
 
 function uniqueFindings(entries: Iterable<PublishedFinding>): PublishedFinding[] {
@@ -121,12 +127,16 @@ function parseArguments(args: readonly string[]): void {
   if (unknown.length) throw new Error(usage);
 }
 
-function serverCapabilities(): InitializeResult['capabilities'] {
+function serverCapabilities(clientCapabilities: ClientCapabilities): InitializeResult['capabilities'] {
   return {
     textDocumentSync: { openClose: true, change: TextDocumentSyncKind.Incremental, save: { includeText: false } },
     hoverProvider: true,
     codeActionProvider: { codeActionKinds: [CodeActionKind.QuickFix, fixAllKind] },
     codeLensProvider: { resolveProvider: false },
+    inlayHintProvider: true,
+    ...(clientCapabilities.textDocument?.inlineCompletion
+      ? { inlineCompletionProvider: true }
+      : { completionProvider: {} }),
     executeCommandProvider: { commands: Object.values(commands) },
     workspace: { workspaceFolders: { supported: true, changeNotifications: true } },
   };
@@ -202,11 +212,12 @@ function startServer(connection: Connection): void {
   function folderFor(filename: string): FolderState | undefined {
     return foldersFor(filename)[0];
   }
+  const appliedInBuffer = new WeakSet<PublishedFinding>();
   // A folder with loadwise.enabled off also hides what an enclosing folder reports for its files.
   function visibleFindings(entries: Iterable<PublishedFinding>): PublishedFinding[] {
     return uniqueFindings(entries).filter((entry) => {
       const owner = folderFor(entry.filename);
-      return !owner || settingsFor(owner).enabled;
+      return !appliedInBuffer.has(entry) && (!owner || settingsFor(owner).enabled);
     });
   }
   function entriesFor(uri: string): PublishedFinding[] {
@@ -239,19 +250,20 @@ function startServer(connection: Connection): void {
 
   // Folders finish their checkers at different times, so refreshes asked for while any folder is
   // still scanning wait and go out once, after the last one finishes, for the final combined view.
-  let codeLensRefreshPending = false;
+  let presentationRefreshPending = false;
   function anyFolderScanning(): boolean {
     return [...folders.values()].some((folder) => folder.session.isScanning());
   }
-  function flushCodeLensRefresh(): void {
-    if (!codeLensRefreshPending || anyFolderScanning()) return;
-    codeLensRefreshPending = false;
-    if (!capabilities.workspace?.codeLens?.refreshSupport) return;
-    connection.sendRequest(CodeLensRefreshRequest.type).catch(() => {});
+  function flushPresentationRefresh(): void {
+    if (!presentationRefreshPending || anyFolderScanning()) return;
+    presentationRefreshPending = false;
+    if (capabilities.workspace?.codeLens?.refreshSupport)
+      connection.sendRequest(CodeLensRefreshRequest.type).catch(() => {});
+    if (capabilities.workspace?.inlayHint?.refreshSupport) connection.languages.inlayHint.refresh().catch(() => {});
   }
-  function refreshCodeLenses(): void {
-    codeLensRefreshPending = true;
-    flushCodeLensRefresh();
+  function refreshEditorPresentation(): void {
+    presentationRefreshPending = true;
+    flushPresentationRefresh();
   }
   // Unchanged files are not resent, and files whose findings are gone get an empty list.
   function sendDiagnostics(): void {
@@ -272,7 +284,7 @@ function startServer(connection: Connection): void {
       published.set(uri, text);
       connection.sendDiagnostics({ uri, diagnostics }).catch(() => {});
     }
-    refreshCodeLenses();
+    refreshEditorPresentation();
   }
   const maxDirtySnapshotBytes = 4 * 1024 * 1024;
   function rebuildEntries(folder: FolderState, changedFile?: string): boolean {
@@ -327,6 +339,9 @@ function startServer(connection: Connection): void {
         uriFor,
       }),
     );
+    for (const entry of rebuilt) {
+      if (entry.anchor.fix && findingFixIsApplied(entry, cachedDocumentFor(entry.filename))) appliedInBuffer.add(entry);
+    }
     folder.entries = retained.concat(rebuilt);
     return true;
   }
@@ -347,7 +362,7 @@ function startServer(connection: Connection): void {
   }
 
   function updateProgress(): void {
-    flushCodeLensRefresh();
+    flushPresentationRefresh();
     const scanning = anyFolderScanning();
     if (!scanning && progress) {
       progress.done();
@@ -626,11 +641,33 @@ function startServer(connection: Connection): void {
       }
       await Promise.all(initialFolders.map(addFolder));
     });
-    return { capabilities: serverCapabilities(), serverInfo: { name: 'loadwise', version: packageManifest.version } };
+    return {
+      capabilities: serverCapabilities(capabilities),
+      serverInfo: { name: 'loadwise', version: packageManifest.version },
+    };
   });
 
   documents.onDidOpen(({ document }) => documentOpened(document));
   documents.onDidClose(({ document }) => documentClosed(document.uri));
+  documents.onDidChangeContent(({ document }) => {
+    const filename = filenameOf(document.uri);
+    if (filename === undefined || openUris.get(fileKey(filename))?.at(-1) !== document.uri) return;
+    const key = fileKey(filename);
+    const candidates = foldersFor(filename).flatMap((folder) =>
+      folder.entries.filter((entry) => entry.anchor.fix && fileKey(entry.filename) === key),
+    );
+    if (!candidates.length) return;
+    const snapshot = documentFor(filename);
+    let changed = false;
+    for (const entry of candidates) {
+      const applied = findingFixIsApplied(entry, snapshot);
+      if (applied === appliedInBuffer.has(entry)) continue;
+      if (applied) appliedInBuffer.add(entry);
+      else appliedInBuffer.delete(entry);
+      changed = true;
+    }
+    if (changed) sendDiagnostics();
+  });
   documents.onDidSave(({ document }) => {
     const filename = filenameOf(document.uri);
     if (filename === undefined) return;
@@ -673,6 +710,35 @@ function startServer(connection: Connection): void {
     return hover ? { contents: { kind: 'markdown', value: hover.markdown }, range: hover.range } : null;
   });
   connection.onCodeAction((params) => codeActions(entriesFor(params.textDocument.uri), params, fixWorkspace()));
+  connection.languages.inlayHint.on(({ textDocument, range }) => {
+    const findings = entriesFor(textDocument.uri);
+    if (!findings.length) return [];
+    const folder = folderFor(findings[0].filename);
+    if (!folder || settingsFor(folder).inlineRecommendations === false) return [];
+    const document = documentFor(findings[0].filename);
+    if (!document) return [];
+    const tabAutofix = !document.isDirty && settingsFor(folder).tabAutofix === true;
+    return inlayHints(document, findings, range, folder.root, tabAutofix);
+  });
+  function completionFix({ textDocument, position }: TextDocumentPositionParams) {
+    const open = documents.get(textDocument.uri);
+    if (!open || (savedVersions.get(open.uri) !== open.version && pendingDiskChecks.get(open.uri) !== open.version))
+      return;
+    const findings = entriesFor(textDocument.uri);
+    if (!findings.length) return;
+    const folder = folderFor(findings[0].filename);
+    if (!folder || settingsFor(folder).inlineRecommendations === false) return;
+    const document = documentFor(findings[0].filename);
+    return document && inlineFix(document, findings, position);
+  }
+  connection.languages.inlineCompletion.on((params) => {
+    const fix = params.context.selectedCompletionInfo ? undefined : completionFix(params);
+    return fix ? [fix] : [];
+  });
+  connection.onCompletion((params) => {
+    const fix = capabilities.textDocument?.inlineCompletion ? undefined : completionFix(params);
+    return fix ? [suggestFix(fix)] : [];
+  });
   connection.onCodeLens(({ textDocument }) => {
     const filename = filenameOf(textDocument.uri);
     const folder = filename === undefined ? undefined : folderFor(filename);

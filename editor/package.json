@@ -44,6 +44,13 @@
         "category": "Loadwise"
       }
     ],
+    "keybindings": [
+      {
+        "command": "loadwise.acceptTabAutofix",
+        "key": "tab",
+        "when": "editorTextFocus && !editorReadonly && !editorTabMovesFocus && !suggestWidgetVisible && !inlineSuggestionVisible && !inSnippetMode && loadwise.acceptTabAutofix.available"
+      }
+    ],
     "configuration": {
       "title": "Loadwise",
       "properties": {
@@ -83,6 +90,18 @@
           "default": true,
           "scope": "resource",
           "description": "Show inline actions above findings."
+        },
+        "loadwise.tabAutofix": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Apply a single available Loadwise autofix with Tab on the flagged line."
+        },
+        "loadwise.inlineRecommendations": {
+          "type": "boolean",
+          "default": true,
+          "scope": "resource",
+          "description": "Show short Loadwise recommendations beside flagged source lines."
         },
         "loadwise.useProjectCheckers": {
           "type": "boolean",

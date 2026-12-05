@@ -15,6 +15,11 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
       source: `
             import { posix } from 'node:path';
             const state = globalThis[Symbol.for('loadwise.test.vscodeMockState')];
+            function editorEvent(listener) {
+              const subscription = { dispose() { state.editorSubscriptions.delete(subscription); } };
+              state.editorSubscriptions.add(subscription);
+              return subscription;
+            }
             export class CancellationTokenSource {
               token = { isCancellationRequested: false };
               cancel() { this.token.isCancellationRequested = true; }
@@ -30,6 +35,8 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
               onDidGrantWorkspaceTrust(fn) { state.trustListeners.push(fn); return { dispose() {} }; },
               onDidChangeConfiguration(fn) { state.configurationListeners.push(fn); return { dispose() {} }; },
               onDidOpenTextDocument(fn) { state.openListeners.push(fn); return { dispose() {} }; },
+              onDidChangeTextDocument: editorEvent,
+              onDidSaveTextDocument: editorEvent,
               getWorkspaceFolder(uri) {
                 return state.workspaceFolders.find(({ uri: base }) => base.scheme === uri.scheme &&
                   (uri.fsPath === base.fsPath || uri.fsPath.startsWith(base.fsPath + '/')));
@@ -53,9 +60,13 @@ export const load: LoadHookSync = (url, context, nextLoad) => {
               },
             };
             export const window = {
+              onDidChangeActiveTextEditor: editorEvent,
+              onDidChangeTextEditorSelection: editorEvent,
               showWarningMessage(message) { state.warnings.push(message); return Promise.resolve(); },
             };
+            export const languages = { onDidChangeDiagnostics: editorEvent };
             export const commands = {
+              async executeCommand(...args) { state.editorCommands.push(args); },
               registerCommand(name, handler) {
                 state.commands.set(name, handler);
                 return { dispose() { state.commands.delete(name); } };
