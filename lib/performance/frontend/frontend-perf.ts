@@ -18,7 +18,7 @@ import { angularTeardown, subscriptionField } from './angular-teardown.js';
 import { inZonelessAngularApp } from './angular-bootstrap.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { initializerOf, propertyName } from '../schema/ts-helpers.js';
-import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
+import { constInitializer, isUnshadowedGlobal, symbolOf } from '../../shared/analysis/ast-semantics.js';
 import {
   checkComponentInComponent,
   checkNgForTrackBy,
@@ -54,6 +54,7 @@ import type {
   ClassDeclaration,
   Decorator,
   Expression,
+  Identifier,
   JsxAttributeLike,
   JsxOpeningLikeElement,
   JsxTagNameExpression,
@@ -62,6 +63,7 @@ import type {
   ObjectLiteralElementLike,
   ObjectLiteralExpression,
   SourceFile,
+  SpreadAssignment,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
@@ -476,8 +478,8 @@ function scopeRegistersUnmount(scope: Node | undefined, checker: CheckerAdapter)
   return registers;
 }
 
-// The first resource the hook starts and does not release itself, as `clearInterval(timer)` in the same hook does.
-function vueLeakInCallback(callback: Node, checker: CheckerAdapter): Leak | undefined {
+// The resources the hook starts and does not release itself, as `clearInterval(timer)` in the same hook does.
+function vueLeaksInCallback(callback: Node, checker: CheckerAdapter): Leak[] {
   const acquired: { node: Node; leak: Leak }[] = [];
   const calls: CallExpression[] = [];
   walkAll(callback, (node: Node) => {
@@ -485,7 +487,9 @@ function vueLeakInCallback(callback: Node, checker: CheckerAdapter): Leak | unde
     if (leak) acquired.push({ node, leak });
     if (ts.isCallExpression(node)) calls.push(node);
   });
-  return acquired.find(({ node, leak }) => !calls.some((call) => releases(node, leak.release, call, checker)))?.leak;
+  return acquired
+    .filter(({ node, leak }) => !calls.some((call) => releases(node, leak.release, call, checker)))
+    .map(({ leak }) => leak);
 }
 
 function checkVueMounted(call: CallExpression, context: PerformanceRuleContext) {
@@ -493,7 +497,7 @@ function checkVueMounted(call: CallExpression, context: PerformanceRuleContext) 
   if (!callback || !ts.isFunctionLike(callback)) return;
   if (!isVueImport(call.expression, context.checker, 'onMounted')) return;
   if (scopeRegistersUnmount(enclosingScope(call), context.checker)) return;
-  const leak = vueLeakInCallback(callback, context.checker);
+  const [leak] = vueLeaksInCallback(callback, context.checker);
   if (!leak) return;
   context.report(
     call,
@@ -512,20 +516,103 @@ function optionsHookBody(property: ObjectLiteralElementLike): Node | undefined {
   return ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? value.body : undefined;
 }
 
+// A computed key may name any hook, so it leaves the options unknown.
+function addOption(effective: Map<string, ObjectLiteralElementLike>, property: ObjectLiteralElementLike): boolean {
+  const name = propertyName(property);
+  if (name !== undefined) effective.set(name, property);
+  return name !== undefined;
+}
+
+// True when the file uses the object `name` holds only by spreading it, so no write can add or remove a hook first.
+function onlySpread(name: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = symbolOf(name, checker);
+  let other = false;
+  walkAll(name.getSourceFile(), (node: Node) => {
+    if (other || !ts.isIdentifier(node) || node.text !== name.text || symbolOf(node, checker) !== symbol) return;
+    const parent = node.parent;
+    other = !ts.isSpreadAssignment(parent) && !(ts.isVariableDeclaration(parent) && parent.name === node);
+  });
+  return !other;
+}
+
+// The properties a spread adds: those of a local `const` object literal the file only spreads. Any other spread may
+// supply or replace any hook, so its properties are unknown.
+function spreadProperties(
+  spread: SpreadAssignment,
+  checker: CheckerAdapter,
+): readonly ObjectLiteralElementLike[] | undefined {
+  const expression = ts.skipOuterExpressions(spread.expression);
+  if (ts.isIdentifier(expression) && !onlySpread(expression, checker)) return;
+  const source = ts.isIdentifier(expression) ? constInitializer(expression, checker) : expression;
+  if (!source || !ts.isObjectLiteralExpression(source) || source.properties.some(ts.isSpreadAssignment)) return;
+  return source.properties;
+}
+
+// The option properties in effect, later keys replacing earlier ones, or undefined when a spread or computed key
+// leaves them unknown.
+function effectiveOptions(
+  options: ObjectLiteralExpression,
+  checker: CheckerAdapter,
+): Map<string, ObjectLiteralElementLike> | undefined {
+  const effective = new Map<string, ObjectLiteralElementLike>();
+  for (const property of options.properties) {
+    const added = ts.isSpreadAssignment(property) ? spreadProperties(property, checker) : [property];
+    if (!added?.every((item) => addOption(effective, item))) return;
+  }
+  return effective;
+}
+
+// The body of a teardown hook, or 'unknown' when it is a value whose function cannot be read here, such as an imported
+// `beforeUnmount: cleanup` or a factory call.
+function teardownBody(property: ObjectLiteralElementLike, checker: CheckerAdapter): Node | 'unknown' {
+  const inline = optionsHookBody(property);
+  if (inline) return inline;
+  const reference = ts.isShorthandPropertyAssignment(property)
+    ? property.name
+    : ts.isPropertyAssignment(property)
+      ? ts.skipOuterExpressions(property.initializer)
+      : undefined;
+  if (!reference || !ts.isIdentifier(reference)) return 'unknown';
+  const declaration = symbolOf(reference, checker)?.declarations?.[0];
+  if (declaration && ts.isFunctionDeclaration(declaration) && declaration.body) return declaration.body;
+  const initializer = constInitializer(reference, checker);
+  return initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
+    ? initializer.body
+    : 'unknown';
+}
+
+const VUE_RELEASE_METHODS = new Set(['clearInterval', 'removeEventListener', 'close', 'disconnect', 'unsubscribe']);
+
+// A teardown may release the resource when it calls that release or any helper whose effect is not known
+// (`this.stopPolling()`); one that only releases other kinds of resource, or calls nothing, leaves it running.
+function teardownMayRelease(teardown: Node | 'unknown', leak: Leak): boolean {
+  if (teardown === 'unknown') return true;
+  let mayRelease = false;
+  walkAll(teardown, (node: Node) => {
+    if (!ts.isCallExpression(node)) return;
+    const name = calleeName(node);
+    mayRelease ||= name === leak.release || name === undefined || !VUE_RELEASE_METHODS.has(name);
+  });
+  return mayRelease;
+}
+
 // Options API: `defineComponent({ mounted() { ... } })` with no unmount hook that could release what it started.
 function checkVueOptionsMounted(call: CallExpression, context: PerformanceRuleContext) {
   if (!isVueImport(call.expression, context.checker, 'defineComponent')) return;
   const options = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
   if (!options || !ts.isObjectLiteralExpression(options)) return;
-  const mounted = options.properties.find((property) => propertyName(property) === 'mounted');
+  const effective = effectiveOptions(options, context.checker);
+  const mounted = effective?.get('mounted');
   const body = mounted && optionsHookBody(mounted);
-  if (!mounted || !body) return;
-  const releases = options.properties.some((property) => {
-    const hookBody = VUE_OPTIONS_TEARDOWN_HOOKS.has(propertyName(property) ?? '') && optionsHookBody(property);
-    return hookBody && !(ts.isBlock(hookBody) && hookBody.statements.every(ts.isEmptyStatement));
+  // Only a `mounted` written in this call is reported, never one a spread brings in.
+  if (!effective || !mounted || !body || mounted.parent !== options) return;
+  const teardowns = [...VUE_OPTIONS_TEARDOWN_HOOKS].flatMap((hook) => {
+    const property = effective.get(hook);
+    return property ? [teardownBody(property, context.checker)] : [];
   });
-  if (releases) return;
-  const leak = vueLeakInCallback(body, context.checker);
+  const leak = vueLeaksInCallback(body, context.checker).find(
+    (candidate) => !teardowns.some((teardown) => teardownMayRelease(teardown, candidate)),
+  );
   if (!leak) return;
   context.report(
     mounted,
