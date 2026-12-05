@@ -83,6 +83,67 @@ export default async function Page() {
   assert.deepEqual(found, ['app/blob/page.tsx:5', 'app/read-body/page.tsx:5', 'app/then/page.tsx:4']);
 });
 
+test('next-server-fetch-waterfall treats callbacks that may change what the next request reads as dependent', (context) => {
+  const page = (prelude: string, statements: string) => `${prelude}
+export default async function Page() {
+${statements}
+  return null;
+}`;
+  const request = "const request = { headers: { authorization: '' } };";
+  const found = linesOf(context, 'next-server-fetch-waterfall', {
+    'package.json': '{"dependencies":{"next":"*"}}',
+    'app/alias/page.tsx': page(
+      request,
+      `  const auth = await fetch('https://auth.example/token').then(async (response) => {
+    const headers = request.headers;
+    headers.authorization = await response.text();
+    return response;
+  });
+  const data = await fetch('https://api.example/data', { headers: { Authorization: request.headers.authorization } });`,
+    ),
+    'app/local-copy/page.tsx': page(
+      '',
+      `  const auth = await fetch('https://auth.example/token').then(async (response) => {
+    const parsed = await response.json();
+    parsed.seen = true;
+    return parsed;
+  });
+  const data = await fetch('https://api.example/data');`,
+    ),
+    'app/named/page.tsx': page(
+      `let authorization = '';
+async function saveAuthorization(response: Response) {
+  authorization = await response.text();
+}`,
+      `  const auth = await fetch('https://auth.example/token').then(saveAuthorization);
+  const data = await fetch('https://api.example/data', { headers: { Authorization: authorization } });`,
+    ),
+    'app/named-pure/page.tsx': page(
+      'const readJson = (response: Response) => response.json();',
+      `  const auth = await fetch('https://auth.example/token').then(readJson);
+  const data = await fetch('https://api.example/data');`,
+    ),
+    'app/unknown-callback/page.tsx': page(
+      "import { handler } from './handler';",
+      `  const auth = await fetch('https://auth.example/token').then(handler);
+  const data = await fetch('https://api.example/data');`,
+    ),
+    'app/default-effect/page.tsx': page(
+      "let authorization = '';",
+      `  const response = await fetch('https://auth.example/token');
+  const { token = (authorization = 'fallback') } = await response.json();
+  const data = await fetch('https://api.example/data', { headers: { Authorization: authorization } });`,
+    ),
+    'app/default-plain/page.tsx': page(
+      '',
+      `  const response = await fetch('https://auth.example/token');
+  const { token = 'fallback' } = await response.json();
+  const data = await fetch('https://api.example/data');`,
+    ),
+  });
+  assert.deepEqual(found, ['app/default-plain/page.tsx:5', 'app/local-copy/page.tsx:8', 'app/named-pure/page.tsx:4']);
+});
+
 test('next-server-fetch-waterfall finds App Router pages of a package nested in a monorepo', (context) => {
   const found = linesOf(context, 'next-server-fetch-waterfall', {
     'package.json': '{"private":true,"workspaces":["apps/*"]}',
@@ -178,6 +239,43 @@ test('dom-layout-thrashing reports forEach callbacks over arrays and NodeLists o
   assert.deepEqual(found, ['grid.ts:3', 'grid.ts:7']);
 });
 
+test('dom-layout-thrashing reads the synchronous prefix of an async forEach callback', (context) => {
+  const found = linesOf(context, 'dom-layout-thrashing', {
+    'grid.ts': `export function grid(cards: HTMLElement[], load: () => Promise<void>) {
+  cards.forEach(async (card) => {
+    card.style.height = card.offsetWidth + 'px';
+    await load();
+  });
+  cards.forEach(async (card) => {
+    card.style.height = '0px';
+    if (card.hidden) await load();
+    card.dataset.width = String(card.offsetWidth);
+  });
+  cards.forEach(async (card) => {
+    function measure() {
+      return card.offsetWidth;
+    }
+    card.style.height = '0px';
+    await load();
+    card.dataset.width = String(measure());
+  });
+  cards.forEach(async (card) => {
+    await load();
+    for (const child of Array.from(card.children) as HTMLElement[]) {
+      child.style.width = child.clientWidth + 'px';
+    }
+  });
+  cards.forEach(async (card) => {
+    for (const child of Array.from(card.children) as HTMLElement[]) {
+      child.style.width = child.clientWidth + 'px';
+    }
+    await load();
+  });
+}`,
+  });
+  assert.deepEqual(found, ['grid.ts:22', 'grid.ts:27', 'grid.ts:3']);
+});
+
 test('dom-listener-without-cleanup accepts a shorthand signal option', (context) => {
   const found = linesOf(context, 'dom-listener-without-cleanup', {
     'keys.ts': `export function keys(signal: AbortSignal, close: () => void) {
@@ -224,4 +322,59 @@ export const SelfReleased = defineComponent({
 });`,
   });
   assert.deepEqual(found, ['board.ts:17', 'board.ts:3']);
+});
+
+test('vue-watch-missing-cleanup resolves spreads and referenced teardown hooks and matches each resource', (context) => {
+  const found = linesOf(context, 'vue-watch-missing-cleanup', {
+    ...vueStub,
+    'board.ts': `import { defineComponent } from 'vue';
+import { mixin, stopAll } from './shared';
+const safe = { mounted() {} };
+const base = { data() { return { timer: 0 }; } };
+function cleanup(this: { timer: number }) {
+  clearInterval(this.timer);
+}
+const noop = () => {};
+function beforeUnmount() {
+  stopAll();
+}
+export const Replaced = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  ...safe,
+});
+export const Based = defineComponent({
+  ...base,
+  mounted() { setInterval(() => undefined, 1000); },
+});
+export const Mixed = defineComponent({
+  ...mixin,
+  mounted() { setInterval(() => undefined, 1000); },
+});
+export const ByReference = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  beforeUnmount: cleanup,
+});
+export const Shorthand = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  beforeUnmount,
+});
+export const NoopReference = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  beforeUnmount: noop,
+});
+export const OtherResource = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  beforeUnmount() { window.removeEventListener('resize', cleanup); },
+});
+export const Helper = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  beforeUnmount() { stopAll(); },
+});
+export const Reset = defineComponent({
+  mounted() { setInterval(() => undefined, 1000); },
+  unmounted() { this.timer = 0; },
+});`,
+    'shared.ts': 'export const mixin = {};\nexport function stopAll() {}\n',
+  });
+  assert.deepEqual(found, ['board.ts:18', 'board.ts:33', 'board.ts:37', 'board.ts:45']);
 });

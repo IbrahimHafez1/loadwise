@@ -313,6 +313,45 @@ function isWrittenByAnotherFunction(name: Identifier, checker: CheckerAdapter, w
 // Array lookups that hand back one of the list's own elements, so changing the element changes the state value.
 const elementLookupMethods = new Set(['find', 'findLast', 'at']);
 
+// Bounds the walk up a class hierarchy; real element classes sit a few levels below `Array`.
+const maxBaseDepth = 8;
+
+function declaresCopyingGetter(declaration: Node): boolean {
+  const members =
+    ts.isClassLike(declaration) || ts.isInterfaceDeclaration(declaration) || ts.isTypeLiteralNode(declaration)
+      ? declaration.members
+      : ts.isObjectLiteralExpression(declaration)
+        ? declaration.properties
+        : [];
+  return members.some((member: Node) => ts.isGetAccessorDeclaration(member) && !returnsOwnData(member));
+}
+
+// A getter such as `get 0()` may build a fresh value on every read. Element lookups by built-in methods read through
+// it too, and so may an index the analysis cannot resolve. The receiver's type and its base classes are searched.
+function declaresGetter(receiver: Expression, checker: CheckerAdapter): boolean {
+  const type = checker.getNonNullableType(checker.getTypeAtLocation(receiver));
+  const pending = (type.isUnion() && type.types ? type.types : [type]).map((member) => ({ type: member, depth: 0 }));
+  const visited = new Set<object>();
+  for (let next = pending.pop(); next; next = pending.pop()) {
+    if (visited.has(next.type)) continue;
+    visited.add(next.type);
+    const declarations = next.type.getSymbol()?.declarations ?? [];
+    if (declarations.some(declaresCopyingGetter)) return true;
+    const isClassOrInterface = declarations.some(
+      (declaration: Node) => ts.isClassLike(declaration) || ts.isInterfaceDeclaration(declaration),
+    );
+    if (!isClassOrInterface || next.depth + 1 >= maxBaseDepth) continue;
+    for (const base of checker.getBaseTypes(next.type)) pending.push({ type: base, depth: next.depth + 1 });
+  }
+  return false;
+}
+
+// `items[i]` reads an element unless a getter may answer it.
+function readsElement(access: AccessExpression, checker: CheckerAdapter): boolean {
+  const read = getterRead(access, checker);
+  return read === undefined ? !declaresGetter(access.expression, checker) : !read;
+}
+
 // The list `items` in `items.find(...)`, `items.at(i)` or `items[i]`: the element shares the list's state value.
 // A getter such as `get 0()` may build a fresh value, so a read through one is not an element.
 function elementLookupReceiver(value: Expression, checker: CheckerAdapter): Identifier | undefined {
@@ -320,7 +359,7 @@ function elementLookupReceiver(value: Expression, checker: CheckerAdapter): Iden
   if (
     ts.isElementAccessExpression(value) &&
     mayBeIndexedList(value.expression, checker) &&
-    !readsGetter(value, checker)
+    readsElement(value, checker)
   )
     receiver = value.expression;
   else if (ts.isCallExpression(value)) {
@@ -331,7 +370,8 @@ function elementLookupReceiver(value: Expression, checker: CheckerAdapter): Iden
       method !== undefined &&
       elementLookupMethods.has(method) &&
       mayBeIndexedList(callee.expression, checker) &&
-      isBuiltInMember(callee, indexedListOwner, checker)
+      isBuiltInMember(callee, indexedListOwner, checker) &&
+      !declaresGetter(callee.expression, checker)
     )
       receiver = callee.expression;
   }
@@ -359,7 +399,9 @@ function recordAlias(node: Node, checker: CheckerAdapter, aliases: Aliases, writ
   const copied = ts.isIdentifier(named) ? named : elementLookupReceiver(named, checker);
   const namedSymbol = copied && checker.getSymbolAtLocation(copied);
   const held = namedSymbol && referentOf(namedSymbol, aliases);
-  const referent = held instanceof WithheldReferent ? copied && withheldValueAt(copied, held, checker) : held;
+  const shared = held instanceof WithheldReferent ? copied && withheldValueAt(copied, held, checker) : held;
+  // `rows = rows[0]` gives the state binding one of its elements: a value inside the state, not the state itself.
+  const referent = copied !== named && shared === aliasSymbol ? undefined : shared;
   // Giving a binding its own value back is not an alias, so writes elsewhere do not matter to it.
   const isWithheld =
     referent !== undefined &&

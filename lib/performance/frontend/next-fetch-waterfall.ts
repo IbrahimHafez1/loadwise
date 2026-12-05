@@ -1,7 +1,12 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { ts } from '../engine/compiler.js';
-import { isUnshadowedGlobal, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import {
+  isUnshadowedGlobal,
+  staticPropertyName,
+  symbolOf,
+  unwrapExpression,
+} from '../../shared/analysis/ast-semantics.js';
 import { hasUseClientDirective, packageUsesNext } from '../../shared/analysis/execution-context.js';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { Block, CallExpression, Expression, Node, SourceFile, Statement } from 'typescript';
@@ -87,21 +92,91 @@ function writeTarget(node: Node): Node | undefined {
   return increments ? node.operand : undefined;
 }
 
+function declaredOutside(declaration: Node, callback: Node): boolean {
+  return declaration.pos < callback.pos || declaration.end > callback.end;
+}
+
+// True when `expression` reads a name declared outside the callback, or one it cannot resolve.
+function readsOuterName(expression: Node, callback: Node, checker: CheckerAdapter): boolean {
+  let reads = false;
+  const visit = (node: Node): void => {
+    if (reads || ts.isTypeNode(node)) return;
+    const parent = node.parent;
+    const isPropertyName =
+      (ts.isPropertyAssignment(parent) || ts.isPropertyAccessExpression(parent)) && parent.name === node;
+    if (ts.isIdentifier(node) && !isPropertyName) {
+      const declarations = symbolOf(node, checker)?.declarations ?? [];
+      reads = declarations.length === 0 || declarations.some((declaration) => declaredOutside(declaration, callback));
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(expression);
+  return reads;
+}
+
+// `const headers = context.req.headers` inside the callback still points at the page's object, so a write through
+// it changes outer state. Only a `const` whose value reads nothing from outside the callback is its own.
+function mayAliasOuterState(declaration: Node, callback: Node, checker: CheckerAdapter): boolean {
+  let variable: Node = declaration;
+  while (ts.isBindingElement(variable) || ts.isObjectBindingPattern(variable) || ts.isArrayBindingPattern(variable))
+    variable = variable.parent;
+  if (!ts.isVariableDeclaration(variable)) return false;
+  const list = variable.parent;
+  if (!ts.isVariableDeclarationList(list) || !(list.flags & ts.NodeFlags.Const)) return true;
+  const loop = list.parent;
+  const value = ts.isForOfStatement(loop) || ts.isForInStatement(loop) ? loop.expression : variable.initializer;
+  return !value || readsOuterName(value, callback, checker);
+}
+
+// `.then(saveToken)`: a named callback is read through its declaration in this file. Any other value's effect is
+// unknown.
+function callbackFunction(argument: Expression, checker: CheckerAdapter): Node | undefined {
+  const callback = unwrapExpression(argument);
+  if (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) return callback;
+  if (!ts.isIdentifier(callback)) return;
+  const declarations = checker.getSymbolAtLocation(callback)?.declarations ?? [];
+  if (declarations.length !== 1) return;
+  const [declaration] = declarations;
+  if (ts.isFunctionDeclaration(declaration)) return declaration.body ? declaration : undefined;
+  const initializer = ts.isVariableDeclaration(declaration) ? constInitializerOf(declaration) : undefined;
+  return initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
+    ? initializer
+    : undefined;
+}
+
+function constInitializerOf(declaration: Node): Expression | undefined {
+  if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return;
+  const list = declaration.parent;
+  return ts.isVariableDeclarationList(list) && list.flags & ts.NodeFlags.Const
+    ? unwrapExpression(declaration.initializer)
+    : undefined;
+}
+
 // `.then(async (response) => { token = await response.text(); })` can set state the next request reads, so a
-// callback that writes or calls anything declared outside itself ties the requests together.
-function writesOuterState(callback: Node, checker: CheckerAdapter): boolean {
+// callback that writes or calls anything declared outside itself, directly or through a local alias, ties the
+// requests together.
+function writesOuterState(argument: Expression, checker: CheckerAdapter): boolean {
+  const callback = callbackFunction(argument, checker);
+  if (!callback) return true;
   let writes = false;
   const visit = (node: Node): void => {
     if (writes) return;
     const target = writeTarget(node);
     if (target) {
-      let root = unwrapExpression(target);
+      const written = unwrapExpression(target);
+      let root = written;
       while (ts.isPropertyAccessExpression(root) || ts.isElementAccessExpression(root))
         root = unwrapExpression(root.expression);
       const declarations = ts.isIdentifier(root) ? (checker.getSymbolAtLocation(root)?.declarations ?? []) : [];
+      // Reassigning a local name changes nothing outside; writing through it changes what it points at.
+      const throughAlias = root !== written;
       writes =
         declarations.length === 0 ||
-        declarations.some((declaration) => declaration.pos < callback.pos || declaration.end > callback.end);
+        declarations.some(
+          (declaration) =>
+            declaredOutside(declaration, callback) ||
+            (throughAlias && mayAliasOuterState(declaration, callback, checker)),
+        );
     }
     ts.forEachChild(node, visit);
   };
@@ -156,11 +231,32 @@ function awaitedGet(statement: Statement, body: Block, checker: CheckerAdapter):
   return { call, url, response: binding };
 }
 
+// `const { token = (authorization = fallback) } = ...`: a default or computed key in the pattern may write, call or
+// wait, which can change what the next request reads.
+function bindingHasEffects(name: Node): boolean {
+  let effects = false;
+  const visit = (node: Node): void => {
+    if (effects) return;
+    effects =
+      writeTarget(node) !== undefined ||
+      ts.isNewExpression(node) ||
+      ts.isDeleteExpression(node) ||
+      ts.isAwaitExpression(node) ||
+      ts.isYieldExpression(node) ||
+      ts.isTaggedTemplateExpression(node);
+    ts.forEachChild(node, visit);
+  };
+  visit(name);
+  return effects;
+}
+
 // `const body = await response.json()` on the previous response only reads it, so the next request is still
 // independent of everything but that response.
 function readsPreviousBody(statement: Statement, previous: FetchRead, checker: CheckerAdapter): boolean {
   if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return false;
-  const awaited = unwrapExpression(statement.declarationList.declarations[0].initializer);
+  const [declaration] = statement.declarationList.declarations;
+  if (bindingHasEffects(declaration.name)) return false;
+  const awaited = unwrapExpression(declaration.initializer);
   if (!awaited || !ts.isAwaitExpression(awaited)) return false;
   const call = unwrapExpression(awaited.expression);
   if (!ts.isCallExpression(call) || call.arguments.length) return false;
