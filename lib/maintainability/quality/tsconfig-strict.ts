@@ -186,16 +186,22 @@ function repositoryRootOf(directory: string): string {
   return current;
 }
 
-// The nearest installed or declared TypeScript decides what a missing `strict` means.
+function nearest<T>(directory: string, read: (folder: string) => T | undefined): T | undefined {
+  for (let current = path.resolve(directory); ; current = path.dirname(current)) {
+    const value = read(current);
+    if (value !== undefined || isClimbEnd(current)) return value;
+  }
+}
+
+// The compiler that runs decides what a missing `strict` means: the nearest installed TypeScript, even a
+// hoisted one above a package that declares another range, and only without one the nearest declaration.
 function typescriptMajor(context: ScanContext, directory: string): number | undefined {
   const key = path.resolve(directory);
   if (context.typescriptMajors.has(key)) return context.typescriptMajors.get(key);
-  const installed = readJson(path.join(key, 'node_modules', 'typescript', 'package.json'));
-  const declared = declaredTypescript(readJson(path.join(key, 'package.json')));
-  let major: number | undefined;
-  if (installed) major = versionMajor(installed.version);
-  else if (declared !== undefined) major = versionMajor(declared);
-  else if (!isClimbEnd(key)) major = typescriptMajor(context, path.dirname(key));
+  const installed = nearest(key, (folder) => readJson(path.join(folder, 'node_modules', 'typescript', 'package.json')));
+  const major = installed
+    ? versionMajor(installed.version)
+    : versionMajor(nearest(key, (folder) => declaredTypescript(readJson(path.join(folder, 'package.json')))));
   context.typescriptMajors.set(key, major);
   return major;
 }

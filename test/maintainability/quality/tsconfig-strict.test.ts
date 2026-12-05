@@ -125,6 +125,10 @@ test('tsconfig-strict-disabled stays quiet when a missing strict may already be 
     'installed/package.json': TYPESCRIPT_5,
     'installed/node_modules/typescript/package.json': JSON.stringify({ version: '6.0.3' }),
     'installed/tsconfig.json': '{ "compilerOptions": { "target": "es2022" } }',
+    // A hoisted TypeScript 6 compiles a package that only declares a TypeScript 5 peer range.
+    'hoisted/node_modules/typescript/package.json': JSON.stringify({ version: '6.0.1' }),
+    'hoisted/packages/a/package.json': JSON.stringify({ peerDependencies: { typescript: '^5.0.0' } }),
+    'hoisted/packages/a/tsconfig.json': '{ "compilerOptions": { "target": "es2022" } }',
   });
   assert.deepEqual(found, []);
 });
