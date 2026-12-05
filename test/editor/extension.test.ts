@@ -20,6 +20,8 @@ interface MockState {
   project?: string;
   beforeFind: () => Promise<void>;
   commands: Map<string, () => Promise<void>>;
+  editorCommands: unknown[][];
+  editorSubscriptions: Set<{ dispose(): void }>;
   requests: Array<{ method: string; params: unknown }>;
   startCalls: number;
   stopCalls: number;
@@ -40,6 +42,8 @@ const state: MockState = {
   warnings: [],
   beforeFind: async () => {},
   commands: new Map(),
+  editorCommands: [],
+  editorSubscriptions: new Set(),
   requests: [],
   startCalls: 0,
   stopCalls: 0,
@@ -74,6 +78,8 @@ function reset() {
   state.project = undefined;
   state.beforeFind = async () => {};
   state.commands.clear();
+  state.editorCommands = [];
+  state.editorSubscriptions.clear();
   state.requests = [];
   state.startCalls = 0;
   state.stopCalls = 0;
@@ -85,7 +91,7 @@ test('extension retries startup after initial rejection, deduplicates pending st
 
   // Empty workspace does not start; granting trust or adding a folder later does.
   reset();
-  const subscriptions: unknown[] = [];
+  const subscriptions: Array<{ dispose(): void }> = [];
   const ctx = { asAbsolutePath: (p: string) => p, subscriptions };
   await mod.activate(ctx);
   assert.equal(state.startCalls, 0);
@@ -105,8 +111,12 @@ test('extension retries startup after initial rejection, deduplicates pending st
   await new Promise((r) => setTimeout(r, 10));
   assert.equal(state.startCalls, 2);
 
-  assert.deepEqual([...state.commands.keys()], ['loadwise.rescanWorkspace', 'loadwise.manageDismissed']);
+  assert.deepEqual(
+    [...state.commands.keys()],
+    ['loadwise.acceptTabAutofix', 'loadwise.rescanWorkspace', 'loadwise.manageDismissed'],
+  );
   for (const run of state.commands.values()) await run();
+  assert.deepEqual(state.editorCommands, [['setContext', 'loadwise.acceptTabAutofix.available', false], ['tab']]);
   assert.deepEqual(state.requests, [
     { method: 'workspace/executeCommand', params: { command: 'loadwise.scan' } },
     { method: 'workspace/executeCommand', params: { command: 'loadwise.showDismissed' } },
@@ -116,6 +126,11 @@ test('extension retries startup after initial rejection, deduplicates pending st
   // The failed first candidate is stopped too, so a restarting client cannot leak.
   await mod.deactivate();
   assert.equal(state.stopCalls, 2);
+  assert.equal(state.editorSubscriptions.size, 5);
+  for (const subscription of subscriptions) subscription.dispose();
+  assert.equal(state.commands.size, 0);
+  assert.equal(state.editorSubscriptions.size, 0);
+  assert.deepEqual(state.editorCommands.at(-1), ['setContext', 'loadwise.acceptTabAutofix.available', false]);
 
   // Pending start deduplicates concurrent folder/trust triggers and stops cleanly if deactivated mid-flight.
   reset();
