@@ -45,13 +45,22 @@ export interface MarkupElement {
    * markup, an expression or an interpolation.
    */
   staticText?: string;
-  /** True if the parser saw no direct text or expression that could name this button. */
+  /**
+   * True if the parser saw no direct text or expression that could name this button, or this `<i>` or `<span>` that may
+   * be an icon inside one.
+   */
   hasOnlyElementChildren?: true;
   /**
    * True when the element may not render, such as inside a template directive, JSX branch, or runtime callback.
    * Rules that compare elements in order cannot compare two that may exclude each other.
    */
   isConditional?: boolean;
+  /**
+   * JSX only: a conditional element whose condition is a branch or a list callback such as `items.map(...)`, so
+   * whenever it renders, it renders as the source shows. Not set for an element passed as a prop, a render slot or a
+   * function child, which the receiving component may fill in.
+   */
+  rendersAsWritten?: true;
   /** An enclosing Vue element or this element has v-pre, so Vue does not compile its directives. */
   vuePre?: boolean;
   /** A local JSX wrapper proven to render its children once, unchanged, in a native container. */

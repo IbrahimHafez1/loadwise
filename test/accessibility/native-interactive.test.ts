@@ -366,3 +366,81 @@ const slotted = <Card.Content slot={unrelated()} />;`;
     [7, 8, 9],
   );
 });
+
+test('icon-font buttons and blank ARIA names are reported; text, labels and uncertain icons are not', () => {
+  const source = `const view = <main>
+  <button type="button"><i className="fa fa-trash" /></button>
+  <button type="button"><span className="icon icon-close"></span></button>
+  <button type="button"><i className="bi bi-x" aria-hidden="true" /><span className="material-icons" /></button>
+  <button type="button" aria-label=""><svg aria-hidden="true" /></button>
+  <button type="button" aria-labelledby=" "><i className="fa fa-x" /></button>
+  <button type="button" aria-label="Delete"><i className="fa fa-trash" /></button>
+  <button type="button"><i className="fa fa-trash" /><span className="sr-only">Delete</span></button>
+  <button type="button" title="Delete"><i className="fa fa-trash" /></button>
+  <button type="button"><i className="fa fa-trash">Delete</i></button>
+  <button type="button"><i className="fa fa-trash" aria-label="Delete" /></button>
+  <button type="button"><span className="label" /></button>
+  <button type="button"><span className={iconClass} /></button>
+  <button type="button"><i>{label}</i></button>
+  <button type="button"><i {...iconProps} /></button>
+  <button type="button"><img src="/undo.svg" alt="" /></button>
+  <button type="button"><img src="/undo.svg" alt="Undo" /></button>
+  <button type="button"><img src="/undo.svg" alt="" title="Undo" /></button>
+  <button type="button"><img src="/undo.svg" alt={altText} /></button>
+</main>;`;
+  assert.deepEqual(
+    jsxFindings(source, missingName).map(({ line }) => line),
+    [2, 3, 4, 5, 6, 16],
+  );
+  for (const markup of ['<button><i class="fa fa-trash"></i></button>', '<button><span class="icon"></span></button>'])
+    assert.equal(templateFindings('page.html', markup, missingName).length, 1, markup);
+  for (const markup of [
+    '<button><i class="fa fa-trash">Delete</i></button>',
+    '<button aria-label="Delete"><i class="fa fa-trash"></i></button>',
+  ])
+    assert.deepEqual(templateFindings('page.html', markup, missingName), [], markup);
+  assert.deepEqual(
+    templateFindings('Page.vue', '<template><button><i>{{ label }}</i></button></template>', missingName),
+    [],
+  );
+});
+
+test('icon classes on an empty span match whole Font Awesome and icon tokens only', () => {
+  const button = (classes: string) => `<button><span class="${classes}"></span></button>`;
+  for (const classes of [
+    'fa',
+    'fas',
+    'far',
+    'fab',
+    'fal',
+    'fad',
+    'fat',
+    'fa-solid',
+    'icon',
+    'icons',
+    'material-icons',
+    'icon_close',
+    'my-icon-x',
+  ])
+    assert.equal(templateFindings('page.html', button(classes), missingName).length, 1, classes);
+  for (const classes of ['fan', 'fare', 'lexicon', 'silicon', 'iconify'])
+    assert.deepEqual(templateFindings('page.html', button(classes), missingName), [], classes);
+});
+
+test('a JSX branch or list item renders its button as written, so a missing name is reported', () => {
+  const source = `const view = <main>
+  {open && <button type="button" onClick={close}><svg aria-hidden="true" /></button>}
+  {items.map((item) => <button key={item.id} type="button"><svg aria-hidden="true" /></button>)}
+  {items.map((item) => <li key={item.id}><button type="button" /></li>)}
+  {items.map((item) => <button key={item.id} type="button" aria-label={item.label}><svg aria-hidden="true" /></button>)}
+  {open ? <button type="button">Close</button> : null}
+  <Menu.Item>{({ active }) => <button type="button" />}</Menu.Item>
+  <Tooltip trigger={open && <button type="button" />} />
+  {items.map((item) => <button key={item.id} type="button" aria-hidden={item.hidden} />)}
+  {addLabel(() => <button type="button" />)}
+</main>;`;
+  assert.deepEqual(
+    jsxFindings(source, missingName).map(({ line }) => line),
+    [2, 3, 4],
+  );
+});

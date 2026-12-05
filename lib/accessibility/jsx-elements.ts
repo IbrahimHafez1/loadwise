@@ -16,6 +16,8 @@ import { intrinsicTagPattern } from './markup.js';
 import type { MarkupAttribute, MarkupAttributeValue, MarkupDocument, MarkupElement } from './markup.js';
 
 const htmlNameByJsxProp: Readonly<Record<string, string>> = { htmlFor: 'for', className: 'class' };
+// Buttons, and the icon elements whose emptiness decides a button's name.
+const textTrackedTags: ReadonlySet<string> = new Set(['button', 'i', 'span']);
 
 type JsxElementNode = JsxElement | JsxSelfClosingElement;
 
@@ -259,6 +261,7 @@ function translateElement(
   sourceFile: SourceFile,
   node: JsxElementNode,
   isConditional: boolean,
+  isTemplate: boolean,
   checker: CheckerAdapter | undefined,
 ): MarkupElement {
   const opening = ts.isJsxElement(node) ? node.openingElement : node;
@@ -266,9 +269,10 @@ function translateElement(
   const tagName = opening.tagName.getText(sourceFile);
   const { attributes, hasSpreadAttributes } = translateAttributes(sourceFile, opening.attributes.properties, checker);
   const nested: MarkupElement[] = [];
+  const nestedSink: ElementSink = { sourceFile, into: nested, checker };
   // A JSX element passed as a prop is rendered only if its recipient uses the prop.
-  for (const attribute of opening.attributes.properties) collectElements(sourceFile, attribute, nested, true, checker);
-  for (const child of children) collectElements(sourceFile, child, nested, false, checker);
+  for (const attribute of opening.attributes.properties) collectElements(nestedSink, attribute, true, true);
+  for (const child of children) collectElements(nestedSink, child, false, false);
   const staticText = tagName === 'a' || tagName === 'title' ? staticChildText(children) : undefined;
   return {
     tagName,
@@ -277,8 +281,9 @@ function translateElement(
     attributes,
     hasSpreadAttributes,
     ...(staticText === undefined ? {} : { staticText }),
-    ...(tagName === 'button' && !children.some(childMaySupplyText) && { hasOnlyElementChildren: true }),
+    ...(textTrackedTags.has(tagName) && !children.some(childMaySupplyText) && { hasOnlyElementChildren: true }),
     ...(isConditional ? { isConditional } : {}),
+    ...(isConditional && !isTemplate && { rendersAsWritten: true }),
     children: nested,
     ...position(sourceFile, opening),
   };
@@ -290,24 +295,30 @@ const logicalOperators: ReadonlySet<SyntaxKind> = new Set([
   ts.SyntaxKind.QuestionQuestionToken,
 ]);
 
+// Where collected elements go: the file being read, the list they are appended to, and the optional type checker.
+interface ElementSink {
+  sourceFile: SourceFile;
+  into: MarkupElement[];
+  checker: CheckerAdapter | undefined;
+}
+
 // The branches of `a ? <X /> : <Y />` and the right side of `a && <X />` may not render, and the two branches never
 // render together.
 function collectConditionalElements(
-  sourceFile: SourceFile,
+  sink: ElementSink,
   node: Node,
-  into: MarkupElement[],
   isConditional: boolean,
-  checker: CheckerAdapter | undefined,
+  isTemplate: boolean,
 ): boolean {
   if (ts.isConditionalExpression(node)) {
-    collectElements(sourceFile, node.condition, into, isConditional, checker);
-    collectElements(sourceFile, node.whenTrue, into, true, checker);
-    collectElements(sourceFile, node.whenFalse, into, true, checker);
+    collectElements(sink, node.condition, isConditional, isTemplate);
+    collectElements(sink, node.whenTrue, true, isTemplate);
+    collectElements(sink, node.whenFalse, true, isTemplate);
     return true;
   }
   if (ts.isBinaryExpression(node) && logicalOperators.has(node.operatorToken.kind)) {
-    collectElements(sourceFile, node.left, into, isConditional, checker);
-    collectElements(sourceFile, node.right, into, true, checker);
+    collectElements(sink, node.left, isConditional, isTemplate);
+    collectElements(sink, node.right, true, isTemplate);
     return true;
   }
   return false;
@@ -355,30 +366,42 @@ function isRenderSlotValue(sourceFile: SourceFile, node: Node): boolean {
   return isRenderSlotFactory(sourceFile, node);
 }
 
+const listMappingMethods: ReadonlySet<string> = new Set(['map', 'flatMap']);
+
+// A list-mapping callback, as in `items.map((item) => <li />)`, returns its elements as written; any other function in a
+// JSX expression, such as a function child or a callback handed to an unknown helper, may be a render prop whose
+// recipient fills in what it returns.
+function isListMappingCallback(node: Node): boolean {
+  const call = node.parent;
+  return (
+    ts.isCallExpression(call) &&
+    call.arguments[0] === node &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    listMappingMethods.has(call.expression.name.text)
+  );
+}
+
 // Fragments and expression wrappers are transparent: the elements inside them belong to the nearest enclosing element.
-function collectElements(
-  sourceFile: SourceFile,
-  node: Node,
-  into: MarkupElement[],
-  isConditional: boolean,
-  checker: CheckerAdapter | undefined,
-): void {
+function collectElements(sink: ElementSink, node: Node, isConditional: boolean, isTemplate: boolean): void {
+  const { sourceFile, into, checker } = sink;
   if (isElementNode(node)) {
-    into.push(translateElement(sourceFile, node, isConditional, checker));
+    into.push(translateElement(sourceFile, node, isConditional, isTemplate, checker));
     return;
   }
-  if (collectConditionalElements(sourceFile, node, into, isConditional, checker)) return;
+  if (collectConditionalElements(sink, node, isConditional, isTemplate)) return;
   // A function produced inside a JSX expression may be called zero times, even when its enclosing element renders.
   const isJsxCallback =
     (ts.isArrowFunction(node) || ts.isFunctionExpression(node)) &&
     ts.findAncestor(node, ts.isJsxExpression) !== undefined;
-  const childIsConditional = isConditional || isJsxCallback || isRenderSlotValue(sourceFile, node);
-  ts.forEachChild(node, (child) => collectElements(sourceFile, child, into, childIsConditional, checker));
+  const isRenderSlot = isRenderSlotValue(sourceFile, node);
+  const childIsConditional = isConditional || isJsxCallback || isRenderSlot;
+  const childIsTemplate = isTemplate || isRenderSlot || (isJsxCallback && !isListMappingCallback(node));
+  ts.forEachChild(node, (child) => collectElements(sink, child, childIsConditional, childIsTemplate));
 }
 
 function jsxDocument(sourceFile: SourceFile, file: string, checker?: CheckerAdapter): MarkupDocument {
   const roots: MarkupElement[] = [];
-  collectElements(sourceFile, sourceFile, roots, false, checker);
+  collectElements({ sourceFile, into: roots, checker }, sourceFile, false, false);
   return { file, roots, text: sourceFile.text };
 }
 
