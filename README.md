@@ -84,6 +84,63 @@ npx loadwise perf loadwise-demo.ts --fix --only FINDING_ID
 
 Replace `FINDING_ID` with the id printed after `#` by the first scan, without the `#`, then delete `loadwise-demo.ts`. The [examples guide](https://github.com/IbrahimHafez1/loadwise/blob/main/examples/README.md) has an offline exercise and a clean control for each checker, plus a Python scan. In your own application, install dependencies and generate any ORM client (`npx prisma generate`) first, and read the stderr coverage notes for skipped inputs. Start with `--min-impact high` to triage large reports.
 
+### Why use it alongside an AI reviewer
+
+An AI reviewer reads the diff and whatever context fits in its window. An expensive pattern often spans files: the loop is in the changed file, and the query is in a helper it imports. Loadwise loads the whole project with the TypeScript compiler and follows calls between files, so it reports the loop even when the diff never shows the query. Its findings are deterministic and come with a rule ID, location and fix, so an agent or a reviewer can check them and act on them.
+
+In a project with `pg` and `@types/pg` installed, these two files each look fine on their own.
+
+`orders.ts`:
+
+```ts
+import type { Pool } from 'pg';
+
+export async function loadOrder(pool: Pool, id: string) {
+  const result = await pool.query('SELECT id, total FROM orders WHERE id = $1', [id]);
+  return result.rows[0];
+}
+```
+
+`report.ts`:
+
+```ts
+import type { Pool } from 'pg';
+import { loadOrder } from './orders.js';
+
+export async function buildReport(pool: Pool, ids: string[]) {
+  const orders = [];
+  for (const id of ids) orders.push(await loadOrder(pool, id));
+  return orders;
+}
+```
+
+```text
+$ npx loadwise check --only perf
+Scope: . (all files)
+Checkers: perf
+
+== Performance ==
+report.ts:6:43 [service-query-in-loop #683b1ea79177] high
+  Why: `loadOrder()` makes a database call per item (pool.query in orders.ts:4), so the loop pays a
+       round trip for every item it handles. Add a batch variant that takes all ids (one `= ANY($1)`
+       read, one bulk write) and call it once outside the loop. Keep per-item validation, error
+       isolation, ordering and transaction needs.
+  Impact: N round trips estimated -> ~1 round trip estimated; method: query count model.
+...
+```
+
+This finding has no generated edit, because the batch query is a design choice. This loop only reads, so only the batch read applies. Replace the helper with one query, and map the rows back by id so the report keeps the input order, repeated ids and `undefined` for a missing order:
+
+```ts
+export async function loadOrders(pool: Pool, ids: string[]) {
+  const result = await pool.query('SELECT id, total FROM orders WHERE id = ANY($1)', [ids]);
+  const ordersById = new Map(result.rows.map((row) => [String(row.id), row]));
+  return ids.map((id) => ordersById.get(id));
+}
+```
+
+`buildReport` then returns `loadOrders(pool, ids)`, and the same scan reports `Performance: 2 files checked, 0 findings.`
+
 ## What it checks
 
 Loadwise is deepest on backend and database code, and also covers React, Next.js, Vue and Angular frontends. Each checker has its own command and a docs page.

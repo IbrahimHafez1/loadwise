@@ -37,7 +37,7 @@
           },
           {
             "group": "Contributing",
-            "pages": ["contributing", "architecture", "security-assurance"]
+            "pages": ["contributing", "repository-map", "architecture", "security-assurance"]
           }
         ]
       },
