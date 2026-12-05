@@ -83,6 +83,7 @@ const QUERY_METADATA_FIELDS = new Set([
   'command',
   'oid',
   'count',
+  'fields',
 ]);
 const SIZE_PRESERVING_METHODS = new Set(['map', 'filter', 'sort', 'toSorted', 'reverse', 'flatMap']);
 const TRANSPARENT_KINDS = [

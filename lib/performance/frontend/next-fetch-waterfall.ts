@@ -16,7 +16,7 @@ interface FetchRead {
 // Options that only tune caching or how the response is read; anything else (a body, a dynamic method) may make
 // the request a write or tie it to the previous one.
 const READ_ONLY_OPTIONS = new Set(['cache', 'next', 'headers']);
-const BODY_READERS = new Set(['json', 'text']);
+const BODY_READERS = new Set(['json', 'text', 'blob', 'arrayBuffer', 'formData']);
 const APP_ROUTER_PAGE = /^(?:src\/)?app\/(?:.*\/)?page\.[cm]?[jt]sx?$/i;
 const PAGE_FILE_NAME = /\/page\.[cm]?[jt]sx?$/i;
 

@@ -164,6 +164,7 @@ test('a plain forEach callback is judged by the function that calls forEach', ()
     'export function notifyAll() {\n  items.forEach((item) => { sendEmail(item); });\n}',
     'export async function notifyAll() {\n  items.forEach((item) => { sendEmail(item).catch(() => 0); });\n}',
     'export async function notifyAll() {\n  items.forEach(function* (item) { sendEmail(item); });\n}',
+    'class Later { forEach(callback: () => void) { setTimeout(callback); } }\nexport async function notifyAll(later: Later) {\n  later.forEach(() => { sendEmail(1); });\n}',
   ];
   for (const source of quiet) assert.deepEqual(reported(source), [], source);
 });

@@ -63,6 +63,10 @@ test('destructured pg rows returned from a handler count as an unbounded list re
     "  const { rowCount } = await pool.query('SELECT id FROM products');",
     '  res.json(rowCount);',
     '});',
+    "app.get('/columns', async (_req, res) => {",
+    "  const { fields } = await pool.query('SELECT id FROM products');",
+    '  res.json(fields);',
+    '});',
   ].join('\n');
   assert.deepEqual(linesOf(lint(source), 'unbounded-list-query'), [6, 10]);
 });
@@ -94,6 +98,9 @@ test('indexOf used as a membership test in a loop is reported like includes', ()
   assert.match(findings[0].message, /Each indexOf\(\) can rescan this array/);
   // A string is never NaN, so only the numeric search mentions it.
   assert.doesNotMatch(findings[0].message, /NaN/);
+  // `!== -1` asks for presence, `< 0` for absence, so only the second negates the lookup.
+  assert.match(findings[0].message, /call `lookup\.has\(value\)`/);
+  assert.match(findings[2].message, /call `!lookup\.has\(value\)`/);
   assert.match(findings[3].message, /Unlike indexOf\(\), a Set also finds NaN\.$/);
 });
 

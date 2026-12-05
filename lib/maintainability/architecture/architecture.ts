@@ -222,15 +222,22 @@ function immediatelyInvoked(node: Node): node is ArrowFunction | FunctionExpress
 
 // Whether a statement may leave its block through `return`, `throw`, `break` or `continue`. Only
 // statements can do that, so expressions, functions and classes are not searched. An unlabeled
-// `break` inside a nested loop or switch, or `continue` inside a nested loop, stays in the block.
-function mayExitEarly(node: Node, breakable = false, loop = false): boolean {
-  if (ts.isReturnStatement(node) || ts.isThrowStatement(node)) return true;
+// `break` inside a nested loop or switch, `continue` inside a nested loop, and a `throw` inside a
+// nested `try` with a `catch` stay in the block.
+function mayExitEarly(node: Node, breakable = false, loop = false, caught = false): boolean {
+  if (ts.isReturnStatement(node)) return true;
+  if (ts.isThrowStatement(node)) return !caught;
   if (ts.isBreakStatement(node)) return !breakable || node.label !== undefined;
   if (ts.isContinueStatement(node)) return !loop || node.label !== undefined;
   if (ts.isExpression(node) || ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
   const nestedLoop = loop || ts.isIterationStatement(node, false);
   const nestedBreakable = breakable || nestedLoop || ts.isSwitchStatement(node);
-  return ts.forEachChild(node, (child) => mayExitEarly(child, nestedBreakable, nestedLoop)) ?? false;
+  return (
+    ts.forEachChild(node, (child) => {
+      const childCaught = caught || (ts.isTryStatement(node) && child === node.tryBlock && !!node.catchClause);
+      return mayExitEarly(child, nestedBreakable, nestedLoop, childCaught);
+    }) ?? false
+  );
 }
 
 // Where the first statement of a block that may exit early ends. Statements after it may never run,

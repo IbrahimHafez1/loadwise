@@ -76,8 +76,11 @@ export default async function Page() {
 }`,
     'app/relative/page.tsx': page(`  const first = await fetch(\`\${params.id}/a\`);
   const second = await fetch(\`\${params.id}/b\`);`),
+    'app/blob/page.tsx': page(`  const first = await fetch(\`\${API}/a\`);
+  const image = await first.blob();
+  const second = await fetch(\`\${API}/b\`);`),
   });
-  assert.deepEqual(found, ['app/read-body/page.tsx:5', 'app/then/page.tsx:4']);
+  assert.deepEqual(found, ['app/blob/page.tsx:5', 'app/read-body/page.tsx:5', 'app/then/page.tsx:4']);
 });
 
 test('next-server-fetch-waterfall finds App Router pages of a package nested in a monorepo', (context) => {

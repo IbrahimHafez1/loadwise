@@ -232,6 +232,19 @@ function copiedFromSet(receiver: Expression, checker: CheckerAdapter): boolean {
   return source !== undefined && nativeCollection(source, setTypes, checker);
 }
 
+// `values.indexOf(value) === -1` and `< 0` ask whether the value is absent, so the Set lookup that
+// replaces them is negated.
+function testsAbsence(call: MethodCall): boolean {
+  const comparison = call.parent;
+  if (!ts.isBinaryExpression(comparison) || comparison.left !== call) return false;
+  const kind = comparison.operatorToken.kind;
+  return (
+    kind === ts.SyntaxKind.EqualsEqualsEqualsToken ||
+    kind === ts.SyntaxKind.EqualsEqualsToken ||
+    kind === ts.SyntaxKind.LessThanToken
+  );
+}
+
 export function checkMembership(call: MethodCall, context: PerformanceRuleContext): void {
   if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) return;
   const owner = reusableArrayOwner(call, context.checker);
@@ -291,12 +304,13 @@ export function checkMembership(call: MethodCall, context: PerformanceRuleContex
   const searched = context.checker.getTypeAtLocation(call.arguments[0]);
   const mayBeNaN = typeParts(searched).some((part) => !(part.flags & neverNaNFlags));
   const nanNote = method === 'indexOf' && mayBeNaN ? ' Unlike indexOf(), a Set also finds NaN.' : '';
+  const negation = method === 'indexOf' && testsAbsence(call) ? '!' : '';
   context.report(
     call.expression.name,
     'array-repeated-membership',
     copiedFromSet(call.expression.expression, context.checker)
-      ? `This array was copied from a Set and is then searched with ${method}() repeatedly, scanning it each time. Keep the original Set and call \`set.has(value)\`; keep the array only where order matters.${nanNote}`
-      : `Each ${method}() can rescan this array, so many lookups cost quadratic time. Build \`const lookup = new Set(values)\` once outside the iteration and call \`lookup.has(value)\` if membership is stable.${nanNote}`,
+      ? `This array was copied from a Set and is then searched with ${method}() repeatedly, scanning it each time. Keep the original Set and call \`${negation}set.has(value)\`; keep the array only where order matters.${nanNote}`
+      : `Each ${method}() can rescan this array, so many lookups cost quadratic time. Build \`const lookup = new Set(values)\` once outside the iteration and call \`${negation}lookup.has(value)\` if membership is stable.${nanNote}`,
     reason,
   );
 }

@@ -125,6 +125,13 @@ test('an import hidden by a parameter or local of the same name is unused', () =
   ]);
 });
 
+test('a JSX attribute name is not a read of the import with the same name', () => {
+  const text = ["import { label } from 'x';", 'export const view = <input label="name" />;'].join('\n');
+  assert.deepEqual(names(text, 'view.tsx', { jsx: ts.JsxEmit.ReactJSX }), ['unused-import:label']);
+  const read = ["import { label } from 'x';", 'export const view = <input label={label} />;'].join('\n');
+  assert.deepEqual(names(read, 'view.tsx', { jsx: ts.JsxEmit.ReactJSX }), []);
+});
+
 test('an import read anywhere outside its shadowing scope stays used', () => {
   const text = [
     "import { format, inspect, join } from 'x';",
