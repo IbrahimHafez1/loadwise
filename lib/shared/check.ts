@@ -82,7 +82,10 @@ function parseCheckArgs(args: readonly string[]) {
   if (values.staged && values['changed-since'] !== undefined) {
     throw new Error('Choose either --staged or --changed-since.');
   }
-  const format = resolveFormat(values, true);
+  const defaultReviewJson = values.review && values.format === undefined;
+  const format = resolveFormat({ format: values.format, json: values.json || defaultReviewJson }, true);
+  if (values.review && format === 'text')
+    throw new Error('--review cannot be combined with --format text. Use JSON or a rendered format such as markdown.');
   if (values.watch) {
     if (
       values.review ||
@@ -511,7 +514,7 @@ async function runCheck(
   }
   if (values.review)
     await writeReviewHandoff(directory, 'check', {
-      format: format === 'text' ? 'text' : 'json',
+      format: 'json',
       args,
       report,
       exitCode,

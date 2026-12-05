@@ -68,7 +68,7 @@ Reports and thresholds
   --fail-on <contract|all>           Override each checker's exit threshold
   --baseline [file]                 Report findings new since the baseline
   --write-baseline [file]           Record the current findings
-  --review                         Save the report and print an agent handoff
+  --review                         Save a structured report for agent review (defaults to JSON output)
   --report-crashes                 Opt in to reporting unexpected CLI errors
 
 Use either --only or --skip with comma-separated checker names.

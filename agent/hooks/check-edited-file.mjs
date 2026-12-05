@@ -35,8 +35,8 @@ const WINDOWS_TREE_KILL_TIMEOUT_MS = 500;
 // window for identical file content is skipped. LOADWISE_HOOK_DEDUPE_MS=0 turns it off.
 const DEFAULT_DEDUPE_WINDOW_MS = 10_000;
 const MARKER_RETENTION_MS = 60_000;
-// Copilot caps `additionalContext` at 10 KB.
-const COPILOT_CONTEXT_BYTES = 10_000;
+// Copilot caps `additionalContext` at 10 KB; use the same conservative budget where no limit is known.
+const DEFAULT_CONTEXT_BYTES = 10_000;
 // Cline caps hook context at 50,000 characters.
 const CLINE_CONTEXT_CHARACTERS = 50_000;
 // Cline reports every tool; only tools that change files are checked.
@@ -255,7 +255,7 @@ async function runLoadwise(binary, args, cwd, { deadline, wavesRemaining, hasPen
         else if (code !== 0 && code !== 1) diagnostic('returned incomplete coverage', checker);
         else if (code === 0 && provesCleanFile(checker, report)) diagnostic('completed clean scan', checker);
       }
-      resolve({ report, canReuseWorker });
+      resolve({ report, canReuseWorker, outputLimitExceeded: size > MAX_OUTPUT_BYTES });
     });
   });
 }
@@ -298,6 +298,7 @@ function formatFeedback(projectRoot, relativeFile, findings) {
 
 async function checkFindings(local, relativeFile, deadline, checks) {
   const reports = [];
+  const oversizedChecks = [];
   const pending = checks.entries();
   const workers = Math.min(CONCURRENT_CHECKERS, checks.length);
   let started = 0;
@@ -308,21 +309,24 @@ async function checkFindings(local, relativeFile, deadline, checks) {
         if (interrupted) break;
         const wavesRemaining = Math.ceil((checks.length - index) / workers);
         started++;
-        const { report, canReuseWorker } = await runLoadwise(local.binary, [...args, '--json'], local.projectRoot, {
-          deadline,
-          wavesRemaining,
-          hasPendingChecks,
-        }).catch(() => {
+        const { report, canReuseWorker, outputLimitExceeded } = await runLoadwise(
+          local.binary,
+          [...args, '--json'],
+          local.projectRoot,
+          { deadline, wavesRemaining, hasPendingChecks },
+        ).catch(() => {
           diagnostic('could not start', args[0]);
-          return { report: null, canReuseWorker: true };
+          return { report: null, canReuseWorker: true, outputLimitExceeded: false };
         });
         reports[index] = findingsFor(report, local.projectRoot, relativeFile, fixCommand);
+        if (outputLimitExceeded) oversizedChecks[index] = args[0];
         // An unconfirmed polyglot stop can leave its native scanner active.
         if (!canReuseWorker && args[1] === 'polyglot') break;
       }
     }),
   );
-  return interrupted ? [] : reports.flat();
+  if (interrupted) return { findings: [], oversizedChecks: [] };
+  return { findings: reports.flat(), oversizedChecks: [...new Set(oversizedChecks.filter(Boolean))] };
 }
 
 function hasInlineTemplate(filename) {
@@ -385,18 +389,84 @@ function editedPath(toolInput) {
   return toolInput?.file_path ?? toolInput?.path ?? toolInput?.filePath ?? toolInput?.target_file;
 }
 
-const TRUNCATION_NOTE = '\n[truncated]';
+const feedbackSeparator = '\n\n';
 
-// The result, notes included, fits in `maxBytes`.
-function truncateUtf8(text, maxBytes) {
-  if (Buffer.byteLength(text) <= maxBytes) return text;
-  const kept = Buffer.from(text).subarray(0, maxBytes - Buffer.byteLength(TRUNCATION_NOTE));
-  return kept.toString('utf8').replace(/\uFFFD+$/, '') + TRUNCATION_NOTE;
+function fitsContext(sections, characterLimit) {
+  const limit = characterLimit ?? DEFAULT_CONTEXT_BYTES;
+  let length = -feedbackSeparator.length;
+  for (const section of sections) {
+    length += feedbackSeparator.length + (characterLimit === undefined ? Buffer.byteLength(section) : section.length);
+    if (length > limit) return false;
+  }
+  return true;
 }
 
-function truncateCharacters(text, maxCharacters) {
-  if (text.length <= maxCharacters) return text;
-  return text.slice(0, maxCharacters - TRUNCATION_NOTE.length) + TRUNCATION_NOTE;
+function reportBase(cwd) {
+  const temporary = os.tmpdir();
+  if (!path.isAbsolute(temporary)) return;
+  const base = fs.realpathSync.native(temporary);
+  const workspace = fs.realpathSync.native(cwd);
+  const project = findRepositoryRoot(workspace) ?? findProjectBoundary(workspace);
+  const relativeToProject = path.relative(project, base);
+  if (
+    !path.isAbsolute(relativeToProject) &&
+    relativeToProject !== '..' &&
+    !relativeToProject.startsWith('..' + path.sep)
+  )
+    return;
+  const info = fs.statSync(base);
+  if (!info.isDirectory()) return;
+  if (typeof process.getuid === 'function') {
+    if (info.uid !== process.getuid() && info.uid !== 0) return;
+    if (info.mode & 0o022 && !(info.mode & 0o1000)) return;
+  } else if (process.platform === 'win32') {
+    // Windows files inherit an ACL from the temporary directory, rather than honoring Unix modes.
+    const profile = fs.realpathSync.native(os.userInfo().homedir);
+    const relative = path.relative(profile, base);
+    if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return;
+  }
+  return base;
+}
+
+function saveFullFeedback(sections, characterLimit, findingCount, incomplete, cwd) {
+  let directory;
+  let report;
+  let createdReport = false;
+  try {
+    const base = reportBase(cwd);
+    if (!base) return;
+    directory = fs.mkdtempSync(path.join(base, 'loadwise-hook-report-'));
+    report = path.join(directory, 'feedback.txt');
+    const locator =
+      `Loadwise hook report: ${diagnosticData(report)}\nRead the entire report before reviewing the findings. It includes ${findingCount} finding(s) returned by the checks.` +
+      (incomplete ? ' Feedback is incomplete because a checker report exceeded the raw output limit.' : '');
+    if (!fitsContext([locator], characterLimit)) throw new Error('Report locator exceeds the hook context budget');
+    const descriptor = fs.openSync(report, 'wx', 0o600);
+    createdReport = true;
+    try {
+      for (const [index, section] of sections.entries()) {
+        if (index > 0) fs.writeFileSync(descriptor, feedbackSeparator);
+        fs.writeFileSync(descriptor, section);
+      }
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    return locator;
+  } catch {
+    // Remove only the partial report and its new empty directory. A cleanup error must not hide the notice.
+    try {
+      if (createdReport) fs.unlinkSync(report);
+      if (directory) fs.rmdirSync(directory);
+    } catch {}
+  }
+}
+
+function hookContext(sections, { characterLimit }, findingCount, incomplete, cwd) {
+  if (fitsContext(sections, characterLimit)) return sections.join(feedbackSeparator);
+  return (
+    saveFullFeedback(sections, characterLimit, findingCount, incomplete, cwd) ??
+    'Loadwise feedback is incomplete: the full report could not be saved. Rerun the relevant Loadwise check for the edited files and review all findings.'
+  );
 }
 
 // Each agent tool sends its own hook payload and reads its own response shape. The checks and the feedback text
@@ -416,7 +486,7 @@ const adapters = {
   // https://docs.github.com/en/copilot/reference/hooks-reference (postToolUse)
   copilot: {
     editedFiles: (input) => [editedPath(parseToolInput(input?.toolArgs ?? input?.tool_input))],
-    envelope: (feedback) => ({ additionalContext: truncateUtf8(feedback, COPILOT_CONTEXT_BYTES) }),
+    envelope: (feedback) => ({ additionalContext: feedback }),
   },
   // https://docs.grok.com/build/agents-window/hooks (postToolUse; its path key is undocumented)
   cursor: {
@@ -435,14 +505,16 @@ const adapters = {
   },
   // Cline CLI and SDK: https://github.com/cline/cline (sdk/examples/hooks/README.md)
   'cline-cli': {
+    characterLimit: CLINE_CONTEXT_CHARACTERS,
     editedFiles: (input) =>
       CLINE_EDIT_TOOL.test(String(input?.tool_result?.name))
         ? [editedPath(parseToolInput(input?.tool_result?.input))]
         : [],
-    envelope: (feedback) => ({ context: truncateCharacters(feedback, CLINE_CONTEXT_CHARACTERS) }),
+    envelope: (feedback) => ({ context: feedback }),
   },
   // Cline VS Code extension: https://github.com/cline/cline (.clinerules/hooks/README.md)
   cline: {
+    characterLimit: CLINE_CONTEXT_CHARACTERS,
     editedFiles: (input) => {
       const call = input?.postToolUse;
       return CLINE_EDIT_TOOL.test(String(call?.tool ?? call?.toolName))
@@ -451,7 +523,7 @@ const adapters = {
     },
     envelope: (feedback) => ({
       cancel: false,
-      contextModification: truncateCharacters(feedback, CLINE_CONTEXT_CHARACTERS),
+      contextModification: feedback,
     }),
   },
   // https://developers.openai.com/codex/hooks (PostToolUse)
@@ -600,20 +672,34 @@ async function main() {
   if (await yieldsToNativeHook(mode, input)) return;
   const files = [...new Set(adapter.editedFiles(input).filter((file) => typeof file === 'string'))];
   const deadline = hookDeadline();
+  const coverage = [];
   const feedback = [];
+  let findingCount = 0;
   for (const filePath of files) {
     if (interrupted) return;
     // One unreadable or vanished file must not drop the feedback for the others in a patch.
     try {
       if (!isCheckedFile(filePath) || isRepeatedEdit(filePath, input?.cwd)) continue;
       const result = await checkEditedFile(filePath, input?.cwd, deadline);
-      if (result) feedback.push(formatFeedback(result.projectRoot, result.relativeFile, result.findings));
+      if (!result) continue;
+      if (result.oversizedChecks.length) {
+        const maxMiB = MAX_OUTPUT_BYTES / (1024 * 1024);
+        coverage.push(
+          `Loadwise feedback is incomplete for ${diagnosticData(result.relativeFile)}: ${result.oversizedChecks.join(', ')} exceeded the ${maxMiB} MiB checker report limit. Rerun the relevant Loadwise check and review the complete findings.`,
+        );
+      }
+      if (result.findings.length) {
+        findingCount += result.findings.length;
+        feedback.push(formatFeedback(result.projectRoot, result.relativeFile, result.findings));
+      }
     } catch {
       diagnostic('could not check the edited file');
     }
   }
-  if (feedback.length === 0) return;
-  const response = JSON.stringify(adapter.envelope(feedback.join('\n\n')));
+  const sections = [...coverage, ...feedback];
+  if (interrupted || sections.length === 0) return;
+  const context = hookContext(sections, adapter, findingCount, coverage.length > 0, input?.cwd ?? process.cwd());
+  const response = JSON.stringify(adapter.envelope(context));
   // Finish delivering findings before optional diagnostics can write to stderr.
   await new Promise((resolve) => process.stdout.write(response, resolve));
 }
@@ -666,8 +752,8 @@ async function checkEditedFile(filePath, cwd, deadline) {
   }
   if (isMigration) checks.push({ args: ['rel', 'migrations', safeRelativeFile] });
   if (isDockerfileEdit) checks.push({ args: ['sec', 'dockerfile', safeRelativeFile] });
-  const findings = await checkFindings(local, relativeFile, deadline, checks);
-  return findings.length ? { projectRoot: local.projectRoot, relativeFile, findings } : null;
+  const result = await checkFindings(local, relativeFile, deadline, checks);
+  return { projectRoot: local.projectRoot, relativeFile, ...result };
 }
 
 for (const signal of interruptionSignals) process.on(signal, interruptCheckers);
