@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkPackageScripts, isPackageManifest } from '../../lib/security/files/package-scripts.js';
 import { hasInfrastructureFiles, scanProjectFiles } from '../../lib/security/files/index.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { tempProject } from '../shared/temp-project.js';
 
 function manifest(scripts: Record<string, string>) {
@@ -123,11 +124,19 @@ test('manifests without scripts or with invalid JSON pass', () => {
 });
 
 test('large adversarial manifests are scanned in linear time', () => {
-  const started = performance.now();
-  checkPackageScripts('package.json', manifest({ postinstall: 'curl '.repeat(100_000) + '| x'.repeat(50_000) }));
-  checkPackageScripts('package.json', manifest({ postinstall: '-e $('.repeat(100_000) + ' npm run a'.repeat(20_000) }));
-  checkPackageScripts('package.json', '{"scripts":' + '['.repeat(100_000));
-  assert.ok(performance.now() - started < 1000);
+  assertLinearTime((scale) =>
+    checkPackageScripts(
+      'package.json',
+      manifest({ postinstall: 'curl '.repeat(100_000 * scale) + '| x'.repeat(50_000 * scale) }),
+    ),
+  );
+  assertLinearTime((scale) =>
+    checkPackageScripts(
+      'package.json',
+      manifest({ postinstall: '-e $('.repeat(100_000 * scale) + ' npm run a'.repeat(20_000 * scale) }),
+    ),
+  );
+  assertLinearTime((scale) => checkPackageScripts('package.json', '{"scripts":' + '['.repeat(100_000 * scale)));
 });
 
 test('the project scan reads package.json scripts without making it an infrastructure file', (context) => {

@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkJenkinsfile, isJenkinsfile } from '../../lib/security/files/jenkinsfile.js';
 import { scanProjectFiles } from '../../lib/security/files/index.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { tempProject } from '../shared/temp-project.js';
 
 function rules(text: string) {
@@ -123,17 +124,15 @@ test('credentials bound in a declarative environment block are reported within i
 
 test('the scanner stays linear on adversarial input', () => {
   const inputs = [
-    'sh "${'.repeat(100_000),
-    'sh "' + '$a.'.repeat(100_000),
-    'withCredentials(['.repeat(50_000),
-    'environment {'.repeat(50_000),
-    "booleanParam(name: 'X'".repeat(50_000),
-    '/*'.repeat(100_000),
+    (scale: number) => 'sh "${'.repeat(100_000 * scale),
+    (scale: number) => 'sh "' + '$a.'.repeat(100_000 * scale),
+    (scale: number) => 'withCredentials(['.repeat(50_000 * scale),
+    (scale: number) => 'environment {'.repeat(50_000 * scale),
+    (scale: number) => "booleanParam(name: 'X'".repeat(50_000 * scale),
+    (scale: number) => '/*'.repeat(100_000 * scale),
   ];
   for (const input of inputs) {
-    const started = performance.now();
-    checkJenkinsfile(input);
-    assert.ok(performance.now() - started < 1000, input.slice(0, 20));
+    assertLinearTime((scale) => checkJenkinsfile(input(scale)), input(1).slice(0, 20));
   }
 });
 
