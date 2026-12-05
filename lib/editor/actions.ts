@@ -197,4 +197,4 @@ function codeLenses(entries: readonly PublishedFinding[], uri: string): CodeLens
   return lenses;
 }
 
-export { applyFixAction, codeActions, codeLenses, commands, fixAllKind };
+export { codeActions, codeLenses, commands, fixAllKind };
