@@ -18,7 +18,12 @@ import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-ar
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
 import { isFindingCount } from '../reporting/automatic-fix-signal.js';
 import { normalizeSlashes, relativePosix, toPosixPath } from '../system/posix-path.js';
-import { addAncestorDirectories, hashIgnoredProjectConfigs, linksOutside } from './scan-cache-project-inputs.js';
+import {
+  addAncestorDirectories,
+  hashIgnoredProjectConfigs,
+  isLink,
+  linksOutside,
+} from './scan-cache-project-inputs.js';
 import { inheritedSourceWatch, reportOutsideSource, type SourceWatch } from './scan-cache-sources.js';
 
 // Legacy bare reports must not share a filename with the owned record format.
@@ -107,7 +112,8 @@ function loadwiseFingerprint(): string {
     ...listSources(packagePath('polyglot'), true),
     ...listSources(packagePath('lib/performance/vendor')),
   ].sort();
-  const hash = crypto.createHash('sha1').update(`${packageManifest.version}\n`);
+  // Loadwise's TypeScript can be installed apart from it, and its library files are read as sources.
+  const hash = crypto.createHash('sha1').update(`${packageManifest.version}\0${ts.version}\n`);
   for (let index = 0; index < sources.length; index++) {
     const file = sources[index];
     const { size, mtimeMs } = fs.statSync(file);
@@ -273,18 +279,20 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
     // Git lists embedded repositories as a single path, while checkers can read files inside them.
     if (digest === undefined) return undefined;
     if (digest.startsWith('symlink:') && linksOutside(absolute, resolveTopLevel)) return undefined;
+    // A linked file is keyed by its target's contents, so a checker may read the target directly.
+    if (digest.startsWith('symlink:')) configFiles.add(absolute);
     hash.update(`\0${name}\0${tracked.has(name) ? 'tracked' : 'untracked'}\0${digest}`);
   }
   try {
     hashIgnoredProjectConfigs(hash, topLevel, toPosixPath(relativeCwd), names, (filename, stat) =>
       fileHash(filename, stat, false, readKeyedConfig),
     );
+    hashAncestorInputs(hash, topLevel, configFiles);
   } catch {
     // Unreadable or concurrently removed package inputs cannot identify a reusable report.
     return;
   }
   hashUnindexedDirectoryInputs(hash, new Set([topLevel, path.resolve(cwd)]));
-  hashAncestorInputs(hash, topLevel, configFiles);
   return {
     topLevel,
     fingerprint: hash.digest('hex'),
@@ -568,7 +576,8 @@ function cacheKey(
     key: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex'),
     packFingerprint,
     topLevel,
-    keyedFiles: [...configFiles].filter((file) => !isPathInsideOrEqual(topLevel, file)),
+    // Files inside the repository are not watched, unless they are links that a checker reads through to an outside target.
+    keyedFiles: [...configFiles].filter((file) => !isPathInsideOrEqual(topLevel, file) || isLink(file)),
   };
 }
 

@@ -86,3 +86,12 @@ export function linksOutside(absolute: string, realTopLevel: () => string): bool
     return true;
   }
 }
+
+export function isLink(file: string): boolean {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  } catch {
+    // An unreadable entry is not followed by the checkers either.
+    return false;
+  }
+}

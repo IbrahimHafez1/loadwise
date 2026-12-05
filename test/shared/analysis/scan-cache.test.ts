@@ -1389,16 +1389,43 @@ test('a listed file link keys the scan by its target contents', async (context) 
   const root = project(context);
   const external = project(context, { git: false });
   const target = path.join(external, 'util.ts');
-  fs.writeFileSync(target, 'export const value = 1;\n');
-  if (!linkOrSkip(context, target, path.join(root, 'util.ts'), 'file')) return;
+  const link = path.join(root, 'util.ts');
+  // The link dangles at first, so its target appearing must miss as well.
+  if (!linkOrSkip(context, target, link, 'file')) return;
   let executions = 0;
-  const scan = () => cachedRun(['perf'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  let keyedFiles: readonly string[] = [];
+  const scan = () =>
+    cachedRun(['perf'], root, async (_recordFingerprint, sourceWatch) => {
+      keyedFiles = sourceWatch?.keyedFiles ?? [];
+      return { code: 0, stdout: String(++executions), stderr: '' };
+    });
   await scan();
   await scan();
   assert.equal(executions, 1);
+  fs.writeFileSync(target, 'export const value = 1;\n');
+  await scan();
+  assert.equal(executions, 2, 'the target appearing misses');
+  // The child may read the outside target directly, since the key holds its contents.
+  assert.ok(keyedFiles.includes(link), keyedFiles.join(', '));
   fs.writeFileSync(target, 'export const value = 2;\n');
   await scan();
-  assert.equal(executions, 2, 'editing the link target misses');
+  assert.equal(executions, 3, 'editing the link target misses');
+});
+
+test('an unreadable folder above the repository bypasses the cache instead of failing the scan', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const blocked = path.join(fs.realpathSync.native(path.dirname(root)), 'package.json');
+  const statSync = fs.statSync;
+  context.mock.method(fs, 'statSync', (...call: Parameters<typeof fs.statSync>) => {
+    if (path.resolve(String(call[0])) === blocked)
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    return Reflect.apply(statSync, fs, call);
+  });
+  const before = counts();
+  const result = await cachedRun(['perf'], root, async () => ({ code: 0, stdout: 'ran', stderr: '' }));
+  assert.equal(result.stdout, 'ran');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
 });
 
 test('an imported JSON module outside the repository keeps the scan uncached end to end', async (context) => {
