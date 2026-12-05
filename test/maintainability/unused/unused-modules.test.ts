@@ -250,6 +250,53 @@ test('an awaited dynamic import destructured by name uses only those exports', a
   );
 });
 
+test('a destructured dynamic import uses every export when the exported then reads this', async () => {
+  const findings = await scanProject({
+    'package.json': '{"main":"src/index.ts"}',
+    'src/index.ts': [
+      'export async function run() {',
+      '  const { area } = await import("./math");',
+      '  const { size } = await import("./renamed");',
+      '  const { width } = await import("./nested");',
+      '  const { load } = await import("./overloaded");',
+      '  const { name } = await import("./method");',
+      '  return [area, size, width, load, name];',
+      '}',
+    ].join('\n'),
+    'src/math.ts':
+      'export const area = 1;\nexport const helper = 2;\nexport function then(resolve) { resolve({ area: this.helper }); }',
+    'src/renamed.ts': [
+      'export const size = 1;',
+      'export const scale = 2;',
+      'const settle = function (resolve) { resolve(this.scale); };',
+      'export { settle as then };',
+    ].join('\n'),
+    'src/overloaded.ts': [
+      'export const load = 1;',
+      'export const cache = 2;',
+      'export function then(resolve: (value: number) => void): void;',
+      'export function then(resolve) { resolve(this.cache); }',
+    ].join('\n'),
+    // `this` inside a nested function or object method is not the namespace, so `depth` and `label` stay unused.
+    'src/nested.ts': [
+      'export const width = 1;',
+      'export const depth = 2;',
+      'export function then(resolve) { resolve([1].map(function () { return this; })); }',
+    ].join('\n'),
+    'src/method.ts': [
+      'export const name = 1;',
+      'export const label = 2;',
+      'export function then(resolve) { resolve({ read() { return this; } }); }',
+    ].join('\n'),
+  });
+  assert.deepEqual(
+    findings
+      .map(({ ruleId, file, line, column, exportName }) => `${ruleId} ${file}:${line}:${column} ${exportName}`)
+      .sort(),
+    ['unused-export src/method.ts:2:14 label', 'unused-export src/nested.ts:2:14 depth'],
+  );
+});
+
 test('literal import.meta.url module URLs are referenced without consuming their exports', async () => {
   const findings = await scanProject({
     'package.json': '{"main":"src/index.ts"}',

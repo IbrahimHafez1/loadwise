@@ -1,5 +1,7 @@
 // Dockerfile checks. Instructions are read as logical lines, so a backslash continuation is one
 // instruction.
+import { existsSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { isSecretKey, isPlaceholderValue } from './secret-values.js';
 import type { FileFinding } from '../types/file-finding.js';
 
@@ -48,6 +50,8 @@ interface DockerInstruction {
   line: number;
   name: string;
   args: string;
+  // Body lines of the RUN heredocs that follow the instruction.
+  heredocLines?: { line: number; text: string }[];
 }
 
 interface DockerStage {
@@ -95,6 +99,7 @@ function logicalInstructions(text: string) {
     const delimiter = delimiters[nextDelimiter];
     if (delimiter) {
       if ((delimiter.stripTabs ? rawLine.replace(/^\t+/, '') : rawLine) === delimiter.name) nextDelimiter++;
+      else instructions.at(-1)?.heredocLines?.push({ line: index + 1, text: rawLine.trim() });
       return;
     }
     const trimmed = rawLine.trim();
@@ -113,9 +118,10 @@ function logicalInstructions(text: string) {
     if (continued) return;
     const match = /^(\w+)\s*(.*)$/.exec(pending.text);
     if (match) {
-      const instruction = { line: pending.line, name: match[1].toUpperCase(), args: match[2] };
-      instructions.push(instruction);
+      const instruction: DockerInstruction = { line: pending.line, name: match[1].toUpperCase(), args: match[2] };
       delimiters = heredocDelimiters(instruction);
+      if (delimiters.length && instruction.name === 'RUN') instruction.heredocLines = [];
+      instructions.push(instruction);
       nextDelimiter = 0;
     }
     pending = undefined;
@@ -255,12 +261,115 @@ function remoteAddFindings({ name, args, line }: DockerInstruction): FileFinding
   ];
 }
 
-function checkDockerfile(file: string, text: string): FileFinding[] {
+// A COPY or bind mount that names the npm lockfile.
+const lockfileSource = /(?:^|[\s/"=,[])(?:package-lock\.json|npm-shrinkwrap\.json)(?=[\s",\]]|$)/;
+// The usual `package*.json` glob, which copies package-lock.json only when one exists (it never
+// matches npm-shrinkwrap.json).
+const lockfileGlob = /(?:^|[\s/"=,[])package\*(?:\.json)?(?=[\s",\]]|$)/;
+// `npm install` or `npm i` as a shell command, optionally after `NAME=value` assignments and with
+// npm options before the subcommand (`npm --prefix /app install`), with only flags after it:
+// installing named packages (`npm install -g pnpm`) is a different operation that `npm ci` cannot
+// replace.
+const bareNpmInstall =
+  /(?:^|&&|\|\||[;|(&])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm(?:\s+-[^\s;&|)]+(?:\s+(?!(?:install|i)(?=\s|$))[^\s;&|)-][^\s;&|)]*)?)*\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&])/g;
+// Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs nothing.
+const ciCannotReplace = /(?:^|\s)(?:--no-package-lock|--package-lock=false|--package-lock-only)(?=\s|$)/;
+
+// A RUN whose only argument is a heredoc runs the heredoc body with the default shell.
+const shellHeredocOnly = /^\d*<<-?\S+$/;
+// Quoted strings and single characters, so a `#` inside quotes is not read as a comment.
+const quotedOrCharacter = /'[^']*'|"(?:[^"\\]|\\.)*"|[\s\S]/g;
+
+// The command up to a `#` that starts a word outside quotes.
+function withoutShellComment(command: string): string {
+  let kept = '';
+  for (const [part] of command.matchAll(quotedOrCharacter)) {
+    if (part === '#' && (!kept || /\s$/.test(kept))) return kept.trimEnd();
+    kept += part;
+  }
+  return kept;
+}
+
+// The RUN command without its flags or a trailing shell comment, with an exec-form array
+// (`["npm", "install"]`) joined into words.
+function runCommand(args: string): string {
+  const command = args.replace(/^(?:--\S+\s+)*/, '');
+  if (!command.startsWith('[')) return withoutShellComment(command);
+  try {
+    const words: unknown = JSON.parse(command);
+    return Array.isArray(words) && words.every((word) => typeof word === 'string') ? words.join(' ') : command;
+  } catch {
+    return command;
+  }
+}
+
+// The shell commands a RUN executes, each with the line it is on.
+function runCommands({ args, line, heredocLines }: DockerInstruction): { line: number; command: string }[] {
+  const command = runCommand(args);
+  if (!heredocLines || !shellHeredocOnly.test(command)) return [{ line, command }];
+  // A body line ending in a backslash continues on the next one, as in the shell.
+  const commands: { line: number; command: string }[] = [];
+  let pending: { line: number; command: string } | undefined;
+  for (const body of heredocLines) {
+    const continued = body.text.endsWith('\\');
+    const part = continued ? body.text.slice(0, -1) : body.text;
+    pending = pending
+      ? { line: pending.line, command: `${pending.command} ${part}` }
+      : { line: body.line, command: part };
+    if (continued) continue;
+    commands.push({ line: pending.line, command: withoutShellComment(pending.command) });
+    pending = undefined;
+  }
+  if (pending) commands.push({ line: pending.line, command: withoutShellComment(pending.command) });
+  return commands;
+}
+
+// `inherited` is true when the stage builds FROM an earlier stage that already has the lockfile.
+function npmInstallFindings(
+  stage: DockerStage,
+  lockfileBeside: boolean,
+  inherited: boolean,
+): { findings: FileFinding[]; hasLockfile: boolean } {
+  const copiesLockfile = (args: string) => lockfileSource.test(args) || (lockfileBeside && lockfileGlob.test(args));
+  let lockfileCopied = inherited;
+  const findings: FileFinding[] = [];
+  for (const instruction of stage.instructions) {
+    const { name, args } = instruction;
+    if ((name === 'COPY' || name === 'ADD') && copiesLockfile(args)) lockfileCopied = true;
+    if (name !== 'RUN' || (!lockfileCopied && !copiesLockfile(args))) continue;
+    for (const { line, command } of runCommands(instruction)) {
+      // One finding per command line when any install on it is one `npm ci` could replace.
+      const installs = [...command.matchAll(bareNpmInstall)];
+      if (!installs.some(([, flags]) => !ciCannotReplace.test(flags))) continue;
+      findings.push({
+        ruleId: 'dockerfile-npm-install',
+        line,
+        message:
+          'RUN uses `npm install` although the stage has the lockfile. When package.json and the lockfile disagree, npm install resolves other versions and rewrites the lockfile instead of failing, and it is slower than `npm ci`. Use `npm ci`.',
+      });
+    }
+  }
+  return { findings, hasLockfile: lockfileCopied };
+}
+
+// Only package-lock.json counts, because the `package*.json` glob does not copy npm-shrinkwrap.json.
+function hasLockfileBeside(file: string): boolean {
+  return existsSync(join(dirname(file), 'package-lock.json'));
+}
+
+function checkDockerfile(file: string, text: string, lockfileBeside = hasLockfileBeside(file)): FileFinding[] {
   const instructions = logicalInstructions(text);
   const stages = parseStages(instructions);
   if (!stages.length) return [];
   const findings: (FileFinding | undefined)[] = [rootFinding(stages)];
   stages.forEach((stage, index) => findings.push(unpinnedFinding(stage, stages.slice(0, index))));
+  const stagesWithLockfile = new Set<string>();
+  for (const stage of stages) {
+    const inherited = stagesWithLockfile.has(stage.image.toLowerCase());
+    const install = npmInstallFindings(stage, lockfileBeside, inherited);
+    findings.push(...install.findings);
+    if (install.hasLockfile && stage.alias) stagesWithLockfile.add(stage.alias);
+  }
   for (const instruction of instructions) {
     findings.push(...secretBuildFindings(instruction), ...remoteAddFindings(instruction));
   }
@@ -291,4 +400,4 @@ function previousNumericUser(text: string, rootLine: number): string | undefined
   return user.split(':').every((id) => Number(id) <= maxId) ? user : undefined;
 }
 
-export { checkDockerfile, isDockerfile, previousNumericUser };
+export { checkDockerfile, hasLockfileBeside, isDockerfile, previousNumericUser };

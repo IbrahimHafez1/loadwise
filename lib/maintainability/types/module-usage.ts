@@ -80,4 +80,6 @@ export interface ModuleUsage extends DeclarationUsage {
   exports: readonly ExportedName[];
   dynamicUnresolved: readonly DynamicLoadSite[];
   exportEquals: boolean;
+  /** An exported `then` reads `this`, which an awaited `import()` binds to the whole module namespace. */
+  thenReadsModule?: boolean;
 }

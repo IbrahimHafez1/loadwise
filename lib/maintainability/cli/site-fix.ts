@@ -268,6 +268,11 @@ function relatedCount(finding: Finding): number {
 function attachSiteFixes(findings: Finding[], root: string, options?: SiteFixOptions): void {
   const load = createFileCache(root);
   load.identifierIndex = options?.identifierIndex;
+  load.reportedUnusedImports = new Set(
+    findings
+      .filter((finding) => finding.ruleId === 'unused-import')
+      .map((finding) => `${finding.file}:${finding.line}:${finding.column}`),
+  );
   // The largest duplicate groups claim new module names first; a smaller group with the same helper
   // name gets a numbered one.
   const ordered = findings.toSorted((left, right) => relatedCount(right) - relatedCount(left));

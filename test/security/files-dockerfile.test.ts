@@ -1,11 +1,13 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import { join } from 'node:path';
 import { checkDockerfile, isDockerfile } from '../../lib/security/files/dockerfile.js';
+import { tempProject } from '../shared/temp-project.js';
 
 const realPassword = 'k3Jf9xQ2mZ7vB5nL';
 
-function rules(text: string, file = 'Dockerfile') {
-  return checkDockerfile(file, text).map(({ ruleId, line }) => `${ruleId}:${line}`);
+function rules(text: string, file = 'Dockerfile', lockfileBeside = true) {
+  return checkDockerfile(file, text, lockfileBeside).map(({ ruleId, line }) => `${ruleId}:${line}`);
 }
 
 test('Dockerfile names are recognised', () => {
@@ -178,4 +180,94 @@ test('an image with no start command is still reported at default level', () => 
 
 test('a ci folder Dockerfile is not treated as development', () => {
   assert.equal(checkDockerfile('ci/Dockerfile', 'FROM node:22')[0].contextualReason, undefined);
+});
+
+test('npm install after the lockfile is copied is reported; npm ci, package installs and no lockfile pass', () => {
+  const stage = (copy: string, run: string) => `FROM node:22.11-alpine\nWORKDIR /app\n${copy}\n${run}\nUSER node`;
+  for (const copy of [
+    'COPY package.json package-lock.json ./',
+    'COPY package*.json ./',
+    'COPY ["package.json", "npm-shrinkwrap.json", "./"]',
+  ]) {
+    assert.deepEqual(rules(stage(copy, 'RUN npm install')), ['dockerfile-npm-install:4'], copy);
+  }
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm i --omit=dev && npm cache clean --force')), [
+    'dockerfile-npm-install:4',
+  ]);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN --mount=type=cache,target=/root/.npm npm install')), [
+    'dockerfile-npm-install:4',
+  ]);
+  const bindMount =
+    'FROM node:22.11\nRUN --mount=type=bind,source=package-lock.json,target=package-lock.json \\\n  npm install\nUSER node';
+  assert.deepEqual(rules(bindMount), ['dockerfile-npm-install:2']);
+
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN ["npm", "install", "--omit=dev"]')), [
+    'dockerfile-npm-install:4',
+  ]);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN ["npm", "install", "left-pad"]')), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install --package-lock-only')), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install # production deps')), [
+    'dockerfile-npm-install:4',
+  ]);
+  const heredoc = stage('COPY package*.json ./', 'RUN <<EOF\nset -e\nnpm install\nEOF');
+  assert.deepEqual(rules(heredoc), ['dockerfile-npm-install:6']);
+  const pythonHeredoc = stage('COPY package*.json ./', 'RUN python3 <<EOF\nnpm install\nEOF');
+  assert.deepEqual(rules(pythonHeredoc), []);
+  const copiedHeredoc = stage('COPY package*.json ./', 'COPY <<EOF /app/setup.sh\nnpm install\nEOF');
+  assert.deepEqual(rules(copiedHeredoc), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm ci --omit=dev')), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install -g pnpm@9 && pnpm install')), []);
+  assert.deepEqual(rules(stage('COPY package.json ./', 'RUN npm install')), []);
+  assert.deepEqual(rules(stage('COPY . .', 'RUN npm install')), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm init -y && npm run build')), []);
+  const otherStage =
+    'FROM node:22.11 AS deps\nCOPY package*.json ./\nRUN npm ci\nFROM node:22.11\nRUN npm install\nUSER node';
+  assert.deepEqual(rules(otherStage), []);
+  const derivedStage =
+    'FROM node:22.11 AS deps\nCOPY package*.json ./\nRUN npm ci\nFROM deps AS build\nRUN npm install\nFROM build\nRUN npm i\nUSER node';
+  assert.deepEqual(rules(derivedStage), ['dockerfile-npm-install:5', 'dockerfile-npm-install:7']);
+});
+
+test('npm install counts the package*.json glob only with a lockfile beside the Dockerfile and honours no-lockfile flags', () => {
+  const stage = (copy: string, run: string) => `FROM node:22.11-alpine\nWORKDIR /app\n${copy}\n${run}\nUSER node`;
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install'), 'Dockerfile', false), []);
+  assert.deepEqual(rules(stage('COPY package-lock.json package.json ./', 'RUN npm install'), 'Dockerfile', false), [
+    'dockerfile-npm-install:4',
+  ]);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm install --no-package-lock')), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN npm i --omit=dev --package-lock=false')), []);
+  assert.deepEqual(rules(stage('COPY package*.json ./', 'RUN NODE_ENV=production CI=1 npm install --omit=dev')), [
+    'dockerfile-npm-install:4',
+  ]);
+  const [finding] = checkDockerfile('Dockerfile', stage('COPY package*.json ./', 'RUN npm install'), true);
+  assert.match(finding.message, /When package\.json and the lockfile disagree/);
+});
+
+test('the lockfile beside the Dockerfile is read from disk by default', (context) => {
+  const text = 'FROM node:22.11\nCOPY package*.json ./\nRUN npm install\nUSER node';
+  const bare = tempProject(context, { 'package.json': '{}' });
+  assert.deepEqual(checkDockerfile(join(bare, 'Dockerfile'), text), []);
+  const root = tempProject(context, { 'package.json': '{}', 'package-lock.json': '{}' });
+  assert.equal(checkDockerfile(join(root, 'Dockerfile'), text).length, 1);
+  // The glob matches package-lock.json but never npm-shrinkwrap.json.
+  const shrinkwrap = tempProject(context, { 'package.json': '{}', 'npm-shrinkwrap.json': '{}' });
+  assert.deepEqual(checkDockerfile(join(shrinkwrap, 'Dockerfile'), text), []);
+});
+
+test('npm install after a background job, behind a quoted hash or across heredoc continuations is reported', () => {
+  const stage = (run: string) => `FROM node:22.11-alpine\nWORKDIR /app\nCOPY package*.json ./\n${run}\nUSER node`;
+  assert.deepEqual(rules(stage('RUN sleep 1 & npm install')), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage(`RUN echo "# deps" && npm install`)), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage(`RUN echo '#' ; npm i # cached`)), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage(`RUN echo "skip # npm install" && echo done`)), []);
+  assert.deepEqual(rules(stage('RUN npm install --package-lock-only && npm install')), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage('RUN npm install --package-lock-only && npm ci')), []);
+  assert.deepEqual(rules(stage('RUN npm --prefix /app install')), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage('RUN npm --loglevel=warn --no-audit i --omit=dev')), ['dockerfile-npm-install:4']);
+  assert.deepEqual(rules(stage('RUN npm --prefix /app install left-pad')), []);
+  assert.deepEqual(rules(stage('RUN npm --prefix /app ci')), []);
+  const continued = stage('RUN <<EOF\nnpm install \\\n  --omit=dev\nEOF');
+  assert.deepEqual(rules(continued), ['dockerfile-npm-install:5']);
+  const continuedPackage = stage('RUN <<EOF\nnpm install \\\n  left-pad\nEOF');
+  assert.deepEqual(rules(continuedPackage), []);
 });

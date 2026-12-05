@@ -17,8 +17,11 @@ interface FetchRead {
 // the request a write or tie it to the previous one.
 const READ_ONLY_OPTIONS = new Set(['cache', 'next', 'headers']);
 const BODY_READERS = new Set(['json', 'text', 'blob', 'arrayBuffer', 'formData']);
-const APP_ROUTER_PAGE = /^(?:src\/)?app\/(?:.*\/)?page\.[cm]?[jt]sx?$/i;
-const PAGE_FILE_NAME = /\/page\.[cm]?[jt]sx?$/i;
+const APP_ROUTER_FILE = /^(?:src\/)?app\/(?:.*\/)?(?:page|layout)\.[cm]?[jt]sx?$/i;
+const PAGES_ROUTER_FILE = /^(?:src\/)?pages\/(?!api\/).+\.[cm]?[jt]sx?$/i;
+const ROUTE_FILE_NAME = /\/(?:page|layout)\.[cm]?[jt]sx?$|\/pages\/.+\.[cm]?[jt]sx?$/i;
+// Pages Router functions Next runs on the server before rendering: per request, or at build and revalidation time.
+const PAGES_DATA_FUNCTIONS = new Set(['getServerSideProps', 'getStaticProps']);
 
 const ABSOLUTE_URL = /^https?:\/\//i;
 
@@ -199,7 +202,7 @@ function topLevelConstInitializer(sourceFile: SourceFile, name: string): Express
   }
 }
 
-// Only files named `page.*` get here, so the walk up to the nearest package.json stays uncached and
+// Only route files get here, so the walk up to the nearest package.json stays uncached and
 // never goes stale when packages move between scans.
 function nearestPackageRoot(directory: string): string | undefined {
   for (let current = directory; ; current = path.dirname(current)) {
@@ -216,11 +219,46 @@ function packagePath(fileName: string): string {
   return normalizeSlashes(root ? path.relative(root, resolved) : path.basename(resolved));
 }
 
-function checkNextPageFetches(sourceFile: SourceFile, { checker, report }: PerformanceRuleContext): void {
-  if (!PAGE_FILE_NAME.test(normalizeSlashes(sourceFile.fileName)) || hasUseClientDirective(sourceFile)) return;
-  if (!APP_ROUTER_PAGE.test(packagePath(sourceFile.fileName)) || !packageUsesNext(sourceFile.fileName)) return;
-  const body = defaultAsyncPageBody(sourceFile);
-  if (!body) return;
+// `export async function getServerSideProps() {}` or `export const getStaticProps = async () => {}`.
+function* pagesDataFunctionBodies(sourceFile: SourceFile): Generator<{ name: string; body: Block }> {
+  const exportedAsync = ts.ModifierFlags.Export | ts.ModifierFlags.Async;
+  for (const statement of sourceFile.statements) {
+    if (ts.isFunctionDeclaration(statement)) {
+      const name = statement.name?.text;
+      const isExportedAsync = (ts.getCombinedModifierFlags(statement) & exportedAsync) === exportedAsync;
+      if (name && PAGES_DATA_FUNCTIONS.has(name) && isExportedAsync && statement.body)
+        yield { name, body: statement.body };
+      continue;
+    }
+    const isExported = (modifier: Node) => modifier.kind === ts.SyntaxKind.ExportKeyword;
+    if (!ts.isVariableStatement(statement) || !statement.modifiers?.some(isExported)) continue;
+    for (const declaration of statement.declarationList.declarations) {
+      if (!ts.isIdentifier(declaration.name) || !PAGES_DATA_FUNCTIONS.has(declaration.name.text)) continue;
+      const body = asyncArrowBody(declaration.initializer);
+      if (body) yield { name: declaration.name.text, body };
+    }
+  }
+}
+
+// The server-side function bodies of a route file, with how a finding names each one.
+function serverBodies(sourceFile: SourceFile): { label: string; body: Block }[] {
+  const relative = packagePath(sourceFile.fileName);
+  if (APP_ROUTER_FILE.test(relative)) {
+    const body = defaultAsyncPageBody(sourceFile);
+    return body ? [{ label: 'This Server Component', body }] : [];
+  }
+  if (!PAGES_ROUTER_FILE.test(relative)) return [];
+  return Array.from(pagesDataFunctionBodies(sourceFile), ({ name, body }) => ({ label: `\`${name}\``, body }));
+}
+
+function checkNextPageFetches(sourceFile: SourceFile, context: PerformanceRuleContext): void {
+  if (!ROUTE_FILE_NAME.test(normalizeSlashes(sourceFile.fileName)) || hasUseClientDirective(sourceFile)) return;
+  const bodies = serverBodies(sourceFile);
+  if (!bodies.length || !packageUsesNext(sourceFile.fileName)) return;
+  for (const { label, body } of bodies) checkSequentialFetches(label, body, context);
+}
+
+function checkSequentialFetches(label: string, body: Block, { checker, report }: PerformanceRuleContext): void {
   let previous: FetchRead | undefined;
   for (const statement of body.statements) {
     if (previous && readsPreviousBody(statement, previous, checker)) continue;
@@ -229,7 +267,7 @@ function checkNextPageFetches(sourceFile: SourceFile, { checker, report }: Perfo
       report(
         read.call,
         'next-server-fetch-waterfall',
-        'This Server Component waits for one GET before starting another request with an independent URL.',
+        `${label} waits for one GET before starting another request with an independent URL.`,
         'Check ordering, abort and error-handling requirements before starting the requests concurrently.',
       );
     previous = read;

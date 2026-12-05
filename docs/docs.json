@@ -53,6 +53,7 @@
                   "rules/performance/angular-default-change-detection",
                   "rules/performance/angular-ngfor-missing-trackby",
                   "rules/performance/angular-subscribe-without-cleanup",
+                  "rules/performance/angular-template-method-call",
                   "rules/performance/array-repeated-find",
                   "rules/performance/array-repeated-membership",
                   "rules/performance/array-shift-in-fifo-drain",
@@ -64,6 +65,7 @@
                   "rules/performance/filter-for-existence",
                   "rules/performance/frontend-barrel-heavy-import",
                   "rules/performance/frontend-navigation-without-link",
+                  "rules/performance/frontend-render-blocking-script",
                   "rules/performance/graphql-n-plus-one-resolver",
                   "rules/performance/heavy-media-in-request-handler",
                   "rules/performance/js-fixed-regexp-in-loop",
@@ -107,6 +109,7 @@
                   "rules/performance/react-index-as-key",
                   "rules/performance/react-inline-object-in-jsx-prop",
                   "rules/performance/react-missing-cleanup",
+                  "rules/performance/react-unthrottled-input-fetch",
                   "rules/performance/rebuild-lookup-in-loop",
                   "rules/performance/redis-command-in-loop",
                   "rules/performance/redis-keys-command",
@@ -119,6 +122,7 @@
                   "rules/performance/unbounded-list-query",
                   "rules/performance/unbounded-module-cache",
                   "rules/performance/vue-v-for-missing-key",
+                  "rules/performance/vue-v-if-with-v-for",
                   "rules/performance/vue-watch-missing-cleanup",
                   "rules/performance/whole-payload-in-memory"
                 ]
@@ -415,6 +419,7 @@
                   "rules/security/database-error-in-response",
                   "rules/security/discarded-signature-verification-result",
                   "rules/security/dockerfile-add-remote-url",
+                  "rules/security/dockerfile-npm-install",
                   "rules/security/dockerfile-runs-as-root",
                   "rules/security/dockerfile-secret-in-build",
                   "rules/security/dockerfile-unpinned-base-image",
@@ -426,6 +431,9 @@
                   "rules/security/express-cookie-auth-missing-csrf",
                   "rules/security/express-missing-helmet",
                   "rules/security/frontend-storage-secret-token",
+                  "rules/security/github-actions-pull-request-target-checkout",
+                  "rules/security/github-actions-script-injection",
+                  "rules/security/github-actions-unpinned-action",
                   "rules/security/gitlab-ci-script-injection",
                   "rules/security/gitlab-ci-unpinned-image",
                   "rules/security/gitlab-ci-unpinned-include",
@@ -694,6 +702,10 @@
       "destination": "/rules/performance/angular-subscribe-without-cleanup"
     },
     {
+      "source": "/rules/angular-template-method-call",
+      "destination": "/rules/performance/angular-template-method-call"
+    },
+    {
       "source": "/rules/api-enum-value-removed",
       "destination": "/rules/reliability/api-enum-value-removed"
     },
@@ -958,6 +970,10 @@
       "destination": "/rules/security/dockerfile-add-remote-url"
     },
     {
+      "source": "/rules/dockerfile-npm-install",
+      "destination": "/rules/security/dockerfile-npm-install"
+    },
+    {
       "source": "/rules/dockerfile-runs-as-root",
       "destination": "/rules/security/dockerfile-runs-as-root"
     },
@@ -1094,8 +1110,24 @@
       "destination": "/rules/performance/frontend-navigation-without-link"
     },
     {
+      "source": "/rules/frontend-render-blocking-script",
+      "destination": "/rules/performance/frontend-render-blocking-script"
+    },
+    {
       "source": "/rules/frontend-storage-secret-token",
       "destination": "/rules/security/frontend-storage-secret-token"
+    },
+    {
+      "source": "/rules/github-actions-pull-request-target-checkout",
+      "destination": "/rules/security/github-actions-pull-request-target-checkout"
+    },
+    {
+      "source": "/rules/github-actions-script-injection",
+      "destination": "/rules/security/github-actions-script-injection"
+    },
+    {
+      "source": "/rules/github-actions-unpinned-action",
+      "destination": "/rules/security/github-actions-unpinned-action"
     },
     {
       "source": "/rules/gitlab-ci-script-injection",
@@ -1886,6 +1918,10 @@
       "destination": "/rules/reliability/react-state-mutated-in-place"
     },
     {
+      "source": "/rules/react-unthrottled-input-fetch",
+      "destination": "/rules/performance/react-unthrottled-input-fetch"
+    },
+    {
       "source": "/rules/rebuild-lookup-in-loop",
       "destination": "/rules/performance/rebuild-lookup-in-loop"
     },
@@ -2240,6 +2276,10 @@
     {
       "source": "/rules/vue-v-html-unsanitized",
       "destination": "/rules/security/vue-v-html-unsanitized"
+    },
+    {
+      "source": "/rules/vue-v-if-with-v-for",
+      "destination": "/rules/performance/vue-v-if-with-v-for"
     },
     {
       "source": "/rules/vue-watch-missing-cleanup",

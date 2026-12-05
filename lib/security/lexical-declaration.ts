@@ -131,3 +131,35 @@ export function findLexicalDeclaration(identifier: Identifier): LexicalDeclarati
   }
   return undefined;
 }
+
+function declaresVar(list: Node | undefined, target: string): boolean {
+  return (
+    list !== undefined &&
+    ts.isVariableDeclarationList(list) &&
+    !(list.flags & ts.NodeFlags.BlockScoped) &&
+    list.declarations.some((decl) => bindingDeclaresName(decl.name, target))
+  );
+}
+
+// A `var` in a block or loop head belongs to the enclosing function, which finds it through the
+// hoisted-var walk, so the block is not the binding's scope.
+function hoistsOutOf(node: Node, target: string): boolean {
+  if (ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) {
+    return declaresVar(node.initializer, target);
+  }
+  const statements = ts.isCaseBlock(node)
+    ? node.clauses.flatMap((clause) => clause.statements)
+    : ts.isBlock(node)
+      ? node.statements
+      : [];
+  return statements.some((stmt) => ts.isVariableStatement(stmt) && declaresVar(stmt.declarationList, target));
+}
+
+// The node whose scope owns the binding `identifier` names, so two identifiers of the same name refer
+// to one binding exactly when they share it. Undefined for imports and globals.
+export function bindingScopeOf(identifier: Identifier): Node | undefined {
+  for (let current: Node | undefined = identifier.parent; current; current = current.parent) {
+    if (declarationAtNode(current, identifier.text) && !hoistsOutOf(current, identifier.text)) return current;
+  }
+  return undefined;
+}

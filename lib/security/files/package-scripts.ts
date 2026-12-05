@@ -1,5 +1,7 @@
 // package.json script checks: install lifecycle scripts that download code and run it, and scripts
 // that turn off TLS certificate verification.
+import { isUnquoted, printsArguments, quoteStates } from './ci-shared.js';
+import type { Substitution } from './ci-shared.js';
 import { member, parseJsonValue } from './json-nodes.js';
 import type { FileFinding } from '../types/file-finding.js';
 
@@ -31,6 +33,7 @@ const curlInsecureFlag = /^-[a-zA-Z]*k[a-zA-Z]*$/;
 const stdoutRedirect = /(?:^|[^\d&])>/;
 const teeStage = /^\s*(?:sudo\s+)?tee\b/;
 const scriptReference = /\b(?:(?:npm|pnpm|bun)\s+run(?:-script)?|yarn(?:\s+run)?|pnpm)\s+([\w:.-]+)/g;
+const commandSeparators = new Set([';', '&', '|', '\n']);
 
 function isPackageManifest(file: string): boolean {
   return (file.split(/[\\/]/).at(-1) ?? '') === 'package.json';
@@ -95,6 +98,36 @@ function runsInsecureCurl(script: string): boolean {
   return false;
 }
 
+function redirectsOutput(script: string, states: Uint8Array, start: number, end: number): boolean {
+  for (let index = start; index < end; index++) if (script[index] === '>' && isUnquoted(states, index)) return true;
+  return false;
+}
+
+// The script without its echo and printf commands: `echo "then run curl … | sh"` only prints the
+// words. A command whose output is piped or redirected, such as `echo strict-ssl=false >> .npmrc`,
+// or that holds a command substitution still acts, so it stays.
+function withoutPrintedText(script: string): string {
+  const substitutions: Substitution[] = [];
+  const states = quoteStates(script, substitutions);
+  let kept = '';
+  let commandStart = 0;
+  let nextSubstitution = 0;
+  for (let index = 0; index <= script.length; index++) {
+    const atEnd = index === script.length;
+    if (!atEnd && !(commandSeparators.has(script[index]) && isUnquoted(states, index))) continue;
+    let substitutes = false;
+    for (; nextSubstitution < substitutions.length && substitutions[nextSubstitution].start < index; nextSubstitution++)
+      substitutes = true;
+    const command = script.slice(commandStart, index);
+    const piped = script[index] === '|' && script[index + 1] !== '|';
+    const printed =
+      printsArguments.test(command) && !piped && !substitutes && !redirectsOutput(script, states, commandStart, index);
+    kept += (printed ? '' : command) + (atEnd ? '' : script[index]);
+    commandStart = index + 1;
+  }
+  return kept;
+}
+
 // Lifecycle script names, plus the scripts they start with `npm run <name>` and similar, mapped to
 // the lifecycle script that reaches them.
 function installScripts(scripts: ReadonlyMap<string, { value: string }>): Map<string, string> {
@@ -120,7 +153,8 @@ function checkPackageScripts(file: string, text: string): FileFinding[] {
   const scriptsValue = member(parseJsonValue(file, text), 'scripts');
   if (scriptsValue?.kind !== 'object') return [];
   const scripts = new Map<string, { value: string; line: number; column: number }>();
-  for (const [name, value] of scriptsValue.entries) if (value.kind === 'string') scripts.set(name, value);
+  for (const [name, value] of scriptsValue.entries)
+    if (value.kind === 'string') scripts.set(name, { ...value, value: withoutPrintedText(value.value) });
   const install = installScripts(scripts);
   const findings: FileFinding[] = [];
   for (const [name, { value, line, column }] of scripts) {

@@ -11,7 +11,7 @@ related: [tls-verification-disabled]
 
 ## What it flags
 
-A `package.json` script that turns off TLS certificate verification: `NODE_TLS_REJECT_UNAUTHORIZED=0`, `strict-ssl false` or `--strict-ssl=false`, `--no-strict-ssl`, Yarn `strictSSL false`, Git `http.sslVerify false` or `GIT_SSL_NO_VERIFY`, and `--insecure`, curl `-k` (also in a flag group such as `-fsSLk`) or `--no-check-certificate` downloads. Anyone on the network path can then impersonate the registry or server the script contacts.
+A `package.json` script that turns off TLS certificate verification: `NODE_TLS_REJECT_UNAUTHORIZED=0`, `strict-ssl false` or `--strict-ssl=false`, `--no-strict-ssl`, Yarn `strictSSL false`, Git `http.sslVerify false` or `GIT_SSL_NO_VERIFY`, and `--insecure`, curl `-k` (also in a flag group such as `-fsSLk`) or `--no-check-certificate` downloads. Anyone on the network path can then impersonate the registry or server the script contacts. Commands that only `echo` or `printf` these words are not reported unless their output is piped or redirected, as in `echo strict-ssl=false >> .npmrc`.
 
 Trust a corporate or development certificate authority with `NODE_EXTRA_CA_CERTS` or the npm `cafile` setting instead.
 
