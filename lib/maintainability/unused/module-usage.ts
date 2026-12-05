@@ -124,14 +124,16 @@ function exportedThen(statements: readonly Statement[]): Node | undefined {
 // nested functions, methods, accessors and classes bind their own.
 function readsNamespaceThis(then: Node): boolean {
   if (!ts.isFunctionDeclaration(then) && !ts.isFunctionExpression(then)) return false;
-  let reads = false;
-  const visit = (node: Node): void => {
-    if (reads || (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || ts.isClassLike(node)) return;
-    if (node.kind === ts.SyntaxKind.ThisKeyword) reads = true;
-    else ts.forEachChild(node, visit);
-  };
-  if (then.body) ts.forEachChild(then.body, visit);
-  return reads;
+  // An explicit stack keeps operator chains thousands deep off the call stack.
+  const pending: Node[] = then.body ? [then.body] : [];
+  for (let node = pending.pop(); node; node = pending.pop()) {
+    if (node.kind === ts.SyntaxKind.ThisKeyword) return true;
+    if ((ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || ts.isClassLike(node)) continue;
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return false;
 }
 
 function thenReadsModule(statements: readonly Statement[], exports: readonly ExportedName[]): boolean {

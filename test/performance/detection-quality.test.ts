@@ -136,11 +136,22 @@ test('JSON.stringify passed to a local write or push helper is per-item output o
     '  }',
     '}',
     'export function appendRows(rows: { payload: object }[]) {',
-    '  function push(line: string) {',
-    "    appendFileSync('rows.ndjson', line);",
+    // A `this` parameter and a type assertion do not hide the forwarded line.
+    '  function push(this: void, line: string) {',
+    "    appendFileSync('rows.ndjson', line as string);",
     '  }',
     '  for (const row of rows) push(JSON.stringify(row.payload));',
     '}',
   ].join('\n');
   assert.deepEqual(linesOf(lint(source), 'json-stringify-in-loop'), [13]);
+});
+
+test('JSON.stringify passed to an ambient write declaration is per-item output', () => {
+  const source = [
+    'declare function write(line: string): void;',
+    'export function writeRows(rows: { payload: object }[]) {',
+    '  for (const row of rows) write(JSON.stringify(row.payload));',
+    '}',
+  ].join('\n');
+  assert.deepEqual(linesOf(lint(source), 'json-stringify-in-loop'), []);
 });

@@ -289,10 +289,12 @@ test('a destructured dynamic import uses every export when the exported then rea
       'export function then(resolve) { resolve({ read() { return this; } }); }',
     ].join('\n'),
   });
-  assert.deepEqual(findings.map((finding) => `${finding.file} ${finding.message.match(/`(\w+)`/)?.[1]}`).sort(), [
-    'src/method.ts label',
-    'src/nested.ts depth',
-  ]);
+  assert.deepEqual(
+    findings
+      .map(({ ruleId, file, line, column, exportName }) => `${ruleId} ${file}:${line}:${column} ${exportName}`)
+      .sort(),
+    ['unused-export src/method.ts:2:14 label', 'unused-export src/nested.ts:2:14 depth'],
+  );
 });
 
 test('literal import.meta.url module URLs are referenced without consuming their exports', async () => {

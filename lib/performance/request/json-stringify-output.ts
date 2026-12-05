@@ -78,21 +78,23 @@ function isHelperOutput(call: CallExpression, callee: Node, checker: CheckerAdap
 
 // The helper hands its first parameter straight to a stream, array, file, response or console call.
 function forwardsToOutput(helper: FunctionLikeDeclaration, checker: CheckerAdapter): boolean {
-  const parameter = helper.parameters[0]?.name;
+  // A `this: Type` parameter only types the receiver; the line is the first real parameter.
+  const parameter = helper.parameters.find(({ name }) => !ts.isIdentifier(name) || name.text !== 'this')?.name;
   if (!parameter || !ts.isIdentifier(parameter) || !helper.body) return false;
   const symbol = checker.getSymbolAtLocation(parameter);
-  let forwards = false;
-  const visit = (node: Node): void => {
-    if (forwards) return;
+  // An explicit stack keeps operator chains thousands deep off the call stack.
+  const pending: Node[] = [helper.body];
+  for (let node = pending.pop(); node; node = pending.pop()) {
     if (ts.isIdentifier(node) && node.text === parameter.text && valueSymbol(node, checker) === symbol) {
-      const receiver = receivingCall(enclosingText(node), true);
-      forwards = receiver !== undefined && isHelperOutput(receiver.call, receiver.callee, checker);
-      return;
+      const receiver = receivingCall(outermostTypeWrapper(enclosingText(outermostTypeWrapper(node))), true);
+      if (receiver && isHelperOutput(receiver.call, receiver.callee, checker)) return true;
+      continue;
     }
-    ts.forEachChild(node, visit);
-  };
-  visit(helper.body);
-  return forwards;
+    ts.forEachChild(node, (child) => {
+      pending.push(child);
+    });
+  }
+  return false;
 }
 
 // A bare `write(line)` is a sink when it is injected, such as a stream writer passed in by the caller, or
