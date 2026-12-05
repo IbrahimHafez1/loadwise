@@ -5,20 +5,21 @@ import { closestAttributeName, closestRoleName, validAttributeNames, validRoleNa
 import { intrinsicTagPattern } from '../markup.js';
 
 const ordinaryAriaName = /^aria-[a-z]+$/;
-const ordinaryRoleName = /^[a-z][a-z-]*$/;
+const ordinaryRoleName = /^[a-z][a-z-]*$/i;
 const maxRoleFixDistance = 1;
 
 function roleTypo(initializer: StringLiteral, sourceFile: SourceFile): FixResult | undefined {
   const quotedRole = initializer.getText(sourceFile);
   const role = quotedRole.slice(1, -1);
+  const normalizedRole = role.toLowerCase();
   if (
     quotedRole[0] !== quotedRole.at(-1) ||
     role !== initializer.text ||
     !ordinaryRoleName.test(role) ||
-    validRoleNames.has(role)
+    validRoleNames.has(normalizedRole)
   )
     return;
-  const replacement = closestRoleName(role, maxRoleFixDistance);
+  const replacement = closestRoleName(normalizedRole, maxRoleFixDistance);
   if (!replacement) return;
 
   return {

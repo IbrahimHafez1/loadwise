@@ -64,14 +64,14 @@ test('ARIA typos without an isolated quoted attribute stay manual', async (conte
 
 test('a reviewable ARIA role typo edits only a single quoted JSX role', async (context) => {
   assert.ok(await loadBuilders());
-  const source = "export const action = <div\r\n  title='Run' role = 'buton'\r\n/>;\r\n";
+  const source = "export const action = <div\r\n  title='Run' role = 'Buton'\r\n/>;\r\n";
   const [finding] = preview(context, source);
   assert.ok(finding.fix?.requiresReview);
   assert.deepEqual(finding.fix.changes, [
     {
       file: finding.file,
       line: 2,
-      before: "  title='Run' role = 'buton'",
+      before: "  title='Run' role = 'Buton'",
       after: "  title='Run' role = 'button'",
     },
   ]);
