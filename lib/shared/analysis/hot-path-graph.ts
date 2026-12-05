@@ -56,7 +56,7 @@ const pathRanks = new WeakMap<SourceFile, HotPath | null>();
 const nodeRanks = new WeakMap<Node, HotPath>();
 const callSitesByFile = new WeakMap<SourceFile, Map<string, CallExpression[]>>();
 const callerIndexes = new WeakMap<ProgramAdapter, Map<string, SourceFile[]>>();
-const callersCache = new WeakMap<ProgramAdapter, WeakMap<SignatureDeclaration, CallExpression[]>>();
+const callersCache = new WeakMap<ProgramAdapter, WeakMap<SignatureDeclaration, CallerSearch>>();
 
 function result(rank: string, reason: string): HotPath {
   return { rank, reason };
@@ -202,7 +202,13 @@ function callsDeclaration(
   return Boolean(symbol?.declarations?.includes(declaration));
 }
 
-function callersOf(functionNode: SignatureDeclaration, program: ProgramAdapter): CallExpression[] {
+interface CallerSearch {
+  calls: CallExpression[];
+  /** False when the name was too common, call sites were capped, or a same-named call did not resolve. */
+  complete: boolean;
+}
+
+function findCallers(functionNode: SignatureDeclaration, program: ProgramAdapter): CallerSearch {
   let byFunction = callersCache.get(program);
   if (byFunction) {
     const cached = byFunction.get(functionNode);
@@ -211,32 +217,53 @@ function callersOf(functionNode: SignatureDeclaration, program: ProgramAdapter):
     byFunction = new WeakMap();
     callersCache.set(program, byFunction);
   }
+  const search = searchCallers(functionNode, program);
+  byFunction.set(functionNode, search);
+  return search;
+}
+
+function searchCallers(functionNode: SignatureDeclaration, program: ProgramAdapter): CallerSearch {
   const declaration = declarationOf(functionNode);
-  if (!declaration) {
-    byFunction.set(functionNode, []);
-    return [];
-  }
+  if (!declaration) return { calls: [], complete: false };
   const nameNode = declaration.name;
   const name = nameNode && 'text' in nameNode ? nameNode.text : undefined;
   const files = name === undefined ? undefined : callerIndex(program).get(name);
-  if (!files || files.length > MAX_CALLER_FILES) {
-    byFunction.set(functionNode, []);
-    return [];
-  }
+  if (!files) return { calls: [], complete: name !== undefined };
+  if (files.length > MAX_CALLER_FILES) return { calls: [], complete: false };
   const checker = program.getTypeChecker();
   const candidates: CallExpression[] = [];
+  let capped = false;
   for (const source of files) {
-    const sites = callSites(source).get(name ?? '');
-    if (!sites) continue;
+    const sites = callSites(source).get(name ?? '') ?? [];
     for (const site of sites) {
+      if (candidates.length >= MAX_CALL_SITES) {
+        capped = true;
+        break;
+      }
       candidates.push(site);
-      if (candidates.length >= MAX_CALL_SITES) break;
     }
-    if (candidates.length >= MAX_CALL_SITES) break;
+    if (capped) break;
   }
-  const resolved = candidates.filter((call: CallExpression) => callsDeclaration(call, declaration, checker));
-  byFunction.set(functionNode, resolved);
-  return resolved;
+  const calls = candidates.filter((call: CallExpression) => callsDeclaration(call, declaration, checker));
+  const unresolved = candidates.some((call) => !resolvesCallee(call, checker));
+  return { calls, complete: !capped && !unresolved };
+}
+
+function resolvesCallee(call: CallExpression, checker: CheckerAdapter): boolean {
+  const nameNode = calleeNameNode(call);
+  return Boolean(nameNode && checker.getSymbolAtLocation(nameNode)?.declarations?.length);
+}
+
+function callersOf(functionNode: SignatureDeclaration, program: ProgramAdapter): CallExpression[] {
+  return findCallers(functionNode, program).calls;
+}
+
+// Every call to a named project function outside tests, or undefined when the search cannot vouch
+// for all of them: a common name, too many call sites, or a same-named call the checker cannot resolve.
+// References that are not calls (a function passed as a callback) are not seen.
+function allProjectCallers(functionNode: SignatureDeclaration, program: ProgramAdapter): CallExpression[] | undefined {
+  const search = findCallers(functionNode, program);
+  return search.complete ? search.calls : undefined;
 }
 
 // Request when a project function is called, within a few hops, from a request handler; otherwise
@@ -293,4 +320,4 @@ function hotPathOf(node: Node, program: ProgramAdapter): HotPath {
   }
 }
 
-export { hotPathOf };
+export { allProjectCallers, hotPathOf };

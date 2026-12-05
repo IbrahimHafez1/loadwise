@@ -2,6 +2,7 @@ import { ts, isDefaultLibrary } from '../engine/compiler.js';
 import { isStandardArrayCall, standardInterface } from './repeated.js';
 import { clientHookContext, clientSourcePattern, isTestSource } from '../analysis/review-context.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
+import { allProjectCallers } from '../../shared/analysis/hot-path-graph.js';
 import {
   constantListLimit,
   constantTableLimit,
@@ -31,7 +32,7 @@ import type {
   ObjectLiteralElementLike,
   ParameterDeclaration,
 } from 'typescript';
-import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
+import type { CheckerAdapter, PerformanceRuleContext, ProgramAdapter, TypeAdapter } from '../../shared/types.js';
 import type { CallbackFunction } from '../types/collections.js';
 import type { MethodCall } from '../types/method-call.js';
 
@@ -54,7 +55,11 @@ const moduleLoadReason =
   'Runs once when the module loads, not per request, so the accumulator copy is paid at startup; assess only if the input grows with data.';
 const uiReduceReason =
   'Runs in a JSX component module over UI state rather than on a server request path. Review in a front-end context if the list can grow large.';
+const shortCallerListsReason =
+  'Every call to this function in the project passes a short array literal here, so the accumulator copy stays bounded; assess only if a new caller passes stored data.';
 const jsonSchemaMembers = ['type', 'properties', 'required'];
+// The longest array literal a caller can pass and still count as a short, hand-written list.
+const maxCallerListLength = 16;
 
 function usesIterationParameter(
   expression: Expression,
@@ -192,6 +197,37 @@ function hasSmallConstAssertedList(input: Node, checker: CheckerAdapter): boolea
   );
 }
 
+function isShortListArgument(argument: Expression | undefined): boolean {
+  const list = argument && ts.skipOuterExpressions(argument);
+  return (
+    list !== undefined &&
+    ts.isArrayLiteralExpression(list) &&
+    list.elements.length <= maxCallerListLength &&
+    !list.elements.some(ts.isSpreadElement)
+  );
+}
+
+// `function keys(frame, options: string[]) { return options.reduce(...) }` where every resolved
+// caller writes `keys(frame, ['include', 'fields'])`. An unresolved or uncounted caller keeps the finding.
+function hasShortListCallers(input: Node, checker: CheckerAdapter, program: ProgramAdapter): boolean {
+  if (!ts.isIdentifier(input)) return false;
+  const symbol = checker.getSymbolAtLocation(input);
+  const parameter = symbol?.valueDeclaration;
+  if (!parameter || !ts.isParameter(parameter) || parameter.dotDotDotToken) return false;
+  const owner = parameter.parent;
+  if (!ts.isFunctionLike(owner) || !('body' in owner) || !owner.body || mayChange(symbol, owner.body, checker))
+    return false;
+  const index = owner.parameters.indexOf(parameter);
+  const callers = allProjectCallers(owner, program);
+  return (
+    !!callers?.length &&
+    callers.every(
+      (caller) =>
+        !caller.arguments.slice(0, index).some(ts.isSpreadElement) && isShortListArgument(caller.arguments[index]),
+    )
+  );
+}
+
 // `createParamDecorator((data, ctx) => data.reduce(...))`: `data` is what the developer wrote at
 // the decorator use site.
 function isDecoratorArgument(input: Node, checker: CheckerAdapter): boolean {
@@ -320,7 +356,12 @@ function hasClosedAccumulatorType(spread: Node, callback: CallbackFunction, chec
   return keyCount > 0 && keyCount <= finiteDomainLimit;
 }
 
-function boundedReduceReason(call: CallExpression, input: Expression, checker: CheckerAdapter): string | undefined {
+function boundedReduceReason(
+  call: CallExpression,
+  input: Expression,
+  checker: CheckerAdapter,
+  program: ProgramAdapter,
+): string | undefined {
   if (
     hasSmallFixedInput(input, checker) ||
     arraySizeBound(input, checker) <= smallLiteralLimit ||
@@ -330,6 +371,7 @@ function boundedReduceReason(call: CallExpression, input: Expression, checker: C
   )
     return smallInputReason;
   if (isDecoratorArgument(input, checker)) return decoratorArgumentReason;
+  if (hasShortListCallers(input, checker, program)) return shortCallerListsReason;
   if (isTestSource(input.getSourceFile().fileName)) return testSourceReason;
   if (runsAtModuleLoad(call)) return moduleLoadReason;
   if (enumeratesGenericObject(input, checker)) return genericObjectReason;
@@ -416,7 +458,7 @@ export function checkReducer(call: MethodCall, context: PerformanceRuleContext):
     spread,
     'reduce-copy-accumulator',
     'Spreading the accumulator copies it on every reduction step, which takes quadratic time. Mutate one fresh accumulator instead (`acc.push(item)` or `acc[key] = value`) if intermediate versions are unobserved.',
-    boundedReduceReason(call, input, checker) ??
+    boundedReduceReason(call, input, checker, context.program) ??
       (hasFiniteAccumulatorKeys(spread, checker) ? finiteKeyReason : undefined) ??
       (hasClosedAccumulatorType(spread, callback, checker) ? closedAccumulatorReason : undefined),
   );

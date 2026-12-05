@@ -1,0 +1,21 @@
+---
+section: Fixed
+---
+
+- `pg-query-in-loop` reports a query inside a `map`, `forEach` or `flatMap` callback over untyped rows, such as `result.rows.map(...)` in JavaScript without `@types/pg`, as a contextual finding, as `prisma-query-in-loop` already did.
+- `unbounded-list-query` follows destructured results such as `const { rows } = await pool.query(...)` to the response, as it already did for `result.rows`.
+- `array-repeated-membership` also reports `indexOf()` used only as a membership test (`!== -1`, `>= 0`, `< 0` and similar) on a reused array inside a loop.
+- `json-stringify-in-loop` treats a value passed to a bare `write(...)` or `push(...)` sink, such as a writer callback, as per-item output and no longer reports it.
+- Reliability rule `floating-promise` now reports a promise dropped inside a plain `forEach` callback of an async function or request handler, such as `emails.forEach((email) => { sendWelcomeEmail(email); })`.
+- Reliability rule `react-state-mutated-in-place` now follows an element looked up with `find`, `findLast`, `at` or an index (`const row = rows.find(...); row.count += 1; setRows(rows)`) and an in-place `sort`, `reverse`, `fill` or `copyWithin` handed straight to the setter (`setTags(tags.sort())`).
+- Maintainability rule `dependency-cycle` now treats imports read in a top-level `try` or `finally` block, or in the body of a plain immediately invoked function such as `export const config = (() => ...)()`, as read at load time, so the cycles they close are reported. Reads in a `catch` block, an async or generator function, or a function called later stay deferred.
+- Maintainability rule `unused-export` counts only the destructured names of `const { a, b: c } = await import('./m')` as used, so the module's other exports are reported. A rest element, a computed key or a `default` key still uses the whole module.
+- Maintainability rule `unused-import` reports an import whose every other occurrence is a property or member name, or a read of a parameter, local, catch binding or loop variable with the same name. Uses in type positions still count, and so do decorators and computed member names, which run outside the parameter scope of the method they belong to (`@Guard() run(Guard: string)`, `[key](key: number)`, `build(@Inject(token) first, token)`).
+- Maintainability rule `unused-local-variable` reports a local whose name otherwise appears only as a property or member name, such as `const total = 0;` beside `order.total`.
+- `next-server-fetch-waterfall` follows `const body = await response.json()` between requests, `fetch(...).then(...)` and `(await fetch(...)).json()`, read-only `cache`, `next` and `headers` options, and template-literal URLs that read no value the page computed. It also finds App Router pages of a Next package nested in a monorepo, which it previously skipped.
+- `react-index-as-key` reports keys built only from the map index, such as `` `row-${index}` ``, `'row-' + index`, `String(index)` and `index.toString()`.
+- `react-inline-object-in-jsx-prop` also reports inline array literals and inline functions passed to a `memo()` component.
+- `dom-layout-thrashing` reports layout reads mixed with DOM writes inside `forEach` callbacks over arrays and NodeLists, as it already did for loops.
+- `dom-listener-without-cleanup` accepts the shorthand `{ signal }` option and no longer reports those listeners.
+- `vue-watch-missing-cleanup` reports an Options API `mounted` hook in `defineComponent` that starts a global listener, interval or socket with no `beforeUnmount` or `unmounted` hook.
+- `reduce-copy-accumulator` is contextual when it reduces over a parameter and every resolved caller in the project passes an array literal of at most 16 items, such as `generateOptionsData(frame, ['include', 'fields'])`.

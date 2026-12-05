@@ -2,7 +2,7 @@
 
 The self-scan config excludes tests, benchmarks, examples and installed packages. To audit the baseline, match the fingerprints with an unfiltered report from the same config, then check each export across production code, tests, scripts, benchmarks, integrations and documented package entry points.
 
-The audit matched 31 unused-export fingerprints covering 35 bindings. Each has a consumer or enforces a compile-time assertion, so all fingerprints remain in the baseline.
+The audit matched 34 unused-export fingerprints covering 38 bindings. Each has a consumer or enforces a compile-time assertion, so all fingerprints remain in the baseline.
 
 The following exports have consumers in scopes the self-scan excludes. Paths in the second column are representative.
 
@@ -13,6 +13,7 @@ The following exports have consumers in scopes the self-scan excludes. Paths in 
 | `applyChangesToText` in `lib/maintainability/cli/apply-fix.ts`               | `test/maintainability/cli/site-fix.test.ts`                               |
 | `parseChangedRanges`                                                         | `test/shared/changed-lines.test.ts`                                       |
 | `examples` in `lib/maintainability/examples.ts`                              | `test/maintainability/docs-sync.test.ts`                                  |
+| `relativeName` in `lib/maintainability/project.ts`                           | `test/maintainability/architecture/data-access.test.ts`                   |
 | `duplicateRule`                                                              | `test/maintainability/polyglot-duplicates.test.ts`                        |
 | `testWriteContext`                                                           | `test/performance/analysis/review-context.test.ts`                        |
 | `notifyEditor` from `lib/performance/cli/editor-signal.ts`                   | `test/performance/cli/editor-signal.test.ts`                              |
@@ -35,6 +36,7 @@ The following exports have consumers in scopes the self-scan excludes. Paths in 
 | `resetCoverageNotes`                                                         | `test/shared/reporting/coverage-notes.test.ts`                            |
 | `registeredRuleIds` from `lib/shared/reporting/pillars.ts`                   | `test/shared/explain.test.ts`                                             |
 | `recommendedHeapMegabytes`, `userSetHeapLimit`                               | `test/shared/check-failures.test.ts`                                      |
+| `parseSentryDsn`, `buildEnvelope` from `lib/shared/system/sentry.ts`         | `test/shared/sentry.test.ts`                                              |
 
 `TypeScriptCheckerMatches` and `TypeScriptProgramMatches` in `lib/shared/types.ts` are compile-time assertions that keep the bundled TypeScript interfaces compatible with the shared adapters.
 

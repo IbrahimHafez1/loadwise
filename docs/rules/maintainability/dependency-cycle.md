@@ -10,7 +10,7 @@ fixable: inline
 
 ## What it flags
 
-An eager internal dependency path returns to its starting module. One ordered example path is shown per strongly connected component. Deferred loads can still be checked against folder boundaries.
+An eager internal dependency path returns to its starting module. One ordered example path is shown per strongly connected component. An import read in a top-level `try` or `finally` block, or in the body of a plain function called immediately, runs at load time and counts as eager. Reads in a `catch` block, an async or generator function, or a function called later are deferred. Deferred loads can still be checked against folder boundaries.
 
 ## Inline fix
 

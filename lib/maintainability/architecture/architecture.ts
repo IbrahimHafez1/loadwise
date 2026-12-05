@@ -4,11 +4,13 @@ import { nestForwardReferences } from './architecture-nest.js';
 import { childBuffer, bufferChildren } from '../quality/child-buffer.js';
 import { hasModifier } from '../quality/modifiers.js';
 import type {
+  ArrowFunction,
   CallExpression,
   CompilerOptions,
   ExportDeclaration,
   Expression,
   ExpressionWithTypeArguments,
+  FunctionExpression,
   Identifier,
   ImportClause,
   HasDecorators,
@@ -208,7 +210,19 @@ function metadataTypes(node: Node): readonly (TypeNode | undefined)[] {
     : [node.type];
 }
 
+// `(() => { ... })()` and `(function () { ... })()` run their body while the enclosing code runs. An
+// async or generator body may pause before reading anything, so only plain functions count.
+function immediatelyInvoked(node: Node): node is ArrowFunction | FunctionExpression {
+  if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
+  if (node.asteriskToken || hasModifier(node, ts.SyntaxKind.AsyncKeyword)) return false;
+  let callee: Node = node;
+  while (ts.isParenthesizedExpression(callee.parent)) callee = callee.parent;
+  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee && !callee.parent.questionDotToken;
+}
+
 function alwaysEvaluatedChild(node: Node, child: Node): boolean {
+  // A try block and its finally block always start; only the catch clause is conditional.
+  if (ts.isTryStatement(node)) return child === node.tryBlock || child === node.finallyBlock;
   if (
     ts.isIfStatement(node) ||
     ts.isSwitchStatement(node) ||
@@ -221,7 +235,7 @@ function alwaysEvaluatedChild(node: Node, child: Node): boolean {
     return child === node.expression;
   if (ts.isPropertyDeclaration(node))
     return child !== node.initializer || hasModifier(node, ts.SyntaxKind.StaticKeyword);
-  if (ts.isFunctionLike(node)) return ts.isDecorator(child);
+  if (ts.isFunctionLike(node)) return ts.isDecorator(child) || (immediatelyInvoked(node) && child === node.body);
   if (ts.isForStatement(node)) return child === node.initializer || child === node.condition;
   if (ts.isConditionalExpression(node)) return child === node.condition;
   return ts.isBinaryExpression(node) && child === node.left;

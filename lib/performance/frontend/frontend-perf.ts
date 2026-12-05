@@ -12,12 +12,19 @@
 // Every rule rests on where a name comes from (its import), never on the name alone.
 import { ts } from '../engine/compiler.js';
 import { effectCleanup, effectDisposes, releases, type EffectCleanup } from './effect-cleanup.js';
-import { angularTeardown, subscriptionField, thisField, type AngularTeardown } from './angular-teardown.js';
+import { angularTeardown, subscriptionField } from './angular-teardown.js';
 import { inZonelessAngularApp } from './angular-bootstrap.js';
 import { isTestSource } from '../analysis/review-context.js';
-import { declaredInPackage, initializerOf, packageOf, propertyName } from '../schema/ts-helpers.js';
+import { initializerOf, propertyName } from '../schema/ts-helpers.js';
 import { checkComponentInComponent, checkNgForTrackBy, isFunctionNode } from './frontend-render-perf.js';
-import { checkAddEventListener, checkHeavyBarrelImport, checkLayoutThrashing, isLoop } from './frontend-dom-perf.js';
+import { returnedExpressions, unmanagedSubscription } from './rxjs-subscriptions.js';
+import {
+  checkAddEventListener,
+  checkForEachLayoutThrashing,
+  checkHeavyBarrelImport,
+  checkLayoutThrashing,
+  isLoop,
+} from './frontend-dom-perf.js';
 import {
   ANGULAR_MODULES,
   REACT_MODULES,
@@ -32,52 +39,23 @@ import {
   walkSkippingFunctions,
 } from './frontend-helpers.js';
 import type {
-  ArrowFunction,
   CallExpression,
   ClassDeclaration,
   Decorator,
   Expression,
-  FunctionExpression,
   JsxAttributeLike,
   JsxOpeningLikeElement,
   JsxTagNameExpression,
   Node,
   NewExpression,
+  ObjectLiteralElementLike,
   ObjectLiteralExpression,
   SourceFile,
 } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 
-const RXJS_OPERATOR_MODULES = ['rxjs', 'rxjs/operators', '@angular/core/rxjs-interop'];
-
 const DEFINITE_LEAK_CONSTRUCTORS = new Set(['WebSocket', 'EventSource']);
 const OBSERVER_CONSTRUCTORS = new Set(['ResizeObserver', 'IntersectionObserver', 'MutationObserver']);
-const ENDLESS_RXJS_CREATORS = new Set(['interval', 'fromEvent', 'fromEventPattern']);
-const COMPLETING_OPERATORS = new Set([
-  'takeUntil',
-  'takeUntilDestroyed',
-  'take',
-  'takeWhile',
-  'first',
-  'single',
-  'elementAt',
-]);
-const FLATTENING_OPERATORS = new Set([
-  'concatAll',
-  'concatMap',
-  'concatMapTo',
-  'exhaust',
-  'exhaustAll',
-  'exhaustMap',
-  'mergeAll',
-  'mergeMap',
-  'mergeMapTo',
-  'switchAll',
-  'switchMap',
-  'switchMapTo',
-]);
-const ENDLESS_PACKAGES = ['@ngrx/store', '@angular/forms'];
-const COMPLETING_PACKAGES = ['@angular/common'];
 
 const SUBSCRIBE_MAY_COMPLETE_REASON =
   'The source may complete on its own (route params, single-emission or finite observables); dismiss if it does.';
@@ -91,128 +69,10 @@ const OBSERVER_REASON =
 const ON_PUSH_REASON =
   'OnPush skips checks for @Input objects that are mutated in place, so confirm the inputs are immutable or signal-driven first; zoneless apps do not need it.';
 
-type SubscriptionKind = 'endless' | 'unknown';
-type OperatorEffect = 'complete' | 'flatten';
 interface Leak {
   label: string;
   release: string;
   reason?: string;
-}
-
-// --- RxJS subscriptions
-// -------------------------------------------------------------------------------------
-
-// Keep the lifetime effects in pipeline order, including across separate pipe() calls.
-function unwrapPipes(
-  expression: Expression,
-  checker: CheckerAdapter,
-  teardown?: AngularTeardown,
-): { source: Expression; effects: OperatorEffect[] } {
-  const effects: OperatorEffect[] = [];
-  let source = ts.skipOuterExpressions(expression);
-  while (ts.isCallExpression(source) && ts.isPropertyAccessExpression(source.expression)) {
-    const method = source.expression.name.text;
-    if (method === 'pipe') effects.unshift(...operatorEffects(source.arguments, checker, teardown));
-    else if (method !== 'asObservable') break;
-    source = ts.skipOuterExpressions(source.expression.expression);
-  }
-  return { source, effects };
-}
-
-function operatorEffects(
-  pipeArguments: readonly Expression[],
-  checker: CheckerAdapter,
-  teardown?: AngularTeardown,
-): OperatorEffect[] {
-  const effects: OperatorEffect[] = [];
-  for (const argument of pipeArguments) {
-    const operator = ts.skipOuterExpressions(argument);
-    if (!ts.isCallExpression(operator)) continue;
-    const name = importedName(operator.expression, checker, RXJS_OPERATOR_MODULES);
-    if (!name) continue;
-    if (name === 'takeUntil' && teardown) {
-      const notifier = thisField(operator.arguments[0]);
-      if (notifier && teardown.ownedNotifiers.has(notifier) && !teardown.notifiers.has(notifier)) continue;
-    }
-    // RxJS implements a nonpositive takeLast count as an immediately completing stream.
-    if (COMPLETING_OPERATORS.has(name) || (name === 'takeLast' && isNonpositiveCount(operator.arguments[0]))) {
-      effects.push('complete');
-    } else if (FLATTENING_OPERATORS.has(name) && !hasFiniteInnerStream(name, operator, checker)) {
-      effects.push('flatten');
-    }
-  }
-  return effects;
-}
-
-function hasFiniteInnerStream(name: string, operator: CallExpression, checker: CheckerAdapter): boolean {
-  const argument = operator.arguments[0] && ts.skipOuterExpressions(operator.arguments[0]);
-  if (!argument) return false;
-  if (name.endsWith('MapTo')) return isFiniteRxjsSource(argument, checker);
-  if (!name.endsWith('Map') || (!ts.isArrowFunction(argument) && !ts.isFunctionExpression(argument))) {
-    return false;
-  }
-  const returned = returnedExpressions(argument);
-  return returned.length > 0 && returned.every((value) => isFiniteRxjsSource(value, checker));
-}
-
-function isFiniteRxjsSource(value: Expression, checker: CheckerAdapter): boolean {
-  if (ts.isCallExpression(value)) return importedName(value.expression, checker, ['rxjs']) === 'of';
-  return importedName(value, checker, ['rxjs']) === 'EMPTY';
-}
-
-function isNonpositiveCount(argument: Expression | undefined): boolean {
-  if (!argument) return false;
-  const count = ts.skipOuterExpressions(argument);
-  if (ts.isNumericLiteral(count)) return Number(count.text) === 0;
-  return (
-    ts.isPrefixUnaryExpression(count) &&
-    count.operator === ts.SyntaxKind.MinusToken &&
-    ts.isNumericLiteral(count.operand)
-  );
-}
-
-function isRxjsSubject(source: Expression, checker: CheckerAdapter) {
-  const symbol = checker.getTypeAtLocation(source).getSymbol();
-  if (!symbol || !symbol.name.endsWith('Subject')) return false;
-  return (symbol.declarations ?? []).every((declaration: Node) => packageOf(declaration) === 'rxjs');
-}
-
-function isEndlessCreator(callee: Expression, checker: CheckerAdapter): boolean {
-  const name = importedName(callee, checker, ['rxjs']);
-  return name !== undefined && ENDLESS_RXJS_CREATORS.has(name);
-}
-
-// 'completing' sources finish after one response (HttpClient); 'endless' ones keep emitting until
-// unsubscribed.
-function classifySource(source: Expression, checker: CheckerAdapter): 'completing' | SubscriptionKind {
-  if (ts.isCallExpression(source)) {
-    if (isEndlessCreator(source.expression, checker)) return 'endless';
-    if (declaredInPackage(source.expression, checker, COMPLETING_PACKAGES)) return 'completing';
-    if (declaredInPackage(source.expression, checker, ENDLESS_PACKAGES)) return 'endless';
-    return 'unknown';
-  }
-  if (isRxjsSubject(source, checker) || declaredInPackage(source, checker, ENDLESS_PACKAGES)) return 'endless';
-  return 'unknown';
-}
-
-// undefined: not an RxJS subscription, or one that ends on its own. Otherwise 'endless' or
-// 'unknown'.
-function unmanagedSubscription(
-  call: CallExpression,
-  checker: CheckerAdapter,
-  teardown?: AngularTeardown,
-): SubscriptionKind | undefined {
-  const callee = ts.skipOuterExpressions(call.expression);
-  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'subscribe') return;
-  if (!declaredInPackage(callee, checker, ['rxjs'])) return;
-  const { source, effects } = unwrapPipes(callee.expression, checker, teardown);
-  let kind = classifySource(source, checker);
-  for (const effect of effects) {
-    if (effect === 'complete') kind = 'completing';
-    // Completing the outer stream can leave an active inner subscription.
-    else if (kind === 'completing') kind = 'unknown';
-  }
-  return kind === 'completing' ? undefined : kind;
 }
 
 // --- React
@@ -389,16 +249,6 @@ function isStaticList(call: CallExpression, checker: CheckerAdapter): boolean {
   return initializer !== undefined && ts.isArrayLiteralExpression(ts.skipOuterExpressions(initializer));
 }
 
-// The expressions a callback returns, which are the list items it renders.
-function returnedExpressions(callback: ArrowFunction | FunctionExpression): Expression[] {
-  if (!ts.isBlock(callback.body)) return [ts.skipOuterExpressions(callback.body)];
-  const returned: Expression[] = [];
-  walkSkippingFunctions(callback.body, (node: Node) => {
-    if (ts.isReturnStatement(node) && node.expression) returned.push(ts.skipOuterExpressions(node.expression));
-  });
-  return returned;
-}
-
 function jsxAttributesOf(element: Expression): readonly JsxAttributeLike[] {
   if (ts.isJsxSelfClosingElement(element)) return element.attributes.properties;
   return ts.isJsxElement(element) ? element.openingElement.attributes.properties : [];
@@ -411,8 +261,32 @@ function indexKeyAttribute(element: Expression, indexName: string): JsxAttribute
     const value = attribute.initializer;
     const expression =
       value && ts.isJsxExpression(value) && value.expression && ts.skipOuterExpressions(value.expression);
-    return Boolean(expression && ts.isIdentifier(expression) && expression.text === indexName);
+    return Boolean(expression && isIndexDerived(expression, indexName));
   });
+}
+
+// `i`, `` `row-${i}` ``, `'row-' + i`, `String(i)` or `i.toString()`: a key that changes with the position alone.
+function isIndexDerived(expression: Expression, indexName: string): boolean {
+  const target = ts.skipOuterExpressions(expression);
+  if (ts.isIdentifier(target)) return target.text === indexName;
+  if (ts.isTemplateExpression(target))
+    return target.templateSpans.every((span) => isIndexDerived(span.expression, indexName));
+  if (ts.isBinaryExpression(target) && target.operatorToken.kind === ts.SyntaxKind.PlusToken) {
+    const parts = [target.left, target.right].map((part) => ts.skipOuterExpressions(part));
+    const literal = parts.find(ts.isStringLiteralLike);
+    const other = parts.find((part) => part !== literal);
+    return literal !== undefined && other !== undefined && isIndexDerived(other, indexName);
+  }
+  if (!ts.isCallExpression(target)) return false;
+  const callee = ts.skipOuterExpressions(target.expression);
+  if (ts.isIdentifier(callee) && callee.text === 'String' && target.arguments.length === 1)
+    return isIndexDerived(target.arguments[0], indexName);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    callee.name.text === 'toString' &&
+    target.arguments.length === 0 &&
+    isIndexDerived(callee.expression, indexName)
+  );
 }
 
 function checkReactIndexKey(call: CallExpression, context: PerformanceRuleContext) {
@@ -457,14 +331,37 @@ function checkInlineObjectProps(element: JsxOpeningLikeElement, context: Perform
     const value = ts.isJsxAttribute(attribute) && attribute.initializer;
     const expression =
       value && ts.isJsxExpression(value) && value.expression && ts.skipOuterExpressions(value.expression);
-    if (!expression || !ts.isObjectLiteralExpression(expression)) continue;
+    const literal = expression && inlineLiteralKind(expression);
+    if (!literal) continue;
     context.report(
       attribute,
       'react-inline-object-in-jsx-prop',
-      `Passing an inline object literal to \`<${tagName.text} ${attribute.name.getText()}={{ ... }}>\` creates a new reference on every render, defeating the \`memo()\` wrapper of the child. Hoist static objects to module scope or memoise with \`useMemo\`.`,
+      `Passing an inline ${literal.label} to \`<${tagName.text} ${attribute.name.getText()}={${literal.shape}}>\` creates a new reference on every render, defeating the \`memo()\` wrapper of the child. ${literal.advice}`,
       INLINE_OBJECT_REASON,
     );
   }
+}
+
+// Object and array literals and inline functions are all new references on every render.
+function inlineLiteralKind(expression: Expression): { label: string; shape: string; advice: string } | undefined {
+  if (ts.isObjectLiteralExpression(expression))
+    return {
+      label: 'object literal',
+      shape: '{ ... }',
+      advice: 'Hoist static objects to module scope or memoise with `useMemo`.',
+    };
+  if (ts.isArrayLiteralExpression(expression))
+    return {
+      label: 'array literal',
+      shape: '[ ... ]',
+      advice: 'Hoist static arrays to module scope or memoise with `useMemo`.',
+    };
+  if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression))
+    return {
+      label: 'function',
+      shape: '() => ...',
+      advice: 'Wrap the callback in `useCallback` or hoist it out of the component.',
+    };
 }
 
 // --- Angular
@@ -579,6 +476,38 @@ function checkVueMounted(call: CallExpression, context: PerformanceRuleContext) 
   );
 }
 
+const VUE_OPTIONS_TEARDOWN_HOOKS = new Set(['beforeUnmount', 'unmounted', 'beforeDestroy', 'destroyed']);
+
+function optionsHookBody(property: ObjectLiteralElementLike): Node | undefined {
+  if (ts.isMethodDeclaration(property)) return property.body;
+  if (!ts.isPropertyAssignment(property)) return;
+  const value = ts.skipOuterExpressions(property.initializer);
+  return ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? value.body : undefined;
+}
+
+// Options API: `defineComponent({ mounted() { ... } })` with no unmount hook that could release what it started.
+function checkVueOptionsMounted(call: CallExpression, context: PerformanceRuleContext) {
+  if (!isVueImport(call.expression, context.checker, 'defineComponent')) return;
+  const options = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
+  if (!options || !ts.isObjectLiteralExpression(options)) return;
+  const mounted = options.properties.find((property) => propertyName(property) === 'mounted');
+  const body = mounted && optionsHookBody(mounted);
+  if (!mounted || !body) return;
+  const releases = options.properties.some((property) => {
+    const hookBody = VUE_OPTIONS_TEARDOWN_HOOKS.has(propertyName(property) ?? '') && optionsHookBody(property);
+    return hookBody && !(ts.isBlock(hookBody) && hookBody.statements.every(ts.isEmptyStatement));
+  });
+  if (releases) return;
+  const leak = vueLeakInCallback(body, context.checker);
+  if (!leak) return;
+  context.report(
+    mounted,
+    'vue-watch-missing-cleanup',
+    `\`mounted\` registers \`${leak.label}\` without a \`beforeUnmount\` or \`unmounted\` hook, leaking resources when the Vue component unmounts. Release it in \`beforeUnmount\`.`,
+    leak.reason,
+  );
+}
+
 function hasKeyProperty(propsArgument: Expression): boolean {
   const props = ts.skipOuterExpressions(propsArgument);
   if (!ts.isObjectLiteralExpression(props)) return false;
@@ -626,8 +555,10 @@ function checkCall(call: CallExpression, context: PerformanceRuleContext) {
   checkReactEffect(call, context);
   checkReactIndexKey(call, context);
   checkVueMounted(call, context);
+  checkVueOptionsMounted(call, context);
   checkVueListKey(call, context);
   checkAddEventListener(call, context);
+  checkForEachLayoutThrashing(call, context);
 }
 
 function checkFrontendNode(node: Node, context: PerformanceRuleContext) {

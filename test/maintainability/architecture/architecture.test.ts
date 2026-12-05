@@ -66,6 +66,27 @@ test('eager selector loads close cycles while conditional branch loads remain de
   }
 });
 
+test('top-level try blocks and immediately invoked functions read imports at load time', () => {
+  for (const source of [
+    "import { b } from './b';\ntry { b.start(); } catch {}",
+    "import { b } from './b';\ntry {} finally { b.start(); }",
+    "import { b } from './b';\nexport const config = (() => b.start())();",
+    "import { b } from './b';\nexport const config = (function () { return b.start(); })();",
+  ]) {
+    const { findings } = fixture({ 'a.ts': source, 'b.ts': "import { a } from './a';\nexport const b = a;" });
+    assert.equal(findings[0]?.ruleId, 'dependency-cycle', source);
+  }
+  for (const source of [
+    "import { b } from './b';\ntry {} catch { b.start(); }",
+    "import { b } from './b';\nexport function run() { try { b.start(); } catch {} }",
+    "import { b } from './b';\nvoid (async () => { await ready; b.start(); })();",
+    "import { b } from './b';\nexport const later = () => b.start();",
+  ]) {
+    const { findings } = fixture({ 'a.ts': source, 'b.ts': "import { a } from './a';\nexport const b = a;" });
+    assert.equal(findings.length, 0, source);
+  }
+});
+
 test('cycles contain actual edges in deterministic witness order', () => {
   const sources = {
     'a.ts': "export * from './c';",

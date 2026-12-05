@@ -236,6 +236,7 @@ export function checkMembership(call: MethodCall, context: PerformanceRuleContex
   if (call.arguments.length !== 1 || ts.isSpreadElement(call.arguments[0])) return;
   const owner = reusableArrayOwner(call, context.checker);
   if (!owner) return;
+  const method = call.expression.name.text;
   const input = iterationInput(owner);
   let reason: string | undefined;
   if (
@@ -262,8 +263,7 @@ export function checkMembership(call: MethodCall, context: PerformanceRuleContex
         return method.parameters.some((parameter) => parameter === collectionDeclaration);
       })
     ) {
-      reason =
-        'This public method receives both collections from its callers. Check how many keys they request; building a Set for a single lookup can cost more than includes().';
+      reason = `This public method receives both collections from its callers. Check how many keys they request; building a Set for a single lookup can cost more than ${method}().`;
     }
   }
   if (
@@ -290,8 +290,8 @@ export function checkMembership(call: MethodCall, context: PerformanceRuleContex
     call.expression.name,
     'array-repeated-membership',
     copiedFromSet(call.expression.expression, context.checker)
-      ? 'This array was copied from a Set and is then searched with includes() repeatedly, scanning it each time. Keep the original Set and call `set.has(value)`; keep the array only where order matters.'
-      : 'Each includes() can rescan this array, so many lookups cost quadratic time. Build `const lookup = new Set(values)` once outside the iteration and call `lookup.has(value)` if membership is stable.',
+      ? `This array was copied from a Set and is then searched with ${method}() repeatedly, scanning it each time. Keep the original Set and call \`set.has(value)\`; keep the array only where order matters.`
+      : `Each ${method}() can rescan this array, so many lookups cost quadratic time. Build \`const lookup = new Set(values)\` once outside the iteration and call \`lookup.has(value)\` if membership is stable.`,
     reason,
   );
 }

@@ -3,6 +3,7 @@
 import { ts } from '../engine/compiler.js';
 import { isProvenFastifyReceiver } from './fastify-receivers.js';
 import type {
+  BindingName,
   CallExpression,
   Expression,
   FunctionLikeDeclaration,
@@ -513,14 +514,25 @@ function followsResponse(
     }
     if (ts.isVariableDeclaration(parent) && parent.initializer === current) {
       return (
-        ts.isIdentifier(parent.name) &&
         depth < MAX_ALIAS_DEPTH &&
-        usesReachResponse(parent.name, handler, sendsReturnValue, depth)
+        boundAliases(parent.name).some((alias) => usesReachResponse(alias, handler, sendsReturnValue, depth))
       );
     }
     return false;
   }
   return false;
+}
+
+// The locals that carry the value on: the name itself, or the fields of `const { rows } = result`
+// as `result.rows` would. Array patterns pick single elements, so they narrow the value.
+function boundAliases(name: BindingName): Identifier[] {
+  if (ts.isIdentifier(name)) return [name];
+  if (!ts.isObjectBindingPattern(name)) return [];
+  return name.elements.flatMap((element) => {
+    const property = element.propertyName ?? element.name;
+    if (!ts.isIdentifier(element.name) || !ts.isIdentifier(property) || NARROWING_MEMBERS.has(property.text)) return [];
+    return [element.name];
+  });
 }
 
 function usesReachResponse(

@@ -235,3 +235,31 @@ test('a reduce over the properties of a JSON Schema object is contextual, while 
     [11, false],
   ]);
 });
+
+test('a reducer over a parameter is contextual only when every project caller passes a short array literal', () => {
+  const files = {
+    'callers.ts': [
+      "import { optionKeys, pickKeys } from './main';",
+      "export const posts = optionKeys({}, ['include', 'fields', 'formats']);",
+      "export const pages = optionKeys({}, ['include']);",
+      "export const fixed = pickKeys(['a', 'b']);",
+      'export function fromRequest(names: string[]) { return pickKeys(names); }',
+    ].join('\n'),
+  };
+  const source = [
+    'export function optionKeys(frame: Record<string, unknown>, options: string[]) {',
+    '  return options.reduce((memo, option) => ({ ...memo, [option]: frame[option] }), {});',
+    '}',
+    'export function pickKeys(names: string[]) {',
+    '  return names.reduce((memo, name) => ({ ...memo, [name]: true }), {});',
+    '}',
+    'export function uncalledKeys(names: string[]) {',
+    '  return names.reduce((memo, name) => ({ ...memo, [name]: true }), {});',
+    '}',
+  ].join('\n');
+  assert.deepEqual(reducerContexts(source, files), [
+    [2, true],
+    [5, false],
+    [8, false],
+  ]);
+});

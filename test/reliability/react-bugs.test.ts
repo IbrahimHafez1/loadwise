@@ -240,6 +240,29 @@ test('react-state-mutated-in-place sees compound writes, collections, aliases an
   assert.deepEqual(ruleIds(view('[1].forEach((value) => items.push(value)); setItems(items);')), flagged);
 });
 
+test('react-state-mutated-in-place follows looked-up elements and in-place sorts handed to the setter', () => {
+  const view = (statements: string) => `${reactImport}export function View() {
+    const [rows, setRows] = useState<{ id: number; count: number }[]>([]);
+    const [tags, setTags] = useState<string[]>([]);
+    function update(id: number) {
+      ${statements}
+    }
+    return null;
+  }`;
+  const flagged = ['react-state-mutated-in-place'];
+  const found = 'const row = rows.find((entry) => entry.id === id); if (!row) return; row.count += 1;';
+  assert.deepEqual(ruleIds(view(`${found} setRows(rows);`)), flagged);
+  assert.deepEqual(ruleIds(view('const row = rows[0]; row.count = id; setRows(rows);')), flagged);
+  assert.deepEqual(ruleIds(view('const last = rows.at(-1); if (last) last.count++; setRows(rows);')), flagged);
+  assert.deepEqual(ruleIds(view('setTags(tags.sort());')), flagged);
+  assert.deepEqual(ruleIds(view('setTags(tags.reverse());')), flagged);
+  assert.deepEqual(ruleIds(view(`${found} setRows([...rows]);`)), []);
+  assert.deepEqual(ruleIds(view('const row = { ...rows[0] }; row.count = id; setRows(rows);')), []);
+  assert.deepEqual(ruleIds(view('setTags([...tags].sort());')), []);
+  assert.deepEqual(ruleIds(view('setTags(tags.toSorted());')), []);
+  assert.deepEqual(ruleIds(view('setTags(tags.slice().reverse());')), []);
+});
+
 test('react-list-missing-key resolves named callbacks, array unions and JavaScript files', () => {
   const named = `const renderRow = (row: string) => <li>{row}</li>;
     export const List = ({ rows }: { rows: string[] }) => <ul>{rows.map(renderRow)}</ul>;`;

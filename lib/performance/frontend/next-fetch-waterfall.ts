@@ -1,39 +1,108 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { ts } from '../engine/compiler.js';
 import { isUnshadowedGlobal, staticPropertyName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import {
-  hasUseClientDirective,
-  packageUsesNext,
-  workspaceScopedPath,
-} from '../../shared/analysis/execution-context.js';
+import { hasUseClientDirective, packageUsesNext } from '../../shared/analysis/execution-context.js';
 import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
-import type { Block, CallExpression, Expression, SourceFile, Statement } from 'typescript';
+import type { Block, CallExpression, Expression, Node, SourceFile, Statement } from 'typescript';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
 interface FetchRead {
   call: CallExpression;
   url: string;
+  response: Node;
 }
 
-function awaitedGet(statement: Statement, checker: CheckerAdapter): FetchRead | undefined {
+// Options that only tune caching or how the response is read; anything else (a body, a dynamic method) may make
+// the request a write or tie it to the previous one.
+const READ_ONLY_OPTIONS = new Set(['cache', 'next', 'headers']);
+const BODY_READERS = new Set(['json', 'text']);
+const APP_ROUTER_PAGE = /^(?:src\/)?app\/(?:.*\/)?page\.[cm]?[jt]sx?$/i;
+const PAGE_FILE_NAME = /\/page\.[cm]?[jt]sx?$/i;
+
+const ABSOLUTE_URL = /^https?:\/\//i;
+
+// A GET whose URL is absolute: a string literal, or a template that is not built from a value this page computed
+// and either starts with `http(s)://` or starts with a substitution (a configured base URL).
+function readUrl(expression: Expression | undefined): string | undefined {
+  const url = unwrapExpression(expression);
+  if (!url) return;
+  if (ts.isStringLiteralLike(url)) return ABSOLUTE_URL.test(url.text) ? url.text : undefined;
+  if (!ts.isTemplateExpression(url)) return;
+  return ABSOLUTE_URL.test(url.head.text) || url.head.text === '' ? url.getText() : undefined;
+}
+
+function isGetOptions(expression: Expression | undefined): boolean {
+  const options = unwrapExpression(expression);
+  if (!options) return true;
+  if (!ts.isObjectLiteralExpression(options)) return false;
+  return options.properties.every((property) => {
+    if (!ts.isPropertyAssignment(property)) return false;
+    const name = staticPropertyName(property.name);
+    if (name === 'method') {
+      const value = unwrapExpression(property.initializer);
+      return ts.isStringLiteralLike(value) && value.text === 'GET';
+    }
+    return name !== undefined && READ_ONLY_OPTIONS.has(name);
+  });
+}
+
+// `fetch(url)`, `fetch(url).then(...)` or `(await fetch(url)).json()`: the fetch call the statement waits on.
+function awaitedFetch(expression: Expression, checker: CheckerAdapter): CallExpression | undefined {
+  const call = unwrapExpression(expression);
+  if (!ts.isCallExpression(call)) return;
+  if (isUnshadowedGlobal(unwrapExpression(call.expression), 'fetch', checker)) return call;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee)) return;
+  const receiver = unwrapExpression(callee.expression);
+  if (callee.name.text === 'then') return awaitedFetch(receiver, checker);
+  if (BODY_READERS.has(callee.name.text) && ts.isAwaitExpression(receiver))
+    return awaitedFetch(receiver.expression, checker);
+}
+
+// True when an argument reads a value declared inside the page body, so the request may need an earlier result.
+function readsPageLocal(call: CallExpression, body: Block, checker: CheckerAdapter): boolean {
+  let reads = false;
+  const visit = (node: Node): void => {
+    if (reads) return;
+    const parent = node.parent;
+    const isPropertyName =
+      (ts.isPropertyAssignment(parent) || ts.isPropertyAccessExpression(parent)) && parent.name === node;
+    if (ts.isIdentifier(node) && !isPropertyName) {
+      const declarations = checker.getSymbolAtLocation(node)?.declarations ?? [];
+      reads = declarations.some((declaration) => declaration.pos >= body.pos && declaration.end <= body.end);
+    }
+    ts.forEachChild(node, visit);
+  };
+  call.arguments.forEach(visit);
+  return reads;
+}
+
+function awaitedGet(statement: Statement, body: Block, checker: CheckerAdapter): FetchRead | undefined {
   if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return;
   const [binding] = statement.declarationList.declarations;
   if (!ts.isIdentifier(binding.name)) return;
   const awaited = unwrapExpression(binding.initializer);
   if (!awaited || !ts.isAwaitExpression(awaited)) return;
+  const call = awaitedFetch(awaited.expression, checker);
+  if (!call || call.arguments.length > 2 || !isGetOptions(call.arguments[1])) return;
+  const url = readUrl(call.arguments[0]);
+  if (!url || readsPageLocal(call, body, checker)) return;
+  return { call, url, response: binding };
+}
+
+// `const body = await response.json()` on the previous response only reads it, so the next request is still
+// independent of everything but that response.
+function readsPreviousBody(statement: Statement, previous: FetchRead, checker: CheckerAdapter): boolean {
+  if (!ts.isVariableStatement(statement) || statement.declarationList.declarations.length !== 1) return false;
+  const awaited = unwrapExpression(statement.declarationList.declarations[0].initializer);
+  if (!awaited || !ts.isAwaitExpression(awaited)) return false;
   const call = unwrapExpression(awaited.expression);
-  if (!ts.isCallExpression(call) || !isUnshadowedGlobal(unwrapExpression(call.expression), 'fetch', checker)) return;
-  if (call.arguments.length > 2) return;
-  const url = unwrapExpression(call.arguments[0]);
-  if (!url || !ts.isStringLiteralLike(url) || !/^https?:\/\//i.test(url.text)) return;
-  const options = unwrapExpression(call.arguments[1]);
-  if (options) {
-    if (!ts.isObjectLiteralExpression(options) || options.properties.length !== 1) return;
-    const [method] = options.properties;
-    if (!ts.isPropertyAssignment(method) || staticPropertyName(method.name) !== 'method') return;
-    const value = unwrapExpression(method.initializer);
-    if (!ts.isStringLiteralLike(value) || value.text !== 'GET') return;
-  }
-  return { call, url: url.text };
+  if (!ts.isCallExpression(call) || call.arguments.length) return false;
+  const callee = unwrapExpression(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || !BODY_READERS.has(callee.name.text)) return false;
+  const receiver = unwrapExpression(callee.expression);
+  return ts.isIdentifier(receiver) && checker.getSymbolAtLocation(receiver)?.declarations?.[0] === previous.response;
 }
 
 function asyncArrowBody(expression: Expression | undefined): Block | undefined {
@@ -68,19 +137,32 @@ function topLevelConstInitializer(sourceFile: SourceFile, name: string): Express
   }
 }
 
+// Only files named `page.*` get here, so the walk up to the nearest package.json stays uncached and
+// never goes stale when packages move between scans.
+function nearestPackageRoot(directory: string): string | undefined {
+  for (let current = directory; ; current = path.dirname(current)) {
+    if (fs.existsSync(path.join(current, 'package.json'))) return current;
+    if (path.dirname(current) === current) return;
+  }
+}
+
+// The file's path inside its own package, where Next resolves `app/`. Unlike the workspace-scoped
+// path it never carries an enclosing package's folder name, so a monorepo's `apps/web/app` counts.
+function packagePath(fileName: string): string {
+  const resolved = path.resolve(fileName);
+  const root = nearestPackageRoot(path.dirname(resolved));
+  return normalizeSlashes(root ? path.relative(root, resolved) : path.basename(resolved));
+}
+
 function checkNextPageFetches(sourceFile: SourceFile, { checker, report }: PerformanceRuleContext): void {
-  if (!/\/page\.[cm]?[jt]sx?$/i.test(normalizeSlashes(sourceFile.fileName)) || hasUseClientDirective(sourceFile))
-    return;
-  if (
-    !/^(?:src\/)?app\/(?:.*\/)?page\.[cm]?[jt]sx?$/i.test(workspaceScopedPath(sourceFile.fileName)) ||
-    !packageUsesNext(sourceFile.fileName)
-  )
-    return;
+  if (!PAGE_FILE_NAME.test(normalizeSlashes(sourceFile.fileName)) || hasUseClientDirective(sourceFile)) return;
+  if (!APP_ROUTER_PAGE.test(packagePath(sourceFile.fileName)) || !packageUsesNext(sourceFile.fileName)) return;
   const body = defaultAsyncPageBody(sourceFile);
   if (!body) return;
   let previous: FetchRead | undefined;
   for (const statement of body.statements) {
-    const read = awaitedGet(statement, checker);
+    if (previous && readsPreviousBody(statement, previous, checker)) continue;
+    const read = awaitedGet(statement, body, checker);
     if (read && previous && read.url !== previous.url)
       report(
         read.call,

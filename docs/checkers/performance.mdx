@@ -94,7 +94,7 @@ Automatic engine selection also falls back to JavaScript when the optional binar
 - [`react-context-value-recreated`](/rules/performance/react-context-value-recreated) (low): An inline object or array literal in Context.Provider value creates a new reference on every render.
 - [`react-fetch-in-effect-no-abort`](/rules/performance/react-fetch-in-effect-no-abort) (low): A fetch in an effect has no AbortController or cleanup, so dependency changes can race and apply stale results.
 - [`react-index-as-key`](/rules/performance/react-index-as-key) (low): A list item uses the map index as its React key, which breaks reconciliation when items are inserted or reordered.
-- [`react-inline-object-in-jsx-prop`](/rules/performance/react-inline-object-in-jsx-prop) (low): An inline object literal is passed to a memo() component, creating a new reference each render and defeating the memo.
+- [`react-inline-object-in-jsx-prop`](/rules/performance/react-inline-object-in-jsx-prop) (low): An inline object, array or function is passed to a memo() component, creating a new reference each render and defeating the memo.
 - [`react-missing-cleanup`](/rules/performance/react-missing-cleanup) (medium): An effect starts a global listener, interval, socket or endless subscription and returns no cleanup, so it leaks on every remount.
 - [`rebuild-lookup-in-loop`](/rules/performance/rebuild-lookup-in-loop) (high): A Set or Map is rebuilt from the same data on every loop iteration.
 - [`redis-command-in-loop`](/rules/performance/redis-command-in-loop) (high): A per-key Redis command runs once per loop iteration.

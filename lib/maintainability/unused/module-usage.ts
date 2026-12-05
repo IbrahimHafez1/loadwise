@@ -1,11 +1,9 @@
 import path from 'node:path';
 import { isBuiltin } from 'node:module';
 import ts from 'typescript';
-import { declaredName } from '../architecture/architecture.js';
 import { walkNodes } from '../analysis/walk.js';
 import { hasModifier } from '../quality/modifiers.js';
 import {
-  bindingNames,
   isShadowed,
   metaUrlLoad,
   nodeWorkerModule,
@@ -17,11 +15,11 @@ import {
   workerBindingScopes,
 } from './module-usage-dynamic.js';
 import type { UrlModule } from './module-usage-dynamic.js';
+import { declaredExports, signatureExposure } from './module-usage-signatures.js';
 import { recordLocalNamedExportFixes, recordLocalNamedExports } from './module-usage-named-exports.js';
 import type {
   BindingName,
   CallExpression,
-  ClassElement,
   ExportAssignment,
   ExportDeclaration,
   Expression,
@@ -30,7 +28,6 @@ import type {
   NamedExportBindings,
   NewExpression,
   Node,
-  SignatureDeclaration,
   SourceFile,
   Statement,
   StringLiteralLike,
@@ -52,12 +49,6 @@ const nodeShebang = /^#![ \t]*(?:\/[^\s]*\/env[ \t]+(?:-S[ \t]+)?node|\/(?:[^/\s
 // What one file exports, and which names of which resolved project files it uses. Plain data, so a
 // worker thread can send it back. `names: 'all'` means the whole module is used, as with a
 // namespace import or require().
-// A declared export: its exported name and the node that names it.
-interface DeclaredExport {
-  name: string;
-  node: Node;
-}
-
 // A top-level declaration the scan may make private, with what it needs to decide.
 interface PrivateExportCandidate {
   statement: Statement;
@@ -87,112 +78,23 @@ interface ModuleUsageDraft {
   exportEquals: boolean;
 }
 
-function declaredExports(statement: Statement): DeclaredExport[] {
-  if (!hasModifier(statement, ts.SyntaxKind.ExportKeyword)) return [];
-  if (hasModifier(statement, ts.SyntaxKind.DefaultKeyword))
-    return [{ name: 'default', node: declaredName(statement) ?? statement }];
-  if (ts.isVariableStatement(statement))
-    return statement.declarationList.declarations
-      .flatMap((declaration) => bindingNames(declaration.name))
-      .map((name) => ({ name: name.text, node: name }));
-  const name = declaredName(statement);
-  if (name && ts.isIdentifier(name)) return [{ name: name.text, node: name }];
-  return [];
-}
-
-function functionSignature(declaration: SignatureDeclaration): Node[] {
-  return [
-    ...(declaration.typeParameters ?? []),
-    ...declaration.parameters.flatMap((parameter) => (parameter.type ? [parameter.type] : [])),
-    ...(declaration.type ? [declaration.type] : []),
-  ];
-}
-
-function isPrivateMember(member: ClassElement): boolean {
-  return (
-    hasModifier(member, ts.SyntaxKind.PrivateKeyword) || Boolean(member.name && ts.isPrivateIdentifier(member.name))
-  );
-}
-
-function memberSignature(member: ClassElement): Node[] {
-  if (isPrivateMember(member)) return [];
-  if (ts.isFunctionLike(member)) return functionSignature(member);
-  if (!ts.isPropertyDeclaration(member)) return [];
-  return member.type ? [member.type] : [];
-}
-
-// The parts of an exported declaration a consumer sees: its type, its parameter and return types,
-// the public members and base classes of a class. A name used there is part of the export's public
-// contract.
-function signatureParts(statement: Statement): Node[] {
-  if (ts.isInterfaceDeclaration(statement) || ts.isTypeAliasDeclaration(statement)) return [statement];
-  if (ts.isFunctionDeclaration(statement)) return functionSignature(statement);
-  if (ts.isClassDeclaration(statement))
-    return [
-      ...(statement.typeParameters ?? []),
-      ...(statement.heritageClauses ?? []),
-      ...statement.members.flatMap(memberSignature),
-    ];
-  if (!ts.isVariableStatement(statement)) return [];
-  return statement.declarationList.declarations.flatMap((declaration) => {
-    const initializer = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
-    const functionParts = initializer && ts.isFunctionLike(initializer) ? functionSignature(initializer) : [];
-    return [...(declaration.type ? [declaration.type] : []), ...functionParts];
-  });
-}
-
-// A type name, `typeof X`, or any reference inside a base-class expression such as `extends
-// createZodDto(Schema)`.
-function isContractReference(identifier: Identifier): boolean {
-  const parent = identifier.parent;
-  if (ts.isTypeReferenceNode(parent) || ts.isTypeQueryNode(parent) || ts.isExpressionWithTypeArguments(parent))
-    return true;
-  if (ts.isQualifiedName(parent)) return parent.left === identifier;
-  if (ts.isPropertyAccessExpression(parent) && parent.name === identifier) return false;
-  return Boolean(ts.findAncestor(identifier, ts.isHeritageClause));
-}
-
-function declarationSignatures(statement: Statement): { owner: string; parts: Node[] }[] {
-  if (
-    ts.isVariableStatement(statement) &&
-    hasModifier(statement, ts.SyntaxKind.ExportKeyword) &&
-    !hasModifier(statement, ts.SyntaxKind.DefaultKeyword)
-  ) {
-    return statement.declarationList.declarations.flatMap((declaration) => {
-      const initializer = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
-      const functionParts = initializer && ts.isFunctionLike(initializer) ? functionSignature(initializer) : [];
-      const parts = [...(declaration.type ? [declaration.type] : []), ...functionParts];
-      if (parts.length === 0) return [];
-      return bindingNames(declaration.name).map((name) => ({ owner: name.text, parts }));
-    });
+// `const { a, b: c } = await import('./m')` reads only `a` and `b`. Any other shape, a rest
+// element, a computed key or a `default` key (which can stand for a CommonJS module's whole
+// exports) uses the whole module.
+function destructuredImportNames(call: CallExpression): ImportedNames {
+  if (call.expression.kind !== ts.SyntaxKind.ImportKeyword) return 'all';
+  const awaited = call.parent;
+  const declaration = ts.isAwaitExpression(awaited) ? awaited.parent : undefined;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !ts.isObjectBindingPattern(declaration.name))
+    return 'all';
+  const names: string[] = [];
+  for (const element of declaration.name.elements) {
+    const key = element.propertyName ?? element.name;
+    if (element.dotDotDotToken || !(ts.isIdentifier(key) || ts.isStringLiteral(key)) || key.text === 'default')
+      return 'all';
+    names.push(key.text);
   }
-  const [outer] = declaredExports(statement);
-  return outer ? [{ owner: outer.name, parts: signatureParts(statement) }] : [];
-}
-
-// For each exported declaration, the other exports whose signature names it.
-function signatureExposure(statements: readonly Statement[]): Map<string, Set<string>> {
-  const exportNameByLocal = new Map<string, string>();
-  for (const statement of statements) {
-    for (const { name, node } of declaredExports(statement))
-      if (ts.isIdentifier(node)) exportNameByLocal.set(node.text, name);
-  }
-  const exposedBy = new Map<string, Set<string>>();
-  for (const statement of statements) {
-    for (const { owner, parts } of declarationSignatures(statement)) {
-      for (const part of parts) {
-        walkNodes(part, (node: Node) => {
-          if (!ts.isIdentifier(node)) return;
-          const inner = exportNameByLocal.get(node.text);
-          if (!inner || inner === owner || !isContractReference(node)) return;
-          const owners = exposedBy.get(inner) ?? new Set<string>();
-          owners.add(owner);
-          exposedBy.set(inner, owners);
-        });
-      }
-    }
-  }
-  return exposedBy;
+  return names;
 }
 
 const reflectionNames = new Set(['module', 'exports', 'require', 'eval', 'Function']);
@@ -584,7 +486,7 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
       callee.name.text === 'resolve';
     if (!loader && !resolver) return;
     const [argument] = node.arguments;
-    if (argument && ts.isStringLiteralLike(argument)) addImport(argument, 'all', false, true);
+    if (argument && ts.isStringLiteralLike(argument)) addImport(argument, destructuredImportNames(node), false, true);
     else if (argument) recordDynamicLoad(argument, node);
   }
   function trackPrivateExportUse(node: Node): void {

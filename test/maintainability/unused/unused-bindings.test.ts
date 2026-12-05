@@ -108,6 +108,63 @@ test('reports unused locals but not underscore, rest siblings, loop variables or
   assert.deepEqual(names(text), ['unused-local-variable:unused']);
 });
 
+test('an import hidden by a parameter or local of the same name is unused', () => {
+  const text = [
+    "import { format, inspect, join, stamp, Tag } from 'x';",
+    'export function a(format: string) { return format.trim(); }',
+    'export function b(items: string[]) { const inspect = items.length; return inspect; }',
+    'export function c(row: { join(): string }) { return row.join(); }',
+    'export function d() { try { return 1; } catch (stamp) { return stamp; } }',
+    'export function e(Tag: string): Tag { return Tag; }',
+  ].join('\n');
+  assert.deepEqual(names(text), [
+    'unused-import:format',
+    'unused-import:inspect',
+    'unused-import:join',
+    'unused-import:stamp',
+  ]);
+});
+
+test('an import read anywhere outside its shadowing scope stays used', () => {
+  const text = [
+    "import { format, inspect, join } from 'x';",
+    'export function a(format: string) { return format; }',
+    'export const b = format(1);',
+    'export function c(list: unknown[]) { for (const inspect of list) void inspect; return inspect(list); }',
+    'export const d = { join };',
+  ].join('\n');
+  assert.deepEqual(names(text), []);
+});
+
+test('decorators and computed member names read the import despite a same-named parameter', () => {
+  const text = [
+    "import { Guard, Inject, key, token } from 'x';",
+    'export class A {',
+    '  @Guard() run(Guard: string) { return Guard; }',
+    '  [key](key: number) { return key; }',
+    '  build(@Inject(token) first: string, token: string) { return first + token; }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(names(text), []);
+  const hidden = ["import { key } from 'x';", 'export class B { run(key: string) { return { [key]: 1 }; } }'].join(
+    '\n',
+  );
+  assert.deepEqual(names(hidden), ['unused-import:key']);
+});
+
+test('a local named only in property positions is unused', () => {
+  const text = [
+    'export function summarize(order: { total: number }) {',
+    '  const total = 0;',
+    '  const subtotal = 1;',
+    '  return { total: order.total, subtotal };',
+    '}',
+  ].join('\n');
+  assert.deepEqual(names(text), ['unused-local-variable:total']);
+  const [result] = fixed(text, 'unused-local-variable');
+  assert.equal(result?.after, text.replace('  const total = 0;\n', ''));
+});
+
 test('honours eslint-disable comments for unused variables', () => {
   const body = "import { a } from './a.js';\nconst b = 1;\n";
   for (const directive of [
