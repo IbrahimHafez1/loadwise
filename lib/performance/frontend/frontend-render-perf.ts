@@ -383,7 +383,17 @@ function containedTemplatePath(sourceFileName: string, url: string): string | un
 
 // A `templateUrl` is relative to its component; an absolute or UNC path would make the scan read an
 // arbitrary location, including a network share.
+// Several template rules read the same `templateUrl`; read each file once per scanned property.
+const externalTemplates = new WeakMap<PropertyAssignment, { url: string; text: string } | undefined>();
+
 function externalTemplate(property: PropertyAssignment, sourceFileName: string) {
+  if (externalTemplates.has(property)) return externalTemplates.get(property);
+  const template = readExternalTemplate(property, sourceFileName);
+  externalTemplates.set(property, template);
+  return template;
+}
+
+function readExternalTemplate(property: PropertyAssignment, sourceFileName: string) {
   const url = stringValueOf(property.initializer);
   if (!url || !HTML_FILE.test(url) || path.isAbsolute(url) || path.win32.isAbsolute(url)) return;
   const file = containedTemplatePath(sourceFileName, url);
@@ -426,4 +436,13 @@ function checkNgForTrackBy(metadata: ObjectLiteralExpression, context: Performan
   if (loops.length) reportUntracked(external, loops, context, template.text, template.url);
 }
 
-export { checkComponentInComponent, checkNgForTrackBy, isFunctionNode };
+export {
+  HTML_COMMENT,
+  QUOTED_TEXT,
+  checkComponentInComponent,
+  checkNgForTrackBy,
+  externalTemplate,
+  isFunctionNode,
+  metadataProperty,
+  stringValueOf,
+};

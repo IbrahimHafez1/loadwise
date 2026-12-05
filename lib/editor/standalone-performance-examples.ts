@@ -51,6 +51,13 @@ const standaloneExamples: Record<string, FixExample> = {
     code: 'interval(1000).pipe(takeUntilDestroyed()).subscribe(tick);',
     note: 'End the subscription with the component.',
   },
+  'angular-template-method-call': {
+    language: 'typescript',
+    before:
+      "@Component({ template: '{{ total() }}' })\nclass Cart { total() { return this.lines.reduce((sum, line) => sum + line.price, 0); } }",
+    code: "@Component({ template: '{{ total() }}' })\nclass Cart { total = computed(() => this.lines().reduce((sum, line) => sum + line.price, 0)); }",
+    note: 'A computed signal recalculates only when the lines change.',
+  },
   'api-enum-value-removed': contractExample(
     'typescript',
     "type Status = 'open' | 'closed' | 'archived';",
@@ -213,6 +220,12 @@ const standaloneExamples: Record<string, FixExample> = {
     before: "import _ from 'lodash';",
     code: "import debounce from 'lodash/debounce';",
     note: 'Import subpaths.',
+  },
+  'frontend-render-blocking-script': {
+    language: 'tsx',
+    before: '<head><script src="https://cdn.example.com/tag.js"></script></head>',
+    code: '<head><script defer src="https://cdn.example.com/tag.js"></script></head>',
+    note: 'defer keeps document order; async or next/script also stop the script blocking first paint.',
   },
   'guard-query-per-request': {
     language: 'javascript',
@@ -501,6 +514,12 @@ const standaloneExamples: Record<string, FixExample> = {
     code: "useEffect(() => { window.addEventListener('resize', onResize); return () => window.removeEventListener('resize', onResize); }, []);",
     note: 'Return a cleanup that removes what the effect added.',
   },
+  'react-unthrottled-input-fetch': {
+    language: 'tsx',
+    before: '<input onChange={(event) => fetch(`/api/search?q=${event.target.value}`)} />',
+    code: "const search = useMemo(() => debounce((q: string) => fetch('/api/search?q=' + q), 300), []);\n<input onChange={(event) => search(event.target.value)} />",
+    note: 'Debounce the request, or fetch from an effect that aborts the previous one.',
+  },
   'redis-command-in-loop': {
     language: 'javascript',
     before: "for (const id of ids) await redis.get('user:' + id);",
@@ -645,6 +664,12 @@ const standaloneExamples: Record<string, FixExample> = {
     before: "rows.map((r) => h('li', r.name))",
     code: "rows.map((r) => h('li', { key: r.id }, r.name))",
     note: 'Give each item a stable key.',
+  },
+  'vue-v-if-with-v-for': {
+    language: 'typescript',
+    before: '// <li v-for="order in orders" v-if="order.paid" :key="order.id">',
+    code: 'const paidOrders = computed(() => orders.value.filter((order) => order.paid));\n// <li v-for="order in paidOrders" :key="order.id">',
+    note: 'Filter once in a computed list and loop over it.',
   },
   'vue-watch-missing-cleanup': {
     language: 'typescript',

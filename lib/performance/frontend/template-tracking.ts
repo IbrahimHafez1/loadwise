@@ -84,12 +84,54 @@ function* vueLoops(
   }
 }
 
+// The left side of `v-for`: `item`, `(item, index)`, `{ id, name }` or `({ id }, index)`.
+const vueLoopTarget = /^\s*(\([^)]*\)|\{[^}]*\}|\[[^\]]*\]|[$A-Z_a-z][$\w]*)\s+(?:in|of)\s/;
+// A binding name, not a destructured property key (`{ id: key }` binds `key`).
+const bindingName = /(?<![$\w])[$A-Z_a-z][$\w]*(?![$\w])(?!\s*:)/g;
+const quotedText = /'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`/g;
+
+function attributePosition(element: MarkupElement, attribute: Attribute, starts: number[]) {
+  let line = element.line;
+  while (starts[line] !== undefined && starts[line] <= attribute.start) line++;
+  return { line, column: attribute.start - starts[line - 1] + 1 };
+}
+
+function readsLoopVariable(loop: Attribute, condition: Attribute): boolean {
+  const target = loop.value && vueLoopTarget.exec(loop.value);
+  if (!target || !condition.value) return false;
+  const aliases = target[1].match(bindingName) ?? [];
+  const expression = condition.value.replaceAll(quotedText, "''");
+  return aliases.some((alias) => {
+    const escaped = alias.replaceAll('$', String.raw`\$`);
+    return new RegExp(String.raw`(?<![.\w$])${escaped}(?![\w$])`).test(expression);
+  });
+}
+
+// `<li v-for="order in orders" v-if="order.paid">`: a per-item filter on the loop element itself.
+function* vueFilteredLoops(
+  document: MarkupDocument,
+  elements: readonly MarkupElement[],
+  starts: number[],
+): Generator<{ line: number; column: number }> {
+  for (const element of elements) {
+    if (element.vuePre) continue;
+    const attributes = openingAttributes(document, element, starts);
+    const loops = attributes.filter(({ name }) => name === 'v-for');
+    const condition = attributes.find(({ name }) => name === 'v-if');
+    if (loops.length === 1 && condition && readsLoopVariable(loops[0], condition))
+      yield attributePosition(element, condition, starts);
+    yield* vueFilteredLoops(document, element.children, starts);
+  }
+}
+
 const vueRule = 'vue-v-for-missing-key';
+const vueFilterRule = 'vue-v-if-with-v-for';
 
 function scanVueTracking(file: string, text: string): { findings: Finding[] } {
   const document = readVueTemplate(file, text);
   if (!document) return { findings: [] };
-  const findings = Array.from(vueLoops(document, document.roots, lineStarts(text)), ({ line, column }) => ({
+  const starts = lineStarts(text);
+  const findings: Finding[] = Array.from(vueLoops(document, document.roots, starts), ({ line, column }) => ({
     file,
     line,
     column,
@@ -97,6 +139,16 @@ function scanVueTracking(file: string, text: string): { findings: Finding[] } {
     message:
       'This `v-for` has no `key`. Use a stable unique item identifier so Vue can reuse the matching nodes when the list changes.',
   }));
+  for (const { line, column } of vueFilteredLoops(document, document.roots, starts)) {
+    findings.push({
+      file,
+      line,
+      column,
+      ruleId: vueFilterRule,
+      message:
+        'This `v-if` filters the items of the `v-for` on the same element. Vue 2 re-checks every item of the whole list on every render; Vue 3 evaluates the `v-if` before the loop, where the loop variable does not exist. Loop over a `computed` list that is already filtered, or move the `v-if` to an inner element.',
+    });
+  }
   return { findings: withReviewedReasons(text, findings) };
 }
 
@@ -142,4 +194,4 @@ function angularTrackingCandidate(template: string, expression: string) {
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-export { angularTrackingCandidate, scanVueTracking, vueRule, vueTrackingPreview };
+export { angularLocalNames, angularTrackingCandidate, scanVueTracking, vueRule, vueTrackingPreview };
