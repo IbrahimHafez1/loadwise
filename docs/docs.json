@@ -349,6 +349,7 @@
           {
             "group": "Maintainability",
             "pages": [
+              "rules/maintainability/arguments-object",
               "rules/maintainability/data-access-boundary",
               "rules/maintainability/deep-control-flow",
               "rules/maintainability/dependency-cycle",
@@ -363,9 +364,12 @@
               "rules/maintainability/large-class",
               "rules/maintainability/large-module",
               "rules/maintainability/long-parameter-list",
+              "rules/maintainability/node-callback-api",
               "rules/maintainability/python-interactive-debugger",
               "rules/maintainability/query-mutates-state",
+              "rules/maintainability/redundant-promise-wrapper",
               "rules/maintainability/stray-console",
+              "rules/maintainability/then-chain-in-async",
               "rules/maintainability/ts-suppression-without-reason",
               "rules/maintainability/tsconfig-strict-disabled",
               "rules/maintainability/unreferenced-file",
@@ -374,7 +378,8 @@
               "rules/maintainability/unused-export",
               "rules/maintainability/unused-import",
               "rules/maintainability/unused-local-function",
-              "rules/maintainability/unused-local-variable"
+              "rules/maintainability/unused-local-variable",
+              "rules/maintainability/var-declaration"
             ]
           },
           {
@@ -677,6 +682,10 @@
     {
       "source": "/rules/api-type-changed",
       "destination": "/rules/reliability/api-type-changed"
+    },
+    {
+      "source": "/rules/arguments-object",
+      "destination": "/rules/maintainability/arguments-object"
     },
     {
       "source": "/rules/array-repeated-find",
@@ -1415,6 +1424,10 @@
       "destination": "/rules/performance/next-server-fetch-waterfall"
     },
     {
+      "source": "/rules/node-callback-api",
+      "destination": "/rules/maintainability/node-callback-api"
+    },
+    {
       "source": "/rules/node-event-listener-leak",
       "destination": "/rules/performance/node-event-listener-leak"
     },
@@ -1787,6 +1800,10 @@
       "destination": "/rules/performance/reduce-copy-accumulator"
     },
     {
+      "source": "/rules/redundant-promise-wrapper",
+      "destination": "/rules/maintainability/redundant-promise-wrapper"
+    },
+    {
       "source": "/rules/reflected-xss-response",
       "destination": "/rules/security/reflected-xss-response"
     },
@@ -1959,6 +1976,10 @@
       "destination": "/rules/reliability/test-cleanup-after-await"
     },
     {
+      "source": "/rules/then-chain-in-async",
+      "destination": "/rules/maintainability/then-chain-in-async"
+    },
+    {
       "source": "/rules/throw-non-error",
       "destination": "/rules/reliability/throw-non-error"
     },
@@ -2069,6 +2090,10 @@
     {
       "source": "/rules/upload-without-size-limit",
       "destination": "/rules/reliability/upload-without-size-limit"
+    },
+    {
+      "source": "/rules/var-declaration",
+      "destination": "/rules/maintainability/var-declaration"
     },
     {
       "source": "/rules/vm-sandbox-escape",
