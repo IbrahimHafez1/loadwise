@@ -148,6 +148,25 @@ test('explicit absolute and relative paths can be combined without the option se
   assert.match(run.stdout, /^# tests 2$/m);
 });
 
+test('suites importing the linear-time helper run after the others with garbage collection exposed', (context) => {
+  const { directory, fixtures, runTests } = runnerFixture(context);
+  const [timingSuite, ordinarySuite] = fixtures;
+  const reportGc = (name: string) =>
+    `require('node:test')(${JSON.stringify(name)}, (t) => t.diagnostic('gc ' + typeof gc));`;
+  // Split, so that this suite's own compiled file does not look like an import of the helper.
+  const helperImport = ['// import { assertLinearTime } from', "'../shared/linear-time.js';"].join(' ');
+  fs.writeFileSync(path.join(directory, timingSuite.file), `${helperImport}\n${reportGc(timingSuite.name)}`);
+  fs.writeFileSync(path.join(directory, ordinarySuite.file), reportGc(ordinarySuite.name));
+  const run = runTests('--', timingSuite.file, ordinarySuite.file);
+  assert.ifError(run.error);
+  assert.equal(run.status, 0, run.stderr);
+  const ordinaryAt = run.stdout.search(new RegExp(`^ok \\d+ - ${ordinarySuite.name}$`, 'm'));
+  const timingAt = run.stdout.search(new RegExp(`^ok \\d+ - ${timingSuite.name}$`, 'm'));
+  assert.ok(ordinaryAt >= 0 && timingAt > ordinaryAt, run.stdout);
+  assert.match(run.stdout.slice(0, timingAt), /^# gc undefined$/m);
+  assert.match(run.stdout.slice(ordinaryAt), /^# gc function$/m);
+});
+
 test('the runner explains child launch errors and termination signals', (context) => {
   const { directory, fixtures } = runnerFixture(context);
   const preload = path.join(directory, 'simulate-child-failure.mjs');

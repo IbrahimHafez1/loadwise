@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   pull_request:
+  # The main ruleset's code scanning rule needs results for each merge queue commit.
+  merge_group:
+    types: [checks_requested]
   schedule:
     - cron: '17 3 * * 1'
 

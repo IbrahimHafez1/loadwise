@@ -147,6 +147,10 @@ npm run bench:recall
 
 `CI passed` is the only check the `main` branch requires. It passes when every job in `.github/workflows/check.yml` succeeded or was skipped as the run's scope expects. Pushes to `main` run the full matrix. A pull request runs a scoped set: the Linux Node 24 shards always run, Windows and Node 22 run only when the change touches CI, packaging, editor, script or other platform-sensitive paths, and macOS runs only with the `full-ci` label. To force the full matrix, including macOS and the ARM64 VSIX, add the `full-ci` label and re-run all jobs. When hosted runners are busy (the run's first job waited more than two minutes for a runner), the tests run in the single `tests (serial)` job instead of the Linux shards.
 
+A merge queue run (`merge_group`) selects jobs the way a pull request does, from its changes since the queue's base commit, and leaves macOS to the push to `main` that follows the merge.
+
+A speed test compares two input sizes with `assertLinearTime` from `test/shared/linear-time.ts` instead of comparing elapsed time with a fixed number (`test/shared/timing-budgets.test.ts` enforces this). The test runner runs the suites that use it after the others, one at a time, so parallel suites do not distort the measurement.
+
 ## Pull request scope and conflicts
 
 Keep a pull request to one or two rules. A refactor that touches many rules or shared code goes in its own pull request, so it can be reviewed and reverted on its own.

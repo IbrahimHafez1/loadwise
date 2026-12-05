@@ -163,21 +163,48 @@ function testEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --max-old-space-size=${megabytes}`.trim() };
 }
 
+// A suite that imports this helper compares the run times of two input sizes. Seven other suites running beside it on
+// a shared CI runner can slow one size and not the other, so these suites run afterwards, one at a time.
+const timingHelperImport = /\bfrom\s*["'][^"'\n]*\/linear-time\.js["']/;
+// Each timing measurement starts from a collected heap, and a larger young generation keeps the full-size input's
+// allocations from reaching the old generation, whose collections would cost the larger input disproportionately.
+const timingNodeOptions = ['--expose-gc', '--max-semi-space-size=64'];
+
+function splitTimingSuites(files: readonly string[]) {
+  // A glob pattern (Windows keeps the compact globs to stay under its command-line limit) cannot be split.
+  if (files.some((file) => !fs.statSync(file, { throwIfNoEntry: false })?.isFile())) {
+    return { parallel: files, timing: [] };
+  }
+  const timing = files.filter((file) => timingHelperImport.test(fs.readFileSync(file, 'utf8')));
+  return { parallel: files.filter((file) => !timing.includes(file)), timing };
+}
+
+function runNodeTests(
+  nodeOptions: readonly string[],
+  testOptions: readonly string[],
+  files: readonly string[],
+): number {
+  const run = spawnSync(
+    process.execPath,
+    ['--import', './dist/test/manual-session.js', ...nodeOptions, '--test', ...testOptions, '--', ...files],
+    { stdio: 'inherit', env: testEnvironment(process.env) },
+  );
+  if (run.error) console.error(`Could not start the Node test runner: ${run.error.message}`);
+  if (run.signal) console.error(`The Node test runner terminated with signal ${run.signal}.`);
+  return run.status ?? 1;
+}
+
 const { options, files: explicitFiles, shardOption, unitOnly } = runnerArguments(process.argv.slice(2));
 const selectedTests = explicitFiles.length
   ? explicitFiles
   : unitOnly
     ? discoverUnitTests()
-    : discoverTests(Boolean(shardOption));
+    : discoverTests(Boolean(shardOption) || process.platform !== 'win32');
 const files = shardOption ? ciShard(selectedTests, shardOption) : selectedTests;
-// Node treats an empty file list as automatic discovery.
-if (files.length) {
-  const run = spawnSync(
-    process.execPath,
-    ['--import', './dist/test/manual-session.js', '--test', '--test-concurrency=8', ...options, '--', ...files],
-    { stdio: 'inherit', env: testEnvironment(process.env) },
-  );
-  if (run.error) console.error(`Could not start the Node test runner: ${run.error.message}`);
-  if (run.signal) console.error(`The Node test runner terminated with signal ${run.signal}.`);
-  process.exitCode = run.status ?? 1;
-}
+const { parallel, timing } = splitTimingSuites(files);
+// Node treats an empty file list as automatic discovery, so an empty group is not run.
+const statuses = [
+  parallel.length ? runNodeTests([], ['--test-concurrency=8', ...options], parallel) : 0,
+  timing.length ? runNodeTests(timingNodeOptions, [...options, '--test-concurrency=1'], timing) : 0,
+];
+process.exitCode = statuses.find((status) => status !== 0) ?? 0;

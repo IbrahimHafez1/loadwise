@@ -5,6 +5,9 @@ on:
     branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
+  # A merge queue tests each pull request on top of main and the pull requests queued ahead of it.
+  merge_group:
+    types: [checks_requested]
 
 permissions:
   contents: read
@@ -43,10 +46,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
           # Queue delay of this run's first job above which hosted runners are treated as busy.
           BUSY_QUEUE_SECONDS: 120
         run: |
-          if [[ "$GITHUB_EVENT_NAME" != pull_request ]] || ! git rev-parse --verify HEAD^1 >/dev/null 2>&1; then
+          # A merge group's commit sits on the queued pull requests ahead of it, so it is compared with the main commit
+          # the group starts from. A pull request's merge commit is compared with its first parent, the base branch.
+          base=HEAD^1
+          if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            base=$MERGE_GROUP_BASE
+            # Without the base commit the scope is unknown, and the check below falls back to the full matrix.
+            git fetch --quiet --no-tags --depth=1 origin "$base" || echo "::notice::Could not fetch merge group base $base."
+          fi
+          if [[ "$GITHUB_EVENT_NAME" == push ]] || ! git rev-parse --verify "$base^{commit}" >/dev/null 2>&1; then
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
             echo "build-vsix=true" >> "$GITHUB_OUTPUT"
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
@@ -75,8 +87,11 @@ jobs:
           # Read labels live: a re-run replays the original event, which would miss a label added since. Reacting to
           # label events instead would restart every check whenever any label changes.
           # A rate limit or API error must not fail the run, nor skip jobs the label may have asked for: it runs the
-          # full matrix instead.
-          if ! HAS_FULL_CI_LABEL=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq 'any(.[]; .name == "full-ci")'); then
+          # full matrix instead. A merge group runs the scope its changes need without macOS, which the push to main
+          # runs after the merge, so the queue does not wait on the scarce macOS runners.
+          if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+            HAS_FULL_CI_LABEL=false
+          elif ! HAS_FULL_CI_LABEL=$(gh api "repos/$GITHUB_REPOSITORY/issues/$PR_NUMBER/labels" --jq 'any(.[]; .name == "full-ci")'); then
             echo "::notice::Could not read the pull request labels; running the full matrix as if the 'full-ci' label were set."
             HAS_FULL_CI_LABEL=true
           fi
@@ -84,7 +99,7 @@ jobs:
           # hours. Every push to main still runs them.
           echo "macos=$HAS_FULL_CI_LABEL" >> "$GITHUB_OUTPUT"
 
-          if git diff --quiet --no-renames HEAD^1 HEAD -- . ':(exclude)docs/**' ':(exclude)changes/**' \
+          if git diff --quiet --no-renames "$base" HEAD -- . ':(exclude)docs/**' ':(exclude)changes/**' \
             ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' ':(exclude)SECURITY.md' \
             ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)README.md'; then
             echo "docs-only=true" >> "$GITHUB_OUTPUT"
@@ -94,7 +109,7 @@ jobs:
           fi
 
           # The npm package ships compiled runtime code as well as source assets.
-          if git diff --quiet --no-renames HEAD^1 HEAD -- package.json package-lock.json npm-shrinkwrap.json .npmrc \
+          if git diff --quiet --no-renames "$base" HEAD -- package.json package-lock.json npm-shrinkwrap.json .npmrc \
             ':(top,glob)tsconfig*.json' scripts/pack-smoke.ts .github/workflows/check.yml \
             agent/ bin/ lib/ polyglot/ integrations/sublime/ integrations/zed/ schema/ examples/ \
             docs/assets/cli-workflow.gif README.md LICENSE PERFORMANCE.md \
@@ -106,7 +121,7 @@ jobs:
           fi
 
           # Detection depends on the checkers, the CLI, the polyglot engine and the analyzer dependency versions.
-          if git diff --quiet --no-renames HEAD^1 HEAD -- lib/ bench/ bin/ polyglot/ package.json package-lock.json \
+          if git diff --quiet --no-renames "$base" HEAD -- lib/ bench/ bin/ polyglot/ package.json package-lock.json \
             npm-shrinkwrap.json ':(top,glob)tsconfig*.json' .github/workflows/check.yml; then
             echo "detection-bench=false" >> "$GITHUB_OUTPUT"
           else
@@ -114,7 +129,7 @@ jobs:
           fi
 
           # Skip VSIX only for known non-package files. README.md is part of the npm inventory copied into the VSIX.
-          if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- . \
+          if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames "$base" HEAD -- . \
             ':(exclude)docs/**' ':(exclude)changes/**' ':(exclude)CONTRIBUTING.md' ':(exclude)CODE_OF_CONDUCT.md' \
             ':(exclude)SECURITY.md' ':(exclude)AGENTS.md' ':(exclude)CLAUDE.md' ':(exclude)CHANGELOG.md' \
             ':(exclude).github/ISSUE_TEMPLATE/**'; then
@@ -123,7 +138,7 @@ jobs:
             echo "build-vsix=false" >> "$GITHUB_OUTPUT"
           fi
 
-          if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames HEAD^1 HEAD -- \
+          if [[ "$HAS_FULL_CI_LABEL" == "true" ]] || ! git diff --quiet --no-renames "$base" HEAD -- \
             .github/ editor/ hooks/ bin/ package.json package-lock.json ':(top,glob)tsconfig*.json' \
             scripts/ agent/ polyglot/ lib/editor/ lib/performance/vendor/ lib/shared/system/ \
             lib/shared/analysis/scan-cache.ts lib/shared/changed-lines.ts lib/maintainability/cli/changed-lines.ts; then
@@ -247,7 +262,7 @@ jobs:
         if: ${{ !cancelled() && steps.build.outcome == 'success' && needs.scope.outputs.package-smoke == 'true' && needs.scope.outputs.serial != 'true' }}
         run: node dist/scripts/pack-smoke.js
       - name: Run representative recall cases
-        if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.docs-only != 'true' && needs.scope.outputs.serial != 'true' && !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ github.event_name != 'push' && needs.scope.outputs.docs-only != 'true' && needs.scope.outputs.serial != 'true' && !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ./node_modules/.bin/ast-grep --version
           npm run bench:recall:smoke
@@ -382,7 +397,7 @@ jobs:
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node dist/scripts/run-tests.js
       - name: Run representative recall cases
-        if: ${{ github.event_name == 'pull_request' && needs.scope.outputs.docs-only != 'true' && !cancelled() && steps.build.outcome == 'success' }}
+        if: ${{ github.event_name != 'push' && needs.scope.outputs.docs-only != 'true' && !cancelled() && steps.build.outcome == 'success' }}
         run: |
           ./node_modules/.bin/ast-grep --version
           npm run bench:recall:smoke
