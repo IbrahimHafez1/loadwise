@@ -366,10 +366,19 @@ function isRenderSlotValue(sourceFile: SourceFile, node: Node): boolean {
   return isRenderSlotFactory(sourceFile, node);
 }
 
-// A callback handed to a call, as in `items.map((item) => <li />)`, returns its elements as written; any other function
-// in a JSX expression, such as a function child, may be a render prop whose recipient fills in what it returns.
-function isCallArgument(node: Node): boolean {
-  return ts.isCallExpression(node.parent) && node.parent.arguments.some((argument) => argument === node);
+const listMappingMethods: ReadonlySet<string> = new Set(['map', 'flatMap']);
+
+// A list-mapping callback, as in `items.map((item) => <li />)`, returns its elements as written; any other function in a
+// JSX expression, such as a function child or a callback handed to an unknown helper, may be a render prop whose
+// recipient fills in what it returns.
+function isListMappingCallback(node: Node): boolean {
+  const call = node.parent;
+  return (
+    ts.isCallExpression(call) &&
+    call.arguments[0] === node &&
+    ts.isPropertyAccessExpression(call.expression) &&
+    listMappingMethods.has(call.expression.name.text)
+  );
 }
 
 // Fragments and expression wrappers are transparent: the elements inside them belong to the nearest enclosing element.
@@ -386,7 +395,7 @@ function collectElements(sink: ElementSink, node: Node, isConditional: boolean, 
     ts.findAncestor(node, ts.isJsxExpression) !== undefined;
   const isRenderSlot = isRenderSlotValue(sourceFile, node);
   const childIsConditional = isConditional || isJsxCallback || isRenderSlot;
-  const childIsTemplate = isTemplate || isRenderSlot || (isJsxCallback && !isCallArgument(node));
+  const childIsTemplate = isTemplate || isRenderSlot || (isJsxCallback && !isListMappingCallback(node));
   ts.forEachChild(node, (child) => collectElements(sink, child, childIsConditional, childIsTemplate));
 }
 

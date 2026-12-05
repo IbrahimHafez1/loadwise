@@ -115,6 +115,13 @@ function isExported(declaration: VariableDeclaration) {
 function tableEscapes(table: Identifier, declaration: VariableDeclaration, checker: CheckerAdapter) {
   const symbol = checker.getSymbolAtLocation(table);
   return !!(function escapes(node: Node): boolean | undefined {
+    // `export { T }` and `{ T }` resolve to an alias or property symbol, so they are matched by name.
+    if (
+      ts.isIdentifier(node) &&
+      node.text === table.text &&
+      (ts.isExportSpecifier(node.parent) || ts.isShorthandPropertyAssignment(node.parent))
+    )
+      return true;
     if (ts.isIdentifier(node) && node !== declaration.name && checker.getSymbolAtLocation(node) === symbol) {
       const access = node.parent;
       if (
@@ -160,11 +167,14 @@ function isFixedMapLookup(node: Expression, checker: CheckerAdapter): boolean {
 
 // A parameter declared as a string literal or a union of them: `table: 'orders' | 'users'`. Only a
 // declared parameter type counts: an inferred literal type, such as an `as const` field, says
-// nothing once the object escapes.
+// nothing once the object escapes. A decorated parameter, such as NestJS `@Query('sort')`, is filled
+// from the request without checking its type, and a reassigned one may no longer hold the union.
 function isStringLiteralUnionParameter(node: Expression, checker: CheckerAdapter) {
   const value = ts.skipOuterExpressions(node);
   const declaration = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
   if (!declaration || !ts.isParameter(declaration) || !declaration.type) return false;
+  if (ts.getDecorators(declaration)?.length) return false;
+  if (ts.isIdentifier(value) && isReassigned(declaration.parent, declaration, value.text, checker)) return false;
   const type = checker.getTypeAtLocation(value);
   const members = type.isUnion() ? (type.types ?? []) : [type];
   return members.length > 0 && members.every((member) => member.flags & ts.TypeFlags.StringLiteral);

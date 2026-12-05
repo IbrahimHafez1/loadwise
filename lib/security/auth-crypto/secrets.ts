@@ -19,6 +19,7 @@ import type {
   Node,
   PropertyAssignment,
   StringLiteralLike,
+  TemplateHead,
   TemplateLiteralLikeNode,
 } from 'typescript';
 import type { CheckerAdapter, SecurityRuleContext } from '../../shared/types.js';
@@ -373,8 +374,10 @@ function checkNamedSecret(literal: StringLiteralLike, context: SecurityRuleConte
   context.report(literal, 'hardcoded-secret', message, lowEntropyReason);
 }
 
-// `postgres://app:Pa55-word@db.internal/app`: the password in a URL's user information.
+// `postgres://app:Pa55-word@db.internal/app`: the password in a URL's user information. In a
+// template head such as `postgres://app:Pa55-word@${host}`, the host is interpolated after the `@`.
 const urlPassword = /^[a-z][a-z0-9+.-]*:\/\/[^\s:/?#@]*:([^\s/?#@]+)@[^\s/?#@]/i;
+const templateHeadUrlPassword = /^[a-z][a-z0-9+.-]*:\/\/[^\s:/?#@]*:([^\s/?#@]+)@$/i;
 const shortestUrlPassword = 8;
 // `{{ db_password }}`, `$(DB_PASSWORD)`, `%DB_PASSWORD%` and `__DB_PASSWORD__` are filled in by a template or deploy step.
 const templatePlaceholder = /^(?:\{\{.*\}\}|\$\(.*\)|%[^%]+%|__.+__)$/s;
@@ -390,8 +393,12 @@ function decodedUrlPart(part: string) {
 
 // Only passwords that look generated are reported; `postgres:postgres@localhost` style defaults
 // and placeholders stay quiet.
-function checkUrlPassword(literal: StringLiteralLike, context: SecurityRuleContext) {
-  const written = urlPassword.exec(literal.text)?.[1];
+function checkUrlPassword(
+  literal: StringLiteralLike | TemplateHead,
+  context: SecurityRuleContext,
+  pattern = urlPassword,
+) {
+  const written = pattern.exec(literal.text)?.[1];
   if (!written) return;
   const password = decodedUrlPart(written);
   if (password.length < shortestUrlPassword || isEnvironmentVariableName(password)) return;
@@ -444,6 +451,8 @@ function checkStringLiteral(literal: StringLiteralLike, context: SecurityRuleCon
 
 function checkTemplateText(template: TemplateLiteralLikeNode, context: SecurityRuleContext) {
   checkKnownCredential(template, context);
+  if (!ts.isTemplateHead(template) || context.fileContext.isTestSource || context.sourceFile.isDeclarationFile) return;
+  if (!isDocumentationSample(template, context)) checkUrlPassword(template, context, templateHeadUrlPassword);
 }
 
 // The literal behind a signing-key argument, through `process.env.X || 'literal'` and a same-file

@@ -437,6 +437,7 @@ test('a JSX branch or list item renders its button as written, so a missing name
   <Menu.Item>{({ active }) => <button type="button" />}</Menu.Item>
   <Tooltip trigger={open && <button type="button" />} />
   {items.map((item) => <button key={item.id} type="button" aria-hidden={item.hidden} />)}
+  {addLabel(() => <button type="button" />)}
 </main>;`;
   assert.deepEqual(
     jsxFindings(source, missingName).map(({ line }) => line),

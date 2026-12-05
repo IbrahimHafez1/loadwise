@@ -7,6 +7,7 @@ import { isLiteralList } from '../pg-identifier-guards.js';
 import { isGuardedByCondition, isReassigned } from '../taint/guards.js';
 import { argumentValidations } from '../taint/summaries.js';
 import { isUrlConstructor } from '../taint/url-parts.js';
+import { memberChain, passesChainOwner, samePath } from './member-chain.js';
 import type {
   CallExpression,
   Expression,
@@ -582,35 +583,17 @@ function isAllowedOriginPrefix(sink: Node, expression: Expression, checker: Chec
 // the path.
 const redirectSeparators = /[\\\t\r\n]/;
 
-interface MemberChain {
-  root: Expression;
-  path: string;
-}
-
-// `req.query.next` or `req.query['next']`: its root and the property names read from it.
-function memberChain(node: Expression | undefined): MemberChain | undefined {
-  let value = strip(node);
-  const names: string[] = [];
-  while (value && (ts.isPropertyAccessExpression(value) || ts.isElementAccessExpression(value))) {
-    if (ts.isPropertyAccessExpression(value)) names.unshift(value.name.text);
-    else if (ts.isStringLiteralLike(value.argumentExpression)) names.unshift(value.argumentExpression.text);
-    else return;
-    value = strip(value.expression);
-  }
-  return value && names.length ? { root: value, path: names.join('.') } : undefined;
-}
-
 // A guard reads the redirect target when it names the same const or parameter, or the same property
-// chain on a root that nothing reassigns or writes a property of before the redirect.
+// chain on a root that nothing reassigns, writes a property of or hands to a call before the redirect.
 function targetMatcher(sink: Node, expression: Expression, checker: CheckerAdapter) {
   const target = stableIdentifier(expression, sink, checker);
   if (target) return (node: Expression) => sameValue(node, target, checker);
   const chain = memberChain(expression);
   const root = chain && stableIdentifier(chain.root, sink, checker, true);
-  if (!chain || !root) return;
+  if (!chain || !root || passesChainOwner(scopeOf(sink), chain, (node) => sameValue(node, root, checker))) return;
   return (node: Expression) => {
     const candidate = memberChain(node);
-    return !!candidate && candidate.path === chain.path && sameValue(candidate.root, root, checker);
+    return !!candidate && samePath(candidate.path, chain.path) && sameValue(candidate.root, root, checker);
   };
 }
 

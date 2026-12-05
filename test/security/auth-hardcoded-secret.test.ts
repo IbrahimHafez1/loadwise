@@ -79,6 +79,22 @@ test('generated-looking passwords in connection URLs are reported; defaults and 
   );
 });
 
+test('a generated-looking URL password in a template with an interpolated host is reported', () => {
+  const findings = secretFindings(
+    [
+      'declare const dbHost: string; declare const dbPassword: string;',
+      'export const a = `postgres://admin:Tr0ub4dor-8cZx@${dbHost}/app`;',
+      'export const b = `postgres://postgres:postgres@${dbHost}/app`;',
+      'export const c = `postgres://admin:${dbPassword}@${dbHost}/app`;',
+      'export const d = `postgres://${dbHost}:5432/app`;',
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    findings.map((finding: Finding) => finding.line),
+    [2],
+  );
+});
+
 test('an Adonis environment validation snippet is contextual only at the code generator', () => {
   const source = [
     'declare const kind: "secret"; declare const name: string;',

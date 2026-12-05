@@ -79,6 +79,16 @@ test('a complete check on the same request property quiets the redirect, includi
     `if (${rejects(next)}) return res.redirect('/'); req.query.next = req.body.url; res.redirect(${next});`,
     1,
   );
+  // `req.query['a.b']` and `req.query.a.b` are different values.
+  assertCount(`if (${rejects("req.query['a.b']")}) return res.redirect('/'); res.redirect(req.query.a.b);`, 1);
+  // A call that receives `req.query` or `req` may overwrite the checked property.
+  for (const call of ['Object.assign(req.query, { next: req.body.url });', 'normalize(req);']) {
+    assertCount(
+      `if (${rejects(next)}) return res.redirect('/'); ${call} res.redirect(${next});`,
+      1,
+      'declare function normalize(value: unknown): void;',
+    );
+  }
 });
 
 test('a relative-path check that lets `/\\` or a tab through stays reported', () => {
