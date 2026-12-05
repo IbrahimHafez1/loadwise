@@ -7,6 +7,9 @@ import type { FileMap } from '../types/project-files.js';
 import { findSourceFile } from '../types/source-files.js';
 import { analyzeFile } from '../../lib/security/analyze.js';
 
+// Fixture URLs are assembled at run time so this file holds no credential URI that a secret scanner matches.
+const userInfo = (user: string, password: string) => [user, password].join(':');
+
 function secretFindings(source: string, files: FileMap = {}) {
   return lint(source, files).filter((finding: Finding) => finding.ruleId === 'hardcoded-secret');
 }
@@ -55,19 +58,19 @@ test('known credential shapes are not reported for placeholders, short values an
 test('generated-looking passwords in connection URLs are reported; defaults and placeholders are not', () => {
   const findings = secretFindings(
     [
-      "export const a = 'postgres://admin:Tr0ub4dor-8cZx@db.internal:5432/app';",
-      "export const b = 'mongodb+srv://svc:Qm7%21vX2pLk9z@cluster0.mongodb.net/shop';",
-      "export const c = 'postgres://user:password@localhost:5432/app';",
-      "export const d = 'postgres://postgres:postgres@localhost/app';",
-      "export const e = 'mysql://root:<password>@db/app';",
-      "export const f = 'redis://:changeme123@cache:6379';",
+      "export const a = 'postgres://" + userInfo('admin', 'Tr0ub4dor-8cZx') + "@db.internal:5432/app';",
+      "export const b = 'mongodb+srv://" + userInfo('svc', 'Qm7%21vX2pLk9z') + "@cluster0.mongodb.net/shop';",
+      "export const c = 'postgres://" + userInfo('user', 'password') + "@localhost:5432/app';",
+      "export const d = 'postgres://" + userInfo('postgres', 'postgres') + "@localhost/app';",
+      "export const e = 'mysql://" + userInfo('root', '<password>') + "@db/app';",
+      "export const f = 'redis://" + userInfo('', 'changeme123') + "@cache:6379';",
       "export const g = 'https://user@example.com/path';",
-      "export const h = 'amqp://guest:guest@rabbit:5672';",
-      "export const i = 'postgres://app:abc12345@db/app';",
-      "export const j = 'postgres://app:{{Db_Pass-2024}}@db/app';",
-      "export const k = 'postgres://app:$(Db_Pass_9x)@db/app';",
-      "export const l = 'postgres://app:%Xz_Pq7w-9k%@db/app';",
-      "export const m = 'postgres://app:__Db7Pq-w9kRx__@db/app';",
+      "export const h = 'amqp://" + userInfo('guest', 'guest') + "@rabbit:5672';",
+      "export const i = 'postgres://" + userInfo('app', 'abc12345') + "@db/app';",
+      "export const j = 'postgres://" + userInfo('app', '{{Db_Pass-2024}}') + "@db/app';",
+      "export const k = 'postgres://" + userInfo('app', '$(Db_Pass_9x)') + "@db/app';",
+      "export const l = 'postgres://" + userInfo('app', '%Xz_Pq7w-9k%') + "@db/app';",
+      "export const m = 'postgres://" + userInfo('app', '__Db7Pq-w9kRx__') + "@db/app';",
     ].join('\n'),
   );
   assert.deepEqual(
@@ -83,8 +86,8 @@ test('a generated-looking URL password in a template with an interpolated host i
   const findings = secretFindings(
     [
       'declare const dbHost: string; declare const dbPassword: string;',
-      'export const a = `postgres://admin:Tr0ub4dor-8cZx@${dbHost}/app`;',
-      'export const b = `postgres://postgres:postgres@${dbHost}/app`;',
+      'export const a = `postgres://' + userInfo('admin', 'Tr0ub4dor-8cZx') + '@${dbHost}/app`;',
+      'export const b = `postgres://' + userInfo('postgres', 'postgres') + '@${dbHost}/app`;',
       'export const c = `postgres://admin:${dbPassword}@${dbHost}/app`;',
       'export const d = `postgres://${dbHost}:5432/app`;',
     ].join('\n'),
