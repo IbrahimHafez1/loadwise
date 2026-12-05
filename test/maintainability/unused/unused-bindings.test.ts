@@ -131,7 +131,13 @@ test('a var in a nested block hides the import from its whole function body', ()
     'export function a(flag: boolean) { if (flag) { var format = 1; } return format; }',
     'export function b(list: number[]) { for (var inspect of list) void inspect; return inspect; }',
   ].join('\n');
-  assert.deepEqual(names(text), ['unused-import:format', 'unused-import:inspect']);
+  assert.deepEqual(
+    scan(text).findings.map((finding) => [finding.ruleId, finding.line, finding.column]),
+    [
+      ['unused-import', 1, 10],
+      ['unused-import', 1, 18],
+    ],
+  );
 });
 
 test('a var stays inside its own function, and a block let inside its block', () => {
