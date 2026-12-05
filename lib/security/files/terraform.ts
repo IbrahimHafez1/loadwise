@@ -141,6 +141,13 @@ function awsIngressFinding(rule: HclBlock, resource: string, protocolName: strin
   return ports.length ? openPortFinding(world, resource, ports) : undefined;
 }
 
+function addPortRanges(ports: Set<string>, texts: readonly string[]): void {
+  for (const text of texts) {
+    const range = portRange(text);
+    if (range) for (const port of portsIn(...range)) ports.add(port);
+  }
+}
+
 function gcpFirewallFinding(firewall: HclBlock, resource: string) {
   const direction = literalString(attribute(firewall, 'direction')?.value);
   if (direction !== undefined && direction.toUpperCase() !== 'INGRESS') return undefined;
@@ -155,10 +162,7 @@ function gcpFirewallFinding(firewall: HclBlock, resource: string) {
       for (const port of portsIn(0, highestPort)) ports.add(port);
       continue;
     }
-    for (const text of literalStrings(portList.value)) {
-      const range = portRange(text);
-      if (range) for (const port of portsIn(...range)) ports.add(port);
-    }
+    addPortRanges(ports, literalStrings(portList.value));
   }
   return ports.size ? openPortFinding(sources, resource, [...ports]) : undefined;
 }
@@ -173,12 +177,8 @@ function azureRuleFinding(rule: HclBlock, resource: string) {
     .find((at) => at && literalStrings(at.value).some((prefix) => azureAnySource.has(prefix.toLowerCase())));
   if (!source) return undefined;
   const ports = new Set<string>();
-  for (const name of ['destination_port_range', 'destination_port_ranges']) {
-    for (const text of literalStrings(attribute(rule, name)?.value)) {
-      const range = portRange(text);
-      if (range) for (const port of portsIn(...range)) ports.add(port);
-    }
-  }
+  for (const name of ['destination_port_range', 'destination_port_ranges'])
+    addPortRanges(ports, literalStrings(attribute(rule, name)?.value));
   return ports.size ? openPortFinding(source, resource, [...ports]) : undefined;
 }
 

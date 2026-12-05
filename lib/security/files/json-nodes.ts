@@ -72,4 +72,3 @@ function stringOf(value: JsonValue | undefined) {
 }
 
 export { itemsOf, member, parseJsonValue, stringOf };
-export type { JsonValue };

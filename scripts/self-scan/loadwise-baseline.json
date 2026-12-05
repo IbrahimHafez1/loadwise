@@ -13,6 +13,36 @@
           "count": 1
         },
         {
+          "ruleId": "deep-control-flow",
+          "file": "../../lib/security/files/json-nodes.ts",
+          "fingerprint": "94307bb40016",
+          "count": 1
+        },
+        {
+          "ruleId": "deep-control-flow",
+          "file": "../../lib/security/files/nginx.ts",
+          "fingerprint": "5d6aeb605dd0",
+          "count": 1
+        },
+        {
+          "ruleId": "high-branch-complexity",
+          "file": "../../lib/security/files/jenkinsfile.ts",
+          "fingerprint": "2273cc806752",
+          "count": 1
+        },
+        {
+          "ruleId": "high-branch-complexity",
+          "file": "../../lib/security/files/jenkinsfile.ts",
+          "fingerprint": "bec8bf5edd19",
+          "count": 1
+        },
+        {
+          "ruleId": "high-branch-complexity",
+          "file": "../../lib/security/files/nginx.ts",
+          "fingerprint": "d9cd943be6b8",
+          "count": 1
+        },
+        {
           "ruleId": "large-module",
           "file": "../../lib/editor/language-server.ts",
           "fingerprint": "cbe09a29b5d8",
@@ -136,6 +166,12 @@
           "ruleId": "unused-export",
           "file": "../../lib/security/exposure/cors-origin-regex.ts",
           "fingerprint": "30c1134342ee",
+          "count": 1
+        },
+        {
+          "ruleId": "unused-export",
+          "file": "../../lib/security/files/ci-shared.ts",
+          "fingerprint": "baa1d758e76b",
           "count": 1
         },
         {
