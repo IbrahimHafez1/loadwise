@@ -290,6 +290,17 @@ test('changed-line scans report and note only skipped rules the config leaves on
   assert.doesNotMatch(allOff.stderr, /changed-lines maintainability scan skipped/);
 });
 
+test('dependency cycles count as partly checked only while some source file is unchanged', (context) => {
+  const root = tempRepo(context);
+  const scan = () => JSON.parse(run(root, '--changed-since', 'HEAD', '--json', '.').stdout);
+  fs.writeFileSync(path.join(root, 'app.js'), deepFunction.replace('"none"', '"empty"') + '\n');
+  assert.equal(scan().partialRules, undefined, 'the only source file changed, so the import graph is whole');
+  fs.writeFileSync(path.join(root, 'other.js'), 'export const other = 1;\n');
+  git(root, 'add', 'other.js');
+  git(root, 'commit', '-q', '-m', 'other');
+  assert.deepEqual(scan().partialRules, ['dependency-cycle']);
+});
+
 test('many changed files fall back to the full scan, which keeps cross-file rules', async (context) => {
   const root = tempRepo(context);
   fs.writeFileSync(path.join(root, 'one.js'), deepFunction + '\n');

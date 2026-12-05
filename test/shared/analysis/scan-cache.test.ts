@@ -1300,6 +1300,12 @@ test('an install in any folder above the repository invalidates the scan', async
   await fromRepository();
   await fromLaunchFolder();
   assert.equal(executions, 4);
+  // A manifest above the repository sets the module format TypeScript resolves the scanned files with.
+  fs.writeFileSync(path.join(grand, 'package.json'), '{"type":"module"}');
+  await fromRepository();
+  assert.equal(executions, 5, 'a manifest above the repository misses');
+  await fromRepository();
+  assert.equal(executions, 5);
 });
 
 test('a launch-folder config follows its extends chain outside the folder', async (context) => {
@@ -1366,11 +1372,12 @@ test('a source read through a link to a folder outside the repository is never r
       assert.ok([0, 1].includes(first.code), first.stderr);
       // Duplicating math.ts through the link changes the maintainability findings.
       fs.writeFileSync(util, `${duplicatedSource}\nexport function helper() { return 1; }\n`);
-      assert.deepEqual(
-        await runChecker(args, root),
-        await cleanScan(args),
-        `${args[0]} through ${ignored ? 'an ignored' : 'a listed'} link`,
-      );
+      const label = `${args[0]} through ${ignored ? 'an ignored' : 'a listed'} link`;
+      const beforeEdit = counts();
+      const cached = await runChecker(args, root);
+      // Every checker reads a listed link's target, so its edit must never replay, even when the report is unchanged.
+      if (!ignored) assert.equal(delta(beforeEdit).hits, 0, label);
+      assert.deepEqual(cached, await cleanScan(args), label);
     }
   }
 });
@@ -1415,28 +1422,52 @@ test('an imported JSON module outside the repository keeps the scan uncached end
   assert.deepEqual(delta(before), { hits: 0, misses: 2, bypasses: 0 });
 });
 
+function watchedReadSignals(repository: string, keyedFiles: string[], read: string, file: string) {
+  const watch = sourceWatchSpawn({ topLevel: repository, keyedFiles, onOutsideSource() {} });
+  return new Promise<boolean>((resolve) => {
+    const child = spawn(process.execPath, [...watch.execArgv, '--input-type=module', '-e', read, file], {
+      env: { ...process.env, ...watch.env },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      windowsHide: true,
+    });
+    let outside = false;
+    child.on('message', (message) => (outside ||= isOutsideSourceSignal(message)));
+    child.on('exit', () => resolve(outside));
+  });
+}
+
+const syncRead = "import fs from 'node:fs'; fs.readFileSync(process.argv[1]);";
+
 test('the source watch reports outside sources read asynchronously', async (context) => {
   const repository = project(context);
   const external = project(context, { git: false });
   const source = path.join(external, 'util.ts');
   fs.writeFileSync(source, 'export const value = 1;\n');
-  const watch = sourceWatchSpawn({ topLevel: repository, keyedFiles: [], onOutsideSource() {} });
   const reads = [
     "import { readFile } from 'node:fs/promises'; await readFile(process.argv[1]);",
     "import fs from 'node:fs'; await new Promise((done) => fs.readFile(process.argv[1], done));",
   ];
-  for (const read of reads) {
-    const signalled = await new Promise<boolean>((resolve) => {
-      const child = spawn(process.execPath, [...watch.execArgv, '--input-type=module', '-e', read, source], {
-        env: { ...process.env, ...watch.env },
-        stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
-        windowsHide: true,
-      });
-      let outside = false;
-      child.on('message', (message) => (outside ||= isOutsideSourceSignal(message)));
-      child.on('exit', () => resolve(outside));
-    });
-    assert.ok(signalled, read);
+  for (const read of reads) assert.ok(await watchedReadSignals(repository, [], read, source), read);
+});
+
+test('the source watch exempts only outside files the cache key holds', async (context) => {
+  const repository = project(context);
+  const external = project(context, { git: false });
+  const manifest = path.join(external, 'package.json');
+  const schema = path.join(external, 'schema.prisma');
+  fs.writeFileSync(schema, 'model User { id Int @id }\n');
+  assert.ok(await watchedReadSignals(repository, [], syncRead, manifest), 'an unkeyed outside manifest');
+  assert.ok(!(await watchedReadSignals(repository, [manifest], syncRead, manifest)), 'a keyed outside manifest');
+  assert.ok(await watchedReadSignals(repository, [], syncRead, schema), 'an outside Prisma schema');
+  assert.ok(
+    !(await watchedReadSignals(repository, [], syncRead, path.join(repository, 'math.ts'))),
+    'a repository file',
+  );
+  // A read through a link inside the repository, ignored or under node_modules, resolves to its outside target.
+  for (const link of ['linked', path.join('node_modules', 'linked-package')]) {
+    fs.mkdirSync(path.dirname(path.join(repository, link)), { recursive: true });
+    if (!linkOrSkip(context, external, path.join(repository, link), 'junction')) return;
+    assert.ok(await watchedReadSignals(repository, [], syncRead, path.join(repository, link, 'math.ts')), link);
   }
 });
 

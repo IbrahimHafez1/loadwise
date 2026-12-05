@@ -461,12 +461,15 @@ test('tRPC discovery reuses the batched base text of an initializer instead of s
     return originalSpawn(...call);
   });
   syncBuiltinESMExports();
+  let result: ReturnType<typeof checkContracts>;
   try {
-    checkContracts({ cwd: root, ref: 'HEAD' });
+    result = checkContracts({ cwd: root, ref: 'HEAD' });
   } finally {
     spawns.mock.restore();
     syncBuiltinESMExports();
   }
+  // A batched text lost on the way would leave the initializer unreadable and the comparison incomplete.
+  assert.equal(result.incomplete, undefined);
   assert.ok(shown.length > 0, 'the changed file is still read at the base');
   assert.ok(!shown.some((object) => object.endsWith(':./factory.ts')), shown.join(', '));
 });

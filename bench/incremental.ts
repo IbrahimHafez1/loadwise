@@ -134,7 +134,9 @@ function scan(root: string, cacheRoot: string | undefined, ...flags: string[]) {
     env: {
       ...process.env,
       LOADWISE_AGENT: '0',
-      ...(cacheRoot ? { LOADWISE_SCAN_CACHE_ROOT: cacheRoot, LOADWISE_NO_CACHE: '0' } : { LOADWISE_NO_CACHE: '1' }),
+      ...(cacheRoot
+        ? { LOADWISE_SCAN_CACHE_ROOT: cacheRoot, LOADWISE_NO_CACHE: '0', LOADWISE_SCAN_CACHE_DEBUG: '1' }
+        : { LOADWISE_NO_CACHE: '1' }),
     },
   });
   const milliseconds = performance.now() - started;
@@ -188,6 +190,16 @@ function main() {
       const clean = scan(root, undefined);
       const warm = scan(root, cacheRoot);
       assert.equal(warm.stdout, clean.stdout, `${step.name}: the cached full scan differs from a clean scan`);
+      // The edit made the warm scan a miss, so an unchanged rescan must replay every checker from the cache.
+      const replay = scan(root, cacheRoot);
+      const cacheEvents = [...replay.stderr.matchAll(/Loadwise scan cache (hit|miss|bypass) /g)].map(
+        (match) => match[1],
+      );
+      assert.ok(
+        cacheEvents.length > 0 && cacheEvents.every((event) => event === 'hit'),
+        `${step.name}: the unchanged rescan did not replay from the cache (${cacheEvents.join(', ')})`,
+      );
+      assert.equal(replay.stdout, clean.stdout, `${step.name}: the replayed scan differs from a clean scan`);
       const cleanFindings = findingsOf(clean.report);
       if (step.expect) {
         const { ruleId, file, present } = step.expect;

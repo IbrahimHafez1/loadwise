@@ -19,18 +19,9 @@ export interface SourceWatch {
 const topLevelVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_TOP_LEVEL';
 const keyedFilesVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_KEYED_FILES';
 const outsideSourceSignal = 'loadwise:outside-repository-source';
-// Program sources and the JSON modules they import can change findings unseen. Manifests and configs outside the
-// repository are read routinely (package.json type lookups) and are keyed separately.
-const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|json)$/i;
-const keyedConfigName = /^(?:package|[jt]sconfig(?:\..+)?|loadwise\.config|loadwise-baseline)\.json$/i;
-
-function outsideRepository(absolute: string, topLevel: string, loadwiseRoot: string): boolean {
-  return (
-    !absolute.split(/[\\/]/).includes('node_modules') &&
-    !isPathInsideOrEqual(loadwiseRoot, absolute) &&
-    !isPathInsideOrEqual(topLevel, absolute)
-  );
-}
+// Program sources, the JSON modules they import (manifests and configs too) and Prisma schemas can change findings.
+// A read outside the repository counts unless the parent keyed that exact file.
+const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|json|prisma)$/i;
 
 function keyedFilesFromEnvironment(): string[] {
   let listed: unknown;
@@ -44,6 +35,7 @@ function keyedFilesFromEnvironment(): string[] {
 }
 
 type Roots = { topLevel: string; loadwiseRoot: string; keyedFiles: ReadonlySet<string> };
+type Resolver = { roots(): Roots; realFolder(folder: string): string };
 
 function realRoots(topLevel: string): Roots {
   // The parent names keyed files as Git and TypeScript spell them, which can differ from the child's spelling.
@@ -52,26 +44,33 @@ function realRoots(topLevel: string): Roots {
     try {
       keyedFiles.add(fs.realpathSync.native(file));
     } catch {
-      // A keyed file that has gone cannot be read either.
+      // A missing file is keyed by its absence, and a lookup for it resolves through its folder.
+      try {
+        keyedFiles.add(path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)));
+      } catch {
+        // Nothing can be read in a folder that does not exist.
+      }
     }
   }
   return { topLevel: fs.realpathSync.native(topLevel), loadwiseRoot: fs.realpathSync.native(packageRoot), keyedFiles };
 }
 
-function isOutsideSource(file: unknown, topLevel: string, real: () => Roots): boolean {
-  if (typeof file !== 'string' || !sourceExtension.test(file) || keyedConfigName.test(path.basename(file)))
-    return false;
+function isOutsideSource(file: unknown, resolver: Resolver): boolean {
+  if (typeof file !== 'string' || !sourceExtension.test(file)) return false;
   const absolute = path.resolve(file);
-  if (!outsideRepository(absolute, topLevel, packageRoot)) return false;
-  // A read, the repository or Loadwise may go through a link, a junction or a Windows short name.
+  let resolved: string;
   try {
-    const roots = real();
-    const resolved = fs.realpathSync.native(absolute);
-    return outsideRepository(resolved, roots.topLevel, roots.loadwiseRoot) && !roots.keyedFiles.has(resolved);
+    // A link anywhere above the read counts, also inside ignored folders and under node_modules.
+    resolved = path.join(resolver.realFolder(path.dirname(absolute)), path.basename(absolute));
   } catch {
-    // A file that cannot be resolved cannot be read either.
+    // A file in a folder that cannot be resolved cannot be read either.
     return false;
   }
+  const { topLevel, loadwiseRoot, keyedFiles } = resolver.roots();
+  if (isPathInsideOrEqual(topLevel, resolved) || isPathInsideOrEqual(loadwiseRoot, resolved)) return false;
+  // Installed packages are keyed by the install markers, so only a link out of node_modules counts.
+  if (resolved.split(/[\\/]/).includes('node_modules')) return false;
+  return !keyedFiles.has(resolved);
 }
 
 function reportOutsideSource(): void {
@@ -81,13 +80,24 @@ function reportOutsideSource(): void {
 
 function watchSourceReads(topLevel: string): void {
   let reported = false;
-  // Resolved once, on the first read that looks outside, since most scans never make one.
   let roots: Roots | undefined;
-  const real = () => (roots ??= realRoots(topLevel));
+  // Each folder is resolved once, since a scan reads many files from few folders.
+  const realFolders = new Map<string, string>();
+  const resolver: Resolver = {
+    roots: () => (roots ??= realRoots(topLevel)),
+    realFolder(folder) {
+      let real = realFolders.get(folder);
+      if (real === undefined) {
+        real = fs.realpathSync.native(folder);
+        realFolders.set(folder, real);
+      }
+      return real;
+    },
+  };
   // Each wrapper forwards every overload unchanged, which its own signature cannot spell out.
   const watched = (read: (...call: never[]) => unknown) =>
     function watchedRead(this: unknown, ...call: unknown[]): unknown {
-      if (!reported && isOutsideSource(call[0], topLevel, real)) {
+      if (!reported && isOutsideSource(call[0], resolver)) {
         reported = true;
         reportOutsideSource();
       }

@@ -90,7 +90,9 @@ async function scanChangedFiles(
   reportUnparsablePolyglot(root, skippedFiles, polyglot);
   noteFlowSkips(skippedFiles);
   const skippedRules = crossFileRules.filter(mayEnableRule);
-  const partialRules = partiallyCheckedRules.filter(mayEnableRule);
+  // When every source file changed and parsed, the import graph is whole and cycles are fully checked.
+  const wholeGraph = constEnums.size === sourceFiles.length;
+  const partialRules = wholeGraph ? [] : partiallyCheckedRules.filter(mayEnableRule);
   noteSkippedCrossFileRules(skippedRules, partialRules);
   for (const finding of checkGraph({ files: sourceFiles, edges, boundaries: policy.boundaries, constEnums }))
     findings.push(finding);

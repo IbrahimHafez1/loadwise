@@ -2,6 +2,7 @@ import type { Hash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { nextConfigNames } from './next-env-config.js';
+import { isPathInsideOrEqual } from '../system/path-inside.js';
 
 type FileHash = (filename: string, stat: fs.Stats) => string | undefined;
 
@@ -72,5 +73,16 @@ export function hashIgnoredProjectConfigs(
       const configHash = projectConfigHash(path.join(topLevel, name), fileHash);
       if (configHash !== undefined) hash.update(`\0project-config\0${name}\0${configHash}`);
     }
+  }
+}
+
+// Git lists a linked folder as one entry, so the files it holds outside the repository are missing from the
+// fingerprint while checkers still read them.
+export function linksOutside(absolute: string, realTopLevel: () => string): boolean {
+  try {
+    if (!fs.statSync(absolute, { throwIfNoEntry: false })?.isDirectory()) return false;
+    return !isPathInsideOrEqual(realTopLevel(), fs.realpathSync.native(absolute));
+  } catch {
+    return true;
   }
 }

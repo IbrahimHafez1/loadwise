@@ -18,7 +18,7 @@ import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-ar
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
 import { isFindingCount } from '../reporting/automatic-fix-signal.js';
 import { normalizeSlashes, relativePosix, toPosixPath } from '../system/posix-path.js';
-import { addAncestorDirectories, hashIgnoredProjectConfigs } from './scan-cache-project-inputs.js';
+import { addAncestorDirectories, hashIgnoredProjectConfigs, linksOutside } from './scan-cache-project-inputs.js';
 import { inheritedSourceWatch, reportOutsideSource, type SourceWatch } from './scan-cache-sources.js';
 
 // Legacy bare reports must not share a filename with the owned record format.
@@ -136,6 +136,7 @@ const installMarkers = [
 ];
 
 const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
+const ancestorManifests = ['package.json', 'lerna.json', 'pnpm-workspace.yaml'];
 
 function hashInstallMarkers(topLevel: string, selectedDirectories: readonly string[]): string {
   const directories = new Set(['.']);
@@ -155,24 +156,20 @@ function hashMarkersIn(hash: crypto.Hash, base: string, directory: string): void
   }
 }
 
-// Node and TypeScript resolve packages from every ancestor of the scanned files, so installs hoisted above the
-// repository count too, wherever the scan was launched from.
-function hashAncestorInstallMarkers(hash: crypto.Hash, topLevel: string): void {
+// Node, TypeScript and workspace discovery resolve packages and read manifests from every ancestor of the scanned
+// files, so installs and manifests above the repository count too, wherever the scan was launched from. A missing
+// manifest is keyed as well: creating one changes the hash.
+function hashAncestorInputs(hash: crypto.Hash, topLevel: string, configFiles: Set<string>): void {
   for (let directory = path.resolve(path.dirname(topLevel)); ; directory = path.dirname(directory)) {
     hash.update(`\0${directory}`);
     hashMarkersIn(hash, directory, '.');
+    for (const name of ancestorManifests) {
+      const manifest = path.join(directory, name);
+      const stat = fs.statSync(manifest, { throwIfNoEntry: false });
+      if (stat?.isFile()) hash.update(`\0${name}\0${fileHash(manifest, stat)}`);
+      configFiles.add(manifest);
+    }
     if (path.dirname(directory) === directory) break;
-  }
-}
-
-// Git lists a linked folder as one entry, so the files it holds outside the repository are missing from the
-// fingerprint while checkers still read them.
-function linksOutside(absolute: string, realTopLevel: () => string): boolean {
-  try {
-    if (!fs.statSync(absolute, { throwIfNoEntry: false })?.isDirectory()) return false;
-    return !isPathInsideOrEqual(realTopLevel(), fs.realpathSync.native(absolute));
-  } catch {
-    return true;
   }
 }
 
@@ -287,7 +284,7 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
     return;
   }
   hashUnindexedDirectoryInputs(hash, new Set([topLevel, path.resolve(cwd)]));
-  hashAncestorInstallMarkers(hash, topLevel);
+  hashAncestorInputs(hash, topLevel, configFiles);
   return {
     topLevel,
     fingerprint: hash.digest('hex'),
@@ -480,7 +477,8 @@ function insideGitRepository(directory: string): boolean {
 // The folder a checker child scans: its `-p`/`--project` value, or maintainability's positional folder.
 function scannedProject(args: readonly string[], cwd: string): string | undefined {
   const flagIndex = args.findIndex((arg) => arg === '-p' || arg === '--project');
-  let named = flagIndex >= 0 ? args[flagIndex + 1] : undefined;
+  let named =
+    flagIndex >= 0 ? args[flagIndex + 1] : args.find((arg) => arg.startsWith('--project='))?.slice('--project='.length);
   if (named === undefined && args[0] === 'maint') {
     try {
       named = parseMaintainabilityArguments(args.slice(1)).positionals[0];
@@ -546,6 +544,8 @@ function cacheKey(
   // A config file named in the args may live outside the repository.
   const namedFiles: string[] = [];
   const configFiles = new Set(inputs.configFiles);
+  // launchConfigs keys the launch folder's own configs.
+  if (inputRoot !== directory) for (const name of loadwiseConfigNames) configFiles.add(path.join(directory, name));
   for (const index of args.keys()) {
     const entries = namedArgumentEntries(args, index, directory, inputs, configFiles);
     if (!entries) return undefined;
