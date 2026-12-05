@@ -737,6 +737,7 @@ process.exitCode = findings.length ? 1 : 0;
   const temp = tempDirectory(context, "hook reports O'Brien-");
   const env = { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp };
   const reports = new Set<string>();
+  let expiredReport: string | undefined;
   for (const { tool, payload, feedback: read } of toolPayloads) {
     const run = spawnSync(process.execPath, [hookScript, tool], {
       input: JSON.stringify(payload(root)),
@@ -753,6 +754,10 @@ process.exitCode = findings.length ? 1 : 0;
     assert.match(feedback, /Read the entire report before reviewing the findings/u);
     assert.match(feedback, /includes 2 finding\(s\) returned/u);
     const file: string = JSON.parse(locator[1]);
+    if (expiredReport) {
+      assert.equal(fs.existsSync(expiredReport), false);
+      assert.equal(fs.readFileSync(path.join(path.dirname(file), 'unrelated.txt'), 'utf8'), 'keep');
+    }
     assert.ok(path.isAbsolute(file), tool);
     assert.equal(path.dirname(path.dirname(file)), fs.realpathSync.native(temp), tool);
     assert.equal(fs.lstatSync(file).isFile(), true);
@@ -767,6 +772,16 @@ process.exitCode = findings.length ? 1 : 0;
     assert.ok(saved.includes(longMessage), tool);
     assert.match(saved, /#last456 filter-for-existence.*--fix --only last456/u);
     assert.doesNotMatch(saved, /outside789/u);
+    if (!expiredReport) {
+      expiredReport = file;
+      const old = new Date(0);
+      fs.utimesSync(file, old, old);
+      const unrelated = path.join(path.dirname(file), 'unrelated.txt');
+      fs.writeFileSync(unrelated, 'keep');
+      fs.utimesSync(unrelated, old, old);
+    } else {
+      for (const recent of reports) if (recent !== expiredReport) assert.ok(fs.existsSync(recent));
+    }
   }
 });
 
@@ -814,7 +829,24 @@ fs.writeFileSync = function(file, content, ...args) {
   });
   assert.equal(failedWrite.status, 0, failedWrite.stderr);
   assert.equal(JSON.parse(failedWrite.stdout).reason, feedback);
-  assert.deepEqual(fs.readdirSync(temp), []);
+  const [reportDirectory] = fs.readdirSync(temp);
+  assert.match(reportDirectory, /^loadwise-hook-reports-/);
+  assert.deepEqual(fs.readdirSync(path.join(temp, reportDirectory)), []);
+
+  const redirectedTemp = tempDirectory(context, 'loadwise-redirected-hook-');
+  const target = tempDirectory(context, 'loadwise-unrelated-');
+  fs.symlinkSync(target, path.join(redirectedTemp, reportDirectory), 'junction');
+  const decoy = path.join(target, 'feedback-00000000-0000-0000-0000-000000000000.txt');
+  fs.writeFileSync(decoy, 'keep');
+  fs.utimesSync(decoy, new Date(0), new Date(0));
+  const redirected = runHook(root, 'src/view.html', {
+    TMPDIR: redirectedTemp,
+    TEMP: redirectedTemp,
+    TMP: redirectedTemp,
+  });
+  assert.equal(JSON.parse(redirected.stdout).reason, feedback);
+  assert.deepEqual(fs.readdirSync(target), [path.basename(decoy)]);
+  assert.equal(fs.readFileSync(decoy, 'utf8'), 'keep');
 });
 
 test('checker output beyond the raw report limit explicitly reports incomplete feedback', (context) => {

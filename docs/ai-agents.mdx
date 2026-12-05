@@ -128,6 +128,8 @@ The hook keeps only the findings for the edited file. Findings go back to the ag
 
 When feedback exceeds a hook's context budget, the hook gives the agent a report path in the user's local temporary folder and the number of findings returned. The temporary folder must be outside the project. If the hook cannot save the report, it asks the agent to rerun the check. Read the complete report in chunks and account for every finding before acting or reporting the results.
 
+On subsequent edits, the hook removes feedback files older than 24 hours from its private `loadwise-hook-reports-<user>` temporary folder. You can delete a report at the supplied path once you have reviewed it. If you disable the hook, you can remove the remaining feedback files from that folder yourself.
+
 All checks for one hook run share a 20-second deadline, and up to two checkers run at once. Set `LOADWISE_HOOK_TIMEOUT_MS` to a positive whole number of milliseconds to change the deadline. If a checker hits its timeout or the 16 MiB checker output limit, the hook stops it and its child processes. Other checkers can still report. The hook flags the output limit as incomplete so the agent can rerun the affected check directly. The hook stays quiet when a check fails or times out before producing findings, when the local CLI is unavailable, or when the file is outside its scope. To turn hooks off, run `npx loadwise agent init --edit-hooks off`.
 
 The Claude Code plugin that earlier releases offered through `/plugin install loadwise@loadwise` is removed. If you installed it, run `/plugin uninstall loadwise` in Claude Code and then `npx loadwise agent init`; until then `agent init` skips the Claude Code hook so edits are not checked twice.

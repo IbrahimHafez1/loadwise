@@ -1,7 +1,7 @@
 // After-edit hook for AI coding agents: runs the project's local loadwise on the files the agent just edited.
 // `node check-edited-file.mjs [claude|gemini|codex|copilot|cursor|devin|cline-cli|cline]` selects the tool's payload and response format.
 // The hook exits 0 on checker failures and emits diagnostics only when enabled.
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,6 +35,8 @@ const WINDOWS_TREE_KILL_TIMEOUT_MS = 500;
 // window for identical file content is skipped. LOADWISE_HOOK_DEDUPE_MS=0 turns it off.
 const DEFAULT_DEDUPE_WINDOW_MS = 10_000;
 const MARKER_RETENTION_MS = 60_000;
+const REPORT_RETENTION_MS = 24 * 60 * 60 * 1000;
+const REPORT_NAME = /^feedback-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.txt$/;
 // Copilot caps `additionalContext` at 10 KB; use the same conservative budget where no limit is known.
 const DEFAULT_CONTEXT_BYTES = 10_000;
 // Cline caps hook context at 50,000 characters.
@@ -405,9 +407,11 @@ function reportBase(cwd) {
   const temporary = os.tmpdir();
   if (!path.isAbsolute(temporary)) return;
   const base = fs.realpathSync.native(temporary);
+  const owner = typeof process.getuid === 'function' ? process.getuid() : os.userInfo().username;
+  const directory = path.join(base, `loadwise-hook-reports-${String(owner).replaceAll(/[^\w.-]/g, '_')}`);
   const workspace = fs.realpathSync.native(cwd);
   const project = findRepositoryRoot(workspace) ?? findProjectBoundary(workspace);
-  const relativeToProject = path.relative(project, base);
+  const relativeToProject = path.relative(project, directory);
   if (
     !path.isAbsolute(relativeToProject) &&
     relativeToProject !== '..' &&
@@ -425,18 +429,46 @@ function reportBase(cwd) {
     const relative = path.relative(profile, base);
     if (!relative || relative === '..' || relative.startsWith('..' + path.sep) || path.isAbsolute(relative)) return;
   }
-  return base;
+  return directory;
+}
+
+function privateReportDirectory(cwd, create = false) {
+  const directory = reportBase(cwd);
+  if (!directory) return;
+  if (create) fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  const info = fs.lstatSync(directory, { throwIfNoEntry: false });
+  if (!info?.isDirectory()) return;
+  if (typeof process.getuid === 'function' && (info.uid !== process.getuid() || info.mode & 0o077)) return;
+  return directory;
+}
+
+function removeExpiredReports(cwd) {
+  try {
+    const directory = privateReportDirectory(cwd);
+    if (!directory) return;
+    const cutoff = Date.now() - REPORT_RETENTION_MS;
+    for (const name of fs.readdirSync(directory)) {
+      if (!REPORT_NAME.test(name)) continue;
+      try {
+        const report = path.join(directory, name);
+        const info = fs.lstatSync(report);
+        if (info.isFile() && info.mtimeMs < cutoff) fs.unlinkSync(report);
+      } catch {
+        // Another hook or the user can remove a report during the sweep.
+      }
+    }
+  } catch {
+    // Disabling temporary storage must not prevent inline feedback.
+  }
 }
 
 function saveFullFeedback(sections, characterLimit, findingCount, incomplete, cwd) {
-  let directory;
   let report;
   let createdReport = false;
   try {
-    const base = reportBase(cwd);
-    if (!base) return;
-    directory = fs.mkdtempSync(path.join(base, 'loadwise-hook-report-'));
-    report = path.join(directory, 'feedback.txt');
+    const directory = privateReportDirectory(cwd, true);
+    if (!directory) return;
+    report = path.join(directory, `feedback-${randomUUID()}.txt`);
     const locator =
       `Loadwise hook report: ${diagnosticData(report)}\nRead the entire report before reviewing the findings. It includes ${findingCount} finding(s) returned by the checks.` +
       (incomplete ? ' Feedback is incomplete because a checker report exceeded the raw output limit.' : '');
@@ -453,10 +485,9 @@ function saveFullFeedback(sections, characterLimit, findingCount, incomplete, cw
     }
     return locator;
   } catch {
-    // Remove only the partial report and its new empty directory. A cleanup error must not hide the notice.
+    // A cleanup error must not hide the notice.
     try {
       if (createdReport) fs.unlinkSync(report);
-      if (directory) fs.rmdirSync(directory);
     } catch {}
   }
 }
@@ -671,6 +702,7 @@ async function main() {
   const input = JSON.parse(readStdin());
   if (await yieldsToNativeHook(mode, input)) return;
   const files = [...new Set(adapter.editedFiles(input).filter((file) => typeof file === 'string'))];
+  if (files.length) removeExpiredReports(input?.cwd ?? process.cwd());
   const deadline = hookDeadline();
   const coverage = [];
   const feedback = [];
