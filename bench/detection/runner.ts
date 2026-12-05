@@ -164,20 +164,25 @@ function sourceFiles(projectDir: string, extension = SOURCE_EXTENSION): string[]
     .sort();
 }
 
-// Every comment in the file, read from the trivia around each token, so marker-shaped text in a string,
+interface TextRange {
+  pos: number;
+  end: number;
+}
+
+// Every comment in a script, read from the trivia around each token, so marker-shaped text in a string,
 // template or JSX text is fixture code rather than a case.
-function commentRanges(sourceFile: ts.SourceFile): ts.CommentRange[] {
-  const text = sourceFile.text;
-  const ranges = new Map<number, ts.CommentRange>();
+function scriptCommentRanges(file: string, text: string, offset = 0): TextRange[] {
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const ranges = new Map<number, TextRange>();
   const visit = (node: ts.Node): void => {
     const children = node.getChildren(sourceFile);
     if (!children.length && node.kind !== ts.SyntaxKind.JsxText) {
       // Trailing ranges hold the comments on the previous token's line; leading ranges hold the rest.
-      for (const range of [
+      for (const { pos, end } of [
         ...(ts.getTrailingCommentRanges(text, node.pos) ?? []),
         ...(ts.getLeadingCommentRanges(text, node.pos) ?? []),
       ])
-        ranges.set(range.pos, range);
+        ranges.set(pos, { pos: pos + offset, end: end + offset });
     }
     children.forEach(visit);
   };
@@ -185,13 +190,31 @@ function commentRanges(sourceFile: ts.SourceFile): ts.CommentRange[] {
   return [...ranges.values()];
 }
 
+const VUE_SCRIPT = /(<script\b[^>]*>)([\s\S]*?)<\/script>/g;
+const HTML_COMMENT = /<!--[\s\S]*?-->/g;
+
+// A Vue component carries markers in template comments and in the comments of its script blocks.
+function vueCommentRanges(text: string): TextRange[] {
+  const scripts = [...text.matchAll(VUE_SCRIPT)].map((match) => ({
+    pos: match.index + match[1].length,
+    end: match.index + match[1].length + match[2].length,
+  }));
+  const insideScript = (position: number) => scripts.some(({ pos, end }) => position >= pos && position < end);
+  return [
+    ...[...text.matchAll(HTML_COMMENT)]
+      .filter((match) => !insideScript(match.index))
+      .map((match) => ({ pos: match.index, end: match.index + match[0].length })),
+    ...scripts.flatMap(({ pos, end }) => scriptCommentRanges('script.ts', text.slice(pos, end), pos)),
+  ];
+}
+
 function markersInSource(project: string, file: string, text: string): Marker[] {
-  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  const ranges = file.endsWith('.vue') ? vueCommentRanges(text) : scriptCommentRanges(file, text);
   const markers: Marker[] = [];
-  for (const range of commentRanges(sourceFile)) {
+  for (const range of ranges) {
     for (const match of text.slice(range.pos, range.end).matchAll(MARKER)) {
       const [, kind, next, ruleId] = match;
-      const line = sourceFile.getLineAndCharacterOfPosition(range.pos + match.index).line + 1 + (next ? 1 : 0);
+      const line = text.slice(0, range.pos + match.index).split('\n').length + (next ? 1 : 0);
       markers.push({ kind: kind === 'expect' ? 'expect' : 'clean', ruleId, project, file, line });
     }
   }
@@ -200,13 +223,9 @@ function markersInSource(project: string, file: string, text: string): Marker[] 
 
 function readMarkers(project: string): Marker[] {
   const projectDir = path.join(CASES_DIR, project);
-  return sourceFiles(projectDir, PERF_SOURCE_EXTENSION).flatMap((file) => {
-    const text = fs.readFileSync(path.join(projectDir, file), 'utf8');
-    if (SOURCE_EXTENSION.test(file)) return markersInSource(project, file, text);
-    // Vue files are scanned but not parsed for comments, so a marker there would be silently dropped.
-    if (text.match(MARKER)) throw new Error(`Markers are only read from script files, not ${project}/${file}.`);
-    return [];
-  });
+  return sourceFiles(projectDir, PERF_SOURCE_EXTENSION).flatMap((file) =>
+    markersInSource(project, file, fs.readFileSync(path.join(projectDir, file), 'utf8')),
+  );
 }
 
 // Inventory and failure keys are locations, so a second marker of one rule at the same location would change

@@ -35,6 +35,21 @@ test('detection markers in JSX text are not cases, but JSX comments are', () => 
   assert.deepEqual(locations('demo', 'view.tsx', source), ['expect jsx-rule:5']);
 });
 
+test('detection markers in Vue files come from template and script comments only', () => {
+  const source = [
+    '<template>',
+    '  <li v-for="order in orders" v-if="order.paid">expect: vue-rule</li>',
+    '  <!-- expect: vue-rule -->',
+    '</template>',
+    '<script setup lang="ts">',
+    "const label = '<!-- clean: vue-rule -->';",
+    'orders.value.filter(isPaid); // clean: vue-rule',
+    '</script>',
+  ].join('\n');
+
+  assert.deepEqual(locations('demo', 'OrderList.vue', source), ['expect vue-rule:3', 'clean vue-rule:7']);
+});
+
 test('a duplicate detection marker for the same rule and location is rejected', () => {
   const source = ['// expect-next: sync-fs-in-handler', 'fs.readFileSync(file); // expect: sync-fs-in-handler'].join(
     '\n',
