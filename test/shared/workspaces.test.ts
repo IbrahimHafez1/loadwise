@@ -201,6 +201,33 @@ test('a root with no config discovers immediate apps and services with their own
   assert.equal(workspaceTarget(options, []), undefined, 'a root compiler config keeps its own inputs');
 });
 
+test('inferred projects report findings but only an explicitly selected project can be fixed', (context) => {
+  const root = monorepo(context, {
+    'apps/api/tsconfig.json': tsconfig,
+    'apps/api/index.ts': slowSource,
+  });
+  const source = path.join(root, 'apps/api/index.ts');
+  assert.equal(spawnSync('git', ['init', '-q'], { cwd: root }).status, 0);
+  assert.equal(spawnSync('git', ['add', '.'], { cwd: root }).status, 0);
+  for (const args of [['perf'], ['check', '--only', 'perf,rel'], ['perf', '--staged']]) {
+    const check = loadwise(root, ...args);
+    assert.equal(check.code, 1, check.stderr);
+    assert.match(check.stdout, /array-repeated-find/);
+    assert.doesNotMatch(check.stdout, /--fix --only|Preview automatic fixes:/);
+  }
+  const rootFix = loadwise(root, 'fix', '--apply', '--only', 'perf');
+  assert.equal(rootFix.code, 2, rootFix.stdout + rootFix.stderr);
+  assert.match(rootFix.stderr, /select an individual project/);
+  assert.equal(fs.readFileSync(source, 'utf8'), slowSource);
+
+  const selected = loadwise(root, 'perf', '-p', 'apps/api');
+  assert.equal(selected.code, 1, selected.stderr);
+  assert.match(selected.stdout, /Fix all: npx loadwise perf -p apps\/api --fix --only/);
+  const fix = loadwise(root, 'fix', 'apps/api', '--apply', '--only', 'perf');
+  assert.equal(fix.code, 0, fix.stdout + fix.stderr);
+  assert.notEqual(fs.readFileSync(source, 'utf8'), slowSource);
+});
+
 test('inferred projects, loose sources and other nested configs share one repository listing', (context) => {
   const root = monorepo(context, {
     'package.json': {},

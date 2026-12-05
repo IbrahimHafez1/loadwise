@@ -220,6 +220,7 @@ function conventionalTarget(
   noteConfiglessCoverage(directory, skippedSources);
   return {
     directory,
+    readOnly: true,
     // Use scopes by directory so a conventional project can load outside types without reporting outside its folder.
     configs: packages.map((project) => project.directory),
     standaloneFiles: loose?.sources ?? [],

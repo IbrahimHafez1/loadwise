@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { conventionalProjects } from './conventional-projects.js';
 import { checkOptions } from './check-options.js';
 import { configFileName, loadConfig, loadSettings } from './config.js';
 import { isRecord } from './system/is-record.js';
@@ -319,6 +320,18 @@ async function scanCheck(
   return dedupeMissingBaseNotes(runs);
 }
 
+const inferredProjectFixGuidance =
+  'To apply fixes, select an individual project or declare its workspace in the root manifest.';
+
+function usesReadOnlyProjects({ selected, directory, values }: CheckOptions): boolean {
+  return (
+    selected.some(({ name }) => name !== 'maint') &&
+    !values.config &&
+    !values.workspace.length &&
+    conventionalProjects(directory).length > 0
+  );
+}
+
 function requireFixCoverage(options: CheckOptions): void {
   if (options.selected.some(({ name }) => name !== 'maint') && !projectConfig(options.directory)) {
     // A package the scan skips could hold callers a fix breaks.
@@ -345,6 +358,7 @@ async function scanForFixes(
 ): Promise<Finding[]> {
   const options = parseCheckArgs(['--json', ...scopeArgs, ...(checkers ? ['--only', checkers.join(',')] : [])]);
   if (action) printScanScope(options, action);
+  if (usesReadOnlyProjects(options)) throw new Error(inferredProjectFixGuidance);
   requireFixCoverage(options);
   // Tells maint that a fix was requested, so it builds the edits only a fix pays for, scoped to the chosen ids.
   const runs = await scanCheck(options, ['--fix-selection', selectedIds ? [...selectedIds].join(',') : 'all']);
@@ -404,7 +418,8 @@ function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], 
   const { selected } = options;
   const hasAutomaticFixes = runs.some((run) => run?.hasAutomaticFixes);
   let complete = exitCode !== invalidInputCode && runs.every((run) => run !== undefined && run !== null);
-  let preview = hasAutomaticFixes && complete ? previewCommand(options) : undefined;
+  const readOnly = hasAutomaticFixes && usesReadOnlyProjects(options);
+  let preview = hasAutomaticFixes && complete && !readOnly ? previewCommand(options) : undefined;
   if (preview && !hasCompleteFixCoverage(options)) {
     complete = false;
     preview = undefined;
@@ -422,6 +437,7 @@ function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], 
     printedSection = true;
   });
   if (preview) console.log(`\nPreview automatic fixes:\n${preview}`);
+  else if (readOnly) console.log(`\n${inferredProjectFixGuidance}`);
   else if (hasAutomaticFixes && complete)
     console.log('\nUse the fix commands shown above to keep this scan’s filters.');
   else if (hasAutomaticFixes) console.log('\nResolve the incomplete scan before previewing automatic fixes.');

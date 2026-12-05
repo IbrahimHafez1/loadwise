@@ -7,6 +7,7 @@ export type ScanSettings = ReturnType<typeof loadSettings>;
 
 /** The parsed flags plus what a scan adds to them before reporting. */
 export interface SourceScanValues extends SourceCheckValues {
+  readOnly?: boolean;
   settings: ScanSettings;
   projectDirectory?: string;
   baselineOptions?: ReturnType<typeof baselineForScan>;

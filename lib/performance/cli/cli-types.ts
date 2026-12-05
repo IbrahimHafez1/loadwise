@@ -23,6 +23,7 @@ interface WorkspacePackageSummary {
 
 export interface WorkspaceTarget {
   directory: string;
+  readOnly?: true;
   /** Package configs, and the root directory itself when its own config is checked beside them. */
   configs: string[];
   ownership?: WorkspaceSourceOwnership;
