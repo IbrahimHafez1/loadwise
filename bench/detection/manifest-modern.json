@@ -1,0 +1,20 @@
+{
+  "description": "Maintainability rules that flag older JavaScript and TypeScript patterns; same marker format as manifest.json. All are low impact.",
+  "rules": [
+    {
+      "ruleId": "then-chain-in-async",
+      "pillar": "maint",
+      "highImpact": false,
+      "projects": ["detection-modern-syntax"]
+    },
+    {
+      "ruleId": "redundant-promise-wrapper",
+      "pillar": "maint",
+      "highImpact": false,
+      "projects": ["detection-modern-syntax"]
+    },
+    { "ruleId": "node-callback-api", "pillar": "maint", "highImpact": false, "projects": ["detection-modern-syntax"] },
+    { "ruleId": "var-declaration", "pillar": "maint", "highImpact": false, "projects": ["detection-modern-syntax"] },
+    { "ruleId": "arguments-object", "pillar": "maint", "highImpact": false, "projects": ["detection-modern-syntax"] }
+  ]
+}

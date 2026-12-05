@@ -2,6 +2,7 @@ import type { ImpactLevel } from '../shared/types.js';
 
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const knownRules = new Set<string>([
+  'arguments-object',
   'data-access-boundary',
   'deep-control-flow',
   'dependency-cycle',
@@ -16,9 +17,12 @@ const knownRules = new Set<string>([
   'large-class',
   'large-module',
   'long-parameter-list',
+  'node-callback-api',
   'python-interactive-debugger',
   'query-mutates-state',
+  'redundant-promise-wrapper',
   'stray-console',
+  'then-chain-in-async',
   'ts-suppression-without-reason',
   'tsconfig-strict-disabled',
   'unreferenced-file',
@@ -28,6 +32,7 @@ const knownRules = new Set<string>([
   'unused-import',
   'unused-local-function',
   'unused-local-variable',
+  'var-declaration',
 ]);
 
 // Impact levels (see lib/shared/reporting/impact-levels.ts) for every rule id a maintainability finding can
@@ -36,6 +41,7 @@ const knownRules = new Set<string>([
 // debt, low readability.
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const impactByRule: Record<string, ImpactLevel> = {
+  'arguments-object': 'low',
   'data-access-boundary': 'medium',
   'deep-control-flow': 'low',
   'dependency-cycle': 'high',
@@ -50,10 +56,13 @@ const impactByRule: Record<string, ImpactLevel> = {
   'large-class': 'low',
   'large-module': 'low',
   'long-parameter-list': 'low',
+  'node-callback-api': 'low',
   'python-interactive-debugger': 'medium',
   'query-mutates-state': 'medium',
+  'redundant-promise-wrapper': 'low',
   'stray-console': 'low',
   'syntax-error': 'medium',
+  'then-chain-in-async': 'low',
   'ts-suppression-without-reason': 'low',
   'tsconfig-strict-disabled': 'medium',
   'unreferenced-file': 'low',
@@ -63,6 +72,7 @@ const impactByRule: Record<string, ImpactLevel> = {
   'unused-import': 'low',
   'unused-local-function': 'low',
   'unused-local-variable': 'low',
+  'var-declaration': 'low',
 };
 
 // One-line summaries of every rule above, used where a rule needs a fixed name (SARIF
@@ -70,6 +80,7 @@ const impactByRule: Record<string, ImpactLevel> = {
 // full evidence.
 // Keep sorted by rule id; test/shared/registry-order.test.ts checks it.
 const descriptionByRule: Record<string, string> = {
+  'arguments-object': 'A function reads the arguments object instead of declaring a rest parameter.',
   'data-access-boundary': 'A file outside the approved paths imports a configured database driver or ORM.',
   'deep-control-flow': 'Control structures are nested four levels deep.',
   'dependency-cycle': 'An eager chain of internal imports leads back to the module it started from.',
@@ -85,10 +96,13 @@ const descriptionByRule: Record<string, string> = {
   'large-class': 'A class has more than 30 methods, accessors, constructors or function-valued fields.',
   'large-module': 'A file has more than 600 lines of code.',
   'long-parameter-list': 'A function takes more than 5 positional parameters.',
+  'node-callback-api': 'A Node.js fs, dns, crypto or zlib API is called with a callback instead of its promise form.',
   'python-interactive-debugger': 'A Python call enters an interactive debugger in production source.',
   'query-mutates-state': 'A method marked @maintainabilityQuery writes through this.',
+  'redundant-promise-wrapper': 'A new Promise only forwards another promise to resolve and reject.',
   'stray-console': 'A console call in production code bypasses the logger, so its output has no level or structure.',
   'syntax-error': 'A native parser could not read the file, so it is skipped and listed and the scan exits 2.',
+  'then-chain-in-async': 'An async function awaits or returns a .then() chain instead of using await.',
   'ts-suppression-without-reason': 'A @ts-ignore, @ts-expect-error or @ts-nocheck directive has no explanation.',
   'tsconfig-strict-disabled': 'A tsconfig turns off strict type checking.',
   'unreferenced-file': 'A source file that nothing imports and that is not an entry point.',
@@ -98,6 +112,7 @@ const descriptionByRule: Record<string, string> = {
   'unused-import': 'An imported name is never used in the file.',
   'unused-local-function': 'A private function declaration has no references.',
   'unused-local-variable': 'A local variable is assigned but never read.',
+  'var-declaration': 'A var declaration in a module or TypeScript file, where let or const would be block-scoped.',
 };
 
 export { knownRules, impactByRule, descriptionByRule };

@@ -1,0 +1,9 @@
+---
+section: Added
+---
+
+- Maintainability rule `then-chain-in-async` flags an async function that awaits or returns a `.then()` chain with a second `.then()`, an async handler or a multi-statement handler, so the code uses `await` with `try`/`catch` in one style. One-step chains such as `await fetch(url).then((res) => res.json())`, success and failure settled into a stored value, and chains in tests are contextual findings, and a chain on a dynamic `import()` is left alone. No fix: the rewrite moves code between callbacks.
+- Maintainability rule `redundant-promise-wrapper` flags a `new Promise` that only forwards another promise to `resolve` and `reject`, so the inner promise is returned directly, including a member-call source such as `api.get(url).then(resolve, reject)`. No fix.
+- Maintainability rule `node-callback-api` flags inline callbacks passed to Node.js `fs`, `dns`, `crypto` and `zlib` APIs that have a promise form, resolved through the file's imports and requires, so code moves to `node:fs/promises`, `node:dns/promises` or `util.promisify`. A callback that hands its error to the enclosing function's own callback, such as an http agent `lookup` hook, is left alone. No fix: callers change too.
+- Maintainability rule `var-declaration` flags `var` in ES modules and TypeScript functions, so names are block-scoped with `let` or `const`. Ambient declarations, global-script `var`, hoisted top-level test mocks, ESLint `no-var` suppressions, minified lines, build output and bundled libraries are left alone. No fix.
+- Maintainability rule `arguments-object` flags reads of `arguments` in modern files, so functions declare a rest parameter instead. Functions with named parameters (`arguments.length` arity checks, `super(...arguments)`), `dataLayer.push(arguments)`, `prefer-rest-params` suppressions and minified lines are left alone. No fix.
