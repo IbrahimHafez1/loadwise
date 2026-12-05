@@ -228,6 +228,28 @@ test('type imports, namespace imports, require and literal dynamic imports count
   assert.deepEqual(findings, []);
 });
 
+test('an awaited dynamic import destructured by name uses only those exports', async () => {
+  const findings = await scanProject({
+    'package.json': '{"main":"src/index.ts"}',
+    'src/index.ts': [
+      'export async function run() {',
+      '  const { area, side: edge } = await import("./math");',
+      '  const { default: legacy } = await import("./legacy");',
+      '  const { ...shapes } = await import("./shapes");',
+      '  return [area(1), edge, legacy, shapes];',
+      '}',
+    ].join('\n'),
+    'src/math.ts':
+      'export const area = (x) => x;\nexport const side = 1;\nexport const perimeter = (x) => x;\nexport function then(resolve) { resolve({ area }); }',
+    'src/legacy.ts': 'export default 1;\nexport const extra = 2;',
+    'src/shapes.ts': 'export const circle = 1;',
+  });
+  assert.deepEqual(
+    findings.map((finding) => `${finding.file} ${finding.message.match(/`(\w+)`/)?.[1]}`),
+    ['src/math.ts perimeter'],
+  );
+});
+
 test('literal import.meta.url module URLs are referenced without consuming their exports', async () => {
   const findings = await scanProject({
     'package.json': '{"main":"src/index.ts"}',

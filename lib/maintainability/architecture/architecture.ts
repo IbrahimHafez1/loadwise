@@ -4,11 +4,13 @@ import { nestForwardReferences } from './architecture-nest.js';
 import { childBuffer, bufferChildren } from '../quality/child-buffer.js';
 import { hasModifier } from '../quality/modifiers.js';
 import type {
+  ArrowFunction,
   CallExpression,
   CompilerOptions,
   ExportDeclaration,
   Expression,
   ExpressionWithTypeArguments,
+  FunctionExpression,
   Identifier,
   ImportClause,
   HasDecorators,
@@ -208,7 +210,47 @@ function metadataTypes(node: Node): readonly (TypeNode | undefined)[] {
     : [node.type];
 }
 
+// `(() => { ... })()` and `(function () { ... })()` run their body while the enclosing code runs. An
+// async or generator body may pause before reading anything, so only plain functions count.
+function immediatelyInvoked(node: Node): node is ArrowFunction | FunctionExpression {
+  if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
+  if (node.asteriskToken || hasModifier(node, ts.SyntaxKind.AsyncKeyword)) return false;
+  let callee: Node = node;
+  while (ts.isParenthesizedExpression(callee.parent)) callee = callee.parent;
+  return ts.isCallExpression(callee.parent) && callee.parent.expression === callee && !callee.parent.questionDotToken;
+}
+
+// Whether a statement may leave its block through `return`, `throw`, `break` or `continue`. Only
+// statements can do that, so expressions, functions and classes are not searched. An unlabeled
+// `break` inside a nested loop or switch, `continue` inside a nested loop, and a `throw` inside a
+// nested `try` with a `catch` stay in the block.
+function mayExitEarly(node: Node, breakable = false, loop = false, caught = false): boolean {
+  if (ts.isReturnStatement(node)) return true;
+  if (ts.isThrowStatement(node)) return !caught;
+  if (ts.isBreakStatement(node)) return !breakable || node.label !== undefined;
+  if (ts.isContinueStatement(node)) return !loop || node.label !== undefined;
+  if (ts.isExpression(node) || ts.isFunctionLike(node) || ts.isClassLike(node)) return false;
+  const nestedLoop = loop || ts.isIterationStatement(node, false);
+  const nestedBreakable = breakable || nestedLoop || ts.isSwitchStatement(node);
+  return (
+    ts.forEachChild(node, (child) => {
+      const childCaught = caught || (ts.isTryStatement(node) && child === node.tryBlock && !!node.catchClause);
+      return mayExitEarly(child, nestedBreakable, nestedLoop, childCaught);
+    }) ?? false
+  );
+}
+
+// Where the first statement of a block that may exit early ends. Statements after it may never run,
+// as in `(() => { if (!enabled) return; require('./b'); })()`.
+function earlyExitEnd(node: Node): number {
+  if (!ts.isBlock(node)) return Number.POSITIVE_INFINITY;
+  for (const statement of node.statements) if (mayExitEarly(statement)) return statement.end;
+  return Number.POSITIVE_INFINITY;
+}
+
 function alwaysEvaluatedChild(node: Node, child: Node): boolean {
+  // A try block and its finally block always start; only the catch clause is conditional.
+  if (ts.isTryStatement(node)) return child === node.tryBlock || child === node.finallyBlock;
   if (
     ts.isIfStatement(node) ||
     ts.isSwitchStatement(node) ||
@@ -221,7 +263,7 @@ function alwaysEvaluatedChild(node: Node, child: Node): boolean {
     return child === node.expression;
   if (ts.isPropertyDeclaration(node))
     return child !== node.initializer || hasModifier(node, ts.SyntaxKind.StaticKeyword);
-  if (ts.isFunctionLike(node)) return ts.isDecorator(child);
+  if (ts.isFunctionLike(node)) return ts.isDecorator(child) || (immediatelyInvoked(node) && child === node.body);
   if (ts.isForStatement(node)) return child === node.initializer || child === node.condition;
   if (ts.isConditionalExpression(node)) return child === node.condition;
   return ts.isBinaryExpression(node) && child === node.left;
@@ -425,9 +467,10 @@ function collectEdges(
     )
       used.add((compilerOptions.jsxFactory || 'React.createElement').split('.')[0]);
     const conditional = !deferred && conditionallyExecuted(node);
+    const exitEnd = deferred ? Number.POSITIVE_INFINITY : earlyExitEnd(node);
     for (let index = bufferChildren(node) - 1; index >= 0; index--) {
       const child = childBuffer[index];
-      pushNode(child, deferred || (conditional && !alwaysEvaluatedChild(node, child)));
+      pushNode(child, deferred || child.pos >= exitEnd || (conditional && !alwaysEvaluatedChild(node, child)));
       // Decorators run when the class is defined, even for members whose bodies run later.
       if (conditional && ts.isParameter(child))
         for (const decorator of ts.getDecorators(child) || []) pushNode(decorator, false);

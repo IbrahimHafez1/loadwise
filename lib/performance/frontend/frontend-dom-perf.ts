@@ -6,7 +6,7 @@
 // the import it comes from), never on the name alone.
 import { isFunctionWithBody } from '../analysis/call-syntax.js';
 import { ts } from '../engine/compiler.js';
-import { initializerOf, objectProperty, resolvedSymbol } from '../schema/ts-helpers.js';
+import { initializerOf, objectProperty, propertyName, resolvedSymbol } from '../schema/ts-helpers.js';
 import {
   ANGULAR_MODULES,
   REACT_EFFECTS,
@@ -108,6 +108,7 @@ const DOM_WRITE_PROPS = new Set(['className', 'innerHTML', 'textContent']);
 // Location.replace navigates away and is not a DOM mutation, so methods only count on these owners.
 const DOM_MUTATION_OWNERS = new Set(['Element', 'Node', 'DOMTokenList', 'ChildNode', 'ParentNode']);
 const SCHEDULING_CALLS = new Set(['requestAnimationFrame', 'setTimeout', 'clearTimeout']);
+const ELEMENT_ITERABLES = new Set(['Array', 'ReadonlyArray', 'NodeList', 'NodeListOf']);
 
 const LISTENER_REASON =
   'Fine when this runs once for the lifetime of the app (bootstrap code); a leak when the function runs per component or per navigation.';
@@ -185,8 +186,37 @@ function hasEnclosingLoop(loopNode: LoopStatement): boolean {
 
 function checkLayoutThrashing(loopNode: LoopStatement, context: PerformanceRuleContext): void {
   if (hasEnclosingLoop(loopNode)) return;
+  // The enclosing forEach callback's walk already covers this loop.
+  const callback = enclosingFunction(loopNode);
+  const caller = callback?.parent;
+  if (caller && ts.isCallExpression(caller) && forEachCallback(caller, context.checker) === callback) return;
+  reportLayoutThrashing(loopNode, loopNode.statement, context);
+}
+
+// `cards.forEach((card) => ...)` and `grid.querySelectorAll(...).forEach(...)` run their callback once per element,
+// just like a loop body. An async callback can read every element before any write resumes, and a
+// generator's body never runs, so only plain callbacks count.
+function forEachCallback(call: CallExpression, checker: CheckerAdapter): FunctionWithBody | undefined {
+  const callee = ts.skipOuterExpressions(call.expression);
+  if (!ts.isPropertyAccessExpression(callee) || callee.name.text !== 'forEach') return;
+  const callback = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
+  if (!callback || !(ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))) return;
+  if (ts.isFunctionExpression(callback) && callback.asteriskToken) return;
+  if (callback.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.AsyncKeyword)) return;
+  const receiverType = checker.getNonNullableType(checker.getTypeAtLocation(callee.expression));
+  return ELEMENT_ITERABLES.has(receiverType.getSymbol()?.name ?? '') ? callback : undefined;
+}
+
+function checkForEachLayoutThrashing(call: CallExpression, context: PerformanceRuleContext): void {
+  const callback = forEachCallback(call, context.checker);
+  // `(card) => () => { ... }` only returns a function; its body does not run per element.
+  if (callback && !ts.isFunctionLike(ts.skipOuterExpressions(callback.body)))
+    reportLayoutThrashing(call, callback.body, context);
+}
+
+function reportLayoutThrashing(loopNode: LoopStatement | CallExpression, body: Node, context: PerformanceRuleContext) {
   const found: { layoutRead?: Node; domWrite: boolean } = { domWrite: false };
-  walkSkippingFunctions(loopNode.statement, (node: Node) => {
+  walkSkippingFunctions(body, (node: Node) => {
     found.layoutRead ??= layoutReadOf(node, context.checker);
     found.domWrite ||= isDomWrite(node, context.checker);
   });
@@ -325,10 +355,14 @@ function insideComponentLifecycle(node: Node, checker: CheckerAdapter): boolean 
 
 function optionReleasesListener(call: CallExpression): boolean {
   const options = optionsOf(call);
-  return (
-    Boolean(options) &&
-    (Boolean(objectProperty(options, 'signal')) || objectProperty(options, 'once')?.kind === ts.SyntaxKind.TrueKeyword)
+  if (!options) return false;
+  // `{ signal }` is as common as `{ signal: controller.signal }`.
+  const passesSignal = options.properties.some(
+    (property) =>
+      (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+      propertyName(property) === 'signal',
   );
+  return passesSignal || objectProperty(options, 'once')?.kind === ts.SyntaxKind.TrueKeyword;
 }
 
 function checkListenerCleanup(
@@ -416,4 +450,4 @@ function checkHeavyBarrelImport(node: ImportDeclaration, context: PerformanceRul
   );
 }
 
-export { checkAddEventListener, checkHeavyBarrelImport, checkLayoutThrashing, isLoop };
+export { checkAddEventListener, checkForEachLayoutThrashing, checkHeavyBarrelImport, checkLayoutThrashing, isLoop };

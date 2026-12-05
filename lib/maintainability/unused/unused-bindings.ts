@@ -2,6 +2,7 @@ import ts from 'typescript';
 import { walkNodes } from '../analysis/walk.js';
 import { hasModifier } from '../quality/modifiers.js';
 import { generatedSource } from '../quality/duplicates.js';
+import { bindingNames } from './module-usage-dynamic.js';
 import { isVendoredMinified } from '../../shared/analysis/execution-context.js';
 import {
   NO_UNUSED_RULES,
@@ -22,15 +23,17 @@ import type { Finding } from '../../shared/types.js';
 // One name an import declaration brings into the file; `anchor` is the node a fix removes.
 interface ImportBinding {
   name: string;
+  // The local name the import declares.
+  identifier: Identifier;
   anchor: Node;
   declaration: ts.ImportDeclaration;
 }
 
 // What one pass over the tree learns. Counting every identifier of a name, whatever it refers to,
-// can only over-count uses, so a name seen once is certainly unused and shadowing needs no scope
-// analysis.
+// can only over-count uses, so a name seen once is certainly unused. A name seen more often is
+// unused only when every other occurrence provably names something else.
 interface FileFacts {
-  identifierCounts: Map<string, number>;
+  identifiers: Map<string, Identifier[]>;
   variableDeclarations: VariableDeclaration[];
   functionDeclarations: FunctionDeclaration[];
   hasJsx: boolean;
@@ -48,7 +51,7 @@ function jsDocBlocksOf(text: string): string {
 
 function gatherFacts(sourceFile: SourceFile): FileFacts {
   const facts: FileFacts = {
-    identifierCounts: new Map(),
+    identifiers: new Map(),
     variableDeclarations: [],
     functionDeclarations: [],
     hasJsx: false,
@@ -57,7 +60,9 @@ function gatherFacts(sourceFile: SourceFile): FileFacts {
   };
   walkNodes(sourceFile, (node: Node) => {
     if (ts.isIdentifier(node)) {
-      facts.identifierCounts.set(node.text, (facts.identifierCounts.get(node.text) ?? 0) + 1);
+      const occurrences = facts.identifiers.get(node.text);
+      if (occurrences) occurrences.push(node);
+      else facts.identifiers.set(node.text, [node]);
       // Direct eval and `with` can read any local by name.
       if (node.text === 'eval') facts.hasDynamicScope = true;
     } else if (ts.isVariableDeclaration(node)) facts.variableDeclarations.push(node);
@@ -77,6 +82,109 @@ function factsOf(sourceFile: SourceFile): FileFacts {
   const facts = gatherFacts(sourceFile);
   factsBySourceFile.set(sourceFile, facts);
   return facts;
+}
+
+function occurrencesOf(facts: FileFacts, name: string): readonly Identifier[] {
+  return facts.identifiers.get(name) ?? [];
+}
+
+// `order.total`, `{ total: 1 }`, `{ total: sum } = order`, `Ns.Total`, `<Row total={1} />` and member names name a
+// property, never a binding in scope.
+function namesMember(identifier: Identifier): boolean {
+  const parent = identifier.parent;
+  if (ts.isPropertyAccessExpression(parent)) return parent.name === identifier;
+  if (ts.isQualifiedName(parent)) return parent.right === identifier;
+  if (ts.isBindingElement(parent)) return parent.propertyName === identifier;
+  if (ts.isJsxAttribute(parent)) return parent.name === identifier;
+  return (
+    (ts.isPropertyAssignment(parent) ||
+      ts.isMethodDeclaration(parent) ||
+      ts.isPropertyDeclaration(parent) ||
+      ts.isPropertySignature(parent) ||
+      ts.isMethodSignature(parent) ||
+      ts.isGetAccessorDeclaration(parent) ||
+      ts.isSetAccessorDeclaration(parent) ||
+      ts.isEnumMember(parent)) &&
+    parent.name === identifier
+  );
+}
+
+// The name a parameter, variable, function or class declaration introduces.
+function declaresBinding(identifier: Identifier): boolean {
+  const parent = identifier.parent;
+  return (
+    (ts.isParameter(parent) ||
+      ts.isVariableDeclaration(parent) ||
+      ts.isBindingElement(parent) ||
+      ts.isFunctionDeclaration(parent) ||
+      ts.isFunctionExpression(parent) ||
+      ts.isClassDeclaration(parent) ||
+      ts.isClassExpression(parent)) &&
+    parent.name === identifier
+  );
+}
+
+function bindsName(name: ts.BindingName, text: string): boolean {
+  return bindingNames(name).some((binding) => binding.text === text);
+}
+
+function statementDeclares(statement: ts.Statement, text: string): boolean {
+  if (ts.isVariableStatement(statement))
+    return statement.declarationList.declarations.some((declaration) => bindsName(declaration.name, text));
+  return (
+    (ts.isFunctionDeclaration(statement) || ts.isClassDeclaration(statement) || ts.isEnumDeclaration(statement)) &&
+    statement.name?.text === text
+  );
+}
+
+// Decorators and computed member names run outside the function, so its parameters reach only the
+// body and parameter initializers. `via` is the child the climb came from, `viaChild` the one below it.
+function insideParameterScope(scope: ts.SignatureDeclaration, via: Node, viaChild: Node): boolean {
+  if ('body' in scope && via === scope.body) return true;
+  return ts.isParameter(via) && !ts.isDecorator(viaChild);
+}
+
+// Whether this node, below the module scope, declares `text` for the code it contains. Unknown
+// scopes answer no, which keeps the import counted as used.
+function scopeDeclares(scope: Node, text: string, via: Node, viaChild: Node): boolean {
+  if (ts.isFunctionLike(scope)) {
+    if (!insideParameterScope(scope, via, viaChild)) return false;
+    if (ts.isFunctionExpression(scope) && scope.name?.text === text) return true;
+    return scope.parameters.some((parameter) => bindsName(parameter.name, text));
+  }
+  if (ts.isClassExpression(scope)) return scope.name?.text === text;
+  if (ts.isCatchClause(scope))
+    return scope.variableDeclaration !== undefined && bindsName(scope.variableDeclaration.name, text);
+  if (ts.isForStatement(scope) || ts.isForInStatement(scope) || ts.isForOfStatement(scope)) {
+    const initializer = scope.initializer;
+    return (
+      initializer !== undefined &&
+      ts.isVariableDeclarationList(initializer) &&
+      initializer.declarations.some((declaration) => bindsName(declaration.name, text))
+    );
+  }
+  if (ts.isBlock(scope)) return scope.statements.some((statement) => statementDeclares(statement, text));
+  if (ts.isCaseBlock(scope))
+    return scope.clauses.some((clause) => clause.statements.some((statement) => statementDeclares(statement, text)));
+  return false;
+}
+
+function shadowedLocally(reference: Identifier): boolean {
+  let viaChild: Node = reference;
+  let via: Node = reference;
+  for (let scope: Node = reference.parent; !ts.isSourceFile(scope); scope = scope.parent) {
+    if (scopeDeclares(scope, reference.text, via, viaChild)) return true;
+    viaChild = via;
+    via = scope;
+  }
+  return false;
+}
+
+// A parameter `format` or a nested `const format` hides an imported `format`, so its reads are not
+// reads of the import. A type position resolves names in a separate space and always counts.
+function readsImport(occurrence: Identifier): boolean {
+  if (namesMember(occurrence) || declaresBinding(occurrence)) return false;
+  return Boolean(ts.findAncestor(occurrence, ts.isTypeNode)) || !shadowedLocally(occurrence);
 }
 
 function escapeForPattern(name: string): string {
@@ -110,11 +218,13 @@ function importBindingsOf(declaration: ts.ImportDeclaration): ImportBinding[] {
   const clause = declaration.importClause;
   if (!clause) return [];
   const bindings: ImportBinding[] = [];
-  if (clause.name) bindings.push({ name: clause.name.text, anchor: clause.name, declaration });
+  if (clause.name) bindings.push({ name: clause.name.text, identifier: clause.name, anchor: clause.name, declaration });
   const named = clause.namedBindings;
-  if (named && ts.isNamespaceImport(named)) bindings.push({ name: named.name.text, anchor: named, declaration });
+  if (named && ts.isNamespaceImport(named))
+    bindings.push({ name: named.name.text, identifier: named.name, anchor: named, declaration });
   if (named && ts.isNamedImports(named)) {
-    for (const element of named.elements) bindings.push({ name: element.name.text, anchor: element, declaration });
+    for (const element of named.elements)
+      bindings.push({ name: element.name.text, identifier: element.name, anchor: element, declaration });
   }
   return bindings;
 }
@@ -141,7 +251,11 @@ function unusedImportBindings(sourceFile: SourceFile, options: CompilerOptions):
   for (const statement of sourceFile.statements) {
     if (!ts.isImportDeclaration(statement)) continue;
     for (const binding of importBindingsOf(statement)) {
-      if (known.identifierCounts.get(binding.name) !== 1 || keptByJsx.has(binding.name)) continue;
+      if (keptByJsx.has(binding.name)) continue;
+      const read = occurrencesOf(known, binding.name).some(
+        (occurrence) => occurrence !== binding.identifier && readsImport(occurrence),
+      );
+      if (read) continue;
       if (mentionedInJsDoc(known, binding.name)) continue;
       unused.push(binding);
     }
@@ -177,7 +291,12 @@ function unusedLocalFindings(sourceFile: SourceFile, file: string, facts: FileFa
   const findings: Finding[] = [];
   for (const declaration of facts.variableDeclarations) {
     const identifier = reportableLocalName(declaration, sourceFile);
-    if (!identifier || facts.identifierCounts.get(identifier.text) !== 1) continue;
+    if (!identifier) continue;
+    // Without scope analysis, any other occurrence that is not a property name may read this local.
+    const read = occurrencesOf(facts, identifier.text).some(
+      (occurrence) => occurrence !== identifier && !namesMember(occurrence),
+    );
+    if (read) continue;
     const name = identifier.text;
     if (mentionedInJsDoc(facts, name)) continue;
     findings.push({
@@ -205,7 +324,7 @@ function unusedFunctionFindings(sourceFile: SourceFile, file: string, options: C
   const findings: Finding[] = [];
   for (const declaration of facts.functionDeclarations) {
     const name = declaration.name;
-    if (!name || name.text.startsWith('_') || facts.identifierCounts.get(name.text) !== 1) continue;
+    if (!name || name.text.startsWith('_') || occurrencesOf(facts, name.text).length !== 1) continue;
     if (
       jsxFactories?.has(name.text) ||
       mentionedInJsDoc(facts, name.text) ||

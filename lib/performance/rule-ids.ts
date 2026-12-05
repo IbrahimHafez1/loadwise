@@ -430,7 +430,7 @@ const descriptionByRule = {
   'react-index-as-key':
     'A list item uses the map index as its React key, which breaks reconciliation when items are inserted or reordered.',
   'react-inline-object-in-jsx-prop':
-    'An inline object literal is passed to a memo() component, creating a new reference each render and defeating the memo.',
+    'An inline object, array or function is passed to a memo() component, creating a new reference each render and defeating the memo.',
   'react-missing-cleanup':
     'An effect starts a global listener, interval, socket or endless subscription and returns no cleanup, so it leaks on every remount.',
   'rebuild-lookup-in-loop': 'A Set or Map is rebuilt from the same data on every loop iteration.',
