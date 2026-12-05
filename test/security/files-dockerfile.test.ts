@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
 import { checkDockerfile, isDockerfile } from '../../lib/security/files/dockerfile.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { tempProject } from '../shared/temp-project.js';
 
 const realPassword = 'k3Jf9xQ2mZ7vB5nL';
@@ -270,4 +271,50 @@ test('npm install after a background job, behind a quoted hash or across heredoc
   assert.deepEqual(rules(continued), ['dockerfile-npm-install:5']);
   const continuedPackage = stage('RUN <<EOF\nnpm install \\\n  left-pad\nEOF');
   assert.deepEqual(rules(continuedPackage), []);
+});
+
+test('no-lockfile options before or after the npm subcommand pass', () => {
+  const stage = (run: string) => `FROM node:22.11-alpine\nWORKDIR /app\nCOPY package*.json ./\n${run}\nUSER node`;
+  for (const run of [
+    'RUN npm --package-lock=false install',
+    'RUN npm --no-package-lock install',
+    'RUN npm --no-package-lock --prefix /app i --omit=dev',
+    'RUN npm install --package-lock=false',
+    'RUN npm install --no-package-lock',
+    'RUN sh -c "npm --no-package-lock install"',
+  ])
+    assert.deepEqual(rules(stage(run)), [], run);
+  assert.deepEqual(rules(stage('RUN npm --package-lock=false install && npm install')), ['dockerfile-npm-install:4']);
+});
+
+test('npm install in shell blocks, after negation, quoted assignments, sh -c or value options is reported', () => {
+  const stage = (run: string) => `FROM node:22.11-alpine\nWORKDIR /app\nCOPY package*.json ./\n${run}\nUSER node`;
+  for (const run of [
+    'RUN if [ -f package-lock.json ]; then npm install; fi',
+    'RUN for dir in a b; do npm install; done',
+    'RUN if [ -n "$CI" ]; then npm ci; else npm install; fi',
+    'RUN ! npm install || true',
+    'RUN NODE_OPTIONS="--max-old-space-size=4096 --trace-warnings" npm install',
+    `RUN sh -c "npm install"`,
+    `RUN /bin/bash -c 'npm install --omit=dev'`,
+    'RUN ["sh", "-c", "npm install"]',
+    'RUN npm install --registry https://registry.npmmirror.com',
+    'RUN npm install --omit dev --no-audit',
+  ])
+    assert.deepEqual(rules(stage(run)), ['dockerfile-npm-install:4'], run);
+  for (const run of [
+    'RUN if [ -n "$CI" ]; then npm ci; fi',
+    'RUN sh -c "npm install left-pad"',
+    'RUN ["sh", "-c", "npm ci"]',
+    'RUN npm install --registry https://registry.npmmirror.com left-pad',
+    'RUN echo "then npm install"',
+  ])
+    assert.deepEqual(rules(stage(run)), [], run);
+});
+
+test('many quoted assignments before a command do not make the npm install scan quadratic', () => {
+  assertLinearTime((scale) => {
+    const prefix = 'A="x y" '.repeat(20_000 * scale);
+    checkDockerfile('Dockerfile', `FROM node:22.11\nCOPY package*.json ./\nRUN ${prefix}npm instal\nUSER node`, true);
+  });
 });

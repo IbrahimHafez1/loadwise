@@ -21,15 +21,16 @@ const untrustedContext = new RegExp(
     String.raw`github\.event\.workflow_run\.(?:head_branch|display_title|head_repository\.(?:default_branch|description)|head_commit\.(?:message|(?:author|committer)\.(?:email|name)))`,
     String.raw`github\.head_ref`,
     // Serializing an object that holds those fields expands them too.
-    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head(?:\.repo)?)?|discussion|comment|review|review_comment|pages|commits(?:\[[^\]]*\])?|head_commit|workflow_run))?)?\s*\)`,
+    String.raw`tojson\(\s*github(?:\.event(?:\.(?:issue|pull_request(?:\.head(?:\.repo)?)?|discussion|comment|review|review_comment|pages|commits(?:\[[^\]]*\])?|head_commit|workflow_run(?:\.(?:head_repository|head_commit))?))?)?\s*\)`,
   ]
     // A longer property name such as `github.head_ref_name` is a different, empty context.
     .map((field) => String.raw`(?:${field})(?![\w-])`)
     .join('|'),
   'gi',
 );
-// Stops at the next `${{`, so an unterminated expression cannot make the scan quadratic.
-const expression = /\$\{\{((?:[^}$]|\}(?!\})|\$(?!\{\{))*)\}\}/g;
+// Stops at the next `${{`, so an unterminated expression cannot make the scan quadratic. A `}}`
+// inside a string literal (`contains(x, '}}')`) does not end the expression.
+const expression = /\$\{\{((?:'(?:[^'$]|''|\$(?!\{\{))*'|[^}$']|\}(?!\})|\$(?!\{\{))*)\}\}/g;
 const quotedProperty = /\[\s*'([A-Za-z_][\w-]*)'\s*\]/g;
 const stringLiteral = /'(?:[^']|'')*'/g;
 const environmentReference = /\benv\.([A-Za-z_][\w-]*)/gi;
@@ -47,6 +48,7 @@ const pullRequestCode = new RegExp(
     String.raw`github\.head_ref`,
     String.raw`refs\/pull\/`,
     String.raw`pull\/\$\{\{\s*github\.event\.(?:pull_request\.)?number\s*\}\}`,
+    String.raw`(?<![\w/])pull\/\d+\/(?:head|merge)\b`,
     String.raw`github\.event\.workflow_run\.(?:head_(?:sha|branch)|head_repository\.full_name)`,
   ].join('|'),
   'i',
@@ -107,9 +109,18 @@ function stringNode(node: unknown): Scalar<string> | undefined {
 }
 
 // Action input names are case-insensitive (`Script`, `REF`).
-function inputNode(inputs: YAMLMap, name: string): Scalar<string> | undefined {
+function inputNode(inputs: YAMLMap, name: string, document: Document): StringAt | undefined {
   const item = inputs.items.find(({ key }) => isScalar(key) && String(key.value).toLowerCase() === name);
-  return stringNode(item?.value);
+  return stringAt(item?.value, document);
+}
+
+// A step's `with:` map, also when it is an alias (`with: *inputs`), which is where its inputs are
+// then reported.
+function stepInputs(step: YAMLMap, document: Document): { inputs: YAMLMap; aliasAt?: number } | undefined {
+  const node = step.get('with', true);
+  if (!isAlias(node)) return isMap(node) ? { inputs: node } : undefined;
+  const inputs = node.resolve(document);
+  return isMap(inputs) && node.range ? { inputs, aliasAt: node.range[0] } : undefined;
 }
 
 // Environment variable names (lower-cased) set from untrusted event text, mapped to that text.
@@ -198,22 +209,37 @@ function isTrustedCodeGuard(condition: string | undefined): boolean {
     index + literal.length,
   ]);
   return [...condition.matchAll(trustedCodeGuard)].some(
-    ({ index }) =>
+    ({ index, 0: guard }) =>
       !negationBefore.test(condition.slice(0, index)) &&
       !literals.some(([start, end]) => index > start && index < end) &&
-      !isFunctionArgument(condition, index),
+      !comparisonAfter.test(condition.slice(index + guard.length)) &&
+      !isWrapped(condition, index),
   );
 }
 
-// A comparison passed to a function such as `contains(...)` no longer decides the condition itself.
-function isFunctionArgument(condition: string, index: number): boolean {
+// A guard passed to a function such as `contains(...)`, or inside parentheses that are compared
+// again (`(guard) == false`), no longer decides the condition itself.
+function isWrapped(condition: string, index: number): boolean {
   let depth = 0;
   for (let position = index - 1; position >= 0; position--) {
     if (condition[position] === ')') depth++;
     else if (condition[position] === '(' && depth) depth--;
-    else if (condition[position] === '(' && /\w\s*$/.test(condition.slice(0, position))) return true;
+    else if (condition[position] === '(') {
+      if (/\w\s*$/.test(condition.slice(0, position))) return true;
+      const close = closingParenthesis(condition, position);
+      if (close === undefined || comparisonAfter.test(condition.slice(close + 1))) return true;
+    }
   }
   return false;
+}
+
+function closingParenthesis(text: string, open: number): number | undefined {
+  let depth = 0;
+  for (let position = open; position < text.length; position++) {
+    if (text[position] === '(') depth++;
+    else if (text[position] === ')' && --depth === 0) return position;
+  }
+  return undefined;
 }
 
 // Job-level `uses:` calls a reusable workflow; it is pinned the same way as a step action.
@@ -226,31 +252,35 @@ function actionName(uses: string): string {
   return uses.split('@')[0].toLowerCase();
 }
 
-// A script's text, and where to report it: an alias (`run: *script`) is reported at the alias, not
-// at its anchor, which may sit in a value that is not a script, such as an `env:` entry.
-interface ScriptText {
+// A string value, and where to report it: an alias (`run: *script`, `uses: *action`) is reported at
+// the alias, not at its anchor, which may sit in a value that is not checked, such as an `env:` entry.
+interface StringAt {
   scalar: Scalar<string>;
-  reportAt?: number;
+  aliasAt?: number;
 }
 
-function scriptText(node: unknown, document: Document): ScriptText | undefined {
+function stringAt(node: unknown, document: Document): StringAt | undefined {
   if (!isAlias(node)) {
     const scalar = stringNode(node);
     return scalar && { scalar };
   }
   const scalar = stringNode(node.resolve(document));
-  return scalar && node.range ? { scalar, reportAt: node.range[0] } : undefined;
+  return scalar && node.range ? { scalar, aliasAt: node.range[0] } : undefined;
 }
 
-function scriptNodes(step: YAMLMap, document: Document): ScriptText[] {
-  const run = scriptText(step.get('run', true), document);
+function offsetOf({ scalar, aliasAt }: StringAt): number {
+  return aliasAt ?? scalar.range?.[0] ?? 0;
+}
+
+function scriptNodes(step: YAMLMap, document: Document): StringAt[] {
+  const run = stringAt(step.get('run', true), document);
   if (run) return [run];
-  const uses = stringNode(step.get('uses', true));
-  const inputs = step.get('with', true);
-  if (!uses || actionName(uses.value) !== 'actions/github-script' || !isMap(inputs)) return [];
-  const item = inputs.items.find(({ key }) => isScalar(key) && String(key.value).toLowerCase() === 'script');
-  const script = scriptText(item?.value, document);
-  return script ? [script] : [];
+  const uses = stringAt(step.get('uses', true), document);
+  const withInputs = stepInputs(step, document);
+  if (!uses || actionName(uses.scalar.value) !== 'actions/github-script' || !withInputs) return [];
+  const script = inputNode(withInputs.inputs, 'script', document);
+  if (!script) return [];
+  return [{ ...script, aliasAt: script.aliasAt ?? withInputs.aliasAt }];
 }
 
 type Report = (ruleId: string, offset: number, message: string, contextualReason?: string) => void;
@@ -308,7 +338,7 @@ function reportScriptInjections(
   source: { text: string; document: Document },
   report: Report,
 ): void {
-  for (const { scalar, reportAt } of scriptNodes(step, source.document)) {
+  for (const { scalar, aliasAt } of scriptNodes(step, source.document)) {
     // Expressions sit on one source line, so the raw scalar text keeps their positions.
     if (!scalar.range) continue;
     const [start, end] = scalar.range;
@@ -318,10 +348,30 @@ function reportScriptInjections(
       const origin = found.source ? ` (set from \`${found.source}\`)` : '';
       report(
         'github-actions-script-injection',
-        reportAt ?? start + match.index,
+        aliasAt ?? start + match.index,
         `\`\${{ ${found.field} }}\`${origin} is expanded into the script before it runs, so its author can inject commands. Pass it through \`env:\` and read the variable instead.`,
       );
     }
+  }
+  reportEvaluatedVariables(step, environment, source.text, report);
+}
+
+// `eval "$TITLE"` or `bash -c "$TITLE"` parses a variable's value as shell code, so passing event
+// text through `env:` does not help when the script evaluates it.
+const evaluatedVariable = /\b(?:eval|(?:ba|z|da)?sh\s+-c)\s+["']?\$\{?([A-Za-z_]\w*)/g;
+
+function reportEvaluatedVariables(step: YAMLMap, environment: TaintedEnvironment, text: string, report: Report): void {
+  const run = stringNode(step.get('run', true));
+  if (!run?.range) return;
+  const [start, end] = run.range;
+  for (const match of text.slice(start, end).matchAll(evaluatedVariable)) {
+    const source = environment.get(match[1].toLowerCase());
+    if (!source) continue;
+    report(
+      'github-actions-script-injection',
+      start + match.index,
+      `\`$${match[1]}\` is set from \`${source}\` and the script evaluates it as shell code, so its author can inject commands. Use the variable as data instead of passing it to eval or sh -c.`,
+    );
   }
 }
 
@@ -331,14 +381,16 @@ function reportPullRequestCheckout(
   privilegedTrigger: string,
   jobCondition: string | undefined,
   codeEnvironment: CodeEnvironment,
+  document: Document,
   report: Report,
 ): void {
-  const uses = stringNode(step.get('uses', true));
-  const inputs = step.get('with', true);
-  if (!uses || actionName(uses.value) !== 'actions/checkout' || !isMap(inputs)) return;
+  const uses = stringAt(step.get('uses', true), document);
+  const withInputs = stepInputs(step, document);
+  if (!uses || actionName(uses.scalar.value) !== 'actions/checkout' || !withInputs) return;
   const offsets = ['ref', 'repository'].flatMap((key) => {
-    const value = inputNode(inputs, key);
-    return value?.range && pointsAtPullRequestCode(value.value, codeEnvironment) ? [value.range[0]] : [];
+    const value = inputNode(withInputs.inputs, key, document);
+    if (!value || !pointsAtPullRequestCode(value.scalar.value, codeEnvironment)) return [];
+    return [withInputs.aliasAt ?? offsetOf(value)];
   });
   if (!offsets.length) return;
   report(
@@ -387,7 +439,8 @@ function tagReason(name: string, owner: string): string | undefined {
 function checkGithubActions(file: string, text: string): FileFinding[] {
   if (!isGithubActionsFile(file)) return [];
   const lineCounter = new LineCounter();
-  // Read only the parse tree; custom tags are not expanded, and aliases are resolved only for scripts.
+  // Read only the parse tree; custom tags are not expanded, and aliases are resolved only for
+  // `on:`, scripts, `uses:` and action inputs.
   const document = parseDocument(text, { lineCounter, prettyErrors: false });
   if (document.errors.some(({ code }) => !tolerableErrors.has(code)) || !isMap(document.contents)) return [];
   const root = document.contents;
@@ -396,7 +449,8 @@ function checkGithubActions(file: string, text: string): FileFinding[] {
     const { line, col } = lineCounter.linePos(offset);
     findings.push({ ruleId, line, column: col, message, ...(contextualReason && { contextualReason }) });
   }
-  const triggers = triggersOf(root.get('on', true));
+  const on = root.get('on', true);
+  const triggers = triggersOf(isAlias(on) ? on.resolve(document) : on);
   const privilegedTrigger = triggers.find((trigger) => privilegedTriggers.includes(trigger));
   const groups = stepGroups(root);
   for (const { steps, environment, codeEnvironment, condition } of groups) {
@@ -404,13 +458,13 @@ function checkGithubActions(file: string, text: string): FileFinding[] {
       reportScriptInjections(step, environmentOf(step.get('env', true), environment), { text, document }, report);
       if (!privilegedTrigger) continue;
       const stepCodeEnvironment = codeEnvironmentOf(step.get('env', true), codeEnvironment);
-      reportPullRequestCheckout(step, privilegedTrigger, condition, stepCodeEnvironment, report);
+      reportPullRequestCheckout(step, privilegedTrigger, condition, stepCodeEnvironment, document, report);
     }
   }
   const steps = groups.flatMap((group) => group.steps);
   for (const node of [...steps.map((step) => step.get('uses', true)), ...jobUses(root)]) {
-    const uses = stringNode(node);
-    if (uses?.range) reportUnpinnedUse(uses.value.trim(), uses.range[0], report);
+    const uses = stringAt(node, document);
+    if (uses) reportUnpinnedUse(uses.scalar.value.trim(), offsetOf(uses), report);
   }
   return findings.sort((first, second) => first.line - second.line || (first.column ?? 0) - (second.column ?? 0));
 }
