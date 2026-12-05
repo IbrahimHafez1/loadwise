@@ -364,6 +364,26 @@ test('mysql pool queries with request text are reported; placeholders are not', 
   ]);
 });
 
+test('a lookup in a read-only const map of string literals is fixed SQL text', () => {
+  const preamble = (table: string, extra = '') =>
+    `import mysql from 'mysql2';\nconst pool = mysql.createPool({});\n${table}${extra}`;
+  const columns = "const SORT: Record<string, string> = { name: 'name', created: 'created_at' };";
+  const body = [
+    "const column = SORT[String(req.query.sort)] ?? 'created_at';",
+    'pool.query(`SELECT id FROM t ORDER BY ${column}`);',
+    'pool.query(`SELECT id FROM t ORDER BY ${SORT[String(req.query.sort)]}`);',
+  ].join('\n');
+  assert.deepEqual(sqlFindings(route(body, preamble(columns))), []);
+  for (const [table, extra] of [
+    [columns, "\nSORT['evil'] = 'x';"],
+    [columns, '\nObject.assign(SORT, {});'],
+    [columns.replace('const SORT', 'let SORT'), ''],
+    [columns.replace("created: 'created_at'", 'created: String(Date.now())'), ''],
+    [`export ${columns}`, ''],
+  ])
+    assert.equal(sqlFindings(route(body, preamble(table, extra))).length, 2, table + extra);
+});
+
 test('sequelize query and literal with request text are reported; replacements are not', () => {
   const source = route(
     [

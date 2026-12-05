@@ -52,6 +52,33 @@ test('known credential shapes are not reported for placeholders, short values an
   assert.deepEqual(findings, []);
 });
 
+test('generated-looking passwords in connection URLs are reported; defaults and placeholders are not', () => {
+  const findings = secretFindings(
+    [
+      "export const a = 'postgres://admin:Tr0ub4dor-8cZx@db.internal:5432/app';",
+      "export const b = 'mongodb+srv://svc:Qm7%21vX2pLk9z@cluster0.mongodb.net/shop';",
+      "export const c = 'postgres://user:password@localhost:5432/app';",
+      "export const d = 'postgres://postgres:postgres@localhost/app';",
+      "export const e = 'mysql://root:<password>@db/app';",
+      "export const f = 'redis://:changeme123@cache:6379';",
+      "export const g = 'https://user@example.com/path';",
+      "export const h = 'amqp://guest:guest@rabbit:5672';",
+      "export const i = 'postgres://app:abc12345@db/app';",
+      "export const j = 'postgres://app:{{Db_Pass-2024}}@db/app';",
+      "export const k = 'postgres://app:$(Db_Pass_9x)@db/app';",
+      "export const l = 'postgres://app:%Xz_Pq7w-9k%@db/app';",
+      "export const m = 'postgres://app:__Db7Pq-w9kRx__@db/app';",
+    ].join('\n'),
+  );
+  assert.deepEqual(
+    findings.map((finding: Finding) => [finding.line, finding.contextualReason]),
+    [
+      [1, undefined],
+      [2, undefined],
+    ],
+  );
+});
+
 test('an Adonis environment validation snippet is contextual only at the code generator', () => {
   const source = [
     'declare const kind: "secret"; declare const name: string;',
@@ -307,6 +334,21 @@ test('runtime config and env fallbacks with placeholder words are reported while
     },
   );
   assert.deepEqual(sampleFile, []);
+});
+
+test('an unfilled "..._here" secret in a runtime config file is reported; elsewhere and for other words it is not', () => {
+  const configFindings = (source: string) =>
+    withProgram('export {};', { 'config/env/all.js': source }, (program: ProgramAdapter) => {
+      const sf = findSourceFile(program, (file) => file.fileName.endsWith('config/env/all.js'));
+      return analyzeFile(program, sf).filter((finding) => finding.ruleId === 'hardcoded-secret');
+    });
+  const unfilled = configFindings('module.exports = { cookieSecret: "session_cookie_secret_key_here" };');
+  assert.deepEqual(
+    unfilled.map(({ line, contextualReason }) => [line, contextualReason]),
+    [[1, undefined]],
+  );
+  assert.deepEqual(configFindings("module.exports = { tokenKey: 'access_token', authSecret: 'session_store' };"), []);
+  assert.deepEqual(secretFindings("export const s = { cookieSecret: 'session_cookie_secret_key_here' };"), []);
 });
 
 test('self-labelled test placeholders are quiet, random values in the same position still report', () => {

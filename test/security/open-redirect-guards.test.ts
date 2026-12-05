@@ -35,6 +35,52 @@ test('a complete relative-path check quiets the redirect as an early return or a
   );
 });
 
+test('a complete relative-path check in a ternary quiets the branch it guards', () => {
+  const complete = String.raw`next.startsWith('/') && !next.startsWith('//') && !/[\\\t\r\n]/.test(next)`;
+  assertCount(`${setup} const target = ${complete} ? next : '/'; res.redirect(target);`, 0);
+  assertCount(`${setup} res.redirect(${complete} ? next : '/');`, 0);
+  assertCount(`${setup} res.redirect(${complete} ? '/' : next);`, 1);
+  assertCount(
+    `${setup} const target = next.startsWith('/') && !next.startsWith('//') ? next : '/'; res.redirect(target);`,
+    1,
+  );
+  assertCount(`${setup} res.redirect(req.query.admin ? next : '/');`, 1);
+});
+
+test('a complete check after a conditional target quiets the redirect', () => {
+  const target = "const target = req.query.next ? String(req.query.next) : '/';";
+  const check = String.raw`if (!target.startsWith('/') || target.startsWith('//') || /[\\\t\r\n]/.test(target)) return res.redirect('/');`;
+  assertCount(`${target} ${check} res.redirect(target);`, 0);
+  assertCount(
+    `${target} if (!['/home', '/account'].includes(target)) return res.redirect('/'); res.redirect(target);`,
+    0,
+  );
+  assertCount(`${target} res.redirect(target);`, 1);
+});
+
+test('conditional consts that read each other do not recurse forever', () => {
+  assertCount(
+    "const first = req.query.a ? second : '/'; const second = req.query.b ? first : String(req.query.next); res.redirect(first);",
+    1,
+  );
+});
+
+test('a complete check on the same request property quiets the redirect, including the rule fix output', () => {
+  const next = 'req.query.next';
+  const complete = (value: string) =>
+    String.raw`${value}.startsWith('/') && !${value}.startsWith('//') && !/[\\\t\r\n]/.test(${value})`;
+  const rejects = (value: string) =>
+    String.raw`!${value}.startsWith('/') || ${value}.startsWith('//') || /[\\\t\r\n]/.test(${value})`;
+  // The text openRedirectFix writes for this target.
+  assertCount(`res.redirect((typeof ${next} === 'string' && ${complete(next)} ? ${next} : '/'));`, 0);
+  assertCount(`if (${rejects(next)}) return res.redirect('/'); res.redirect(${next});`, 0);
+  assertCount(`if (${rejects('req.query.other')}) return res.redirect('/'); res.redirect(${next});`, 1);
+  assertCount(
+    `if (${rejects(next)}) return res.redirect('/'); req.query.next = req.body.url; res.redirect(${next});`,
+    1,
+  );
+});
+
 test('a relative-path check that lets `/\\` or a tab through stays reported', () => {
   assertCount(`${setup} if (!next.startsWith('/')) return res.redirect('/'); return res.redirect(next);`, 1);
   assertCount(

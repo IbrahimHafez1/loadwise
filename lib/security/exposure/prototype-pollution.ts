@@ -3,7 +3,15 @@ import { ts } from '../../performance/engine/compiler.js';
 import { isGuardedByCondition, isReassigned } from '../taint/guards.js';
 import { unwrap } from './literals.js';
 import { reportTraced } from './report.js';
-import type { BinaryExpression, CallExpression, Expression, ForInStatement, ForOfStatement, Node } from 'typescript';
+import type {
+  BinaryExpression,
+  CallExpression,
+  Expression,
+  ForInStatement,
+  ForOfStatement,
+  Node,
+  VariableDeclaration,
+} from 'typescript';
 import type { CheckerAdapter, LibraryCall, SecurityRuleContext, Trace } from '../../shared/types.js';
 
 const ruleId = 'prototype-pollution';
@@ -36,6 +44,62 @@ function isNullPrototypeRoot(expression: Expression, checker: CheckerAdapter) {
   );
 }
 
+// The string literals of `['a', 'b'].includes(key)`, or of `BLOCKED.has(key)` where `BLOCKED` is a
+// const `new Set([...literals])` that is never added to.
+function literalKeyList(receiver: Expression, method: string, checker: CheckerAdapter): string[] | undefined {
+  let list: Expression | undefined = unwrap(receiver);
+  if (method === 'has') {
+    const declaration = ts.isIdentifier(list) ? checker.getSymbolAtLocation(list)?.valueDeclaration : undefined;
+    if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
+      return;
+    const created = unwrap(declaration.initializer);
+    if (!created || !ts.isNewExpression(created) || created.expression.getText() !== 'Set') return;
+    if (isSetMutated(declaration, checker)) return;
+    list = created.arguments?.[0] && unwrap(created.arguments[0]);
+  }
+  if (!list || !ts.isArrayLiteralExpression(list) || !list.elements.every(ts.isStringLiteralLike)) return;
+  return list.elements.flatMap((element) => (ts.isStringLiteralLike(element) ? [element.text] : []));
+}
+
+const setMutationCache = new WeakMap<VariableDeclaration, boolean>();
+
+function isExported(declaration: VariableDeclaration) {
+  const statement = declaration.parent.parent;
+  return (
+    ts.isVariableStatement(statement) &&
+    !!statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  );
+}
+
+// `BLOCKED.has(key)` and `BLOCKED.size` read the set; any other reference (an alias, a computed
+// method, an argument, an export) could reach `add` or `delete`.
+function isSetRead(reference: Node) {
+  const access = reference.parent;
+  if (!ts.isPropertyAccessExpression(access) || access.expression !== reference) return false;
+  if (access.name.text === 'size') return !ts.isAssignmentTarget(access);
+  return access.name.text === 'has' && ts.isCallExpression(access.parent) && access.parent.expression === access;
+}
+
+function isSetMutated(declaration: VariableDeclaration, checker: CheckerAdapter) {
+  const cached = setMutationCache.get(declaration);
+  if (cached !== undefined) return cached;
+  const symbol = checker.getSymbolAtLocation(declaration.name);
+  const mutated =
+    isExported(declaration) ||
+    !!(function visit(node: Node): boolean | undefined {
+      if (
+        ts.isIdentifier(node) &&
+        node !== declaration.name &&
+        checker.getSymbolAtLocation(node) === symbol &&
+        !isSetRead(node)
+      )
+        return true;
+      return ts.forEachChild(node, visit);
+    })(declaration.getSourceFile());
+  setMutationCache.set(declaration, mutated);
+  return mutated;
+}
+
 // Every sensitive name must be excluded on the control-flow path that reaches this use.
 function hasPrototypeKeyGuard(key: Expression, use: Node, checker: CheckerAdapter) {
   const binding = unwrap(key);
@@ -50,14 +114,14 @@ function hasPrototypeKeyGuard(key: Expression, use: Node, checker: CheckerAdapte
       if (ts.isCallExpression(condition) && ts.isPropertyAccessExpression(condition.expression)) {
         const method = condition.expression;
         if (
-          method.name.text !== 'includes' ||
+          (method.name.text !== 'includes' && method.name.text !== 'has') ||
           condition.arguments.length !== 1 ||
           checker.getSymbolAtLocation(unwrap(condition.arguments[0])) !== symbol
         )
           return false;
-        const options = unwrap(method.expression);
-        if (!ts.isArrayLiteralExpression(options) || !options.elements.every(ts.isStringLiteralLike)) return false;
-        const contains = options.elements.some((option) => ts.isStringLiteralLike(option) && option.text === excluded);
+        const options = literalKeyList(method.expression, method.name.text, checker);
+        if (!options) return false;
+        const contains = options.includes(excluded);
         return truth ? !contains : contains;
       }
       if (!ts.isBinaryExpression(condition)) return false;
@@ -128,6 +192,21 @@ function isSyntacticPrimitive(expression: Expression): boolean {
   );
 }
 
+// `target[key] = target[key] ?? {}`: for `__proto__` this stores the existing prototype back, for
+// `constructor` an own copy of the inherited function, so the write reaches no other object. A
+// nested write through the result is checked on its own.
+function isDefaultingWrite(target: Expression, value: Expression) {
+  const fallback = unwrap(value);
+  if (!ts.isBinaryExpression(fallback)) return false;
+  const operator = fallback.operatorToken.kind;
+  if (operator !== ts.SyntaxKind.QuestionQuestionToken && operator !== ts.SyntaxKind.BarBarToken) return false;
+  const empty = unwrap(fallback.right);
+  const isEmptyLiteral =
+    (ts.isObjectLiteralExpression(empty) && !empty.properties.length) ||
+    (ts.isArrayLiteralExpression(empty) && !empty.elements.length);
+  return isEmptyLiteral && unwrap(fallback.left).getText() === target.getText();
+}
+
 // `target[a][b] = value`, `target[a].x = value`: the first dynamic key may name `__proto__`.
 function checkAssignment(node: BinaryExpression, context: SecurityRuleContext) {
   if (node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return;
@@ -144,6 +223,7 @@ function checkAssignment(node: BinaryExpression, context: SecurityRuleContext) {
   }
   if (!ts.isElementAccessExpression(target) || ts.isStringLiteralLike(target.argumentExpression)) return;
   if (isSyntacticPrimitive(node.right) || isPrimitiveValue(node.right, context.checker)) return;
+  if (isDefaultingWrite(target, node.right)) return;
   const traced = context.taint.trace(target.argumentExpression, 'proto-key');
   if (!traced) return checkParameterPathWrite(node, context);
   if (!hasPrototypeKeyGuard(target.argumentExpression, node, context.checker))

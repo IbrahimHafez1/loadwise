@@ -101,6 +101,40 @@ test('guarded keys, literal keys, safe targets, copies and non-request data are 
   assert.equal(findingsOf(ruleId, lodashWithoutRequest).length, 0);
 });
 
+test('a const Set of blocked keys guards a write only when it lists every prototype key and is never changed', () => {
+  const write = 'const key = req.params.key; if (BLOCKED.has(key)) return; settings[key] = req.body.value;';
+  const preamble = (keys: string) => `const settings: any = {};\nconst BLOCKED = new Set([${keys}]);`;
+  const complete = "'__proto__', 'constructor', 'prototype'";
+  assert.equal(findingsOf(ruleId, route(write, preamble(complete)), stubs.express).length, 0);
+  for (const unsafe of [
+    preamble("'__proto__', 'constructor'"),
+    `${preamble(complete)}\nBLOCKED.delete('constructor');`,
+    `const settings: any = {};\nlet BLOCKED = new Set([${complete}]);`,
+    `${preamble(complete)}\nconst alias = BLOCKED; alias.delete('constructor');`,
+    `${preamble(complete)}\nBLOCKED['delete']('constructor');`,
+    `${preamble(complete)}\ndeclare function configure(keys: Set<string>): void; configure(BLOCKED);`,
+    `const settings: any = {};\nexport const BLOCKED = new Set([${complete}]);`,
+  ])
+    assert.equal(findingsOf(ruleId, route(write, unsafe), stubs.express).length, 1, unsafe);
+});
+
+test('a defaulting write of the same slot in a recursive merge is clean; the leaf write and the call stay', () => {
+  const merge = [
+    'function merge(target: any, source: any) {',
+    '  for (const key of Object.keys(source)) {',
+    "    if (typeof source[key] === 'object') {",
+    '      target[key] = target[key] ?? {};',
+    '      merge(target[key], source[key]);',
+    '    } else target[key] = source[key];',
+    '  }',
+    '}',
+  ].join('\n');
+  const lines = (body: string) =>
+    findingsOf(ruleId, route('merge({}, req.body);', body), stubs.express).map(({ line }) => line);
+  assert.deepEqual(lines(merge), [7, 11]);
+  assert.deepEqual(lines(merge.replace('target[key] ?? {}', 'target[key] ?? source[key]')), [5, 7, 11]);
+});
+
 test('a walked parameter key path remains contextual after a partial key check', () => {
   const walker = (guard: string) =>
     [

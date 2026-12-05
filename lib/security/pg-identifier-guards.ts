@@ -2,7 +2,7 @@ import { ts } from '../performance/engine/compiler.js';
 import { analyzeFragment } from '../performance/datastores/pg-fragments.js';
 import { importedFrom } from './bindings.js';
 import { isUnshadowedGlobal } from '../shared/analysis/ast-semantics.js';
-import type { CallExpression, Expression, Identifier, Node, Statement } from 'typescript';
+import type { CallExpression, Expression, Identifier, Node, Statement, VariableDeclaration } from 'typescript';
 import type { CheckerAdapter, SymbolAdapter } from '../shared/types.js';
 import { normalizeSlashes } from '../shared/system/posix-path.js';
 
@@ -84,6 +84,90 @@ function isProvenString(node: Expression, checker: CheckerAdapter): boolean {
   const type = checker.getTypeAtLocation(node);
   const members = type.isUnion() ? (type.types ?? []) : [type];
   return members.length > 0 && members.every((member) => member.flags & ts.TypeFlags.StringLike);
+}
+
+function isLookupFallback(node: Expression) {
+  const value = ts.skipOuterExpressions(node);
+  if (!ts.isBinaryExpression(value) || !ts.isStringLiteralLike(ts.skipOuterExpressions(value.right))) return false;
+  const operator = value.operatorToken.kind;
+  return operator === ts.SyntaxKind.QuestionQuestionToken || operator === ts.SyntaxKind.BarBarToken;
+}
+
+const readOnlyTableCache = new WeakMap<VariableDeclaration, boolean>();
+
+// Every reference reads a member of the table; an assignment, `delete` or escape could add a key.
+function isReadOnlyTable(table: Identifier, declaration: VariableDeclaration, checker: CheckerAdapter) {
+  const cached = readOnlyTableCache.get(declaration);
+  if (cached !== undefined) return cached;
+  const readOnly = !isExported(declaration) && !tableEscapes(table, declaration, checker);
+  readOnlyTableCache.set(declaration, readOnly);
+  return readOnly;
+}
+
+function isExported(declaration: VariableDeclaration) {
+  const statement = declaration.parent.parent;
+  return (
+    ts.isVariableStatement(statement) &&
+    !!statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword)
+  );
+}
+
+function tableEscapes(table: Identifier, declaration: VariableDeclaration, checker: CheckerAdapter) {
+  const symbol = checker.getSymbolAtLocation(table);
+  return !!(function escapes(node: Node): boolean | undefined {
+    if (ts.isIdentifier(node) && node !== declaration.name && checker.getSymbolAtLocation(node) === symbol) {
+      const access = node.parent;
+      if (
+        !(ts.isElementAccessExpression(access) || ts.isPropertyAccessExpression(access)) ||
+        access.expression !== node
+      )
+        return true;
+      // Covers `T[k] = v`, `(T[k]) = v`, `T[k]! = v`, `[T[k]] = [v]`, `for (T[k] of xs)` and `T[k]++`.
+      if (ts.isAssignmentTarget(access)) return true;
+      let use = access.parent;
+      while (ts.isParenthesizedExpression(use) || ts.isNonNullExpression(use)) use = use.parent;
+      if (ts.isDeleteExpression(use)) return true;
+    }
+    return ts.forEachChild(node, escapes);
+  })(declaration.getSourceFile());
+}
+
+// `SORT_COLUMNS[sort] ?? 'created_at'`, directly or through a const: a lookup in a file-local const
+// object whose values are all string literals and that is never written. Any key yields one of
+// those strings, `undefined`, or an inherited built-in such as `constructor` whose text no request
+// chooses.
+function isFixedMapLookup(node: Expression, checker: CheckerAdapter): boolean {
+  let value = constantValue(node, checker);
+  if (value && isLookupFallback(value) && ts.isBinaryExpression(value)) value = ts.skipOuterExpressions(value.left);
+  if (!value || !ts.isElementAccessExpression(value)) return false;
+  const table = ts.skipOuterExpressions(value.expression);
+  if (!ts.isIdentifier(table)) return false;
+  const declaration = checker.getSymbolAtLocation(table)?.valueDeclaration;
+  if (!declaration || !ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const))
+    return false;
+  const object = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
+  return (
+    !!object &&
+    ts.isObjectLiteralExpression(object) &&
+    object.properties.length > 0 &&
+    object.properties.every(
+      (property) =>
+        ts.isPropertyAssignment(property) && ts.isStringLiteralLike(ts.skipOuterExpressions(property.initializer)),
+    ) &&
+    isReadOnlyTable(table, declaration, checker)
+  );
+}
+
+// A parameter declared as a string literal or a union of them: `table: 'orders' | 'users'`. Only a
+// declared parameter type counts: an inferred literal type, such as an `as const` field, says
+// nothing once the object escapes.
+function isStringLiteralUnionParameter(node: Expression, checker: CheckerAdapter) {
+  const value = ts.skipOuterExpressions(node);
+  const declaration = ts.isIdentifier(value) ? checker.getSymbolAtLocation(value)?.valueDeclaration : undefined;
+  if (!declaration || !ts.isParameter(declaration) || !declaration.type) return false;
+  const type = checker.getTypeAtLocation(value);
+  const members = type.isUnion() ? (type.types ?? []) : [type];
+  return members.length > 0 && members.every((member) => member.flags & ts.TypeFlags.StringLiteral);
 }
 
 // `String(value)` of a value already proven to be a string is that value.
@@ -325,6 +409,8 @@ function allRuntimePartsValidated(
       (operand) =>
         isExtraSafe?.(operand) ||
         (isPgEscapeIdentifierCall(operand, checker) && !isInsideSingleQuotes(query, operand, checker)) ||
+        isFixedMapLookup(operand, checker) ||
+        isStringLiteralUnionParameter(operand, checker) ||
         (ts.isIdentifier(operand) && isValidatedIdentifier(operand, call, checker)),
     )
   );
@@ -332,6 +418,7 @@ function allRuntimePartsValidated(
 
 export {
   allRuntimePartsValidated,
+  isFixedMapLookup,
   isValidatedIdentifier,
   isValidation,
   isClosedAnchoredRegex,

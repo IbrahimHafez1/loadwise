@@ -421,7 +421,24 @@ function configuredPredicate(sink: Node, target: Expression, context: SecurityRu
   );
 }
 
-function reportTarget(node: Node, target: Expression, context: SecurityRuleContext) {
+// The branches of `ok ? next : '/'`, written in the redirect call or in the const it reads. A const
+// already followed on this path is not followed again, so declarations that read each other end.
+function conditionalBranches(
+  target: Expression,
+  checker: CheckerAdapter,
+  visited: Set<Node>,
+): Expression[] | undefined {
+  let value = strip(target);
+  if (ts.isIdentifier(value)) {
+    const declaration = constantDeclaration(value, checker);
+    if (declaration && visited.has(declaration)) return;
+    if (declaration) visited.add(declaration);
+    if (declaration?.initializer) value = strip(declaration.initializer);
+  }
+  return ts.isConditionalExpression(value) ? [value.whenTrue, value.whenFalse] : undefined;
+}
+
+function wholeTargetTrace(site: Node, target: Expression, context: SecurityRuleContext): Trace | undefined {
   if (startsWithFixedPath(target, context) || isFixedPathHelperCall(target, context)) return;
   const control = context.taint.urlControl(target);
   if (!control || (control.part === 'path' && !control.rawPathname)) return;
@@ -429,15 +446,41 @@ function reportTarget(node: Node, target: Expression, context: SecurityRuleConte
   // The victim's browser sends its own Host header, so a host taken from it cannot point elsewhere.
   if (isHostHeader(trace)) return;
   if (
-    isRelativeRedirect(node, target, context) ||
-    isProjectValidated(node, target, validatedKinds, context) ||
-    hasParsedOriginGuard(node, target, context.checker, ['raw']) ||
-    isParsedHostAllowlisted(node, target, context.checker) ||
-    isAllowedHost(node, parsedUrlTarget(target), context, false, usesInlineHostCollection)
+    isRelativeRedirect(site, target, context) ||
+    isProjectValidated(site, target, validatedKinds, context) ||
+    hasParsedOriginGuard(site, target, context.checker, ['raw']) ||
+    isParsedHostAllowlisted(site, target, context.checker) ||
+    isAllowedHost(site, parsedUrlTarget(target), context, false, usesInlineHostCollection) ||
+    queryOnlyRedirect(site, target, context) === 'fixed'
   )
     return;
+  return trace;
+}
+
+// The taint trace of a target a link can still point off-site, judged at `site`. A target that a
+// check before `site` does not clear is split into its conditional branches, each judged at its own
+// position, so the condition guarding a branch counts as a check.
+function unguardedTrace(
+  site: Node,
+  target: Expression,
+  context: SecurityRuleContext,
+  visited = new Set<Node>(),
+): Trace | undefined {
+  const trace = wholeTargetTrace(site, target, context);
+  if (!trace) return;
+  const branches = conditionalBranches(target, context.checker, visited);
+  if (!branches) return trace;
+  for (const branch of branches) {
+    const branchTrace = unguardedTrace(branch, branch, context, new Set(visited));
+    if (branchTrace) return branchTrace;
+  }
+  return;
+}
+
+function reportTarget(node: Node, target: Expression, context: SecurityRuleContext) {
+  const trace = unguardedTrace(node, target, context);
+  if (!trace) return;
   const queryProof = queryOnlyRedirect(node, target, context);
-  if (queryProof === 'fixed') return;
   const reason =
     queryProof === 'configured'
       ? configuredOriginReason
