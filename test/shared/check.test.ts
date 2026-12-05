@@ -188,7 +188,7 @@ test('plain loadwise checks the current folder with every checker in titled sect
   assert.doesNotMatch(run.stderr, /agent instructions/);
   assert.match(
     run.stdout,
-    /^Scope: \. \(all files\)\nCheckers: perf, rel, maint, sec, a11y\n\n== Performance ==\n1 file checked, 0 findings\.\n\n== Reliability ==\n1 file checked, 0 findings\.\n\n== Maintainability ==\n1 source file, 0 findings, 0 contract findings\.\n\n== Security ==\n1 file checked, 0 findings\.\n$/,
+    /^Scope: \. \(all files\)\nCheckers: perf, rel, maint, sec, a11y\n\n== Performance ==\nPerformance: 1 file checked, 0 findings\.\n\n== Reliability ==\nReliability: 1 file checked, 0 findings\.\n\n== Maintainability ==\nMaintainability: 1 source file, 0 findings, 0 contract findings\.\n\n== Security ==\nSecurity: 1 file checked, 0 findings\.\n\nTotal: 0 findings\.\n$/,
   );
   assert.deepEqual(loadwise(root, 'check', '.'), run);
 });
@@ -199,8 +199,8 @@ test('a performance finding exits 1 and ends with one automatic fix preview', (c
   assert.equal(run.code, 1, run.stderr);
   assert.match(run.stdout, /^a\.ts:6:\d+ \[array-repeated-membership #[0-9a-f]+\] medium\n  Why: Each includes\(\)/m);
   assert.match(run.stdout, /\n\na\.ts:7:\d+ \[array-repeated-find /);
-  assert.match(run.stdout, /\n\n1 file checked, 3 findings\.\n\n== Reliability ==/);
-  assert.match(run.stdout, /Preview automatic fixes:\nnpx loadwise fix\n$/);
+  assert.match(run.stdout, /\n\nPerformance: 1 file checked, 3 findings\.\n\n== Reliability ==/);
+  assert.match(run.stdout, /Preview automatic fixes:\nnpx loadwise fix\n\nTotal: 3 findings\.\n$/);
   assert.doesNotMatch(run.stdout, /^Fix all:/m);
   assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), slowSource);
 
@@ -209,6 +209,7 @@ test('a performance finding exits 1 and ends with one automatic fix preview', (c
   assert.match(filtered.stdout, /^Checkers: perf$/m);
   assert.match(filtered.stdout, /^Fix all: npx loadwise perf .* --fix --only [0-9a-f,]+$/m);
   assert.doesNotMatch(filtered.stdout, /^npx loadwise fix/m);
+  assert.doesNotMatch(filtered.stdout, /^Total:/m);
 
   const scoped = loadwise(root, 'check', '--only', 'perf', '--config=-scan config.json');
   assert.equal(scoped.code, 1, scoped.stderr);
@@ -443,8 +444,11 @@ test('changed-only scans use the selected project repository and keep caller-rel
     text.stdout,
     /app with spaces\.ts:6 \[array-repeated-membership #[0-9a-f]+\] medium\n  Why: Each includes\(\)/,
   );
-  assert.match(text.stdout, /\n1 new finding in changed lines\./);
-  assert.match(text.stdout, /\nnpx loadwise fix \.\.\/loadwise-check-\S+ --only 'perf,sec' --staged\n$/);
+  assert.match(text.stdout, /\nSecurity: 1 new finding in changed lines\./);
+  assert.match(
+    text.stdout,
+    /\nnpx loadwise fix \.\.\/loadwise-check-\S+ --only 'perf,sec' --staged\n\nTotal: 4 findings\.\n$/,
+  );
 
   const manual = loadwise(caller, 'check', selected, '--only', 'sec', '--staged');
   assert.equal(manual.code, 1, manual.stderr);
@@ -564,6 +568,10 @@ test('parallel source failure preserves verified API contract findings in reliab
   const partialJson = JSON.parse(partialRun.stdout);
   assert.equal(partialJson.performance, null);
   assert.ok(partialJson.reliability.findings.some(({ ruleId }: Finding) => ruleId === 'api-removed-operation'));
+  const partialText = loadwise(root, 'check', '--only', 'perf,rel', '--changed-since', 'HEAD');
+  assert.equal(partialText.code, 2, partialText.stderr);
+  assert.match(partialText.stdout, /\nReliability: \d+ files? compared, 1 breaking change\./);
+  assert.match(partialText.stdout, /\nTotal: 1 finding reported \(scan incomplete\)\.\n$/);
 
   fs.writeFileSync(path.join(root, 'openapi.json'), '{not-json');
   const bothFailed = loadwise(root, 'check', '--only', 'perf,rel', '--changed-since', 'HEAD', '--json');

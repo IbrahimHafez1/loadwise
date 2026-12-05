@@ -8,6 +8,7 @@ export interface ChildRun {
   stdout: string;
   stderr: string;
   hasAutomaticFixes?: true;
+  findingCount?: number;
   notApplicable?: 'no-frontend-sources';
 }
 

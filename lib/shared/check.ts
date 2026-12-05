@@ -207,7 +207,7 @@ function printSection(title: string, run: ChildRun, hideBulkFix: boolean): void 
   console.log(styleSectionHeader(title));
   const noResultNote = `No result: the ${title.toLowerCase()} checker failed (exit code ${run.code}); see the notes below.\n`;
   const text = hideBulkFix ? run.stdout.replaceAll(perCheckerBulkFix, '') : run.stdout;
-  const output = styleTerminalText(formatCheckText(terminalSafe(text)));
+  const output = styleTerminalText(formatCheckText(terminalSafe(text), undefined, title));
   process.stdout.write(producedNoResult(run, 'text') ? noResultNote : output || 'Nothing to check.\n');
   process.stderr.write(terminalSafe(run.stderr));
 }
@@ -430,6 +430,11 @@ function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], 
   else if (hasAutomaticFixes) console.log('\nResolve the incomplete scan before previewing automatic fixes.');
   else if (complete && exitCode === thresholdMetCode)
     console.log('\nReview the findings above. Run npx loadwise explain <rule-id> for rule details.');
+  if (selected.length > 1 && !options.baselineOptions.writeBaseline) {
+    const count = runs.reduce((sum, run) => sum + (run?.findingCount ?? 0), 0);
+    const scope = complete ? '.' : ' reported (scan incomplete).';
+    console.log(`\nTotal: ${count} finding${count === 1 ? '' : 's'}${scope}`);
+  }
 }
 
 async function runCheck(

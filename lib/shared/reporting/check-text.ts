@@ -18,8 +18,9 @@ function explainLines(message: string, columns: number): string[] {
 }
 
 /** Lay out the combined report while passing through checker-specific details and commands. */
-function formatCheckText(text: string, columns = process.stdout.columns || maximumWidth): string {
+function formatCheckText(text: string, columns = process.stdout.columns || maximumWidth, title?: string): string {
   const lines: string[] = [];
+  const prefix = title ? title + ': ' : '';
   let reportedFindings = false;
   for (const line of text.split('\n')) {
     const finding = findingLine.exec(line);
@@ -34,15 +35,16 @@ function formatCheckText(text: string, columns = process.stdout.columns || maxim
       if (lines.at(-1)) lines.push('');
       lines.push(line);
       reportedFindings = false;
-    } else if (summaryLine.test(line)) {
+    } else if (summaryLine.test(line) || /^No (?:new findings in changed lines|changed files to check)\.$/.test(line)) {
       if (reportedFindings && lines.at(-1)) lines.push('');
       lines.push(
-        line === singleWarning
-          ? '1 finding is a warning and does not affect the exit code.'
-          : line.replaceAll(
-              countedWord,
-              (_match, count: string, word: string) => `${count} ${word}${count === '1' ? '' : 's'}`,
-            ),
+        prefix +
+          (line === singleWarning
+            ? '1 finding is a warning and does not affect the exit code.'
+            : line.replaceAll(
+                countedWord,
+                (_match, count: string, word: string) => `${count} ${word}${count === '1' ? '' : 's'}`,
+              )),
       );
       reportedFindings = false;
     } else {

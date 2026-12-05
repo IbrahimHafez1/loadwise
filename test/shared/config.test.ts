@@ -374,7 +374,7 @@ test('check uses the config checkers unless --only or --skip is given', (context
   });
   assert.match(
     loadwise(root).stdout,
-    /^Checkers: maint\n\n== Maintainability ==\n1 source file, 0 findings, 0 contract findings\./m,
+    /^Checkers: maint\n\n== Maintainability ==\nMaintainability: 1 source file, 0 findings, 0 contract findings\./m,
   );
   assert.match(loadwise(root, '--only', 'perf').stdout, /^Checkers: perf\n\n== Performance ==/m);
   const skipped = loadwise(root, '--skip', 'maint').stdout;

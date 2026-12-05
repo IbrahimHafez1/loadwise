@@ -15,7 +15,7 @@ import type { PillarName } from '../types/pillar-name.js';
 import type { ChildRun, PillarDefinition, PillarRunOptions } from '../types/checker-run.js';
 import { cachedRun, withSharedInputFingerprint } from '../analysis/scan-cache.js';
 import { isRecord } from '../system/is-record.js';
-import { automaticFixSignal, collectFixSignals } from './automatic-fix-signal.js';
+import { automaticFixSignal, collectFixSignals, findingCountSignal, isFindingCount } from './automatic-fix-signal.js';
 import { collectRulePackFingerprint, readRulePackFingerprint } from './rule-pack-fingerprint.js';
 import { rulesByPillar } from '../rule-registry.js';
 import { hasInfrastructureFiles } from '../../security/files/index.js';
@@ -46,7 +46,8 @@ function isChildRun(value: unknown): value is ChildRun {
     isRecord(value) &&
     typeof value.code === 'number' &&
     typeof value.stdout === 'string' &&
-    (value.stderr === undefined || typeof value.stderr === 'string')
+    (value.stderr === undefined || typeof value.stderr === 'string') &&
+    (value.findingCount === undefined || isFindingCount(value.findingCount))
   );
 }
 
@@ -110,8 +111,11 @@ function spawnChecker(
     let stderr = '';
     let overflowed = false;
     let hasAutomaticFixes = false;
+    let findingCount: number | undefined;
     child.on('message', (message) => {
       if (message === automaticFixSignal) hasAutomaticFixes = true;
+      if (isRecord(message) && message.kind === findingCountSignal && isFindingCount(message.count))
+        findingCount = message.count;
       const fingerprint = readRulePackFingerprint(message);
       if (fingerprint !== undefined) receiveFingerprint?.(fingerprint);
     });
@@ -143,6 +147,7 @@ function spawnChecker(
         stdout,
         stderr,
         ...(hasAutomaticFixes && { hasAutomaticFixes: true }),
+        ...(findingCount !== undefined && { findingCount }),
       });
     });
   });
@@ -167,7 +172,10 @@ function mergeContractReport(
     : Math.max(source.code, contracts.code);
   const stderr = source.stderr + contracts.stderr;
   if (contracts.code === invalidInputCode && !contracts.stdout.trim()) return { ...source, code, stderr };
-  if (!contractFlags?.includes('--json')) return { ...source, code, stdout: source.stdout + contracts.stdout, stderr };
+  if (!contractFlags?.includes('--json')) {
+    const findingCount = (source.findingCount ?? 0) + (contracts.findingCount ?? 0);
+    return { ...source, code, stdout: source.stdout + contracts.stdout, stderr, findingCount };
+  }
   let sourceReport: FindingsReport | undefined;
   let contractReport: FindingsReport;
   try {
@@ -488,6 +496,7 @@ async function runSharedSourceCheck(
       stdout: report.stdout,
       stderr: index ? '' : run.stderr,
       ...(!index && run.hasAutomaticFixes && { hasAutomaticFixes: true }),
+      ...(report.findingCount !== undefined && { findingCount: report.findingCount }),
     };
     return pillar.name === 'rel' ? mergeContractReport(own, contracts, contractOptions?.contractFlags) : own;
   });

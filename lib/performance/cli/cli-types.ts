@@ -89,6 +89,7 @@ export type FindingsReporter = (result: PerformanceScanResult, values: PrintValu
 export type ExitCodeReporter = (result: PerformanceScanResult, values: PrintValues) => number | Promise<number>;
 
 export interface PillarOutput {
+  findingCount?: number;
   code: number;
   stdout: string;
 }

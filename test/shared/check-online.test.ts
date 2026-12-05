@@ -91,7 +91,7 @@ test('check --online merges the dependency and source results in one security re
   const text = await check('--only', 'perf,sec');
   assert.equal(text.code, 1, text.stderr);
   const [, securitySection] = text.stdout.split('== Security ==\n');
-  assert.deepEqual(securitySection.match(/.*files checked.*/g), ['2 files checked, 1 finding.']);
+  assert.deepEqual(securitySection.match(/.*files checked.*/g), ['Security: 2 files checked, 1 finding.']);
   assert.doesNotMatch(text.stderr, /skipped them/);
 
   const sarif = await check('--only', 'sec', '--format', 'sarif');
