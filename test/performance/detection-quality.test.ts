@@ -71,6 +71,53 @@ test('destructured pg rows returned from a handler count as an unbounded list re
   assert.deepEqual(linesOf(lint(source), 'unbounded-list-query'), [6, 10]);
 });
 
+test('an aliased list reaches the response only through the binding the alias declares', () => {
+  const source = [
+    "import express from 'express';",
+    "import { Pool } from 'pg';",
+    'const pool = new Pool();',
+    'const app = express();',
+    "app.get('/nested', async (req, res) => {",
+    "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '  if (req.query.all) {',
+    '    res.json(rows);',
+    '    return;',
+    '  }',
+    '  res.json([]);',
+    '});',
+    "app.get('/hoisted', async (req, res) => {",
+    "  if (req.query.all) { var { rows } = await pool.query('SELECT id, name FROM products WHERE active = true'); }",
+    '  res.json(rows);',
+    '});',
+    // Each of these sends a different binding, or only a key, of the same name.
+    "app.get('/block', async (_req, res) => {",
+    "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '  const count = rows.length;',
+    '  {',
+    '    const rows = [count];',
+    '    res.json(rows);',
+    '  }',
+    '});',
+    "app.get('/callback', async (_req, res) => {",
+    "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '  [rows.length].forEach((rows) => res.json(rows));',
+    '});',
+    "app.get('/key', async (_req, res) => {",
+    "  const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '  res.json({ rows: rows.length });',
+    '});',
+    "app.get('/branch', async (req, res) => {",
+    '  const rows: string[] = [];',
+    '  if (req.query.all) {',
+    "    const { rows } = await pool.query('SELECT id, name FROM products WHERE active = true');",
+    '    console.log(rows.length);',
+    '  }',
+    '  res.json(rows);',
+    '});',
+  ].join('\n');
+  assert.deepEqual(linesOf(lint(source), 'unbounded-list-query'), [6, 14]);
+});
+
 test('indexOf used as a membership test in a loop is reported like includes', () => {
   const source = [
     'export function pending(rows: { id: string }[], processedIds: string[]) {',
