@@ -41,6 +41,7 @@ interface RuleResult {
   missed: Location[];
   negatives: number;
   falsePositives: Location[];
+  cases: RuleCases;
 }
 
 const CASES_DIR = packagePath('bench/recall/cases');
@@ -91,49 +92,59 @@ function failureKey(ruleId: string, location: Location): string {
   return `${ruleId} ${location.project}/${location.file}:${location.line}`;
 }
 
-interface CaseCounts {
-  expect: number;
-  clean: number;
+// Each case is `<project>/<file>:<line>`, the location a marker targets.
+interface RuleCases {
+  expect: string[];
+  clean: string[];
 }
 
 interface Baseline {
   failures: Set<string>;
-  inventory: Record<string, CaseCounts>;
+  inventory: Record<string, RuleCases>;
 }
 
-const isCount = (value: unknown) => typeof value === 'number' && Number.isInteger(value) && value >= 0;
+const CASE_KINDS: Marker['kind'][] = ['expect', 'clean'];
+const isStringList = (value: unknown) => Array.isArray(value) && value.every((item) => typeof item === 'string');
 
-function isInventory(value: unknown): value is Record<string, CaseCounts> {
+function isInventory(value: unknown): value is Record<string, RuleCases> {
   return (
     typeof value === 'object' &&
     value !== null &&
-    Object.values(value).every((counts: Partial<CaseCounts>) => isCount(counts?.expect) && isCount(counts?.clean))
+    Object.values(value).every((cases: Partial<RuleCases>) => isStringList(cases?.expect) && isStringList(cases?.clean))
   );
 }
 
 // The known-failures file lists the misses and false positives the current rules still have, in the same
 // `MISS <rule> <project>/<file>:<line>` and `FP ...` form the runner prints, so CI fails only on new ones.
-// Its inventory pins each rule's expect and clean case counts, so dropping a manifest entry or a marker
-// fails the gate instead of quietly shrinking the comparison set.
+// Its inventory pins every rule's expect and clean cases, so dropping or swapping a manifest entry or a
+// marker fails the gate instead of quietly changing the comparison set.
 function readBaseline(file: string): Baseline {
   const parsed: { failures?: unknown; inventory?: unknown } = JSON.parse(fs.readFileSync(file, 'utf8'));
   if (!Array.isArray(parsed.failures) || !parsed.failures.every((failure) => typeof failure === 'string'))
     throw new Error(`${file} must hold a "failures" array of strings.`);
   if (!isInventory(parsed.inventory))
-    throw new Error(`${file} must hold an "inventory" object of { "expect": n, "clean": n } per rule.`);
+    throw new Error(`${file} must hold an "inventory" object of { "expect": [...], "clean": [...] } per rule.`);
   return { failures: new Set(parsed.failures), inventory: parsed.inventory };
 }
 
-function inventoryChanges(results: RuleResult[], inventory: Record<string, CaseCounts>, fullRun: boolean): string[] {
+function inventoryChanges(results: RuleResult[], inventory: Record<string, RuleCases>, fullRun: boolean): string[] {
   const changes: string[] = [];
   for (const result of results) {
     const listed = inventory[result.ruleId];
-    const found = `${result.expected} expect, ${result.negatives} clean`;
-    if (!listed) changes.push(`INVENTORY ${result.ruleId}: ${found}; not in the baseline inventory.`);
-    else if (listed.expect !== result.expected || listed.clean !== result.negatives)
-      changes.push(
-        `INVENTORY ${result.ruleId}: ${found}; the baseline has ${listed.expect} expect, ${listed.clean} clean.`,
-      );
+    if (!listed) {
+      changes.push(`INVENTORY ${result.ruleId}: not in the baseline inventory.`);
+      continue;
+    }
+    for (const kind of CASE_KINDS) {
+      const baselineCases = new Set(listed[kind]);
+      const currentCases = new Set(result.cases[kind]);
+      for (const added of currentCases)
+        if (!baselineCases.has(added))
+          changes.push(`INVENTORY ${result.ruleId}: ${kind} case ${added} is not in the baseline.`);
+      for (const removed of baselineCases)
+        if (!currentCases.has(removed))
+          changes.push(`INVENTORY ${result.ruleId}: baseline ${kind} case ${removed} is gone.`);
+    }
   }
   if (fullRun) {
     const evaluated = new Set(results.map((result) => result.ruleId));
@@ -233,7 +244,7 @@ function evaluateRule(rule: RuleEntry, markers: Marker[], findings: Map<string, 
   const ruleMarkers = markers.filter((marker) => marker.ruleId === rule.ruleId);
   const expects = ruleMarkers.filter((marker) => marker.kind === 'expect');
   if (!expects.length) throw new Error(`Rule ${rule.ruleId} has no expect markers.`);
-  const ruleFindings = rule.projects.flatMap((project) =>
+  const ruleFindings: Location[] = rule.projects.flatMap((project) =>
     (findings.get(`${project}\0${rule.pillar}`) ?? []).flatMap(({ ruleId, file, line, message }) =>
       ruleId === rule.ruleId && file && line ? [{ project, file: file.replaceAll('\\', '/'), line, message }] : [],
     ),
@@ -244,27 +255,41 @@ function evaluateRule(rule: RuleEntry, markers: Marker[], findings: Map<string, 
       : Infinity;
   const closest = (location: Location, kind: Marker['kind']) =>
     Math.min(...ruleMarkers.filter((marker) => marker.kind === kind).map((marker) => distance(location, marker)));
-  // A finding on a clean look-alike's line, or closer to one than to any expect marker, is a false positive,
-  // so a neighbouring positive cannot absorb it. An equal off-line gap stays with the expect marker: fixtures
-  // that put each marker after its target leave a positive one line from the previous look-alike's marker.
-  const candidates = ruleFindings.filter((location) => {
-    const cleanGap = closest(location, 'clean');
-    return cleanGap > 0 && closest(location, 'expect') <= cleanGap;
-  });
-  // Pair findings with expect markers one to one, closest first, so one finding never counts as two hits.
-  const pairs = candidates
-    .flatMap((location) => expects.map((marker) => ({ location, marker, gap: distance(location, marker) })))
-    .filter((pair) => pair.gap <= LINE_TOLERANCE)
-    .sort((left, right) => left.gap - right.gap);
-  const matchedFindings = new Set<Location>();
-  const matchedExpects = new Set<Marker>();
-  for (const { location, marker } of pairs) {
-    if (matchedFindings.has(location) || matchedExpects.has(marker)) continue;
-    matchedFindings.add(location);
-    matchedExpects.add(marker);
-  }
-  const missed = expects.filter((marker) => !matchedExpects.has(marker));
+  // A finding at least as close to a clean look-alike as to every expect marker is a false positive, so a
+  // neighbouring positive cannot absorb it.
+  const candidates = ruleFindings.filter((location) => closest(location, 'expect') < closest(location, 'clean'));
+  const reachable = new Map(
+    candidates.map((location) => [
+      location,
+      expects
+        .filter((marker) => distance(location, marker) <= LINE_TOLERANCE)
+        .sort((left, right) => distance(location, left) - distance(location, right)),
+    ]),
+  );
+  // Maximum one-to-one matching by augmenting paths, closest marker first: one finding never counts as two
+  // hits, and an early pairing never blocks a complete match that reassigning it would find.
+  const findingByMarker = new Map<Marker, Location>();
+  const assign = (location: Location, visited: Set<Marker>): boolean => {
+    for (const marker of reachable.get(location) ?? []) {
+      if (visited.has(marker)) continue;
+      visited.add(marker);
+      const holder = findingByMarker.get(marker);
+      if (!holder || assign(holder, visited)) {
+        findingByMarker.set(marker, location);
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const location of candidates) assign(location, new Set());
+  const matchedFindings = new Set(findingByMarker.values());
+  const missed = expects.filter((marker) => !findingByMarker.has(marker));
   const falsePositives = ruleFindings.filter((location) => !matchedFindings.has(location));
+  const caseList = (kind: Marker['kind']) =>
+    ruleMarkers
+      .filter((marker) => marker.kind === kind)
+      .map(({ project, file, line }) => `${project}/${file}:${line}`)
+      .sort();
   return {
     ruleId: rule.ruleId,
     pillar: rule.pillar,
@@ -274,6 +299,7 @@ function evaluateRule(rule: RuleEntry, markers: Marker[], findings: Map<string, 
     missed: missed.map(({ project, file, line }) => ({ project, file, line })),
     negatives: ruleMarkers.length - expects.length,
     falsePositives,
+    cases: { expect: caseList('expect'), clean: caseList('clean') },
   };
 }
 
@@ -303,6 +329,8 @@ interface CheckerSummary {
   precision: number;
 }
 
+// AGENTS.md asks for every rule under this labelled precision to be inspected; the report names them.
+const PRECISION_FLOOR = 0.8;
 const ratio = (part: number, whole: number) => (whole ? Math.round((part / whole) * 1000) / 1000 : 1);
 
 function summarizeCheckers(results: RuleResult[]): CheckerSummary[] {
@@ -388,6 +416,12 @@ async function main(argv: readonly string[]): Promise<number> {
     : [];
   const inventory = baseline ? inventoryChanges(results, baseline.inventory, !options.ruleIds.length) : [];
   const checkers = summarizeCheckers(results);
+  const belowFloor = results
+    .map((result) => ({
+      ruleId: result.ruleId,
+      precision: ratio(result.hits, result.hits + result.falsePositives.length),
+    }))
+    .filter((rule) => rule.precision < PRECISION_FLOOR);
   const caseCount = results.reduce((sum, result) => sum + result.expected + result.negatives, 0);
   const comparisonSet = `${rules.length} rules, ${pillarsByProject.size} projects, ${caseCount} cases`;
 
@@ -397,6 +431,7 @@ async function main(argv: readonly string[]): Promise<number> {
         {
           comparisonSet,
           checkers,
+          belowFloor,
           results,
           failingRules: failing.map((result) => result.ruleId),
           unexpected,
@@ -431,6 +466,8 @@ async function main(argv: readonly string[]): Promise<number> {
     }
     for (const failure of fixed) console.log(`FIXED ${failure}: remove it from ${options.expectedPath}.`);
     for (const change of inventory) console.log(`${change} Update the inventory in ${options.expectedPath}.`);
+    for (const rule of belowFloor)
+      console.log(`BELOW FLOOR ${rule.ruleId}: precision ${rule.precision.toFixed(3)} < ${PRECISION_FLOOR}.`);
     const totals = results.reduce(
       (sum, result) => ({
         hits: sum.hits + result.hits,

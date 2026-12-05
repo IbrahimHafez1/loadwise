@@ -106,7 +106,8 @@ jobs:
           fi
 
           # Detection depends on the checkers, the CLI, the polyglot engine and the analyzer dependency versions.
-          if git diff --quiet --no-renames HEAD^1 HEAD -- lib/ bench/ bin/ polyglot/ package.json package-lock.json \n            npm-shrinkwrap.json ':(top,glob)tsconfig*.json' .github/workflows/check.yml; then
+          if git diff --quiet --no-renames HEAD^1 HEAD -- lib/ bench/ bin/ polyglot/ package.json package-lock.json \
+            npm-shrinkwrap.json ':(top,glob)tsconfig*.json' .github/workflows/check.yml; then
             echo "detection-bench=false" >> "$GITHUB_OUTPUT"
           else
             echo "detection-bench=true" >> "$GITHUB_OUTPUT"
@@ -252,8 +253,8 @@ jobs:
           npm run bench:recall:smoke
 
   # The detection benchmark takes a few minutes, so it runs beside the tests instead of on their path. It fails
-  # on a miss or false positive that bench/detection/known-failures.json does not list, or when a rule's case
-  # counts drift from the inventory in that file.
+  # on a miss or false positive that bench/detection/known-failures.json does not list, or when a rule's cases
+  # differ from the inventory in that file.
   detection-bench:
     name: detection benchmark
     needs: scope
