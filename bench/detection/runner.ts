@@ -190,7 +190,7 @@ function scriptCommentRanges(file: string, text: string, offset = 0): TextRange[
   return [...ranges.values()];
 }
 
-const VUE_SCRIPT = /(<script\b[^>]*>)([\s\S]*?)<\/script\s*>/gi;
+const VUE_SCRIPT = /(<script\b[^>]*>)([\s\S]*?)<\/script\b[^>]*>/gi;
 const HTML_COMMENT = /<!--[\s\S]*?--!?>/g;
 
 // A Vue component carries markers in template comments and in the comments of its script blocks.
