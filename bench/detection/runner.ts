@@ -9,6 +9,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import ts from 'typescript';
 import type { Finding, Pillar } from '../../lib/shared/types.js';
+import { openingTagEnd } from '../../lib/accessibility/template-file.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
 interface RuleEntry {
@@ -190,26 +191,92 @@ function scriptCommentRanges(file: string, text: string, offset = 0): TextRange[
   return [...ranges.values()];
 }
 
-const VUE_SCRIPT = /(<script\b[^>]*>)([\s\S]*?)<\/script\b[^>]*>/gi;
-const HTML_COMMENT = /<!--[\s\S]*?--!?>/g;
+const TAG_NAME = /^<([A-Za-z][\w-]*)/;
+const SCRIPT_LANGUAGE = /\slang\s*=\s*["']?(tsx|jsx|ts|js)\b/i;
+// Template elements whose content is raw text, where comment-shaped text is not a comment.
+const RAW_TEXT_ELEMENTS = new Set(['script', 'style', 'textarea', 'title']);
 
-// A Vue component carries markers in template comments and in the comments of its script blocks.
-function vueCommentRanges(text: string): TextRange[] {
-  const scripts = [...text.matchAll(VUE_SCRIPT)].map((match) => ({
-    pos: match.index + match[1].length,
-    end: match.index + match[1].length + match[2].length,
-  }));
-  const insideScript = (position: number) => scripts.some(({ pos, end }) => position >= pos && position < end);
-  return [
-    ...[...text.matchAll(HTML_COMMENT)]
-      .filter((match) => !insideScript(match.index))
-      .map((match) => ({ pos: match.index, end: match.index + match[0].length })),
-    ...scripts.flatMap(({ pos, end }) => scriptCommentRanges('script.ts', text.slice(pos, end), pos)),
-  ];
+// One forward pass over a Vue component, so malformed input cannot make it quadratic. Markers come from HTML
+// comments at the top level and in the template's markup (not inside a tag, an interpolation or a raw-text
+// element) and from the comments of each script block, parsed in its declared language. Style and custom
+// blocks hold no markers. Unterminated syntax fails the run rather than silently dropping markers.
+function vueCommentRanges(file: string, text: string): TextRange[] {
+  const lowerText = text.toLowerCase();
+  const fail = (reason: string) => new Error(`Cannot read markers from ${file}: ${reason}.`);
+  const commentEnd = (start: number) => {
+    const close = text.indexOf('-->', start + 4);
+    if (close === -1) throw fail('unterminated HTML comment');
+    return close + 3;
+  };
+  const openingEnd = (start: number) => {
+    const end = openingTagEnd(text, start);
+    if (end === -1) throw fail('unterminated tag');
+    return end;
+  };
+  const closingTag = (name: string, from: number) => {
+    for (let start = lowerText.indexOf(`</${name}`, from); start !== -1;) {
+      if (!/[\w-]/.test(text[start + name.length + 2] ?? '')) {
+        const close = text.indexOf('>', start);
+        if (close === -1) break;
+        return { start, end: close + 1 };
+      }
+      start = lowerText.indexOf(`</${name}`, start + 1);
+    }
+    throw fail(`unterminated <${name}>`);
+  };
+  const ranges: TextRange[] = [];
+  const readTemplate = (from: number): number => {
+    const markup = /<|\{\{/g;
+    let depth = 1;
+    for (markup.lastIndex = from; ;) {
+      const match = markup.exec(text);
+      if (!match) throw fail('unterminated <template>');
+      const start = match.index;
+      if (match[0] === '{{') {
+        const close = text.indexOf('}}', start + 2);
+        if (close === -1) throw fail('unterminated interpolation');
+        markup.lastIndex = close + 2;
+      } else if (text.startsWith('<!--', start)) {
+        markup.lastIndex = commentEnd(start);
+        ranges.push({ pos: start, end: markup.lastIndex });
+      } else if (lowerText.startsWith('</template', start) && !/[\w-]/.test(text[start + 10] ?? '')) {
+        markup.lastIndex = closingTag('template', start).end;
+        if (--depth === 0) return markup.lastIndex;
+      } else {
+        const name = TAG_NAME.exec(text.slice(start, start + 64))?.[1].toLowerCase();
+        if (!name) continue;
+        const end = openingEnd(start);
+        const selfClosing = text[end - 2] === '/';
+        if (name === 'template' && !selfClosing) depth++;
+        markup.lastIndex = RAW_TEXT_ELEMENTS.has(name) && !selfClosing ? closingTag(name, end).end : end;
+      }
+    }
+  };
+  for (let start = text.indexOf('<'); start !== -1;) {
+    let next = start + 1;
+    const name = TAG_NAME.exec(text.slice(start, start + 64))?.[1].toLowerCase();
+    if (text.startsWith('<!--', start)) {
+      next = commentEnd(start);
+      ranges.push({ pos: start, end: next });
+    } else if (name) {
+      const end = openingEnd(start);
+      if (text[end - 2] === '/') next = end;
+      else if (name === 'template') next = readTemplate(end);
+      else {
+        const block = closingTag(name, end);
+        const language = SCRIPT_LANGUAGE.exec(text.slice(start, end))?.[1].toLowerCase() ?? 'ts';
+        if (name === 'script')
+          ranges.push(...scriptCommentRanges(`script.${language}`, text.slice(end, block.start), end));
+        next = block.end;
+      }
+    }
+    start = text.indexOf('<', next);
+  }
+  return ranges;
 }
 
 function markersInSource(project: string, file: string, text: string): Marker[] {
-  const ranges = file.endsWith('.vue') ? vueCommentRanges(text) : scriptCommentRanges(file, text);
+  const ranges = file.endsWith('.vue') ? vueCommentRanges(file, text) : scriptCommentRanges(file, text);
   const markers: Marker[] = [];
   for (const range of ranges) {
     for (const match of text.slice(range.pos, range.end).matchAll(MARKER)) {
