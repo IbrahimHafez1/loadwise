@@ -22,9 +22,26 @@ const PAGE_FILE_NAME = /\/page\.[cm]?[jt]sx?$/i;
 
 const ABSOLUTE_URL = /^https?:\/\//i;
 
+function isModuleLevel(declaration: Node): boolean {
+  if (ts.isImportSpecifier(declaration) || ts.isImportClause(declaration) || ts.isNamespaceImport(declaration))
+    return true;
+  return ts.isVariableDeclaration(declaration) && ts.isSourceFile(declaration.parent.parent.parent);
+}
+
+// `${API}` or `${process.env.API_URL}`: a value from module scope (a top-level constant, an import or
+// `process.env`) that configures a base URL. A page parameter such as `${params.slug}` may be a relative path.
+function isConfiguredBase(expression: Expression, checker: CheckerAdapter): boolean {
+  let root = unwrapExpression(expression);
+  while (ts.isPropertyAccessExpression(root)) root = unwrapExpression(root.expression);
+  if (!ts.isIdentifier(root)) return false;
+  if (isUnshadowedGlobal(root, 'process', checker)) return true;
+  const declarations = checker.getSymbolAtLocation(root)?.declarations ?? [];
+  return declarations.length > 0 && declarations.every(isModuleLevel);
+}
+
 // A GET whose URL is absolute: a string literal, or a template that is not built from a value this page computed
-// and either starts with `http(s)://` or starts with a substitution (a configured base URL).
-function readUrl(expression: Expression | undefined): string | undefined {
+// and either starts with `http(s)://` or starts with a configured base URL.
+function readUrl(expression: Expression | undefined, checker: CheckerAdapter): string | undefined {
   const url = unwrapExpression(expression);
   if (!url) return;
   if (ts.isStringLiteralLike(url)) return ABSOLUTE_URL.test(url.text) ? url.text : undefined;
@@ -36,7 +53,10 @@ function readUrl(expression: Expression | undefined): string | undefined {
       url.head.text + url.templateSpans.map((span, index) => literals[index].text + span.literal.text).join('');
     return ABSOLUTE_URL.test(text) ? text : undefined;
   }
-  return ABSOLUTE_URL.test(url.head.text) || url.head.text === '' ? url.getText() : undefined;
+  const absolute =
+    ABSOLUTE_URL.test(url.head.text) ||
+    (url.head.text === '' && isConfiguredBase(url.templateSpans[0].expression, checker));
+  return absolute ? url.getText() : undefined;
 }
 
 function isGetOptions(expression: Expression | undefined): boolean {
@@ -54,16 +74,18 @@ function isGetOptions(expression: Expression | undefined): boolean {
   });
 }
 
-// The variable or object an assignment or `++`/`--` writes, if the node is one.
+// The variable or object an assignment or `++`/`--` writes, or the function or receiver a call may change
+// (`tokens.set(value)`, `setToken(value)`), if the node is one.
 function writeTarget(node: Node): Node | undefined {
   if (ts.isBinaryExpression(node) && ts.isAssignmentOperator(node.operatorToken.kind)) return node.left;
+  if (ts.isCallExpression(node)) return node.expression;
   if (!ts.isPrefixUnaryExpression(node) && !ts.isPostfixUnaryExpression(node)) return;
   const increments = node.operator === ts.SyntaxKind.PlusPlusToken || node.operator === ts.SyntaxKind.MinusMinusToken;
   return increments ? node.operand : undefined;
 }
 
 // `.then(async (response) => { token = await response.text(); })` can set state the next request reads, so a
-// callback that writes anything declared outside itself ties the requests together.
+// callback that writes or calls anything declared outside itself ties the requests together.
 function writesOuterState(callback: Node, checker: CheckerAdapter): boolean {
   let writes = false;
   const visit = (node: Node): void => {
@@ -126,7 +148,7 @@ function awaitedGet(statement: Statement, body: Block, checker: CheckerAdapter):
   if (!awaited || !ts.isAwaitExpression(awaited)) return;
   const call = awaitedFetch(awaited.expression, checker);
   if (!call || call.arguments.length > 2 || !isGetOptions(call.arguments[1])) return;
-  const url = readUrl(call.arguments[0]);
+  const url = readUrl(call.arguments[0], checker);
   if (!url || readsPageLocal(call, body, checker)) return;
   return { call, url, response: binding };
 }

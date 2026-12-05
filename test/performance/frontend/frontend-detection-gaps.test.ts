@@ -68,6 +68,14 @@ export default async function Page() {
   const data = await fetch('https://api.example/data', { headers: { Authorization: authorization } });
   return [auth, data];
 }`,
+    'app/stored/page.tsx': `const tokens = new Map<string, string>();
+export default async function Page() {
+  const auth = await fetch('https://auth.example/token').then(async (response) => tokens.set('auth', await response.text()));
+  const data = await fetch('https://api.example/data', { headers: { Authorization: tokens.get('auth') ?? '' } });
+  return [auth, data];
+}`,
+    'app/relative/page.tsx': page(`  const first = await fetch(\`\${params.id}/a\`);
+  const second = await fetch(\`\${params.id}/b\`);`),
   });
   assert.deepEqual(found, ['app/read-body/page.tsx:5', 'app/then/page.tsx:4']);
 });
@@ -126,12 +134,14 @@ export function View({ open }: { open: () => void }) {
     <Row tags={TAGS} onOpen={open} label={\`x\`} />,
     <Plain tags={['a']} onOpen={() => open()} />,
     <ById onOpen={() => open()} />,
+    <Shallow onOpen={() => open()} />,
   ];
 }
 const ById = memo((props: { id?: string; onOpen?: () => void }) => null, (prev, next) => prev.id === next.id);
+const Shallow = memo((props: { onOpen?: () => void }) => null, undefined);
 export const element = <Row onOpen={() => {}} />;`,
   });
-  assert.deepEqual(found, ['view.tsx:7', 'view.tsx:8', 'view.tsx:9']);
+  assert.deepEqual(found, ['view.tsx:13', 'view.tsx:7', 'view.tsx:8', 'view.tsx:9']);
 });
 
 test('dom-layout-thrashing reports forEach callbacks over arrays and NodeLists once', (context) => {

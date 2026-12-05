@@ -72,6 +72,7 @@ test('top-level try blocks and immediately invoked functions read imports at loa
     "import { b } from './b';\ntry {} finally { b.start(); }",
     "import { b } from './b';\nexport const config = (() => b.start())();",
     "import { b } from './b';\nexport const config = (function () { return b.start(); })();",
+    "import { b } from './b';\nexport const config = (() => { for (const x of [1]) { if (x) break; } b.start(); })();",
   ]) {
     const { findings } = fixture({ 'a.ts': source, 'b.ts': "import { a } from './a';\nexport const b = a;" });
     assert.equal(findings[0]?.ruleId, 'dependency-cycle', source);
