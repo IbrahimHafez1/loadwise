@@ -8,7 +8,9 @@
 // - angular-default-change-detection
 // - vue-watch-missing-cleanup
 // - vue-v-for-missing-key
-// frontend-render-perf.ts adds react-component-defined-in-component and angular-ngfor-missing-trackby.
+// frontend-render-perf.ts adds react-component-defined-in-component and angular-ngfor-missing-trackby,
+// angular-template-calls.ts angular-template-method-call, and jsx-element-perf.ts
+// frontend-render-blocking-script and react-unthrottled-input-fetch.
 // Every rule rests on where a name comes from (its import), never on the name alone.
 import { ts } from '../engine/compiler.js';
 import { effectCleanup, effectDisposes, releases, type EffectCleanup } from './effect-cleanup.js';
@@ -17,7 +19,15 @@ import { inZonelessAngularApp } from './angular-bootstrap.js';
 import { isTestSource } from '../analysis/review-context.js';
 import { initializerOf, propertyName } from '../schema/ts-helpers.js';
 import { isUnshadowedGlobal } from '../../shared/analysis/ast-semantics.js';
-import { checkComponentInComponent, checkNgForTrackBy, isFunctionNode } from './frontend-render-perf.js';
+import {
+  checkComponentInComponent,
+  checkNgForTrackBy,
+  componentExternalTemplate,
+  isFunctionNode,
+} from './frontend-render-perf.js';
+import { checkTemplateMethodCalls } from './angular-template-calls.js';
+import { checkJsxElement } from './jsx-element-perf.js';
+import { checkNavigationWithoutLink } from './seo/navigation-without-link.js';
 import { returnedExpressions, unmanagedSubscription } from './rxjs-subscriptions.js';
 import {
   checkAddEventListener,
@@ -26,7 +36,6 @@ import {
   checkLayoutThrashing,
   isLoop,
 } from './frontend-dom-perf.js';
-import { checkNavigationWithoutLink } from './seo/navigation-without-link.js';
 import {
   ANGULAR_MODULES,
   REACT_MODULES,
@@ -416,7 +425,11 @@ function checkAngularClass(classNode: ClassDeclaration, context: PerformanceRule
   if (!ts.canHaveDecorators(classNode) || !ts.getDecorators(classNode)?.length) return;
   checkAngularChangeDetection(classNode, context);
   const component = componentMetadata(classNode, context.checker);
-  if (component) checkNgForTrackBy(component.metadata, context);
+  if (component) {
+    const template = componentExternalTemplate(component.metadata);
+    checkNgForTrackBy(component.metadata, template, context);
+    checkTemplateMethodCalls(classNode, component.metadata, template, context);
+  }
   if (!isAngularComponentOrDirective(classNode, context.checker)) return;
   const teardown = angularTeardown(classNode, context.checker);
   walkAll(classNode, (node: Node) => {
@@ -580,6 +593,7 @@ function checkFrontendNode(node: Node, context: PerformanceRuleContext) {
   else if (ts.isCallExpression(node)) checkCall(node, context);
   else if (ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node)) {
     checkInlineObjectProps(node, context);
+    checkJsxElement(node, context);
     checkNavigationWithoutLink(node, context);
   } else if (ts.isClassDeclaration(node)) checkAngularClass(node, context);
   else if (isFunctionNode(node)) checkComponentInComponent(node, context);
