@@ -354,15 +354,46 @@ const batchReads: Readonly<Record<string, string>> = {
   payload: 'one `find` with `where: { id: { in: ids } }`',
   pg: 'one `= ANY($1)` read',
 };
+// The site fixes read the client family from these markers, so a write-only loop names its key
+// shape too.
+const batchWrites: Readonly<Record<string, string>> = {
+  prisma: 'one bulk write over `{ in: ids }`',
+  typeorm: 'one bulk write over `In(ids)`',
+};
 const cacheFamilies = new Set(['redis', 'queue']);
 
-function batchAdvice(families: ReadonlySet<string>): string {
-  const read = [...families].map((family) => batchReads[family]).find(Boolean);
-  const parts: string[] = [];
-  if (read) parts.push(read, 'one bulk write');
+// The verb a client method starts with tells reads from writes. Generic entry points such as
+// `query`, `execute` and `$transaction` can do either, so they stay unclassified.
+const readMethod = /^(?:find|get|fetch|load|read|select|list|search|lookup|retrieve|count|exists|aggregate)/i;
+const writeMethod =
+  /^(?:create|insert|update|upsert|delete|destroy|remove|save|set|add|put|patch|increment|decrement)/i;
+const NEUTRAL_ADVICE = 'one batched query';
+
+function accessOf(operation: LoopOperation): 'read' | 'write' | undefined {
+  const method = operation.label.split('.').pop() ?? '';
+  if (readMethod.test(method)) return 'read';
+  if (writeMethod.test(method)) return 'write';
+}
+
+// Suggests the batch that matches what the loop does: a batch read when it only reads, a bulk
+// write when it only writes, both when it does both, and a neutral query when the methods do not
+// say.
+function databaseAdvice(operations: readonly LoopOperation[]): string[] {
+  if (!operations.length) return [];
+  const accesses = new Set(operations.map(accessOf));
+  const families = [...new Set(operations.map((operation) => operation.family))];
+  const readAdvice = families.map((family) => batchReads[family]).find(Boolean) ?? 'one set-based read';
+  const writeAdvice = families.map((family) => batchWrites[family]).find(Boolean) ?? 'one bulk write';
+  if (accesses.has(undefined)) return [NEUTRAL_ADVICE];
+  if (accesses.has('read') && accesses.has('write')) return [readAdvice, writeAdvice];
+  return accesses.has('read') ? [readAdvice] : [writeAdvice];
+}
+
+function batchAdvice(operations: readonly LoopOperation[]): string {
+  const families = new Set(operations.map((operation) => operation.family));
+  const parts = databaseAdvice(operations.filter((operation) => !cacheFamilies.has(operation.family)));
   if (families.has('redis')) parts.push('one Redis pipeline or multi-key command');
   if (families.has('queue')) parts.push('one `addBulk()`');
-  if (!parts.length) parts.push('one set-based read', 'one bulk write');
   return parts.join(', ');
 }
 
@@ -557,7 +588,7 @@ function check(node: CallExpression, context: PerformanceRuleContext): void {
   context.report(
     ts.isPropertyAccessExpression(callee) ? callee.name : callee,
     RULE_ID,
-    `\`${label}()\` makes ${amount} ${operationNoun(families, count)} per item (${describe(operations)}${reachedVia ? `, reached through ${reachedVia}` : ''}), ${cost}. Add a batch variant that takes all ids (${batchAdvice(families)}) and call it once outside the loop. Keep per-item validation, error isolation, ordering and transaction needs.`,
+    `\`${label}()\` makes ${amount} ${operationNoun(families, count)} per item (${describe(operations)}${reachedVia ? `, reached through ${reachedVia}` : ''}), ${cost}. Add a batch variant that takes all ids (${batchAdvice(operations)}) and call it once outside the loop. Keep per-item validation, error isolation, ordering and transaction needs.`,
     perItemTransactionReason(node, loopCall.owner, operations, checker) ?? (deep && DEEP_REASON),
     {
       related: operations.slice(0, MAX_LISTED_OPERATIONS).map((operation) => ({

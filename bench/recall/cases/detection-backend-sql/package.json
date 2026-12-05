@@ -1,0 +1,10 @@
+{
+  "name": "detection-backend-sql",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "express": "^4.21.0",
+    "ioredis": "^5.4.0",
+    "pg": "^8.13.0"
+  }
+}

@@ -599,11 +599,12 @@ function cacheDiagnostic(action: 'hit' | 'miss' | 'bypass', command: string, uns
 // server) leaves the note to the check it spawns, which reports it with its other notes.
 function noteUntrustedCache(command: string): ((folder: string) => void) | undefined {
   if (process.env.LOADWISE_EDITOR_SCAN === '1' || command === 'check') return;
+  const reason =
+    process.platform === 'win32'
+      ? 'is outside your user profile or is a link; set LOADWISE_SCAN_CACHE_ROOT to a folder in your user profile'
+      : 'is owned by another user or writable by group or others; remove that write access or set LOADWISE_SCAN_CACHE_ROOT to a private folder';
   return (folder) =>
-    noteOnce(
-      'scan-cache-untrusted',
-      `Note: the scan cache is off because ${JSON.stringify(folder)} is owned by another user or writable by group or others; remove that write access or set LOADWISE_SCAN_CACHE_ROOT to a private folder.`,
-    );
+    noteOnce('scan-cache-untrusted', `Note: the scan cache is off because ${JSON.stringify(folder)} ${reason}.`);
 }
 
 function isStoredRun(value: unknown): value is ChildRun {

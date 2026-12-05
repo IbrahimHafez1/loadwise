@@ -1,0 +1,732 @@
+{
+  "description": "Misses and false positives the rules on main still have, plus every rule's expect and clean cases. CI runs the benchmark with --expected this file, so it fails on a new miss or false positive and on any case added to, removed from or moved in the inventory; remove a failure when a fix makes its case pass, and update the inventory when cases change on purpose.",
+  "failures": [
+    "MISS next-server-fetch-waterfall detection-frontend-next/app/dashboard/page.tsx:8",
+    "MISS next-server-fetch-waterfall detection-frontend-next/app/dashboard/page.tsx:10",
+    "MISS next-server-fetch-waterfall detection-frontend-next/app/dashboard/page.tsx:11",
+    "MISS next-server-fetch-waterfall detection-frontend-next/app/settings/page.tsx:4",
+    "MISS next-server-fetch-waterfall detection-frontend-next-data/app/account/layout.tsx:6",
+    "MISS next-server-fetch-waterfall detection-frontend-next-data/pages/catalog.tsx:5",
+    "MISS next-server-fetch-waterfall detection-frontend-next-data/pages/orders.tsx:5",
+    "MISS react-index-as-key detection-frontend-react-render/inbox.tsx:53",
+    "MISS react-index-as-key detection-frontend-react-render/inbox.tsx:58",
+    "MISS react-inline-object-in-jsx-prop detection-frontend-react-render/inbox.tsx:78",
+    "MISS react-inline-object-in-jsx-prop detection-frontend-react-render/inbox.tsx:83",
+    "MISS dom-layout-thrashing detection-frontend-dom/masonry.ts:15",
+    "MISS dom-layout-thrashing detection-frontend-dom/masonry.ts:22",
+    "FP dom-listener-without-cleanup detection-frontend-dom/masonry.ts:72",
+    "MISS vue-watch-missing-cleanup detection-frontend-vue/live-board.ts:50",
+    "MISS dependency-cycle detection-maint-architecture/src/plugins/audit-plugin.ts:1",
+    "MISS dependency-cycle detection-maint-architecture/src/settings/locales.ts:1",
+    "MISS unused-export detection-maint-architecture/src/billing/discount.ts:10",
+    "MISS unused-import detection-maint-types/src/jobs/retry-policy.ts:1",
+    "MISS unused-local-variable detection-maint-types/src/jobs/retry-policy.ts:38",
+    "MISS floating-promise detection-rel-async/notifications.ts:44",
+    "MISS react-state-mutated-in-place detection-rel-react/cart.tsx:24",
+    "MISS react-state-mutated-in-place detection-rel-react/cart.tsx:34",
+    "MISS pg-query-in-loop detection-backend-sql/orders.ts:21",
+    "MISS unbounded-list-query detection-backend-sql/listings.ts:9",
+    "MISS array-repeated-membership detection-collections/reports.ts:16",
+    "FP json-stringify-in-loop detection-collections/reports.ts:55"
+  ],
+  "inventory": {
+    "a11y-aria-hidden-focus": {
+      "expect": ["detection-a11y-controls/toolbar.tsx:220", "detection-a11y-controls/toolbar.tsx:229"],
+      "clean": [
+        "detection-a11y-controls/toolbar.tsx:226",
+        "detection-a11y-controls/toolbar.tsx:233",
+        "detection-a11y-controls/toolbar.tsx:236"
+      ]
+    },
+    "a11y-button-missing-name": {
+      "expect": [
+        "detection-a11y-controls/toolbar.tsx:22",
+        "detection-a11y-controls/toolbar.tsx:27",
+        "detection-a11y-controls/toolbar.tsx:29",
+        "detection-a11y-controls/toolbar.tsx:62",
+        "detection-a11y-controls/toolbar.tsx:66",
+        "detection-a11y-controls/toolbar.tsx:70",
+        "detection-a11y-controls/toolbar.tsx:96"
+      ],
+      "clean": [
+        "detection-a11y-controls/toolbar.tsx:104",
+        "detection-a11y-controls/toolbar.tsx:112",
+        "detection-a11y-controls/toolbar.tsx:33",
+        "detection-a11y-controls/toolbar.tsx:37",
+        "detection-a11y-controls/toolbar.tsx:41",
+        "detection-a11y-controls/toolbar.tsx:47",
+        "detection-a11y-controls/toolbar.tsx:54",
+        "detection-a11y-controls/toolbar.tsx:58",
+        "detection-a11y-controls/toolbar.tsx:74",
+        "detection-a11y-controls/toolbar.tsx:78",
+        "detection-a11y-controls/toolbar.tsx:83",
+        "detection-a11y-controls/toolbar.tsx:87",
+        "detection-a11y-controls/toolbar.tsx:91"
+      ]
+    },
+    "a11y-clickable-non-interactive": {
+      "expect": [
+        "detection-a11y-controls/toolbar.tsx:125",
+        "detection-a11y-controls/toolbar.tsx:148",
+        "detection-a11y-controls/toolbar.tsx:152",
+        "detection-a11y-controls/toolbar.tsx:160",
+        "detection-a11y-controls/toolbar.tsx:163"
+      ],
+      "clean": [
+        "detection-a11y-controls/toolbar.tsx:132",
+        "detection-a11y-controls/toolbar.tsx:156",
+        "detection-a11y-controls/toolbar.tsx:165",
+        "detection-a11y-controls/toolbar.tsx:168",
+        "detection-a11y-controls/toolbar.tsx:170"
+      ]
+    },
+    "a11y-html-missing-lang": {
+      "expect": ["detection-a11y-forms/app/admin/embed.tsx:5", "detection-a11y-forms/app/admin/layout.tsx:5"],
+      "clean": ["detection-a11y-forms/app/[locale]/layout.tsx:5", "detection-a11y-forms/app/en/layout.tsx:5"]
+    },
+    "a11y-iframe-missing-title": {
+      "expect": ["detection-a11y-media/gallery.tsx:54", "detection-a11y-media/gallery.tsx:55"],
+      "clean": [
+        "detection-a11y-media/gallery.tsx:56",
+        "detection-a11y-media/gallery.tsx:57",
+        "detection-a11y-media/gallery.tsx:58",
+        "detection-a11y-media/gallery.tsx:59"
+      ]
+    },
+    "a11y-img-missing-alt": {
+      "expect": [
+        "detection-a11y-media/gallery.tsx:16",
+        "detection-a11y-media/gallery.tsx:23",
+        "detection-a11y-media/gallery.tsx:27",
+        "detection-a11y-media/gallery.tsx:45"
+      ],
+      "clean": [
+        "detection-a11y-media/gallery.tsx:17",
+        "detection-a11y-media/gallery.tsx:18",
+        "detection-a11y-media/gallery.tsx:19",
+        "detection-a11y-media/gallery.tsx:20",
+        "detection-a11y-media/gallery.tsx:21",
+        "detection-a11y-media/gallery.tsx:22",
+        "detection-a11y-media/gallery.tsx:28",
+        "detection-a11y-media/gallery.tsx:32",
+        "detection-a11y-media/gallery.tsx:38",
+        "detection-a11y-media/gallery.tsx:46",
+        "detection-a11y-media/product-image.tsx:3"
+      ]
+    },
+    "a11y-invalid-aria": {
+      "expect": [
+        "detection-a11y-controls/toolbar.tsx:181",
+        "detection-a11y-controls/toolbar.tsx:189",
+        "detection-a11y-controls/toolbar.tsx:196"
+      ],
+      "clean": [
+        "detection-a11y-controls/toolbar.tsx:185",
+        "detection-a11y-controls/toolbar.tsx:193",
+        "detection-a11y-controls/toolbar.tsx:197",
+        "detection-a11y-controls/toolbar.tsx:198",
+        "detection-a11y-controls/toolbar.tsx:199"
+      ]
+    },
+    "a11y-missing-form-label": {
+      "expect": [
+        "detection-a11y-forms/checkout.tsx:15",
+        "detection-a11y-forms/checkout.tsx:17",
+        "detection-a11y-forms/checkout.tsx:19",
+        "detection-a11y-forms/checkout.tsx:27",
+        "detection-a11y-forms/checkout.tsx:31",
+        "detection-a11y-forms/checkout.tsx:36",
+        "detection-a11y-forms/checkout.tsx:38"
+      ],
+      "clean": [
+        "detection-a11y-forms/checkout.tsx:12",
+        "detection-a11y-forms/checkout.tsx:24",
+        "detection-a11y-forms/checkout.tsx:29",
+        "detection-a11y-forms/checkout.tsx:30",
+        "detection-a11y-forms/checkout.tsx:33",
+        "detection-a11y-forms/checkout.tsx:35",
+        "detection-a11y-forms/checkout.tsx:39",
+        "detection-a11y-forms/checkout.tsx:40",
+        "detection-a11y-forms/checkout.tsx:41",
+        "detection-a11y-forms/checkout.tsx:42",
+        "detection-a11y-forms/checkout.tsx:9",
+        "detection-a11y-forms/text-field.tsx:9"
+      ]
+    },
+    "a11y-positive-tabindex": {
+      "expect": ["detection-a11y-controls/toolbar.tsx:207", "detection-a11y-controls/toolbar.tsx:208"],
+      "clean": [
+        "detection-a11y-controls/toolbar.tsx:209",
+        "detection-a11y-controls/toolbar.tsx:210",
+        "detection-a11y-controls/toolbar.tsx:211"
+      ]
+    },
+    "angular-default-change-detection": {
+      "expect": ["detection-frontend-angular/orders.component.ts:15"],
+      "clean": [
+        "detection-frontend-angular/orders.component.ts:29",
+        "detection-frontend-angular/orders.component.ts:53"
+      ]
+    },
+    "angular-ngfor-missing-trackby": {
+      "expect": ["detection-frontend-angular/orders.component.ts:17"],
+      "clean": [
+        "detection-frontend-angular/orders.component.ts:32",
+        "detection-frontend-angular/orders.component.ts:56"
+      ]
+    },
+    "angular-subscribe-without-cleanup": {
+      "expect": ["detection-frontend-angular/orders.component.ts:24"],
+      "clean": [
+        "detection-frontend-angular/orders.component.ts:41",
+        "detection-frontend-angular/orders.component.ts:44",
+        "detection-frontend-angular/orders.component.ts:65"
+      ]
+    },
+    "arguments-object": {
+      "expect": ["detection-modern-syntax/store.ts:26", "detection-modern-syntax/store.ts:31"],
+      "clean": [
+        "detection-modern-syntax/store.ts:35",
+        "detection-modern-syntax/store.ts:36",
+        "detection-modern-syntax/store.ts:40"
+      ]
+    },
+    "array-repeated-membership": {
+      "expect": ["detection-collections/reports.ts:10", "detection-collections/reports.ts:16"],
+      "clean": [
+        "detection-collections/reports.ts:24",
+        "detection-collections/reports.ts:29",
+        "detection-collections/reports.ts:33"
+      ]
+    },
+    "async-route-unhandled-rejection": {
+      "expect": ["detection-rel-async/routes.ts:15", "detection-rel-async/routes.ts:21"],
+      "clean": [
+        "detection-rel-async/routes.ts:27",
+        "detection-rel-async/routes.ts:39",
+        "detection-rel-async/routes.ts:46"
+      ]
+    },
+    "command-injection": {
+      "expect": ["detection-sec-injection/routes.ts:55", "detection-sec-injection/routes.ts:64"],
+      "clean": [
+        "detection-sec-injection/routes.ts:59",
+        "detection-sec-injection/routes.ts:70",
+        "detection-sec-injection/routes.ts:74"
+      ]
+    },
+    "db-pool-client-not-released": {
+      "expect": ["detection-rel-resources/db.ts:14", "detection-rel-resources/db.ts:23"],
+      "clean": [
+        "detection-rel-resources/db.ts:29",
+        "detection-rel-resources/db.ts:43",
+        "detection-rel-resources/db.ts:52"
+      ]
+    },
+    "deep-control-flow": {
+      "expect": ["detection-maint-quality/src/import/csv-import.ts:13"],
+      "clean": [
+        "detection-maint-quality/src/import/csv-import.ts:36",
+        "detection-maint-quality/src/import/csv-import.ts:51"
+      ]
+    },
+    "dependency-cycle": {
+      "expect": [
+        "detection-maint-architecture/src/catalog/index.ts:2",
+        "detection-maint-architecture/src/notifications/channel.ts:1",
+        "detection-maint-architecture/src/orders/order-config.ts:1",
+        "detection-maint-architecture/src/plugins/audit-plugin.ts:1",
+        "detection-maint-architecture/src/settings/locales.ts:1"
+      ],
+      "clean": [
+        "detection-maint-architecture/src/billing/customer.ts:1",
+        "detection-maint-architecture/src/billing/discount.ts:1",
+        "detection-maint-architecture/src/billing/invoice.ts:1",
+        "detection-maint-architecture/src/billing/tax.ts:9",
+        "detection-maint-architecture/src/catalog/pricing.ts:1",
+        "detection-maint-architecture/src/notifications/notify.ts:11",
+        "detection-maint-architecture/src/orders/order-service.ts:1",
+        "detection-maint-architecture/src/orders/order-types.ts:1",
+        "detection-maint-architecture/src/plugins/metrics-plugin.ts:1",
+        "detection-maint-architecture/src/plugins/registry.ts:2",
+        "detection-maint-architecture/src/settings/settings.ts:2",
+        "detection-maint-architecture/src/settings/themes.ts:1"
+      ]
+    },
+    "dom-layout-thrashing": {
+      "expect": [
+        "detection-frontend-dom/masonry.ts:15",
+        "detection-frontend-dom/masonry.ts:22",
+        "detection-frontend-dom/masonry.ts:8"
+      ],
+      "clean": ["detection-frontend-dom/masonry.ts:27", "detection-frontend-dom/masonry.ts:36"]
+    },
+    "dom-listener-without-cleanup": {
+      "expect": [
+        "detection-frontend-dom/masonry.ts:44",
+        "detection-frontend-dom/masonry.ts:53",
+        "detection-frontend-dom/masonry.ts:65"
+      ],
+      "clean": [
+        "detection-frontend-dom/masonry.ts:72",
+        "detection-frontend-dom/masonry.ts:80",
+        "detection-frontend-dom/masonry.ts:82"
+      ]
+    },
+    "dom-unthrottled-scroll-resize": {
+      "expect": ["detection-frontend-dom/masonry.ts:44"],
+      "clean": ["detection-frontend-dom/masonry.ts:53"]
+    },
+    "dom-xss-sink": {
+      "expect": [
+        "detection-sec-web/widgets.ts:15",
+        "detection-sec-web/widgets.ts:29",
+        "detection-sec-web/widgets.ts:6"
+      ],
+      "clean": ["detection-sec-web/widgets.ts:11", "detection-sec-web/widgets.ts:19", "detection-sec-web/widgets.ts:23"]
+    },
+    "double-type-assertion": {
+      "expect": ["detection-maint-types/src/api/client.ts:24"],
+      "clean": ["detection-maint-types/src/api/client.ts:29", "detection-maint-types/src/api/client.ts:40"]
+    },
+    "duplicate-implementation": {
+      "expect": ["detection-maint-quality/src/admin/exports.ts:8", "detection-maint-quality/src/admin/normalize.ts:2"],
+      "clean": ["detection-maint-quality/src/admin/normalize.ts:12"]
+    },
+    "explicit-any": {
+      "expect": [
+        "detection-maint-types/src/api/client.ts:12",
+        "detection-maint-types/src/api/client.ts:35",
+        "detection-maint-types/src/api/client.ts:43",
+        "detection-maint-types/src/jobs/runner.ts:36"
+      ],
+      "clean": ["detection-maint-types/src/api/client.ts:18", "detection-maint-types/src/api/client.ts:45"]
+    },
+    "file-handle-not-closed": {
+      "expect": ["detection-rel-resources/files.ts:14", "detection-rel-resources/files.ts:6"],
+      "clean": [
+        "detection-rel-resources/files.ts:19",
+        "detection-rel-resources/files.ts:29",
+        "detection-rel-resources/files.ts:36"
+      ]
+    },
+    "floating-promise": {
+      "expect": [
+        "detection-rel-async/notifications.ts:31",
+        "detection-rel-async/notifications.ts:38",
+        "detection-rel-async/notifications.ts:44",
+        "detection-rel-async/notifications.ts:59"
+      ],
+      "clean": [
+        "detection-rel-async/notifications.ts:29",
+        "detection-rel-async/notifications.ts:32",
+        "detection-rel-async/notifications.ts:39",
+        "detection-rel-async/notifications.ts:46",
+        "detection-rel-async/notifications.ts:52"
+      ]
+    },
+    "frontend-barrel-heavy-import": {
+      "expect": [
+        "detection-frontend-next/components/price-chart.tsx:4",
+        "detection-frontend-next/components/price-chart.tsx:5"
+      ],
+      "clean": [
+        "detection-frontend-next/components/price-chart.tsx:6",
+        "detection-frontend-next/components/price-chart.tsx:7",
+        "detection-frontend-next/lib/export-csv.ts:2"
+      ]
+    },
+    "hardcoded-secret": {
+      "expect": [
+        "detection-sec-auth/config.ts:10",
+        "detection-sec-auth/config.ts:12",
+        "detection-sec-auth/config.ts:5"
+      ],
+      "clean": [
+        "detection-sec-auth/config.ts:11",
+        "detection-sec-auth/config.ts:13",
+        "detection-sec-auth/config.ts:4",
+        "detection-sec-auth/config.ts:6",
+        "detection-sec-auth/config.ts:7"
+      ]
+    },
+    "high-branch-complexity": {
+      "expect": ["detection-maint-quality/src/pricing/shipping.ts:12"],
+      "clean": [
+        "detection-maint-quality/src/pricing/shipping.ts:38",
+        "detection-maint-quality/src/pricing/shipping.ts:72"
+      ]
+    },
+    "http-call-without-timeout": {
+      "expect": ["detection-backend-http/catalog.ts:41", "detection-backend-http/catalog.ts:46"],
+      "clean": [
+        "detection-backend-http/catalog.ts:51",
+        "detection-backend-http/catalog.ts:56",
+        "detection-backend-http/catalog.ts:61"
+      ]
+    },
+    "interval-not-cleared": {
+      "expect": ["detection-rel-resources/files.ts:46"],
+      "clean": ["detection-rel-resources/files.ts:55", "detection-rel-resources/files.ts:64"]
+    },
+    "json-parse-unguarded": {
+      "expect": ["detection-rel-async/routes.ts:52", "detection-rel-async/routes.ts:58"],
+      "clean": ["detection-rel-async/routes.ts:65", "detection-rel-async/routes.ts:73"]
+    },
+    "json-stringify-in-loop": {
+      "expect": ["detection-collections/reports.ts:37", "detection-collections/reports.ts:43"],
+      "clean": ["detection-collections/reports.ts:50", "detection-collections/reports.ts:55"]
+    },
+    "jwt-verify-without-algorithms": {
+      "expect": ["detection-sec-auth/sessions.ts:11", "detection-sec-auth/sessions.ts:29"],
+      "clean": ["detection-sec-auth/sessions.ts:17", "detection-sec-auth/sessions.ts:24"]
+    },
+    "long-parameter-list": {
+      "expect": ["detection-maint-quality/src/admin/users.ts:45", "detection-maint-quality/src/admin/users.ts:6"],
+      "clean": ["detection-maint-quality/src/admin/users.ts:19", "detection-maint-quality/src/admin/users.ts:40"]
+    },
+    "mysql-dynamic-query-text": {
+      "expect": ["detection-sec-injection/db.ts:12", "detection-sec-injection/db.ts:28"],
+      "clean": [
+        "detection-sec-injection/db.ts:17",
+        "detection-sec-injection/db.ts:23",
+        "detection-sec-injection/db.ts:34"
+      ]
+    },
+    "next-server-fetch-waterfall": {
+      "expect": [
+        "detection-frontend-next-data/app/account/layout.tsx:6",
+        "detection-frontend-next-data/pages/catalog.tsx:5",
+        "detection-frontend-next-data/pages/orders.tsx:5",
+        "detection-frontend-next/app/dashboard/page.tsx:10",
+        "detection-frontend-next/app/dashboard/page.tsx:11",
+        "detection-frontend-next/app/dashboard/page.tsx:8",
+        "detection-frontend-next/app/settings/page.tsx:4"
+      ],
+      "clean": [
+        "detection-frontend-next-data/app/team/layout.tsx:4",
+        "detection-frontend-next-data/pages/catalog.tsx:10",
+        "detection-frontend-next-data/pages/profile.tsx:5",
+        "detection-frontend-next/app/products/[id]/page.tsx:11",
+        "detection-frontend-next/app/products/[id]/page.tsx:9",
+        "detection-frontend-next/app/reports/page.tsx:16",
+        "detection-frontend-next/app/reports/page.tsx:18",
+        "detection-frontend-next/app/reports/page.tsx:7",
+        "detection-frontend-next/app/reports/page.tsx:8"
+      ]
+    },
+    "node-callback-api": {
+      "expect": [
+        "detection-modern-syntax/files.ts:11",
+        "detection-modern-syntax/files.ts:15",
+        "detection-modern-syntax/files.ts:19",
+        "detection-modern-syntax/files.ts:23",
+        "detection-modern-syntax/files.ts:27"
+      ],
+      "clean": [
+        "detection-modern-syntax/files.ts:31",
+        "detection-modern-syntax/files.ts:35",
+        "detection-modern-syntax/files.ts:36",
+        "detection-modern-syntax/files.ts:37",
+        "detection-modern-syntax/files.ts:45"
+      ]
+    },
+    "node-sync-crypto-in-async": {
+      "expect": ["detection-backend-sync/accounts.ts:23", "detection-backend-sync/accounts.ts:28"],
+      "clean": ["detection-backend-sync/accounts.ts:32", "detection-backend-sync/accounts.ts:33"]
+    },
+    "node-sync-fs-in-async": {
+      "expect": ["detection-backend-sync/accounts.ts:13"],
+      "clean": ["detection-backend-sync/accounts.ts:18", "detection-backend-sync/accounts.ts:9"]
+    },
+    "nosql-operator-injection": {
+      "expect": ["detection-sec-injection/routes.ts:78"],
+      "clean": ["detection-sec-injection/routes.ts:83", "detection-sec-injection/routes.ts:88"]
+    },
+    "open-redirect": {
+      "expect": ["detection-sec-requests/files.ts:54", "detection-sec-requests/files.ts:61"],
+      "clean": [
+        "detection-sec-requests/files.ts:67",
+        "detection-sec-requests/files.ts:73",
+        "detection-sec-requests/files.ts:77"
+      ]
+    },
+    "parse-failure-resets-file": {
+      "expect": [
+        "detection-rel-files/store.ts:14",
+        "detection-rel-files/store.ts:22",
+        "detection-rel-files/store.ts:32"
+      ],
+      "clean": [
+        "detection-rel-files/store.ts:47",
+        "detection-rel-files/store.ts:56",
+        "detection-rel-files/store.ts:64",
+        "detection-rel-files/store.ts:68"
+      ]
+    },
+    "password-hash-sync-in-async": {
+      "expect": ["detection-backend-sync/accounts.ts:37"],
+      "clean": ["detection-backend-sync/accounts.ts:42"]
+    },
+    "path-traversal": {
+      "expect": ["detection-sec-requests/files.ts:27", "detection-sec-requests/storage.ts:13"],
+      "clean": [
+        "detection-sec-requests/storage.ts:19",
+        "detection-sec-requests/storage.ts:23",
+        "detection-sec-requests/storage.ts:29"
+      ]
+    },
+    "pg-dynamic-query-text": {
+      "expect": ["detection-sec-injection/db.ts:38"],
+      "clean": ["detection-sec-injection/db.ts:43", "detection-sec-injection/db.ts:48"]
+    },
+    "pg-query-in-loop": {
+      "expect": [
+        "detection-backend-sql/orders.ts:12",
+        "detection-backend-sql/orders.ts:21",
+        "detection-backend-sql/orders.ts:30"
+      ],
+      "clean": [
+        "detection-backend-sql/orders.ts:38",
+        "detection-backend-sql/orders.ts:45",
+        "detection-backend-sql/orders.ts:56"
+      ]
+    },
+    "pool-without-connection-timeout": {
+      "expect": ["detection-rel-resources/db.ts:6", "detection-rel-resources/db.ts:7"],
+      "clean": [
+        "detection-rel-resources/db.ts:10",
+        "detection-rel-resources/db.ts:11",
+        "detection-rel-resources/db.ts:8"
+      ]
+    },
+    "prisma-query-in-loop": {
+      "expect": ["detection-backend-prisma/invoices.ts:12", "detection-backend-prisma/invoices.ts:21"],
+      "clean": ["detection-backend-prisma/invoices.ts:28"]
+    },
+    "prototype-pollution": {
+      "expect": [
+        "detection-sec-web/settings.ts:15",
+        "detection-sec-web/settings.ts:21",
+        "detection-sec-web/settings.ts:27"
+      ],
+      "clean": [
+        "detection-sec-web/settings.ts:12",
+        "detection-sec-web/settings.ts:34",
+        "detection-sec-web/settings.ts:41"
+      ]
+    },
+    "react-component-defined-in-component": {
+      "expect": ["detection-frontend-react-render/inbox.tsx:97"],
+      "clean": ["detection-frontend-react-render/inbox.tsx:114"]
+    },
+    "react-context-value-recreated": {
+      "expect": ["detection-frontend-react/profile.tsx:74"],
+      "clean": ["detection-frontend-react/profile.tsx:83"]
+    },
+    "react-dangerously-set-inner-html": {
+      "expect": ["detection-sec-web/article.tsx:5"],
+      "clean": [
+        "detection-sec-web/article.tsx:15",
+        "detection-sec-web/article.tsx:20",
+        "detection-sec-web/article.tsx:9"
+      ]
+    },
+    "react-effect-sets-state-every-render": {
+      "expect": ["detection-rel-react/cart.tsx:78", "detection-rel-react/cart.tsx:82"],
+      "clean": [
+        "detection-rel-react/cart.tsx:101",
+        "detection-rel-react/cart.tsx:52",
+        "detection-rel-react/cart.tsx:87",
+        "detection-rel-react/cart.tsx:91",
+        "detection-rel-react/cart.tsx:97"
+      ]
+    },
+    "react-fetch-in-effect-no-abort": {
+      "expect": ["detection-frontend-react/profile.tsx:10"],
+      "clean": ["detection-frontend-react/profile.tsx:21", "detection-frontend-react/profile.tsx:33"]
+    },
+    "react-index-as-key": {
+      "expect": [
+        "detection-frontend-react-render/inbox.tsx:48",
+        "detection-frontend-react-render/inbox.tsx:53",
+        "detection-frontend-react-render/inbox.tsx:58"
+      ],
+      "clean": ["detection-frontend-react-render/inbox.tsx:63"]
+    },
+    "react-inline-object-in-jsx-prop": {
+      "expect": [
+        "detection-frontend-react-render/inbox.tsx:73",
+        "detection-frontend-react-render/inbox.tsx:78",
+        "detection-frontend-react-render/inbox.tsx:83"
+      ],
+      "clean": ["detection-frontend-react-render/inbox.tsx:68", "detection-frontend-react-render/inbox.tsx:88"]
+    },
+    "react-missing-cleanup": {
+      "expect": ["detection-frontend-react/profile.tsx:48", "detection-frontend-react/profile.tsx:65"],
+      "clean": ["detection-frontend-react/profile.tsx:56"]
+    },
+    "react-state-mutated-in-place": {
+      "expect": [
+        "detection-rel-react/cart.tsx:17",
+        "detection-rel-react/cart.tsx:24",
+        "detection-rel-react/cart.tsx:30",
+        "detection-rel-react/cart.tsx:34"
+      ],
+      "clean": ["detection-rel-react/cart.tsx:38", "detection-rel-react/cart.tsx:44", "detection-rel-react/cart.tsx:48"]
+    },
+    "redis-command-in-loop": {
+      "expect": ["detection-backend-sql/sessions.ts:16", "detection-backend-sql/sessions.ts:9"],
+      "clean": [
+        "detection-backend-sql/sessions.ts:21",
+        "detection-backend-sql/sessions.ts:27",
+        "detection-backend-sql/sessions.ts:36"
+      ]
+    },
+    "redundant-promise-wrapper": {
+      "expect": ["detection-modern-syntax/promises.ts:32", "detection-modern-syntax/promises.ts:37"],
+      "clean": ["detection-modern-syntax/promises.ts:43", "detection-modern-syntax/promises.ts:47"]
+    },
+    "reflected-xss-response": {
+      "expect": ["detection-sec-web/settings.ts:46"],
+      "clean": ["detection-sec-web/settings.ts:50", "detection-sec-web/settings.ts:54"]
+    },
+    "sequential-http-in-loop": {
+      "expect": ["detection-backend-http/catalog.ts:14"],
+      "clean": ["detection-backend-http/catalog.ts:24", "detection-backend-http/catalog.ts:34"]
+    },
+    "ssrf-request-url": {
+      "expect": ["detection-sec-requests/files.ts:31", "detection-sec-requests/files.ts:37"],
+      "clean": ["detection-sec-requests/files.ts:44", "detection-sec-requests/files.ts:49"]
+    },
+    "swallowed-error": {
+      "expect": [
+        "detection-rel-async/errors.ts:18",
+        "detection-rel-async/errors.ts:25",
+        "detection-rel-async/errors.ts:41"
+      ],
+      "clean": [
+        "detection-rel-async/errors.ts:32",
+        "detection-rel-async/errors.ts:47",
+        "detection-rel-async/errors.ts:55",
+        "detection-rel-async/errors.ts:64",
+        "detection-rel-async/errors.ts:74"
+      ]
+    },
+    "switch-not-exhaustive": {
+      "expect": ["detection-rel-react/status.ts:12", "detection-rel-react/status.ts:26"],
+      "clean": [
+        "detection-rel-react/status.ts:40",
+        "detection-rel-react/status.ts:55",
+        "detection-rel-react/status.ts:71",
+        "detection-rel-react/status.ts:86"
+      ]
+    },
+    "then-chain-in-async": {
+      "expect": [
+        "detection-modern-syntax/promises.ts:11",
+        "detection-modern-syntax/promises.ts:16",
+        "detection-modern-syntax/promises.ts:6"
+      ],
+      "clean": [
+        "detection-modern-syntax/promises.ts:19",
+        "detection-modern-syntax/promises.ts:23",
+        "detection-modern-syntax/promises.ts:24",
+        "detection-modern-syntax/promises.ts:28"
+      ]
+    },
+    "unbounded-list-query": {
+      "expect": [
+        "detection-backend-prisma/invoices.ts:33",
+        "detection-backend-prisma/invoices.ts:38",
+        "detection-backend-sql/listings.ts:9"
+      ],
+      "clean": [
+        "detection-backend-prisma/invoices.ts:44",
+        "detection-backend-prisma/invoices.ts:49",
+        "detection-backend-sql/listings.ts:15",
+        "detection-backend-sql/listings.ts:20",
+        "detection-backend-sql/listings.ts:25"
+      ]
+    },
+    "unbounded-promise-all": {
+      "expect": ["detection-backend-http/catalog.ts:71"],
+      "clean": ["detection-backend-http/catalog.ts:78", "detection-backend-http/catalog.ts:84"]
+    },
+    "uncaught-exception-continues": {
+      "expect": ["detection-rel-async/process.ts:27", "detection-rel-async/process.ts:9"],
+      "clean": ["detection-rel-async/process.ts:16", "detection-rel-async/process.ts:32"]
+    },
+    "unsafe-wide-type": {
+      "expect": ["detection-maint-types/src/api/middleware.ts:1", "detection-maint-types/src/api/middleware.ts:16"],
+      "clean": ["detection-maint-types/src/api/middleware.ts:21", "detection-maint-types/src/api/middleware.ts:6"]
+    },
+    "unused-export": {
+      "expect": [
+        "detection-maint-architecture/src/billing/customer.ts:10",
+        "detection-maint-architecture/src/billing/discount.ts:10",
+        "detection-maint-architecture/src/billing/tax.ts:8",
+        "detection-maint-architecture/src/catalog/pricing.ts:8",
+        "detection-maint-architecture/src/notifications/notify.ts:8",
+        "detection-maint-architecture/src/orders/order-types.ts:9",
+        "detection-maint-architecture/src/shared/format.ts:11"
+      ],
+      "clean": ["detection-maint-architecture/src/shared/format.ts:6"]
+    },
+    "unused-import": {
+      "expect": [
+        "detection-maint-architecture/src/reports/daily.ts:2",
+        "detection-maint-architecture/src/reports/daily.ts:4",
+        "detection-maint-architecture/src/reports/daily.ts:5",
+        "detection-maint-types/src/jobs/retry-policy.ts:1"
+      ],
+      "clean": ["detection-maint-types/src/jobs/retry-policy.ts:11", "detection-maint-types/src/jobs/retry-policy.ts:3"]
+    },
+    "unused-local-function": {
+      "expect": ["detection-maint-types/src/jobs/runner.ts:15"],
+      "clean": ["detection-maint-types/src/jobs/runner.ts:10", "detection-maint-types/src/jobs/runner.ts:20"]
+    },
+    "unused-local-variable": {
+      "expect": [
+        "detection-maint-types/src/api/middleware.ts:10",
+        "detection-maint-types/src/jobs/retry-policy.ts:28",
+        "detection-maint-types/src/jobs/retry-policy.ts:38",
+        "detection-maint-types/src/jobs/runner.ts:30"
+      ],
+      "clean": [
+        "detection-maint-types/src/jobs/retry-policy.ts:33",
+        "detection-maint-types/src/jobs/retry-policy.ts:43",
+        "detection-maint-types/src/jobs/retry-policy.ts:49",
+        "detection-maint-types/src/jobs/retry-policy.ts:55",
+        "detection-maint-types/src/jobs/retry-policy.ts:61",
+        "detection-maint-types/src/jobs/runner.ts:31",
+        "detection-maint-types/src/jobs/runner.ts:40"
+      ]
+    },
+    "var-declaration": {
+      "expect": ["detection-modern-syntax/store.ts:22", "detection-modern-syntax/store.ts:26"],
+      "clean": ["detection-modern-syntax/store.ts:41", "detection-modern-syntax/store.ts:46"]
+    },
+    "vue-v-for-missing-key": {
+      "expect": ["detection-frontend-vue/live-board.ts:82"],
+      "clean": ["detection-frontend-vue/live-board.ts:89", "detection-frontend-vue/live-board.ts:97"]
+    },
+    "vue-watch-missing-cleanup": {
+      "expect": ["detection-frontend-vue/live-board.ts:15", "detection-frontend-vue/live-board.ts:50"],
+      "clean": [
+        "detection-frontend-vue/live-board.ts:27",
+        "detection-frontend-vue/live-board.ts:39",
+        "detection-frontend-vue/live-board.ts:68"
+      ]
+    },
+    "weak-password-hash": {
+      "expect": ["detection-sec-auth/passwords.ts:10", "detection-sec-auth/passwords.ts:6"],
+      "clean": [
+        "detection-sec-auth/passwords.ts:15",
+        "detection-sec-auth/passwords.ts:19",
+        "detection-sec-auth/passwords.ts:23",
+        "detection-sec-auth/passwords.ts:27"
+      ]
+    }
+  }
+}

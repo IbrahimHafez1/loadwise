@@ -9,6 +9,7 @@ description: "loadwise maint: design advisories and the architecture rules a tea
 
 {/* loadwise:rules:start checker=maintainability group=what-gets-checked */}
 
+- [`arguments-object`](/rules/maintainability/arguments-object) (low): A function reads the arguments object instead of declaring a rest parameter.
 - [`data-access-boundary`](/rules/maintainability/data-access-boundary) (medium): A file outside the approved paths imports a configured database driver or ORM.
 - [`deep-control-flow`](/rules/maintainability/deep-control-flow) (low): Control structures are nested four levels deep.
 - [`dependency-cycle`](/rules/maintainability/dependency-cycle) (high): An eager chain of internal imports leads back to the module it started from.
@@ -23,9 +24,12 @@ description: "loadwise maint: design advisories and the architecture rules a tea
 - [`large-class`](/rules/maintainability/large-class) (low): A class has more than 30 methods, accessors, constructors or function-valued fields.
 - [`large-module`](/rules/maintainability/large-module) (low): A file has more than 600 lines of code.
 - [`long-parameter-list`](/rules/maintainability/long-parameter-list) (low): A function takes more than 5 positional parameters.
+- [`node-callback-api`](/rules/maintainability/node-callback-api) (low): A Node.js fs, dns, crypto or zlib API is called with a callback instead of its promise form.
 - [`python-interactive-debugger`](/rules/maintainability/python-interactive-debugger) (medium): A Python call enters an interactive debugger in production source.
 - [`query-mutates-state`](/rules/maintainability/query-mutates-state) (medium): A method marked @maintainabilityQuery writes through this.
+- [`redundant-promise-wrapper`](/rules/maintainability/redundant-promise-wrapper) (low): A new Promise only forwards another promise to resolve and reject.
 - [`stray-console`](/rules/maintainability/stray-console) (low): A console call in production code bypasses the logger, so its output has no level or structure.
+- [`then-chain-in-async`](/rules/maintainability/then-chain-in-async) (low): An async function awaits or returns a .then() chain instead of using await.
 - [`ts-suppression-without-reason`](/rules/maintainability/ts-suppression-without-reason) (low): A @ts-ignore, @ts-expect-error or @ts-nocheck directive has no explanation.
 - [`tsconfig-strict-disabled`](/rules/maintainability/tsconfig-strict-disabled) (medium): A tsconfig turns off strict type checking.
 - [`unreferenced-file`](/rules/maintainability/unreferenced-file) (low): A source file that nothing imports and that is not an entry point.
@@ -35,6 +39,7 @@ description: "loadwise maint: design advisories and the architecture rules a tea
 - [`unused-import`](/rules/maintainability/unused-import) (low): An imported name is never used in the file.
 - [`unused-local-function`](/rules/maintainability/unused-local-function) (low): A private function declaration has no references.
 - [`unused-local-variable`](/rules/maintainability/unused-local-variable) (low): A local variable is assigned but never read.
+- [`var-declaration`](/rules/maintainability/var-declaration) (low): A var declaration in a module or TypeScript file, where let or const would be block-scoped.
 
 {/* loadwise:rules:end */}
 

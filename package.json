@@ -110,6 +110,7 @@
     "bench:security": "node dist/bench/security.js",
     "bench:traces": "node dist/bench/traces.js",
     "bench:incremental": "node dist/bench/incremental.js",
+    "bench:detection": "node dist/bench/detection/runner.js",
     "bench:recall:smoke": "node dist/bench/recall/runner.js --case source-json-stringify-in-loop --case source-async-callback-rejection --case source-dependency-cycle --case a11y-workshop-button-missing-type --case source-bcrypt-low-cost --case polyglot-python-growing-list",
     "bench:recall": "node dist/bench/recall/runner.js",
     "bench:evidence": "node dist/bench/evidence/runner.js",

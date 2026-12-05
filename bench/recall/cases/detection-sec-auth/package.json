@@ -1,0 +1,10 @@
+{
+  "name": "detection-sec-auth",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "bcrypt": "^5.1.0",
+    "express": "^4.21.0",
+    "jsonwebtoken": "^9.0.0"
+  }
+}

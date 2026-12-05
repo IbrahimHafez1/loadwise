@@ -1,0 +1,55 @@
+{
+  "description": "Per-rule detection-quality set: small realistic projects under bench/recall/cases/detection-* whose source lines carry `expect: <rule>` (must fire within one line) or `clean: <rule>` (look-alike that must stay quiet) markers; `expect-next:` and `clean-next:` apply to the following line. Any finding of a listed rule on a line without an expect marker counts as a false positive.",
+  "rules": [
+    { "ruleId": "pg-query-in-loop", "pillar": "perf", "highImpact": true, "projects": ["detection-backend-sql"] },
+    {
+      "ruleId": "prisma-query-in-loop",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-backend-prisma"]
+    },
+    { "ruleId": "redis-command-in-loop", "pillar": "perf", "highImpact": true, "projects": ["detection-backend-sql"] },
+    {
+      "ruleId": "unbounded-list-query",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-backend-sql", "detection-backend-prisma"]
+    },
+    {
+      "ruleId": "sequential-http-in-loop",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-backend-http"]
+    },
+    {
+      "ruleId": "http-call-without-timeout",
+      "pillar": "rel",
+      "highImpact": true,
+      "projects": ["detection-backend-http"]
+    },
+    { "ruleId": "unbounded-promise-all", "pillar": "rel", "highImpact": true, "projects": ["detection-backend-http"] },
+    {
+      "ruleId": "node-sync-crypto-in-async",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-backend-sync"]
+    },
+    {
+      "ruleId": "password-hash-sync-in-async",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-backend-sync"]
+    },
+    { "ruleId": "node-sync-fs-in-async", "pillar": "perf", "highImpact": true, "projects": ["detection-backend-sync"] },
+    {
+      "ruleId": "react-fetch-in-effect-no-abort",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-frontend-react"]
+    },
+    { "ruleId": "array-repeated-membership", "pillar": "perf", "projects": ["detection-collections"] },
+    { "ruleId": "json-stringify-in-loop", "pillar": "perf", "projects": ["detection-collections"] },
+    { "ruleId": "react-missing-cleanup", "pillar": "perf", "projects": ["detection-frontend-react"] },
+    { "ruleId": "react-context-value-recreated", "pillar": "perf", "projects": ["detection-frontend-react"] }
+  ]
+}

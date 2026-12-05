@@ -1,0 +1,51 @@
+{
+  "description": "Frontend performance rules (React, Next.js, Angular, Vue, DOM and bundle size) scored on the detection-frontend-* projects. react-fetch-in-effect-no-abort, react-missing-cleanup and react-context-value-recreated stay in manifest.json with detection-frontend-react.",
+  "rules": [
+    {
+      "ruleId": "next-server-fetch-waterfall",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-frontend-next", "detection-frontend-next-data"]
+    },
+    {
+      "ruleId": "frontend-barrel-heavy-import",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-frontend-next"]
+    },
+    {
+      "ruleId": "react-component-defined-in-component",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-frontend-react-render"]
+    },
+    { "ruleId": "react-index-as-key", "pillar": "perf", "projects": ["detection-frontend-react-render"] },
+    {
+      "ruleId": "react-inline-object-in-jsx-prop",
+      "pillar": "perf",
+      "projects": ["detection-frontend-react-render"]
+    },
+    { "ruleId": "dom-layout-thrashing", "pillar": "perf", "highImpact": true, "projects": ["detection-frontend-dom"] },
+    { "ruleId": "dom-unthrottled-scroll-resize", "pillar": "perf", "projects": ["detection-frontend-dom"] },
+    { "ruleId": "dom-listener-without-cleanup", "pillar": "perf", "projects": ["detection-frontend-dom"] },
+    {
+      "ruleId": "angular-subscribe-without-cleanup",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-frontend-angular"]
+    },
+    {
+      "ruleId": "angular-default-change-detection",
+      "pillar": "perf",
+      "projects": ["detection-frontend-angular"]
+    },
+    { "ruleId": "angular-ngfor-missing-trackby", "pillar": "perf", "projects": ["detection-frontend-angular"] },
+    {
+      "ruleId": "vue-watch-missing-cleanup",
+      "pillar": "perf",
+      "highImpact": true,
+      "projects": ["detection-frontend-vue"]
+    },
+    { "ruleId": "vue-v-for-missing-key", "pillar": "perf", "projects": ["detection-frontend-vue"] }
+  ]
+}

@@ -46,6 +46,7 @@ import { checkPromiseAwait } from './async/awaits.js';
 import { checkSortExtreme } from './collections/sort-extreme.js';
 import { checkRebuiltRegExp, fixedRegExpRuleId } from './collections/regex-allocation.js';
 import { checkNextPageFetches } from './frontend/next-fetch-waterfall.js';
+import { checkSeoFile } from './frontend/seo/seo-rules.js';
 import { checkNodeBlockingCall, flushBlockingCalls } from './request/node-fs.js';
 import { checkPoolCreation } from './datastores/pooling.js';
 import { check as checkLlmMaxTokens } from './request/llm-max-tokens.js';
@@ -288,7 +289,10 @@ function scanFile(
     if (pendingBlockingCalls?.length) flushBlockingCalls(pendingBlockingCalls, context);
     checkWorkbookDecodes(sourceFile, context);
   }
-  if (runFullFileRules) checkNextPageFetches(sourceFile, context);
+  if (runFullFileRules) {
+    checkNextPageFetches(sourceFile, context);
+    checkSeoFile(sourceFile, context);
+  }
   return findings.sort(
     (left, right) =>
       (left.line ?? 0) - (right.line ?? 0) ||

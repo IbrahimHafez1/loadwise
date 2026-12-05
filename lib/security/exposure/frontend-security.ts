@@ -11,6 +11,7 @@
 import { ts, isDefaultLibrary } from '../../performance/engine/compiler.js';
 import { staticMemberName } from '../../shared/analysis/ast-semantics.js';
 import { hasDomPurifyAt, isJsonScript } from './react-html.js';
+import { projectDeclares } from './package-manifest.js';
 import { assessMessageListener } from './message-effects.js';
 import { moduleName } from '../bindings.js';
 import { calleeName } from '../../performance/schema/ts-helpers.js';
@@ -150,9 +151,11 @@ function declaredInDomInterface(
 
 function declaredInitializer(identifier: Identifier, context: SecurityRuleContext): Expression | undefined {
   const declaration = declarationsOf(identifier, context)[0];
+  // A destructured parameter, as in `const View = ({ html }) => ...`, has no initializer of its own;
+  // the enclosing variable holds the function, not the value.
   const variable =
     declaration && ts.isBindingElement(declaration)
-      ? ts.findAncestor(declaration, ts.isVariableDeclaration)
+      ? ts.findAncestor(declaration, (node) => ts.isVariableDeclaration(node) || (ts.isParameter(node) && 'quit'))
       : declaration;
   return variable && ts.isVariableDeclaration(variable) ? variable.initializer : undefined;
 }
@@ -580,7 +583,12 @@ function isReactAttribute(attribute: JsxAttribute, context: SecurityRuleContext)
   const typedByReact = declarations.some((declaration) =>
     REACT_TYPES_PATH.test(normalizeSlashes(declaration.getSourceFile().fileName)),
   );
-  return typedByReact || importsPackage(attribute.getSourceFile(), REACT_PACKAGES);
+  if (typedByReact || importsPackage(attribute.getSourceFile(), REACT_PACKAGES)) return true;
+  // The automatic JSX runtime needs no React import. An attribute without resolved types declares
+  // only itself; then the project's manifest tells React apart from other JSX.
+  const sourceFile = attribute.getSourceFile();
+  const untyped = declarations.every((declaration) => declaration.getSourceFile() === sourceFile);
+  return untyped && REACT_PACKAGES.some((name) => projectDeclares(sourceFile.fileName, name));
 }
 
 function htmlProperty(object: ObjectLiteralExpression) {
