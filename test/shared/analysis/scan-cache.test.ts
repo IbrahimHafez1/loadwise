@@ -1439,3 +1439,20 @@ test('the source watch reports outside sources read asynchronously', async (cont
     assert.ok(signalled, read);
   }
 });
+
+test('a named Loadwise config outside the repository is keyed, so reading it still lets the scan replay', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const external = project(context, { git: false });
+  const config = path.join(external, 'policy.json');
+  fs.writeFileSync(config, '{}');
+  const scan = () => runChecker(['maint', '.', `--loadwise-config=${config}`, '--json'], root);
+  const before = counts();
+  const initial = await scan();
+  assert.ok(JSON.parse(initial.stdout).findings.length > 0);
+  assert.deepEqual(await scan(), initial);
+  fs.writeFileSync(config, JSON.stringify({ rules: { [JSON.parse(initial.stdout).findings[0].ruleId]: 'off' } }));
+  const edited = await scan();
+  assert.notDeepEqual(edited, initial);
+  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
+});

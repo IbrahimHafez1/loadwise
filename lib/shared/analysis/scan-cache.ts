@@ -431,14 +431,14 @@ function directoryConfigFingerprint(directory: string, stopAt: string): string |
 function namedArgumentEntries(
   args: readonly string[],
   index: number,
-  cwd: string,
   directory: string,
   inputs: InputSnapshot,
+  configFiles: Set<string>,
 ): string[] | undefined {
   const arg = args[index];
   const candidate = arg.startsWith('-') && arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
   if (!candidate) return [''];
-  const absolute = path.resolve(cwd, candidate);
+  const absolute = path.resolve(directory, candidate);
   // The checker opens the named input and reads its target when it is a symlink.
   let stat: fs.Stats | undefined;
   try {
@@ -458,7 +458,10 @@ function namedArgumentEntries(
   const namedLoadwiseConfig = flag === '--loadwise-config' || (flag === '--config' && args[0] === 'check');
   const config = namedLoadwiseConfig ? configFileEntry(absolute, true) : undefined;
   if (config?.unfingerprintable) return undefined;
-  const entries = [config?.entry ?? fileHash(absolute, stat, namedProject, inputs.readProjectConfig) ?? ''];
+  // The key holds a named config's contents, so the checker may read it, and through it its target.
+  if (config) configFiles.add(absolute);
+  const readProjectConfig = recordingReader(inputs.readProjectConfig, configFiles);
+  const entries = [config?.entry ?? fileHash(absolute, stat, namedProject, readProjectConfig) ?? ''];
   // A selected subproject may read an ignored config or baseline beside its tsconfig.
   const projectDirectory = path.dirname(absolute);
   if (!stat?.isFile() || projectDirectory === directory) return entries;
@@ -543,9 +546,8 @@ function cacheKey(
   // A config file named in the args may live outside the repository.
   const namedFiles: string[] = [];
   const configFiles = new Set(inputs.configFiles);
-  const keyedInputs = { ...inputs, readProjectConfig: recordingReader(inputs.readProjectConfig, configFiles) };
   for (const index of args.keys()) {
-    const entries = namedArgumentEntries(args, index, cwd, directory, keyedInputs);
+    const entries = namedArgumentEntries(args, index, directory, inputs, configFiles);
     if (!entries) return undefined;
     namedFiles.push(...entries);
   }
