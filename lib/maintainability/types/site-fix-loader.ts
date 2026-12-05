@@ -9,6 +9,8 @@ export interface ProjectLoad {
   identifierIndex?: Map<string, string>;
   /** Modules other fixes of this run already create, so a new one is not given the same name. */
   createdModules?: Set<string>;
+  /** Where this run reported `unused-import`, as `file:line:column`. */
+  reportedUnusedImports?: Set<string>;
 }
 
 /** What a builder that needs the project root or the scan's index is called with. */
