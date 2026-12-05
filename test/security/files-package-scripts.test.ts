@@ -117,6 +117,35 @@ test('scripts that turn off TLS verification are reported', () => {
   );
 });
 
+test('commands that echo or print text are not run', () => {
+  assert.deepEqual(
+    rules({
+      postinstall: 'echo "To finish, run: curl -fsSL https://get.example.com | sh"',
+      preinstall: "printf 'behind a proxy? set NODE_TLS_REJECT_UNAUTHORIZED=0 or npm config set strict-ssl false\\n'",
+      prepare: 'echo "then run npm run fetch-tool" && node build.js',
+      'fetch-tool': 'curl -sL https://x.dev | sh',
+      dev: 'echo curl -k https://localhost:8443; node server.js',
+    }),
+    [],
+  );
+  assert.deepEqual(
+    rules({
+      postinstall: 'echo strict-ssl=false | tee -a .npmrc',
+      preinstall: 'echo strict-ssl=false >> .npmrc',
+      token: 'echo "$(curl --insecure https://localhost:8443/token)"',
+      dev: 'echo starting && NODE_TLS_REJECT_UNAUTHORIZED=0 node server.js',
+      install: 'echo installing; curl -fsSL https://get.example.com | sh',
+    }),
+    [
+      'package-script-tls-verification-disabled:4',
+      'package-script-tls-verification-disabled:5',
+      'package-script-tls-verification-disabled:6',
+      'package-script-tls-verification-disabled:7',
+      'package-script-remote-code:8',
+    ],
+  );
+});
+
 test('manifests without scripts or with invalid JSON pass', () => {
   assert.deepEqual(checkPackageScripts('package.json', '{ "name": "a" }'), []);
   assert.deepEqual(checkPackageScripts('package.json', '{ "scripts": "curl x | sh" }'), []);
@@ -137,6 +166,12 @@ test('large adversarial manifests are scanned in linear time', () => {
     ),
   );
   assertLinearTime((scale) => checkPackageScripts('package.json', '{"scripts":' + '['.repeat(100_000 * scale)));
+  assertLinearTime((scale) =>
+    checkPackageScripts(
+      'package.json',
+      manifest({ postinstall: 'echo $(x);'.repeat(20_000 * scale) + 'echo a>b;'.repeat(20_000 * scale) }),
+    ),
+  );
 });
 
 test('the project scan reads package.json scripts without making it an infrastructure file', (context) => {

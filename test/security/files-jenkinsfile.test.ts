@@ -98,6 +98,33 @@ test('credentials interpolated by Groovy inside withCredentials are reported', (
   assert.match(checkJenkinsfile(text)[0].message, /credential PASS/);
 });
 
+test('each result of a ternary is checked, but not its condition', () => {
+  const text = [
+    'node {',
+    "  withCredentials([string(credentialsId: 'token', variable: 'TOKEN')]) {",
+    '    sh "deploy.sh ${params.DEPLOY ? params.TARGET : \'none\'}"',
+    '    sh "git checkout ${env.CHANGE_ID ? env.CHANGE_BRANCH : \'main\'}"',
+    "    sh \"echo ${ready ? 'go' : (params.FORCE ? 'force' : params.NOTE)}\"",
+    "    sh \"echo ${a ? 'x' : b ? 'y' : env.BRANCH_NAME}\"",
+    "    sh \"curl -H 'Auth: ${TOKEN ? TOKEN : ''}' https://api.example.com\"",
+    "    sh \"echo ${params.TARGET ? 'set' : 'unset'} ${env.BRANCH_NAME == 'main' ? \"r:${BUILD_ID}\" : 'x'}\"",
+    "    sh \"echo ${TOKEN ? 'with token' : 'without token'} ${params.MODE ?: 'dev'}\"",
+    "    sh \"echo ${params.TARGET?.trim() ? 'a:b' : 'c'} ${(params.X ? params.Y : 'z')}\"",
+    '  }',
+    '}',
+  ].join('\n');
+  assert.deepEqual(rules(text), [
+    'jenkinsfile-script-injection:3',
+    'jenkinsfile-script-injection:4',
+    'jenkinsfile-script-injection:5',
+    'jenkinsfile-script-injection:6',
+    'jenkinsfile-credential-interpolation:7',
+    'jenkinsfile-script-injection:9',
+    'jenkinsfile-script-injection:10',
+  ]);
+  assert.match(checkJenkinsfile(text)[0].message, /params\.TARGET/);
+});
+
 test('credentials bound in a declarative environment block are reported within its stage', () => {
   const text = [
     'pipeline {',
@@ -130,6 +157,7 @@ test('the scanner stays linear on adversarial input', () => {
     (scale: number) => 'environment {'.repeat(50_000 * scale),
     (scale: number) => "booleanParam(name: 'X'".repeat(50_000 * scale),
     (scale: number) => '/*'.repeat(100_000 * scale),
+    (scale: number) => 'sh "${' + 'a ? (b : '.repeat(25_000 * scale) + 'c ? d : e'.repeat(25_000 * scale) + '}"',
   ];
   for (const input of inputs) {
     assertLinearTime((scale) => checkJenkinsfile(input(scale)), input(1).slice(0, 20));
