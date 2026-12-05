@@ -6,7 +6,9 @@
 
 [Quick Start](#quick-start) · [Checkers](#what-it-checks) · [Fixes](#how-fixes-work) · [Editors](#editors) · [AI Agents](#ai-coding-agents) · [GitHub Action](#github-action) · [Commands](#command-reference) · [Rule Reference](#full-rule--checker-reference)
 
-![Loadwise 0.9.0 finds a repeated array lookup, previews and applies a Set-based fix, then checks again with zero findings](https://raw.githubusercontent.com/IbrahimHafez1/loadwise/refs/tags/v0.9.0/docs/assets/cli-workflow.gif)
+![Loadwise reports one performance finding and zero reliability findings, previews a Set-based fix, verifies zero findings after applying it, and exports 24 findings from a larger scan to HTML](https://raw.githubusercontent.com/IbrahimHafez1/loadwise/refs/heads/main/docs/assets/cli-workflow.gif)
+
+_Recorded with the development build on `main` using two sample projects._
 
 Loadwise is a command-line checker for TypeScript and JavaScript projects. It reports performance, reliability, maintainability, security and accessibility problems, explains each one, and previews an edit when it can generate one. It runs locally with no config file, no API key and no network upload by default.
 
