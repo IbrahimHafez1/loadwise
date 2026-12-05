@@ -328,14 +328,15 @@ function checkReactIndexKey(call: CallExpression, context: PerformanceRuleContex
 }
 
 // A fresh object only defeats React.memo when the child is memoised, so the tag must resolve to a
-// memo() call. A custom comparator may ignore the prop, so memo() with one does not count.
+// memo() call. A custom comparator may ignore the prop, so memo() with one does not count;
+// `undefined` in its place keeps the default shallow comparison.
 function isMemoComponent(tagName: JsxTagNameExpression, checker: CheckerAdapter) {
   if (!ts.isIdentifier(tagName)) return false;
   const initializer = initializerOf(tagName, checker);
+  if (initializer === undefined || !ts.isCallExpression(initializer)) return false;
+  const comparator = initializer.arguments[1] && ts.skipOuterExpressions(initializer.arguments[1]);
   return (
-    initializer !== undefined &&
-    ts.isCallExpression(initializer) &&
-    initializer.arguments.length < 2 &&
+    (!comparator || isUnshadowedGlobal(comparator, 'undefined', checker)) &&
     importedName(initializer.expression, checker, REACT_MODULES) === 'memo'
   );
 }

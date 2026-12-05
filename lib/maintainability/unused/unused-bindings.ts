@@ -88,13 +88,14 @@ function occurrencesOf(facts: FileFacts, name: string): readonly Identifier[] {
   return facts.identifiers.get(name) ?? [];
 }
 
-// `order.total`, `{ total: 1 }`, `{ total: sum } = order`, `Ns.Total` and member names name a
+// `order.total`, `{ total: 1 }`, `{ total: sum } = order`, `Ns.Total`, `<Row total={1} />` and member names name a
 // property, never a binding in scope.
 function namesMember(identifier: Identifier): boolean {
   const parent = identifier.parent;
   if (ts.isPropertyAccessExpression(parent)) return parent.name === identifier;
   if (ts.isQualifiedName(parent)) return parent.right === identifier;
   if (ts.isBindingElement(parent)) return parent.propertyName === identifier;
+  if (ts.isJsxAttribute(parent)) return parent.name === identifier;
   return (
     (ts.isPropertyAssignment(parent) ||
       ts.isMethodDeclaration(parent) ||
