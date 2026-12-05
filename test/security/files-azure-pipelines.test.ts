@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkAzurePipelines, isAzurePipelinesFile } from '../../lib/security/files/azure-pipelines.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 
 const pipeline = 'azure-pipelines.yml';
 
@@ -88,8 +89,10 @@ test('environment variables, trusted macros, other tasks and boolean expressions
 });
 
 test('a large adversarial script finishes quickly', () => {
-  const started = performance.now();
-  const text = `steps:\n  - script: ${'${{'.repeat(100_000)}${'$(Build.SourceBranch'.repeat(20_000)}`;
-  checkAzurePipelines(pipeline, text);
-  assert.ok(performance.now() - started < 1000, `took ${performance.now() - started} ms`);
+  assertLinearTime((scale) =>
+    checkAzurePipelines(
+      pipeline,
+      `steps:\n  - script: ${'${{'.repeat(100_000 * scale)}${'$(Build.SourceBranch'.repeat(20_000 * scale)}`,
+    ),
+  );
 });

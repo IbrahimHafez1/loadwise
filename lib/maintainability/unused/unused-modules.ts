@@ -85,6 +85,7 @@ function shareListRemovals(findings: readonly Finding[], selectedIds?: ReadonlyS
 
 function createUsageIndex(files: readonly string[], usages: readonly ModuleUsage[]): UsageIndex {
   const reexportsByFile = new Map(files.map((file, index) => [file, usages[index].reexports]));
+  const thenReadsModule = new Set(files.filter((_file, index) => usages[index].thenReadsModule));
   const used = new Map<string, Set<WantedName>>();
   const pending: PendingMark[] = [];
 
@@ -96,6 +97,8 @@ function createUsageIndex(files: readonly string[], usages: readonly ModuleUsage
       used.set(target, names);
       if (names.has(everything) || names.has(wanted)) continue;
       names.add(wanted);
+      // Using that `then` reads whichever exports it reaches through `this`.
+      if (wanted === 'then' && thenReadsModule.has(target)) pending.push([target, everything]);
       for (const reexport of reexportsByFile.get(target) ?? []) {
         queueReexportDependencies(wanted, reexport, pending);
       }

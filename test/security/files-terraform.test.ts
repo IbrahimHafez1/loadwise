@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { checkTerraform, isTerraformFile } from '../../lib/security/files/terraform.js';
 import { scanProjectFiles } from '../../lib/security/files/index.js';
+import { assertLinearTime } from '../shared/linear-time.js';
 import { tempProject } from '../shared/temp-project.js';
 
 function rules(text: string) {
@@ -334,17 +335,15 @@ test('comments, strings with braces, interpolation and heredocs do not confuse t
 
 test('the reader stays linear on adversarial input', () => {
   const inputs = [
-    'resource "a" "b" {'.repeat(50_000),
-    '"${'.repeat(100_000),
-    'x = [' + '['.repeat(100_000),
-    '<<EOT\n' + 'line\n'.repeat(100_000),
-    '/*'.repeat(100_000),
-    'a b c d '.repeat(100_000),
+    (scale: number) => 'resource "a" "b" {'.repeat(50_000 * scale),
+    (scale: number) => '"${'.repeat(100_000 * scale),
+    (scale: number) => 'x = [' + '['.repeat(100_000 * scale),
+    (scale: number) => '<<EOT\n' + 'line\n'.repeat(100_000 * scale),
+    (scale: number) => '/*'.repeat(100_000 * scale),
+    (scale: number) => 'a b c d '.repeat(100_000 * scale),
   ];
   for (const input of inputs) {
-    const started = performance.now();
-    checkTerraform(input);
-    assert.ok(performance.now() - started < 1000, input.slice(0, 20));
+    assertLinearTime((scale) => checkTerraform(input(scale)), input(1).slice(0, 20));
   }
 });
 

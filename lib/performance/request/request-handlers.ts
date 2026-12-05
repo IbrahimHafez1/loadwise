@@ -20,6 +20,7 @@ import type {
 import type { MethodCall } from '../types/method-call.js';
 import type { RequestHandlerFunction } from '../types/request-handler.js';
 import { isMemberCall } from '../../shared/analysis/ast-helpers.js';
+import { bindingScopeOf } from '../../security/lexical-declaration.js';
 
 const ROUTE_DECORATORS = new Set([
   'Get',
@@ -548,14 +549,24 @@ function boundAliases(name: BindingName): Identifier[] {
   });
 }
 
+// A same-named local in a nested scope, a binding in another branch, or an object key names
+// something other than the alias.
+function namesBinding(use: Identifier, scope: Node): boolean {
+  const parent = use.parent;
+  if (ts.isPropertyAssignment(parent) && parent.name === use) return false;
+  return bindingScopeOf(use) === scope;
+}
+
 function usesReachResponse(
   declaredName: Identifier,
   handler: RequestHandlerFunction,
   sendsReturnValue: boolean,
   depth: number,
 ): boolean {
-  return identifiersNamed(handler.body, declaredName.text, declaredName).some((use) =>
-    followsResponse(use, handler, sendsReturnValue, depth + 1),
+  const scope = bindingScopeOf(declaredName);
+  if (!scope) return false;
+  return identifiersNamed(handler.body, declaredName.text, declaredName).some(
+    (use) => namesBinding(use, scope) && followsResponse(use, handler, sendsReturnValue, depth + 1),
   );
 }
 
