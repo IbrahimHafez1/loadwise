@@ -305,6 +305,11 @@ test('changed-line scans do not report unused-dependency skipped where a full sc
       JSON.stringify(config),
     );
   assert.ok(skippedWith({}).includes('unused-dependency'));
+  // Nor does a full scan that skips a linked folder.
+  fs.mkdirSync(path.join(root, 'target'));
+  fs.writeFileSync(path.join(root, 'target', 'shared.js'), 'export const shared = 1;\n');
+  fs.symlinkSync(path.join(root, 'target'), path.join(root, 'linked'), 'junction');
+  assert.ok(!skippedWith({}).includes('unused-dependency'));
 });
 
 test('dependency cycles count as partly checked only while some source file is unchanged', (context) => {

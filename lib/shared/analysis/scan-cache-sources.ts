@@ -3,9 +3,10 @@
 // first source file read from outside the repository tells the parent not to store the report.
 import fs from 'node:fs';
 import path from 'node:path';
-import { createRequire, syncBuiltinESMExports } from 'node:module';
-import { pathToFileURL } from 'node:url';
+import { syncBuiltinESMExports } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { packageRoot } from '../package-root.js';
+import { loadwisePackages } from './scan-cache-loadwise-packages.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
 
 /** What a cached run hands its child so the child can report sources read from outside the repository. */
@@ -34,7 +35,12 @@ function keyedFilesFromEnvironment(): string[] {
   return Array.isArray(listed) ? listed.filter((file) => typeof file === 'string') : [];
 }
 
-type Roots = { topLevel: string; loadwiseRoot: string; loadwiseTypeScript: string; keyedFiles: ReadonlySet<string> };
+type Roots = {
+  topLevel: string;
+  loadwiseRoot: string;
+  loadwisePackages: readonly string[];
+  keyedFiles: ReadonlySet<string>;
+};
 
 function realRoots(topLevel: string): Roots {
   // The parent names keyed files as Git and TypeScript spell them, which can differ from the child's spelling.
@@ -51,12 +57,11 @@ function realRoots(topLevel: string): Roots {
       }
     }
   }
-  // Package managers can keep Loadwise's own dependencies apart from it, as pnpm and linked installs do.
-  const loadwiseTypeScript = fs.realpathSync.native(createRequire(import.meta.url).resolve('typescript'));
+  const loadwiseRoot = fs.realpathSync.native(packageRoot);
   return {
     topLevel: fs.realpathSync.native(topLevel),
-    loadwiseRoot: fs.realpathSync.native(packageRoot),
-    loadwiseTypeScript,
+    loadwiseRoot,
+    loadwisePackages: loadwisePackages(loadwiseRoot),
     keyedFiles,
   };
 }
@@ -76,18 +81,27 @@ function resolvedPath(absolute: string): string | undefined {
   }
 }
 
-// The install markers key node_modules in the repository and in every folder above it, and Loadwise's own install,
-// wherever its dependencies live, changes with its version. Any other node_modules tree is not keyed.
-function keyedInstall(resolved: string, { topLevel, loadwiseRoot, loadwiseTypeScript }: Roots): boolean {
+// The install markers key node_modules in the repository and in every folder above it, and Loadwise's own packages,
+// wherever they live, change with its version. Any other node_modules tree is not keyed.
+function keyedInstall(resolved: string, { topLevel, loadwisePackages }: Roots): boolean {
+  if (loadwisePackages.some((installed) => isPathInsideOrEqual(installed, resolved))) return true;
   const segments = resolved.split(/[\\/]/);
   const index = segments.indexOf('node_modules');
   if (index < 1) return false;
   const owner = segments.slice(0, index).join(path.sep) + path.sep;
-  return [topLevel, loadwiseRoot, loadwiseTypeScript].some((installed) => isPathInsideOrEqual(owner, installed));
+  return isPathInsideOrEqual(owner, topLevel);
 }
 
-function isOutsideSource(file: unknown, roots: () => Roots): boolean {
-  if (typeof file !== 'string' || !sourceExtension.test(file)) return false;
+// Read APIs also take file URLs and Buffers; a descriptor was already checked when it was opened.
+function pathText(file: unknown): string | undefined {
+  if (typeof file === 'string') return file;
+  if (file instanceof URL) return file.protocol === 'file:' ? fileURLToPath(file) : undefined;
+  return Buffer.isBuffer(file) ? file.toString() : undefined;
+}
+
+function isOutsideSource(argument: unknown, roots: () => Roots): boolean {
+  const file = pathText(argument);
+  if (file === undefined || !sourceExtension.test(file)) return false;
   const resolved = resolvedPath(path.resolve(file));
   if (resolved === undefined) return false;
   const watched = roots();
@@ -133,6 +147,17 @@ function watchSourceReads(topLevel: string): void {
     createReadStream: watched(fs.createReadStream),
   });
   Object.assign(fs.promises, { open: watched(fs.promises.open, opensForReading) });
+  // Module resolution probes candidates before it reads one, so an outside import that is still missing, and would
+  // resolve once created, shows up only as a probe.
+  Object.assign(fs, {
+    statSync: watched(fs.statSync),
+    lstatSync: watched(fs.lstatSync),
+    existsSync: watched(fs.existsSync),
+    accessSync: watched(fs.accessSync),
+    stat: watched(fs.stat),
+    access: watched(fs.access),
+  });
+  Object.assign(fs.promises, { stat: watched(fs.promises.stat), access: watched(fs.promises.access) });
   // Modules that imported these by name see the wrappers too.
   syncBuiltinESMExports();
 }

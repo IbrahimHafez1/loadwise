@@ -51,7 +51,8 @@ async function scanChangedFiles(
   { parallelFrom = PARALLEL_FROM_FILES, inScope, mayEnableRule = () => true }: ScanOptions = {},
 ): Promise<SourceScan> {
   if (changedFiles.length >= parallelFrom) return scan(root, policy, { inScope });
-  const inventory = listFiles(root, policy.exclude, policy.isIgnored);
+  const coverage = { skippedLink: false };
+  const inventory = listFiles(root, policy.exclude, policy.isIgnored, undefined, coverage);
   const sourceFiles = inventory.filter(isAnalyzableSource);
   const known = new Set(sourceFiles);
   const targets = changedFiles.filter((file) => known.has(file)).sort();
@@ -89,8 +90,15 @@ async function scanChangedFiles(
     findings.push(finding);
   reportUnparsablePolyglot(root, skippedFiles, polyglot);
   noteFlowSkips(skippedFiles);
-  // The full scan checks dependencies only over the whole unfiltered project, so only then is that coverage lost.
-  const dependenciesChecked = !inScope && !policy.isIgnored && !policy.exclude.length && sourceFiles.length > 0;
+  // The full scan checks dependencies only over the whole unfiltered, fully parsed project without skipped links, so
+  // only then is that coverage lost. Unparsable unchanged files are not read here, so they can still over-report.
+  const dependenciesChecked =
+    !coverage.skippedLink &&
+    !inScope &&
+    !policy.isIgnored &&
+    !policy.exclude.length &&
+    sourceFiles.length > 0 &&
+    !skippedFiles.length;
   const skippedRules = crossFileRules.filter(
     (ruleId) => mayEnableRule(ruleId) && (ruleId !== 'unused-dependency' || dependenciesChecked),
   );

@@ -17,6 +17,7 @@ import { packagePath } from '../../../lib/shared/package-root.js';
 import { loadConfig } from '../../../lib/shared/config.js';
 import { rulePackFingerprint } from '../../../lib/shared/reporting/rule-pack-fingerprint.js';
 import { isOutsideSourceSignal, sourceWatchSpawn } from '../../../lib/shared/analysis/scan-cache-sources.js';
+import { loadwisePackages } from '../../../lib/shared/analysis/scan-cache-loadwise-packages.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -1515,6 +1516,43 @@ test('the source watch reports outside sources read through a descriptor or a st
   for (const read of reads) assert.ok(await watchedReadSignals(repository, [], read, source), read);
   const write = "import fs from 'node:fs'; fs.closeSync(fs.openSync(process.argv[1], 'w'));";
   assert.ok(!(await watchedReadSignals(repository, [], write, path.join(external, 'written.json'))), 'a write');
+});
+
+test('the source watch reports outside sources named by URL or Buffer, and probes for missing ones', async (context) => {
+  const repository = project(context);
+  const external = project(context, { git: false });
+  const source = path.join(external, 'util.ts');
+  fs.writeFileSync(source, 'export const value = 1;\n');
+  const reads = [
+    "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; fs.readFileSync(pathToFileURL(process.argv[1]));",
+    "import fs from 'node:fs'; fs.readFileSync(Buffer.from(process.argv[1]));",
+  ];
+  for (const read of reads) assert.ok(await watchedReadSignals(repository, [], read, source), read);
+  // Module resolution only probes an import that does not exist yet; creating it later must not replay.
+  const missing = path.join(external, 'later.ts');
+  const probes = [
+    "import fs from 'node:fs'; fs.statSync(process.argv[1], { throwIfNoEntry: false });",
+    "import fs from 'node:fs'; fs.existsSync(process.argv[1]);",
+  ];
+  for (const probe of probes) assert.ok(await watchedReadSignals(repository, [], probe, missing), probe);
+  const inside = "import fs from 'node:fs'; fs.existsSync(process.argv[1]);";
+  assert.ok(!(await watchedReadSignals(repository, [], inside, path.join(repository, 'later.ts'))), 'inside');
+});
+
+test("only the packages Loadwise depends on count as Loadwise's install", (context) => {
+  const install = createTempDirectory('loadwise-scan-cache-install-', os.tmpdir());
+  context.after(() => removeTempDirectory(install));
+  const manifest = (folder: string, dependencies: Record<string, string>) => {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'package.json'), JSON.stringify({ dependencies }));
+  };
+  const modules = path.join(install, 'node_modules');
+  manifest(path.join(modules, 'loadwise'), { direct: '1' });
+  manifest(path.join(modules, 'direct'), { transitive: '1' });
+  manifest(path.join(modules, 'transitive'), {});
+  manifest(path.join(modules, 'unrelated'), {});
+  const real = (name: string) => fs.realpathSync.native(path.join(modules, name));
+  assert.deepEqual(loadwisePackages(real('loadwise')).sort(), [real('direct'), real('transitive')].sort());
 });
 
 test('the source watch exempts only outside files the cache key holds', async (context) => {
