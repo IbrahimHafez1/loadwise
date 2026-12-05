@@ -32,6 +32,8 @@ export interface LoadwiseSettings {
   cli: string;
   severity: string;
   codeLens: boolean;
+  inlineRecommendations?: boolean;
+  tabAutofix?: boolean;
   useProjectCheckers: boolean;
 }
 

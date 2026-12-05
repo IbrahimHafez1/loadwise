@@ -5,7 +5,7 @@ import { locateChange } from './apply-fix.js';
 import { samePosition } from './editor-document.js';
 import { bulkFixesFor, fixAllEdit, fixEdit, missingFolders } from './fix-edits.js';
 import type { FixWorkspace } from './fix-edits.js';
-import type { PublishedFinding, WorkspaceFix } from './diagnostics.js';
+import { mayHaveMovedToLine, type PublishedFinding, type WorkspaceFix } from './diagnostics.js';
 import type { DismissalEntry } from './types/dismissal.js';
 
 const commands = {
@@ -129,6 +129,7 @@ function findingsForAction(
   entries: readonly PublishedFinding[],
   range: Range,
   diagnostics: readonly Diagnostic[],
+  workspace: FixWorkspace,
 ): PublishedFinding[] {
   if (!diagnostics.length) return entries.filter((entry) => onLines(entry.diagnostic.range, range));
   const selected = new Map<PublishedFinding, PublishedFinding>();
@@ -140,15 +141,22 @@ function findingsForAction(
         saved.code === diagnostic.code &&
         (diagnostic.data !== undefined ? diagnostic.data === saved.data : diagnostic.message === saved.message),
     );
-    // Without an echoed identity, identical diagnostics cannot safely identify a moved occurrence.
-    if (matches.length !== 1) continue;
-    const [entry] = matches;
-    const published = entry.diagnostic.range;
-    if (
-      diagnostic.data === undefined &&
-      (!samePosition(published.start, diagnostic.range.start) || !samePosition(published.end, diagnostic.range.end))
-    )
-      continue;
+    const candidates =
+      diagnostic.data !== undefined
+        ? matches
+        : matches.filter(
+            ({ diagnostic: saved }) =>
+              samePosition(saved.range.start, diagnostic.range.start) &&
+              samePosition(saved.range.end, diagnostic.range.end),
+          );
+    if (candidates.length !== 1) continue;
+    const [entry] = candidates;
+    // An edit can move one occurrence onto another's published range, even after the buffer is saved.
+    if (matches.length > 1) {
+      const document = workspace.documentFor(entry.filename);
+      if (matches.some((other) => other !== entry && mayHaveMovedToLine(other, document, diagnostic.range.start.line)))
+        continue;
+    }
     selected.set(entry, { ...entry, diagnostic: { ...entry.diagnostic, range: diagnostic.range } });
   }
   return [...selected.values()];
@@ -161,7 +169,7 @@ function codeActions(
 ): CodeAction[] {
   const actions: CodeAction[] = [];
   if (kindRequested(only, CodeActionKind.QuickFix))
-    actions.push(...quickFixes(entries, findingsForAction(entries, range, diagnostics), uri, workspace));
+    actions.push(...quickFixes(entries, findingsForAction(entries, range, diagnostics, workspace), uri, workspace));
   // Building the fix-all edit reads files, so it runs only when the editor asks for that kind.
   if (only && kindRequested(only, fixAllKind)) actions.push(...fixAllActions(entries, uri, workspace));
   return actions;
@@ -189,4 +197,4 @@ function codeLenses(entries: readonly PublishedFinding[], uri: string): CodeLens
   return lenses;
 }
 
-export { codeActions, codeLenses, commands, fixAllKind };
+export { applyFixAction, codeActions, codeLenses, commands, fixAllKind };

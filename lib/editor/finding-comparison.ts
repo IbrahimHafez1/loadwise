@@ -5,15 +5,14 @@ import type { FixExample } from './types/fix-example.js';
 import type { SourceDocument } from './types/source-document.js';
 
 const maxExcerptLength = 220;
-const maxInlineLength = 150;
 const controls = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 
 function cleanLine(text: unknown): string {
   return typeof text === 'string' ? text.replaceAll(controls, ' ').trim() : '';
 }
 
-function shorten(text: string) {
-  return text.length <= maxInlineLength ? text : text.slice(0, maxInlineLength - 1).trimEnd() + '…';
+function findingReview(suggestion: unknown, example: FixExample | undefined): string {
+  return cleanLine(suggestion) || cleanLine(example?.review);
 }
 
 function flaggedLine(text: string, column: number) {
@@ -45,7 +44,7 @@ function getFindingComparison(
       inline: rewrite.inline,
     };
   }
-  const suggestion = cleanLine(diagnostic.suggestion || example?.review);
+  const suggestion = findingReview(diagnostic.suggestion, example);
   if (suggestion) return { kind: 'review', before: flaggedLine(text, position.character), inline: suggestion };
   if (!example) return;
   return {
@@ -59,25 +58,4 @@ function getFindingComparison(
   };
 }
 
-function inlineComparison(comparison: Comparison | undefined): string | undefined {
-  if (!comparison) return;
-  if (comparison.kind === 'review') return shorten('Review: ' + comparison.inline);
-  if (comparison.inline) return shorten(cleanLine(comparison.inline));
-  if (!/[\r\n\u2028\u2029]/.test(comparison.after)) {
-    if (comparison.kind === 'source') {
-      const pair = comparison.before + ' → ' + comparison.after;
-      if (pair.length <= maxInlineLength && !/[\r\n]/.test(pair)) return cleanLine(pair);
-    }
-    return shorten((comparison.kind === 'source' ? 'Use: ' : 'Example: ') + cleanLine(comparison.after));
-  }
-  // Multiline code can contain comments, templates or indentation-sensitive blocks. Keep it intact
-  // in the hover.
-  const action = comparison.message?.match(
-    /(?:^|[.!?] )((?:Use|Consider|Compile|Reuse|Build|Move|Batch|Fetch|Bind|Pass|Replace|Prefer|Push|Keep|Check|Review)\b[^\n]*?)(?:\.(?:\s|$)|$)/i,
-  )?.[1];
-  return shorten(
-    'Review: ' + cleanLine(action || comparison.note || comparison.message || comparison.after.split('\n')[0]),
-  );
-}
-
-export { getFindingComparison, inlineComparison };
+export { findingReview, getFindingComparison };

@@ -3,6 +3,8 @@ title: "Editor (language server)"
 description: "Set up Loadwise diagnostics in your editor and verify a finding."
 ---
 
+Loadwise publishes source findings as Language Server Protocol diagnostics. After setup, look for sources such as `loadwise perf` in your editor's Problems, Issues, or Diagnostics view. The diagnostics appear alongside your language tools in clients that support multiple servers. The editor's checker selection and saved dismissals can affect which findings are visible. For a complete snapshot of a terminal scan, save an [HTML or SARIF report](/commands#ci-and-shareable-check-reports).
+
 Run this once from your editor’s terminal with a Loadwise version that includes editor setup:
 
 ```sh
@@ -42,6 +44,8 @@ If you previously launched Loadwise through Simple LSP Client, remove just the `
 
 Open an included source file with a Loadwise finding and look in **View → Problems** for its rule ID. Hover the diagnostic for details or use **Quick Fix** (Ctrl+. on Windows and Linux) to see available actions. For a known example, use the sample from the [quickstart](/quickstart#try-a-finding-and-a-fix) and look for `array-repeated-membership`. To opt into eligible fixes on explicit saves, add `"editor.codeActionsOnSave": { "source.fixAll.loadwise": "explicit" }` to your editor settings.
 
+Hover over the flagged code to see why it was reported, what to change, and a before-and-after preview when available. Long previews wrap or shorten for display. Use **Quick Fix** for the exact generated edit. An illustrative example can explain what to change when the tool needs you to make the edit yourself.
+
 Use the command palette's **Loadwise: Rescan Workspace** to scan on demand or **Loadwise: Manage Dismissed Findings** to restore a dismissal.
 
 To use the `checkers` list from each workspace folder's policy, enable `loadwise.useProjectCheckers`. Leave it off to run all applicable editor checks. LSP clients outside the desktop extension can send `{ "loadwise": { "useProjectCheckers": true } }` in their initialization options.
@@ -61,6 +65,8 @@ For manual snippets below, substitute the executable from `command` and the CLI 
 ### JetBrains IDEs
 
 Run `npx loadwise editor setup --editor jetbrains`. Install LSP4IJ from **Settings → Plugins**. In **Settings → Languages & Frameworks → Language Servers (LSP4IJ)**, click **+**, choose **Template → Import from custom template**, select the folder printed by setup and confirm. Open a matching file and look for Loadwise in **LSP Consoles**. When upgrading, update your existing registration with the command in the regenerated template. Template generation and filename mappings are tested. [LSP4IJ import guide](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserDefinedLanguageServer.md#custom-template)
+
+Open a matching file to see inline diagnostics. In **Problems → Project Errors**, choose **Inspect Code…** to collect project errors from LSP4IJ. [LSP4IJ inspections](https://github.com/redhat-developer/lsp4ij/blob/main/docs/UserGuide.md#inspections)
 
 ### Visual Studio desktop and Xcode
 
@@ -85,6 +91,8 @@ vim.lsp.config('loadwise', {
 vim.lsp.enable('loadwise')
 ```
 
+Run `:lua vim.diagnostic.setqflist()` after the server attaches to list available diagnostics in quickfix. [Neovim diagnostics](https://neovim.io/doc/user/diagnostic/)
+
 ### Helix
 
 Add Loadwise alongside your language's existing servers in [`languages.toml`](https://docs.helix-editor.com/languages.html).
@@ -99,9 +107,13 @@ name = "typescript"
 language-servers = ["typescript-language-server", "loadwise"]
 ```
 
+In normal mode, press **Space, D** for workspace diagnostics or **Space, d** for the current document. [Helix keymap](https://docs.helix-editor.com/master/keymap.html#space-mode)
+
 ### Zed
 
 Run `npx loadwise editor setup --editor zed`, then restart Zed. Setup prepares a user-level Loadwise server and copies the prebuilt Loadwise extension from the npm package into Zed's installed extensions, so you need neither Rust nor a development extension. Open a supported source file in a trusted project folder. If you customized that language's `language_servers` list, include `"loadwise"` alongside its other servers.
+
+Run `diagnostics: deploy` from the command palette to open the project diagnostics view. [Zed diagnostics](https://zed.dev/docs/multibuffers)
 
 The extension chooses the server when Zed starts it, in this order:
 
@@ -118,6 +130,8 @@ In Sublime Text 4, install **LSP** using Package Control. Run `npx loadwise edit
 
 To verify diagnostics, open the [quickstart example](/quickstart#try-a-finding-and-a-fix) in a TypeScript project and look for `array-repeated-membership` from `loadwise perf` in the LSP diagnostics. This passed on Windows 11 with portable Sublime Text 4 build 4215, Package Control 4.2.7, and LSP 2.16.0. [Tested Loadwise revision](https://github.com/IbrahimHafez1/loadwise/commit/f3a3342d008c2eb09e96a96edc37a0f9d5af1b0a)
 
+Choose **LSP: Toggle Diagnostics Panel** from the command palette to see findings together. [Sublime LSP shortcuts](https://lsp.sublimetext.io/keyboard_shortcuts/)
+
 ### Emacs
 
 With Eglot, Loadwise takes the place of another server for these modes because Eglot runs one server per buffer.
@@ -130,6 +144,22 @@ With Eglot, Loadwise takes the place of another server for these modes because E
 ```
 
 **What you see.** Each finding is a diagnostic with its checker as the source (`loadwise perf`, `loadwise maint`, `loadwise sec`) and its rule as the code, linked to the rule's page, with related locations such as the other imports of a dependency cycle. Rule levels from `loadwise.config.json` decide the severity: by default declared contract violations are errors and other findings warnings. Live-database findings appear on the first line of `package.json`. Hovers show the recommendation, the finding and the before and after code. Code actions are **Apply fix: \<rule>**, **Dismiss this finding**, **Dismiss \<rule> in this file** and **Apply all Loadwise fixes in this file**, and code lenses put **Apply fix**, **Dismiss** and **Apply all** above fixable lines. Multi-file fixes apply all-or-nothing, never overwrite an existing file and refuse code that changed since the scan, including unsaved editor text. `source.fixAll.loadwise` applies every eligible fix in the file as one undoable edit and leaves fixes that need individual review for **Apply fix**. A dismissal follows its occurrence of the flagged text across unrelated line shifts. When the matching group or its surrounding code changes, the editor shows the occurrences for review again. Older line-only dismissals apply only when one finding matches; dismissals are saved in `.loadwise/dismissed.json` at the workspace folder root, which you can commit to share them.
+
+**Inline recommendations.** Loadwise sends the full recommendation at the end of the flagged line as an LSP inlay hint. It shows a single-line replacement when available and guidance for changes that span multiple lines or need manual review. The hint leaves the source untouched. If several findings share a line, the hint shows the first recommendation and a count of the others. Hover to see their details and the formatted before-and-after code.
+
+The IDE controls where inlay hints wrap. In VS Code and VSCodium, use these workspace settings to wrap long hints below the flagged line and disable the editor's hint length limit. Word wrap also applies to source lines in that workspace. Clients that clip or omit inlay hints can still display Loadwise's recommendation in the finding hover when they support LSP hover.
+
+```json
+{
+  "editor.inlayHints.enabled": "on",
+  "editor.inlayHints.maximumLength": 0,
+  "editor.wordWrap": "on"
+}
+```
+
+Other LSP clients may need their inlay hints enabled. In [Zed](https://zed.dev/docs/reference/all-settings#inlay-hints), enable `inlay_hints.enabled` and `inlay_hints.show_other_hints`. In [Helix](https://docs.helix-editor.com/editor.html#editorlsp-section), enable `editor.lsp.display-inlay-hints` and leave `inlay-hints-length-limit` unset to avoid a client-side cap. [Neovim](<https://neovim.io/doc/user/lsp/#vim.lsp.inlay_hint.enable()>) exposes `vim.lsp.inlay_hint.enable(true)`, and [Sublime LSP](https://lsp.sublimetext.io/features/#inlay-hints) uses `show_inlay_hints`. Each client decides how to display the full label.
+
+**Accept a fix with Tab.** In the Loadwise desktop extension for VS Code and VSCodium, place the cursor on a flagged line and press **Tab** when the line says **Tab to fix**. **Tab to review** runs the same confirmation that the Quick Fix already requires. **Quick Fix** means the menu is available when direct Tab is off or the line has multiple fixes. **Manual** means Loadwise has guidance and no automatic edit. When the open buffer matches the exact fix, the warning and inline hint clear immediately. Undo restores them. Other edits are confirmed on the next scan. Tab keeps its usual behavior in completion widgets, snippets, and other lines. Use **Quick Fix** to choose when the line has multiple autofixes. The `loadwise.tabAutofix` setting controls the shortcut. Generic LSP clients may offer the fix as an inline completion or a suggestion item.
 
 **What gets scanned.** Each workspace folder is scanned on start and after every change to a source file, `schema.prisma`, a SQL migration, `package.json`, `tsconfig*.json`, `jsconfig*.json`, `loadwise.config.json` or `.loadwise/dismissed.json`, whether from the editor, git or another tool; a completed source scan in the project terminal refreshes it too. Performance, reliability, accessibility and security's source checks come from an incremental `loadwise perf --watch` process; maintainability and security's project-file checks (secrets, Dockerfiles, workflows and other manifests) rerun on each change, and the polyglot rules run when the folder has Python, Go, Java, C# or Rust files. Kotlin files also trigger the standalone reliability scan. The default project is a root `tsconfig.json` or `jsconfig.json`; in a monorepo, open packages as workspace folders or set `project`. If the client does not send watched-file events, run `loadwise.scan` from the editor after another tool changes a dismissal or rule configuration. The command reloads dismissals and rescans every open workspace folder. Scan counts and errors go to the editor's language server log.
 
@@ -144,10 +174,11 @@ With Eglot, Loadwise takes the place of another server for these modes because E
 
 Settings go in the client's `initializationOptions` or its `loadwise` configuration section (per workspace folder when the editor supports it):
 
-| Setting    | Default     | Effect                                                                        |
-| ---------- | ----------- | ----------------------------------------------------------------------------- |
-| `enabled`  | `true`      | Show diagnostics for the folder                                               |
-| `project`  | `""`        | TypeScript or JavaScript project config, relative to the folder               |
-| `cli`      | `""`        | Absolute path to another `dist/bin/loadwise.js`, such as a development build  |
-| `severity` | `"default"` | `error`, `warning`, `information` or `hint` shows every finding at that level |
-| `codeLens` | `true`      | Show the Apply fix and Dismiss code lenses                                    |
+| Setting                 | Default     | Effect                                                                        |
+| ----------------------- | ----------- | ----------------------------------------------------------------------------- |
+| `enabled`               | `true`      | Show diagnostics for the folder                                               |
+| `project`               | `""`        | TypeScript or JavaScript project config, relative to the folder               |
+| `cli`                   | `""`        | Absolute path to another `dist/bin/loadwise.js`, such as a development build  |
+| `severity`              | `"default"` | `error`, `warning`, `information` or `hint` shows every finding at that level |
+| `codeLens`              | `true`      | Show the Apply fix and Dismiss code lenses                                    |
+| `inlineRecommendations` | `true`      | Show short recommendations in clients that display inlay hints                |

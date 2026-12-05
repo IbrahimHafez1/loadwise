@@ -6,16 +6,18 @@ import fs from 'node:fs';
 import * as ts from 'typescript';
 import { pathToFileURL } from 'node:url';
 import { DiagnosticSeverity } from 'vscode-languageserver';
-import type { Diagnostic, DiagnosticRelatedInformation, Position, Range } from 'vscode-languageserver';
+import type { Diagnostic, DiagnosticRelatedInformation, InlayHint, Position, Range } from 'vscode-languageserver';
 import { exampleFor as reliabilityExample } from './reliability-examples.js';
 import { exampleFor as maintainabilityExample } from './maintainability-examples.js';
 import { exampleFor as securityExample } from './security-examples.js';
 import { exampleFor as accessibilityExample } from './accessibility-examples.js';
-import { getFindingComparison, inlineComparison } from './finding-comparison.js';
+import { getFindingComparison } from './finding-comparison.js';
 import { isLocatedSite, rangeContains, samePosition, validateRange, wordRangeAt } from './editor-document.js';
 import { insideRoot, isRealPathInside } from './workspace-paths.js';
 import { editorSnapshotFileLimit, resolveSourceSnapshot } from '../shared/fix/fix-source-snapshot.js';
 import { ruleDocUrl } from '../shared/reporting/rule-docs.js';
+import { hoverMarkdown, readable } from './hover-markdown.js';
+import { recommendationLabel, recommendationText } from './inline-recommendation.js';
 import type { EditorDocument, LocatedSite } from './editor-document.js';
 import type { Finding, FindingFix } from '../shared/types.js';
 import type { Comparison, CodeComparison } from './types/comparison.js';
@@ -129,36 +131,6 @@ function sourceRange(site: Pick<LocatedSite, 'line' | 'column'>, document: Edito
   return word && samePosition(word.start, range.start) ? word : range;
 }
 
-const sentenceEnds = '.!?';
-
-// Findings are written as short paragraphs; one sentence per line is easier to read in a tooltip.
-// Code spans are kept whole, and a break needs a capital, backtick or parenthesis after the space,
-// so "e.g. x" stays together.
-function sentenceLines(text: string): string[] {
-  const lines: string[] = [];
-  let start = 0;
-  let inCode = false;
-  for (let index = 0; index < text.length; index++) {
-    const character = text[index];
-    if (character === '`') inCode = !inCode;
-    else if (
-      !inCode &&
-      sentenceEnds.includes(character) &&
-      text[index + 1] === ' ' &&
-      /[A-Z`(]/.test(text[index + 2] ?? '')
-    ) {
-      lines.push(text.slice(start, index + 1));
-      start = index + 2;
-    }
-  }
-  lines.push(text.slice(start));
-  return lines.map((line) => line.trim()).filter(Boolean);
-}
-
-function readable(text: string): string {
-  return text.split('\n').flatMap(sentenceLines).join('\n');
-}
-
 function dedent(text: string): string {
   const lines = text.split('\n');
   const width = Math.min(...lines.filter((line) => line.trim()).map((line) => /^[ \t]*/.exec(line)?.[0].length ?? 0));
@@ -212,14 +184,6 @@ function examplesFor(
   return { example, comparison };
 }
 
-/** The one-line recommendation shown before the finding, or undefined without a comparison. */
-function recommendation(document: EditorDocument, range: Range, anchor: DiagnosticAnchor): string | undefined {
-  const { comparison } = examplesFor(document, range, anchor);
-  const preview = comparison && inlineComparison(comparison);
-  if (!comparison || !preview) return;
-  return (comparison.kind === 'source' ? 'Code: ' : '') + preview;
-}
-
 function defaultUri(filename: string): string {
   return pathToFileURL(filename).href;
 }
@@ -264,6 +228,39 @@ function liveLine(
   if (line > saved.lineCount) return;
   if (line > map.savedEnd) return line + map.liveEnd - map.savedEnd;
   if (map.savedEnd === map.prefix + 1 && map.liveEnd === map.prefix + 1) return line;
+}
+
+/** Hide a finding only when the live buffer matches its exact single-file edit to the reported snapshot. */
+function findingFixIsApplied(entry: PublishedFinding, document: EditorDocument | undefined): boolean {
+  const original = publishedSources.get(entry)?.document;
+  if (!document || !original || original === document || entry.anchor.fix?.changes.length !== 1) return false;
+  const [change] = entry.anchor.fix.changes;
+  if (change.create || change.filename !== entry.filename || change.before === change.after) return false;
+  const row = change.line - 1;
+  const before = change.before.split(/\r?\n/);
+  const after = change.after.split(/\r?\n/);
+  if (original.lineCount - before.length + after.length !== document.lineCount) return false;
+  if (!after.every((line, index) => document.lineAt(row + index).text === line)) return false;
+  const saved = original.getText().split(/\r?\n/);
+  if (!before.every((line, index) => saved[row + index] === line)) return false;
+  return (
+    saved
+      .slice(0, row)
+      .concat(after, saved.slice(row + before.length))
+      .join(document.eol) === document.getText()
+  );
+}
+
+function mayHaveMovedToLine(
+  entry: PublishedFinding,
+  document: EditorDocument | undefined,
+  editorLine: number,
+): boolean {
+  const original = publishedSources.get(entry);
+  if (!original || !document) return true;
+  if (original.document === document) return false;
+  const currentLine = liveLine(document, entry.anchor.line, original, original.root);
+  return currentLine === undefined || currentLine === editorLine + 1;
 }
 
 function location(
@@ -378,17 +375,18 @@ function relatedInformation(
   });
 }
 
+const problemWidth = 160;
+
 function buildDiagnostic(
   site: FileLocation,
   finding: Finding,
   anchor: DiagnosticAnchor,
   options: PublishOptions,
 ): Diagnostic {
-  const document = options.documentFor(site.filename);
-  const preview = document && recommendation(document, site.range, anchor);
+  const summary = anchor.message.split('\n', 1)[0];
   const diagnostic: Diagnostic = {
     range: site.range,
-    message: preview ? preview + '\n' + anchor.message : anchor.message,
+    message: summary.length > problemWidth ? summary.slice(0, problemWidth - 1).trimEnd() + '…' : summary,
     severity: severityFor(finding, options.severityFor ? options.severityFor(site.filename) : options.severity),
     source: anchor.source,
     code: finding.ruleId,
@@ -564,101 +562,107 @@ function buildDiagnostics(
   return entries.filter(({ anchor }) => !options.isDismissed?.(anchor.dismissal));
 }
 
-// The editor renders hovers as markdown; finding text is shown literally.
-function escapeMarkdown(text: string): string {
-  return text.replaceAll(/[\\`*_{}[\]()#+\-.!|<>~]/g, '\\$&');
-}
-
-function paragraphs(text: string): string {
-  return readable(text).split('\n').map(escapeMarkdown).join('\n\n');
-}
-
-function codeBlock(code: string, language: string): string {
-  const longestFence = Math.max(2, ...[...code.matchAll(/`+/g)].map((match) => match[0].length));
-  const fence = '`'.repeat(longestFence + 1);
-  return fence + language + '\n' + code + '\n' + fence;
-}
-
-function comparisonMarkdown(
-  comparison: Comparison,
-  example: FixExample | undefined,
-  document: EditorDocument,
-  ruleId: string,
-): string[] {
-  const label = (comparison.kind === 'source' ? 'Current code' : 'Flagged line') + ' (' + ruleId + ')';
-  const parts = [escapeMarkdown(label), codeBlock(comparison.before, document.languageId)];
-  if (comparison.kind === 'review') parts.push(escapeMarkdown('Review: ' + comparison.inline));
-  else {
-    parts.push(comparison.kind === 'source' ? 'Suggested rewrite' : 'Illustrative alternative');
-    parts.push(codeBlock(comparison.after, comparison.language ?? example?.language ?? document.languageId));
-  }
-  return parts;
-}
-
-function hoverMarkdown(
-  document: EditorDocument,
-  { anchor, diagnostic }: PublishedFinding,
-  range: Range,
-): string | undefined {
-  const { example, comparison } = examplesFor(document, range, anchor);
-  if (!comparison && !example && !anchor.message) return;
-  const parts: string[] = [];
-  const firstLine = recommendation(document, range, anchor);
-  if (firstLine) parts.push('**' + escapeMarkdown(firstLine) + '**');
-  parts.push(paragraphs(anchor.message));
-  if (comparison) parts.push(...comparisonMarkdown(comparison, example, document, anchor.ruleId));
-  else if (example) {
-    parts.push(
-      escapeMarkdown('Illustrative alternative (' + anchor.ruleId + ')'),
-      codeBlock(example.code, example.language),
-    );
-  }
-  const note = comparison ? comparison.note : example?.note;
-  if (note) parts.push(paragraphs(note));
-  const docsHref = diagnostic.codeDescription?.href;
-  if (!comparison && !example && docsHref) parts.push(`[${escapeMarkdown(anchor.ruleId)}](${docsHref})`);
-  return parts.join('\n\n');
-}
-
 function indentation(text: string): number {
   return text.length - text.trimStart().length;
 }
 
-/** The hover for a position: one section per rule flagged there, or undefined. */
+function currentIssueRange(
+  document: EditorDocument,
+  entry: PublishedFinding,
+  root: string,
+  atLine?: number,
+): Range | undefined {
+  const original = publishedSources.get(entry);
+  if (!document.isDirty && (!original || original.document === document)) return entry.diagnostic.range;
+  const originalText = original?.document.lineAt(entry.anchor.line - 1).text;
+  if (originalText === undefined) return;
+  if (atLine !== undefined && originalText.trim() !== document.lineAt(atLine).text.trim()) return;
+  const line = liveLine(document, entry.anchor.line, original, root);
+  if (line === undefined || (atLine !== undefined && line !== atLine + 1)) return;
+  const currentText = document.lineAt(line - 1).text;
+  if (originalText.trim() !== currentText.trim()) return;
+  const column = entry.anchor.column + indentation(currentText) - indentation(originalText);
+  if (column >= 1) return sourceRange({ line, column }, document);
+}
+
+function fixLabel(fixes: readonly PublishedFinding[], canApplyWithTab?: (entry: PublishedFinding) => boolean): string {
+  if (!fixes.length) return 'Manual';
+  if (fixes.length !== 1) return 'Quick Fix';
+  const [entry] = fixes;
+  if (canApplyWithTab?.(entry)) return entry.anchor.fix?.requiresExplicitSelection ? 'Tab to review' : 'Tab to fix';
+  return entry.anchor.fix?.requiresReview ? 'Review fix' : 'Quick Fix';
+}
+
+function inlayHints(
+  document: EditorDocument,
+  entries: readonly PublishedFinding[],
+  visible: Range,
+  root: string,
+  canApplyWithTab?: (entry: PublishedFinding) => boolean,
+): InlayHint[] {
+  const byLine = new Map<
+    number,
+    { position: Position; text: string; sections: Set<string>; fixes: PublishedFinding[] }
+  >();
+  for (const entry of entries) {
+    const issue = currentIssueRange(document, entry, root);
+    if (!issue || issue.start.line >= document.lineCount) continue;
+    const line = issue.start.line;
+    const position = { line, character: document.lineAt(line).text.length };
+    const existing = byLine.get(line);
+    if (!existing && !rangeContains(visible, position)) continue;
+    const details = examplesFor(document, issue, entry.anchor);
+    const text = recommendationText(
+      entry.anchor,
+      details.comparison,
+      details.example,
+      document.isDirty ? undefined : document.lineAt(line).text,
+    );
+    const markdown = hoverMarkdown(document.languageId, entry.anchor, entry.diagnostic.codeDescription?.href, details);
+    if (!text || !markdown) continue;
+    const row = existing ?? { position, text, sections: new Set<string>(), fixes: [] };
+    row.sections.add(markdown);
+    if (entry.anchor.fix) row.fixes.push(entry);
+    if (!existing) byLine.set(line, row);
+  }
+  return [...byLine.values()]
+    .sort((left, right) => left.position.line - right.position.line)
+    .map(({ position, text, sections, fixes }) => ({
+      position,
+      label: recommendationLabel(fixLabel(fixes, canApplyWithTab), text, sections.size - 1),
+      paddingLeft: true,
+      paddingRight: true,
+      tooltip: { kind: 'markdown', value: [...sections].join('\n\n---\n\n') },
+    }));
+}
+
+/** The hover for a position includes each distinct explanation at that site. */
 function hoverFor(
   document: EditorDocument,
   entries: readonly PublishedFinding[],
   position: Position,
   root: string,
 ): { markdown: string; range: Range } | undefined {
-  const sections: string[] = [];
-  const shown = new Set<string>();
+  const sections = new Set<string>();
   let hoverRange: Range | undefined;
   const word = wordRangeAt(document, position);
-  const currentLine = document.lineAt(position.line).text.trim();
   for (const entry of entries) {
-    let issueRange = entry.diagnostic.range;
-    const original = publishedSources.get(entry);
-    if (document.isDirty || (original && original.document !== document)) {
-      const originalText = original?.document.lineAt(entry.anchor.line - 1).text;
-      if (originalText?.trim() !== currentLine) continue;
-      const line = liveLine(document, entry.anchor.line, original, root);
-      if (line !== position.line + 1) continue;
-      // Indentation edits move the flagged token, so shift the saved column by the indent change.
-      const column = entry.anchor.column + indentation(document.lineAt(position.line).text) - indentation(originalText);
-      if (column < 1) continue;
-      issueRange = sourceRange({ line, column }, document);
-    }
+    const issueRange = currentIssueRange(document, entry, root, position.line);
+    if (!issueRange) continue;
     const range = word && samePosition(word.start, issueRange.start) ? word : issueRange;
-    if (!rangeContains(range, position) || shown.has(entry.anchor.ruleId)) continue;
-    const markdown = hoverMarkdown(document, entry, issueRange);
+    if (!rangeContains(range, position)) continue;
+    const markdown = hoverMarkdown(
+      document.languageId,
+      entry.anchor,
+      entry.diagnostic.codeDescription?.href,
+      examplesFor(document, issueRange, entry.anchor),
+    );
     if (!markdown) continue;
-    sections.push(markdown);
-    shown.add(entry.anchor.ruleId);
+    sections.add(markdown);
     hoverRange ??= range;
   }
-  if (!sections.length || !hoverRange) return;
-  return { markdown: sections.join('\n\n---\n\n'), range: hoverRange };
+  if (!sections.size || !hoverRange) return;
+  return { markdown: [...sections].join('\n\n---\n\n'), range: hoverRange };
 }
 
-export { buildDiagnostics, hoverFor };
+export { buildDiagnostics, findingFixIsApplied, hoverFor, inlayHints, mayHaveMovedToLine };

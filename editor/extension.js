@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import languageClient from 'vscode-languageclient/node';
 import { projectCli } from './project-cli.js';
+import { registerTabFix } from './tab-fix.js';
 
 let client;
 let starting;
@@ -50,6 +51,7 @@ async function configuration(params, token, next) {
 
 export function activate(context) {
   deactivated = false;
+  registerTabFix(vscode, context.subscriptions);
   const discovery = new vscode.CancellationTokenSource();
   const token = discovery.token;
   const creationWatcher = vscode.workspace.createFileSystemWatcher(inputGlob, false, true, true);
