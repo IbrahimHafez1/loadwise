@@ -3,7 +3,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { writeResolvedFileAtomic } from '../system/atomic-write.js';
 import { errorCode } from '../system/error-code.js';
-import { isPathInside } from '../system/path-inside.js';
 
 const cacheFilename = /^[0-9a-f]{64}\.json$/;
 const temporaryCacheFilename = /^\.[0-9a-f]{64}\.json\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
@@ -63,8 +62,10 @@ function realProfileRoot(root: string | undefined): string[] {
 function outsideWindowsProfile(canonical: string): string | undefined {
   if (process.platform !== 'win32') return;
   const profileRoots = [os.homedir(), process.env.LOCALAPPDATA].flatMap(realProfileRoot);
-  // Windows path.relative compares case-insensitively, as NTFS names do.
-  return profileRoots.some((root) => isPathInside(root, canonical)) ? undefined : path.dirname(canonical);
+  // Both sides come from realpath, which spells existing folders as stored, so an exact prefix match also
+  // rejects a differently cased sibling in a case-sensitive folder.
+  const inside = (root: string) => canonical.startsWith(root.endsWith(path.sep) ? root : root + path.sep);
+  return profileRoots.some(inside) ? undefined : path.dirname(canonical);
 }
 
 function createCacheDirectories(parent: string, missing: readonly string[], canonical: string): boolean {
