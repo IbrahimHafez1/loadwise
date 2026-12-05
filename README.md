@@ -28,6 +28,12 @@ npx loadwise fix --apply                       # apply them
 
 To pin Loadwise to the project, run `npm install --save-dev loadwise`. Use `npx loadwise check --uncommitted` to scan only your local changes. Opt-in crash reporting stays off unless you run `npx loadwise --report-crashes check`, set `LOADWISE_CRASH_REPORTS=1` or configure a valid `LOADWISE_SENTRY_DSN`.
 
+### Findings that led to upstream fixes
+
+- When Outline removed a group from a collection, it ran two database lookups per group member. Outline now loads the collection and its memberships once and fetches users in batches of 100. [Loadwise report](https://github.com/outline/outline/issues/14902) · [Merged fix](https://github.com/outline/outline/pull/14903)
+- Outline's OAuth flow called `scryptSync` on the request path, blocking the Node.js event loop. The maintainer switched the session hash to HMAC, which uses high-entropy key material. [Loadwise report](https://github.com/outline/outline/issues/14899) · [Merged fix](https://github.com/outline/outline/pull/14901)
+- With Node's `--unhandled-rejections=warn` setting, Playwright's CLI could exit with status 0 and no server endpoint when the config file was missing. Playwright independently reproduced the failure and merged a fix. [Case study and reproduction](https://loadwise.mintlify.app/case-studies/playwright-launch-server) · [Merged fix](https://github.com/microsoft/playwright/pull/44451)
+
 ### Example
 
 This file passes `tsc` and ESLint. Each `pool.query()` can run on a different connection, so `BEGIN`, `UPDATE` and `COMMIT` may not share one transaction:
