@@ -1,7 +1,9 @@
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { writeResolvedFileAtomic } from '../system/atomic-write.js';
 import { errorCode } from '../system/error-code.js';
+import { isPathInside } from '../system/path-inside.js';
 
 const cacheFilename = /^[0-9a-f]{64}\.json$/;
 const temporaryCacheFilename = /^\.[0-9a-f]{64}\.json\.[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\.tmp$/;
@@ -47,6 +49,24 @@ function trustedCacheAncestors(directory: string): boolean {
   return untrustedCacheAncestor(directory) === undefined;
 }
 
+function realProfileRoot(root: string | undefined): string[] {
+  if (!root || !path.isAbsolute(root)) return [];
+  try {
+    return [fs.realpathSync.native(root)];
+  } catch {
+    return [];
+  }
+}
+
+// Windows exposes no owner or permission bits through fs.Stats, so a cache there is trusted only inside the
+// user's own profile, whose default ACL keeps other standard users out. Returns the folder to report otherwise.
+function outsideWindowsProfile(canonical: string): string | undefined {
+  if (process.platform !== 'win32') return;
+  const profileRoots = [os.homedir(), process.env.LOCALAPPDATA].flatMap(realProfileRoot);
+  // Windows path.relative compares case-insensitively, as NTFS names do.
+  return profileRoots.some((root) => isPathInside(root, canonical)) ? undefined : path.dirname(canonical);
+}
+
 function createCacheDirectories(parent: string, missing: readonly string[], canonical: string): boolean {
   for (const name of missing) {
     parent = path.join(parent, name);
@@ -82,6 +102,7 @@ function trustedCacheDirectory(
     }
     const parent = fs.realpathSync.native(current);
     const canonical = path.join(parent, ...missing);
+    if (rejectedBy(outsideWindowsProfile(canonical))) return;
     if (canonical !== directory && rejectedBy(untrustedCacheAncestor(canonical))) return;
     if (create && !createCacheDirectories(parent, missing, canonical)) return;
     return canonical;
