@@ -32,6 +32,7 @@ jobs:
       macos: ${{ steps.scope.outputs.macos }}
       docs-only: ${{ steps.scope.outputs.docs-only }}
       package-smoke: ${{ steps.scope.outputs.package-smoke }}
+      detection-bench: ${{ steps.scope.outputs.detection-bench }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,6 +53,7 @@ jobs:
             echo "macos=true" >> "$GITHUB_OUTPUT"
             echo "serial=false" >> "$GITHUB_OUTPUT"
             echo "package-smoke=true" >> "$GITHUB_OUTPUT"
+            echo "detection-bench=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -96,6 +98,12 @@ jobs:
             echo "::notice::No packaging inputs changed; skipping the package smoke test."
           else
             echo "package-smoke=true" >> "$GITHUB_OUTPUT"
+          fi
+
+          if git diff --quiet --no-renames HEAD^1 HEAD -- lib/ bench/; then
+            echo "detection-bench=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "detection-bench=true" >> "$GITHUB_OUTPUT"
           fi
 
           # Skip VSIX only for known non-package files. README.md is part of the npm inventory copied into the VSIX.
@@ -231,6 +239,26 @@ jobs:
       - run: node dist/bin/loadwise.js --version
       - run: node dist/bin/loadwise.js check examples/clean
 
+  # The detection benchmark takes a few minutes, so it runs beside the tests instead of on their path. It fails
+  # only on a miss or false positive that bench/detection/known-failures.json does not list.
+  detection-bench:
+    name: detection benchmark
+    needs: scope
+    if: needs.scope.outputs.detection-bench == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --include=optional
+      - run: npm run build
+      - run: npm run bench:detection -- --expected bench/detection/known-failures.json
+
   # Two macOS runners each cover two logical shards of both engines after VSIX packaging releases its runners.
   # Pull requests run this job only with the `full-ci` label.
   macos:
@@ -363,7 +391,17 @@ jobs:
   passed:
     name: CI passed
     if: always()
-    needs: [scope, lint, check, check-serial, check-compat, node-minimum, macos, native-engine, editor-package]
+    needs:
+      - scope
+      - lint
+      - check
+      - check-serial
+      - check-compat
+      - node-minimum
+      - macos
+      - native-engine
+      - editor-package
+      - detection-bench
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -384,6 +422,7 @@ jobs:
             'editor-package': skipEditor,
             'check-compat': skipFullMatrix,
             'node-minimum': outputs['docs-only'] === 'true',
+            'detection-bench': outputs['detection-bench'] !== 'true',
             macos: outputs.macos === 'false',
             'native-engine': skipNative,
           };
