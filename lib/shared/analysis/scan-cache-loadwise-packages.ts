@@ -1,18 +1,25 @@
-// Which packages make up Loadwise's own install, for the scan cache's source watch.
+// Which packages make up Loadwise's own install, for the scan cache's key and its source watch.
 import fs from 'node:fs';
 import path from 'node:path';
 
 // Captured before the wrappers replace it, so finding Loadwise's own packages is not itself watched.
 const readUnwatched = fs.readFileSync;
 
-function dependencyNames(packageFolder: string): string[] {
+type Manifest = { version?: unknown; dependencies?: object; optionalDependencies?: object; peerDependencies?: object };
+
+function manifestOf(packageFolder: string): Manifest | undefined {
   try {
-    const manifest = JSON.parse(readUnwatched(path.join(packageFolder, 'package.json'), 'utf8'));
-    return Object.keys({ ...manifest.dependencies, ...manifest.optionalDependencies, ...manifest.peerDependencies });
+    const manifest: unknown = JSON.parse(readUnwatched(path.join(packageFolder, 'package.json'), 'utf8'));
+    return manifest !== null && typeof manifest === 'object' ? manifest : undefined;
   } catch {
     // A package without a readable manifest adds no dependencies of its own.
-    return [];
+    return undefined;
   }
+}
+
+function dependencyNames(packageFolder: string): string[] {
+  const manifest = manifestOf(packageFolder);
+  return Object.keys({ ...manifest?.dependencies, ...manifest?.optionalDependencies, ...manifest?.peerDependencies });
 }
 
 function installedPackage(from: string, name: string): string | undefined {
@@ -41,4 +48,12 @@ function loadwisePackages(loadwiseRoot: string): string[] {
   return [...found];
 }
 
-export { loadwisePackages };
+/** Where each of Loadwise's packages is installed and at which version, so replacing one changes the cache key. */
+function loadwisePackageVersions(loadwiseRoot: string): string {
+  return loadwisePackages(loadwiseRoot)
+    .map((folder) => `${folder}\0${String(manifestOf(folder)?.version)}`)
+    .sort()
+    .join('\n');
+}
+
+export { loadwisePackages, loadwisePackageVersions };

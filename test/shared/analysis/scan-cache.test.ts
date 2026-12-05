@@ -17,7 +17,10 @@ import { packagePath } from '../../../lib/shared/package-root.js';
 import { loadConfig } from '../../../lib/shared/config.js';
 import { rulePackFingerprint } from '../../../lib/shared/reporting/rule-pack-fingerprint.js';
 import { isOutsideSourceSignal, sourceWatchSpawn } from '../../../lib/shared/analysis/scan-cache-sources.js';
-import { loadwisePackages } from '../../../lib/shared/analysis/scan-cache-loadwise-packages.js';
+import {
+  loadwisePackages,
+  loadwisePackageVersions,
+} from '../../../lib/shared/analysis/scan-cache-loadwise-packages.js';
 import { executable } from '../../../lib/performance/engine/native-runtime.js';
 
 // manual-session.cjs turns the cache off for every other test.
@@ -1558,6 +1561,9 @@ test('the source watch reports outside sources named by URL or Buffer, and probe
     "import fs from 'node:fs'; fs.existsSync(process.argv[1]);",
   ];
   for (const probe of probes) assert.ok(await watchedReadSignals(repository, [], probe, missing), probe);
+  // A root that vanished mid-scan, as a concurrent install can make it, still lets the read finish uncached.
+  const vanished = path.join(external, 'removed-repository');
+  assert.ok(await watchedReadSignals(vanished, [], reads[1], source), 'a vanished root');
   const inside = "import fs from 'node:fs'; fs.existsSync(process.argv[1]);";
   assert.ok(!(await watchedReadSignals(repository, [], inside, path.join(repository, 'later.ts'))), 'inside');
 });
@@ -1576,6 +1582,14 @@ test("only the packages Loadwise depends on count as Loadwise's install", (conte
   manifest(path.join(modules, 'unrelated'), {});
   const real = (name: string) => fs.realpathSync.native(path.join(modules, name));
   assert.deepEqual(loadwisePackages(real('loadwise')).sort(), [real('direct'), real('transitive')].sort());
+  // Replacing a dependency in place changes the key, since its reads are trusted.
+  const before = loadwisePackageVersions(real('loadwise'));
+  const transitive = path.join(modules, 'transitive', 'package.json');
+  fs.writeFileSync(transitive, JSON.stringify({ version: '2.0.0' }));
+  const upgraded = loadwisePackageVersions(real('loadwise'));
+  assert.notEqual(upgraded, before);
+  fs.writeFileSync(path.join(modules, 'unrelated', 'package.json'), JSON.stringify({ version: '9.0.0' }));
+  assert.equal(loadwisePackageVersions(real('loadwise')), upgraded, 'an unrelated package leaves it alone');
 });
 
 test('the source watch exempts only outside files the cache key holds', async (context) => {

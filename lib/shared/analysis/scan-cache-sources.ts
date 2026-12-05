@@ -131,8 +131,17 @@ function watchSourceReads(topLevel: string): void {
   // Resolved once, on the first watched read.
   let roots: Roots | undefined;
   const watchedRoots = () => (roots ??= realRoots(topLevel));
+  const outside = (file: unknown) => {
+    try {
+      return isOutsideSource(file, watchedRoots);
+    } catch {
+      // The repository or Loadwise's install vanished mid-scan, as a concurrent install can do: the read goes ahead,
+      // and the report is not stored.
+      return true;
+    }
+  };
   noteRead = (file) => {
-    if (reported || !isOutsideSource(file, watchedRoots)) return;
+    if (reported || !outside(file)) return;
     reported = true;
     reportOutsideSource();
   };

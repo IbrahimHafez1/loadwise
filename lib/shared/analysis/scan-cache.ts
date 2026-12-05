@@ -25,6 +25,7 @@ import {
   isLink,
   linksOutside,
 } from './scan-cache-project-inputs.js';
+import { loadwisePackageVersions } from './scan-cache-loadwise-packages.js';
 import { inheritedSourceWatch, reportOutsideSource, type SourceWatch } from './scan-cache-sources.js';
 
 // Legacy bare reports must not share a filename with the owned record format.
@@ -115,6 +116,8 @@ function loadwiseFingerprint(): string {
   ].sort();
   // Loadwise's TypeScript can be installed apart from it, and its library files are read as sources.
   const hash = crypto.createHash('sha1').update(`${packageManifest.version}\0${ts.version}\n`);
+  // The source watch trusts reads inside Loadwise's dependencies, so their versions belong in the key too.
+  hash.update(`${loadwisePackageVersions(packageRoot)}\n`);
   for (let index = 0; index < sources.length; index++) {
     const file = sources[index];
     const { size, mtimeMs } = fs.statSync(file);
