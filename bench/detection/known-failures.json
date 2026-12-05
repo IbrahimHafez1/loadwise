@@ -183,6 +183,14 @@
         "detection-frontend-angular/orders.component.ts:65"
       ]
     },
+    "arguments-object": {
+      "expect": ["detection-modern-syntax/store.ts:26", "detection-modern-syntax/store.ts:31"],
+      "clean": [
+        "detection-modern-syntax/store.ts:35",
+        "detection-modern-syntax/store.ts:36",
+        "detection-modern-syntax/store.ts:40"
+      ]
+    },
     "array-repeated-membership": {
       "expect": ["detection-collections/reports.ts:10", "detection-collections/reports.ts:16"],
       "clean": [
@@ -407,6 +415,22 @@
         "detection-frontend-next/app/reports/page.tsx:8"
       ]
     },
+    "node-callback-api": {
+      "expect": [
+        "detection-modern-syntax/files.ts:11",
+        "detection-modern-syntax/files.ts:15",
+        "detection-modern-syntax/files.ts:19",
+        "detection-modern-syntax/files.ts:23",
+        "detection-modern-syntax/files.ts:27"
+      ],
+      "clean": [
+        "detection-modern-syntax/files.ts:31",
+        "detection-modern-syntax/files.ts:35",
+        "detection-modern-syntax/files.ts:36",
+        "detection-modern-syntax/files.ts:37",
+        "detection-modern-syntax/files.ts:45"
+      ]
+    },
     "node-sync-crypto-in-async": {
       "expect": ["detection-backend-sync/accounts.ts:23", "detection-backend-sync/accounts.ts:28"],
       "clean": ["detection-backend-sync/accounts.ts:32", "detection-backend-sync/accounts.ts:33"]
@@ -559,6 +583,10 @@
         "detection-backend-sql/sessions.ts:36"
       ]
     },
+    "redundant-promise-wrapper": {
+      "expect": ["detection-modern-syntax/promises.ts:32", "detection-modern-syntax/promises.ts:37"],
+      "clean": ["detection-modern-syntax/promises.ts:43", "detection-modern-syntax/promises.ts:47"]
+    },
     "reflected-xss-response": {
       "expect": ["detection-sec-web/settings.ts:46"],
       "clean": ["detection-sec-web/settings.ts:50", "detection-sec-web/settings.ts:54"]
@@ -592,6 +620,19 @@
         "detection-rel-react/status.ts:55",
         "detection-rel-react/status.ts:71",
         "detection-rel-react/status.ts:86"
+      ]
+    },
+    "then-chain-in-async": {
+      "expect": [
+        "detection-modern-syntax/promises.ts:11",
+        "detection-modern-syntax/promises.ts:16",
+        "detection-modern-syntax/promises.ts:6"
+      ],
+      "clean": [
+        "detection-modern-syntax/promises.ts:19",
+        "detection-modern-syntax/promises.ts:23",
+        "detection-modern-syntax/promises.ts:24",
+        "detection-modern-syntax/promises.ts:28"
       ]
     },
     "unbounded-list-query": {
@@ -661,6 +702,10 @@
         "detection-maint-types/src/jobs/runner.ts:31",
         "detection-maint-types/src/jobs/runner.ts:40"
       ]
+    },
+    "var-declaration": {
+      "expect": ["detection-modern-syntax/store.ts:22", "detection-modern-syntax/store.ts:26"],
+      "clean": ["detection-modern-syntax/store.ts:41", "detection-modern-syntax/store.ts:46"]
     },
     "vue-v-for-missing-key": {
       "expect": ["detection-frontend-vue/live-board.ts:82"],

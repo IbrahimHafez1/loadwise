@@ -1,7 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { findRepeatOwner, outerExpression } from '../collections/repeated.js';
 import { isSessionIndependentCheckoutQuery } from './pg-integrity.js';
-import { resolveImportedBinding, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
+import { importedMember, staticMemberName, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type {
   ArrowFunction,
   CallExpression,
@@ -14,7 +14,7 @@ import type {
   SourceFile,
   SyntaxKind,
 } from 'typescript';
-import type { CheckerAdapter, ModuleBinding, PerformanceRuleContext } from '../../shared/types.js';
+import type { CheckerAdapter, PerformanceRuleContext } from '../../shared/types.js';
 import type { RepeatOwner } from '../types/repeat-owner.js';
 import { normalizeSlashes } from '../../shared/system/posix-path.js';
 
@@ -64,21 +64,6 @@ function mayLoadDriver(file: SourceFile): boolean {
     driverFiles.set(file, mayLoad);
   }
   return mayLoad;
-}
-
-// The module export a callee names, through aliased, default, namespace and require bindings:
-// exported is a named export, 'default', or '*' for a whole required module. A member of a
-// namespace, required module or default import (`pg.Pool`, `pg['Pool']`) is that module's export.
-function importedMember(target: Expression, checker: CheckerAdapter): ModuleBinding | undefined {
-  const callee = unwrapExpression(target);
-  if (ts.isIdentifier(callee)) {
-    return resolveImportedBinding(callee, checker, { includeNamespaceImports: false, includeDefaultMembers: true });
-  }
-  if (!ts.isPropertyAccessExpression(callee) && !ts.isElementAccessExpression(callee)) return;
-  const member = staticMemberName(callee);
-  const owner = resolveImportedBinding(unwrapExpression(callee.expression), checker, { includeDefaultMembers: true });
-  if (member === undefined || !owner || (owner.exported !== '*' && owner.exported !== 'default')) return;
-  return { module: owner.module, exported: member };
 }
 
 // A package that also exports the class as its default is constructed through a default import
