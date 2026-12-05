@@ -195,7 +195,7 @@ npx loadwise agent verify --outcomes ../outcomes.json ../before.json ../after.js
 }
 ```
 
-The rescan still lists the two deferred findings with the same IDs. `agent verify` checks that every finding has an outcome; it does not prove behavior, so confirm a `fixed` claim against the rescan and the tests. In a project set up with `agent init`, add `--save` and pass `loadwise agent history perf` output as another report.
+The rescan still lists the two deferred findings with the same IDs. `agent verify` checks that every finding has an outcome; it does not prove behavior, so confirm a `fixed` claim against the rescan and the tests. In a project set up with `agent init`, save the history with `npx loadwise agent history perf > ../history.json` and run `npx loadwise agent verify --save --outcomes ../outcomes.json ../before.json ../history.json ../after.json`.
 
 ## Generate a review prompt
 
