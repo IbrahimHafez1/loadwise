@@ -89,6 +89,10 @@ const vueLoopTarget = /^\s*(\([^)]*\)|\{[^}]*\}|\[[^\]]*\]|[$A-Z_a-z][$\w]*)\s+(
 // A binding name, not a destructured property key (`{ id: key }` binds `key`).
 const bindingName = /(?<![$\w])[$A-Z_a-z][$\w]*(?![$\w])(?!\s*:)/g;
 const quotedText = /'(?:\\[\s\S]|[^'\\])*'|"(?:\\[\s\S]|[^"\\])*"|`(?:\\[\s\S]|[^`\\])*`/g;
+// A destructuring default such as `= fallback` in `{ id: rowId = fallback }`: it reads a name and binds none.
+const destructuringDefault = /=[^,)\]}]*/g;
+// The parameters of an arrow callback: `item =>` or `(item, index) =>`.
+const arrowParameters = /(\([^()]*\)|[$A-Z_a-z][$\w]*)\s*=>/g;
 
 function attributePosition(element: MarkupElement, attribute: Attribute, starts: number[]) {
   let line = element.line;
@@ -96,14 +100,39 @@ function attributePosition(element: MarkupElement, attribute: Attribute, starts:
   return { line, column: attribute.start - starts[line - 1] + 1 };
 }
 
+// Where an arrow callback body that starts at `start` ends: the first unmatched closer or top-level comma.
+function callbackEnd(text: string, start: number): number {
+  let depth = 0;
+  for (let index = start; index < text.length; index++) {
+    const character = text[index];
+    if ('([{'.includes(character)) depth++;
+    else if (')]}'.includes(character) && depth-- === 0) return index;
+    else if (character === ',' && depth === 0) return index;
+  }
+  return text.length;
+}
+
+// Blanks out callbacks such as `other.some(item => item.active)` whose parameter shadows `alias`: their reads of
+// that name are not the loop variable. Blanking instead of cutting keeps the later match offsets valid.
+function withoutShadowingCallbacks(expression: string, alias: string): string {
+  let result = expression;
+  for (const match of expression.matchAll(arrowParameters)) {
+    if (!match[1].match(bindingName)?.includes(alias)) continue;
+    const end = callbackEnd(expression, match.index + match[0].length);
+    result = result.slice(0, match.index) + ' '.repeat(end - match.index) + result.slice(end);
+  }
+  return result;
+}
+
 function readsLoopVariable(loop: Attribute, condition: Attribute): boolean {
   const target = loop.value && vueLoopTarget.exec(loop.value);
   if (!target || !condition.value) return false;
-  const aliases = target[1].match(bindingName) ?? [];
+  const aliases = target[1].replaceAll(destructuringDefault, '').match(bindingName) ?? [];
   const expression = condition.value.replaceAll(quotedText, "''");
   return aliases.some((alias) => {
     const escaped = alias.replaceAll('$', String.raw`\$`);
-    return new RegExp(String.raw`(?<![.\w$])${escaped}(?![\w$])`).test(expression);
+    const reads = new RegExp(String.raw`(?<![.\w$])${escaped}(?![\w$])`);
+    return reads.test(withoutShadowingCallbacks(expression, alias));
   });
 }
 

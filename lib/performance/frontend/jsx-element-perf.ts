@@ -49,6 +49,18 @@ function literalAttribute(attribute: JsxAttribute | undefined): string | null | 
   return expression && ts.isStringLiteralLike(expression) ? expression.text : null;
 }
 
+// React omits `src={null}`, `src={undefined}` and an empty `src`, so no URL is fetched.
+function hasScriptUrl(attribute: JsxAttribute | undefined): boolean {
+  const value = attribute?.initializer;
+  if (!value) return false;
+  if (ts.isStringLiteral(value)) return value.text.trim() !== '';
+  const expression = ts.isJsxExpression(value) && value.expression && unwrapExpression(value.expression);
+  if (!expression) return false;
+  if (ts.isStringLiteralLike(expression)) return expression.text.trim() !== '';
+  if (expression.kind === ts.SyntaxKind.NullKeyword) return false;
+  return !(ts.isIdentifier(expression) && expression.text === 'undefined');
+}
+
 // The element the script is rendered inside, skipping fragments, conditionals and other expressions.
 function enclosingElementTag(element: JsxOpeningLikeElement): Node | undefined {
   const own: Node = ts.isJsxOpeningElement(element) ? element.parent : element;
@@ -68,8 +80,10 @@ function isDocumentHead(tag: Node | undefined, checker: CheckerAdapter): boolean
 
 function checkRenderBlockingScript(element: JsxOpeningLikeElement, context: PerformanceRuleContext) {
   if (!ts.isIdentifier(element.tagName) || element.tagName.text !== 'script' || hasSpread(element)) return;
-  if (!attributeNamed(element, 'src')) return;
-  if (mayBeSetFlag(attributeNamed(element, 'async')) || mayBeSetFlag(attributeNamed(element, 'defer'))) return;
+  if (!hasScriptUrl(attributeNamed(element, 'src'))) return;
+  // Browsers that run modules skip a `noModule` script entirely, so it blocks only legacy browsers.
+  const nonBlockingFlags = ['async', 'defer', 'noModule'];
+  if (nonBlockingFlags.some((flag) => mayBeSetFlag(attributeNamed(element, flag)))) return;
   const type = literalAttribute(attributeNamed(element, 'type'));
   if (type === null || (type !== undefined && !CLASSIC_SCRIPT_TYPES.has(type.trim().toLowerCase()))) return;
   if (!isDocumentHead(enclosingElementTag(element), context.checker)) return;

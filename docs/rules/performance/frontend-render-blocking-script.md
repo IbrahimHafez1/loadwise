@@ -12,7 +12,7 @@ fixable: manual
 
 A JSX `<script src="...">` rendered inside `<head>`, the `next/head` component or the `next/document` `Head` component without `async`, `defer` or `type="module"`. The browser stops parsing the HTML at a classic script in the head and paints nothing until the script has downloaded and run, so a slow third-party host delays every page load.
 
-Scripts at the end of `<body>`, `next/script` components, scripts whose `type` is not JavaScript (such as `application/ld+json`) elements with spread attributes and scripts whose `async` or `defer` is a computed value such as `async={isProd}` are not reported. Plain `.html` files are not read by the performance scan.
+Scripts at the end of `<body>`, `next/script` components, scripts whose `type` is not JavaScript (such as `application/ld+json`), `noModule` scripts (which browsers that support modules never load), scripts whose `src` is empty, `null` or `undefined`, elements with spread attributes and scripts whose `async` or `defer` is a computed value such as `async={isProd}` are not reported. Plain `.html` files are not read by the performance scan.
 
 ## How to review or fix
 

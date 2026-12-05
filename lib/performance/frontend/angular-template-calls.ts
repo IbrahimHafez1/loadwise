@@ -11,7 +11,7 @@ import {
   stringValueOf,
 } from './frontend-render-perf.js';
 import { angularLocalNames } from './template-tracking.js';
-import { walkAll } from './frontend-helpers.js';
+import { walkSkippingFunctions } from './frontend-helpers.js';
 import type {
   Block,
   ClassDeclaration,
@@ -70,9 +70,11 @@ function thisMemberName(node: Node): string | undefined {
   return node.name.text;
 }
 
+// Nested functions are skipped: a callback the member only defines or returns does not run when the binding is read,
+// while one passed to an iterating array method is already counted at its call.
 function iteratesDirectly(body: Block, checker: CheckerAdapter): boolean {
   let iterates = false;
-  walkAll(body, (node) => {
+  walkSkippingFunctions(body, (node) => {
     if (iterates) return;
     if (isLoopStatement(node)) iterates = true;
     else if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
@@ -100,7 +102,7 @@ function loopingMembers(classNode: ClassDeclaration, checker: CheckerAdapter): M
     for (const [name, { member, body }] of members) {
       if (looping.has(name)) continue;
       let usesLooping = false;
-      walkAll(body, (node) => {
+      walkSkippingFunctions(body, (node) => {
         const used = thisMemberName(node);
         if (used && looping.has(used)) usesLooping = true;
       });

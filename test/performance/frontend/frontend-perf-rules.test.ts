@@ -237,3 +237,55 @@ export default function Layout() {
   });
   assert.deepEqual(found, []);
 });
+
+test('frontend-render-blocking-script skips noModule scripts and scripts without a URL', (context) => {
+  const found = linesOf(context, 'frontend-render-blocking-script', {
+    'app/layout.tsx': `export default function Layout() {
+  return (
+    <html>
+      <head>
+        <script noModule src="/legacy-polyfills.js"></script>
+        <script src={null}></script>
+        <script src={undefined}></script>
+        <script src=""></script>
+        <script src="/still-blocking.js"></script>
+      </head>
+    </html>
+  );
+}`,
+  });
+  assert.deepEqual(found, ['app/layout.tsx:9']);
+});
+
+test('angular-template-method-call ignores loops inside callbacks the member only defines', (context) => {
+  const found = linesOf(context, 'angular-template-method-call', {
+    ...angularStub,
+    'rows.component.ts': `import { Component } from '@angular/core';
+@Component({
+  selector: 'app-rows',
+  template: \`<app-table [sorter]="sorter()" [onPick]="picker()" [summary]="summary()"></app-table>\`,
+})
+export class RowsComponent {
+  rows: { price: number }[] = [];
+  sorter() { return (items: { price: number }[]) => items.sort((left, right) => left.price - right.price); }
+  picker() { return () => { for (const row of this.rows) console.log(row); }; }
+  helper() { return this.rows.filter((row) => row.price > 0); }
+  summary() { return () => this.helper(); }
+}`,
+  });
+  assert.deepEqual(found, []);
+});
+
+test('vue-v-if-with-v-for ignores destructuring defaults and callback parameters that shadow the alias', () => {
+  const source = `<template>
+  <li v-for="({ id: rowId = fallback }) in rows" v-if="fallback" :key="rowId"></li>
+  <li v-for="item in items" v-if="otherItems.some(item => item.active)" :key="item.id"></li>
+  <li v-for="item in items" v-if="otherItems.some((item, index) => index > 0)" :key="item.id"></li>
+  <li v-for="item in items" v-if="otherItems.some(other => other.id === item.id)" :key="item.id"></li>
+  <li v-for="item in items" v-if="otherItems.some(item => item.active) && item.visible" :key="item.id"></li>
+</template>`;
+  const lines = scanVueTracking('Rows.vue', source)
+    .findings.filter((finding) => finding.ruleId === 'vue-v-if-with-v-for')
+    .map(({ line }) => line);
+  assert.deepEqual(lines, [5, 6]);
+});
