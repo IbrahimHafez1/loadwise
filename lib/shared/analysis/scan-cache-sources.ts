@@ -11,14 +11,18 @@ import { isPathInsideOrEqual } from '../system/path-inside.js';
 /** What a cached run hands its child so the child can report sources read from outside the repository. */
 export interface SourceWatch {
   topLevel: string;
+  /** Files outside the repository whose contents the cache key already holds, such as tsconfig bases. */
+  keyedFiles: readonly string[];
   onOutsideSource(): void;
 }
 
 const topLevelVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_TOP_LEVEL';
+const keyedFilesVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_KEYED_FILES';
 const outsideSourceSignal = 'loadwise:outside-repository-source';
-// Configs and manifests outside the repository are read routinely (package.json type lookups) and are keyed
-// separately; only program sources can change findings unseen.
-const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro)$/i;
+// Program sources and the JSON modules they import can change findings unseen. Manifests and configs outside the
+// repository are read routinely (package.json type lookups) and are keyed separately.
+const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|json)$/i;
+const keyedConfigName = /^(?:package|[jt]sconfig(?:\..+)?|loadwise\.config|loadwise-baseline)\.json$/i;
 
 function outsideRepository(absolute: string, topLevel: string, loadwiseRoot: string): boolean {
   return (
@@ -28,20 +32,42 @@ function outsideRepository(absolute: string, topLevel: string, loadwiseRoot: str
   );
 }
 
-type Roots = { topLevel: string; loadwiseRoot: string };
+function keyedFilesFromEnvironment(): string[] {
+  let listed: unknown;
+  try {
+    listed = JSON.parse(process.env[keyedFilesVariable] || '[]');
+  } catch {
+    // Keying nothing only means more reads count as outside, which is the safe direction.
+    return [];
+  }
+  return Array.isArray(listed) ? listed.filter((file) => typeof file === 'string') : [];
+}
+
+type Roots = { topLevel: string; loadwiseRoot: string; keyedFiles: ReadonlySet<string> };
 
 function realRoots(topLevel: string): Roots {
-  return { topLevel: fs.realpathSync.native(topLevel), loadwiseRoot: fs.realpathSync.native(packageRoot) };
+  // The parent names keyed files as Git and TypeScript spell them, which can differ from the child's spelling.
+  const keyedFiles = new Set<string>();
+  for (const file of keyedFilesFromEnvironment()) {
+    try {
+      keyedFiles.add(fs.realpathSync.native(file));
+    } catch {
+      // A keyed file that has gone cannot be read either.
+    }
+  }
+  return { topLevel: fs.realpathSync.native(topLevel), loadwiseRoot: fs.realpathSync.native(packageRoot), keyedFiles };
 }
 
 function isOutsideSource(file: unknown, topLevel: string, real: () => Roots): boolean {
-  if (typeof file !== 'string' || !sourceExtension.test(file)) return false;
+  if (typeof file !== 'string' || !sourceExtension.test(file) || keyedConfigName.test(path.basename(file)))
+    return false;
   const absolute = path.resolve(file);
   if (!outsideRepository(absolute, topLevel, packageRoot)) return false;
   // A read, the repository or Loadwise may go through a link, a junction or a Windows short name.
   try {
     const roots = real();
-    return outsideRepository(fs.realpathSync.native(absolute), roots.topLevel, roots.loadwiseRoot);
+    const resolved = fs.realpathSync.native(absolute);
+    return outsideRepository(resolved, roots.topLevel, roots.loadwiseRoot) && !roots.keyedFiles.has(resolved);
   } catch {
     // A file that cannot be resolved cannot be read either.
     return false;
@@ -54,21 +80,23 @@ function reportOutsideSource(): void {
 }
 
 function watchSourceReads(topLevel: string): void {
-  const readFileSync = fs.readFileSync;
   let reported = false;
   // Resolved once, on the first read that looks outside, since most scans never make one.
   let roots: Roots | undefined;
   const real = () => (roots ??= realRoots(topLevel));
-  function watchedReadFileSync(this: unknown, ...call: Parameters<typeof readFileSync>): unknown {
-    if (!reported && isOutsideSource(call[0], topLevel, real)) {
-      reported = true;
-      reportOutsideSource();
-    }
-    return Reflect.apply(readFileSync, this, call);
-  }
-  // The wrapper forwards every overload unchanged, which its own signature cannot spell out.
-  Object.assign(fs, { readFileSync: watchedReadFileSync });
-  // Modules that imported readFileSync by name see the wrapper too.
+  // Each wrapper forwards every overload unchanged, which its own signature cannot spell out.
+  const watched = (read: (...call: never[]) => unknown) =>
+    function watchedRead(this: unknown, ...call: unknown[]): unknown {
+      if (!reported && isOutsideSource(call[0], topLevel, real)) {
+        reported = true;
+        reportOutsideSource();
+      }
+      return Reflect.apply(read, this, call);
+    };
+  // Checkers read sources synchronously (TypeScript) and asynchronously (maintainability) alike.
+  Object.assign(fs, { readFileSync: watched(fs.readFileSync), readFile: watched(fs.readFile) });
+  Object.assign(fs.promises, { readFile: watched(fs.promises.readFile) });
+  // Modules that imported these by name see the wrappers too.
   syncBuiltinESMExports();
 }
 
@@ -80,14 +108,16 @@ function isOutsideSourceSignal(message: unknown): boolean {
 function sourceWatchSpawn(watch: SourceWatch): { execArgv: string[]; env: Record<string, string> } {
   return {
     execArgv: ['--import', pathToFileURL(import.meta.filename).href],
-    env: { [topLevelVariable]: watch.topLevel },
+    env: { [topLevelVariable]: watch.topLevel, [keyedFilesVariable]: JSON.stringify(watch.keyedFiles) },
   };
 }
 
 /** The watch an uncached nested run passes on, so a grandchild's outside read still reaches the caching parent. */
 function inheritedSourceWatch(): SourceWatch | undefined {
   const topLevel = process.env[topLevelVariable];
-  return topLevel ? { topLevel, onOutsideSource: reportOutsideSource } : undefined;
+  return topLevel
+    ? { topLevel, keyedFiles: keyedFilesFromEnvironment(), onOutsideSource: reportOutsideSource }
+    : undefined;
 }
 
 // Only a process with a parent channel installs the wrapper, for the rest of its life. Worker threads have no

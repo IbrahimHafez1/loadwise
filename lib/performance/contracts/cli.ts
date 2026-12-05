@@ -526,16 +526,13 @@ function trpcFindings(
   return { findings, incomplete };
 }
 
-function mightUseTrpc(
-  context: ContractContext,
-  rememberBaseText: (file: string, text: string | null) => void,
-): boolean {
+function mightUseTrpc(context: ContractContext, read: ReturnType<typeof cacheContractReads>): boolean {
   const candidates = trpcBaselineCandidates(context.base, context.cwd);
   if (!candidates) return true;
   // An excluded path reads as unavailable, which cannot rule tRPC out.
   if (candidates.some(excludedContractPath)) return true;
   for (const [file, source] of readManyAtBase(context.base, candidates, context.cwd)) {
-    rememberBaseText(file, source);
+    read.remember('old', file, source);
     if (source === null || hasTrpcInitializerImport(source, file)) return true;
   }
   return false;
@@ -573,8 +570,7 @@ function checkContracts({
   context.forbidsUnknownInput = controllers.length > 0 && projectForbidsUnknownInput(context, files);
   const tsFiles = byFormat('.ts');
   const readTrpc = cacheContractReads((side, file) => readProjectFile(context, side, file));
-  const trpcFiles =
-    tsFiles.length && mightUseTrpc(context, (file, text) => readTrpc.remember('old', file, text)) ? tsFiles : [];
+  const trpcFiles = tsFiles.length && mightUseTrpc(context, readTrpc) ? tsFiles : [];
   const protobufFiles = byFormat('.proto');
   const baseline = trpcFiles.length || protobufFiles.length ? listBaselineFiles(base, cwd) : new Set<string>();
   const trpc = trpcFindings(context, trpcFiles, comparedFormats, { baseline, worktree: projectFiles }, readTrpc);
