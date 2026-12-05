@@ -7,6 +7,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
+import ts from 'typescript';
 import type { Finding, Pillar } from '../../lib/shared/types.js';
 import { packagePath } from '../../lib/shared/package-root.js';
 
@@ -163,19 +164,60 @@ function sourceFiles(projectDir: string, extension = SOURCE_EXTENSION): string[]
     .sort();
 }
 
-function readMarkers(project: string): Marker[] {
-  const projectDir = path.join(CASES_DIR, project);
+// Every comment in the file, read from the trivia around each token, so marker-shaped text in a string,
+// template or JSX text is fixture code rather than a case.
+function commentRanges(sourceFile: ts.SourceFile): ts.CommentRange[] {
+  const text = sourceFile.text;
+  const ranges = new Map<number, ts.CommentRange>();
+  const visit = (node: ts.Node): void => {
+    const children = node.getChildren(sourceFile);
+    if (!children.length && node.kind !== ts.SyntaxKind.JsxText) {
+      // Trailing ranges hold the comments on the previous token's line; leading ranges hold the rest.
+      for (const range of [
+        ...(ts.getTrailingCommentRanges(text, node.pos) ?? []),
+        ...(ts.getLeadingCommentRanges(text, node.pos) ?? []),
+      ])
+        ranges.set(range.pos, range);
+    }
+    children.forEach(visit);
+  };
+  visit(sourceFile);
+  return [...ranges.values()];
+}
+
+function markersInSource(project: string, file: string, text: string): Marker[] {
+  const sourceFile = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
   const markers: Marker[] = [];
-  for (const file of sourceFiles(projectDir, PERF_SOURCE_EXTENSION)) {
-    const lines = fs.readFileSync(path.join(projectDir, file), 'utf8').split(/\r?\n/);
-    lines.forEach((text, index) => {
-      for (const [, kind, next, ruleId] of text.matchAll(MARKER)) {
-        const markerKind = kind === 'expect' ? 'expect' : 'clean';
-        markers.push({ kind: markerKind, ruleId, project, file, line: index + 1 + (next ? 1 : 0) });
-      }
-    });
+  for (const range of commentRanges(sourceFile)) {
+    for (const match of text.slice(range.pos, range.end).matchAll(MARKER)) {
+      const [, kind, next, ruleId] = match;
+      const line = sourceFile.getLineAndCharacterOfPosition(range.pos + match.index).line + 1 + (next ? 1 : 0);
+      markers.push({ kind: kind === 'expect' ? 'expect' : 'clean', ruleId, project, file, line });
+    }
   }
   return markers;
+}
+
+function readMarkers(project: string): Marker[] {
+  const projectDir = path.join(CASES_DIR, project);
+  return sourceFiles(projectDir, PERF_SOURCE_EXTENSION).flatMap((file) => {
+    const text = fs.readFileSync(path.join(projectDir, file), 'utf8');
+    if (SOURCE_EXTENSION.test(file)) return markersInSource(project, file, text);
+    // Vue files are scanned but not parsed for comments, so a marker there would be silently dropped.
+    if (text.match(MARKER)) throw new Error(`Markers are only read from script files, not ${project}/${file}.`);
+    return [];
+  });
+}
+
+// Inventory and failure keys are locations, so a second marker of one rule at the same location would change
+// the scored case count without any inventory or failure change. Reject it instead.
+function assertUniqueMarkers(markers: Marker[]): void {
+  const seen = new Set<string>();
+  for (const { ruleId, project, file, line } of markers) {
+    const location = `${ruleId} ${project}/${file}:${line}`;
+    if (seen.has(location)) throw new Error(`Duplicate marker for ${location}.`);
+    seen.add(location);
+  }
 }
 
 interface CheckerReport {
@@ -390,6 +432,7 @@ async function main(argv: readonly string[]): Promise<number> {
     : manifest.rules;
   const projects = [...new Set(manifest.rules.flatMap((rule) => rule.projects))];
   const markers = projects.flatMap(readMarkers);
+  assertUniqueMarkers(markers);
   for (const marker of markers) {
     const owner = manifest.rules.find((rule) => rule.ruleId === marker.ruleId);
     if (!owner?.projects.includes(marker.project))
@@ -407,7 +450,7 @@ async function main(argv: readonly string[]): Promise<number> {
   const failing = results.filter((result) => result.missed.length || result.falsePositives.length);
   const failures = results.flatMap((result) => [
     ...result.missed.map((miss) => `MISS ${failureKey(result.ruleId, miss)}`),
-    ...result.falsePositives.map((fp) => `FP ${failureKey(result.ruleId, fp)}`),
+    ...result.falsePositives.map((falsePositive) => `FP ${failureKey(result.ruleId, falsePositive)}`),
   ]);
   const unexpected = known ? failures.filter((failure) => !known.has(failure)) : failures;
   const evaluated = new Set(rules.map((rule) => rule.ruleId));
@@ -459,9 +502,9 @@ async function main(argv: readonly string[]): Promise<number> {
         const failure = `MISS ${failureKey(result.ruleId, miss)}`;
         console.log(`${failure}${mark(failure)}`);
       }
-      for (const fp of result.falsePositives) {
-        const failure = `FP ${failureKey(result.ruleId, fp)}`;
-        console.log(`${failure}${mark(failure)} ${fp.message ?? ''}`.trimEnd());
+      for (const falsePositive of result.falsePositives) {
+        const failure = `FP ${failureKey(result.ruleId, falsePositive)}`;
+        console.log(`${failure}${mark(failure)} ${falsePositive.message ?? ''}`.trimEnd());
       }
     }
     for (const failure of fixed) console.log(`FIXED ${failure}: remove it from ${options.expectedPath}.`);
@@ -496,4 +539,4 @@ if (process.argv[1] && path.resolve(process.argv[1]) === import.meta.filename) {
     },
   );
 }
-export { main };
+export { assertUniqueMarkers, main, markersInSource };

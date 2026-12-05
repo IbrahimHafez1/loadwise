@@ -1,0 +1,50 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+
+import { assertUniqueMarkers, markersInSource } from '../../bench/detection/runner.js';
+
+const locations = (project: string, file: string, source: string) =>
+  markersInSource(project, file, source).map(({ kind, ruleId, line }) => `${kind} ${ruleId}:${line}`);
+
+test('detection markers count only inside comments', () => {
+  const source = [
+    "const label = '// expect: sync-fs-in-handler';",
+    'const note = `clean-next: sync-fs-in-handler`;',
+    'fs.readFileSync(file); // expect: sync-fs-in-handler',
+    '/* clean-next: sync-fs-in-handler */',
+    'fs.existsSync(file);',
+  ].join('\n');
+
+  assert.deepEqual(locations('demo', 'handler.ts', source), [
+    'expect sync-fs-in-handler:3',
+    'clean sync-fs-in-handler:5',
+  ]);
+});
+
+test('detection markers in JSX text are not cases, but JSX comments are', () => {
+  const source = [
+    'export const View = () => (',
+    '  <div>',
+    '    expect: jsx-rule',
+    '    {/* expect-next: jsx-rule */}',
+    '    <img src="a.png" />',
+    '  </div>',
+    ');',
+  ].join('\n');
+
+  assert.deepEqual(locations('demo', 'view.tsx', source), ['expect jsx-rule:5']);
+});
+
+test('a duplicate detection marker for the same rule and location is rejected', () => {
+  const source = ['// expect-next: sync-fs-in-handler', 'fs.readFileSync(file); // expect: sync-fs-in-handler'].join(
+    '\n',
+  );
+
+  assert.throws(
+    () => assertUniqueMarkers(markersInSource('demo', 'handler.ts', source)),
+    /Duplicate marker for sync-fs-in-handler demo\/handler\.ts:2\./,
+  );
+  assert.doesNotThrow(() =>
+    assertUniqueMarkers(markersInSource('demo', 'handler.ts', '// expect-next: rule-a expect-next: rule-b\nwork();')),
+  );
+});
