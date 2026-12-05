@@ -142,41 +142,77 @@ function compileSequence(nodes: readonly GlobNode[], next: number, states: GlobS
   return start;
 }
 
-// A compiled pattern. Matching simulates every position of the pattern at once (a Thompson automaton), so its time is
+// A set of automaton states reached after some prefix of the path, with its transitions as they are first needed.
+type GlobStep = { states: readonly number[]; accepting: boolean; next: Map<string, GlobStep> };
+
+// Paths share few distinct characters and state sets, so a few hundred cached steps cover a scan. Past this many,
+// new steps are still computed but no longer cached, which bounds memory for a pattern with a large state space.
+const MAX_CACHED_STEPS = 512;
+
+// A compiled pattern. Matching follows every position of the pattern at once (a Thompson automaton), so its time is
 // linear in the path for any pattern: a regular expression of several `*` backtracks polynomially on a near miss,
-// and config ignores, workspace lists and tool configs from a scanned repository all supply patterns.
+// and config ignores, workspace lists and tool configs from a scanned repository all supply patterns. Each set of
+// positions and its transitions are cached as they are met (a lazily built DFA), so a repeated match costs about one
+// map lookup per character.
 class GlobPattern {
   private readonly states: GlobState[] = [{ next: [] }];
-  private readonly start: number;
+  // For each state, the reading states and the accepting state reachable from it without reading a character.
+  private readonly closures: number[][];
+  private readonly steps = new Map<string, GlobStep>();
+  private readonly initial: GlobStep;
 
   constructor(nodes: readonly GlobNode[]) {
-    this.start = compileSequence(nodes, 0, this.states);
+    const start = compileSequence(nodes, 0, this.states);
+    this.closures = this.states.map((_, state) => this.closure(state));
+    this.initial = this.step(this.closures[start]);
   }
 
   test(text: string): boolean {
-    let current = this.closure([this.start]);
+    let current = this.initial;
     // Code units, as a regular expression without the unicode flag reads them.
-    for (let index = 0; index < text.length && current.size; index++) {
-      const following: number[] = [];
-      for (const state of current) {
-        const { accepts, next } = this.states[state];
-        if (accepts?.(text[index])) following.push(...next);
+    for (let index = 0; index < text.length && current.states.length; index++) {
+      const character = text[index];
+      let following = current.next.get(character);
+      if (!following) {
+        following = this.advance(current, character);
+        if (this.steps.size < MAX_CACHED_STEPS) current.next.set(character, following);
       }
-      current = this.closure(following);
+      current = following;
     }
-    return current.has(0);
+    return current.accepting;
   }
 
-  // The states reachable from `from` without reading a character.
-  private closure(from: readonly number[]): Set<number> {
+  private advance(current: GlobStep, character: string): GlobStep {
     const reached = new Set<number>();
-    const pending = [...from];
+    for (const state of current.states) {
+      const { accepts, next } = this.states[state];
+      if (!accepts?.(character)) continue;
+      for (const target of next) for (const closed of this.closures[target]) reached.add(closed);
+    }
+    return this.step([...reached].sort((left, right) => left - right));
+  }
+
+  private step(states: readonly number[]): GlobStep {
+    const key = states.join(',');
+    const cached = this.steps.get(key);
+    if (cached) return cached;
+    const created: GlobStep = { states, accepting: states.includes(0), next: new Map() };
+    if (this.steps.size < MAX_CACHED_STEPS) this.steps.set(key, created);
+    return created;
+  }
+
+  // The reading states and the accepting state reachable from `from` without reading a character.
+  private closure(from: number): number[] {
+    const reached = new Set<number>();
+    const pending = [from];
     for (let state = pending.pop(); state !== undefined; state = pending.pop()) {
       if (reached.has(state)) continue;
       reached.add(state);
       if (!this.states[state].accepts) pending.push(...this.states[state].next);
     }
-    return reached;
+    return [...reached]
+      .filter((state) => state === 0 || this.states[state].accepts)
+      .sort((left, right) => left - right);
   }
 }
 

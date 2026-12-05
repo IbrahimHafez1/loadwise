@@ -603,12 +603,14 @@ async function checkWithPillars({
       findingCount: collectCounts ? reportResult.findings.length : undefined,
     };
   }
+  const unexpected: unknown[] = [];
   const outputs = await Promise.all(
-    commands.map((command) => isolatedPillarOutput(jsonKeyByCommand[command], () => reportPillar(command))),
+    commands.map((command) => isolatedPillarOutput(jsonKeyByCommand[command], () => reportPillar(command), unexpected)),
   );
   const reports = Object.fromEntries(commands.map((command, index) => [jsonKeyByCommand[command], outputs[index]]));
   console.log(JSON.stringify(reports));
   notifyEditor(values.project ?? process.cwd());
+  if (unexpected.length) throw unexpected[0];
   return Math.max(...outputs.map(({ code }) => code));
 }
 

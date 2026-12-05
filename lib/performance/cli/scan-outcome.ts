@@ -5,6 +5,7 @@ import type { SourceCommand } from '../types/source-command.js';
 import type { PillarOutput } from './cli-types.js';
 import { errorMessage } from '../../shared/system/error-code.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
+import { isExpectedCliError } from '../../shared/system/sentry.js';
 
 interface SourceResultInput {
   result: ScanResult;
@@ -56,12 +57,18 @@ function reportSourceResult({
 }
 
 // The shared `check` pass prints one report per checker. A checker that fails while reporting reports an incomplete
-// scan on its own, so the reports of the checkers that finished are kept.
-async function isolatedPillarOutput(checker: string, produce: () => Promise<PillarOutput>): Promise<PillarOutput> {
+// scan on its own, so the reports of the checkers that finished are kept. An unexpected error is collected in
+// `unexpected` for the caller to rethrow once every report is printed, so it still reaches the CLI's crash reporting.
+async function isolatedPillarOutput(
+  checker: string,
+  produce: () => Promise<PillarOutput>,
+  unexpected: unknown[],
+): Promise<PillarOutput> {
   try {
     return await produce();
   } catch (error) {
-    console.error(terminalSafe(`The ${checker} checker failed: ${errorMessage(error)}`));
+    if (isExpectedCliError(error)) console.error(terminalSafe(`The ${checker} checker failed: ${errorMessage(error)}`));
+    else unexpected.push(error);
     return { code: invalidInputExitCode, stdout: '' };
   }
 }

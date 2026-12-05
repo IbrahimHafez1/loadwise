@@ -155,19 +155,35 @@ test('invalid contract output preserves a completed source report', (context) =>
 
 test('a checker that fails in the shared pass reports incomplete and keeps the others', async (context) => {
   const errors = context.mock.method(console, 'error', () => {});
+  const unexpected: unknown[] = [];
+  const bug = new TypeError('Cannot read properties of undefined');
   const outputs = await Promise.all([
-    isolatedPillarOutput('performance', async () => ({ code: 1, stdout: 'kept\n', findingCount: 1 })),
-    isolatedPillarOutput('security', async () => {
-      throw new Error('boom \u001b[2J');
-    }),
+    isolatedPillarOutput('performance', async () => ({ code: 1, stdout: 'kept\n', findingCount: 1 }), unexpected),
+    isolatedPillarOutput(
+      'security',
+      async () => {
+        throw new Error('ENOENT: no such file \u001b[2J');
+      },
+      unexpected,
+    ),
+    isolatedPillarOutput(
+      'accessibility',
+      async () => {
+        throw bug;
+      },
+      unexpected,
+    ),
   ]);
   assert.deepEqual(outputs, [
     { code: 1, stdout: 'kept\n', findingCount: 1 },
     { code: 2, stdout: '' },
+    { code: 2, stdout: '' },
   ]);
+  // An expected failure gets one line; a bug is left for the CLI's crash reporting with its stack.
   assert.equal(errors.mock.callCount(), 1);
-  assert.match(String(errors.mock.calls[0].arguments[0]), /^The security checker failed: boom /);
+  assert.match(String(errors.mock.calls[0].arguments[0]), /^The security checker failed: ENOENT: no such file /);
   assert.ok(!String(errors.mock.calls[0].arguments[0]).includes('\u001b'));
+  assert.deepEqual(unexpected, [bug]);
 });
 
 test('a failed security file scan in the shared pass is kept for the security report alone', async (context) => {
