@@ -467,6 +467,7 @@ function collectModuleUsage(sourceFile: SourceFile, file: string, resolve: Speci
         ? clause.elements.map((item) => (item.propertyName ?? item.name).text)
         : 'all';
     const to = resolveUsage(literal, names);
+    if (!to && !/^[./]/.test(literal.text)) usage.unresolved.push({ specifier: literal.text, names });
     if (!to || to === file) return;
     if (!clause) usage.reexports.push({ to, star: true });
     else if (ts.isNamespaceExport(clause)) usage.reexports.push({ to, namespace: clause.name.text });

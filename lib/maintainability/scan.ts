@@ -8,6 +8,7 @@ import { archivedCopies, sourceContext } from './analysis/snapshot-context.js';
 import { checkGraph } from './architecture/architecture.js';
 import { createEntryPoints } from './entry-points/entry-points.js';
 import { checkUnusedModules } from './unused/unused-modules.js';
+import { checkUnusedDependencies } from './unused/unused-dependencies.js';
 import { collectModuleUsage } from './unused/module-usage.js';
 import { checkPlacement } from './architecture/layout.js';
 import { nonJsLanguages, analyzePolyglot } from './polyglot.js';
@@ -255,7 +256,8 @@ async function scan(
   policy: MaintainabilityPolicy,
   { parallelFrom = PARALLEL_FROM_FILES, inScope, indexIdentifiers }: ScanOptions = {},
 ): Promise<SourceScan> {
-  const inventory = listFiles(root, policy.exclude, policy.isIgnored);
+  const coverage = { skippedLink: false };
+  const inventory = listFiles(root, policy.exclude, policy.isIgnored, undefined, coverage);
   const jsFiles = inventory.filter(isAnalyzableSource);
   const otherSources = inventory.filter(isOtherSource);
   const ignoredAllSources = detectIgnoredAllSources(root, policy, jsFiles, otherSources);
@@ -304,6 +306,15 @@ async function scan(
   const { isEntryPoint, isToolingFile, workspacePackages, isPrivateApplication, operatorScripts, siblingUsages } =
     createEntryPoints(root, inventory, jsFiles, fileFacts);
   const declarations = await declarationUsages(root, inventory, jsFiles, identifierIndex);
+  if (
+    !coverage.skippedLink &&
+    !inScope &&
+    !policy.isIgnored &&
+    !policy.exclude.length &&
+    jsFiles.length &&
+    !skippedFiles.length
+  )
+    findings.push(...checkUnusedDependencies(root, { inventory, usages, declarations }));
   for (const finding of checkUnusedModules({
     files: jsFiles,
     usages,
