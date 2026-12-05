@@ -1,20 +1,35 @@
-// Gives each pull request exactly one automatic AI review. The reviewers' own auto reviews are off; this script
-// asks one reviewer at a time (the first one rotates with the PR number) and asks the next only when the previous
-// one failed, hit a quota or posted nothing in time. See CONTRIBUTING.md, "Automatic AI review".
+// Gives each pushed head commit of a pull request one automatic AI review. The reviewers' own auto reviews are off;
+// this script asks one reviewer at a time (the first one rotates with the PR number, and reviewers that failed on the
+// previous commit go last) and asks the next only when the previous one failed, hit a quota or posted nothing in time. See CONTRIBUTING.md, "Automatic AI review".
 //
 // To add a reviewer, append an entry to REVIEWERS. To switch one off, set `enabled: false`.
+import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
 export const MARKER_PREFIX = '<!-- ai-review-rotation:v1 ';
 const MARKER_SUFFIX = ' -->';
 const DEFAULT_TIMEOUT_MINUTES = 15;
 const TOTAL_BUDGET_MINUTES = 90;
-const POLL_INTERVAL_SECONDS = 30;
+// Each poll makes four or more REST calls; a slower poll keeps several waiting PRs inside GITHUB_TOKEN's hourly limit.
+const POLL_INTERVAL_SECONDS = 60;
+// Wait before the first request so a quick follow-up push supersedes this run before it spends a reviewer's quota.
+const SETTLE_SECONDS = 75;
+// Outcomes of the previous commit's rotation that suggest a reviewer is out of quota or unavailable for now.
+const CARRIED_OUTCOMES = new Set(['failed', 'timeout']);
 // A reviewer's own notices sit at the top of its comment; later text can quote reviewed code.
 const NOTICE_HEAD_LENGTH = 800;
 // Absorbs clock differences between the runner and GitHub.
 const CLOCK_SLACK_MS = 60_000;
 const GITHUB_ACTIONS_LOGIN = 'github-actions[bot]';
+const SHORT_SHA_LENGTH = 7;
+const RETRY_HINT =
+  "To retry, re-run this workflow run from the Actions tab, or comment a reviewer's command (see CONTRIBUTING.md).";
+const OUTCOME_REASONS = {
+  failed: 'reported a limit or failure',
+  timeout: 'posted nothing in time',
+  untriggered: 'could not be asked',
+  superseded: 'overtaken by another review',
+};
 
 /**
  * Fields: `trigger` is a label (the reviewer's own auto review is gated on it) or a comment.
@@ -104,10 +119,22 @@ export function rotationOrder(prNumber, reviewers = REVIEWERS) {
   return [...enabled.slice(start), ...enabled.slice(0, start)];
 }
 
-/** The first reviewer in rotation order that has not been asked yet, or undefined once all were. */
-export function nextReviewer(prNumber, attempts, reviewers = REVIEWERS) {
+/**
+ * The first reviewer in rotation order that has not been asked yet, or undefined once all were. Reviewers in
+ * `askLast` keep their rotation order but come after every other one.
+ */
+export function nextReviewer(prNumber, attempts, reviewers = REVIEWERS, askLast = []) {
   const asked = new Set(attempts.map((attempt) => attempt.id));
-  return rotationOrder(prNumber, reviewers).find((reviewer) => !asked.has(reviewer.id));
+  const unasked = rotationOrder(prNumber, reviewers).filter((reviewer) => !asked.has(reviewer.id));
+  return unasked.find((reviewer) => !askLast.includes(reviewer.id)) ?? unasked[0];
+}
+
+/** Reviewers that failed or timed out in a stored rotation, to be asked last in the next one. */
+export function carriedAskLast(stored) {
+  const ids = (stored?.attempts ?? [])
+    .filter((attempt) => CARRIED_OUTCOMES.has(attempt.outcome))
+    .map((attempt) => attempt.id);
+  return [...new Set(ids)];
 }
 
 /** Drafts and bot-authored pull requests get no automatic review. */
@@ -166,13 +193,33 @@ export function parseState(commentBody) {
   return JSON.parse(commentBody.slice(start + MARKER_PREFIX.length, end));
 }
 
-function statusLine(state, reviewers) {
+/** One line for the PR comment and the job summary. */
+export function statusLine(state, reviewers = REVIEWERS) {
   const nameOf = (id) => reviewers.find((reviewer) => reviewer.id === id)?.name ?? id;
-  const last = state.attempts.at(-1);
-  if (state.status === 'running') return `AI review: waiting for ${nameOf(last.id)}.`;
-  if (state.status === 'reviewed') return `AI review: reviewed by ${nameOf(state.reviewedBy)}.`;
-  const tried = state.attempts.map((attempt) => nameOf(attempt.id)).join(', ');
-  return `AI review: no reviewer completed a review (tried ${tried || 'none'}). Comment a reviewer's command to retry.`;
+  const commit = `commit ${String(state.sha).slice(0, SHORT_SHA_LENGTH)}`;
+  if (state.status === 'duplicate')
+    return `AI review: ${commit} was already handled; this duplicate run posted nothing.`;
+  if (state.status === 'superseded') {
+    return `AI review: ${commit} is no longer the PR head; the run for the newer commit reviews it. Nothing posted.`;
+  }
+  if (state.status === 'running') {
+    const latest = state.attempts.at(-1);
+    return latest ? `AI review of ${commit}: waiting for ${nameOf(latest.id)}.` : `AI review of ${commit}: starting.`;
+  }
+  if (state.status === 'reviewed') return `AI review of ${commit}: reviewed by ${nameOf(state.reviewedBy)}.`;
+  const reasons = state.attempts
+    .map((attempt) => `${nameOf(attempt.id)} ${OUTCOME_REASONS[attempt.outcome] ?? 'did not finish'}`)
+    .join('; ');
+  const tried = reasons ? ` (${reasons})` : '';
+  if (state.status === 'deferred') {
+    return `AI review of ${commit} deferred: no reviewer was available${tried}. No review was completed. ${RETRY_HINT}`;
+  }
+  return `AI review of ${commit} failed: a reviewer could not be asked${tried}. See the workflow log. ${RETRY_HINT}`;
+}
+
+/** Only a workflow fault fails the job; a reviewer quota or timeout is a visible, non-failing deferral. */
+export function exitCodeFor(state) {
+  return state.status === 'exhausted' ? 1 : 0;
 }
 
 export function renderState(state, reviewers = REVIEWERS) {
@@ -226,6 +273,8 @@ export function createClient({ token, repository, fetchImplementation = fetch })
   };
 }
 
+class SupersededError extends Error {}
+
 async function trigger(triggerClient, number, reviewer) {
   if (reviewer.trigger.kind === 'comment') {
     await triggerClient.createComment(number, reviewer.trigger.body);
@@ -237,7 +286,11 @@ async function trigger(triggerClient, number, reviewer) {
 }
 
 /**
- * Drives one pull request to a single completed review, or to "all failed".
+ * Drives one head commit of a pull request to a single completed review, or to "deferred" (every reviewer was
+ * limited or silent) or "exhausted" (a reviewer could not be asked). The state comment is keyed by `headSha`: a new
+ * commit starts a new rotation, and a run for a commit that is no longer the PR head returns "superseded" without
+ * writing anything. A run for a commit already handled returns "duplicate", unless `retry` re-asks a deferred or
+ * exhausted one.
  * `client` reads and keeps the state comment; `triggerClient` adds labels and comments (the token that triggers
  * reviewers, see CONTRIBUTING.md). `now` and `sleep` are injectable for tests.
  */
@@ -245,109 +298,174 @@ export async function runRotation({
   client,
   triggerClient = client,
   prNumber,
+  headSha,
+  retry = false,
   reviewers = REVIEWERS,
   now = () => Date.now(),
   sleep = (milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)),
   log = () => {},
   pollIntervalSeconds = POLL_INTERVAL_SECONDS,
+  settleSeconds = SETTLE_SECONDS,
   totalBudgetMinutes = TOTAL_BUDGET_MINUTES,
 }) {
   const enabled = enabledReviewers(reviewers);
-  const comments = await client.listIssueComments(prNumber);
-  const stateComment = comments.find(
-    (comment) => comment.user?.login === GITHUB_ACTIONS_LOGIN && comment.body?.includes(MARKER_PREFIX),
-  );
-  let state = stateComment ? parseState(stateComment.body) : undefined;
-  let commentId = stateComment?.id;
-  if (state && state.status !== 'running') return state;
-  state ??= { startedAt: new Date(now()).toISOString(), status: 'running', attempts: [] };
+  if (enabled.length === 0) throw new Error('No AI reviewer is enabled in REVIEWERS.');
+  const reviewerOf = (attempt) => attempt && reviewers.find((candidate) => candidate.id === attempt.id);
 
-  async function save() {
-    const body = renderState(state, reviewers);
-    if (commentId) await client.updateComment(commentId, body);
-    else commentId = (await client.createComment(prNumber, body)).id;
-  }
-  async function finish(status, reviewedBy) {
-    state = { ...state, status, ...(reviewedBy ? { reviewedBy } : {}) };
-    await save();
-    return state;
+  // Every write first confirms this run's commit is still the PR head, so a superseded run never posts.
+  async function headPull() {
+    const pull = await client.getPull(prNumber);
+    if (pull.head.sha !== headSha) throw new SupersededError();
+    return pull;
   }
   async function releaseLabel(reviewer) {
-    if (reviewer.trigger.kind === 'label') await triggerClient.removeLabel(prNumber, reviewer.trigger.label);
+    if (reviewer?.trigger.kind !== 'label') return;
+    await headPull();
+    await triggerClient.removeLabel(prNumber, reviewer.trigger.label);
   }
 
-  const deadline = Date.parse(state.startedAt) + totalBudgetMinutes * 60_000;
-  for (;;) {
-    const pull = await client.getPull(prNumber);
-    const current = state.attempts.find((attempt) => !attempt.outcome);
-    const currentReviewer = current && reviewers.find((candidate) => candidate.id === current.id);
-    if (!isEligible(pull)) {
-      log(`PR ${prNumber} is no longer eligible; stopping.`);
-      // A label left behind would start the review on the next unrelated label event.
-      if (currentReviewer) await releaseLabel(currentReviewer);
+  async function rotate() {
+    await headPull();
+    const comments = await client.listIssueComments(prNumber);
+    const stateComment = comments.find(
+      (comment) => comment.user?.login === GITHUB_ACTIONS_LOGIN && comment.body?.includes(MARKER_PREFIX),
+    );
+    const stored = stateComment ? parseState(stateComment.body) : undefined;
+    const commentId = stateComment?.id;
+    // A rotation for this commit that began longer ago than the budget (a PR flipped back to draft and made ready
+    // much later, say) would only be marked deferred on resume; it starts again instead.
+    const staleRunning =
+      stored?.sha === headSha &&
+      stored.status === 'running' &&
+      now() >= Date.parse(stored.startedAt) + totalBudgetMinutes * 60_000;
+    if (stored?.sha === headSha && !staleRunning) {
+      if (stored.status === 'running') return drive(stored, commentId);
+      if (!retry || stored.status === 'reviewed') return { status: 'duplicate', sha: headSha, handled: stored.status };
+    }
+    if (!retry) {
+      // A newer push during the wait makes headPull throw, so that push's run asks the reviewer instead.
+      await sleep(settleSeconds * 1000);
+      await headPull();
+    }
+    if (stored?.status === 'running') {
+      // A cancelled run can leave its label behind; it would fire on an unrelated label event.
+      await releaseLabel(reviewerOf(stored.attempts.find((attempt) => !attempt.outcome)));
+    }
+    return drive(
+      {
+        sha: headSha,
+        startedAt: new Date(now()).toISOString(),
+        status: 'running',
+        attempts: [],
+        askLast: carriedAskLast(stored),
+      },
+      commentId,
+    );
+  }
+
+  async function drive(initialState, initialCommentId) {
+    let state = initialState;
+    let commentId = initialCommentId;
+    async function save() {
+      const body = renderState(state, reviewers);
+      await headPull();
+      if (commentId) await client.updateComment(commentId, body);
+      else commentId = (await client.createComment(prNumber, body)).id;
+    }
+    async function finish(status, reviewedBy) {
+      state = { ...state, status, ...(reviewedBy ? { reviewedBy } : {}) };
+      await save();
       return state;
     }
-    const evidence = {
-      issueComments: await client.listIssueComments(prNumber),
-      reviews: await client.listReviews(prNumber),
-      checkRuns: await client.listCheckRuns(pull.head.sha),
-    };
-    // Reviews from before this rotation began (a manual review of a draft, say) do not cover the PR as it is now.
-    const rotationStartMs = Date.parse(state.startedAt) - CLOCK_SLACK_MS;
+    // Deferred when every reviewer was limited or silent; exhausted (a workflow fault) when one could not be asked.
+    const endStatus = () =>
+      state.attempts.some((attempt) => attempt.outcome === 'untriggered') ? 'exhausted' : 'deferred';
 
-    // Never two: a completed review from any reviewer, including a manual request, ends the rotation.
-    const finished = enabled.find(
-      (reviewer) => reviewer.id !== current?.id && evaluateReviewer(reviewer, evidence, rotationStartMs) === 'success',
-    );
-    if (finished) {
-      if (current) {
-        current.outcome = 'superseded';
+    const deadline = Date.parse(state.startedAt) + totalBudgetMinutes * 60_000;
+    for (;;) {
+      const pull = await headPull();
+      const current = state.attempts.find((attempt) => !attempt.outcome);
+      const currentReviewer = reviewerOf(current);
+      if (!isEligible(pull)) {
+        log(`PR ${prNumber} is no longer eligible; stopping.`);
+        // A label left behind would start the review on the next unrelated label event.
         await releaseLabel(currentReviewer);
+        return state;
       }
-      return finish('reviewed', finished.id);
-    }
+      const evidence = {
+        issueComments: await client.listIssueComments(prNumber),
+        // A review of an earlier commit does not cover this one.
+        reviews: (await client.listReviews(prNumber)).filter(
+          (review) => !review.commit_id || review.commit_id === headSha,
+        ),
+        checkRuns: await client.listCheckRuns(headSha),
+      };
+      // Reviews from before this rotation began (a manual review of a draft, say) do not cover the PR as it is now.
+      const rotationStartMs = Date.parse(state.startedAt) - CLOCK_SLACK_MS;
 
-    if (current && !current.triggered) {
-      // The request never went out (the trigger call failed or the job stopped first): move on, do not wait it out.
-      current.outcome = 'untriggered';
-      log(`${currentReviewer.name} was never asked; moving on.`);
-      await releaseLabel(currentReviewer);
-      await save();
-    } else if (current) {
-      const reviewer = currentReviewer;
-      const verdict = evaluateReviewer(reviewer, evidence, Date.parse(current.since));
-      const timedOut = now() >= Date.parse(current.since) + CLOCK_SLACK_MS + reviewer.timeoutMinutes * 60_000;
-      if (verdict === 'success') {
-        current.outcome = 'success';
-        await releaseLabel(reviewer);
-        return finish('reviewed', reviewer.id);
+      // Never two: a completed review from any reviewer, including a manual request, ends the rotation.
+      const finished = enabled.find(
+        (reviewer) =>
+          reviewer.id !== current?.id && evaluateReviewer(reviewer, evidence, rotationStartMs) === 'success',
+      );
+      if (finished) {
+        if (current) {
+          current.outcome = 'superseded';
+          await releaseLabel(currentReviewer);
+        }
+        return finish('reviewed', finished.id);
       }
-      if (verdict === 'pending' && !timedOut && now() < deadline) {
-        await sleep(pollIntervalSeconds * 1000);
+
+      // An attempt resumed without `triggered` comes from a run cancelled around its trigger call, so the request may
+      // have gone out. It is waited out like a sent one: asking the next reviewer at once could post two reviews.
+      if (current) {
+        const reviewer = currentReviewer;
+        const verdict = evaluateReviewer(reviewer, evidence, Date.parse(current.since));
+        const timedOut = now() >= Date.parse(current.since) + CLOCK_SLACK_MS + reviewer.timeoutMinutes * 60_000;
+        if (verdict === 'success') {
+          current.outcome = 'success';
+          await releaseLabel(reviewer);
+          return finish('reviewed', reviewer.id);
+        }
+        if (verdict === 'pending' && !timedOut && now() < deadline) {
+          await sleep(pollIntervalSeconds * 1000);
+          continue;
+        }
+        current.outcome = verdict === 'failed' ? 'failed' : 'timeout';
+        log(`${reviewer.name} ${current.outcome}.`);
+        await releaseLabel(reviewer);
+        await save();
+      }
+
+      const next = nextReviewer(prNumber, state.attempts, reviewers, state.askLast);
+      if (!next || now() >= deadline) return finish(endStatus());
+      // Record the attempt before triggering, so a rerun never triggers the same reviewer twice.
+      const attempt = { id: next.id, since: new Date(now() - CLOCK_SLACK_MS).toISOString() };
+      state.attempts.push(attempt);
+      await save();
+      log(`Asking ${next.name}.`);
+      await headPull();
+      try {
+        await trigger(triggerClient, prNumber, next);
+      } catch (error) {
+        // The request is known not to have gone out, so the next pass asks the next reviewer without waiting.
+        log(`Asking ${next.name} failed: ${error.message}`);
+        attempt.outcome = 'untriggered';
+        await releaseLabel(next);
+        await save();
         continue;
       }
-      current.outcome = verdict === 'failed' ? 'failed' : 'timeout';
-      log(`${reviewer.name} ${current.outcome}.`);
-      await releaseLabel(reviewer);
+      attempt.triggered = true;
       await save();
     }
+  }
 
-    const next = nextReviewer(prNumber, state.attempts, reviewers);
-    if (!next || now() >= deadline) return finish('exhausted');
-    // Record the attempt before triggering, so a rerun never triggers the same reviewer twice.
-    const attempt = { id: next.id, since: new Date(now() - CLOCK_SLACK_MS).toISOString() };
-    state.attempts.push(attempt);
-    await save();
-    log(`Asking ${next.name}.`);
-    try {
-      await trigger(triggerClient, prNumber, next);
-    } catch (error) {
-      // Left untriggered, the next pass records it and asks the next reviewer.
-      log(`Asking ${next.name} failed: ${error.message}`);
-      continue;
-    }
-    attempt.triggered = true;
-    await save();
+  try {
+    return await rotate();
+  } catch (error) {
+    if (!(error instanceof SupersededError)) throw error;
+    log(`Commit ${headSha} is no longer the head of PR ${prNumber}; stopping without posting.`);
+    return { status: 'superseded', sha: headSha };
   }
 }
 
@@ -356,6 +474,8 @@ async function main() {
   const client = createClient({ token: process.env.GITHUB_TOKEN, repository });
   const prNumber = Number(process.env.REVIEW_PR_NUMBER);
   if (!Number.isSafeInteger(prNumber) || prNumber < 1) throw new Error('A valid REVIEW_PR_NUMBER is required.');
+  const headSha = process.env.REVIEW_HEAD_SHA;
+  if (!/^[0-9a-f]{40}$/.test(headSha ?? '')) throw new Error('A valid REVIEW_HEAD_SHA is required.');
   const pull = await client.getPull(prNumber);
   if (pull.head.repo?.full_name !== repository || !isEligible(pull)) return;
   // A personal or app token makes triggers come from a real user, which reviewers that ignore bots require.
@@ -365,9 +485,15 @@ async function main() {
     client,
     triggerClient,
     prNumber,
+    headSha,
+    // A manual re-run of a deferred or failed rotation asks the reviewers again.
+    retry: Number(process.env.GITHUB_RUN_ATTEMPT) > 1,
     log: (message) => console.log(message),
   });
-  if (state.status === 'exhausted') process.exitCode = 1;
+  const summary = statusLine(state);
+  console.log(summary);
+  if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${summary}\n`);
+  process.exitCode = exitCodeFor(state);
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) await main();

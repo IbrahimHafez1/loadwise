@@ -289,7 +289,7 @@ test('weighted CI shards keep each suite in one shard and spread the slow suites
   const shardCount = 4;
   const assignments = new Map<string, number>();
   for (let index = 1; index <= shardCount; index++) {
-    // A subset reaches the same assignment as the full list, so only the selected files need to exist.
+    // Explicit files skip discovery, so only these need to exist; all weighted suites are among them.
     const run = runTests(`--ci-shard=${index}/${shardCount}`, ...suites.map(({ file }) => file));
     assert.ifError(run.error);
     assert.equal(run.status, 0, run.stderr);
@@ -304,6 +304,28 @@ test('weighted CI shards keep each suite in one shard and spread the slow suites
   for (const name of slowNames) loads[(assignments.get(name) ?? 0) - 1] += slowSuiteWeights[name];
   const largestWeight = Math.max(...Object.values(slowSuiteWeights));
   assert.ok(Math.max(...loads) - Math.min(...loads) <= largestWeight, `slow suite loads ${loads.join(', ')}`);
+});
+
+test('a comma shard list runs the union of those shards once, in one process', (context) => {
+  const { fixtures, runTests } = runnerFixture(context);
+  const ranNames = (...args: string[]) => {
+    const run = runTests(...args);
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    return Array.from(run.stdout.matchAll(/^ok \d+ - (linked runner fixture \d+)$/gm), (match) => match[1]);
+  };
+  const combined = ranNames('--ci-shard=1,3/4');
+  const separate = [...ranNames('--ci-shard=1/4'), ...ranNames('--ci-shard=3/4')];
+  assert.deepEqual([...combined].sort(), [...separate].sort());
+  assert.equal(new Set(combined).size, combined.length, 'a suite ran twice');
+  const rest = [...ranNames('--ci-shard=2,4/4'), ...combined];
+  assert.deepEqual(rest.sort(), fixtures.map(({ name }) => name).sort());
+
+  for (const option of ['--ci-shard=1,5/4', '--ci-shard=1,/4', '--ci-shard=,1/4']) {
+    const invalid = runTests(option);
+    assert.equal(invalid.status, 1, option);
+    assert.match(invalid.stderr, /Expected --ci-shard/, option);
+  }
 });
 
 test('glob matcher handles nested brace alternatives, flat braces, and unmatched braces', () => {

@@ -6,17 +6,21 @@ import {
   REVIEWERS,
   enabledReviewers,
   evaluateReviewer,
+  exitCodeFor,
   isEligible,
   nextReviewer,
   parseState,
   renderState,
   rotationOrder,
   runRotation,
+  statusLine,
 } from './ai-review-rotation.mjs';
 
 const workflow = fs.readFileSync(new URL('../workflows/ai-review-rotation.yml', import.meta.url), 'utf8');
 const ids = (reviewers) => reviewers.map((reviewer) => reviewer.id);
 const START = Date.parse('2026-12-05T10:00:00Z');
+const SHA = 'a'.repeat(40);
+const NEXT_SHA = 'b'.repeat(40);
 
 const emptyEvidence = () => ({ issueComments: [], reviews: [], checkRuns: [] });
 const botComment = (login, body, at) => ({ user: { login }, body, created_at: at, updated_at: at });
@@ -173,10 +177,15 @@ test('evidence from before the request, or from other authors, is ignored', () =
 });
 
 test('the state comment round-trips', () => {
-  const state = { startedAt: isoAfter(0), status: 'running', attempts: [{ id: 'qodo', since: isoAfter(0) }] };
+  const state = {
+    sha: SHA,
+    startedAt: isoAfter(0),
+    status: 'running',
+    attempts: [{ id: 'qodo', since: isoAfter(0) }],
+  };
   const body = renderState(state);
   assert.match(body, /^<!-- ai-review-rotation:v1 /);
-  assert.match(body, /waiting for Qodo/);
+  assert.match(body, /of commit aaaaaaa: waiting for Qodo/);
   assert.deepEqual(parseState(body), state);
 });
 
@@ -188,9 +197,16 @@ function simulate({
   manualReview,
   failingTriggers = [],
   pullCreatedAtMs = -60_000,
+  headAt = () => SHA,
+  extraReviews = [],
+  failingReads = false,
 }) {
   let clock = START;
+  let pullCalls = 0;
   const requested = [];
+  // Every write with the PR head at that moment, to prove a superseded run writes nothing.
+  const writes = [];
+  const record = (kind) => writes.push({ kind, head: headAt(clock, pullCalls) });
   const labels = new Set();
   const comments = [...existing];
   let nextId = 100;
@@ -223,6 +239,7 @@ function simulate({
         submitted_at: new Date(manualReview.submittedAtMs ?? clock).toISOString(),
       });
     }
+    evidence.reviews.push(...extraReviews);
     evidence.issueComments.push(...comments);
     return evidence;
   };
@@ -231,54 +248,71 @@ function simulate({
     requested.push({ id: reviewerId, at: clock });
   };
   const client = {
-    getPull: async () => ({
-      state: 'open',
-      draft: false,
-      user: { login: 'author', type: 'User' },
-      head: { sha: 'abc' },
-      created_at: isoAfter(pullCreatedAtMs),
-    }),
+    getPull: async () => {
+      pullCalls += 1;
+      return {
+        state: 'open',
+        draft: false,
+        user: { login: 'author', type: 'User' },
+        head: { sha: headAt(clock, pullCalls) },
+        created_at: isoAfter(pullCreatedAtMs),
+      };
+    },
     listIssueComments: async () => comments,
-    listReviews: async () => evidenceNow().reviews,
+    listReviews: async () => {
+      if (failingReads) {
+        const error = new Error('GET /pulls/1/reviews failed with 502');
+        error.status = 502;
+        throw error;
+      }
+      return evidenceNow().reviews;
+    },
     listCheckRuns: async () => evidenceNow().checkRuns,
     createComment: async (_number, body) => {
+      record('createComment');
       const comment = { id: (nextId += 1), body, user: { login: 'github-actions[bot]' } };
       comments.push(comment);
       return comment;
     },
     updateComment: async (id, body) => {
+      record('updateComment');
       comments.find((comment) => comment.id === id).body = body;
     },
     addLabel: async (_number, label) => {
       labels.add(label);
     },
     removeLabel: async (_number, label) => {
+      record('removeLabel');
       labels.delete(label);
     },
   };
   const triggerClient = {
     ...client,
     createComment: async (_number, body) => {
+      record('trigger');
       stampTrigger(REVIEWERS.find((candidate) => candidate.trigger.body === body).id);
     },
     addLabel: async (_number, label) => {
+      record('trigger');
       labels.add(label);
       stampTrigger(REVIEWERS.find((candidate) => candidate.trigger.label === label).id);
     },
   };
   // Merge reviewer-produced comments into what listIssueComments returns.
   client.listIssueComments = async () => evidenceNow().issueComments;
-  const run = () =>
+  const run = ({ headSha = SHA, retry = false } = {}) =>
     runRotation({
       client,
       triggerClient,
       prNumber,
+      headSha,
+      retry,
       now: () => clock,
       sleep: async (milliseconds) => {
         clock += milliseconds;
       },
     });
-  return { run, requested, labels, comments, minutes: () => (clock - START) / 60_000 };
+  return { run, requested, labels, comments, writes, minutes: () => (clock - START) / 60_000 };
 }
 
 const succeeds = (id) => (minutes) => {
@@ -329,7 +363,7 @@ test('failures and a timeout fall through in order until one reviewer succeeds',
   assert.ok(world.minutes() >= 15 && world.minutes() < 40, `took ${world.minutes()} minutes`);
 });
 
-test('when every reviewer fails the rotation ends, asking each reviewer once', async () => {
+test('(e) when every reviewer is quota-limited the commit is deferred, not failed and not reviewed', async () => {
   const world = simulate({
     prNumber: 1200,
     behaviours: {
@@ -340,12 +374,22 @@ test('when every reviewer fails the rotation ends, asking each reviewer once', a
     },
   });
   const state = await world.run();
-  assert.equal(state.status, 'exhausted');
+  assert.equal(state.status, 'deferred');
+  assert.equal(state.reviewedBy, undefined);
+  assert.equal(exitCodeFor(state), 0);
   assert.equal(world.requested.length, 4);
-  assert.match(
-    world.comments.find((comment) => comment.body.includes('ai-review-rotation')).body,
-    /no reviewer completed a review/,
-  );
+  const stateComments = world.comments.filter((comment) => comment.body.includes('ai-review-rotation'));
+  assert.equal(stateComments.length, 1);
+  const visible = stateComments[0].body;
+  assert.match(visible, /deferred: no reviewer was available/);
+  assert.match(visible, /CodeRabbit reported a limit or failure; Qodo reported a limit or failure/);
+  assert.match(visible, /No review was completed\. To retry, re-run this workflow run/);
+  assert.doesNotMatch(visible, /reviewed by/);
+
+  // The documented retry path: a re-run of the workflow asks the reviewers again for the same commit.
+  const retried = await world.run({ retry: true });
+  assert.equal(retried.status, 'deferred');
+  assert.equal(world.requested.length, 8);
 });
 
 test('a manual review by another reviewer ends the rotation without asking a second one', async () => {
@@ -365,6 +409,7 @@ test('a manual review by another reviewer ends the rotation without asking a sec
 
 test('a rerun resumes the recorded attempt instead of triggering again', async () => {
   const state = {
+    sha: SHA,
     startedAt: isoAfter(0),
     status: 'running',
     attempts: [{ id: 'coderabbit', since: isoAfter(-60_000), triggered: true }],
@@ -382,6 +427,7 @@ test('a rerun resumes the recorded attempt instead of triggering again', async (
 
 test('a finished rotation is not run again', async () => {
   const state = {
+    sha: SHA,
     startedAt: isoAfter(0),
     status: 'reviewed',
     reviewedBy: 'qodo',
@@ -393,8 +439,9 @@ test('a finished rotation is not run again', async () => {
     existing: [{ id: 7, body: renderState(state), user: { login: 'github-actions[bot]' } }],
   });
   const result = await world.run();
-  assert.equal(result.status, 'reviewed');
+  assert.equal(result.status, 'duplicate');
   assert.equal(world.requested.length, 0);
+  assert.deepEqual(world.writes, []);
 });
 
 test('a review by another reviewer releases the pending reviewer label', async () => {
@@ -442,8 +489,31 @@ test('a trigger that fails is skipped and the next reviewer is asked', async () 
   assert.ok(world.minutes() < 15, 'a failed trigger must not wait out the timeout');
 });
 
-test('a rerun skips an attempt whose trigger never went out', async () => {
+test('a rerun waits out an attempt a cancelled run may have sent, so no second reviewer is asked', async () => {
   const state = {
+    sha: SHA,
+    startedAt: isoAfter(0),
+    status: 'running',
+    attempts: [{ id: 'qodo', since: isoAfter(-60_000) }],
+  };
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: succeeds('qodo'), cubic: succeeds('cubic') },
+    existing: [{ id: 7, body: renderState(state), user: { login: 'github-actions[bot]' } }],
+  });
+  // The cancelled run's trigger went out before it could record `triggered`.
+  world.requested.push({ id: 'qodo', at: START - 60_000 });
+  const result = await world.run();
+  assert.equal(result.reviewedBy, 'qodo');
+  assert.deepEqual(
+    world.requested.map((request) => request.id),
+    ['qodo'],
+  );
+});
+
+test('a resumed attempt that never went out times out before the next reviewer is asked', async () => {
+  const state = {
+    sha: SHA,
     startedAt: isoAfter(0),
     status: 'running',
     attempts: [{ id: 'qodo', since: isoAfter(-60_000) }],
@@ -454,8 +524,180 @@ test('a rerun skips an attempt whose trigger never went out', async () => {
     existing: [{ id: 7, body: renderState(state), user: { login: 'github-actions[bot]' } }],
   });
   const result = await world.run();
-  assert.equal(result.attempts[0].outcome, 'untriggered');
+  assert.equal(result.attempts[0].outcome, 'timeout');
   assert.equal(result.reviewedBy, 'cubic');
+  assert.equal(exitCodeFor(result), 0);
+});
+
+test('(a) the first push of a pull request gets a review keyed by its head commit', async () => {
+  const world = simulate({ prNumber: 1201, behaviours: { qodo: succeeds('qodo') } });
+  const state = await world.run();
+  assert.equal(state.sha, SHA);
+  assert.equal(state.status, 'reviewed');
+  assert.equal(exitCodeFor(state), 0);
+  assert.match(world.comments.at(-1).body, /AI review of commit aaaaaaa: reviewed by Qodo/);
+});
+
+test('(b) a push after a completed review gets a new review of the new commit', async () => {
+  const reviewed = {
+    sha: SHA,
+    startedAt: isoAfter(-30 * 60_000),
+    status: 'reviewed',
+    reviewedBy: 'qodo',
+    attempts: [{ id: 'qodo', since: isoAfter(-30 * 60_000), outcome: 'success', triggered: true }],
+  };
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: succeeds('qodo') },
+    headAt: () => NEXT_SHA,
+    existing: [{ id: 7, body: renderState(reviewed), user: { login: 'github-actions[bot]' } }],
+    // A late review of the earlier commit must not count for the new one.
+    extraReviews: [
+      { user: { login: 'cubic-dev-ai[bot]' }, state: 'COMMENTED', submitted_at: isoAfter(0), commit_id: SHA },
+    ],
+  });
+  const state = await world.run({ headSha: NEXT_SHA });
+  assert.equal(state.sha, NEXT_SHA);
+  assert.equal(state.reviewedBy, 'qodo');
+  assert.deepEqual(
+    world.requested.map((request) => request.id),
+    ['qodo'],
+  );
+  assert.equal(world.comments.length, 1, 'the state comment is reused, not duplicated');
+  assert.match(world.comments[0].body, /commit bbbbbbb: reviewed by Qodo/);
+});
+
+test('(c) duplicate events for one commit produce one review', async () => {
+  const world = simulate({ prNumber: 1201, behaviours: { qodo: succeeds('qodo') } });
+  const first = await world.run();
+  const writesAfterFirst = world.writes.length;
+  const second = await world.run();
+  const reopened = await world.run();
+  assert.equal(first.status, 'reviewed');
+  assert.equal(second.status, 'duplicate');
+  assert.equal(reopened.status, 'duplicate');
+  assert.equal(world.requested.length, 1);
+  assert.equal(world.writes.length, writesAfterFirst);
+  // A re-run never repeats a completed review.
+  assert.equal((await world.run({ retry: true })).status, 'duplicate');
+});
+
+test('(d) a run whose commit was superseded by a newer push posts nothing more', async () => {
+  const pushedAt = START + 5 * 60_000;
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: silent() },
+    headAt: (clock) => (clock < pushedAt ? SHA : NEXT_SHA),
+  });
+  const state = await world.run();
+  assert.equal(state.status, 'superseded');
+  assert.equal(exitCodeFor(state), 0);
+  assert.deepEqual(
+    world.writes.filter((write) => write.head !== SHA),
+    [],
+  );
+  assert.match(world.comments[0].body, /waiting for Qodo/);
+  assert.ok(world.labels.has('ai-review:qodo'), 'the label now belongs to the newer run');
+});
+
+test('(d) the head is re-checked right before each write, not only when polling', async () => {
+  // The head moves between the poll that started the pass and the first write (after the start and settle reads).
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: succeeds('qodo') },
+    headAt: (_clock, pullCalls) => (pullCalls <= 3 ? SHA : NEXT_SHA),
+  });
+  const state = await world.run();
+  assert.equal(state.status, 'superseded');
+  assert.deepEqual(world.writes, []);
+  assert.equal(world.requested.length, 0);
+});
+
+test('(f) a GitHub API error fails the run instead of reporting a deferral', async () => {
+  const world = simulate({ prNumber: 1201, behaviours: {}, failingReads: true });
+  await assert.rejects(world.run(), /failed with 502/);
+  assert.equal(exitCodeFor({ status: 'exhausted' }), 1);
+});
+
+test('a reviewer that could not be asked at all is a workflow fault', async () => {
+  const world = simulate({
+    prNumber: 1200,
+    behaviours: { qodo: rateLimited('qodo'), cubic: rateLimited('cubic'), sourcery: rateLimited('sourcery') },
+    failingTriggers: ['coderabbit'],
+  });
+  const state = await world.run();
+  assert.equal(state.status, 'exhausted');
+  assert.equal(exitCodeFor(state), 1);
+  assert.match(world.comments.at(-1).body, /failed: a reviewer could not be asked \(CodeRabbit could not be asked/);
+});
+
+test('no enabled reviewer is a configuration fault', async () => {
+  await assert.rejects(
+    runRotation({ client: {}, prNumber: 1200, headSha: SHA, reviewers: [] }),
+    /No AI reviewer is enabled/,
+  );
+});
+
+test('a second push during the settle delay costs no reviewer request', async () => {
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: succeeds('qodo') },
+    headAt: (clock) => (clock < START + 30_000 ? SHA : NEXT_SHA),
+  });
+  const state = await world.run();
+  assert.equal(state.status, 'superseded');
+  assert.equal(exitCodeFor(state), 0);
+  assert.deepEqual(world.writes, []);
+  assert.equal(world.requested.length, 0);
+});
+
+test('reviewers that failed or timed out on the previous commit are asked last', async () => {
+  const previous = {
+    sha: SHA,
+    startedAt: isoAfter(-60 * 60_000),
+    status: 'reviewed',
+    reviewedBy: 'sourcery',
+    attempts: [
+      { id: 'qodo', since: isoAfter(-60 * 60_000), triggered: true, outcome: 'failed' },
+      { id: 'cubic', since: isoAfter(-55 * 60_000), triggered: true, outcome: 'timeout' },
+      { id: 'sourcery', since: isoAfter(-40 * 60_000), triggered: true, outcome: 'success' },
+    ],
+  };
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { sourcery: rateLimited('sourcery'), coderabbit: rateLimited('coderabbit'), qodo: succeeds('qodo') },
+    headAt: () => NEXT_SHA,
+    existing: [{ id: 7, body: renderState(previous), user: { login: 'github-actions[bot]' } }],
+  });
+  const state = await world.run({ headSha: NEXT_SHA });
+  assert.deepEqual(
+    world.requested.map((request) => request.id),
+    ['sourcery', 'coderabbit', 'qodo'],
+  );
+  assert.equal(state.reviewedBy, 'qodo');
+  assert.deepEqual(nextReviewer(1201, [], REVIEWERS, ['qodo', 'cubic', 'sourcery', 'coderabbit']).id, 'qodo');
+});
+
+test('a running rotation older than the time budget starts again instead of being deferred', async () => {
+  const stale = {
+    sha: SHA,
+    startedAt: isoAfter(-120 * 60_000),
+    status: 'running',
+    attempts: [{ id: 'qodo', since: isoAfter(-120 * 60_000), triggered: true }],
+  };
+  const world = simulate({
+    prNumber: 1201,
+    behaviours: { qodo: succeeds('qodo') },
+    existing: [{ id: 7, body: renderState(stale), user: { login: 'github-actions[bot]' } }],
+  });
+  const state = await world.run();
+  assert.equal(state.status, 'reviewed');
+  assert.equal(state.reviewedBy, 'qodo');
+  assert.equal(Date.parse(state.startedAt) >= START, true);
+});
+
+test('a running state with no attempt yet still renders', () => {
+  assert.match(statusLine({ sha: SHA, status: 'running', attempts: [] }), /commit aaaaaaa: starting\./);
 });
 
 test('the workflow keeps the security-sensitive shape', () => {
@@ -469,6 +711,8 @@ test('the workflow keeps the security-sensitive shape', () => {
     workflow,
     /group: ai-review-rotation-\$\{\{ github\.event\.workflow_run\.pull_requests\[0\]\.number \}\}/,
   );
+  assert.match(workflow, /cancel-in-progress: true/);
+  assert.match(workflow, /REVIEW_HEAD_SHA: \$\{\{ github\.event\.workflow_run\.head_sha \}\}/);
   assert.match(workflow, /actions\/checkout@[0-9a-f]{40} # v/);
   assert.match(workflow, /workflow_run\.event == 'pull_request'/);
 });
