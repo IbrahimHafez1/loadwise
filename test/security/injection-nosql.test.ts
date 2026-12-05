@@ -57,6 +57,71 @@ test('known operator positions distinguish an element query from an equality val
   ]);
 });
 
+test('a completed Joi or Zod string check narrows the same destructured binding at a Mongo filter', () => {
+  const files = {
+    ...packages,
+    ...stubs.schemas,
+    'node_modules/zod/index.d.ts': 'export declare const z: any, coerce: any;',
+    'validation.ts': [
+      "import Joi from 'joi';",
+      "import { z, coerce as convert } from 'zod';",
+      'export const CoercingSchema = z.object({ username: convert.string() });',
+      'export const JoiSchema = Joi.object({ username: Joi.string().min(3).max(30).required(), label: Joi.string() });',
+      'export const ZodSchema = z.object({ username: z.string().min(3), label: z.string() });',
+      'export const OpenSchema = Joi.object({ username: Joi.any() });',
+    ].join('\n'),
+  };
+  function findings(validation: string, filter = 'User.findOne({ username });', declaration = 'const') {
+    const source =
+      "import { JoiSchema, ZodSchema, OpenSchema, CoercingSchema } from './validation';\n" +
+      route(`${declaration} { username, label } = req.body;`, validation, filter).replace(
+        "app.post('/login',",
+        "app.post('/login', async",
+      );
+    return nosqlLines(source, files);
+  }
+  assert.deepEqual(
+    findings(
+      'await JoiSchema.validateAsync({ username, label });',
+      'try { const user = await User.findOne({ username }); } catch {}',
+    ),
+    [],
+  );
+  assert.deepEqual(findings('ZodSchema.parse({ username, label });'), []);
+  assert.deepEqual(findings('await ZodSchema.parseAsync({ username, label });'), []);
+  const withEscapedImport = {
+    ...files,
+    'retained.ts': "import { ZodSchema as renamed } from './validation'; export const retained = [renamed];",
+  };
+  const routes =
+    "import { JoiSchema, ZodSchema } from './validation';\n" +
+    route(
+      'const { username, label } = req.body;',
+      'ZodSchema.parse({ username, label });',
+      'User.findOne({ username });',
+      'await JoiSchema.validateAsync({ username, label });',
+      'User.findOne({ username });',
+    ).replace("app.post('/login',", "app.post('/login', async");
+  assert.equal(nosqlLines(routes, withEscapedImport).length, 1);
+  for (const validation of [
+    'JoiSchema.validateAsync({ username, label });',
+    'JoiSchema.validate({ username, label });',
+    'await JoiSchema.validateAsync({ username, label }, options);',
+    'await OpenSchema.validateAsync({ username });',
+    'CoercingSchema.parse({ username });',
+    'await JoiSchema.validateAsync({ username: label, label });',
+    'await JoiSchema.validateAsync({ username, label: normalize(label) });',
+    'const retained = JoiSchema; await JoiSchema.validateAsync({ username, label });',
+    'const retained = { JoiSchema }; await JoiSchema.validateAsync({ username, label });',
+    'const alias = JoiSchema; retain(JoiSchema); await alias.validateAsync({ username, label });',
+    'try { await JoiSchema.validateAsync({ username, label }); } catch {}',
+  ]) {
+    assert.equal(findings(validation).length, 1, validation);
+  }
+  assert.equal(findings('await JoiSchema.validateAsync({ username });', 'User.findOne({ label });').length, 1);
+  assert.equal(findings('await JoiSchema.validateAsync({ username, label });', undefined, 'let').length, 1);
+});
+
 test('body and query values used as filter values, whole filters and $match stages are reported', () => {
   const source = route(
     'User.findOne({ email: req.body.email, password: req.body.password });',
