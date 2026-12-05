@@ -5,12 +5,13 @@ import test from 'node:test';
 import { tempDirectory } from '../../shared/temp-project.js';
 import { checkTsconfigStrictness } from '../../../lib/maintainability/quality/tsconfig-strict.js';
 import type { TestContext } from 'node:test';
+import type { Finding } from '../../../lib/shared/types.js';
 
 const TYPESCRIPT_5 = JSON.stringify({ devDependencies: { typescript: '^5.4.0' } });
 const TYPESCRIPT_6 = JSON.stringify({ devDependencies: { typescript: '^6.0.0' } });
 
 // Each fixture is its own repository, so the TypeScript lookup never climbs into the temp folder.
-function findings(context: TestContext, files: Record<string, string>, scanRoot = ''): string[] {
+function scan(context: TestContext, files: Record<string, string>, scanRoot = ''): Finding[] {
   const root = tempDirectory(context, 'tsconfig-strict-family-');
   fs.mkdirSync(path.join(root, '.git'));
   for (const [file, text] of Object.entries(files)) {
@@ -20,9 +21,15 @@ function findings(context: TestContext, files: Record<string, string>, scanRoot 
   const configs = Object.keys(files)
     .filter((file) => file.endsWith('.json') && !file.endsWith('package.json') && file.startsWith(scanRoot))
     .map((file) => path.posix.relative(scanRoot, file));
-  return checkTsconfigStrictness(path.join(root, scanRoot), configs).map(
-    (finding) => `${finding.file}:${finding.line}`,
-  );
+  return checkTsconfigStrictness(path.join(root, scanRoot), configs);
+}
+
+function findings(context: TestContext, files: Record<string, string>, scanRoot = ''): string[] {
+  return scan(context, files, scanRoot).map((finding) => `${finding.file}:${finding.line}`);
+}
+
+function messages(context: TestContext, files: Record<string, string>, scanRoot = ''): string[] {
+  return scan(context, files, scanRoot).map((finding) => `${finding.file}: ${finding.message}`);
 }
 
 test('tsconfig-strict-disabled flags a strict-family flag turned back off under strict mode', (context) => {
@@ -136,18 +143,81 @@ test('tsconfig-strict-disabled skips bases, solution configs and explicit per-fl
   assert.deepEqual(found, []);
 });
 
-test('tsconfig-strict-disabled names the checks still off when strict false keeps the main two on', (context) => {
-  const root = tempDirectory(context, 'tsconfig-strict-partial-');
-  fs.mkdirSync(path.join(root, '.git'));
-  fs.writeFileSync(path.join(root, 'base.json'), '{ "compilerOptions": { "noImplicitAny": true } }');
-  fs.writeFileSync(
-    path.join(root, 'tsconfig.json'),
-    '{ "extends": "./base.json", "compilerOptions": { "strict": false, "strictNullChecks": true } }',
+test('tsconfig-strict-disabled explains only the checks that are actually off', (context) => {
+  const found = messages(context, {
+    'package.json': TYPESCRIPT_5,
+    'loose/tsconfig.json': '{ "compilerOptions": { "strict": false } }',
+    'base/base.json': '{ "compilerOptions": { "noImplicitAny": true } }',
+    'base/tsconfig.json':
+      '{ "extends": "./base.json", "compilerOptions": { "strict": false, "strictNullChecks": true } }',
+    'nulls/tsconfig.json': '{ "compilerOptions": { "strict": true, "strictNullChecks": false } }',
+    'missing/tsconfig.json': '{ "compilerOptions": { "noImplicitAny": true } }',
+    'family/tsconfig.json': '{ "compilerOptions": { "strict": true, "strictBindCallApply": false } }',
+  });
+  const advice = 'or turn it on in steps by fixing the errors per flag.';
+  assert.deepEqual(found.sort(), [
+    'base/tsconfig.json: This tsconfig turns off strict type checking, so callbacks with incompatible parameter types pass the compiler; `bind`, `call` and `apply` accept arguments of the wrong type; a `this` with an implicit `any` type passes unchecked; catch clause variables are typed `any` instead of `unknown`; results of built-in iterators are typed `any` instead of `undefined`. Enable `"strict": true`, ' +
+      advice,
+    'family/tsconfig.json: This tsconfig enables strict mode but turns `strictBindCallApply` back off, so `bind`, `call` and `apply` accept arguments of the wrong type. Remove the override, or fix the errors it hides.',
+    'loose/tsconfig.json: This tsconfig turns off strict type checking, so null and undefined values and implicit `any` types pass the compiler and fail at runtime. Enable `"strict": true`, ' +
+      advice,
+    'missing/tsconfig.json: This tsconfig never sets `strict`, and TypeScript before 6.0 leaves it off by default, so null and undefined values pass the compiler and fail at runtime. Add `"strict": true`, ' +
+      advice,
+    'nulls/tsconfig.json: This tsconfig turns off strict type checking, so null and undefined values pass the compiler and fail at runtime. Enable `"strict": true`, ' +
+      advice,
+  ]);
+});
+
+test('tsconfig-strict-disabled reports a strict-family opt-out inherited from a base it does not scan', (context) => {
+  const found = messages(context, {
+    'a/base.json': '{ "compilerOptions": { "strict": true, "noImplicitThis": false } }',
+    'a/tsconfig.json': '{ "extends": "./base.json", "include": ["src"] }',
+    // Strict from one base and the opt-out from another add up to the same effective setting.
+    'b/strict.json': '{ "compilerOptions": { "strict": true } }',
+    'b/loose-this.json': '{ "compilerOptions": { "noImplicitThis": false } }',
+    'b/tsconfig.json': '{ "extends": ["./strict.json", "./loose-this.json"] }',
+    // A scanned base with the opt-out reports it once; its child stays quiet.
+    'c/tsconfig.base.json': '{ "compilerOptions": { "strict": true, "noImplicitThis": false } }',
+    'c/tsconfig.json': '{ "extends": "./tsconfig.base.json", "include": ["src"] }',
+    // A child turning the flag back on is not reported.
+    'd/base.json': '{ "compilerOptions": { "strict": true, "noImplicitThis": false } }',
+    'd/tsconfig.json': '{ "extends": "./base.json", "compilerOptions": { "noImplicitThis": true } }',
+  });
+  const inherited =
+    'This tsconfig enables strict mode but inherits `"noImplicitThis": false` through `extends`, so a `this` with an implicit `any` type passes unchecked. Set `"noImplicitThis": true`, or fix the errors it hides.';
+  assert.deepEqual(found.sort(), [
+    `a/tsconfig.json: ${inherited}`,
+    `b/tsconfig.json: ${inherited}`,
+    'c/tsconfig.base.json: This tsconfig enables strict mode but turns `noImplicitThis` back off, so a `this` with an implicit `any` type passes unchecked. Remove the override, or fix the errors it hides.',
+  ]);
+});
+
+test('tsconfig-strict-disabled follows a relative extends out of a scanned workspace package', (context) => {
+  const found = findings(
+    context,
+    {
+      'package.json': TYPESCRIPT_5,
+      'tsconfig.base.json': '{ "compilerOptions": { "strict": true } }',
+      'packages/a/tsconfig.json':
+        '{ "extends": "../../tsconfig.base.json",\n "compilerOptions": { "strictFunctionTypes": false } }',
+      'packages/b/tsconfig.json': '{ "extends": "../../tsconfig.base.json", "compilerOptions": {} }',
+    },
+    'packages',
   );
-  fs.writeFileSync(path.join(root, 'tsconfig.loose.json'), '{ "compilerOptions": { "strict": false } }');
-  const [partial, loose] = checkTsconfigStrictness(root, ['tsconfig.json', 'tsconfig.loose.json']);
-  assert.equal(partial?.file, 'tsconfig.json');
-  assert.match(partial.message, /^This tsconfig turns off strict mode while keeping `strictNullChecks`/);
-  assert.equal(loose?.file, 'tsconfig.loose.json');
-  assert.match(loose.message, /^This tsconfig turns off strict type checking, so null and undefined/);
+  assert.deepEqual(found, ['a/tsconfig.json:2']);
+});
+
+test('tsconfig-strict-disabled reports a missing strict on configs that still compile files', (context) => {
+  const found = findings(context, {
+    'package.json': TYPESCRIPT_5,
+    // An empty `files` beside a non-empty `include` still compiles the included files.
+    'mixed/tsconfig.json': '{ "files": [], "include": ["src"], "compilerOptions": {} }',
+    // tsc and editors compile the folder with a plain tsconfig.json; the build config inherits its gap.
+    'nest/tsconfig.json': '{ "compilerOptions": { "target": "es2022" } }',
+    'nest/tsconfig.build.json': '{ "extends": "./tsconfig.json", "exclude": ["test"] }',
+    // A base that only a test config extends has no other config to report the gap.
+    'tested/tsconfig.base.json': '{ "compilerOptions": { "target": "es2022" } }',
+    'tested/tsconfig.spec.json': '{ "extends": "./tsconfig.base.json", "include": ["src"] }',
+  });
+  assert.deepEqual(found.sort(), ['mixed/tsconfig.json:1', 'nest/tsconfig.json:1', 'tested/tsconfig.base.json:1']);
 });
