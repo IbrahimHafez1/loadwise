@@ -6,6 +6,18 @@ import type { CheckerAdapter } from '../../shared/types.js';
 
 const MAPPING_METHODS = new Set(['map', 'flatMap']);
 const OUTPUT_METHODS = new Set(['push', 'write']);
+// What a project `write()` or `push()` helper may hand its line to: a stream, array, file or response.
+const HELPER_OUTPUT_CALLS = new Set([
+  ...OUTPUT_METHODS,
+  'appendFile',
+  'appendFileSync',
+  'end',
+  'enqueue',
+  'send',
+  'writeFile',
+  'writeFileSync',
+  'writeSync',
+]);
 
 // The whole string expression that `node` is concatenated or interpolated into.
 function enclosingText(node: Node): Node {
@@ -46,7 +58,8 @@ function isMethodOutput(call: CallExpression, callee: Node, checker: CheckerAdap
 function projectHelper(callee: Identifier, checker: CheckerAdapter): FunctionLikeDeclaration | undefined {
   let symbol = checker.getSymbolAtLocation(callee);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-  const declaration = symbol?.declarations?.[0];
+  // An overloaded function lists its body-less signatures before the implementation.
+  const declaration = symbol?.declarations?.find((candidate) => !ts.isFunctionDeclaration(candidate) || candidate.body);
   if (!declaration || declaration.getSourceFile().isDeclarationFile) return undefined;
   if (ts.isFunctionDeclaration(declaration)) return declaration;
   if (!ts.isVariableDeclaration(declaration) || !declaration.initializer) return undefined;
@@ -54,7 +67,16 @@ function projectHelper(callee: Identifier, checker: CheckerAdapter): FunctionLik
   return ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer) ? initializer : undefined;
 }
 
-// The helper hands its first parameter straight to a stream, response, array or console method.
+// `fs.appendFileSync(file, line)`, `appendFileSync(file, line)` or `console.log(line)` inside a helper.
+function isHelperOutput(call: CallExpression, callee: Node, checker: CheckerAdapter): boolean {
+  if (ts.isIdentifier(callee)) return HELPER_OUTPUT_CALLS.has(callee.text);
+  return (
+    ts.isPropertyAccessExpression(callee) &&
+    (HELPER_OUTPUT_CALLS.has(callee.name.text) || isConsoleOutput(call, checker))
+  );
+}
+
+// The helper hands its first parameter straight to a stream, array, file, response or console call.
 function forwardsToOutput(helper: FunctionLikeDeclaration, checker: CheckerAdapter): boolean {
   const parameter = helper.parameters[0]?.name;
   if (!parameter || !ts.isIdentifier(parameter) || !helper.body) return false;
@@ -64,7 +86,7 @@ function forwardsToOutput(helper: FunctionLikeDeclaration, checker: CheckerAdapt
     if (forwards) return;
     if (ts.isIdentifier(node) && node.text === parameter.text && valueSymbol(node, checker) === symbol) {
       const receiver = receivingCall(enclosingText(node), true);
-      forwards = receiver !== undefined && isMethodOutput(receiver.call, receiver.callee, checker);
+      forwards = receiver !== undefined && isHelperOutput(receiver.call, receiver.callee, checker);
       return;
     }
     ts.forEachChild(node, visit);

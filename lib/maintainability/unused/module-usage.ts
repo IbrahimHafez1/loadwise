@@ -109,7 +109,8 @@ function exportedThen(statements: readonly Statement[]): Node | undefined {
     if (item) local = (item.propertyName ?? item.name).text;
   }
   for (const statement of statements) {
-    if (ts.isFunctionDeclaration(statement) && statement.name?.text === local) return statement;
+    // An overloaded `then` lists its body-less signatures before the implementation.
+    if (ts.isFunctionDeclaration(statement) && statement.name?.text === local && statement.body) return statement;
     if (!ts.isVariableStatement(statement)) continue;
     const declaration = statement.declarationList.declarations.find(
       (candidate) => ts.isIdentifier(candidate.name) && candidate.name.text === local,
@@ -119,12 +120,13 @@ function exportedThen(statements: readonly Statement[]): Node | undefined {
 }
 
 // Awaiting `import()` calls an exported `then` with the module namespace as `this`, so a `then` that
-// reads `this` can reach every export. Arrow functions take `this` from the module, which is undefined.
+// reads `this` can reach every export. Arrow functions take `this` from the module, which is undefined, and
+// nested functions, methods, accessors and classes bind their own.
 function readsNamespaceThis(then: Node): boolean {
   if (!ts.isFunctionDeclaration(then) && !ts.isFunctionExpression(then)) return false;
   let reads = false;
   const visit = (node: Node): void => {
-    if (reads || ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassLike(node)) return;
+    if (reads || (ts.isFunctionLike(node) && !ts.isArrowFunction(node)) || ts.isClassLike(node)) return;
     if (node.kind === ts.SyntaxKind.ThisKeyword) reads = true;
     else ts.forEachChild(node, visit);
   };
