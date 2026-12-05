@@ -2,6 +2,7 @@ import type { Hash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { nextConfigNames } from './next-env-config.js';
+import { isPathInsideOrEqual } from '../system/path-inside.js';
 
 type FileHash = (filename: string, stat: fs.Stats) => string | undefined;
 
@@ -72,5 +73,38 @@ export function hashIgnoredProjectConfigs(
       const configHash = projectConfigHash(path.join(topLevel, name), fileHash);
       if (configHash !== undefined) hash.update(`\0project-config\0${name}\0${configHash}`);
     }
+  }
+}
+
+// Git lists a linked folder as one entry, so the files it holds outside the repository are missing from the
+// fingerprint while checkers still read them.
+export function linksOutside(absolute: string, realTopLevel: () => string): boolean {
+  try {
+    if (!fs.statSync(absolute, { throwIfNoEntry: false })?.isDirectory()) return false;
+    return !isPathInsideOrEqual(realTopLevel(), fs.realpathSync.native(absolute));
+  } catch {
+    return true;
+  }
+}
+
+export function isLink(file: string): boolean {
+  try {
+    return fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
+  } catch {
+    // An unreadable entry is not followed by the checkers either.
+    return false;
+  }
+}
+
+export function insideGitRepository(directory: string): boolean {
+  if (process.env.GIT_DIR) return true;
+  for (let ancestor = directory; ; ancestor = path.dirname(ancestor)) {
+    try {
+      if (fs.lstatSync(path.join(ancestor, '.git'), { throwIfNoEntry: false })) return true;
+    } catch {
+      // Membership cannot be ruled out, so the scan is not keyed from another folder; the caller bypasses the cache.
+      return true;
+    }
+    if (path.dirname(ancestor) === ancestor) return false;
   }
 }

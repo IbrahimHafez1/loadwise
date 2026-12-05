@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,6 +16,8 @@ import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
 import { loadConfig } from '../../../lib/shared/config.js';
 import { rulePackFingerprint } from '../../../lib/shared/reporting/rule-pack-fingerprint.js';
+import { isOutsideSourceSignal, sourceWatchSpawn } from '../../../lib/shared/analysis/scan-cache-sources.js';
+import { loadwisePackages } from '../../../lib/shared/analysis/scan-cache-loadwise-packages.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -375,6 +377,16 @@ test('LOADWISE_NO_CACHE and fix-style flags bypass the cache', async (context) =
   assert.equal((await scan('--json')).stdout, '1');
 });
 
+test('an uncommitted-lines scan bypasses the cache because the key does not include HEAD', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const scan = countedMaintainabilityScan(root);
+  const before = counts();
+  assert.equal((await scan('--json', '--uncommitted')).stdout, '1');
+  assert.equal((await scan('--json', '--uncommitted')).stdout, '2');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 2 });
+});
+
 test('a folder outside git runs uncached', async (context) => {
   isolateCache(context);
   const root = project(context, { git: false });
@@ -458,7 +470,8 @@ test('an explicitly named config outside the repository still invalidates the sc
   fs.writeFileSync(config, '{"files":["math.ts","extra.ts"]}');
   const updated = await scan();
   assert.equal(JSON.parse(updated.stdout).scannedFiles, 2);
-  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
+  // The checked sources sit beside the config, outside the repository, so no report is stored to replay.
+  assert.deepEqual(delta(before), { hits: 0, misses: 3, bypasses: 0 });
 });
 
 test('an explicitly selected linked config tracks its target contents and removal', async (context) => {
@@ -1094,4 +1107,510 @@ test('a text-attribute file with a bare CR is hashed from disk so a line-ending-
   // Normalization maps the CRLF edit back to the indexed blob, so a refresh leaves diff-files reporting it clean.
   runGit('status', '--short');
   assert.equal((await run()).stdout, '2');
+});
+
+test('a project scanned from a folder outside any repository replays and still sees edits', async (context) => {
+  isolateCache(context);
+  const outer = createTempDirectory('loadwise-scan-cache-outer-', os.tmpdir());
+  context.after(() => removeTempDirectory(outer));
+  const root = path.join(outer, 'app');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'math.ts'), duplicatedSource);
+  spawnSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
+  let executions = 0;
+  const scan = (args: string[]) =>
+    cachedRun(args, outer, async (recordFingerprint) => {
+      recordFingerprint?.(rulePackFingerprint(loadConfig({ directory: root })?.declarativeRules));
+      return { code: 0, stdout: String(++executions), stderr: '' };
+    });
+
+  for (const args of [
+    ['perf', '-p', 'app'],
+    ['maint', 'app'],
+  ]) {
+    const before = executions;
+    const first = await scan(args);
+    assert.equal((await scan(args)).stdout, first.stdout, `${args[0]} replays an unchanged project`);
+    assert.equal(executions, before + 1);
+  }
+
+  fs.appendFileSync(path.join(root, 'math.ts'), '\nexport const edited = 1;\n');
+  const afterEdit = executions;
+  await scan(['perf', '-p', 'app']);
+  assert.equal(executions, afterEdit + 1, 'a source edit misses');
+
+  // A config in the launch folder can apply to the scan, so changing it misses too.
+  fs.writeFileSync(path.join(outer, 'loadwise.config.json'), JSON.stringify({ ignore: ['some-rule'] }));
+  await scan(['perf', '-p', 'app']);
+  assert.equal(executions, afterEdit + 2, 'a launch-folder config change misses');
+  await scan(['perf', '-p', 'app']);
+  assert.equal(executions, afterEdit + 2);
+});
+
+function launchFolderProject(context: TestContext) {
+  const outer = createTempDirectory('loadwise-scan-cache-outer-', os.tmpdir());
+  context.after(() => removeTempDirectory(outer));
+  const root = path.join(outer, 'app');
+  fs.mkdirSync(root);
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'math.ts'), duplicatedSource);
+  spawnSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
+  return { outer, root };
+}
+
+test('a report that read a source outside the repository is not stored', async (context) => {
+  isolateCache(context);
+  const { outer, root } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  let executions = 0;
+  let readsOutside = true;
+  const scan = () =>
+    cachedRun(['perf', '-p', 'app'], outer, async (_recordFingerprint, sourceWatch) => {
+      assert.equal(path.resolve(sourceWatch?.topLevel ?? ''), fs.realpathSync.native(root));
+      if (readsOutside) sourceWatch?.onOutsideSource();
+      return { code: 0, stdout: String(++executions), stderr: '' };
+    });
+  await scan();
+  await scan();
+  assert.equal(executions, 2, 'an outside read leaves nothing to replay');
+  readsOutside = false;
+  await scan();
+  await scan();
+  assert.equal(executions, 3, 'a report confined to the repository is stored');
+});
+
+test('an import of a file outside the repository keeps a launch-folder scan uncached end to end', async (context) => {
+  isolateCache(context);
+  const { outer, root } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  fs.mkdirSync(path.join(outer, 'shared'));
+  fs.writeFileSync(path.join(outer, 'shared', 'util.ts'), 'export function helper() { return 1; }\n');
+  fs.writeFileSync(
+    path.join(root, 'index.ts'),
+    "import { helper } from '../shared/util';\nexport const value = helper();\n",
+  );
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ files: ['index.ts', 'math.ts'] }));
+  const args = ['perf', '-p', 'app', '--json', '--engine', 'js'];
+  const before = counts();
+  const first = await runChecker(args, outer);
+  assert.ok([0, 1].includes(first.code), first.stderr);
+  await runChecker(args, outer);
+  assert.deepEqual(delta(before), { hits: 0, misses: 2, bypasses: 0 });
+
+  // Without the outside import the same scan replays.
+  fs.writeFileSync(path.join(root, 'index.ts'), 'export const value = 1;\n');
+  const afterEdit = counts();
+  await runChecker(args, outer);
+  await runChecker(args, outer);
+  assert.deepEqual(delta(afterEdit), { hits: 1, misses: 1, bypasses: 0 });
+});
+
+test('a hoisted install between the repository and the launch folder invalidates the scan', async (context) => {
+  isolateCache(context);
+  const { outer } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '-p', 'app'], outer, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  await scan();
+  await scan();
+  assert.equal(executions, 1);
+  fs.mkdirSync(path.join(outer, 'node_modules'));
+  fs.writeFileSync(path.join(outer, 'node_modules', '.package-lock.json'), '{}');
+  await scan();
+  assert.equal(executions, 2, 'an outer install misses');
+  await scan();
+  assert.equal(executions, 2);
+  fs.writeFileSync(path.join(outer, 'node_modules', '.package-lock.json'), '{"lockfileVersion":3}');
+  await scan();
+  assert.equal(executions, 3, 'rewriting the outer install misses');
+});
+
+test('a CRLF checkout of an LF blob keeps the blob path and its line-ending class still keys the scan', async (context) => {
+  isolateCache(context);
+  const root = fs.realpathSync.native(project(context));
+  const runGit = (...gitArgs: string[]) => {
+    const run = spawnSync('git', gitArgs, { cwd: root, encoding: 'utf8', windowsHide: true });
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout;
+  };
+  // A global attributes file (such as `*.txt -text`) would stop the normalization this test relies on.
+  runGit('config', 'core.attributesFile', path.join(root, '.git', 'no-global-attributes'));
+  runGit('config', 'core.autocrlf', 'true');
+  const converted = path.join(root, 'converted.txt');
+  fs.writeFileSync(converted, 'a\r\nb\r\n');
+  runGit('add', '--', '.');
+  assert.match(runGit('ls-files', '--eol', '--', 'converted.txt'), /^i\/lf\s+w\/crlf\s/);
+  let executions = 0;
+  const run = () =>
+    cachedRun(['sec', '--json'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  assert.equal((await run()).stdout, '1');
+  const reads = context.mock.method(fs, 'readFileSync');
+  const readsOf = () =>
+    reads.mock.calls.filter(
+      ({ arguments: [filename] }) => typeof filename === 'string' && path.resolve(filename) === converted,
+    ).length;
+  assert.equal((await run()).stdout, '1');
+  assert.equal(readsOf(), 0, 'the CRLF checkout is identified by its blob and line-ending class');
+  // Both spellings clean to the same blob, so Git calls each unmodified, yet the bytes the checkers read differ.
+  fs.writeFileSync(converted, 'a\nb\n');
+  runGit('status', '--short');
+  assert.equal((await run()).stdout, '2');
+  fs.writeFileSync(converted, 'a\r\nb\r\n');
+  runGit('status', '--short');
+  assert.equal((await run()).stdout, '1');
+});
+
+// A repository at grand/launch/app, so installs above the launch folder and configs beside it can change.
+function nestedLaunchProject(context: TestContext) {
+  const grand = createTempDirectory('loadwise-scan-cache-grand-', os.tmpdir());
+  context.after(() => removeTempDirectory(grand));
+  const launch = path.join(grand, 'launch');
+  const root = path.join(launch, 'app');
+  fs.mkdirSync(root, { recursive: true });
+  fs.writeFileSync(path.join(root, 'package.json'), '{}');
+  fs.writeFileSync(path.join(root, 'math.ts'), duplicatedSource);
+  spawnSync('git', ['init', '-q'], { cwd: root, windowsHide: true });
+  const insideRepository = spawnSync('git', ['-C', grand, 'rev-parse'], { windowsHide: true }).status === 0;
+  return { grand, launch, root, insideRepository };
+}
+
+test('an install in any folder above the repository invalidates the scan', async (context) => {
+  isolateCache(context);
+  const { grand, launch, root, insideRepository } = nestedLaunchProject(context);
+  if (insideRepository) return context.skip('the temp folder is inside a git repository');
+  let executions = 0;
+  const scan = (args: string[], cwd: string) =>
+    cachedRun(args, cwd, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  const fromRepository = () => scan(['perf'], root);
+  const fromLaunchFolder = () => scan(['perf', '-p', 'app'], launch);
+  await fromRepository();
+  await fromLaunchFolder();
+  await fromRepository();
+  await fromLaunchFolder();
+  assert.equal(executions, 2);
+  // Node and TypeScript resolve packages from every ancestor of the scanned files, past the launch folder too.
+  fs.mkdirSync(path.join(grand, 'node_modules'));
+  fs.writeFileSync(path.join(grand, 'node_modules', '.package-lock.json'), '{}');
+  await fromRepository();
+  assert.equal(executions, 3, 'an install above a repository scanned from inside it misses');
+  await fromLaunchFolder();
+  assert.equal(executions, 4, 'an install above the launch folder misses');
+  await fromRepository();
+  await fromLaunchFolder();
+  assert.equal(executions, 4);
+  // A manifest above the repository sets the module format TypeScript resolves the scanned files with.
+  fs.writeFileSync(path.join(grand, 'package.json'), '{"type":"module"}');
+  await fromRepository();
+  assert.equal(executions, 5, 'a manifest above the repository misses');
+  await fromRepository();
+  assert.equal(executions, 5);
+});
+
+test('a launch-folder config follows its extends chain outside the folder', async (context) => {
+  isolateCache(context);
+  const { grand, launch, insideRepository } = nestedLaunchProject(context);
+  if (insideRepository) return context.skip('the temp folder is inside a git repository');
+  const base = path.join(grand, 'base.json');
+  fs.writeFileSync(base, JSON.stringify({ ignore: ['first-rule'] }));
+  fs.writeFileSync(path.join(launch, 'loadwise.config.json'), JSON.stringify({ extends: '../base.json' }));
+  let executions = 0;
+  const scan = () =>
+    cachedRun(['perf', '-p', 'app'], launch, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  await scan();
+  await scan();
+  assert.equal(executions, 1);
+  fs.writeFileSync(base, JSON.stringify({ ignore: ['second-rule'] }));
+  await scan();
+  assert.equal(executions, 2, 'editing the inherited config misses');
+});
+
+function linkOrSkip(context: TestContext, target: string, link: string, type: 'file' | 'junction'): boolean {
+  try {
+    fs.symlinkSync(target, link, type);
+    return true;
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EPERM' && process.platform === 'win32')) {
+      throw error;
+    }
+    context.skip('Creating a file symlink needs Windows developer mode or symlink privileges.');
+    return false;
+  }
+}
+
+test('a source read through a link to a folder outside the repository is never replayed', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const external = project(context, { git: false });
+  const util = path.join(external, 'util.ts');
+  fs.writeFileSync(util, 'export function helper() { return 1; }\n');
+  if (!linkOrSkip(context, external, path.join(root, 'shared'), 'junction')) return;
+  fs.writeFileSync(
+    path.join(root, 'index.ts'),
+    "import { helper } from './shared/util';\nexport const value = helper();\n",
+  );
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ files: ['index.ts', 'math.ts'] }));
+  const cleanScan = async (args: string[]) => {
+    process.env.LOADWISE_NO_CACHE = '1';
+    try {
+      return await runChecker(args, root);
+    } finally {
+      delete process.env.LOADWISE_NO_CACHE;
+    }
+  };
+  for (const ignored of [false, true]) {
+    // An ignored link is missing from the Git listing, so only the checker's own reads can reveal it.
+    if (ignored) fs.writeFileSync(path.join(root, '.gitignore'), 'shared\n');
+    for (const args of [
+      ['perf', '--json', '--engine', 'js'],
+      ['maint', '.', '--json'],
+      ['sec', '--json'],
+    ]) {
+      fs.writeFileSync(util, 'export function helper() { return 1; }\n');
+      const first = await runChecker(args, root);
+      assert.ok([0, 1].includes(first.code), first.stderr);
+      // Duplicating math.ts through the link changes the maintainability findings.
+      fs.writeFileSync(util, `${duplicatedSource}\nexport function helper() { return 1; }\n`);
+      const label = `${args[0]} through ${ignored ? 'an ignored' : 'a listed'} link`;
+      const beforeEdit = counts();
+      const cached = await runChecker(args, root);
+      // Every checker reads a listed link's target, so its edit must never replay, even when the report is unchanged.
+      // Behind an ignored link only TypeScript still follows index.ts's import; the other checkers never read the
+      // target, so replaying their report is exact, as the clean-scan comparison below confirms.
+      if (!ignored || args[0] === 'perf') assert.equal(delta(beforeEdit).hits, 0, label);
+      assert.deepEqual(cached, await cleanScan(args), label);
+    }
+  }
+});
+
+test('a listed file link keys the scan by its target contents', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const external = project(context, { git: false });
+  const target = path.join(external, 'util.ts');
+  const link = path.join(root, 'util.ts');
+  // The link dangles at first, so its target appearing must miss as well.
+  if (!linkOrSkip(context, target, link, 'file')) return;
+  let executions = 0;
+  let keyedFiles: readonly string[] = [];
+  const scan = () =>
+    cachedRun(['perf'], root, async (_recordFingerprint, sourceWatch) => {
+      keyedFiles = sourceWatch?.keyedFiles ?? [];
+      return { code: 0, stdout: String(++executions), stderr: '' };
+    });
+  await scan();
+  await scan();
+  assert.equal(executions, 1);
+  fs.writeFileSync(target, 'export const value = 1;\n');
+  await scan();
+  assert.equal(executions, 2, 'the target appearing misses');
+  // The child may read the outside target directly, since the key holds its contents. Folders compare by real
+  // path: Git names the repository by its long name, while the temp folder may be a Windows short name.
+  const realFolder = (file: string) => path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file));
+  assert.ok(keyedFiles.map(realFolder).includes(realFolder(link)), keyedFiles.join(', '));
+  fs.writeFileSync(target, 'export const value = 2;\n');
+  await scan();
+  assert.equal(executions, 3, 'editing the link target misses');
+});
+
+test('an unreadable folder above the repository bypasses the cache instead of failing the scan', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const blocked = path.join(fs.realpathSync.native(path.dirname(root)), 'package.json');
+  const statSync = fs.statSync;
+  context.mock.method(fs, 'statSync', (...call: Parameters<typeof fs.statSync>) => {
+    if (path.resolve(String(call[0])) === blocked)
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    return Reflect.apply(statSync, fs, call);
+  });
+  const before = counts();
+  const result = await cachedRun(['perf'], root, async () => ({ code: 0, stdout: 'ran', stderr: '' }));
+  assert.equal(result.stdout, 'ran');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
+});
+
+test('an unreadable .git entry above a launch folder bypasses the cache instead of failing the scan', async (context) => {
+  isolateCache(context);
+  const { outer } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  const blocked = path.join(outer, '.git');
+  const lstatSync = fs.lstatSync;
+  context.mock.method(fs, 'lstatSync', (...call: Parameters<typeof fs.lstatSync>) => {
+    if (path.resolve(String(call[0])) === blocked)
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' });
+    return Reflect.apply(lstatSync, fs, call);
+  });
+  const before = counts();
+  const result = await cachedRun(['maint', 'app'], outer, async () => ({ code: 0, stdout: 'ran', stderr: '' }));
+  assert.equal(result.stdout, 'ran');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
+});
+
+test('an imported JSON module outside the repository keeps the scan uncached end to end', async (context) => {
+  isolateCache(context);
+  const { outer, root } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  fs.mkdirSync(path.join(outer, 'shared'));
+  fs.writeFileSync(path.join(outer, 'shared', 'data.json'), '{"limit": 1}\n');
+  fs.writeFileSync(
+    path.join(root, 'index.ts'),
+    "import data from '../shared/data.json';\nexport const value = data.limit;\n",
+  );
+  fs.writeFileSync(
+    path.join(root, 'tsconfig.json'),
+    JSON.stringify({ compilerOptions: { resolveJsonModule: true, esModuleInterop: true }, files: ['index.ts'] }),
+  );
+  const args = ['perf', '-p', 'app', '--json', '--engine', 'js'];
+  const before = counts();
+  const first = await runChecker(args, outer);
+  assert.ok([0, 1].includes(first.code), first.stderr);
+  await runChecker(args, outer);
+  assert.deepEqual(delta(before), { hits: 0, misses: 2, bypasses: 0 });
+});
+
+function watchedReadSignals(repository: string, keyedFiles: string[], read: string, file: string) {
+  const watch = sourceWatchSpawn({ topLevel: repository, keyedFiles, onOutsideSource() {} });
+  return new Promise<boolean>((resolve) => {
+    const child = spawn(process.execPath, [...watch.execArgv, '--input-type=module', '-e', read, file], {
+      env: { ...process.env, ...watch.env },
+      stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
+      windowsHide: true,
+    });
+    let outside = false;
+    child.on('message', (message) => (outside ||= isOutsideSourceSignal(message)));
+    child.on('exit', () => resolve(outside));
+  });
+}
+
+const syncRead = "import fs from 'node:fs'; fs.readFileSync(process.argv[1]);";
+
+test('the source watch reports outside sources read asynchronously', async (context) => {
+  const repository = project(context);
+  const external = project(context, { git: false });
+  const source = path.join(external, 'util.ts');
+  fs.writeFileSync(source, 'export const value = 1;\n');
+  const reads = [
+    "import { readFile } from 'node:fs/promises'; await readFile(process.argv[1]);",
+    "import fs from 'node:fs'; await new Promise((done) => fs.readFile(process.argv[1], done));",
+  ];
+  for (const read of reads) assert.ok(await watchedReadSignals(repository, [], read, source), read);
+});
+
+test('the source watch reports outside sources read through a descriptor or a stream', async (context) => {
+  const repository = project(context);
+  const external = project(context, { git: false });
+  const source = path.join(external, 'util.ts');
+  fs.writeFileSync(source, 'export const value = 1;\n');
+  const reads = [
+    "import fs from 'node:fs'; const fd = fs.openSync(process.argv[1]); fs.readSync(fd, Buffer.alloc(8)); fs.closeSync(fd);",
+    "import fs from 'node:fs'; await new Promise((done) => fs.open(process.argv[1], (error, fd) => fs.close(fd, done)));",
+    "import { open } from 'node:fs/promises'; const handle = await open(process.argv[1], 'r'); await handle.read(); await handle.close();",
+    "import fs from 'node:fs'; for await (const chunk of fs.createReadStream(process.argv[1])) void chunk;",
+  ];
+  for (const read of reads) assert.ok(await watchedReadSignals(repository, [], read, source), read);
+  const write = "import fs from 'node:fs'; fs.closeSync(fs.openSync(process.argv[1], 'w'));";
+  assert.ok(!(await watchedReadSignals(repository, [], write, path.join(external, 'written.json'))), 'a write');
+});
+
+test('the source watch reports outside sources named by URL or Buffer, and probes for missing ones', async (context) => {
+  const repository = project(context);
+  const external = project(context, { git: false });
+  const source = path.join(external, 'util.ts');
+  fs.writeFileSync(source, 'export const value = 1;\n');
+  const reads = [
+    "import fs from 'node:fs'; import { pathToFileURL } from 'node:url'; fs.readFileSync(pathToFileURL(process.argv[1]));",
+    "import fs from 'node:fs'; fs.readFileSync(Buffer.from(process.argv[1]));",
+  ];
+  for (const read of reads) assert.ok(await watchedReadSignals(repository, [], read, source), read);
+  // Module resolution only probes an import that does not exist yet; creating it later must not replay.
+  const missing = path.join(external, 'later.ts');
+  const probes = [
+    "import fs from 'node:fs'; fs.statSync(process.argv[1], { throwIfNoEntry: false });",
+    "import fs from 'node:fs'; fs.existsSync(process.argv[1]);",
+  ];
+  for (const probe of probes) assert.ok(await watchedReadSignals(repository, [], probe, missing), probe);
+  const inside = "import fs from 'node:fs'; fs.existsSync(process.argv[1]);";
+  assert.ok(!(await watchedReadSignals(repository, [], inside, path.join(repository, 'later.ts'))), 'inside');
+});
+
+test("only the packages Loadwise depends on count as Loadwise's install", (context) => {
+  const install = createTempDirectory('loadwise-scan-cache-install-', os.tmpdir());
+  context.after(() => removeTempDirectory(install));
+  const manifest = (folder: string, dependencies: Record<string, string>) => {
+    fs.mkdirSync(folder, { recursive: true });
+    fs.writeFileSync(path.join(folder, 'package.json'), JSON.stringify({ dependencies }));
+  };
+  const modules = path.join(install, 'node_modules');
+  manifest(path.join(modules, 'loadwise'), { direct: '1' });
+  manifest(path.join(modules, 'direct'), { transitive: '1' });
+  manifest(path.join(modules, 'transitive'), {});
+  manifest(path.join(modules, 'unrelated'), {});
+  const real = (name: string) => fs.realpathSync.native(path.join(modules, name));
+  assert.deepEqual(loadwisePackages(real('loadwise')).sort(), [real('direct'), real('transitive')].sort());
+});
+
+test('the source watch exempts only outside files the cache key holds', async (context) => {
+  const repository = project(context);
+  const external = project(context, { git: false });
+  const manifest = path.join(external, 'package.json');
+  const schema = path.join(external, 'schema.prisma');
+  fs.writeFileSync(schema, 'model User { id Int @id }\n');
+  assert.ok(await watchedReadSignals(repository, [], syncRead, manifest), 'an unkeyed outside manifest');
+  assert.ok(!(await watchedReadSignals(repository, [manifest], syncRead, manifest)), 'a keyed outside manifest');
+  assert.ok(await watchedReadSignals(repository, [], syncRead, schema), 'an outside Prisma schema');
+  for (const name of ['template.html', 'service.proto']) {
+    fs.writeFileSync(path.join(external, name), '\n');
+    assert.ok(await watchedReadSignals(repository, [], syncRead, path.join(external, name)), name);
+  }
+  // Install markers key the repository's node_modules and those above it, not another project's.
+  const otherInstall = path.join(external, 'node_modules', 'dependency');
+  fs.mkdirSync(otherInstall, { recursive: true });
+  fs.writeFileSync(path.join(otherInstall, 'index.d.ts'), 'export {};\n');
+  assert.ok(
+    await watchedReadSignals(repository, [], syncRead, path.join(otherInstall, 'index.d.ts')),
+    'another install',
+  );
+  const nestedRepository = path.join(external, 'nested');
+  fs.mkdirSync(nestedRepository);
+  assert.ok(
+    !(await watchedReadSignals(nestedRepository, [], syncRead, path.join(otherInstall, 'index.d.ts'))),
+    'an install in a folder above the repository',
+  );
+  assert.ok(
+    !(await watchedReadSignals(repository, [], syncRead, path.join(repository, 'math.ts'))),
+    'a repository file',
+  );
+  // A read through a link inside the repository, ignored or under node_modules, resolves to its outside target.
+  for (const link of ['linked', path.join('node_modules', 'linked-package')]) {
+    fs.mkdirSync(path.dirname(path.join(repository, link)), { recursive: true });
+    if (!linkOrSkip(context, external, path.join(repository, link), 'junction')) return;
+    assert.ok(await watchedReadSignals(repository, [], syncRead, path.join(repository, link, 'math.ts')), link);
+  }
+  // A file link resolves too, so an ignored one cannot hide its outside target.
+  const fileLink = path.join(repository, 'linked-math.ts');
+  if (!linkOrSkip(context, path.join(external, 'math.ts'), fileLink, 'file')) return;
+  assert.ok(await watchedReadSignals(repository, [], syncRead, fileLink), 'a file link');
+});
+
+test('a named Loadwise config outside the repository is keyed, so reading it still lets the scan replay', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const external = project(context, { git: false });
+  const config = path.join(external, 'policy.json');
+  fs.writeFileSync(config, '{}');
+  const scan = () => runChecker(['maint', '.', `--loadwise-config=${config}`, '--json'], root);
+  const before = counts();
+  const initial = await scan();
+  assert.ok(JSON.parse(initial.stdout).findings.length > 0);
+  assert.deepEqual(await scan(), initial);
+  fs.writeFileSync(config, JSON.stringify({ rules: { [JSON.parse(initial.stdout).findings[0].ruleId]: 'off' } }));
+  const edited = await scan();
+  assert.notDeepEqual(edited, initial);
+  assert.deepEqual(delta(before), { hits: 1, misses: 2, bypasses: 0 });
 });

@@ -32,7 +32,10 @@ test('maint skips an unparsable file with a note instead of failing the whole sc
   const changed = await scanChangedFiles(root, policy, ['broken.ts', 'helper.ts']);
   assert.equal(changed.dependencyFiles, 2);
   const note = 'Note: broken.ts:2:14 Variable declaration expected. Skipped that file, which does not parse.';
-  assert.deepEqual(notes, [note, note, note]);
+  // The changed-files scan also says which whole-project rules it skipped.
+  assert.deepEqual(notes.slice(0, 3), [note, note, note]);
+  assert.equal(notes.length, 4);
+  assert.match(notes[3] ?? '', /^Note: the changed-lines maintainability scan skipped rules that need every file/);
 });
 
 // Just enough of Node's types for the rewritten files to type-check.

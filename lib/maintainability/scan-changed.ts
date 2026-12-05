@@ -12,6 +12,7 @@ import { analyzePolyglot } from './polyglot.js';
 import { readSources, analyzeSource } from './analysis/analyze-source.js';
 import type { Finding, SkippedFile } from '../shared/types.js';
 import { noteFlowSkips } from '../shared/reporting/flow-skips.js';
+import { noteOnce } from '../shared/reporting/coverage-notes.js';
 import type { ModuleEdge } from './types/module-graph.js';
 import type { MaintainabilityPolicy } from './types/policy.js';
 import type { ScanOptions, SourceScan } from './types/scan-report.js';
@@ -25,14 +26,33 @@ import {
   PARALLEL_FROM_FILES,
 } from './scan.js';
 
+// Each needs every file's imports, exports or bodies, which this mode does not read.
+const crossFileRules = ['duplicate-implementation', 'unreferenced-file', 'unused-dependency', 'unused-export'];
+// Cycles through the changed files are still found; only those through unchanged files are missed.
+const partiallyCheckedRules = ['dependency-cycle'];
+
+// Rules the user turned off are left out, so the note and the report fields name only lost coverage.
+function noteSkippedCrossFileRules(skippedRules: readonly string[], partialRules: readonly string[]): void {
+  const missed = [
+    skippedRules.length && `rules that need every file (${skippedRules.join(', ')})`,
+    partialRules.length && 'dependency cycles that pass through unchanged files',
+  ].filter(Boolean);
+  if (!missed.length) return;
+  noteOnce(
+    'maintainability-changed-cross-file-rules',
+    `Note: the changed-lines maintainability scan skipped ${missed.join(' and ')}. Run a full scan to include them.`,
+  );
+}
+
 async function scanChangedFiles(
   root: string,
   policy: MaintainabilityPolicy,
   changedFiles: readonly string[],
-  { parallelFrom = PARALLEL_FROM_FILES, inScope }: ScanOptions = {},
+  { parallelFrom = PARALLEL_FROM_FILES, inScope, mayEnableRule = () => true }: ScanOptions = {},
 ): Promise<SourceScan> {
   if (changedFiles.length >= parallelFrom) return scan(root, policy, { inScope });
-  const inventory = listFiles(root, policy.exclude, policy.isIgnored);
+  const coverage = { skippedLink: false };
+  const inventory = listFiles(root, policy.exclude, policy.isIgnored, undefined, coverage);
   const sourceFiles = inventory.filter(isAnalyzableSource);
   const known = new Set(sourceFiles);
   const targets = changedFiles.filter((file) => known.has(file)).sort();
@@ -70,6 +90,22 @@ async function scanChangedFiles(
     findings.push(finding);
   reportUnparsablePolyglot(root, skippedFiles, polyglot);
   noteFlowSkips(skippedFiles);
+  // The full scan checks dependencies only over the whole unfiltered, fully parsed project without skipped links, so
+  // only then is that coverage lost. Unparsable unchanged files are not read here, so they can still over-report.
+  const dependenciesChecked =
+    !coverage.skippedLink &&
+    !inScope &&
+    !policy.isIgnored &&
+    !policy.exclude.length &&
+    sourceFiles.length > 0 &&
+    !skippedFiles.length;
+  const skippedRules = crossFileRules.filter(
+    (ruleId) => mayEnableRule(ruleId) && (ruleId !== 'unused-dependency' || dependenciesChecked),
+  );
+  // When every source file changed and parsed, the import graph is whole and cycles are fully checked.
+  const wholeGraph = constEnums.size === sourceFiles.length;
+  const partialRules = wholeGraph ? [] : partiallyCheckedRules.filter(mayEnableRule);
+  noteSkippedCrossFileRules(skippedRules, partialRules);
   for (const finding of checkGraph({ files: sourceFiles, edges, boundaries: policy.boundaries, constEnums }))
     findings.push(finding);
   const snapshots = archivedCopies(inventory);
@@ -89,6 +125,8 @@ async function scanChangedFiles(
     }),
     findings,
     ...(skippedFiles.length && { skippedFiles }),
+    ...(skippedRules.length && { skippedRules }),
+    ...(partialRules.length && { partialRules }),
   };
 }
 

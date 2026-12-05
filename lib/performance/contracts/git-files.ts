@@ -1,6 +1,7 @@
 // What changed since the comparison base, and the base's version of a file. Read-only git, no
 // network.
 import { git, mergeBaseSince } from '../migrations/enforce.js';
+import { gitBytes } from '../../shared/system/git.js';
 
 class OpenApiSymlinkError extends Error {
   constructor(file: string) {
@@ -79,6 +80,54 @@ function readAtBase(base: string, file: string, cwd: string) {
   }
 }
 
+// One `git cat-file --batch` per chunk replaces a `git show` process per file; spawning git dominated
+// changed-line scans of large repositories. Each text matches readAtBase, null for a missing file.
+const batchReadChunk = 64;
+const batchOutputLimit = 64 * 1024 * 1024;
+
+function* readManyAtBase(base: string, files: readonly string[], cwd: string): Generator<[string, string | null]> {
+  for (let start = 0; start < files.length; start += batchReadChunk) {
+    const chunk = files.slice(start, start + batchReadChunk);
+    const texts = batchBlobTexts(base, chunk, cwd);
+    for (const [index, file] of chunk.entries()) {
+      // null is the batch's answer that the file is missing at the base; only undefined needs `git show`.
+      const text = texts?.[index];
+      yield [file, text === undefined ? readAtBase(base, file, cwd) : text];
+    }
+  }
+}
+
+// Texts in request order. An entry is undefined where the batch cannot stand in for `git show` (a name with a
+// line break, or an object other than a blob), and the whole result is undefined when git fails.
+function batchBlobTexts(
+  base: string,
+  files: readonly string[],
+  cwd: string,
+): (string | null | undefined)[] | undefined {
+  const requested = files.filter((file) => !/[\r\n]/.test(file));
+  if (!requested.length) return files.map(() => undefined);
+  const input = requested.map((file) => `${base}:./${file}\n`).join('');
+  const output = gitBytes(cwd, ['cat-file', '--batch'], { input, useCwd: true, maxBuffer: batchOutputLimit });
+  if (!output) return undefined;
+  const texts = new Map<string, string | null | undefined>();
+  let offset = 0;
+  for (const file of requested) {
+    const headerEnd = output.indexOf(0x0a, offset);
+    if (headerEnd < 0) return undefined;
+    const header = output.toString('utf8', offset, headerEnd);
+    offset = headerEnd + 1;
+    const object = /^[0-9a-f]+ (\w+) (\d+)$/.exec(header);
+    if (!object) {
+      texts.set(file, header.endsWith(' missing') ? null : undefined);
+      continue;
+    }
+    const size = Number(object[2]);
+    texts.set(file, object[1] === 'blob' ? output.toString('utf8', offset, offset + size) : undefined);
+    offset += size + 1;
+  }
+  return files.map((file) => texts.get(file));
+}
+
 function readOpenApiAtBase(base: string, file: string, cwd: string) {
   const treeEntry = git(['--literal-pathspecs', 'ls-tree', '-z', base, '--', file], cwd);
   if (!treeEntry) return null;
@@ -103,6 +152,7 @@ export {
   listBaselineFiles,
   listProjectFiles,
   readAtBase,
+  readManyAtBase,
   readOpenApiAtBase,
   trpcBaselineCandidates,
 };

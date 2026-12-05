@@ -115,6 +115,9 @@ function withUnavailableBaseline(context: TestContext, files: string[], run: () 
   const targets = new Set(files.map((file) => ':./' + file));
   const mock = context.mock.method(childProcess, 'spawnSync', (...call: Parameters<typeof originalSpawn>) => {
     const [command, args] = call;
+    // Batched reads fail as a whole, so every base text goes through `git show`, where the targets fail.
+    if (command === 'git' && Array.isArray(args) && args[0] === 'cat-file')
+      return { pid: 0, output: [], stdout: Buffer.alloc(0), stderr: '', status: 128, signal: null };
     if (
       command === 'git' &&
       Array.isArray(args) &&
@@ -441,6 +444,41 @@ test('plain marker text in baseline TypeScript does not trigger tRPC discovery',
   const reads = context.mock.method(fs, 'readFileSync');
   assert.equal(checkContracts({ cwd: root, ref: 'HEAD' }).incomplete, undefined);
   assert.ok(!reads.mock.calls.some(({ arguments: [file] }) => file === path.join(root, 'untouched.ts')));
+});
+
+test('tRPC discovery reuses the batched base text of an initializer instead of showing it again', (context) => {
+  const factory = "import { initTRPC } from '@trpc/server'; export const t = initTRPC.create();";
+  const router =
+    "import { t } from './factory'; export const appRouter = t.router({ get: t.procedure.query(() => null), old: t.procedure.query(() => null) });";
+  const root = repository(
+    context,
+    { 'factory.ts': factory, 'changed.ts': router },
+    { 'changed.ts': router.replace(', old: t.procedure.query(() => null)', '') },
+  );
+  const shown: string[] = [];
+  const originalSpawn = childProcess.spawnSync;
+  const spawns = context.mock.method(childProcess, 'spawnSync', (...call: Parameters<typeof originalSpawn>) => {
+    const [command, args] = call;
+    if (command === 'git' && Array.isArray(args) && args[0] === 'show') shown.push(String(args[1]));
+    return originalSpawn(...call);
+  });
+  syncBuiltinESMExports();
+  let result: ReturnType<typeof checkContracts>;
+  try {
+    result = checkContracts({ cwd: root, ref: 'HEAD' });
+  } finally {
+    spawns.mock.restore();
+    syncBuiltinESMExports();
+  }
+  // A batched text lost on the way would leave the initializer unreadable and the comparison incomplete.
+  assert.equal(result.incomplete, undefined);
+  // The removed procedure is only found once the router's initializer resolves from the batched base text.
+  assert.deepEqual(
+    result.findings.map(({ ruleId }) => ruleId),
+    ['api-removed-operation'],
+  );
+  assert.ok(shown.length > 0, 'the changed file is still read at the base');
+  assert.ok(!shown.some((object) => object.endsWith(':./factory.ts')), shown.join(', '));
 });
 
 test('unreadable unchanged baseline roots are incomplete when their dependencies change', (context) => {

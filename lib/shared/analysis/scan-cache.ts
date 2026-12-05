@@ -11,14 +11,21 @@ import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
 import { conventionalProjectGroups } from '../conventional-projects.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
-import { runGit } from '../system/git.js';
+import { git, gitFileListing, unmodifiedBlobIds } from './scan-cache-git.js';
 import { configFileName, loadConfig } from '../config.js';
 import { noteOnce } from '../reporting/coverage-notes.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
 import { isFindingCount } from '../reporting/automatic-fix-signal.js';
 import { normalizeSlashes, relativePosix, toPosixPath } from '../system/posix-path.js';
-import { addAncestorDirectories, hashIgnoredProjectConfigs } from './scan-cache-project-inputs.js';
+import {
+  addAncestorDirectories,
+  hashIgnoredProjectConfigs,
+  insideGitRepository,
+  isLink,
+  linksOutside,
+} from './scan-cache-project-inputs.js';
+import { inheritedSourceWatch, reportOutsideSource, type SourceWatch } from './scan-cache-sources.js';
 
 // Legacy bare reports must not share a filename with the owned record format.
 const formatVersion = 4;
@@ -30,7 +37,6 @@ const cacheEnvironment = new Set([
   'LOADWISE_SCAN_CACHE_ROOT',
   'LOADWISE_SCAN_CACHE_MAX_ENTRIES',
 ]);
-const gitListBuffer = 1 << 28;
 const cacheableCommands = new Set(['check', 'perf', 'rel', 'maint', 'sec', 'a11y']);
 // Subcommands that read live state (databases, advisories) or write files.
 const uncachedSubcommands = new Set(['deps', 'db', 'migrations', 'fix']);
@@ -39,6 +45,8 @@ const uncachedFlags = new Set([
   '--fix',
   '--watch',
   '--staged',
+  // The key holds no HEAD, so committing staged lines would replay the report from before the commit.
+  '--uncommitted',
   '--changed-since',
   '--write-baseline',
   '--online',
@@ -61,9 +69,11 @@ const stats = { hits: 0, misses: 0, bypasses: 0 };
 let toolFingerprint: string | undefined;
 type ProjectConfigReader = (filename: string) => string | undefined;
 type InputSnapshot = {
+  topLevel: string;
   fingerprint: string;
   workspaceInstallFingerprint(directory: string): string | undefined;
   readProjectConfig: ProjectConfigReader;
+  configFiles: ReadonlySet<string>;
 };
 let launchFingerprints: Map<string, InputSnapshot | undefined> | undefined;
 
@@ -103,7 +113,8 @@ function loadwiseFingerprint(): string {
     ...listSources(packagePath('polyglot'), true),
     ...listSources(packagePath('lib/performance/vendor')),
   ].sort();
-  const hash = crypto.createHash('sha1').update(`${packageManifest.version}\n`);
+  // Loadwise's TypeScript can be installed apart from it, and its library files are read as sources.
+  const hash = crypto.createHash('sha1').update(`${packageManifest.version}\0${ts.version}\n`);
   for (let index = 0; index < sources.length; index++) {
     const file = sources[index];
     const { size, mtimeMs } = fs.statSync(file);
@@ -120,11 +131,6 @@ function isCacheable(args: readonly string[]): boolean {
   return !args.some((arg) => uncachedFlags.has(arg.split('=')[0]));
 }
 
-function git(directory: string, gitArgs: readonly string[], input?: string): string | undefined {
-  const run = runGit(directory, gitArgs, { input, maxBuffer: gitListBuffer });
-  return run.status === 0 ? run.stdout : undefined;
-}
-
 // node_modules is ignored by git, but installing or removing a package changes the types the
 // checkers see. Package managers rewrite these files on every install, so their size and time stand
 // in for the whole tree.
@@ -137,6 +143,7 @@ const installMarkers = [
 ];
 
 const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
+const ancestorManifests = ['package.json', 'lerna.json', 'pnpm-workspace.yaml'];
 
 function hashInstallMarkers(topLevel: string, selectedDirectories: readonly string[]): string {
   const directories = new Set(['.']);
@@ -145,13 +152,32 @@ function hashInstallMarkers(topLevel: string, selectedDirectories: readonly stri
     addAncestorDirectories(directories, relative || '.');
   }
   const hash = crypto.createHash('sha256');
-  for (const directory of directories) {
-    for (const marker of installMarkers) {
-      const stat = fs.statSync(path.join(topLevel, directory, marker), { throwIfNoEntry: false });
-      if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
-    }
-  }
+  for (const directory of directories) hashMarkersIn(hash, topLevel, directory);
   return hash.digest('hex');
+}
+
+function hashMarkersIn(hash: crypto.Hash, base: string, directory: string): void {
+  for (const marker of installMarkers) {
+    const stat = fs.statSync(path.join(base, directory, marker), { throwIfNoEntry: false });
+    if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
+  }
+}
+
+// Node, TypeScript and workspace discovery resolve packages and read manifests from every ancestor of the scanned
+// files, so installs and manifests above the repository count too, wherever the scan was launched from. A missing
+// manifest is keyed as well: creating one changes the hash.
+function hashAncestorInputs(hash: crypto.Hash, topLevel: string, configFiles: Set<string>): void {
+  for (let directory = path.resolve(path.dirname(topLevel)); ; directory = path.dirname(directory)) {
+    hash.update(`\0${directory}`);
+    hashMarkersIn(hash, directory, '.');
+    for (const name of ancestorManifests) {
+      const manifest = path.join(directory, name);
+      const stat = fs.statSync(manifest, { throwIfNoEntry: false });
+      if (stat?.isFile()) hash.update(`\0${name}\0${fileHash(manifest, stat)}`);
+      configFiles.add(manifest);
+    }
+    if (path.dirname(directory) === directory) break;
+  }
 }
 
 // Declared workspace globs can select separate repositories omitted from the outer Git listing.
@@ -211,91 +237,6 @@ function excludeGeneratedCacheFiles(topLevel: string, cacheDirectory: string, na
   for (const name of generated) if (!trackedNames.has(name)) names.delete(name);
 }
 
-// Checkers may read ancestor configs and repository-level files, so the whole repository is the
-// input set. Undefined outside git, where no cache is used.
-function gitFileListing(topLevel: string): { names: Set<string>; tracked: Set<string> } | undefined {
-  const listing = git(topLevel, ['ls-files', '-t', '-z', '--cached', '--others', '--exclude-standard']);
-  if (listing === undefined) return undefined;
-  // Security uses tracked files even when identical working-tree bytes also exist untracked.
-  const tracked = new Set<string>();
-  const paths: string[] = [];
-  for (const entry of listing.split('\0')) {
-    if (!entry) continue;
-    if (entry[1] !== ' ') return undefined;
-    const name = entry.slice(2);
-    paths.push(name);
-    if (entry[0] !== '?') tracked.add(name);
-  }
-  return { names: new Set(paths.sort()), tracked };
-}
-
-// Git already compares its index with the working tree by stat data (and by content when timestamps are racy),
-// so an ordinary tracked file it reports as unmodified is identified by its blob id without reading it again.
-// Configs resolved by TypeScript, special modes and entries with assume-unchanged or skip-worktree flags still
-// take the full path, because Git is not authoritative for them.
-const indexedBlobEntry = /^H (100644|100755) ([0-9a-f]{40,64}) 0\t(.+)$/s;
-
-// A clean filter, ident or re-encoding can leave the blob id unchanged while the working-tree bytes differ,
-// and a line-ending conversion makes the two differ by design. Those files must be hashed from disk.
-const contentConvertingAttributes = ['filter', 'ident', 'working-tree-encoding'];
-const lineEndingAttributes = ['text', 'eol', 'crlf'];
-
-function convertedNames(topLevel: string, names: readonly string[]): Set<string> | undefined {
-  const attributes = git(
-    topLevel,
-    ['--literal-pathspecs', 'check-attr', '-z', '--stdin', ...contentConvertingAttributes, ...lineEndingAttributes],
-    names.map((name) => `${name} `).join(''),
-  );
-  if (attributes === undefined) return undefined;
-  const converted = new Set<string>();
-  let lineEndingsMayConvert = false;
-  const fields = attributes.split(' ');
-  for (let index = 0; index + 2 < fields.length; index += 3) {
-    if (fields[index + 2] === 'unspecified') continue;
-    if (contentConvertingAttributes.includes(fields[index + 1])) converted.add(fields[index]);
-    else lineEndingsMayConvert = true;
-  }
-  // Line-ending conversion needs a text, eol or crlf attribute or core.autocrlf, all of which are metadata.
-  // Only then is the per-file line-ending listing, which makes Git read every tracked file, worth running.
-  // An unset key makes a plain --get exit 1, so --default keeps an unconfigured clone on the fast path.
-  const autocrlf = git(topLevel, ['config', '--default', '', '--get', 'core.autocrlf']);
-  if (autocrlf === undefined) return undefined;
-  if (!lineEndingsMayConvert && autocrlf.trim() === '') return converted;
-  const endings = git(topLevel, ['ls-files', '--eol', '-z', '--cached']);
-  if (endings === undefined) return undefined;
-  for (const entry of endings.split(' ')) {
-    const match = /^i\/(\S*)\s+w\/(\S*)\s+attr\/[^\t]*\t(.+)$/s.exec(entry);
-    // A -text file keeps equal classes even when only its CR or CRLF endings changed.
-    if (match && (match[1] !== match[2] || match[1] === '-text')) converted.add(match[3]);
-  }
-  return converted;
-}
-
-function unmodifiedBlobIds(topLevel: string): Map<string, string> {
-  const blobIds = new Map<string, string>();
-  const indexed = git(topLevel, ['ls-files', '-s', '-v', '-z', '--cached']);
-  const modified = git(topLevel, ['diff-files', '--name-only', '-z']);
-  // Staging between the two reads would pair an old blob id with a clean check of newer contents.
-  const indexedAfter = git(topLevel, ['ls-files', '-s', '-v', '-z', '--cached']);
-  if (indexed === undefined || modified === undefined || indexedAfter !== indexed) return blobIds;
-  const modifiedNames = new Set(modified.split('\0'));
-  const candidates: { name: string; blobId: string }[] = [];
-  for (const entry of indexed.split('\0')) {
-    const match = indexedBlobEntry.exec(entry);
-    if (!match || /^0+$/.test(match[2])) continue;
-    const name = match[3];
-    if (modifiedNames.has(name) || /^[jt]sconfig(?:\..+)?\.json$/i.test(path.posix.basename(name))) continue;
-    candidates.push({ name, blobId: match[2] });
-  }
-  const converted = convertedNames(
-    topLevel,
-    candidates.map(({ name }) => name),
-  );
-  if (converted === undefined) return blobIds;
-  for (const { name, blobId } of candidates) if (!converted.has(name)) blobIds.set(name, blobId);
-  return blobIds;
-}
-
 function hashUnindexedDirectoryInputs(hash: crypto.Hash, directories: Iterable<string>): void {
   const unindexedConfigs = new Set<string>();
   for (const directory of directories) {
@@ -327,27 +268,46 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
     return undefined;
   }
   const readProjectConfig = projectConfigReader();
+  const configFiles = new Set<string>();
+  const readKeyedConfig = recordingReader(readProjectConfig, configFiles);
   const blobIds = unmodifiedBlobIds(topLevel);
+  let realTopLevel: string | undefined;
+  const resolveTopLevel = () => (realTopLevel ??= fs.realpathSync.native(topLevel));
   for (const name of names) {
     const blobId = blobIds.get(name);
-    const digest = blobId ? `blob:${blobId}` : fileHash(path.join(topLevel, name), undefined, false, readProjectConfig);
+    const absolute = path.join(topLevel, name);
+    const digest = blobId ? `blob:${blobId}` : fileHash(absolute, undefined, false, readKeyedConfig);
     // Git lists embedded repositories as a single path, while checkers can read files inside them.
     if (digest === undefined) return undefined;
+    if (digest.startsWith('symlink:') && linksOutside(absolute, resolveTopLevel)) return undefined;
+    // A linked file is keyed by its target's contents, so a checker may read the target directly.
+    if (digest.startsWith('symlink:')) configFiles.add(absolute);
     hash.update(`\0${name}\0${tracked.has(name) ? 'tracked' : 'untracked'}\0${digest}`);
   }
   try {
     hashIgnoredProjectConfigs(hash, topLevel, toPosixPath(relativeCwd), names, (filename, stat) =>
-      fileHash(filename, stat, false, readProjectConfig),
+      fileHash(filename, stat, false, readKeyedConfig),
     );
+    hashAncestorInputs(hash, topLevel, configFiles);
   } catch {
     // Unreadable or concurrently removed package inputs cannot identify a reusable report.
     return;
   }
   hashUnindexedDirectoryInputs(hash, new Set([topLevel, path.resolve(cwd)]));
   return {
+    topLevel,
     fingerprint: hash.digest('hex'),
     workspaceInstallFingerprint: workspaceInstalls(topLevel, names),
     readProjectConfig,
+    configFiles,
+  };
+}
+
+// Every config file TypeScript read for a fingerprint is keyed by its contents, so a checker may read it freely.
+function recordingReader(read: ProjectConfigReader, files: Set<string>): ProjectConfigReader {
+  return (filename) => {
+    files.add(filename);
+    return read(filename);
   };
 }
 
@@ -409,7 +369,7 @@ function fileHash(
     ) {
       return projectFingerprint(absolute, readProjectConfig);
     }
-    if (stat.isSymbolicLink()) return `symlink:${sha1(fs.readlinkSync(absolute))}`;
+    if (stat.isSymbolicLink()) return linkHash(absolute);
     if (stat.isDirectory()) return undefined;
     if (!stat.isFile()) return `special:${stat.mode}`;
     if (binaryExtensions.has(path.extname(absolute).toLowerCase()) || stat.size > maxHashedFileBytes) {
@@ -420,6 +380,13 @@ function fileHash(
     // Deleted tracked files and unreadable entries still count as distinct states.
     return 'missing';
   }
+}
+
+// Checkers read through a link, so a linked file is keyed by its contents as well as by where it points.
+function linkHash(absolute: string): string {
+  const link = `symlink:${sha1(fs.readlinkSync(absolute))}`;
+  const target = fs.statSync(absolute, { throwIfNoEntry: false });
+  return target?.isFile() ? `${link}:${fileHash(absolute, target)}` : link;
 }
 
 type ConfigEntry = { entry?: string; unfingerprintable?: true };
@@ -445,7 +412,7 @@ function configFileEntry(candidate: string, loadwiseConfig = path.basename(candi
     hash = fileHash(candidate, stat);
   }
   if (!hash || hash === 'missing') return { unfingerprintable: true };
-  return { entry: `${candidate} ${hash}` };
+  return { entry: `${candidate}\0${hash}` };
 }
 
 function directoryConfigFingerprint(directory: string, stopAt: string): string | undefined {
@@ -463,21 +430,21 @@ function directoryConfigFingerprint(directory: string, stopAt: string): string |
     if (parent === current) break;
     current = parent;
   }
-  return entries.join(' ');
+  return entries.join('\0');
 }
 
 // Returns the fingerprint entries for one argument, or undefined when the cache must be bypassed.
 function namedArgumentEntries(
   args: readonly string[],
   index: number,
-  cwd: string,
   directory: string,
   inputs: InputSnapshot,
+  configFiles: Set<string>,
 ): string[] | undefined {
   const arg = args[index];
   const candidate = arg.startsWith('-') && arg.includes('=') ? arg.slice(arg.indexOf('=') + 1) : arg;
   if (!candidate) return [''];
-  const absolute = path.resolve(cwd, candidate);
+  const absolute = path.resolve(directory, candidate);
   // The checker opens the named input and reads its target when it is a symlink.
   let stat: fs.Stats | undefined;
   try {
@@ -497,7 +464,10 @@ function namedArgumentEntries(
   const namedLoadwiseConfig = flag === '--loadwise-config' || (flag === '--config' && args[0] === 'check');
   const config = namedLoadwiseConfig ? configFileEntry(absolute, true) : undefined;
   if (config?.unfingerprintable) return undefined;
-  const entries = [config?.entry ?? fileHash(absolute, stat, namedProject, inputs.readProjectConfig) ?? ''];
+  // The key holds a named config's contents, so the checker may read it, and through it its target.
+  if (config) configFiles.add(absolute);
+  const readProjectConfig = recordingReader(inputs.readProjectConfig, configFiles);
+  const entries = [config?.entry ?? fileHash(absolute, stat, namedProject, readProjectConfig) ?? ''];
   // A selected subproject may read an ignored config or baseline beside its tsconfig.
   const projectDirectory = path.dirname(absolute);
   if (!stat?.isFile() || projectDirectory === directory) return entries;
@@ -505,11 +475,30 @@ function namedArgumentEntries(
   return fingerprint === undefined ? undefined : [...entries, fingerprint];
 }
 
+// The folder a checker child scans: its `-p`/`--project` value, or maintainability's positional folder.
+function scannedProject(args: readonly string[], cwd: string): string | undefined {
+  const flagIndex = args.findIndex((arg) => arg === '-p' || arg === '--project');
+  let named =
+    flagIndex >= 0 ? args[flagIndex + 1] : args.find((arg) => arg.startsWith('--project='))?.slice('--project='.length);
+  if (named === undefined && args[0] === 'maint') {
+    try {
+      named = parseMaintainabilityArguments(args.slice(1)).positionals[0];
+    } catch {
+      return undefined;
+    }
+  }
+  if (!named) return undefined;
+  const absolute = path.resolve(cwd, named);
+  const stat = fs.statSync(absolute, { throwIfNoEntry: false });
+  if (stat?.isDirectory()) return absolute;
+  return stat?.isFile() ? path.dirname(absolute) : undefined;
+}
+
 function cacheKey(
   args: readonly string[],
   cwd: string,
   cacheDirectory: string,
-): { key: string; packFingerprint: string | undefined } | undefined {
+): { key: string; packFingerprint: string | undefined; topLevel: string; keyedFiles: string[] } | undefined {
   const directory = path.resolve(cwd);
   let packFingerprint: string | undefined;
   if (args[0] === 'maint') {
@@ -525,13 +514,29 @@ function cacheKey(
       return;
     }
   }
-  const lookupKey = directory + '\0' + cacheDirectory;
-  if (launchFingerprints && !launchFingerprints.has(lookupKey)) {
-    launchFingerprints.set(lookupKey, inputFingerprint(directory, cacheDirectory));
+  const snapshotOf = (root: string): InputSnapshot | undefined => {
+    const lookupKey = root + '\0' + cacheDirectory;
+    if (launchFingerprints && !launchFingerprints.has(lookupKey)) {
+      launchFingerprints.set(lookupKey, inputFingerprint(root, cacheDirectory));
+    }
+    return launchFingerprints ? launchFingerprints.get(lookupKey) : inputFingerprint(root, cacheDirectory);
+  };
+  // Scanning a repository from a folder outside any repository (`loadwise check path/to/app`) snapshots the scanned
+  // one. The launch folder's own configs still count, and finding paths stay relative to it through `directory`.
+  let inputRoot = directory;
+  let inputs = snapshotOf(directory);
+  let launchConfigs = '';
+  if (!inputs && !insideGitRepository(directory)) {
+    const project = scannedProject(args, directory);
+    const launch = project && directoryConfigFingerprint(directory, directory);
+    if (project && launch !== undefined) {
+      inputRoot = project;
+      inputs = snapshotOf(project);
+      launchConfigs = launch;
+    }
   }
-  const inputs = launchFingerprints ? launchFingerprints.get(lookupKey) : inputFingerprint(directory, cacheDirectory);
   if (!inputs) return undefined;
-  const cwdInstall = inputs.workspaceInstallFingerprint(directory);
+  const cwdInstall = inputs.workspaceInstallFingerprint(inputRoot);
   if (cwdInstall === undefined) return undefined;
   const environment = Object.keys(process.env)
     .filter((name) => name.startsWith('LOADWISE_') && !cacheEnvironment.has(name))
@@ -539,11 +544,15 @@ function cacheKey(
     .map((name) => `${name}=${process.env[name]}`);
   // A config file named in the args may live outside the repository.
   const namedFiles: string[] = [];
+  const configFiles = new Set(inputs.configFiles);
+  // launchConfigs keys the launch folder's own configs.
+  if (inputRoot !== directory) for (const name of loadwiseConfigNames) configFiles.add(path.join(directory, name));
   for (const index of args.keys()) {
-    const entries = namedArgumentEntries(args, index, cwd, directory, inputs);
+    const entries = namedArgumentEntries(args, index, directory, inputs, configFiles);
     if (!entries) return undefined;
     namedFiles.push(...entries);
   }
+  const topLevel = inputs.topLevel;
   const parts = [
     formatVersion,
     loadwiseFingerprint(),
@@ -554,8 +563,15 @@ function cacheKey(
     environment,
     inputs.fingerprint,
     cwdInstall,
+    launchConfigs,
   ];
-  return { key: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex'), packFingerprint };
+  return {
+    key: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex'),
+    packFingerprint,
+    topLevel,
+    // Files inside the repository are not watched, unless they are links that a checker reads through to an outside target.
+    keyedFiles: [...configFiles].filter((file) => !isPathInsideOrEqual(topLevel, file) || isLink(file)),
+  };
 }
 
 function cacheDirectory() {
@@ -624,7 +640,7 @@ function trackedCacheEntries(directory: string): ReadonlySet<string> | undefined
 async function cachedRun(
   args: readonly string[],
   cwd: string,
-  run: (receiveFingerprint?: (fingerprint: string) => void) => Promise<ChildRun>,
+  run: (receiveFingerprint?: (fingerprint: string) => void, sourceWatch?: SourceWatch) => Promise<ChildRun>,
 ): Promise<ChildRun> {
   const cacheable = isCacheable(args);
   const directory = cacheable ? trustedCacheDirectory(cacheDirectory(), false, noteUntrustedCache(args[0])) : undefined;
@@ -632,7 +648,8 @@ async function cachedRun(
   if (!directory || !cache) {
     stats.bypasses++;
     cacheDiagnostic('bypass', args[0], cacheable && !directory);
-    return run();
+    // A run nested in a watched child still owes that child's parent word of sources read outside the repository.
+    return run(undefined, inheritedSourceWatch());
   }
   const name = `${cache.key}.json`;
   const stored = readCacheEntry(path.join(directory, name), isStoredRun);
@@ -651,8 +668,18 @@ async function cachedRun(
       : (fingerprint: string) => {
           usedPackFingerprint = fingerprint;
         };
-  const result = await run(receiveFingerprint);
-  if (cacheableExitCodes.has(result.code) && cache.packFingerprint === usedPackFingerprint)
+  // The key covers the repository only, so a report that read sources outside it is not stored.
+  let readOutsideSource = false;
+  const sourceWatch: SourceWatch = {
+    topLevel: cache.topLevel,
+    keyedFiles: cache.keyedFiles,
+    onOutsideSource() {
+      readOutsideSource = true;
+      reportOutsideSource();
+    },
+  };
+  const result = await run(receiveFingerprint, sourceWatch);
+  if (cacheableExitCodes.has(result.code) && cache.packFingerprint === usedPackFingerprint && !readOutsideSource)
     writeCacheEntry(directory, name, result, maxCacheEntries(), trackedCacheEntries);
   return result;
 }

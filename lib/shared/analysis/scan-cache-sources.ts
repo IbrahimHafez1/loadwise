@@ -1,0 +1,190 @@
+// The scan cache keys a report by the Git repository's files, but TypeScript follows imports wherever they lead.
+// A checker child whose report may be stored loads this module with --import; it watches file reads, and the
+// first source file read from outside the repository tells the parent not to store the report.
+import fs from 'node:fs';
+import path from 'node:path';
+import { syncBuiltinESMExports } from 'node:module';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { packageRoot } from '../package-root.js';
+import { loadwisePackages } from './scan-cache-loadwise-packages.js';
+import { isPathInsideOrEqual } from '../system/path-inside.js';
+
+/** What a cached run hands its child so the child can report sources read from outside the repository. */
+export interface SourceWatch {
+  topLevel: string;
+  /** Files outside the repository whose contents the cache key already holds, such as tsconfig bases. */
+  keyedFiles: readonly string[];
+  onOutsideSource(): void;
+}
+
+const topLevelVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_TOP_LEVEL';
+const keyedFilesVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_KEYED_FILES';
+const outsideSourceSignal = 'loadwise:outside-repository-source';
+// Program sources, the JSON modules they import (manifests and configs too), templates, Prisma schemas and Protobuf
+// imports can change findings. A read outside the repository counts unless the parent keyed that exact file.
+const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?|json|prisma|proto)$/i;
+
+function keyedFilesFromEnvironment(): string[] {
+  let listed: unknown;
+  try {
+    listed = JSON.parse(process.env[keyedFilesVariable] || '[]');
+  } catch {
+    // Keying nothing only means more reads count as outside, which is the safe direction.
+    return [];
+  }
+  return Array.isArray(listed) ? listed.filter((file) => typeof file === 'string') : [];
+}
+
+type Roots = {
+  topLevel: string;
+  loadwiseRoot: string;
+  loadwisePackages: readonly string[];
+  keyedFiles: ReadonlySet<string>;
+};
+
+function realRoots(topLevel: string): Roots {
+  // The parent names keyed files as Git and TypeScript spell them, which can differ from the child's spelling.
+  const keyedFiles = new Set<string>();
+  for (const file of keyedFilesFromEnvironment()) {
+    try {
+      keyedFiles.add(fs.realpathSync.native(file));
+    } catch {
+      // A missing file is keyed by its absence, and a lookup for it resolves through its folder.
+      try {
+        keyedFiles.add(path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)));
+      } catch {
+        // Nothing can be read in a folder that does not exist.
+      }
+    }
+  }
+  const loadwiseRoot = fs.realpathSync.native(packageRoot);
+  return {
+    topLevel: fs.realpathSync.native(topLevel),
+    loadwiseRoot,
+    loadwisePackages: loadwisePackages(loadwiseRoot),
+    keyedFiles,
+  };
+}
+
+// A link anywhere on the path counts, the file itself included, also inside ignored folders and under node_modules.
+// A missing file resolves through its folder, since a later read of it would land there.
+function resolvedPath(absolute: string): string | undefined {
+  try {
+    return fs.realpathSync.native(absolute);
+  } catch {
+    try {
+      return path.join(fs.realpathSync.native(path.dirname(absolute)), path.basename(absolute));
+    } catch {
+      // A file in a folder that cannot be resolved cannot be read either.
+      return undefined;
+    }
+  }
+}
+
+// The install markers key node_modules in the repository and in every folder above it, and Loadwise's own packages,
+// wherever they live, change with its version. Any other node_modules tree is not keyed.
+function keyedInstall(resolved: string, { topLevel, loadwisePackages }: Roots): boolean {
+  if (loadwisePackages.some((installed) => isPathInsideOrEqual(installed, resolved))) return true;
+  const segments = resolved.split(/[\\/]/);
+  const index = segments.indexOf('node_modules');
+  if (index < 1) return false;
+  const owner = segments.slice(0, index).join(path.sep) + path.sep;
+  return isPathInsideOrEqual(owner, topLevel);
+}
+
+// Read APIs also take file URLs and Buffers; a descriptor was already checked when it was opened.
+function pathText(file: unknown): string | undefined {
+  if (typeof file === 'string') return file;
+  if (file instanceof URL) return file.protocol === 'file:' ? fileURLToPath(file) : undefined;
+  return Buffer.isBuffer(file) ? file.toString() : undefined;
+}
+
+function isOutsideSource(argument: unknown, roots: () => Roots): boolean {
+  const file = pathText(argument);
+  if (file === undefined || !sourceExtension.test(file)) return false;
+  const resolved = resolvedPath(path.resolve(file));
+  if (resolved === undefined) return false;
+  const watched = roots();
+  if (isPathInsideOrEqual(watched.topLevel, resolved) || isPathInsideOrEqual(watched.loadwiseRoot, resolved))
+    return false;
+  return !keyedInstall(resolved, watched) && !watched.keyedFiles.has(resolved);
+}
+
+function reportOutsideSource(): void {
+  if (!process.send || !process.connected || !process.env[topLevelVariable]) return;
+  process.send(outsideSourceSignal, undefined, undefined, () => undefined);
+}
+
+// `fs.open` takes its callback where the flags would be, and opens for reading when they are left out.
+function opensForReading(flags: unknown): boolean {
+  if (flags === undefined || typeof flags === 'function') return true;
+  if (typeof flags === 'number')
+    return (flags & (fs.constants.O_WRONLY | fs.constants.O_RDWR)) !== fs.constants.O_WRONLY;
+  return typeof flags === 'string' && (flags.includes('r') || flags.includes('+'));
+}
+
+function watchSourceReads(topLevel: string): void {
+  let reported = false;
+  // Resolved once, on the first watched read.
+  let roots: Roots | undefined;
+  const watchedRoots = () => (roots ??= realRoots(topLevel));
+  // Each wrapper forwards every overload unchanged, which its own signature cannot spell out.
+  const watched = (read: (...call: never[]) => unknown, reads: (flags: unknown) => boolean = () => true) =>
+    function watchedRead(this: unknown, ...call: unknown[]): unknown {
+      if (!reported && reads(call[1]) && isOutsideSource(call[0], watchedRoots)) {
+        reported = true;
+        reportOutsideSource();
+      }
+      return Reflect.apply(read, this, call);
+    };
+  // Checkers read sources synchronously (TypeScript) and asynchronously (maintainability) alike.
+  Object.assign(fs, { readFileSync: watched(fs.readFileSync), readFile: watched(fs.readFile) });
+  Object.assign(fs.promises, { readFile: watched(fs.promises.readFile) });
+  // A descriptor or stream read starts with an open, so opening a source to read it counts as reading it.
+  Object.assign(fs, {
+    openSync: watched(fs.openSync, opensForReading),
+    open: watched(fs.open, opensForReading),
+    createReadStream: watched(fs.createReadStream),
+  });
+  Object.assign(fs.promises, { open: watched(fs.promises.open, opensForReading) });
+  // Module resolution probes candidates before it reads one, so an outside import that is still missing, and would
+  // resolve once created, shows up only as a probe.
+  Object.assign(fs, {
+    statSync: watched(fs.statSync),
+    lstatSync: watched(fs.lstatSync),
+    existsSync: watched(fs.existsSync),
+    accessSync: watched(fs.accessSync),
+    stat: watched(fs.stat),
+    access: watched(fs.access),
+  });
+  Object.assign(fs.promises, { stat: watched(fs.promises.stat), access: watched(fs.promises.access) });
+  // Modules that imported these by name see the wrappers too.
+  syncBuiltinESMExports();
+}
+
+function isOutsideSourceSignal(message: unknown): boolean {
+  return message === outsideSourceSignal;
+}
+
+/** The node arguments and environment that make a checker child watch its reads for `watch`. */
+function sourceWatchSpawn(watch: SourceWatch): { execArgv: string[]; env: Record<string, string> } {
+  return {
+    execArgv: ['--import', pathToFileURL(import.meta.filename).href],
+    env: { [topLevelVariable]: watch.topLevel, [keyedFilesVariable]: JSON.stringify(watch.keyedFiles) },
+  };
+}
+
+/** The watch an uncached nested run passes on, so a grandchild's outside read still reaches the caching parent. */
+function inheritedSourceWatch(): SourceWatch | undefined {
+  const topLevel = process.env[topLevelVariable];
+  return topLevel
+    ? { topLevel, keyedFiles: keyedFilesFromEnvironment(), onOutsideSource: reportOutsideSource }
+    : undefined;
+}
+
+// Only a process with a parent channel installs the wrapper, for the rest of its life. Worker threads have no
+// process.send and stay unwatched; maintainability's scan workers read only the project files listed for them.
+const watchedTopLevel = process.env[topLevelVariable];
+if (watchedTopLevel && process.send) watchSourceReads(watchedTopLevel);
+
+export { inheritedSourceWatch, isOutsideSourceSignal, reportOutsideSource, sourceWatchSpawn };
