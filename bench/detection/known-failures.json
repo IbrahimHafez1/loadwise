@@ -1,33 +1,9 @@
 {
   "description": "Misses and false positives the rules on main still have, plus every rule's expect and clean cases. CI runs the benchmark with --expected this file, so it fails on a new miss or false positive and on any case added to, removed from or moved in the inventory; remove a failure when a fix makes its case pass, and update the inventory when cases change on purpose.",
   "failures": [
-    "MISS next-server-fetch-waterfall detection-frontend-next/app/dashboard/page.tsx:8",
-    "MISS next-server-fetch-waterfall detection-frontend-next/app/dashboard/page.tsx:10",
-    "MISS next-server-fetch-waterfall detection-frontend-next/app/dashboard/page.tsx:11",
-    "MISS next-server-fetch-waterfall detection-frontend-next/app/settings/page.tsx:4",
     "MISS next-server-fetch-waterfall detection-frontend-next-data/app/account/layout.tsx:6",
     "MISS next-server-fetch-waterfall detection-frontend-next-data/pages/catalog.tsx:5",
-    "MISS next-server-fetch-waterfall detection-frontend-next-data/pages/orders.tsx:5",
-    "MISS react-index-as-key detection-frontend-react-render/inbox.tsx:53",
-    "MISS react-index-as-key detection-frontend-react-render/inbox.tsx:58",
-    "MISS react-inline-object-in-jsx-prop detection-frontend-react-render/inbox.tsx:78",
-    "MISS react-inline-object-in-jsx-prop detection-frontend-react-render/inbox.tsx:83",
-    "MISS dom-layout-thrashing detection-frontend-dom/masonry.ts:15",
-    "MISS dom-layout-thrashing detection-frontend-dom/masonry.ts:22",
-    "FP dom-listener-without-cleanup detection-frontend-dom/masonry.ts:72",
-    "MISS vue-watch-missing-cleanup detection-frontend-vue/live-board.ts:50",
-    "MISS dependency-cycle detection-maint-architecture/src/plugins/audit-plugin.ts:1",
-    "MISS dependency-cycle detection-maint-architecture/src/settings/locales.ts:1",
-    "MISS unused-export detection-maint-architecture/src/billing/discount.ts:10",
-    "MISS unused-import detection-maint-types/src/jobs/retry-policy.ts:1",
-    "MISS unused-local-variable detection-maint-types/src/jobs/retry-policy.ts:38",
-    "MISS floating-promise detection-rel-async/notifications.ts:44",
-    "MISS react-state-mutated-in-place detection-rel-react/cart.tsx:24",
-    "MISS react-state-mutated-in-place detection-rel-react/cart.tsx:34",
-    "MISS pg-query-in-loop detection-backend-sql/orders.ts:21",
-    "MISS unbounded-list-query detection-backend-sql/listings.ts:9",
-    "MISS array-repeated-membership detection-collections/reports.ts:16",
-    "FP json-stringify-in-loop detection-collections/reports.ts:55"
+    "MISS next-server-fetch-waterfall detection-frontend-next-data/pages/orders.tsx:5"
   ],
   "inventory": {
     "a11y-aria-hidden-focus": {
