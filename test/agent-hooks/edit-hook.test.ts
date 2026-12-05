@@ -6,7 +6,7 @@ import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import { setTimeout } from 'node:timers/promises';
-import { tempProject } from '../shared/temp-project.js';
+import { tempDirectory, tempProject } from '../shared/temp-project.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 // Most tests edit the same file several times within seconds; the repeat guard has its own test.
@@ -720,6 +720,145 @@ test('every supported tool gets the same feedback for the same edit, in its own 
   for (const text of feedback.slice(1)) assert.equal(text, feedback[0]);
 });
 
+test('every hook puts an exact private report locator before oversized feedback', (context) => {
+  const longMessage = 'à😀'.repeat(30_000);
+  const root = makeProject(
+    context,
+    `
+const findings = process.argv[2] === 'perf'
+  ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: 'à😀'.repeat(30_000) },
+     { file: 'src/a.ts', line: 4, ruleId: 'filter-for-existence', id: 'last456', message: 'last finding', fixable: true },
+     { file: 'src/other.ts', line: 1, ruleId: 'x', id: 'outside789', message: 'not the edited file' }]
+  : [];
+console.log(JSON.stringify({ findings }));
+process.exitCode = findings.length ? 1 : 0;
+`,
+  );
+  const temp = tempDirectory(context, "hook reports O'Brien-");
+  const env = { ...process.env, TMPDIR: temp, TEMP: temp, TMP: temp };
+  const reports = new Set<string>();
+  let expiredReport: string | undefined;
+  for (const { tool, payload, feedback: read } of toolPayloads) {
+    const run = spawnSync(process.execPath, [hookScript, tool], {
+      input: JSON.stringify(payload(root)),
+      encoding: 'utf8',
+      cwd: root,
+      env,
+    });
+    assert.equal(run.status, 0, run.stderr);
+    const feedback = String(read(JSON.parse(run.stdout)));
+    if (tool === 'cline' || tool === 'cline-cli') assert.ok(feedback.length <= 50_000, tool);
+    else assert.ok(Buffer.byteLength(feedback) <= 10_000, tool);
+    const locator = /^Loadwise hook report: ("[^\n]*")/u.exec(feedback);
+    assert.ok(locator, tool);
+    assert.match(feedback, /Read the entire report before reviewing the findings/u);
+    assert.match(feedback, /includes 2 finding\(s\) returned/u);
+    const file: string = JSON.parse(locator[1]);
+    if (expiredReport) {
+      assert.equal(fs.existsSync(expiredReport), false);
+      assert.equal(fs.readFileSync(path.join(path.dirname(file), 'unrelated.txt'), 'utf8'), 'keep');
+    }
+    assert.ok(path.isAbsolute(file), tool);
+    assert.equal(path.dirname(path.dirname(file)), fs.realpathSync.native(temp), tool);
+    assert.equal(fs.lstatSync(file).isFile(), true);
+    assert.equal(fs.lstatSync(path.dirname(file)).isDirectory(), true);
+    if (process.platform !== 'win32') {
+      assert.equal(fs.statSync(file).mode & 0o077, 0);
+      assert.equal(fs.statSync(path.dirname(file)).mode & 0o077, 0);
+    }
+    assert.equal(reports.has(file), false, tool);
+    reports.add(file);
+    const saved = fs.readFileSync(file, 'utf8');
+    assert.ok(saved.includes(longMessage), tool);
+    assert.match(saved, /#last456 filter-for-existence.*--fix --only last456/u);
+    assert.doesNotMatch(saved, /outside789/u);
+    if (!expiredReport) {
+      expiredReport = file;
+      const old = new Date(0);
+      fs.utimesSync(file, old, old);
+      const unrelated = path.join(path.dirname(file), 'unrelated.txt');
+      fs.writeFileSync(unrelated, 'keep');
+      fs.utimesSync(unrelated, old, old);
+    } else {
+      for (const recent of reports) if (recent !== expiredReport) assert.ok(fs.existsSync(recent));
+    }
+  }
+});
+
+test('overflow feedback explicitly reports an unavailable report file', (context) => {
+  const root = diagnosticProject(
+    context,
+    `console.log(JSON.stringify({ findings: [{ file: 'src/view.html', line: 1, ruleId: 'a11y-img-missing-alt', id: 'oversized', message: 'x'.repeat(51_000) }] }));`,
+  );
+  const unusableTemp = path.join(root, 'not-a-directory');
+  fs.writeFileSync(unusableTemp, 'keep');
+  const result = runHook(root, 'src/view.html', { TMPDIR: unusableTemp, TEMP: unusableTemp, TMP: unusableTemp });
+  assert.equal(result.status, 0, result.stderr);
+  const feedback: string = JSON.parse(result.stdout).reason;
+  assert.ok(Buffer.byteLength(feedback) <= 10_000);
+  assert.match(feedback, /^Loadwise feedback is incomplete: the full report could not be saved/u);
+  assert.match(feedback, /Rerun the relevant Loadwise check/u);
+  assert.equal(fs.readFileSync(unusableTemp, 'utf8'), 'keep');
+
+  const projectTemp = path.join(root, 'report-storage');
+  fs.mkdirSync(projectTemp, { mode: 0o700 });
+  const insideProject = runHook(root, 'src/view.html', { TMPDIR: projectTemp, TEMP: projectTemp, TMP: projectTemp });
+  assert.equal(JSON.parse(insideProject.stdout).reason, feedback);
+  assert.deepEqual(fs.readdirSync(projectTemp), []);
+
+  const temp = tempDirectory(context, 'loadwise-private-hook-');
+  const probe = path.join(root, 'fail-report-write.cjs');
+  fs.writeFileSync(
+    probe,
+    `
+const fs = require('node:fs');
+const write = fs.writeFileSync;
+fs.writeFileSync = function(file, content, ...args) {
+  if (typeof file !== 'number' || !String(content).startsWith('loadwise found')) {
+    return write.call(this, file, content, ...args);
+  }
+  write.call(this, file, 'partial report', ...args);
+  throw new Error('report storage failed');
+};`,
+  );
+  const failedWrite = runHook(root, 'src/view.html', {
+    TMPDIR: temp,
+    TEMP: temp,
+    TMP: temp,
+    NODE_OPTIONS: '--max-old-space-size=512 --require ' + JSON.stringify(probe.replaceAll('\\', '/')),
+  });
+  assert.equal(failedWrite.status, 0, failedWrite.stderr);
+  assert.equal(JSON.parse(failedWrite.stdout).reason, feedback);
+  const [reportDirectory] = fs.readdirSync(temp);
+  assert.match(reportDirectory, /^loadwise-hook-reports-/);
+  assert.deepEqual(fs.readdirSync(path.join(temp, reportDirectory)), []);
+
+  const redirectedTemp = tempDirectory(context, 'loadwise-redirected-hook-');
+  const target = tempDirectory(context, 'loadwise-unrelated-');
+  fs.symlinkSync(target, path.join(redirectedTemp, reportDirectory), 'junction');
+  const decoy = path.join(target, 'feedback-00000000-0000-0000-0000-000000000000.txt');
+  fs.writeFileSync(decoy, 'keep');
+  fs.utimesSync(decoy, new Date(0), new Date(0));
+  const redirected = runHook(root, 'src/view.html', {
+    TMPDIR: redirectedTemp,
+    TEMP: redirectedTemp,
+    TMP: redirectedTemp,
+  });
+  assert.equal(JSON.parse(redirected.stdout).reason, feedback);
+  assert.deepEqual(fs.readdirSync(target), [path.basename(decoy)]);
+  assert.equal(fs.readFileSync(decoy, 'utf8'), 'keep');
+});
+
+test('checker output beyond the raw report limit explicitly reports incomplete feedback', (context) => {
+  const root = diagnosticProject(context, "process.stdout.write('x'.repeat((16 * 1024 * 1024) + 1));");
+  const result = runHook(root, 'src/view.html');
+  assert.equal(result.status, 0, result.stderr);
+  const feedback: string = JSON.parse(result.stdout).reason;
+  assert.match(feedback, /^Loadwise feedback is incomplete/u);
+  assert.match(feedback, /\ba11y\b.*16 MiB/u);
+  assert.match(feedback, /Rerun the relevant Loadwise check/u);
+});
+
 test('the Codex adapter checks every added, updated and moved file in a patch', (context) => {
   const root = makeProject(
     context,
@@ -931,18 +1070,8 @@ test('the hoisted-install search stops at the repository root and never uses an 
   assert.equal(run.stdout, '');
 });
 
-test('the Copilot adapter reads object arguments, truncates to 10 KB and stays silent for a clean file', (context) => {
-  const longMessage = 'x'.repeat(30_000);
-  const root = makeProject(
-    context,
-    `
-const findings = process.argv[2] === 'perf'
-  ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: ${JSON.stringify(longMessage)} }]
-  : [];
-console.log(JSON.stringify({ findings }));
-process.exitCode = 1;
-`,
-  );
+test('the Copilot adapter reads object arguments and stays silent for a clean file', (context) => {
+  const root = makeProject(context, FAKE_WITH_FINDINGS);
   const run = (toolArgs: unknown, file = 'src/a.ts') =>
     spawnSync(process.execPath, [hookScript, 'copilot'], {
       input: JSON.stringify({ cwd: root, toolName: 'create', toolArgs: toolArgs ?? { path: file } }),
@@ -952,7 +1081,6 @@ process.exitCode = 1;
   assert.equal(output.status, 0, output.stderr);
   const { additionalContext } = JSON.parse(output.stdout);
   assert.ok(Buffer.byteLength(additionalContext) <= 10_000, String(Buffer.byteLength(additionalContext)));
-  assert.match(additionalContext, /\[truncated\]$/);
   assert.match(additionalContext, /^loadwise found 1 issue/);
 
   const clean = run({ path: 'src/notes.md' });
@@ -1020,33 +1148,6 @@ test('Cline modes ignore tools that do not change files, and Cursor accepts targ
     encoding: 'utf8',
   });
   assert.match(JSON.parse(cursor.stdout).additional_context, /#abc123/);
-});
-
-test('the Cline modes cap their context at 50,000 characters', (context) => {
-  const root = makeProject(
-    context,
-    `
-const findings = process.argv[2] === 'perf'
-  ? [{ file: 'src/a.ts', line: 3, ruleId: 'array-repeated-find', id: 'abc123', message: ${JSON.stringify('x'.repeat(80_000))} }]
-  : [];
-console.log(JSON.stringify({ findings }));
-process.exitCode = 1;
-`,
-  );
-  const file = path.join(root, 'src/a.ts');
-  const cli = spawnSync(process.execPath, [hookScript, 'cline-cli'], {
-    input: JSON.stringify({ tool_result: { name: 'editor', input: { filePath: file } } }),
-    cwd: root,
-    encoding: 'utf8',
-  });
-  assert.ok(JSON.parse(cli.stdout).context.length <= 50_000);
-  assert.match(JSON.parse(cli.stdout).context, /\[truncated\]$/);
-  const extension = spawnSync(process.execPath, [hookScript, 'cline'], {
-    input: JSON.stringify({ postToolUse: { tool: 'write_to_file', parameters: { path: file } } }),
-    cwd: root,
-    encoding: 'utf8',
-  });
-  assert.ok(JSON.parse(extension.stdout).contextModification.length <= 50_000);
 });
 
 function runHookAsync(mode: string, input: unknown, root: string, environment: NodeJS.ProcessEnv) {

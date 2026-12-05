@@ -13,7 +13,7 @@ import { fixLines } from './cli/fix-text.js';
 import { loadSettings } from '../shared/config.js';
 import { parseMaintainabilityArguments } from './cli/scan-arguments.js';
 import { resolveFormat, renderReports } from '../shared/formats/index.js';
-import { reportAutomaticFixes } from '../shared/reporting/automatic-fix-signal.js';
+import { reportTextFindings } from '../shared/reporting/automatic-fix-signal.js';
 import { reportRulePackFingerprint } from '../shared/reporting/rule-pack-fingerprint.js';
 import { contractRules } from '../shared/formats/contract-rules.js';
 import { quoteArgument } from '../shared/system/shell-argument.js';
@@ -437,7 +437,7 @@ async function printScanReport(report: MaintainabilityReport, options: PrintCont
       for (const line of baselineNoteLines(baseline)) console.log(line);
     }
   } else await printTextReport(report, options);
-  if (format === 'text') reportAutomaticFixes(report.findings);
+  if (format === 'text') reportTextFindings(report.findings);
 }
 
 async function main(args: string[]): Promise<number> {

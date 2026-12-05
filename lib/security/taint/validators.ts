@@ -589,4 +589,4 @@ function schemaCall(call: CallExpression, checker: CheckerAdapter): SchemaCall |
   if (method === 'validate') return { schema: receiver, input, wrapper: library === 'joi' ? 'value' : undefined };
 }
 
-export { validatedField, schemaCall, schemaShape };
+export { validatedField, schemaCall, schemaShape, localDeclaration, maxSchemaDepth, objectFields };

@@ -327,6 +327,7 @@ test('check writes one section per pillar and reads them back', (context) => {
   });
   const written = loadwise(root, 'check', '--write-baseline');
   assert.equal(written.code, 0, written.stderr);
+  assert.doesNotMatch(written.stdout, /^Total:/m);
   const { version, pillars } = readBaseline(root);
   assert.equal(version, 1);
   assert.deepEqual(Object.keys(pillars), ['maintainability', 'performance', 'reliability', 'security']);
@@ -337,6 +338,7 @@ test('check writes one section per pillar and reads them back', (context) => {
   assert.equal(pillars.maintainability.findings.length, 1);
   const read = loadwise(root, 'check', '--baseline', '--fail-on', 'all');
   assert.equal(read.code, 0, read.stderr);
+  assert.match(read.stdout, /\nTotal: 0 findings\.\n$/);
   const report = JSON.parse(loadwise(root, 'check', '--baseline', '--json').stdout);
   assert.deepEqual([report.performance.baselineHidden, report.maintainability.baselineHidden], [3, 1]);
 });

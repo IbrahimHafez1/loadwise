@@ -52,6 +52,36 @@ test('known credential shapes are not reported for placeholders, short values an
   assert.deepEqual(findings, []);
 });
 
+test('an Adonis environment validation snippet is contextual only at the code generator', () => {
+  const source = [
+    'declare const kind: "secret"; declare const name: string;',
+    'class EnvCommand {',
+    '  declare createCodemods: () => Promise<{ defineEnvValidations(value: unknown): Promise<void> }>;',
+    '  async run() {',
+    '    const codemods = await this.createCodemods();',
+    '    const validation = { secret: "Env.schema.secret()" }[kind];',
+    '    await codemods.defineEnvValidations({ variables: { [name]: validation } });',
+    '  }',
+    '}',
+    'export const jwtSecret = "Env.schema.secret()";',
+  ].join('\n');
+  const findings = secretFindings(source);
+  assert.match(findings[0].message, /schema generator/);
+  const leaked = source.replace(
+    'variables: { [name]: validation } });',
+    'variables: { [name]: validation } });\n    console.log(validation);',
+  );
+  assert.equal(secretFindings(leaked)[0].contextualReason, undefined);
+  assert.equal(secretFindings(leaked.replace('log(validation)', 'log({ validation })'))[0].contextualReason, undefined);
+  assert.deepEqual(
+    findings.map(({ line, contextualReason }) => [line, Boolean(contextualReason)]),
+    [
+      [6, true],
+      [10, false],
+    ],
+  );
+});
+
 test('PostHog and modern PyPI credential shapes omit placeholders and public identifiers', () => {
   // Deterministic nonfunctional fixture values. Neither came from a provider.
   const base57Fixture = 'A2c4D6e8F3g5H7j9K2m4N6p8Q3r5S7t9U2v4W6x8Y3z5B7d9';

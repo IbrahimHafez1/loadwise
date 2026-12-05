@@ -7,7 +7,8 @@ function fixAllCommand(
   project: string | undefined,
   files: readonly string[],
   values: FixCommandValues,
-): string {
+): string | undefined {
+  if (values.readOnly) return;
   const inputs: string[] = [];
   if (project !== undefined) inputs.push('-p', project);
   for (const name of values.workspace) inputs.push('--workspace', name);

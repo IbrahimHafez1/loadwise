@@ -23,6 +23,14 @@ const accessibilityCases: FixVerificationCase[] = [
     ruleId: 'a11y-viewport-zoom-disabled',
     files: { 'index.html': viewportHtml },
   },
+  {
+    ruleId: 'a11y-invalid-aria',
+    files: { 'App.tsx': 'export const view = <div aria-lable="Name" />;\n' },
+  },
+  {
+    ruleId: 'a11y-html-invalid-lang',
+    files: { 'index.html': '<html lang="en_US"><body>Hello</body></html>\n' },
+  },
 ];
 
 export { accessibilityCases };

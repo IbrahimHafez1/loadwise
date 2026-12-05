@@ -22,7 +22,9 @@ async function writeReviewHandoff(directory: string, command: string, details: R
   const event: ReviewEvent = { version: 1, command, directory, cwd: process.cwd(), ...details };
   try {
     const { file, id } = await saveHandoff(event);
-    const source = id ? 'Use loadwise_read_report with id ' + JSON.stringify(id) + ', or read ' : 'Read ';
+    const source = id
+      ? `Use loadwise_read_report with id ${JSON.stringify(id)}. For paged results, pass each nextOffset as offset until nextOffset is null. Alternatively, read `
+      : 'Read ';
     console.error('If you need to hand this run to an agent, paste this message:');
     console.error(
       'Review this Loadwise run without editing files. ' +

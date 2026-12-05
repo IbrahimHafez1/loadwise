@@ -158,6 +158,14 @@ function workspacePatterns(root: string, resolvePath = declaredPath): string[] {
   return lerna?.packages === undefined ? [] : patternList(lerna.packages, 'packages', lernaFile);
 }
 
+function hasWorkspaceDeclaration(root: string): boolean {
+  return (
+    readJson(path.join(root, 'package.json'))?.workspaces !== undefined ||
+    fs.existsSync(path.join(root, 'pnpm-workspace.yaml')) ||
+    fs.existsSync(path.join(root, 'lerna.json'))
+  );
+}
+
 function subdirectories(directory: string | undefined): string[] {
   if (directory === undefined) return [];
   return fs
@@ -479,7 +487,7 @@ function workspaceFolderExclusions(directory: string, patterns: readonly string[
   return packageDirectories(directory, patterns).map((folder) => relativePosix(directory, folder));
 }
 
-type WorkspaceFileInventory = (directory: string, exclude?: readonly string[]) => readonly string[];
+export type WorkspaceFileInventory = (directory: string, exclude?: readonly string[]) => readonly string[];
 
 function workspaceFileInventory(root: string, shareRepositoryListings: boolean): WorkspaceFileInventory {
   if (!shareRepositoryListings) return listFiles;
@@ -676,6 +684,9 @@ export {
   isProjectDirectory,
   workspaceFileInventory,
   isWorkspaceMember,
+  hasWorkspaceDeclaration,
+  implementationSource,
+  subdirectories,
   workspacePackagesAround,
   workspaceRootSources,
   workspaceSourceEntry,

@@ -12,6 +12,8 @@ fixable: manual
 
 `Promise.all` runs over an unbounded collection without a concurrency limit (`p-limit`, `pMap`, `PromisePool`, or chunking).
 
+An `async-sema` gate can limit active work while an eager map still creates one promise per item. When the rule can verify that the callback acquires a shared semaphore before starting work and releases it afterward, the warning describes the remaining allocation risk.
+
 The rule skips an unchanged local result when the awaited helper returns only scalar values or when a local helper builds the result only from already-awaited batches.
 
 A fresh local promise array also stays quiet when only fixed, non-spread `push` statements can reach it and their conservative total stays within the existing small-list limit. Escapes and appends in loops or callbacks keep the warning.

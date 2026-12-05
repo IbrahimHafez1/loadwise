@@ -13,7 +13,7 @@ import type { OutputFormat } from '../types/report-formats.js';
 import type { SourceReportPillar, SourceReportResult, SourceReportValues } from '../types/source-report.js';
 import { findProjectRoot } from '../../performance/schema/context.js';
 import { terminalPrinter, terminalSafe } from '../system/terminal-safe.js';
-import { reportAutomaticFixes } from './automatic-fix-signal.js';
+import { reportTextFindings } from './automatic-fix-signal.js';
 import { assignFindingIds as assignFindingIdsFindingIds } from '../../performance/cli/finding-ids.js';
 import { keepChangedFindings } from '../../performance/cli/changed-lines.js';
 import { attachExample, printFindings, findingLabel } from '../../performance/cli/finding-text.js';
@@ -137,7 +137,7 @@ function printSourceReport(
   } else if (values.changedLines) printChangedFindings(result.findings, values.fixCommand, terminalPrinter(print));
   else printTextSummary(result, values, terminalPrinter(print));
   if (format === 'text') {
-    reportAutomaticFixes(result.findings);
+    reportTextFindings(result.findings);
     if (baseline) for (const line of baselineNoteLines(baseline)) print(line);
     const warningNote = values.settings?.warningNote(result.findings);
     if (warningNote && !values.changedLines) print(warningNote);
@@ -174,13 +174,13 @@ function dismissCommentPrefix(file: string | undefined): string {
 function printChangedFindings(findings: Finding[], fixCommand: string | undefined, print: LinePrinter): void {
   for (const finding of findings) {
     print(`${finding.file}:${finding.line} ${findingLabel(finding)} ${finding.impactLevel}: ${finding.message}`);
-    if (finding.fixable) print(`  fix:     ${fixCommand} --fix --only ${finding.id}`);
+    if (fixCommand && finding.fixable) print(`  fix:     ${fixCommand} --fix --only ${finding.id}`);
     print(`  dismiss: ${dismissCommentPrefix(finding.file)} loadwise-reviewed ${finding.ruleId} -- <reason>`);
   }
   const fixableIds = findings
     .filter((finding: Finding) => finding.fixable && !finding.fix?.requiresReview)
     .map((finding: Finding) => finding.id);
-  if (fixableIds.length > 1) print(`Fix all: ${fixCommand} --fix --only ${fixableIds.join(',')}`);
+  if (fixCommand && fixableIds.length > 1) print(`Fix all: ${fixCommand} --fix --only ${fixableIds.join(',')}`);
   print(
     findings.length
       ? `${findings.length} new finding(s) in changed lines. Apply fixes, then \`git add\` the files and commit again.`

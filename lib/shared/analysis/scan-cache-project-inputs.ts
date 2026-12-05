@@ -1,0 +1,76 @@
+import type { Hash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { nextConfigNames } from './next-env-config.js';
+
+type FileHash = (filename: string, stat: fs.Stats) => string | undefined;
+
+// Checkers read these from disk to select sources, so their contents count even when Git ignores them.
+const projectConfigNames = ['tsconfig.json', 'jsconfig.json', 'pnpm-workspace.yaml', 'lerna.json'];
+const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
+
+export function addAncestorDirectories(directories: Set<string>, directory: string): void {
+  for (let folder = directory; !directories.has(folder); folder = path.posix.dirname(folder)) {
+    directories.add(folder);
+  }
+}
+
+function projectConfigHash(absolute: string, fileHash: FileHash): string | undefined {
+  try {
+    const stat = fs.statSync(absolute, { throwIfNoEntry: false });
+    if (stat?.isFile()) return fileHash(absolute, stat);
+  } catch {
+    // An indexed path can have a missing or replaced parent in the working tree.
+  }
+}
+
+function hashIgnoredPackageInputs(
+  hash: Hash,
+  root: string,
+  directory: string,
+  names: ReadonlySet<string>,
+  fileHash: FileHash,
+): void {
+  const manifestName = path.posix.join(directory, 'package.json');
+  const filename = path.join(root, manifestName);
+  const manifest = fs.lstatSync(filename, { throwIfNoEntry: false });
+  if (!manifest) return;
+  if (!names.has(manifestName)) {
+    // Other checkers read a linked manifest's contents, but only a regular file can own a Next config.
+    const target = manifest.isSymbolicLink() ? fs.statSync(filename, { throwIfNoEntry: false }) : manifest;
+    hash.update(`\0manifest\0${manifestName}\0${manifest.mode}\0${target?.isFile() ? fileHash(filename, target) : ''}`);
+  }
+  if (!manifest.isFile()) return;
+  // Only package directories can own Next configs. A second path of any type makes publication ambiguous.
+  for (const config of nextConfigNames) {
+    const name = path.posix.join(directory, config);
+    if (names.has(name)) continue;
+    const candidate = path.join(root, name);
+    const stat = fs.lstatSync(candidate, { throwIfNoEntry: false });
+    if (stat) hash.update(`\0next-config\0${name}\0${stat.isFile() ? fileHash(candidate, stat) : stat.mode}`);
+  }
+}
+
+// Configless and workspace discovery check source ancestors on disk, including markers Git ignores.
+export function hashIgnoredProjectConfigs(
+  hash: Hash,
+  topLevel: string,
+  relativeCwd: string,
+  names: ReadonlySet<string>,
+  fileHash: FileHash,
+): void {
+  const directories = new Set(['.']);
+  addAncestorDirectories(directories, relativeCwd || '.');
+  for (const name of names) {
+    if (projectInputs.test(name)) addAncestorDirectories(directories, path.posix.dirname(name));
+  }
+  for (const directory of directories) {
+    hashIgnoredPackageInputs(hash, topLevel, directory, names, fileHash);
+    for (const configName of projectConfigNames) {
+      const name = path.posix.join(directory, configName);
+      if (names.has(name)) continue;
+      const configHash = projectConfigHash(path.join(topLevel, name), fileHash);
+      if (configHash !== undefined) hash.update(`\0project-config\0${name}\0${configHash}`);
+    }
+  }
+}

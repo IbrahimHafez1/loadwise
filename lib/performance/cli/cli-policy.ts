@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadConfig } from '../../shared/config.js';
+import { conventionalProjects } from '../../shared/conventional-projects.js';
 import type { SourceCheckValues } from '../types/source-check-values.js';
 import type { ScanSettings } from '../types/source-scan-values.js';
 import * as ts from 'typescript';
@@ -12,6 +13,7 @@ import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
 import { validateQueryPolicy, loadQueryPolicy } from '../query-loops/query-policy.js';
 import {
   workspacePackageCoverage,
+  configlessCoverage,
   discoverWorkspaces,
   projectConfig,
   requireCompleteConfiglessSources,
@@ -198,13 +200,40 @@ function ownRootConfig(directory: string, values: Pick<SourceCheckValues, 'works
   return { config, alone: Boolean(config && values.watch) };
 }
 
+type WorkspaceOptions = Pick<
+  SourceCheckValues,
+  'project' | 'workspace' | 'fix' | 'watch' | 'loadwise-config' | 'policy'
+>;
+
+function conventionalTarget(
+  directory: string,
+  values: WorkspaceOptions,
+  rootConfig: string | undefined,
+): WorkspaceTarget | undefined {
+  if (rootConfig || values.watch || values.fix || values.policy || values['loadwise-config']) return;
+  const inventory = workspaceFileInventory(directory, true);
+  const packages = conventionalProjects(directory, inventory);
+  if (!packages.length) return;
+  const projectFolders = packages.map((project) => relativePosix(directory, project.directory));
+  const loose = configlessCoverage(directory, (root, exclude = []) => inventory(root, [...exclude, ...projectFolders]));
+  const skippedSources = loose?.skippedSources ?? [];
+  noteConfiglessCoverage(directory, skippedSources);
+  return {
+    directory,
+    readOnly: true,
+    // Use scopes by directory so a conventional project can load outside types without reporting outside its folder.
+    configs: packages.map((project) => project.directory),
+    standaloneFiles: loose?.sources ?? [],
+    skippedSources,
+    standaloneScope: packages.map((project) => project.directory),
+    packages: packages.map((project) => ({ name: project.name, directory: relativeToCwd(project.directory) })),
+  };
+}
+
 // A directory without its own config, or an explicit --workspace, means a monorepo: one config per
 // package, and the sources of each package without one, checked with the standalone defaults. A root
 // config that leaves workspace packages out, such as one excluding `packages`, is checked beside them.
-export function workspaceTarget(
-  values: Pick<SourceCheckValues, 'project' | 'workspace' | 'fix' | 'watch'>,
-  positionals: readonly string[],
-): WorkspaceTarget | undefined {
+export function workspaceTarget(values: WorkspaceOptions, positionals: readonly string[]): WorkspaceTarget | undefined {
   const directory = path.resolve(values.project ?? '.');
   const isDirectory = fs.statSync(directory, { throwIfNoEntry: false })?.isDirectory();
   if (positionals.length || !isDirectory) {
@@ -246,7 +275,7 @@ export function workspaceTarget(
   if (!chosen.length) {
     if (values.workspace.length)
       throw new Error('--workspace found no workspace package with JavaScript or TypeScript.');
-    return undefined;
+    return conventionalTarget(directory, values, rootConfig);
   }
   // The root joins as its folder, so its config reports only the files inside the chosen project.
   if (rootConfig) chosen.unshift({ name: '.', directory, config: directory });

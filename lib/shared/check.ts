@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
+import { conventionalProjects } from './conventional-projects.js';
 import { checkOptions } from './check-options.js';
 import { configFileName, loadConfig, loadSettings } from './config.js';
 import { isRecord } from './system/is-record.js';
@@ -82,7 +83,10 @@ function parseCheckArgs(args: readonly string[]) {
   if (values.staged && values['changed-since'] !== undefined) {
     throw new Error('Choose either --staged or --changed-since.');
   }
-  const format = resolveFormat(values, true);
+  const defaultReviewJson = values.review && values.format === undefined;
+  const format = resolveFormat({ format: values.format, json: values.json || defaultReviewJson }, true);
+  if (values.review && format === 'text')
+    throw new Error('--review cannot be combined with --format text. Use JSON or a rendered format such as markdown.');
   if (values.watch) {
     if (
       values.review ||
@@ -204,7 +208,7 @@ function printSection(title: string, run: ChildRun, hideBulkFix: boolean): void 
   console.log(styleSectionHeader(title));
   const noResultNote = `No result: the ${title.toLowerCase()} checker failed (exit code ${run.code}); see the notes below.\n`;
   const text = hideBulkFix ? run.stdout.replaceAll(perCheckerBulkFix, '') : run.stdout;
-  const output = styleTerminalText(formatCheckText(terminalSafe(text)));
+  const output = styleTerminalText(formatCheckText(terminalSafe(text), undefined, title));
   process.stdout.write(producedNoResult(run, 'text') ? noResultNote : output || 'Nothing to check.\n');
   process.stderr.write(terminalSafe(run.stderr));
 }
@@ -319,6 +323,18 @@ async function scanCheck(
   return dedupeMissingBaseNotes(runs);
 }
 
+const inferredProjectFixGuidance =
+  'To apply fixes, select an individual project or declare its workspace in the root manifest.';
+
+function usesReadOnlyProjects({ selected, directory, values }: CheckOptions): boolean {
+  return (
+    selected.some(({ name }) => name !== 'maint') &&
+    !values.config &&
+    !values.workspace.length &&
+    conventionalProjects(directory).length > 0
+  );
+}
+
 function requireFixCoverage(options: CheckOptions): void {
   if (options.selected.some(({ name }) => name !== 'maint') && !projectConfig(options.directory)) {
     // A package the scan skips could hold callers a fix breaks.
@@ -345,6 +361,7 @@ async function scanForFixes(
 ): Promise<Finding[]> {
   const options = parseCheckArgs(['--json', ...scopeArgs, ...(checkers ? ['--only', checkers.join(',')] : [])]);
   if (action) printScanScope(options, action);
+  if (usesReadOnlyProjects(options)) throw new Error(inferredProjectFixGuidance);
   requireFixCoverage(options);
   // Tells maint that a fix was requested, so it builds the edits only a fix pays for, scoped to the chosen ids.
   const runs = await scanCheck(options, ['--fix-selection', selectedIds ? [...selectedIds].join(',') : 'all']);
@@ -404,7 +421,8 @@ function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], 
   const { selected } = options;
   const hasAutomaticFixes = runs.some((run) => run?.hasAutomaticFixes);
   let complete = exitCode !== invalidInputCode && runs.every((run) => run !== undefined && run !== null);
-  let preview = hasAutomaticFixes && complete ? previewCommand(options) : undefined;
+  const readOnly = hasAutomaticFixes && usesReadOnlyProjects(options);
+  let preview = hasAutomaticFixes && complete && !readOnly ? previewCommand(options) : undefined;
   if (preview && !hasCompleteFixCoverage(options)) {
     complete = false;
     preview = undefined;
@@ -422,11 +440,17 @@ function printCheckTextReport(options: CheckOptions, runs: readonly CheckRun[], 
     printedSection = true;
   });
   if (preview) console.log(`\nPreview automatic fixes:\n${preview}`);
+  else if (readOnly) console.log(`\n${inferredProjectFixGuidance}`);
   else if (hasAutomaticFixes && complete)
     console.log('\nUse the fix commands shown above to keep this scan’s filters.');
   else if (hasAutomaticFixes) console.log('\nResolve the incomplete scan before previewing automatic fixes.');
   else if (complete && exitCode === thresholdMetCode)
     console.log('\nReview the findings above. Run npx loadwise explain <rule-id> for rule details.');
+  if (selected.length > 1 && !options.baselineOptions.writeBaseline) {
+    const count = runs.reduce((sum, run) => sum + (run?.findingCount ?? 0), 0);
+    const scope = complete ? '.' : ' reported (scan incomplete).';
+    console.log(`\nTotal: ${count} finding${count === 1 ? '' : 's'}${scope}`);
+  }
 }
 
 async function runCheck(
@@ -511,7 +535,7 @@ async function runCheck(
   }
   if (values.review)
     await writeReviewHandoff(directory, 'check', {
-      format: format === 'text' ? 'text' : 'json',
+      format: 'json',
       args,
       report,
       exitCode,

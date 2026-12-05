@@ -94,9 +94,12 @@ Ask the agent you are already working with to check the project with Loadwise. A
 
 For an agent that uses Model Context Protocol (MCP), `npx loadwise agent init` registers the server for the tools in the [setup table](#set-up-a-project). For another MCP client, run `npx loadwise agent mcp --print-config` and register the printed command and arguments as a local stdio server named `loadwise`. The agent can call `loadwise_check` to run a fresh offline scan and read larger reports in pages with `loadwise_read_report`. Loadwise does not start a chat or send findings to another session.
 
+For a paged report, pass the report ID and `nextOffset` to `loadwise_read_report` until `nextOffset` is null. Finish reading the report before starting another scan. For a terminal report larger than the 16 MiB saved-review limit, redirect `npx loadwise check --json` to a file outside the project and have the agent read that file in chunks. Check stderr for incomplete coverage.
+
 Pass one of `uncommitted: true`, `staged: true`, or `changedSince: "origin/main"` to limit `loadwise_check` to changed lines. Set `workspace` to an array of package names or paths within the configured project to select workspace packages.
 
 If you ran a terminal command yourself and want to share it later, use `npx loadwise check --review` or `npx loadwise fix --yes --review`. Paste the printed handoff into the chat you choose, or attach the report. `loadwise agent pending` and the MCP tool `loadwise_list_reports` list saved reports for that project.
+For `check --review`, JSON is the default so the saved report includes finding IDs and works with the verifier. Use `--format html` or `--format markdown` for a readable terminal export with the same structured review receipt. For ordinary terminal text, run `npx loadwise check`.
 Pass a saved report path from `loadwise agent pending` directly to `loadwise agent verify --outcomes outcomes.json <report-path>`.
 
 ## Generate a review prompt
@@ -123,7 +126,11 @@ In a workspace package with its own `package.json`, the hook also finds a Loadwi
 
 The hook keeps only the findings for the edited file. Findings go back to the agent with their ids: as a blocking `reason` in Claude Code, as `additionalContext` in Gemini CLI, Codex, Copilot and Devin, as `additional_context` in Grok Build and as `context` or `contextModification` in Cline. Fixable findings from the JavaScript and TypeScript checks include `--fix --only <id>` commands; non-fixable findings and polyglot, migration and Dockerfile findings are listed as manual findings. A clean file prints nothing.
 
-All checks for one hook run share one deadline of 20 seconds, and up to two checkers run at once. Set `LOADWISE_HOOK_TIMEOUT_MS` to a positive whole number of milliseconds to change the deadline; other values use the default. A checker that runs past its share of the deadline, or prints more than 16 MiB, is stopped along with the processes it started, and the other checkers can still report. The hook never downloads anything: without a local install, outside a project, on other file types, or when a run fails or times out before any checker reports, it exits silently; if a single checker errors or times out, the other checkers can still return partial feedback. To turn the hooks off, run `npx loadwise agent init --edit-hooks off`.
+When feedback exceeds a hook's context budget, the hook gives the agent a report path in the user's local temporary folder and the number of findings returned. The temporary folder must be outside the project. If the hook cannot save the report, it asks the agent to rerun the check. Read the complete report in chunks and account for every finding before acting or reporting the results.
+
+On subsequent edits, the hook removes feedback files older than 24 hours from its private `loadwise-hook-reports-<user>` temporary folder. You can delete a report at the supplied path once you have reviewed it. If you disable the hook, you can remove the remaining feedback files from that folder yourself.
+
+All checks for one hook run share a 20-second deadline, and up to two checkers run at once. Set `LOADWISE_HOOK_TIMEOUT_MS` to a positive whole number of milliseconds to change the deadline. If a checker hits its timeout or the 16 MiB checker output limit, the hook stops it and its child processes. Other checkers can still report. The hook flags the output limit as incomplete so the agent can rerun the affected check directly. The hook stays quiet when a check fails or times out before producing findings, when the local CLI is unavailable, or when the file is outside its scope. To turn hooks off, run `npx loadwise agent init --edit-hooks off`.
 
 The Claude Code plugin that earlier releases offered through `/plugin install loadwise@loadwise` is removed. If you installed it, run `/plugin uninstall loadwise` in Claude Code and then `npx loadwise agent init`; until then `agent init` skips the Claude Code hook so edits are not checked twice.
 

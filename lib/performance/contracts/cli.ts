@@ -26,6 +26,7 @@ import { findProjectRoot } from '../schema/context.js';
 import { loadSettings } from '../../shared/config.js';
 import { annotateImpact, filterMinImpact, parseMinImpact } from '../../shared/reporting/impact-levels.js';
 import { printTerminalLine, terminalSafe } from '../../shared/system/terminal-safe.js';
+import { reportTextFindings } from '../../shared/reporting/automatic-fix-signal.js';
 import { impactByRule } from '../../reliability/rule-ids.js';
 import { discoverWorkspaces } from '../../shared/workspaces.js';
 import { isPathInsideOrEqual } from '../../shared/system/path-inside.js';
@@ -632,6 +633,7 @@ async function run(argv: string[]): Promise<number> {
     if (values.json) console.log(JSON.stringify(result, null, 2));
     else {
       printText(result);
+      reportTextFindings(result.findings);
       const note = settings.warningNote(result.findings);
       if (note) console.log(note);
     }

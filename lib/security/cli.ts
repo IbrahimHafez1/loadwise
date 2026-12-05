@@ -490,7 +490,7 @@ async function main(args: readonly string[], dependencyScanOptions?: Vulnerabili
     }
     return exitCodeWithSkips(result, await runFixMode({ result, project, directory }, values, positionals, format));
   }
-  const fixCommand = report.fixAllCommand('sec', project, positionals, values);
+  const fixCommand = report.fixAllCommand('sec', project, positionals, { ...values, readOnly: workspace?.readOnly });
   const code = await report.printResult(
     result,
     { ...values, project, projectDirectory: directory, baselineOptions, fixCommand, changedLines: scope?.changedLines },

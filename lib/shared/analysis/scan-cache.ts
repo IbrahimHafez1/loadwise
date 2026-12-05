@@ -9,16 +9,19 @@ import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
 import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
+import { conventionalProjectGroups } from '../conventional-projects.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
 import { runGit } from '../system/git.js';
 import { configFileName, loadConfig } from '../config.js';
 import { noteOnce } from '../reporting/coverage-notes.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 import { rulePackFingerprint } from '../reporting/rule-pack-fingerprint.js';
+import { isFindingCount } from '../reporting/automatic-fix-signal.js';
 import { normalizeSlashes, relativePosix, toPosixPath } from '../system/posix-path.js';
+import { addAncestorDirectories, hashIgnoredProjectConfigs } from './scan-cache-project-inputs.js';
 
 // Legacy bare reports must not share a filename with the owned record format.
-const formatVersion = 3;
+const formatVersion = 4;
 const defaultMaxEntries = 20;
 const maximumMaxEntries = 1000;
 const cacheEnvironment = new Set([
@@ -133,48 +136,7 @@ const installMarkers = [
   'node_modules/.pnpm/lock.yaml',
 ];
 
-// Checkers read these from disk to select sources, so their contents count even when Git ignores them.
-const projectConfigNames = ['tsconfig.json', 'jsconfig.json', 'pnpm-workspace.yaml', 'lerna.json'];
 const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
-const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
-
-function addAncestorDirectories(directories: Set<string>, directory: string): void {
-  for (let folder = directory; !directories.has(folder); folder = path.posix.dirname(folder)) {
-    directories.add(folder);
-  }
-}
-
-function projectConfigHash(absolute: string, readProjectConfig: ProjectConfigReader): string | undefined {
-  try {
-    const stat = fs.statSync(absolute, { throwIfNoEntry: false });
-    if (stat?.isFile()) return fileHash(absolute, stat, false, readProjectConfig);
-  } catch {
-    // An indexed path can have a missing or replaced parent in the working tree.
-  }
-}
-
-// Configless and workspace discovery check source ancestors on disk, including markers Git ignores.
-function hashIgnoredProjectConfigs(
-  hash: crypto.Hash,
-  topLevel: string,
-  relativeCwd: string,
-  names: ReadonlySet<string>,
-  readProjectConfig: ProjectConfigReader,
-): void {
-  const directories = new Set(['.']);
-  addAncestorDirectories(directories, relativeCwd || '.');
-  for (const name of names) {
-    if (projectInputs.test(name)) addAncestorDirectories(directories, path.posix.dirname(name));
-  }
-  for (const directory of directories) {
-    for (const configName of projectConfigNames) {
-      const name = path.posix.join(directory, configName);
-      if (names.has(name)) continue;
-      const configHash = projectConfigHash(path.join(topLevel, name), readProjectConfig);
-      if (configHash !== undefined) hash.update(`\0project-config\0${name}\0${configHash}`);
-    }
-  }
-}
 
 function hashInstallMarkers(topLevel: string, selectedDirectories: readonly string[]): string {
   const directories = new Set(['.']);
@@ -221,7 +183,12 @@ function workspaceInstalls(topLevel: string, names: ReadonlySet<string>): InputS
           const manifest = relativePosix(topLevel, path.join(workspace, 'package.json'));
           return names.has(manifest) && coveredByRepository(workspace);
         });
-        if (covered) fingerprint = hashInstallMarkers(topLevel, [canonical, ...workspaces]);
+        // Including an inactive candidate's install is conservative and avoids another source inventory to build a cache key.
+        const projects = conventionalProjectGroups(canonical).flatMap(({ projects }) =>
+          projects.map(({ directory }) => directory),
+        );
+        if (covered && projects.every(coveredByRepository))
+          fingerprint = hashInstallMarkers(topLevel, [canonical, ...workspaces, ...projects]);
       }
     } catch {
       // Let the checker run without caching if workspace or install coverage cannot be established.
@@ -368,7 +335,14 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
     if (digest === undefined) return undefined;
     hash.update(`\0${name}\0${tracked.has(name) ? 'tracked' : 'untracked'}\0${digest}`);
   }
-  hashIgnoredProjectConfigs(hash, topLevel, toPosixPath(relativeCwd), names, readProjectConfig);
+  try {
+    hashIgnoredProjectConfigs(hash, topLevel, toPosixPath(relativeCwd), names, (filename, stat) =>
+      fileHash(filename, stat, false, readProjectConfig),
+    );
+  } catch {
+    // Unreadable or concurrently removed package inputs cannot identify a reusable report.
+    return;
+  }
   hashUnindexedDirectoryInputs(hash, new Set([topLevel, path.resolve(cwd)]));
   return {
     fingerprint: hash.digest('hex'),
@@ -628,7 +602,8 @@ function isStoredRun(value: unknown): value is ChildRun {
     typeof value.stdout === 'string' &&
     'stderr' in value &&
     typeof value.stderr === 'string' &&
-    (!('hasAutomaticFixes' in value) || value.hasAutomaticFixes === true)
+    (!('hasAutomaticFixes' in value) || value.hasAutomaticFixes === true) &&
+    (!('findingCount' in value) || isFindingCount(value.findingCount))
   );
 }
 
