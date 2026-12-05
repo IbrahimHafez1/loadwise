@@ -123,18 +123,24 @@ function opensForReading(flags: unknown): boolean {
   return typeof flags === 'string' && (flags.includes('r') || flags.includes('+'));
 }
 
+// Set once this process watches its reads.
+let noteRead: ((file: unknown) => void) | undefined;
+
 function watchSourceReads(topLevel: string): void {
   let reported = false;
   // Resolved once, on the first watched read.
   let roots: Roots | undefined;
   const watchedRoots = () => (roots ??= realRoots(topLevel));
+  noteRead = (file) => {
+    if (reported || !isOutsideSource(file, watchedRoots)) return;
+    reported = true;
+    reportOutsideSource();
+  };
+  const note = noteRead;
   // Each wrapper forwards every overload unchanged, which its own signature cannot spell out.
   const watched = (read: (...call: never[]) => unknown, reads: (flags: unknown) => boolean = () => true) =>
     function watchedRead(this: unknown, ...call: unknown[]): unknown {
-      if (!reported && reads(call[1]) && isOutsideSource(call[0], watchedRoots)) {
-        reported = true;
-        reportOutsideSource();
-      }
+      if (reads(call[1])) note(call[0]);
       return Reflect.apply(read, this, call);
     };
   // Checkers read sources synchronously (TypeScript) and asynchronously (maintainability) alike.
@@ -162,6 +168,11 @@ function watchSourceReads(topLevel: string): void {
   syncBuiltinESMExports();
 }
 
+/** Checks sources a reader outside this process loaded, such as the TypeScript 7 native compiler, as if read here. */
+function noteSourcesRead(files: readonly string[]): void {
+  if (noteRead) for (const file of files) noteRead(file);
+}
+
 function isOutsideSourceSignal(message: unknown): boolean {
   return message === outsideSourceSignal;
 }
@@ -187,4 +198,4 @@ function inheritedSourceWatch(): SourceWatch | undefined {
 const watchedTopLevel = process.env[topLevelVariable];
 if (watchedTopLevel && process.send) watchSourceReads(watchedTopLevel);
 
-export { inheritedSourceWatch, isOutsideSourceSignal, reportOutsideSource, sourceWatchSpawn };
+export { inheritedSourceWatch, isOutsideSourceSignal, noteSourcesRead, reportOutsideSource, sourceWatchSpawn };

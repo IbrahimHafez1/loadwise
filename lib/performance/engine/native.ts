@@ -24,6 +24,7 @@ import { withPrismaPackageInventory } from '../schema/prisma-owners.js';
 import { withManifestInventory } from '../../reliability/manifest-snapshot.js';
 import { withNextEnvInventory } from '../../shared/analysis/next-env-config.js';
 import { terminalSafe } from '../../shared/system/terminal-safe.js';
+import { noteSourcesRead } from '../../shared/analysis/scan-cache-sources.js';
 import type { CompilerOptions, SourceFile } from 'typescript';
 import type { Finding, RulePolicy, ScanResult, SkippedFile } from '../../shared/types.js';
 import type { NativeApi, NativeBinding, NativeDiagnostic, NativeProgram } from '../types/native-typescript.js';
@@ -279,6 +280,8 @@ function scanNative({
     if (!inputs.length) return;
     const program = api.createProgram(roots, { ...withoutRemovedOptions(options, binding), noEmit: true });
     try {
+      // The native compiler reads the disk itself, out of reach of the scan cache's read watch.
+      noteSourcesRead(program.getSourceFileNames());
       checkErrors(program.getProgramDiagnostics());
       // The native service accepts an array, saving a round-trip per input.
       const syntaxErrorsByFile = Map.groupBy(program.getSyntacticDiagnostics(inputs), (diagnostic) =>

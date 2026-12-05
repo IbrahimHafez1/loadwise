@@ -18,9 +18,22 @@ import { loadConfig } from '../../../lib/shared/config.js';
 import { rulePackFingerprint } from '../../../lib/shared/reporting/rule-pack-fingerprint.js';
 import { isOutsideSourceSignal, sourceWatchSpawn } from '../../../lib/shared/analysis/scan-cache-sources.js';
 import { loadwisePackages } from '../../../lib/shared/analysis/scan-cache-loadwise-packages.js';
+import { executable } from '../../../lib/performance/engine/native-runtime.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
+
+function nativeSkipReason(): string | false {
+  const [major, minor] = process.versions.node.split('.').map(Number);
+  if (major < 22 || (major === 22 && minor < 13)) return 'native requires Node 22.13+';
+  try {
+    executable();
+    return false;
+  } catch {
+    return 'optional native compiler is absent';
+  }
+}
+const nativeSkip = nativeSkipReason();
 
 const duplicatedSource = Array.from({ length: 3 }, (_unused, index) =>
   [
@@ -1181,7 +1194,7 @@ test('a report that read a source outside the repository is not stored', async (
   assert.equal(executions, 3, 'a report confined to the repository is stored');
 });
 
-test('an import of a file outside the repository keeps a launch-folder scan uncached end to end', async (context) => {
+async function outsideImportStaysUncached(context: TestContext, engine: 'js' | 'native') {
   isolateCache(context);
   const { outer, root } = launchFolderProject(context);
   if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
@@ -1193,7 +1206,7 @@ test('an import of a file outside the repository keeps a launch-folder scan unca
     "import { helper } from '../shared/util';\nexport const value = helper();\n",
   );
   fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ files: ['index.ts', 'math.ts'] }));
-  const args = ['perf', '-p', 'app', '--json', '--engine', 'js'];
+  const args = ['perf', '-p', 'app', '--json', '--engine', engine];
   const before = counts();
   const first = await runChecker(args, outer);
   assert.ok([0, 1].includes(first.code), first.stderr);
@@ -1206,7 +1219,17 @@ test('an import of a file outside the repository keeps a launch-folder scan unca
   await runChecker(args, outer);
   await runChecker(args, outer);
   assert.deepEqual(delta(afterEdit), { hits: 1, misses: 1, bypasses: 0 });
-});
+}
+
+test('an import of a file outside the repository keeps a launch-folder scan uncached end to end', (context) =>
+  outsideImportStaysUncached(context, 'js'));
+
+// The TypeScript 7 native compiler reads the disk itself, so its program's files are checked instead of its reads.
+test(
+  'a native scan importing a file outside the repository stays uncached end to end',
+  { skip: nativeSkip },
+  (context) => outsideImportStaysUncached(context, 'native'),
+);
 
 test('a hoisted install between the repository and the launch folder invalidates the scan', async (context) => {
   isolateCache(context);
