@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A step `uses:` or a job-level reusable workflow `uses:` that names a third-party action on a tag or branch (`pnpm/action-setup@v4`, `octo-org/shared/.github/workflows/release.yml@main`), in workflow files and composite `action.yml` files. It also flags any action on a branch, GitHub-owned ones included (`actions/checkout@main`), and `docker://` images on a tag instead of a digest.
+A step `uses:` or a job-level reusable workflow `uses:` that names a third-party action on a tag or branch (`pnpm/action-setup@v4`, `octo-org/shared/.github/workflows/release.yml@main`), in workflow files and composite `action.yml` files. It also flags any action on a branch, GitHub-owned ones included (`actions/checkout@main`), and `docker://` images on a tag instead of a digest. A `uses:` given as a YAML alias (`uses: *action`) is checked and reported at the alias.
 
 ## Why it matters
 
