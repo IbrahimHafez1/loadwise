@@ -181,6 +181,7 @@ test('public buckets and containers are reported, private ones pass', () => {
     'terraform-storage-bucket-public:19',
   ]);
   assert.match(checkTerraform(text)[2].message, /block_public_policy, restrict_public_buckets/);
+  assert.match(checkTerraform(text)[2].message, /no longer blocked/);
 });
 
 test('publicly accessible databases are reported, private and Azure-services-only rules pass', () => {

@@ -88,6 +88,7 @@ test('credentials interpolated by Groovy inside withCredentials are reported', (
     '    sh "curl -H \'Authorization: Bearer $TOKEN\' https://api.example.com"',
     '    sh "kubectl --kubeconfig ${KUBECONFIG} get pods"',
     "    sh 'curl -u $USER:$PASS https://repo.example.com'",
+    '    sh "echo token length ${TOKEN.length()}"',
     '  }',
     '  sh "echo ${PASS}"',
     '}',

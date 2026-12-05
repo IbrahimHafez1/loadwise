@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import path from 'node:path';
 import { checkWebServerConfig, isWebServerConfig } from '../../lib/security/files/nginx.js';
 import { hasInfrastructureFiles, scanProjectFiles } from '../../lib/security/files/index.js';
 import { tempProject } from '../shared/temp-project.js';
@@ -82,6 +83,7 @@ test('proxy_pass hosts taken from the request are reported', () => {
     '  location ~ ^/api/(.*)$ { proxy_pass http://api/$1; }',
     '  location ~ ^/svc/(\\w+)/ { proxy_pass http://$1.svc.cluster.local; }',
     '  location /z { proxy_pass http://$1; }',
+    '  location /h { proxy_pass http://$hostname:8080; }',
     '}',
   ].join('\n');
   assert.deepEqual(rules(clean), []);
@@ -209,4 +211,15 @@ test('the project scan reads Nginx files and attaches the example', (context) =>
   const finding = scanProjectFiles([root]).findings.find(({ ruleId }) => ruleId === 'web-server-directory-listing');
   assert.equal(finding?.line, 2);
   assert.equal(Reflect.get(Object(finding?.example), 'language'), 'nginx');
+});
+
+test('folders above the scanned project do not make its .conf files web-server config', (context) => {
+  // Registered first so the folder is left before the temporary project is removed.
+  const previous = process.cwd();
+  context.after(() => process.chdir(previous));
+  const root = tempProject(context, { 'nginx/app/settings/app.conf': 'autoindex on;\n' });
+  const project = path.join(root, 'nginx', 'app');
+  process.chdir(project);
+  assert.equal(hasInfrastructureFiles(project), false);
+  assert.deepEqual(scanProjectFiles([project]).findings, []);
 });

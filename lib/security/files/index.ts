@@ -74,7 +74,7 @@ function kubernetesScanFilter(settings?: LoadwiseSettings, ignoredRules: readonl
     !ignored && yamlFile.test(file) && settings?.isRuleEnabled(kubernetesRule, process.cwd(), file) !== false;
 }
 
-function findingsFor(file: string, absolute: string, text: string): FileFinding[] {
+function findingsFor(file: string, text: string): FileFinding[] {
   return [
     ...checkSecrets(file, text),
     ...(isDockerfile(file) ? checkDockerfile(file, text) : []),
@@ -82,7 +82,7 @@ function findingsFor(file: string, absolute: string, text: string): FileFinding[
     ...checkCiPlatforms(file, text),
     ...(isTerraformFile(file) ? checkTerraform(text) : []),
     ...(isJenkinsfile(file) ? checkJenkinsfile(text) : []),
-    ...(isWebServerConfig(absolute) ? checkWebServerConfig(text) : []),
+    ...(isWebServerConfig(file) ? checkWebServerConfig(text) : []),
     ...(isHostingConfigFile(file) ? checkHostingConfig(file, text) : []),
     ...(isPackageManifest(file) ? checkPackageScripts(file, text) : []),
   ];
@@ -109,7 +109,8 @@ function isNamedConfigFile(absolute: string) {
     isCiPlatformFile(absolute) ||
     isTerraformFile(baseName) ||
     isJenkinsfile(baseName) ||
-    isWebServerConfig(absolute) ||
+    // Relative, so folders above the project (a clone inside ~/nginx/) do not count.
+    isWebServerConfig(reportPath(absolute)) ||
     isHostingConfigFile(baseName)
   );
 }
@@ -289,7 +290,7 @@ function scanFiles(
     if (text === undefined) continue;
     unverifiedPaths.delete(file);
     scannedFiles++;
-    const fileFindings = findingsFor(file, absolute, text);
+    const fileFindings = findingsFor(file, text);
     const configuration = checkMarkup ? checkComponentMarkup(file, text) : undefined;
     if (configuration) {
       fileFindings.push(...configuration.findings);

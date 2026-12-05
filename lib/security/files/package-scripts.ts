@@ -27,6 +27,9 @@ const tlsDisabled = new RegExp(
 );
 // curl's short -k, alone or in a flag group such as -fsSLk; case-sensitive because -K reads a config file.
 const curlInsecureFlag = /^-[a-zA-Z]*k[a-zA-Z]*$/;
+// A > redirect of standard output; 2> and &> are other streams.
+const stdoutRedirect = /(?:^|[^\d&])>/;
+const teeStage = /^\s*(?:sudo\s+)?tee\b/;
 const scriptReference = /\b(?:(?:npm|pnpm|bun)\s+run(?:-script)?|yarn(?:\s+run)?|pnpm)\s+([\w:.-]+)/g;
 
 function isPackageManifest(file: string): boolean {
@@ -47,13 +50,36 @@ function readsProgramFromInput(stage: string): boolean {
   return true;
 }
 
-// Pipes a download into an interpreter within one command: `curl … | sh`, `wget -O- … | sudo bash`.
+// True when a download stage writes the response to standard output. wget saves to a file unless
+// given -O-, and curl saves with -o, -O or a > redirect.
+function streamsDownload(stage: string): boolean {
+  if (stdoutRedirect.test(stage)) return false;
+  const words = stage.trim().split(/\s+/);
+  const tool = words.find((word) => /^(?:curl|wget)(?:\.exe)?$/i.test(word))?.toLowerCase();
+  const toStdout = (index: number) => words[index + 1] === '-' || words[index + 1] === '/dev/stdout';
+  if (tool?.startsWith('wget'))
+    return words.some(
+      (word, index) =>
+        /^-[a-zA-Z]*O-$/.test(word) ||
+        word === '--output-document=-' ||
+        ((/^-[a-zA-Z]*O$/.test(word) || word === '--output-document') && toStdout(index)),
+    );
+  if (tool?.startsWith('curl'))
+    return !words.some(
+      (word, index) => (/^-[a-zA-Z]*[oO]$/.test(word) || /^--(?:output|remote-name)/.test(word)) && !toStdout(index),
+    );
+  return true;
+}
+
+// Pipes a download into an interpreter within one command: `curl … | sh`, `wget -O- … | sudo bash`,
+// also through `|&` and `tee`, which pass the downloaded bytes on.
 function runsDownloadedCode(script: string): boolean {
   if (evaluatedDownload.test(script)) return true;
-  for (const command of script.split(/&&|\|\||[;&\n]/)) {
-    const stages = command.split('|');
-    for (let index = 1; index < stages.length; index++) {
-      if (downloader.test(stages[index - 1]) && readsProgramFromInput(stages[index])) return true;
+  for (const command of script.replaceAll('|&', '|').split(/&&|\|\||[;&\n]/)) {
+    let carriesDownload = false;
+    for (const stage of command.split('|')) {
+      if (carriesDownload && readsProgramFromInput(stage)) return true;
+      carriesDownload = downloader.test(stage) ? streamsDownload(stage) : carriesDownload && teeStage.test(stage);
     }
   }
   return false;

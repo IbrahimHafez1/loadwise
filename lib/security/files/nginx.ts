@@ -15,8 +15,9 @@ const configName = /(?:^|\/)(?:(?:nginx|httpd|apache2?)(?:\.[\w-]+)*\.conf(?:\.t
 const configFolderFile =
   /(?:^|\/)(?:nginx|conf\.d|sites-(?:available|enabled)|apache2?|httpd)\/(?:[^/]+\/)*[^/]+\.conf(?:\.template)?$/i;
 const legacyProtocols = new Set(['sslv2', 'sslv3', 'tlsv1', 'tlsv1.1']);
-// Nginx variables that hold request text: headers, query arguments, cookies, and the Host value.
-const requestVariable = /^\$\{?(host|http_\w+|arg_\w+|cookie_\w+)\}?/i;
+// Nginx variables that hold request text: headers, query arguments, cookies, and the Host value
+// ($hostname, the machine's own name, is not one of them).
+const requestVariable = /^\$\{?(host|http_\w+|arg_\w+|cookie_\w+)(?!\w)\}?/i;
 const proxyTarget = /^(?:(?:[a-z]+|\$\{?scheme\}?):\/\/)?/i;
 const regexCapture = /^\$\{?([1-9])\}?(?=$|[/:$?])/;
 const literalServerName = /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/i;

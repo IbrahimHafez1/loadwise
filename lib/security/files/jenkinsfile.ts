@@ -27,6 +27,8 @@ const environmentReference = /(?<![\w.$])(?:env\s*\.\s*|env\s*\[\s*['"])?([A-Za-
 const parameterReference = /(?<![\w.$])params\s*(?:\??\.\s*|\[\s*['"])([A-Za-z_]\w*)/g;
 // An expression that compares or converts the value yields a fixed word or a number.
 const derivedValue = /==|!=|=~|\?(?![.:])|\.(?:toInteger|toBoolean|size|length|isEmpty)\s*\(|\binstanceof\b/;
+// A ternary can still return the credential, so only comparisons and size or type checks hide it.
+const derivedFromCredential = /==|!=|=~|\.(?:toInteger|toBoolean|size|length|isEmpty)\s*\(|\binstanceof\b/;
 // Boolean and choice parameters can only take values the pipeline declares.
 const constrainedParameter = /\b(?:booleanParam|choice)\s*\(([^()]*)\)/g;
 const parameterName = /\bname\s*:\s*['"]([\w.-]+)['"]/;
@@ -358,7 +360,8 @@ function checkJenkinsfile(text: string): FileFinding[] {
     for (const script of scriptStrings(tokens, index, structure.closing)) {
       for (const { expression, offset } of script.interpolations ?? []) {
         const position = positionOf(lineStarts, offset);
-        const secret = boundCredential(expression, visible);
+        // A derived value such as ${TOKEN.length()} interpolates a number, not the secret.
+        const secret = derivedFromCredential.test(expression) ? undefined : boundCredential(expression, visible);
         if (secret) {
           findings.push({
             ruleId: 'jenkinsfile-credential-interpolation',

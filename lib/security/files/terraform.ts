@@ -207,14 +207,19 @@ function openPortFindings(resource: HclBlock, type: string, name: string): Array
   }
 }
 
-function publicStorage(at: HclAttribute | undefined, label: string, detail: string): FileFinding[] {
+function publicStorage(
+  at: HclAttribute | undefined,
+  label: string,
+  detail: string,
+  consequence = 'anyone on the internet can read its objects',
+): FileFinding[] {
   if (!at) return [];
   return [
     {
       ruleId: 'terraform-storage-bucket-public',
       line: at.line,
       column: at.column,
-      message: `${label} ${detail}, so anyone on the internet can read its objects. Keep the bucket private and serve public files through a CDN or signed URLs.`,
+      message: `${label} ${detail}, so ${consequence}. Keep the bucket private and serve public files through a CDN or signed URLs.`,
     },
   ];
 }
@@ -231,7 +236,12 @@ function publicStorageFindings(resource: HclBlock, type: string, name: string): 
       .map((setting) => attribute(resource, setting))
       .filter((at): at is HclAttribute => at !== undefined && literalBool(at.value) === false);
     return disabled.length
-      ? publicStorage(disabled[0], label, `turns off ${disabled.map((at) => at.name).join(', ')}`)
+      ? publicStorage(
+          disabled[0],
+          label,
+          `turns off ${disabled.map((at) => at.name).join(', ')}`,
+          'a public ACL or bucket policy is no longer blocked and can expose its objects',
+        )
       : [];
   }
   if (type === 'google_storage_bucket_iam_member' || type === 'google_storage_bucket_iam_binding') {
