@@ -496,6 +496,52 @@ test('tls-verification-disabled keeps the default diagnostic when caller options
   ]);
 });
 
+test('tls-verification-disabled keeps caller options contextual across read-only helper calls', () => {
+  const source = [
+    'type RequestOptions = { url?: string; rejectUnauthorized?: boolean; agentOptions?: Record<string, unknown> };',
+    'declare function externalHelper(opts: RequestOptions): string;',
+    'const getHost = (opts: RequestOptions) => opts.url ?? "";',
+    'function mutateOption(opts: RequestOptions) { opts.rejectUnauthorized = Boolean(opts.url); }',
+    'function deleteOption(opts: RequestOptions) { delete opts.rejectUnauthorized; }',
+    'function aliasOption(opts: RequestOptions) { const copy = opts; return copy.url; }',
+    'export function readOnlyHelper(requestObject: RequestOptions) {',
+    '  const host = getHost(requestObject);',
+    '  const agentOptions: Record<string, unknown> = { ...requestObject.agentOptions, host };',
+    '  if (requestObject.rejectUnauthorized === false) {',
+    '    agentOptions.rejectUnauthorized = false;',
+    '  }',
+    '  return agentOptions;',
+    '}',
+    'export function mutatingHelper(requestObject: RequestOptions) {',
+    '  mutateOption(requestObject);',
+    '  if (requestObject.rejectUnauthorized === false) return { rejectUnauthorized: false };',
+    '  return {};',
+    '}',
+    'export function deletingHelper(requestObject: RequestOptions) {',
+    '  deleteOption(requestObject);',
+    '  if (requestObject.rejectUnauthorized === false) return { rejectUnauthorized: false };',
+    '  return {};',
+    '}',
+    'export function aliasingHelper(requestObject: RequestOptions) {',
+    '  aliasOption(requestObject);',
+    '  if (requestObject.rejectUnauthorized === false) return { rejectUnauthorized: false };',
+    '  return {};',
+    '}',
+    'export function opaqueHelper(requestObject: RequestOptions) {',
+    '  externalHelper(requestObject);',
+    '  if (requestObject.rejectUnauthorized === false) return { rejectUnauthorized: false };',
+    '  return {};',
+    '}',
+  ].join('\n');
+  assert.deepEqual(summary(lint(source), 'tls-verification-disabled'), [
+    [11, true],
+    [17, false],
+    [22, false],
+    [27, false],
+    [32, false],
+  ]);
+});
+
 test('tls-verification-disabled reports a constant false once, where it is set', () => {
   const source = [
     'declare function connect(options: object): void;',
