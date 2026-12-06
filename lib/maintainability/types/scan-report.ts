@@ -9,6 +9,8 @@ export interface ScanOptions {
   inScope?: (file: string) => boolean;
   /** Keep each file's identifier index for private-method fixes. */
   indexIdentifiers?: boolean;
+  /** Whether the effective config can enable a rule anywhere; a changed-lines scan reports only those it skipped. */
+  mayEnableRule?: (ruleId: string) => boolean;
 }
 
 /** How much of the project a source scan covered. */
@@ -36,6 +38,10 @@ export interface SourceScan extends SourceCoverage {
   mode: 'source';
   findings: Finding[];
   skippedFiles?: SkippedFile[];
+  /** Rules a changed-lines scan did not run, because they need every file. Absent from full scans. */
+  skippedRules?: string[];
+  /** Rules a changed-lines scan ran only on the changed files' part of the project, such as cycles through them. */
+  partialRules?: string[];
   ignoredAllSources?: boolean;
   identifierIndex?: Map<string, string>;
 }

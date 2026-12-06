@@ -246,7 +246,12 @@ async function scanProject(
   const { isIgnored } = settings;
   if (isIgnored) policy.isIgnored = (file, subtree) => isIgnored(root, file, subtree);
   const scanResult: SourceScan | GraphScan = changes
-    ? await (await import('./scan-changed.js')).scanChangedFiles(root, policy, [...changes.keys()], { inScope })
+    ? await (
+        await import('./scan-changed.js')
+      ).scanChangedFiles(root, policy, [...changes.keys()], {
+        inScope,
+        mayEnableRule: (ruleId) => settings.mayEnableRule(ruleId),
+      })
     : values.graph !== undefined
       ? checkImportedGraph(values.graph, policy)
       : await (

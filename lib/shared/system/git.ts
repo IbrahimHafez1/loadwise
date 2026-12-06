@@ -31,24 +31,31 @@ interface GitResult {
   notFound: boolean;
 }
 
+function spawnOptions(directory: string, { timeoutMs, maxBuffer, useCwd = false }: GitRunOptions) {
+  return { cwd: useCwd ? directory : undefined, maxBuffer, timeout: timeoutMs, windowsHide: true };
+}
+
+function gitArguments(directory: string, args: readonly string[], { useCwd = false }: GitRunOptions): string[] {
+  return useCwd ? [...args] : ['-C', directory, ...args];
+}
+
+// On Windows `git` is often a wrapper that starts the real git; Node's kill reaches only the wrapper.
+// Only that Git installation's own programs are ever stopped; without a known root nothing more is stopped.
+function stopOrphans(run: { error?: Error; pid: number }, startedAt: Date): void {
+  if (process.platform !== 'win32' || !run.error || !run.pid) return;
+  const endedAt = new Date();
+  const gitRoot = findGitRoot();
+  if (gitRoot) killOrphanedDescendants(run.pid, startedAt, endedAt, gitRoot);
+}
+
 function runGit(directory: string, args: readonly string[], options: GitRunOptions = {}): GitResult {
-  const { timeoutMs, maxBuffer, input, useCwd = false } = options;
   const startedAt = new Date();
-  const run = spawnSync('git', useCwd ? args : ['-C', directory, ...args], {
-    cwd: useCwd ? directory : undefined,
+  const run = spawnSync('git', gitArguments(directory, args, options), {
+    ...spawnOptions(directory, options),
     encoding: 'utf8',
-    input,
-    maxBuffer,
-    timeout: timeoutMs,
-    windowsHide: true,
+    input: options.input,
   });
-  // On Windows `git` is often a wrapper that starts the real git; Node's kill reaches only the wrapper.
-  // Only that Git installation's own programs are ever stopped; without a known root nothing more is stopped.
-  if (process.platform === 'win32' && run.error && run.pid) {
-    const endedAt = new Date();
-    const gitRoot = findGitRoot();
-    if (gitRoot) killOrphanedDescendants(run.pid, startedAt, endedAt, gitRoot);
-  }
+  stopOrphans(run, startedAt);
   return {
     ok: !run.error && run.status === 0,
     status: run.status,
@@ -58,6 +65,17 @@ function runGit(directory: string, args: readonly string[], options: GitRunOptio
     error: run.error,
     notFound: errorCode(run.error) === 'ENOENT',
   };
+}
+
+// Raw stdout for output measured in bytes, such as `git cat-file --batch`; undefined unless git exited with 0.
+function gitBytes(directory: string, args: readonly string[], options: GitRunOptions = {}): Buffer | undefined {
+  const startedAt = new Date();
+  const run = spawnSync('git', gitArguments(directory, args, options), {
+    ...spawnOptions(directory, options),
+    input: options.input === undefined ? undefined : Buffer.from(options.input),
+  });
+  stopOrphans(run, startedAt);
+  return !run.error && run.status === 0 ? run.stdout : undefined;
 }
 
 /** Git's stdout, or the error `execFileSync` would have thrown for the same failure. */
@@ -72,5 +90,5 @@ function gitOutputOrThrow(directory: string, args: readonly string[], options: G
   return result.stdout;
 }
 
-export { gitOutputOrThrow, runGit };
+export { gitBytes, gitOutputOrThrow, runGit };
 export type { GitResult };
