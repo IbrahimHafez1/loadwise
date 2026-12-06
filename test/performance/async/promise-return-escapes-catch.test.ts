@@ -189,22 +189,36 @@ test('an immediate downstream retry or fallback retains the original rejection p
     'retry.ts': flow('() => operation("primary")'),
     'other-argument.ts': flow('() => operation("secondary")'),
     'backup.ts': flow('(async () => { return (await backup()); })'),
+    'awaited.ts': flow('async () => { await backup(); }'),
+    'reviewed.ts': flow('() => backup()').replace(
+      'try { return operation("primary"); }',
+      'try {\n// loadwise-reviewed promise-return-escapes-catch -- Keep existing recovery.\nreturn operation("primary"); }',
+    ),
     'replaced.ts': flow('() => { operation = backup; return operation("primary"); }'),
     'outer.ts': flow('() => backup()').replace(
       'try { return operation("primary"); }',
       'try { try { return operation("primary"); } catch (error) { throw error; } }',
     ),
     'rethrow.ts': flow('() => backup()', 'console.warn(error); throw error;'),
+    'throw-if.ts': flow('() => backup()', 'if (error) { throw error; } throw new Error();'),
+    'throw-switch.ts': flow(
+      '() => backup()',
+      'switch (error) { case 0: case 1: throw error; default: throw new Error(); }',
+    ),
+    'recover-switch.ts': flow('() => backup()', 'switch (error) { case 1: throw error; }'),
     'separate.ts': flow('() => backup()').replace(')).catch(', ')); Promise.reject().catch('),
   });
   const matches = findings.filter((finding) => finding.ruleId === ruleId);
-  assert.equal(matches.length, 7);
-  for (const name of ['retry', 'other-argument', 'backup', 'replaced', 'outer']) {
+  assert.equal(matches.length, 12);
+  const reviewed = matches.find((finding) => finding.file?.endsWith('reviewed.ts'));
+  assert.match(reviewed?.contextualReason ?? '', /Reviewed in source: Keep existing recovery/);
+  assert.equal(reviewed?.fix, undefined);
+  for (const name of ['retry', 'other-argument', 'backup', 'awaited', 'replaced', 'outer', 'recover-switch']) {
     const finding = matches.find((entry) => entry.file?.endsWith(name + '.ts'));
     assert.match(finding?.contextualReason ?? '', /retry or fallback/, name);
     assert.equal(finding?.fix, undefined, name);
   }
-  for (const name of ['rethrow', 'separate']) {
+  for (const name of ['rethrow', 'throw-if', 'throw-switch', 'separate']) {
     const finding = matches.find((entry) => entry.file?.endsWith(name + '.ts'));
     assert.equal(finding?.contextualReason, undefined, name);
     assert.equal(finding?.fix?.requiresReview, true, name);

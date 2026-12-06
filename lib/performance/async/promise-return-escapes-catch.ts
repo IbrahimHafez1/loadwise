@@ -1,7 +1,7 @@
 import { ts, isDefaultLibrary } from '../engine/compiler.js';
 import { enclosingFunction, isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import { outermostExpression, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
-import type { CallExpression, CatchClause, Node, ReturnStatement } from 'typescript';
+import type { CallExpression, CatchClause, Node, ReturnStatement, Statement, SwitchStatement } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
 
 const ruleId = 'promise-return-escapes-catch';
@@ -25,14 +25,12 @@ function guardingCatch(statement: ReturnStatement): CatchClause | undefined {
   }
 }
 
-function callsInside(node: Node) {
-  const calls: CallExpression[] = [];
-  (function visit(child: Node) {
-    if (child !== node && ts.isFunctionLike(child)) return;
-    if (ts.isCallExpression(child)) calls.push(child);
-    ts.forEachChild(child, visit);
-  })(node);
-  return calls;
+function containsCall(node: Node, matches: (call: CallExpression) => boolean): boolean {
+  if (ts.isFunctionLike(node)) return false;
+  return (
+    (ts.isCallExpression(node) && matches(node)) ||
+    !!ts.forEachChild(node, (child) => containsCall(child, matches) || undefined)
+  );
 }
 
 // `try { return withCache(load) } catch { return load() }`: the catch is a fallback that reruns the
@@ -45,13 +43,43 @@ function catchRepeatsEscapedCall(statement: ReturnStatement) {
   const sourceFile = statement.getSourceFile();
   const repeatedCallees = new Set([value.expression.getText(sourceFile)]);
   for (const argument of value.arguments) if (ts.isIdentifier(argument)) repeatedCallees.add(argument.text);
-  return callsInside(guard.block).some((call) =>
+  return containsCall(guard.block, (call) =>
     repeatedCallees.has(ts.skipOuterExpressions(call.expression).getText(sourceFile)),
   );
 }
 
 const downstreamRecoveryReason =
-  'The following promise catch returns a call. If the local catch recovers, adding await can skip that retry or fallback.';
+  'The following promise catch calls another operation. If the local catch recovers, adding await can skip that retry or fallback.';
+
+function switchAlwaysThrows(statement: SwitchStatement, tailThrows: boolean): boolean {
+  const clauses = statement.caseBlock.clauses;
+  if (!tailThrows && !clauses.some(ts.isDefaultClause)) return false;
+  for (let index = clauses.length - 1; index >= 0; index--) {
+    if (!statementsAlwaysThrow(clauses[index].statements, tailThrows)) return false;
+    // Earlier cases can fall through into this case, which always throws.
+    tailThrows = true;
+  }
+  return true;
+}
+
+// Only offer an edit through a downstream handler when the local catch provably rejects on every path.
+function statementsAlwaysThrow(steps: readonly Statement[], tailThrows = false): boolean {
+  for (let index = steps.length - 1; index >= 0; index--) {
+    const step = steps[index];
+    if (ts.isThrowStatement(step)) tailThrows = true;
+    else if (ts.isBlock(step)) tailThrows = statementsAlwaysThrow(step.statements, tailThrows);
+    else if (ts.isIfStatement(step)) {
+      tailThrows =
+        statementsAlwaysThrow([step.thenStatement], tailThrows) &&
+        (step.elseStatement ? statementsAlwaysThrow([step.elseStatement], tailThrows) : tailThrows);
+    } else if (ts.isSwitchStatement(step)) {
+      tailThrows = switchAlwaysThrows(step, tailThrows);
+    } else if (!ts.isExpressionStatement(step) && !ts.isVariableStatement(step) && !ts.isEmptyStatement(step)) {
+      tailThrows = false;
+    }
+  }
+  return tailThrows;
+}
 
 function mayRecoverLocally(statement: ReturnStatement): boolean {
   for (
@@ -62,11 +90,7 @@ function mayRecoverLocally(statement: ReturnStatement): boolean {
     if (!ts.isTryStatement(parent)) continue;
     if (parent.finallyBlock) return true;
     if (child !== parent.tryBlock || !parent.catchClause) continue;
-    // Logging and local declarations before an unconditional throw still let the rejection reach the downstream catch.
-    const exit = parent.catchClause.block.statements.find(
-      (step) => !ts.isExpressionStatement(step) && !ts.isVariableStatement(step) && !ts.isEmptyStatement(step),
-    );
-    if (!exit || !ts.isThrowStatement(exit)) return true;
+    if (!statementsAlwaysThrow(parent.catchClause.block.statements)) return true;
   }
   return false;
 }
@@ -92,10 +116,7 @@ function hasDownstreamRecovery(statement: ReturnStatement): boolean {
   if (!ts.isCallExpression(catcher) || catcher.expression !== member) return false;
   const fallback = unwrapExpression(catcher.arguments[0]);
   if (!fallback || !(ts.isArrowFunction(fallback) || ts.isFunctionExpression(fallback))) return false;
-  const last = ts.isBlock(fallback.body) ? fallback.body.statements.at(-1) : fallback.body;
-  const result = unwrapExpression(last && ts.isReturnStatement(last) ? last.expression : last);
-  const returned = result && ts.isAwaitExpression(result) ? unwrapExpression(result.expression) : result;
-  return !!returned && ts.isCallExpression(returned) && mayRecoverLocally(statement);
+  return containsCall(fallback.body, () => true) && mayRecoverLocally(statement);
 }
 
 function isStandardPromise(type: TypeAdapter, checker: CheckerAdapter): boolean {
@@ -185,4 +206,4 @@ function checkPromiseReturnEscapesCatch(statement: ReturnStatement, { checker, r
   );
 }
 
-export { checkPromiseReturnEscapesCatch, catchRepeatsEscapedCall, downstreamRecoveryReason };
+export { checkPromiseReturnEscapesCatch, catchRepeatsEscapedCall, hasDownstreamRecovery };

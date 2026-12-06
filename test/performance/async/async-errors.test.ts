@@ -112,6 +112,8 @@ test('follows local recovery wrappers without crediting other callbacks or rejec
     prelude.replace('console.error(error); });', 'return Promise.reject(error); });'),
     prelude.replace('return {type: "invalid"};', 'return loadValue(key);'),
     prelude.replace('window.alert("Invalid data");', 'console.error(await loadValue(key));'),
+    'declare function reportFailure(error: unknown): any; ' +
+      prelude.replace('window.alert("Invalid data");', 'console.error(reportFailure(error));'),
     prelude.replace('return {type: "invalid"};', 'return {type: await loadValue(key)};'),
     prelude.replace('return JSON.parse(await loadValue(key));', 'return loadValue(key);'),
     prelude.replace('await recover(url);', 'await recover(url); await load();'),
@@ -142,6 +144,13 @@ test('follows local recovery wrappers without crediting other callbacks or rejec
     checked(prelude.replace('listen() { app', 'listen() { Object.assign(this, {key: "new"}); app')).length,
     0,
   );
+  assert.equal(
+    checked(
+      'declare function describeError(error: unknown): string; ' +
+        prelude.replace('window.alert("Invalid data");', 'console.error(describeError(error));'),
+    ).length,
+    0,
+  );
 });
 
 test('a caught helper leaves independent failure paths in the callback visible', () => {
@@ -150,6 +159,8 @@ test('a caught helper leaves independent failure paths in the callback visible',
     'throw Error();',
     'return load();',
     'const pending = load(); return pending;',
+    'const pending: object = load(); return pending;',
+    'const pending: {} = load(); return pending;',
     'const result = { then: () => { throw Error(); } }; return result;',
     'const result: any = {}; result.then = () => { throw Error(); }; return result;',
     'const result: unknown = load(); return result;',
@@ -171,6 +182,7 @@ test('a caught helper leaves independent failure paths in the callback visible',
     'return [];',
     'return [1, { ok: true }];',
     'const result = { ok: true }; return result;',
+    'const result: object = { ok: true }; return result;',
   ]) {
     assert.deepEqual(callbackFindings(helpers + `setTimeout(async () => { await recover(); ${work} });`), [], work);
   }
@@ -284,7 +296,7 @@ app.get('/f', async (ctx) => {
   ctx.body = await load();
 });
 app.get('/g', async (req, res) => {
-  try { res.json(await load()); } catch { await logFailure(); res.status(500).end(); }
+  try { res.json(await load()); } catch { await Promise.resolve(); res.status(500).end(); }
 });
 `,
   );

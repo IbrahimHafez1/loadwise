@@ -230,7 +230,7 @@ function stableLocalHelper(call: CallExpression, checker: CheckerAdapter): Local
 
 function startsAsyncWork(node: Node, checker: CheckerAdapter): boolean {
   if (ts.isFunctionLike(node)) return false;
-  if (ts.isAwaitExpression(node) || (ts.isCallExpression(node) && checker.getTypeAtLocation(node).getProperty('then')))
+  if (ts.isAwaitExpression(node) || (ts.isCallExpression(node) && mayAdoptRejection(checker.getTypeAtLocation(node))))
     return true;
   return !!ts.forEachChild(node, (child) => startsAsyncWork(child, checker) || undefined);
 }
@@ -264,9 +264,23 @@ function isDataObject(value: Expression, checker: CheckerAdapter): boolean {
 function mayAdoptRejection(type: TypeAdapter): boolean {
   if (type.isUnion()) return !!type.types?.some(mayAdoptRejection);
   return (
-    !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) ||
-    !!type.getProperty('then')
+    !!(
+      type.flags &
+      (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter | ts.TypeFlags.NonPrimitive)
+    ) || !!type.getProperty('then')
   );
+}
+
+// A declared object type can hide a promise returned by the initializer.
+function returnedValueMayAdoptRejection(value: Expression, type: TypeAdapter, checker: CheckerAdapter): boolean {
+  while (ts.isIdentifier(value)) {
+    if (!(type.flags & ts.TypeFlags.NonPrimitive) && mayAdoptRejection(type)) return true;
+    const initializer = constInitializer(value, checker);
+    if (!initializer || initializer.end > value.pos) break;
+    value = initializer;
+    type = checker.getTypeAtLocation(value);
+  }
+  return mayAdoptRejection(type);
 }
 
 // Even non-thenable data can throw while being constructed (e.g. { value: read() }).
@@ -429,7 +443,10 @@ function callbackAwaitContainment(fn: CallbackFunction, checker?: CheckerAdapter
       const value = ts.skipOuterExpressions(exit.expression);
       if (ts.isAwaitExpression(value)) return false;
       const type = checker.getTypeAtLocation(value);
-      return !primitiveReturn(type) && (mayAdoptRejection(type) || !inertReturnExpression(value, checker));
+      return (
+        !primitiveReturn(type) &&
+        (returnedValueMayAdoptRejection(value, type, checker) || !inertReturnExpression(value, checker))
+      );
     })
   )
     return 'unproven';
