@@ -1,9 +1,13 @@
 // Finds the hot-path rank of a finding from its path and the call graph around it. Loaded on first use because it
 // binds the compiler syntax, which the CLI must select before anything touches it.
+import fs from 'node:fs';
+import path from 'node:path';
+import * as bundledTs from 'typescript';
 import { ts } from '../../performance/engine/compiler.js';
 import { isRequestHandler } from '../../performance/request/request-handlers.js';
 import { isTestSource, isSeedSource } from '../../performance/analysis/review-context.js';
 import { callerNames } from './caller-name-inventory.js';
+import { fileKey } from '../system/file-key.js';
 import { escapeRegExp } from '../system/text-helpers.js';
 import type {
   CallExpression,
@@ -58,6 +62,35 @@ const nodeRanks = new WeakMap<Node, HotPath>();
 const callSitesByFile = new WeakMap<SourceFile, Map<string, CallExpression[]>>();
 const callerIndexes = new WeakMap<ProgramAdapter, Map<string, SourceFile[]>>();
 const callersCache = new WeakMap<ProgramAdapter, WeakMap<SignatureDeclaration, CallerSearch>>();
+const siblingConfigsCache = new WeakMap<ProgramAdapter, SiblingConfigEntry[]>();
+const siblingProgramsCache = new WeakMap<ProgramAdapter, Map<string, bundledTs.Program>>();
+
+const CONFIG_SKIP_DIRS = new Set([
+  'node_modules',
+  '.git',
+  'dist',
+  'build',
+  'coverage',
+  '.next',
+  '.nuxt',
+  '.turbo',
+  'out',
+  'tmp',
+]);
+const MODULE_RESOLUTION_EXTS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'];
+
+interface SiblingFileRecord {
+  fileName: string;
+  text: string;
+  names: ReadonlySet<string>;
+}
+
+interface SiblingConfigEntry {
+  configPath: string;
+  options: bundledTs.CompilerOptions;
+  fileNames: string[];
+  files: SiblingFileRecord[];
+}
 
 function result(rank: string, reason: string): HotPath {
   return { rank, reason };
@@ -191,6 +224,72 @@ function callSites(sourceFile: SourceFile): Map<string, CallExpression[]> {
   return byName;
 }
 
+function sameDeclaration(candidate: Node, target: NamedFunctionDeclaration): boolean {
+  if (candidate === target) return true;
+  return (
+    fileKey(candidate.getSourceFile().fileName) === fileKey(target.getSourceFile().fileName) &&
+    candidate.pos === target.pos &&
+    candidate.end === target.end
+  );
+}
+
+function isExportedDeclaration(declaration: NamedFunctionDeclaration): boolean {
+  const flags = ts.getCombinedModifierFlags(declaration);
+  if (flags & ts.ModifierFlags.Export) return true;
+  const statement = ts.isVariableDeclaration(declaration) ? declaration.parent?.parent : declaration;
+  return Boolean(
+    statement &&
+    ts.isVariableStatement(statement) &&
+    statement.modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.ExportKeyword),
+  );
+}
+
+function resolveRequirePath(fromFile: string, specifier: string): string | undefined {
+  if (!specifier.startsWith('.')) return undefined;
+  const base = path.resolve(path.dirname(fromFile), specifier);
+  const candidates = [
+    base,
+    ...MODULE_RESOLUTION_EXTS.map((ext) => base + ext),
+    ...MODULE_RESOLUTION_EXTS.map((ext) => path.join(base, `index${ext}`)),
+  ];
+  return candidates.find((candidate) => fs.existsSync(candidate) && fs.statSync(candidate).isFile());
+}
+
+function matchesCommonJsRequire(
+  nameNode: MemberName,
+  declaration: NamedFunctionDeclaration,
+  checker: CheckerAdapter,
+): boolean {
+  const symbol = checker.getSymbolAtLocation(nameNode);
+  const binding = symbol?.declarations?.[0];
+  if (!binding || !ts.isBindingElement(binding) || !ts.isObjectBindingPattern(binding.parent)) return false;
+  const varDecl = binding.parent.parent;
+  if (!ts.isVariableDeclaration(varDecl) || !varDecl.initializer) return false;
+  const init = ts.skipOuterExpressions(varDecl.initializer);
+  if (
+    !ts.isCallExpression(init) ||
+    !ts.isIdentifier(init.expression) ||
+    init.expression.text !== 'require' ||
+    init.arguments.length !== 1 ||
+    !ts.isStringLiteralLike(init.arguments[0])
+  ) {
+    return false;
+  }
+  const type = checker.getTypeAtLocation(nameNode);
+  if (type.getSymbol?.()?.declarations?.some((candidate) => sameDeclaration(candidate, declaration))) return true;
+  if (
+    type.getCallSignatures?.().some((sig) => {
+      const sigDecl = sig.declaration && ('resolve' in sig.declaration ? sig.declaration.resolve() : sig.declaration);
+      return Boolean(sigDecl && sameDeclaration(sigDecl, declaration));
+    })
+  ) {
+    return true;
+  }
+  if (binding.propertyName || !isExportedDeclaration(declaration)) return false;
+  const resolved = resolveRequirePath(nameNode.getSourceFile().fileName, init.arguments[0].text);
+  return Boolean(resolved && fileKey(resolved) === fileKey(declaration.getSourceFile().fileName));
+}
+
 function callsDeclaration(
   call: CallExpression,
   declaration: NamedFunctionDeclaration,
@@ -200,7 +299,134 @@ function callsDeclaration(
   if (!nameNode) return false;
   let symbol = checker.getSymbolAtLocation(nameNode);
   if (symbol && symbol.flags & ts.SymbolFlags.Alias) symbol = checker.getAliasedSymbol(symbol);
-  return Boolean(symbol?.declarations?.includes(declaration));
+  if (symbol?.declarations?.some((candidate) => sameDeclaration(candidate, declaration))) return true;
+  return matchesCommonJsRequire(nameNode, declaration, checker);
+}
+
+function hasWorkspaceMarker(dir: string): boolean {
+  if (fs.existsSync(path.join(dir, 'pnpm-workspace.yaml')) || fs.existsSync(path.join(dir, 'lerna.json'))) return true;
+  const pkgPath = path.join(dir, 'package.json');
+  if (!fs.existsSync(pkgPath)) return false;
+  try {
+    const pkg: unknown = JSON.parse(fs.readFileSync(pkgPath, 'utf8'));
+    return Boolean(pkg && typeof pkg === 'object' && 'workspaces' in pkg && pkg.workspaces);
+  } catch {
+    return false;
+  }
+}
+
+function findRepoRoot(startDir: string): string {
+  let current = path.resolve(startDir);
+  let fallback = current;
+  while (true) {
+    if (fs.existsSync(path.join(current, '.git'))) return current;
+    if (hasWorkspaceMarker(current)) fallback = current;
+    const parent = path.dirname(current);
+    if (parent === current) return fallback;
+    current = parent;
+  }
+}
+
+function findConfigDir(program: ProgramAdapter, declaration?: NamedFunctionDeclaration): string | undefined {
+  const configPath = program.getCompilerOptions().configFilePath;
+  if (typeof configPath === 'string' && configPath) return path.dirname(path.resolve(configPath));
+  const startFile = declaration?.getSourceFile().fileName ?? projectSources(program)[0]?.fileName;
+  if (!startFile || !fs.existsSync(startFile)) return undefined;
+  let current = path.dirname(path.resolve(startFile));
+  while (true) {
+    if (fs.existsSync(path.join(current, 'tsconfig.json')) || fs.existsSync(path.join(current, 'jsconfig.json'))) {
+      return current;
+    }
+    const parent = path.dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+}
+
+function scanConfigDir(dir: string, ownConfigKey: string | undefined, stack: string[], configs: string[]): void {
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    if (entry.isSymbolicLink()) continue;
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!CONFIG_SKIP_DIRS.has(entry.name)) stack.push(fullPath);
+      continue;
+    }
+    if (!entry.isFile() || (entry.name !== 'tsconfig.json' && entry.name !== 'jsconfig.json')) continue;
+    if (fileKey(fullPath) !== ownConfigKey) configs.push(fullPath);
+  }
+}
+
+function discoverSiblingConfigPaths(root: string, ownConfigKey: string | undefined): string[] {
+  const configs: string[] = [];
+  const stack = [root];
+  while (stack.length > 0) {
+    const dir = stack.pop();
+    if (dir) scanConfigDir(dir, ownConfigKey, stack, configs);
+  }
+  return configs;
+}
+
+function siblingConfigs(program: ProgramAdapter, declaration?: NamedFunctionDeclaration): SiblingConfigEntry[] {
+  const cached = siblingConfigsCache.get(program);
+  if (cached) return cached;
+  const configDir = findConfigDir(program, declaration);
+  if (!configDir) {
+    siblingConfigsCache.set(program, []);
+    return [];
+  }
+  const rawOwn = program.getCompilerOptions().configFilePath;
+  const ownKey = typeof rawOwn === 'string' && rawOwn ? fileKey(rawOwn) : undefined;
+  const repoRoot = findRepoRoot(configDir);
+  const inProgramKeys = new Set(projectSources(program).map((source) => fileKey(source.fileName)));
+  const seenFileKeys = new Set<string>(inProgramKeys);
+  const entries: SiblingConfigEntry[] = [];
+
+  for (const configPath of discoverSiblingConfigPaths(repoRoot, ownKey)) {
+    const read = bundledTs.readConfigFile(configPath, bundledTs.sys.readFile);
+    if (read.error || !read.config) continue;
+    const parsed = bundledTs.parseJsonConfigFileContent(read.config, bundledTs.sys, path.dirname(configPath));
+    const files: SiblingFileRecord[] = [];
+    for (const fileName of parsed.fileNames) {
+      if (/\.d\.[cm]?ts$/i.test(fileName) || /[\\/]node_modules[\\/]/i.test(fileName) || isTestSource(fileName)) {
+        continue;
+      }
+      const key = fileKey(fileName);
+      if (seenFileKeys.has(key)) continue;
+      seenFileKeys.add(key);
+      try {
+        const text = fs.readFileSync(fileName, 'utf8');
+        const source = bundledTs.createSourceFile(fileName, text, bundledTs.ScriptTarget.Latest, false);
+        files.push({ fileName, text, names: callerNames(source) });
+      } catch {
+        // Ignore unreadable files in sibling configs.
+      }
+    }
+    if (files.length > 0) entries.push({ configPath, options: parsed.options, fileNames: parsed.fileNames, files });
+  }
+
+  siblingConfigsCache.set(program, entries);
+  return entries;
+}
+
+function siblingProgramFor(program: ProgramAdapter, entry: SiblingConfigEntry): bundledTs.Program {
+  let byConfig = siblingProgramsCache.get(program);
+  if (!byConfig) {
+    byConfig = new Map();
+    siblingProgramsCache.set(program, byConfig);
+  }
+  const key = fileKey(entry.configPath);
+  let sibling = byConfig.get(key);
+  if (!sibling) {
+    sibling = bundledTs.createProgram(entry.fileNames, entry.options);
+    byConfig.set(key, sibling);
+  }
+  return sibling;
 }
 
 interface CallerSearch {
@@ -223,31 +449,93 @@ function findCallers(functionNode: SignatureDeclaration, program: ProgramAdapter
   return search;
 }
 
+function collectCallSitesFromFiles(
+  sources: readonly SourceFile[],
+  name: string,
+  candidates: CallExpression[],
+  checker: CheckerAdapter,
+): { capped: boolean; unresolved: boolean; calls: CallExpression[] } {
+  const local: CallExpression[] = [];
+  let capped = false;
+  for (const source of sources) {
+    for (const site of callSites(source).get(name) ?? []) {
+      if (candidates.length + local.length >= MAX_CALL_SITES) {
+        capped = true;
+        break;
+      }
+      local.push(site);
+    }
+    if (capped) break;
+  }
+  candidates.push(...local);
+  const unresolved = local.some((call) => !resolvesCallee(call, checker));
+  return { capped, unresolved, calls: local };
+}
+
+function siblingMatchesForName(
+  program: ProgramAdapter,
+  declaration: NamedFunctionDeclaration,
+  name: string,
+): Map<SiblingConfigEntry, string[]> {
+  const byEntry = new Map<SiblingConfigEntry, string[]>();
+  for (const entry of siblingConfigs(program, declaration)) {
+    const matched = entry.files.filter((file) => file.names.has(name)).map((file) => file.fileName);
+    if (matched.length > 0) byEntry.set(entry, matched);
+  }
+  return byEntry;
+}
+
+function collectSiblingCallers(
+  program: ProgramAdapter,
+  declaration: NamedFunctionDeclaration,
+  name: string,
+  byEntry: Map<SiblingConfigEntry, string[]>,
+  candidates: CallExpression[],
+): { calls: CallExpression[]; capped: boolean; unresolved: boolean } {
+  const calls: CallExpression[] = [];
+  let capped = false;
+  let unresolved = false;
+  for (const [entry, fileNames] of byEntry) {
+    const sibProgram = siblingProgramFor(program, entry);
+    const sibChecker: CheckerAdapter = sibProgram.getTypeChecker();
+    const sibSources: SourceFile[] = [];
+    for (const fileName of fileNames) {
+      const source = sibProgram.getSourceFile(fileName);
+      if (source) sibSources.push(source);
+    }
+    const sibResult = collectCallSitesFromFiles(sibSources, name, candidates, sibChecker);
+    if (sibResult.capped) capped = true;
+    if (sibResult.unresolved) unresolved = true;
+    calls.push(...sibResult.calls.filter((call) => callsDeclaration(call, declaration, sibChecker)));
+    if (capped) break;
+  }
+  return { calls, capped, unresolved };
+}
+
 function searchCallers(functionNode: SignatureDeclaration, program: ProgramAdapter): CallerSearch {
   const declaration = declarationOf(functionNode);
   if (!declaration) return { calls: [], complete: false };
   const nameNode = declaration.name;
   const name = nameNode && 'text' in nameNode ? nameNode.text : undefined;
-  const files = name === undefined ? undefined : callerIndex(program).get(name);
-  if (!files) return { calls: [], complete: name !== undefined };
-  if (files.length > MAX_CALLER_FILES) return { calls: [], complete: false };
-  const checker = program.getTypeChecker();
+  if (name === undefined) return { calls: [], complete: false };
+  const inProgramFiles = callerIndex(program).get(name) ?? [];
+  const byEntry = siblingMatchesForName(program, declaration, name);
+  let siblingCount = 0;
+  for (const list of byEntry.values()) siblingCount += list.length;
+  const totalFiles = inProgramFiles.length + siblingCount;
+  if (totalFiles === 0) return { calls: [], complete: true };
+  if (totalFiles > MAX_CALLER_FILES) return { calls: [], complete: false };
+
   const candidates: CallExpression[] = [];
-  let capped = false;
-  for (const source of files) {
-    const sites = callSites(source).get(name ?? '') ?? [];
-    for (const site of sites) {
-      if (candidates.length >= MAX_CALL_SITES) {
-        capped = true;
-        break;
-      }
-      candidates.push(site);
-    }
-    if (capped) break;
+  const mainChecker = program.getTypeChecker();
+  const mainResult = collectCallSitesFromFiles(inProgramFiles, name, candidates, mainChecker);
+  const calls = mainResult.calls.filter((call) => callsDeclaration(call, declaration, mainChecker));
+  if (mainResult.capped || byEntry.size === 0) {
+    return { calls, complete: !mainResult.capped && !mainResult.unresolved };
   }
-  const calls = candidates.filter((call: CallExpression) => callsDeclaration(call, declaration, checker));
-  const unresolved = candidates.some((call) => !resolvesCallee(call, checker));
-  return { calls, complete: !capped && !unresolved };
+  const sibResult = collectSiblingCallers(program, declaration, name, byEntry, candidates);
+  calls.push(...sibResult.calls);
+  return { calls, complete: !sibResult.capped && !mainResult.unresolved && !sibResult.unresolved };
 }
 
 function resolvesCallee(call: CallExpression, checker: CheckerAdapter): boolean {
@@ -259,8 +547,9 @@ function callersOf(functionNode: SignatureDeclaration, program: ProgramAdapter):
   return findCallers(functionNode, program).calls;
 }
 
-// Calls are indexed by the declared name, so a default export or an `f as g` import or re-export
-// anywhere in the project hides the calls made through the new name.
+// Calls are indexed by the declared name, so a default export, an `f as g` import/re-export, or a
+// CommonJS `{ f: g } = require(...)` / `exports.g = f` rename anywhere in the project hides calls
+// made through the new name.
 function mayBeRenamed(declaration: NamedFunctionDeclaration, program: ProgramAdapter): boolean {
   if (ts.isFunctionDeclaration(declaration) && ts.getCombinedModifierFlags(declaration) & ts.ModifierFlags.Default)
     return true;
@@ -269,8 +558,16 @@ function mayBeRenamed(declaration: NamedFunctionDeclaration, program: ProgramAda
   if (name === undefined) return true;
   // A string-literal method name such as `'a['` can hold any regular-expression metacharacter.
   const escaped = escapeRegExp(name);
-  const renamed = new RegExp(`(?<![\\w$])${escaped}\\s+as(?![\\w$])|export\\s+default\\s+${escaped}(?![\\w$])`);
-  return projectSources(program).some((source) => source.text.includes(name) && renamed.test(source.text));
+  const renamed = new RegExp(
+    `(?<![\\w$])${escaped}\\s+as(?![\\w$])|export\\s+default\\s+${escaped}(?![\\w$])|` +
+      `\\{[^}]*(?<![\\w$])${escaped}\\s*:\\s*[A-Za-z_$][\\w$]*[^}]*\\}\\s*=\\s*require\\s*\\(|` +
+      `exports\\.[A-Za-z_$][\\w$]*\\s*=\\s*${escaped}(?![\\w$])|` +
+      `module\\.exports\\s*=\\s*\\{[^}]*:\\s*${escaped}(?![\\w$])`,
+  );
+  if (projectSources(program).some((source) => source.text.includes(name) && renamed.test(source.text))) return true;
+  return siblingConfigs(program, declaration).some((entry) =>
+    entry.files.some((file) => file.text.includes(name) && renamed.test(file.text)),
+  );
 }
 
 // Every call to a named project function outside tests, or undefined when the search cannot vouch
