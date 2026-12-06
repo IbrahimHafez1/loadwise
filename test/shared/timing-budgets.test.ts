@@ -27,6 +27,8 @@ const skippedFolders = new Set(['node_modules', 'test/performance/fixtures', 'te
 const clock = String.raw`(?:performance\.now|Date\.now|process\.hrtime\.bigint)\(\)`;
 // The optional parenthesis covers a subtraction wrapped before the comparison: `(Date.now() - started) < 50`.
 const elapsedComparison = new RegExp(String.raw`${clock}\s*-\s*[\w$.]+\s*(?:\)\s*)?[<>]`, 'g');
+// The same with the bound on the left; the lookbehind skips an arrow function returning the value.
+const reversedComparison = new RegExp(String.raw`(?<!=)[<>]=?\s*\(?\s*${clock}\s*-`, 'g');
 // A declaration may carry a type annotation and wrap the subtraction in parentheses.
 const elapsedVariable = new RegExp(
   String.raw`\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=;]+)?=\s*\(?\s*${clock}\s*-\s*[\w$.]+`,
@@ -40,7 +42,8 @@ function identifierPattern(name: string): string {
 
 /** Counts the comparisons of an elapsed time, inline or through a variable, with a bound on either side. */
 function wallClockBudgets(source: string): number {
-  const inline = Array.from(source.matchAll(elapsedComparison)).length;
+  const inline =
+    Array.from(source.matchAll(elapsedComparison)).length + Array.from(source.matchAll(reversedComparison)).length;
   // The lookbehind skips an arrow function returning the value, as in `() => took`.
   const named = Array.from(source.matchAll(elapsedVariable), ([, name]) => identifierPattern(name)).map(
     (name) =>
@@ -70,6 +73,9 @@ test('the budget detector finds inline and named elapsed-time bounds', () => {
   assert.equal(hasWallClockBudget('assert.ok(performance.now() - started < 1000);'), true);
   assert.equal(hasWallClockBudget('assert.ok(Date.now() - t <= 50);'), true);
   assert.equal(hasWallClockBudget('assert.ok((performance.now() - started) < 1000);'), true);
+  assert.equal(hasWallClockBudget('assert.ok(100 < performance.now() - started);'), true);
+  assert.equal(hasWallClockBudget('assert.ok(1000 >= (Date.now() - started));'), true);
+  assert.equal(hasWallClockBudget('report(() => Date.now() - started);'), false);
   assert.equal(hasWallClockBudget('const took = performance.now() - started;\nassert.ok(took < budget);'), true);
   assert.equal(hasWallClockBudget('const $took = Date.now() - started;\nassert.ok(limit > $took);'), true);
   assert.equal(hasWallClockBudget('let took = Date.now() - started;\nif (took > 500) assert.fail();'), true);

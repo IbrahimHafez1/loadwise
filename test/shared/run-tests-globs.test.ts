@@ -10,12 +10,14 @@ import { slowSuiteWeights } from '../../scripts/test-weights.js';
 import { createGlobMatcher, globExpression } from '../../lib/shared/system/glob.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
-// Opt-in suites that `npm test` deliberately leaves out.
 /** The runner's environment without the test context or an inherited `--expose-gc`, which would expose gc everywhere. */
 function runnerEnvironment(): NodeJS.ProcessEnv {
-  const nodeOptions = process.env.NODE_OPTIONS?.split(/\s+/).filter((option) => option !== '--expose-gc');
-  return { ...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: nodeOptions?.join(' ') };
+  // Only the flag itself is removed, so quoted values of other options keep their quoting.
+  const nodeOptions = process.env.NODE_OPTIONS?.replaceAll(/(^|\s)--expose-gc(?=\s|$)/g, '$1');
+  return { ...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: nodeOptions };
 }
+
+// Opt-in suites that `npm test` deliberately leaves out.
 
 const notRunByTestScript = new Set([
   // Needs Docker and LOADWISE_DOCKER_TESTS=1; run by hand.
@@ -183,10 +185,11 @@ test('linear-time suites run after the others with GC exposed, unless an option 
     assert.match(output.slice(0, timingStart), /gc undefined$/m, options.join(' '));
     assert.match(output.slice(timingStart), /gc function$/m, options.join(' '));
   }
-  // Shared-process isolation, coverage and Node's own sharding all need every suite in one runner.
+  // Shared-process isolation, coverage and Node's own sharding all need every suite in one runner. Node 22 knows
+  // isolation only by its experimental name, which later versions still accept.
   for (const options of [
-    ['--test-isolation=none'],
-    ['--test-isolation', 'none'],
+    ['--experimental-test-isolation=none'],
+    ['--experimental-test-isolation', 'none'],
     ['--experimental-test-coverage'],
     ['--test-shard=1/1'],
   ]) {
