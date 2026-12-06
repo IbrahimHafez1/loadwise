@@ -163,21 +163,77 @@ function testEnvironment(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return { ...env, NODE_OPTIONS: `${env.NODE_OPTIONS ?? ''} --max-old-space-size=${megabytes}`.trim() };
 }
 
+// A suite that imports this helper compares the run times of two input sizes. Seven other suites running beside it on
+// a shared CI runner can slow one size and not the other, so these suites run afterwards, one at a time.
+const timingHelperImport = /\bfrom\s*["'][^"'\n]*\/linear-time\.js["']/;
+// Each timing measurement starts from a collected heap, and a larger young generation keeps the full-size input's
+// allocations from reaching the old generation, whose collections would cost the larger input disproportionately.
+const timingNodeOptions = ['--expose-gc', '--max-semi-space-size=64'];
+
+// Two Node processes would each start a reporter and each run a global setup: a report file would be rewritten, a
+// single-document report (TAP, JUnit) would be printed twice, and a setup would run twice. Coverage would cover only
+// one group, --test-shard would shard each group on its own, two runs would rewrite one rerun-failures manifest, and suites sharing one process (isolation none) would
+// be split apart. Such a run therefore keeps every suite in one process.
+const singleProcessOptions = [
+  '--test-reporter',
+  '--test-reporter-destination',
+  '--test-global-setup',
+  '--test-shard',
+  '--test-rerun-failures',
+  '--experimental-test-coverage',
+];
+const isolationOptions = ['--test-isolation', '--experimental-test-isolation'];
+
+function needsOneProcess(testOptions: readonly string[]): boolean {
+  return testOptions.some((option, index) => {
+    const [name, value = testOptions[index + 1]] = option.split('=', 2);
+    if (singleProcessOptions.includes(name) || name.startsWith('--test-coverage-')) return true;
+    return isolationOptions.includes(name) && value === 'none';
+  });
+}
+
+/** The timing group always runs one suite at a time, so a caller's concurrency applies to the parallel group only. */
+function withoutConcurrency(testOptions: readonly string[]): string[] {
+  return testOptions.filter(
+    (option, index) => !option.startsWith('--test-concurrency') && testOptions[index - 1] !== '--test-concurrency',
+  );
+}
+
+function splitTimingSuites(files: readonly string[], testOptions: readonly string[]) {
+  const together = { parallel: files, timing: [] };
+  if (needsOneProcess(testOptions)) return together;
+  // A glob pattern (Windows keeps the compact globs to stay under its command-line limit) cannot be split.
+  if (files.some((file) => !fs.statSync(file, { throwIfNoEntry: false })?.isFile())) return together;
+  const timing = files.filter((file) => timingHelperImport.test(fs.readFileSync(file, 'utf8')));
+  return { parallel: files.filter((file) => !timing.includes(file)), timing };
+}
+
+function runNodeTests(
+  nodeOptions: readonly string[],
+  testOptions: readonly string[],
+  files: readonly string[],
+): number {
+  const run = spawnSync(
+    process.execPath,
+    ['--import', './dist/test/manual-session.js', ...nodeOptions, '--test', ...testOptions, '--', ...files],
+    { stdio: 'inherit', env: testEnvironment(process.env) },
+  );
+  if (run.error) console.error(`Could not start the Node test runner: ${run.error.message}`);
+  if (run.signal) console.error(`The Node test runner terminated with signal ${run.signal}.`);
+  return run.status ?? 1;
+}
+
 const { options, files: explicitFiles, shardOption, unitOnly } = runnerArguments(process.argv.slice(2));
 const selectedTests = explicitFiles.length
   ? explicitFiles
   : unitOnly
     ? discoverUnitTests()
-    : discoverTests(Boolean(shardOption));
+    : discoverTests(Boolean(shardOption) || process.platform !== 'win32');
 const files = shardOption ? ciShard(selectedTests, shardOption) : selectedTests;
-// Node treats an empty file list as automatic discovery.
-if (files.length) {
-  const run = spawnSync(
-    process.execPath,
-    ['--import', './dist/test/manual-session.js', '--test', '--test-concurrency=8', ...options, '--', ...files],
-    { stdio: 'inherit', env: testEnvironment(process.env) },
-  );
-  if (run.error) console.error(`Could not start the Node test runner: ${run.error.message}`);
-  if (run.signal) console.error(`The Node test runner terminated with signal ${run.signal}.`);
-  process.exitCode = run.status ?? 1;
-}
+const { parallel, timing } = splitTimingSuites(files, options);
+// Node treats an empty file list as automatic discovery, so an empty group is not run.
+const statuses = [
+  parallel.length ? runNodeTests([], ['--test-concurrency=8', ...options], parallel) : 0,
+  timing.length ? runNodeTests(timingNodeOptions, [...withoutConcurrency(options), '--test-concurrency=1'], timing) : 0,
+];
+process.exitCode = statuses.find((status) => status !== 0) ?? 0;
