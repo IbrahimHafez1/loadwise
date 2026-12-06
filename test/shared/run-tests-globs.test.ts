@@ -10,7 +10,15 @@ import { slowSuiteWeights } from '../../scripts/test-weights.js';
 import { createGlobMatcher, globExpression } from '../../lib/shared/system/glob.js';
 import { packageRoot } from '../../lib/shared/package-root.js';
 
+/** The runner's environment without the test context or an inherited `--expose-gc`, which would expose gc everywhere. */
+function runnerEnvironment(): NodeJS.ProcessEnv {
+  // Only the flag itself is removed, so quoted values of other options keep their quoting.
+  const nodeOptions = process.env.NODE_OPTIONS?.replaceAll(/(^|\s)--expose-gc(?=\s|$)/g, '$1');
+  return { ...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: nodeOptions };
+}
+
 // Opt-in suites that `npm test` deliberately leaves out.
+
 const notRunByTestScript = new Set([
   // Needs Docker and LOADWISE_DOCKER_TESTS=1; run by hand.
   'test/performance/integration/db/db-docker.test.ts',
@@ -92,7 +100,7 @@ function runnerFixture(context: TestContext) {
     spawnSync(process.execPath, [path.join(linkedScripts, 'run-tests.js'), '--test-reporter=tap', ...args], {
       cwd: directory,
       encoding: 'utf8',
-      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+      env: runnerEnvironment(),
       // One Node process per glob; a loaded Windows runner has taken over 10 seconds for all of them.
       timeout: 60_000,
     });
@@ -146,6 +154,61 @@ test('explicit absolute and relative paths can be combined without the option se
   assert.match(run.stdout, new RegExp(`^ok \\d+ - ${absolute.name}$`, 'm'));
   assert.match(run.stdout, new RegExp(`^ok \\d+ - ${relative.name}$`, 'm'));
   assert.match(run.stdout, /^# tests 2$/m);
+});
+
+test('linear-time suites run after the others with GC exposed, unless an option needs one process', (context) => {
+  const { directory, fixtures, runTests } = runnerFixture(context);
+  const [timingSuite, ordinarySuite] = fixtures;
+  const reportGc = (name: string) =>
+    `require('node:test')(${JSON.stringify(name)}, (t) => t.diagnostic('gc ' + typeof gc));`;
+  // Split, so that this suite's own compiled file does not look like an import of the helper.
+  const helperImport = ['// import { assertLinearTime } from', "'../shared/linear-time.js';"].join(' ');
+  fs.writeFileSync(path.join(directory, timingSuite.file), `${helperImport}\n${reportGc(timingSuite.name)}`);
+  fs.writeFileSync(path.join(directory, ordinarySuite.file), reportGc(ordinarySuite.name));
+  // Without reporter options, the runner's default use; the shared helper always chooses the TAP reporter.
+  const runWithoutReporter = (...options: string[]) => {
+    const run = spawnSync(
+      process.execPath,
+      [path.join(directory, 'linked-scripts', 'run-tests.js'), ...options, '--', timingSuite.file, ordinarySuite.file],
+      { cwd: directory, encoding: 'utf8', env: runnerEnvironment(), timeout: 60_000 },
+    );
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout;
+  };
+  // A caller's concurrency, in either form, applies to the parallel group without breaking the split.
+  for (const options of [[], ['--test-concurrency=2'], ['--test-concurrency', '2']]) {
+    const output = runWithoutReporter(...options);
+    const ordinaryEnd = output.lastIndexOf(ordinarySuite.name);
+    const timingStart = output.indexOf(timingSuite.name);
+    assert.ok(ordinaryEnd >= 0 && timingStart > ordinaryEnd, output);
+    assert.match(output.slice(0, timingStart), /gc undefined$/m, options.join(' '));
+    assert.match(output.slice(timingStart), /gc function$/m, options.join(' '));
+  }
+  // Shared-process isolation, coverage and Node's own sharding all need every suite in one runner. Node 22 knows
+  // isolation only by its experimental name, which later versions still accept.
+  for (const options of [
+    ['--experimental-test-isolation=none'],
+    ['--experimental-test-isolation', 'none'],
+    ['--experimental-test-coverage'],
+    ['--test-shard=1/1'],
+  ]) {
+    const output = runWithoutReporter(...options);
+    assert.match(output, /gc undefined$/m, options.join(' '));
+    assert.doesNotMatch(output, /gc function/, options.join(' '));
+  }
+
+  // Two processes would print two TAP documents or rewrite a report file, so these runs keep one process.
+  const report = path.join(directory, 'report.tap');
+  for (const options of [[], [`--test-reporter-destination=${report}`], ['--test-reporter-destination', report]]) {
+    fs.rmSync(report, { force: true });
+    const together = runTests(...options, '--', timingSuite.file, ordinarySuite.file);
+    assert.ifError(together.error);
+    assert.equal(together.status, 0, together.stderr);
+    const text = options.length ? fs.readFileSync(report, 'utf8') : together.stdout;
+    assert.match(text, /^# tests 2$/m, options.join(' '));
+    assert.doesNotMatch(text, /gc function/, options.join(' '));
+  }
 });
 
 test('the runner explains child launch errors and termination signals', (context) => {
