@@ -57,8 +57,11 @@ jobs:
           trap 'kill "$load"' EXIT
           status=0
           for run in $(seq "$REPEATS"); do
-            node dist/scripts/run-tests.js --ci-shard="$SHARD/4" --test-concurrency="$TEST_CONCURRENCY" 2>&1 |
-              tee "$RUNNER_TEMP/stress-$run.log" || status=1
+            # A file, not a pipe to tee: a tested tool can make the shared stdout non-blocking, and a pipe that a loaded
+            # tee drains slowly then fails the runner's writes with EAGAIN, which ended runs without any output.
+            node dist/scripts/run-tests.js --ci-shard="$SHARD/4" --test-concurrency="$TEST_CONCURRENCY" \
+              > "$RUNNER_TEMP/stress-$run.log" 2>&1 || status=1
+            cat "$RUNNER_TEMP/stress-$run.log"
           done
           node .github/scripts/stress-failures.mjs "$RUNNER_TEMP"/stress-*.log > "$RUNNER_TEMP/failures.md"
           if [[ "$status" != 0 && ! -s "$RUNNER_TEMP/failures.md" ]]; then
