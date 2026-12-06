@@ -420,3 +420,43 @@ test('stray-console method allowances are validated and vary with file overrides
   assert.equal(invalid.status, 2, invalid.stderr);
   assert.match(invalid.stderr, /allowedMethods.*error/);
 });
+
+test('skips helper modules only reachable from CLI or script entrypoints, while flagging server-reachable or unreferenced helpers', (context) => {
+  const backupHelper = [
+    "import fs from 'node:fs';",
+    'export async function makeJsonBackup(file: string, data: unknown) {',
+    '  await fs.promises.writeFile(file, JSON.stringify(data));',
+    "  console.log('The backup JSON was written to file', file);",
+    '}',
+    '',
+  ].join('\n');
+  const cliCallerA = [
+    "import { makeJsonBackup } from './make-json-backup';",
+    'const args = process.argv.slice(2);',
+    'void makeJsonBackup(args[0], {});',
+    '',
+  ].join('\n');
+  const cliCallerB = [
+    "import { makeJsonBackup } from './make-json-backup';",
+    'const args = process.argv.slice(2);',
+    'void makeJsonBackup(args[0], { user: true });',
+    '',
+  ].join('\n');
+
+  const cleanRoot = project(context, { name: 'api', dependencies: { express: '^4.0.0' } });
+  writeSource(cleanRoot, 'admin/remove-organization.ts', cliCallerA);
+  writeSource(cleanRoot, 'admin/remove-user-account.ts', cliCallerB);
+  assert.deepEqual(check(cleanRoot, 'admin/make-json-backup.ts', backupHelper), []);
+
+  const serverRoot = project(context, { name: 'api', dependencies: { express: '^4.0.0' } });
+  writeSource(serverRoot, 'admin/remove-organization.ts', cliCallerA);
+  writeSource(
+    serverRoot,
+    'src/routes/export.ts',
+    "import { makeJsonBackup } from '../../admin/make-json-backup';\nexport function exportData() { return makeJsonBackup('out.json', {}); }\n",
+  );
+  assert.equal(check(serverRoot, 'admin/make-json-backup.ts', backupHelper).length, 1);
+
+  const orphanRoot = project(context, { name: 'api', dependencies: { express: '^4.0.0' } });
+  assert.equal(check(orphanRoot, 'admin/make-json-backup.ts', backupHelper).length, 1);
+});
