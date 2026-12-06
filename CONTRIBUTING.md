@@ -149,7 +149,7 @@ npm run bench:recall
 
 A merge queue run (`merge_group`) selects jobs the way a pull request does, from its changes since the queue's base commit, and leaves macOS to the push to `main` that follows the merge.
 
-A speed test compares two input sizes with `assertLinearTime` from `test/shared/linear-time.ts` instead of comparing elapsed time with a fixed number (`test/shared/timing-budgets.test.ts` enforces this). The test runner runs the suites that use it after the others, one at a time, so parallel suites do not distort the measurement. It keeps them with the other suites when a reporter, global-setup, coverage or `--test-shard` option is given, with `--test-isolation=none`, and on Windows without `--ci-shard`, where it passes globs to stay under the command-line limit.
+A speed test compares two input sizes with `assertLinearTime` from `test/shared/linear-time.ts` instead of comparing elapsed time with a fixed number (`test/shared/timing-budgets.test.ts` enforces this). The test runner runs the suites that use it after the others, one at a time, so parallel suites do not distort the measurement. It keeps them with the other suites when a reporter, global-setup, coverage, `--test-shard` or `--test-rerun-failures` option is given, with `--test-isolation=none`, and on Windows without `--ci-shard`, where it passes globs to stay under the command-line limit.
 
 ## Pull request scope and conflicts
 

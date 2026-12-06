@@ -172,13 +172,14 @@ const timingNodeOptions = ['--expose-gc', '--max-semi-space-size=64'];
 
 // Two Node processes would each start a reporter and each run a global setup: a report file would be rewritten, a
 // single-document report (TAP, JUnit) would be printed twice, and a setup would run twice. Coverage would cover only
-// one group, --test-shard would shard each group on its own, and suites sharing one process (isolation none) would
+// one group, --test-shard would shard each group on its own, two runs would rewrite one rerun-failures manifest, and suites sharing one process (isolation none) would
 // be split apart. Such a run therefore keeps every suite in one process.
 const singleProcessOptions = [
   '--test-reporter',
   '--test-reporter-destination',
   '--test-global-setup',
   '--test-shard',
+  '--test-rerun-failures',
   '--experimental-test-coverage',
 ];
 const isolationOptions = ['--test-isolation', '--experimental-test-isolation'];

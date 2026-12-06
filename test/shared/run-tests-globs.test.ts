@@ -11,6 +11,12 @@ import { createGlobMatcher, globExpression } from '../../lib/shared/system/glob.
 import { packageRoot } from '../../lib/shared/package-root.js';
 
 // Opt-in suites that `npm test` deliberately leaves out.
+/** The runner's environment without the test context or an inherited `--expose-gc`, which would expose gc everywhere. */
+function runnerEnvironment(): NodeJS.ProcessEnv {
+  const nodeOptions = process.env.NODE_OPTIONS?.split(/\s+/).filter((option) => option !== '--expose-gc');
+  return { ...process.env, NODE_TEST_CONTEXT: undefined, NODE_OPTIONS: nodeOptions?.join(' ') };
+}
+
 const notRunByTestScript = new Set([
   // Needs Docker and LOADWISE_DOCKER_TESTS=1; run by hand.
   'test/performance/integration/db/db-docker.test.ts',
@@ -92,7 +98,7 @@ function runnerFixture(context: TestContext) {
     spawnSync(process.execPath, [path.join(linkedScripts, 'run-tests.js'), '--test-reporter=tap', ...args], {
       cwd: directory,
       encoding: 'utf8',
-      env: { ...process.env, NODE_TEST_CONTEXT: undefined },
+      env: runnerEnvironment(),
       // One Node process per glob; a loaded Windows runner has taken over 10 seconds for all of them.
       timeout: 60_000,
     });
@@ -162,7 +168,7 @@ test('linear-time suites run after the others with GC exposed, unless an option 
     const run = spawnSync(
       process.execPath,
       [path.join(directory, 'linked-scripts', 'run-tests.js'), ...options, '--', timingSuite.file, ordinarySuite.file],
-      { cwd: directory, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined }, timeout: 60_000 },
+      { cwd: directory, encoding: 'utf8', env: runnerEnvironment(), timeout: 60_000 },
     );
     assert.ifError(run.error);
     assert.equal(run.status, 0, run.stderr);

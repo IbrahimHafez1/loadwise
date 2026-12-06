@@ -27,7 +27,11 @@ const skippedFolders = new Set(['node_modules', 'test/performance/fixtures', 'te
 const clock = String.raw`(?:performance\.now|Date\.now|process\.hrtime\.bigint)\(\)`;
 // The optional parenthesis covers a subtraction wrapped before the comparison: `(Date.now() - started) < 50`.
 const elapsedComparison = new RegExp(String.raw`${clock}\s*-\s*[\w$.]+\s*(?:\)\s*)?[<>]`, 'g');
-const elapsedVariable = new RegExp(String.raw`\b(?:const|let|var)\s+([\w$]+)\s*=\s*${clock}\s*-\s*[\w$.]+`, 'g');
+// A declaration may carry a type annotation and wrap the subtraction in parentheses.
+const elapsedVariable = new RegExp(
+  String.raw`\b(?:const|let|var)\s+([\w$]+)\s*(?::[^=;]+)?=\s*\(?\s*${clock}\s*-\s*[\w$.]+`,
+  'g',
+);
 
 /** Identifiers contain only word characters and `$`, so `$` is the one character to escape. */
 function identifierPattern(name: string): string {
@@ -70,6 +74,8 @@ test('the budget detector finds inline and named elapsed-time bounds', () => {
   assert.equal(hasWallClockBudget('const $took = Date.now() - started;\nassert.ok(limit > $took);'), true);
   assert.equal(hasWallClockBudget('let took = Date.now() - started;\nif (took > 500) assert.fail();'), true);
   assert.equal(hasWallClockBudget('const took = process.hrtime.bigint() - started;\nassert.ok(5n >= took);'), true);
+  assert.equal(hasWallClockBudget('const took: number = performance.now() - started;\nassert.ok(took < 50);'), true);
+  assert.equal(hasWallClockBudget('const took = (Date.now() - started);\nassert.ok(took < 50);'), true);
   assert.equal(hasWallClockBudget('const took = performance.now() - started;\nconsole.log(took.toFixed(1));'), false);
   assert.equal(hasWallClockBudget('const took = Date.now() - started;\nreport(() => took);'), false);
   assert.equal(hasWallClockBudget('if (Date.now() > deadline) throw new Error();'), false);
