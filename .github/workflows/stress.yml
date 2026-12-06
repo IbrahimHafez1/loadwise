@@ -122,6 +122,11 @@ jobs:
             echo "No failing tests." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
+          # A run cancelled before any shard reported says nothing about flakiness, so it opens no issue.
+          if [[ ${#reports[@]} == 0 && "$STRESS_RESULT" == cancelled ]]; then
+            echo "The run was cancelled before any shard reported failing tests." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           {
             echo "The [stress run]($RUN_URL) found these failing tests under CPU load."
             echo
