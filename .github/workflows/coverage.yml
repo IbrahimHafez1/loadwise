@@ -47,7 +47,7 @@ jobs:
       - name: Run the shard with coverage
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: >-
-          node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
+          mkdir -p coverage && node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
           --experimental-test-coverage
           --test-coverage-include='dist/lib/**' --test-coverage-include='dist/bin/**'
           --test-coverage-include='dist/scripts/**' --test-coverage-exclude='dist/test/**'
