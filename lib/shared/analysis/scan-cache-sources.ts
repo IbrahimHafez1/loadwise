@@ -21,9 +21,10 @@ export interface SourceWatch {
 const topLevelVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_TOP_LEVEL';
 const keyedFilesVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_KEYED_FILES';
 const outsideSourceSignal = 'loadwise:outside-repository-source';
-// Program sources, the JSON modules they import (manifests and configs too), templates, Prisma schemas and Protobuf
-// imports can change findings. A read outside the repository counts unless the parent keyed that exact file.
-const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?|jsonc?|prisma|proto)$/i;
+// Program sources, the JSON modules they import (manifests and configs too), templates, Prisma schemas and migrations,
+// OpenAPI references and Protobuf imports can change findings. A read outside the repository counts unless the parent
+// keyed that exact file.
+const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?|jsonc?|ya?ml|toml|sql|prisma|proto)$/i;
 
 function keyedFilesFromEnvironment(): string[] {
   let listed: unknown;
@@ -95,7 +96,17 @@ function resolvedPath(absolute: string): string | undefined {
 
 function isOutsideSource(argument: unknown, roots: () => Roots): boolean {
   const file = pathText(argument);
-  if (file === undefined || !sourceExtension.test(file)) return false;
+  return file !== undefined && sourceExtension.test(file) && isOutside(file, roots);
+}
+
+// A folder listing, such as a tsconfig `include` walk, finds sources that may not exist yet, so listing any folder
+// outside the repository counts, whatever it holds.
+function isOutsideFolder(argument: unknown, roots: () => Roots): boolean {
+  const folder = pathText(argument);
+  return folder !== undefined && isOutside(folder, roots);
+}
+
+function isOutside(file: string, roots: () => Roots): boolean {
   const resolved = resolvedPath(path.resolve(file));
   if (resolved === undefined) return true;
   const watched = roots();
@@ -104,10 +115,16 @@ function isOutsideSource(argument: unknown, roots: () => Roots): boolean {
 }
 
 // TypeScript probes its own path with the case swapped to learn whether the file system is case-sensitive, so
-// Loadwise's install counts in any letter case.
+// Loadwise's install counts in any letter case. The deepest of Loadwise's packages that holds a path owns it, and a
+// package nested in its node_modules that is not one of Loadwise's own is no part of the install.
 function isLoadwiseInstall(resolved: string, { loadwiseRoot, loadwisePackages }: Roots): boolean {
   const folded = resolved.toLowerCase();
-  return [loadwiseRoot, ...loadwisePackages].some((installed) => isPathInsideOrEqual(installed.toLowerCase(), folded));
+  let owner: string | undefined;
+  for (const installed of [loadwiseRoot, ...loadwisePackages]) {
+    const candidate = installed.toLowerCase();
+    if (isPathInsideOrEqual(candidate, folded) && candidate.length > (owner?.length ?? -1)) owner = candidate;
+  }
+  return owner !== undefined && !path.relative(owner, folded).split(path.sep).includes('node_modules');
 }
 
 function reportOutsideSource(): void {
@@ -131,27 +148,44 @@ function watchSourceReads(topLevel: string): void {
   // Resolved once, on the first watched read.
   let roots: Roots | undefined;
   const watchedRoots = () => (roots ??= realRoots(topLevel));
-  const outside = (file: unknown) => {
+  const noter = (isOutsideRead: (file: unknown, roots: () => Roots) => boolean) => (file: unknown) => {
+    if (reported) return;
+    let outside: boolean;
     try {
-      return isOutsideSource(file, watchedRoots);
+      outside = isOutsideRead(file, watchedRoots);
     } catch {
       // The repository or Loadwise's install vanished mid-scan, as a concurrent install can do: the read goes ahead,
       // and the report is not stored.
-      return true;
+      outside = true;
     }
-  };
-  noteRead = (file) => {
-    if (reported || !outside(file)) return;
+    if (!outside) return;
     reported = true;
     reportOutsideSource();
   };
+  noteRead = noter(isOutsideSource);
   const note = noteRead;
   // Each wrapper forwards every overload unchanged, which its own signature cannot spell out.
-  const watched = (read: (...call: never[]) => unknown, reads: (flags: unknown) => boolean = () => true) =>
+  const watched = (
+    read: (...call: never[]) => unknown,
+    reads: (flags: unknown) => boolean = () => true,
+    noteFile: (file: unknown) => void = note,
+  ) =>
     function watchedRead(this: unknown, ...call: unknown[]): unknown {
-      if (reads(call[1])) note(call[0]);
+      if (reads(call[1])) noteFile(call[0]);
       return Reflect.apply(read, this, call);
     };
+  const noteListing = noter(isOutsideFolder);
+  const always = () => true;
+  Object.assign(fs, {
+    readdirSync: watched(fs.readdirSync, always, noteListing),
+    readdir: watched(fs.readdir, always, noteListing),
+    opendirSync: watched(fs.opendirSync, always, noteListing),
+    opendir: watched(fs.opendir, always, noteListing),
+  });
+  Object.assign(fs.promises, {
+    readdir: watched(fs.promises.readdir, always, noteListing),
+    opendir: watched(fs.promises.opendir, always, noteListing),
+  });
   // Checkers read sources synchronously (TypeScript) and asynchronously (maintainability) alike.
   Object.assign(fs, { readFileSync: watched(fs.readFileSync), readFile: watched(fs.readFile) });
   Object.assign(fs.promises, { readFile: watched(fs.promises.readFile) });

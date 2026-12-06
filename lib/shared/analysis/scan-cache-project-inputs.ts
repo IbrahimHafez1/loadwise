@@ -108,8 +108,8 @@ const registryVariables = [
   'XDG_CONFIG_HOME',
 ];
 
-/** Undefined when a check could read a registry setting the key cannot name. */
-export function registryConfigFingerprint(): string | undefined {
+/** Undefined when a check could read a registry setting the key cannot name. The files are keyed by their contents. */
+export function registryConfigFingerprint(): { fingerprint: string; files: string[] } | undefined {
   const home = os.homedir();
   const { NPM_CONFIG_USERCONFIG, XDG_CONFIG_HOME } = process.env;
   // The checks resolve a relative user config from each lockfile's folder, which only the scan finds.
@@ -128,7 +128,7 @@ export function registryConfigFingerprint(): string | undefined {
     }
     hash.update(`${file}\0${contents}\0`);
   }
-  return hash.digest('hex');
+  return { fingerprint: hash.digest('hex'), files };
 }
 
 // Only a link whose target leaves the repository makes a checker read outside it. A dangling link resolves to itself.

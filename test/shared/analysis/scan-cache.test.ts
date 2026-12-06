@@ -13,7 +13,7 @@ import { nextPublishedEnvKeys } from '../../../lib/shared/analysis/next-env-conf
 import { resetCoverageNotes } from '../../../lib/shared/reporting/coverage-notes.js';
 import { scanProjectFiles } from '../../../lib/security/files/index.js';
 import { discoverWorkspaces } from '../../../lib/shared/workspaces.js';
-import { packagePath } from '../../../lib/shared/package-root.js';
+import { packagePath, packageRoot } from '../../../lib/shared/package-root.js';
 import { loadConfig } from '../../../lib/shared/config.js';
 import { rulePackFingerprint } from '../../../lib/shared/reporting/rule-pack-fingerprint.js';
 import { isOutsideSourceSignal, sourceWatchSpawn } from '../../../lib/shared/analysis/scan-cache-sources.js';
@@ -1236,6 +1236,24 @@ test(
   (context) => outsideImportStaysUncached(context, 'native'),
 );
 
+test('a file added to an outside folder that the tsconfig includes is not replayed over', async (context) => {
+  isolateCache(context);
+  const { outer, root } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  fs.mkdirSync(path.join(outer, 'shared'));
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ include: ['*.ts', '../shared/**/*.ts'] }));
+  // Watching reads in Node sees the JavaScript engine's folder listing; the native compiler lists folders itself.
+  const args = ['perf', '-p', 'app', '--json', '--engine', 'js'];
+  await runChecker(args, outer);
+  await runChecker(args, outer);
+  // A declaration file added there can change the types every scanned file is checked with.
+  fs.writeFileSync(path.join(outer, 'shared', 'globals.d.ts'), 'declare global { var limit: number; }\nexport {};\n');
+  const before = counts();
+  await runChecker(args, outer);
+  assert.equal(delta(before).hits, 0);
+});
+
 test('a hoisted install between the repository and the launch folder invalidates the scan', async (context) => {
   isolateCache(context);
   const { outer } = launchFolderProject(context);
@@ -1710,6 +1728,35 @@ test('the source watch reports outside sources named by URL or Buffer, and probe
   assert.ok(await watchedReadSignals(vanished, [], reads[1], source), 'a vanished root');
   const inside = "import fs from 'node:fs'; fs.existsSync(process.argv[1]);";
   assert.ok(!(await watchedReadSignals(repository, [], inside, path.join(repository, 'later.ts'))), 'inside');
+});
+
+test('the source watch reports listings of outside folders and outside OpenAPI, TOML and SQL reads', async (context) => {
+  const repository = project(context);
+  const external = project(context, { git: false });
+  const listings = [
+    "import fs from 'node:fs'; fs.readdirSync(process.argv[1], { withFileTypes: true });",
+    "import fs from 'node:fs'; await new Promise((done) => fs.readdir(process.argv[1], done));",
+    "import { readdir } from 'node:fs/promises'; await readdir(process.argv[1]);",
+    "import fs from 'node:fs'; fs.opendirSync(process.argv[1]).closeSync();",
+    "import { opendir } from 'node:fs/promises'; await (await opendir(process.argv[1])).close();",
+  ];
+  const emptyFolder = path.join(external, 'shared');
+  fs.mkdirSync(emptyFolder);
+  for (const listing of listings) assert.ok(await watchedReadSignals(repository, [], listing, emptyFolder), listing);
+  assert.ok(!(await watchedReadSignals(repository, [], listings[0], repository)), 'the repository');
+  for (const name of ['openapi.yaml', 'components.yml', 'migration_lock.toml', 'migration.sql']) {
+    fs.writeFileSync(path.join(external, name), '\n');
+    assert.ok(await watchedReadSignals(repository, [], syncRead, path.join(external, name)), name);
+  }
+});
+
+test("a package beside Loadwise's own in its install does not count as Loadwise's", async (context) => {
+  const repository = project(context);
+  const ownPackage = path.join(packageRoot, 'node_modules', 'typescript', 'package.json');
+  assert.ok(!(await watchedReadSignals(repository, [], syncRead, ownPackage)), 'a dependency of Loadwise');
+  // A development tool of Loadwise's checkout stands in for any package that is not one of Loadwise's dependencies.
+  const otherPackage = path.join(packageRoot, 'node_modules', 'prettier', 'package.json');
+  assert.ok(await watchedReadSignals(repository, [], syncRead, otherPackage), 'another package');
 });
 
 test("only the packages Loadwise depends on count as Loadwise's install", (context) => {

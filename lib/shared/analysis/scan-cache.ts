@@ -528,7 +528,7 @@ function cacheKey(
     .map((name) => `${name}=${process.env[name]}`);
   // A config file named in the args may live outside the repository.
   const namedFiles: string[] = [];
-  const configFiles = new Set(inputs.configFiles);
+  const configFiles = new Set([...inputs.configFiles, ...registryConfig.files]);
   // launchConfigs keys the launch folder's own configs.
   if (inputRoot !== directory) for (const name of loadwiseConfigNames) configFiles.add(path.join(directory, name));
   for (const index of args.keys()) {
@@ -548,7 +548,7 @@ function cacheKey(
     inputs.fingerprint,
     cwdInstall,
     launchConfigs,
-    registryConfig,
+    registryConfig.fingerprint,
   ];
   // Files inside the repository are not watched, unless they are links that a checker reads through to an outside target.
   const keyedFiles = [...configFiles].filter((file) => !isPathInsideOrEqual(topLevel, file) || isLink(file));
