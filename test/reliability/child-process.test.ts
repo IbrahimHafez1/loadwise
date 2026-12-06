@@ -58,10 +58,14 @@ function withNativeProgram<Result>(
   }
 }
 
-function childProcessRules(source: string): string[] {
+function childProcessFindings(source: string) {
   const check = (program: ProgramAdapter, sourceFile: SourceFile) =>
-    checkChildProcesses(sourceFile, 'main.ts', program.getTypeChecker()).map(({ ruleId }) => ruleId);
+    checkChildProcesses(sourceFile, 'main.ts', program.getTypeChecker());
   return native ? withNativeProgram(source, check) : withProgram(source, {}, check);
+}
+
+function childProcessRules(source: string): string[] {
+  return childProcessFindings(source).map(({ ruleId }) => ruleId);
 }
 
 const spawnImport = "import { spawn, fork } from 'node:child_process';\n";
@@ -74,6 +78,19 @@ function assertFlagged(sources: readonly string[]): void {
 function assertQuiet(sources: readonly string[]): void {
   for (const source of sources) assert.deepEqual(childProcessRules(source), [], source);
 }
+
+test('distinguishes missed exec failures from unhandled spawn errors', () => {
+  const findings = childProcessFindings(
+    "import { exec, execFile, spawn, fork } from 'node:child_process';\nexec('cmd');\nexecFile('cmd');\nspawn('cmd');\nfork('worker.js');",
+  );
+  assert.equal(findings.length, 4);
+  for (const finding of findings.slice(0, 2)) {
+    assert.match(finding.message, /spawn errors internally/);
+    assert.match(finding.message, /failed spawn can skip the 'exit' event/);
+    assert.doesNotMatch(finding.message, /crash/);
+  }
+  for (const finding of findings.slice(2)) assert.match(finding.message, /parent process crashes/);
+});
 
 test('child-process-without-error-listener resolves aliased imports and every require form', () => {
   assertFlagged([
