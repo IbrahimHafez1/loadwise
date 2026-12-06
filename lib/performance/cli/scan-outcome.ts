@@ -2,6 +2,10 @@ import type { Finding, ScanResult } from '../../shared/types.js';
 import type { ChangedScope, SourceScanValues } from '../types/source-scan-values.js';
 import { fixAllCommand } from '../../shared/fix/fix-command.js';
 import type { SourceCommand } from '../types/source-command.js';
+import type { PillarOutput } from './cli-types.js';
+import { errorMessage } from '../../shared/system/error-code.js';
+import { terminalSafe } from '../../shared/system/terminal-safe.js';
+import { isExpectedCliError } from '../../shared/system/sentry.js';
 
 interface SourceResultInput {
   result: ScanResult;
@@ -52,6 +56,24 @@ function reportSourceResult({
   return report(result, scope ? { ...reportValues, changedLines: scope.changedLines } : reportValues);
 }
 
+// The shared `check` pass prints one report per checker. A checker that fails while reporting reports an incomplete
+// scan on its own, so the reports of the checkers that finished are kept. Every failure names its checker. An
+// unexpected error is also collected in `unexpected` for the caller to rethrow once every report is printed, so it
+// still reaches the CLI's crash reporting.
+async function isolatedPillarOutput(
+  checker: string,
+  produce: () => Promise<PillarOutput>,
+  unexpected: unknown[],
+): Promise<PillarOutput> {
+  try {
+    return await produce();
+  } catch (error) {
+    console.error(terminalSafe(`The ${checker} checker failed: ${errorMessage(error)}`));
+    if (!isExpectedCliError(error)) unexpected.push(error);
+    return { code: invalidInputExitCode, stdout: '' };
+  }
+}
+
 async function editorAnalyzers() {
   const [{ reliabilityAnalyzers, accessibilityAnalyzer }, { analyzer }] = await Promise.all([
     import('../projects.js'),
@@ -60,4 +82,4 @@ async function editorAnalyzers() {
   return [...reliabilityAnalyzers, analyzer, accessibilityAnalyzer];
 }
 
-export { editorAnalyzers, exitCodeWithSkips, noteEmptyIgnoredScan, reportSourceResult };
+export { editorAnalyzers, exitCodeWithSkips, isolatedPillarOutput, noteEmptyIgnoredScan, reportSourceResult };

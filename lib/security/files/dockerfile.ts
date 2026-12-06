@@ -266,28 +266,104 @@ const lockfileSource = /(?:^|[\s/"=,[])(?:package-lock\.json|npm-shrinkwrap\.jso
 // The usual `package*.json` glob, which copies package-lock.json only when one exists (it never
 // matches npm-shrinkwrap.json).
 const lockfileGlob = /(?:^|[\s/"=,[])package\*(?:\.json)?(?=[\s",\]]|$)/;
-// `npm install` or `npm i` as a shell command, optionally after `NAME=value` assignments and with
-// npm options before the subcommand (`npm --prefix /app install`), with only flags after it:
-// installing named packages (`npm install -g pnpm`) is a different operation that `npm ci` cannot
-// replace.
-const bareNpmInstall =
-  /(?:^|&&|\|\||[;|(&])\s*(?:[A-Za-z_]\w*=\S*\s+)*npm(?:\s+-[^\s;&|)]+(?:\s+(?!(?:install|i)(?=\s|$))[^\s;&|)-][^\s;&|)]*)?)*\s+(?:install|i)((?:\s+-[^\s;&|)]+)*)\s*(?=$|&&|\|\||[;|)&])/g;
-// Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs nothing.
+// The npm install pattern runs on one simple command at a time (see `simpleCommands`), in which
+// quoted text has become the placeholder word `_`, so it needs no separators or quotes.
+// `NAME=value` before the command (`FOO="a b" npm install` reads as `FOO=_ npm install`).
+const assignment = String.raw`[A-Za-z_]\w*=\S*\s+`;
+// npm options before the subcommand, each with an optional value (`npm --prefix /app install`).
+const globalOption = String.raw`\s+-\S+(?:\s+(?!(?:install|i)(?:\s|$))[^\s-]\S*)?`;
+// Options after the subcommand whose value is a separate word (`--registry https://...`), which
+// would otherwise look like a package name.
+const valueOption = String.raw`\s+--(?:registry|omit|include|cache|prefix|userconfig|loglevel|install-strategy|workspace|tag|before)\s+[^\s-]\S*`;
+// An output or input redirection (`> /dev/null`, `2>&1`, `&> log`).
+const redirection = String.raw`\s+(?:&|\d*)[<>]{1,2}&?\s*[^\s<>]\S*`;
+// `npm install` or `npm i` as the whole command, also after a shell keyword, a `!` negation or
+// assignments, with only options and redirections after it: installing named packages
+// (`npm install -g pnpm`) is a different operation that `npm ci` cannot replace. The group holds
+// the npm command without the assignments before it.
+const bareNpmInstall = new RegExp(
+  String.raw`^\s*(?:(?:if|elif|while|until|then|do|else)\s+)?(?:!\s+)?(?:${assignment})*(npm(?:${globalOption})*\s+(?:install|i)(?:${valueOption}|${redirection}|\s+-\S+)*)\s*$`,
+);
+// Without a lockfile `npm ci` has nothing to install from, and a lockfile-only update installs
+// nothing. The options may come before or after the subcommand, but not in an assignment value.
 const ciCannotReplace = /(?:^|\s)(?:--no-package-lock|--package-lock=false|--package-lock-only)(?=\s|$)/;
+// A shell and its script flag, possibly combined with others (`-c`, `-lc`, `-ec`).
+const shellName = /^(?:\/(?:usr\/)?bin\/)?(?:ba|da|a|z)?sh$/;
+const shellScriptFlag = /^-[A-Za-z]*c$/;
+// A command whose next quoted word is a script that shell runs: `sh -c "..."`, `bash -lc '...'`.
+const shellScriptCommand =
+  /^\s*(?:(?:if|elif|while|until|then|do|else)\s+)?(?:[\w./-]*\/)?(?:ba|da|a|z)?sh\s+-[A-Za-z]*c\s*$/;
+// Only a short command head is checked for `sh -c`, so a long command with many quoted words stays linear.
+const commandHeadLimit = 64;
+// `else npm install` after `[ -f package-lock.json ]`: the install only runs without a lockfile.
+const lockfileTest = /(?:\[\[?|\btest)\s+-[ef]\s+(?:\S*\/)?package-lock\.json\b/;
+const lockfileFallbackReason =
+  'The install runs only in the else branch of a package-lock.json test, as a fallback when the lockfile is missing.';
 
 // A RUN whose only argument is a heredoc runs the heredoc body with the default shell.
 const shellHeredocOnly = /^\d*<<-?\S+$/;
+// A quoted string runs to the end of the text when it is never closed, so the pattern cannot
+// fail on a stray quote and retry at every later position.
+const quotedString = String.raw`'[^']*(?:'|$)|"(?:[^"\\]|\\(?:[\s\S]|$))*(?:"|$)`;
 // Quoted strings and single characters, so a `#` inside quotes is not read as a comment.
-const quotedOrCharacter = /'[^']*'|"(?:[^"\\]|\\.)*"|[\s\S]/g;
+const quotedOrCharacter = new RegExp(String.raw`${quotedString}|[\s\S]`, 'g');
+// Quoted strings, command separators and single characters.
+const shellPiece = new RegExp(String.raw`${quotedString}|[;&|()\n]|[\s\S]`, 'g');
+const commandSeparator = /^[;&|()\n]$/;
 
 // The command up to a `#` that starts a word outside quotes.
 function withoutShellComment(command: string): string {
-  let kept = '';
-  for (const [part] of command.matchAll(quotedOrCharacter)) {
-    if (part === '#' && (!kept || /\s$/.test(kept))) return kept.trimEnd();
-    kept += part;
+  let previous = '';
+  for (const { 0: part, index } of command.matchAll(quotedOrCharacter)) {
+    if (part === '#' && (!previous || /\s/.test(previous))) return command.slice(0, index).trimEnd();
+    previous = part.at(-1) ?? '';
   }
-  return kept;
+  return command;
+}
+
+// The text of a quoted word without its quotes and escapes.
+function unquoted(word: string): string {
+  const closed = word.length > 1 && word.endsWith(word[0]);
+  const body = word.slice(1, closed ? -1 : undefined);
+  return word.startsWith('"') ? body.replaceAll(/\\([\s\S])/g, '$1') : body;
+}
+
+// The simple commands of a shell line, split at unquoted `;`, `&`, `|`, `(`, `)` and newlines.
+// Quoted text becomes the placeholder word `_`, so `echo "cd app && npm install"` stays one echo,
+// except the script of `sh -c "..."`, which that shell runs and is split the same way.
+function simpleCommands(line: string, nested = false): string[] {
+  const commands: string[] = [];
+  let current = '';
+  for (const { 0: piece, index } of line.matchAll(shellPiece)) {
+    // `2>&1` and `&> file` are redirections, not a background `&`.
+    const inRedirection = piece === '&' && (/[<>]/.test(current.at(-1) ?? '') || line[index + 1] === '>');
+    if (commandSeparator.test(piece) && !inRedirection) {
+      commands.push(current);
+      current = '';
+    } else if (!/^['"]/.test(piece)) {
+      current += piece;
+    } else if (!nested && current.length <= commandHeadLimit && shellScriptCommand.test(current)) {
+      commands.push(...simpleCommands(unquoted(piece), true));
+      current = '';
+    } else {
+      current += '_';
+    }
+  }
+  commands.push(current);
+  return commands;
+}
+
+// Whether an install on this line is one `npm ci` could replace: `normal`, `fallback` when it only
+// runs after a failed lockfile test, or undefined.
+function npmInstallKind(line: string): 'normal' | 'fallback' | undefined {
+  let kind: 'fallback' | undefined;
+  for (const command of simpleCommands(line)) {
+    const npmCommand = bareNpmInstall.exec(command)?.[1];
+    if (npmCommand === undefined || ciCannotReplace.test(npmCommand)) continue;
+    if (!/^\s*else\s/.test(command) || !lockfileTest.test(line)) return 'normal';
+    kind = 'fallback';
+  }
+  return kind;
 }
 
 // The RUN command without its flags or a trailing shell comment, with an exec-form array
@@ -297,7 +373,9 @@ function runCommand(args: string): string {
   if (!command.startsWith('[')) return withoutShellComment(command);
   try {
     const words: unknown = JSON.parse(command);
-    return Array.isArray(words) && words.every((word) => typeof word === 'string') ? words.join(' ') : command;
+    if (!Array.isArray(words) || !words.every((word) => typeof word === 'string')) return command;
+    // A shell's `-c` script, with any later words as its positional arguments.
+    return words.length >= 3 && shellName.test(words[0]) && shellScriptFlag.test(words[1]) ? words[2] : words.join(' ');
   } catch {
     return command;
   }
@@ -339,13 +417,14 @@ function npmInstallFindings(
     if (name !== 'RUN' || (!lockfileCopied && !copiesLockfile(args))) continue;
     for (const { line, command } of runCommands(instruction)) {
       // One finding per command line when any install on it is one `npm ci` could replace.
-      const installs = [...command.matchAll(bareNpmInstall)];
-      if (!installs.some(([, flags]) => !ciCannotReplace.test(flags))) continue;
+      const kind = npmInstallKind(command);
+      if (!kind) continue;
       findings.push({
         ruleId: 'dockerfile-npm-install',
         line,
         message:
           'RUN uses `npm install` although the stage has the lockfile. When package.json and the lockfile disagree, npm install resolves other versions and rewrites the lockfile instead of failing, and it is slower than `npm ci`. Use `npm ci`.',
+        ...(kind === 'fallback' && { contextualReason: lockfileFallbackReason }),
       });
     }
   }
