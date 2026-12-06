@@ -176,62 +176,37 @@ async function noValue() {
   );
 });
 
-test('a retry in the next promise catch is contextual and keeps its original rejection path', (context) => {
-  const flow = (fallback: string) => `
-    declare function load(key: string): Promise<string>;
-    Promise.resolve().then(async () => {
-      try { return load("primary"); } catch { return "local fallback"; }
-    }).catch(() => { return load("${fallback}"); });
+test('an immediate downstream retry or fallback retains the original rejection path', (context) => {
+  const flow = (fallback: string, local = 'return "local fallback";') => `
+    declare function primary(key: string): Promise<string>;
+    declare function backup(): Promise<string>;
+    let operation = primary;
+    Promise.resolve().then((async () => {
+      try { return operation("primary"); } catch (error) { ${local} }
+    })).catch(${fallback});
   `;
   const { findings } = scanWithFixes(context, {
-    'retry.ts': flow('primary'),
-    'other.ts': flow('other'),
-    'shadowed.ts': flow('primary').replace('.catch(() =>', '.catch((load: (key: string) => Promise<string>) =>'),
-    'rethrow.ts': flow('primary').replace(
-      'catch { return "local fallback"; }',
-      'catch (error) { console.warn(error); throw error; }',
+    'retry.ts': flow('() => operation("primary")'),
+    'other-argument.ts': flow('() => operation("secondary")'),
+    'backup.ts': flow('(async () => { return (await backup()); })'),
+    'replaced.ts': flow('() => { operation = backup; return operation("primary"); }'),
+    'outer.ts': flow('() => backup()').replace(
+      'try { return operation("primary"); }',
+      'try { try { return operation("primary"); } catch (error) { throw error; } }',
     ),
-    'outer.ts': flow('primary').replace(
-      'try { return load("primary"); }',
-      'try { try { return load("primary"); } catch (error) { throw error; } }',
-    ),
+    'rethrow.ts': flow('() => backup()', 'console.warn(error); throw error;'),
+    'separate.ts': flow('() => backup()').replace(')).catch(', ')); Promise.reject().catch('),
   });
   const matches = findings.filter((finding) => finding.ruleId === ruleId);
-  assert.equal(matches.length, 5);
-  const rethrow = matches.find((finding) => finding.file?.endsWith('rethrow.ts'));
-  assert.equal(rethrow?.contextualReason, undefined);
-  assert.equal(rethrow?.fix?.requiresReview, true);
-  const outer = matches.find((finding) => finding.file?.endsWith('outer.ts'));
-  assert.match(outer?.contextualReason ?? '', /retry/);
-  assert.equal(outer?.fix, undefined);
-  const shadowed = matches.find((finding) => finding.file?.endsWith('shadowed.ts'));
-  assert.equal(shadowed?.fix?.requiresReview, true);
-  const retry = matches.find((finding) => finding.file?.endsWith('retry.ts'));
-  assert.match(retry?.contextualReason ?? '', /retry/);
-  assert.equal(retry?.fix, undefined);
-  const other = matches.find((finding) => finding.file?.endsWith('other.ts'));
-  assert.equal(other?.fix?.requiresReview, true);
-});
-
-test('wrapped retry calls keep the rejection path only when both callbacks share the receiver', (context) => {
-  const source = `class Loader {
-    load(key: string): Promise<string> { return Promise.reject(key); }
-    run() {
-      return Promise.resolve().then((async () => {
-        try { return this.load('primary'); } catch { return 'fallback'; }
-      })).catch((async () => { return (await (this.load("primary"))); }));
-    }
-  }`;
-  const { findings } = scanWithFixes(context, {
-    'shared.ts': source,
-    'other.ts': source.replace('.catch((async () =>', '.catch((async function (this: Loader)'),
-  });
-  const matches = findings.filter((finding) => finding.ruleId === ruleId);
-  assert.equal(matches.length, 2);
-  const shared = matches.find((finding) => finding.file?.endsWith('shared.ts'));
-  assert.match(shared?.contextualReason ?? '', /retry/);
-  assert.equal(shared?.fix, undefined);
-  const other = matches.find((finding) => finding.file?.endsWith('other.ts'));
-  assert.equal(other?.contextualReason, undefined);
-  assert.equal(other?.fix?.requiresReview, true);
+  assert.equal(matches.length, 7);
+  for (const name of ['retry', 'other-argument', 'backup', 'replaced', 'outer']) {
+    const finding = matches.find((entry) => entry.file?.endsWith(name + '.ts'));
+    assert.match(finding?.contextualReason ?? '', /retry or fallback/, name);
+    assert.equal(finding?.fix, undefined, name);
+  }
+  for (const name of ['rethrow', 'separate']) {
+    const finding = matches.find((entry) => entry.file?.endsWith(name + '.ts'));
+    assert.equal(finding?.contextualReason, undefined, name);
+    assert.equal(finding?.fix?.requiresReview, true, name);
+  }
 });

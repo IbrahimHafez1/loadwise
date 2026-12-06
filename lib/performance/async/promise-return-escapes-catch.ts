@@ -50,10 +50,10 @@ function catchRepeatsEscapedCall(statement: ReturnStatement) {
   );
 }
 
-const downstreamRetryReason =
-  'The following promise catch repeats this call. Awaiting it here can skip that retry if the local catch recovers.';
+const downstreamRecoveryReason =
+  'The following promise catch returns a call. If the local catch recovers, adding await can skip that retry or fallback.';
 
-function mayRecoverBeforeRetry(statement: ReturnStatement): boolean {
+function mayRecoverLocally(statement: ReturnStatement): boolean {
   for (
     let child: Node = statement, parent = child.parent;
     parent && !ts.isFunctionLike(parent);
@@ -62,7 +62,7 @@ function mayRecoverBeforeRetry(statement: ReturnStatement): boolean {
     if (!ts.isTryStatement(parent)) continue;
     if (parent.finallyBlock) return true;
     if (child !== parent.tryBlock || !parent.catchClause) continue;
-    // Logging and local declarations before an unconditional throw still let the downstream retry run.
+    // Logging and local declarations before an unconditional throw still let the rejection reach the downstream catch.
     const exit = parent.catchClause.block.statements.find(
       (step) => !ts.isExpressionStatement(step) && !ts.isVariableStatement(step) && !ts.isEmptyStatement(step),
     );
@@ -71,35 +71,8 @@ function mayRecoverBeforeRetry(statement: ReturnStatement): boolean {
   return false;
 }
 
-function sameRetryOperand(left: Node, right: Node, checker: CheckerAdapter): boolean {
-  left = unwrapExpression(left);
-  right = unwrapExpression(right);
-  if (left.kind === ts.SyntaxKind.ThisKeyword && right.kind === ts.SyntaxKind.ThisKeyword) {
-    // Only sibling arrow callbacks inherit the same receiver from their enclosing scope.
-    const first = enclosingFunction(left);
-    const retry = enclosingFunction(right);
-    return !!first && ts.isArrowFunction(first) && !!retry && ts.isArrowFunction(retry);
-  }
-  if (ts.isIdentifier(left) && ts.isIdentifier(right)) {
-    const declaration = checker.getSymbolAtLocation(left)?.declarations?.[0];
-    return !!declaration && declaration === checker.getSymbolAtLocation(right)?.declarations?.[0];
-  }
-  if (ts.isPropertyAccessExpression(left) && ts.isPropertyAccessExpression(right)) {
-    return left.name.text === right.name.text && sameRetryOperand(left.expression, right.expression, checker);
-  }
-  return (
-    ts.isLiteralExpression(left) &&
-    ts.isLiteralExpression(right) &&
-    left.kind === right.kind &&
-    left.text === right.text
-  );
-}
-
-// Awaiting a returned call inside a .then() callback can turn a rejection into a local recovery,
-// bypassing the immediate .catch() that would have retried the same operation.
-function hasDownstreamRetry(statement: ReturnStatement, checker: CheckerAdapter): boolean {
-  const value = statement.expression && ts.skipOuterExpressions(statement.expression);
-  if (!value || !ts.isCallExpression(value)) return false;
+// A recovering local catch can bypass the following handler regardless of which operation it calls.
+function hasDownstreamRecovery(statement: ReturnStatement): boolean {
   const enclosing = enclosingFunction(statement);
   const handler = enclosing && outermostExpression(enclosing);
   const then = handler?.parent;
@@ -111,8 +84,9 @@ function hasDownstreamRetry(statement: ReturnStatement, checker: CheckerAdapter)
     then.expression.name.text !== 'then'
   )
     return false;
-  const member = then.parent;
-  if (!ts.isPropertyAccessExpression(member) || member.expression !== then || member.name.text !== 'catch')
+  const chain = outermostExpression(then);
+  const member = chain.parent;
+  if (!ts.isPropertyAccessExpression(member) || member.expression !== chain || member.name.text !== 'catch')
     return false;
   const catcher = member.parent;
   if (!ts.isCallExpression(catcher) || catcher.expression !== member) return false;
@@ -121,14 +95,7 @@ function hasDownstreamRetry(statement: ReturnStatement, checker: CheckerAdapter)
   const last = ts.isBlock(fallback.body) ? fallback.body.statements.at(-1) : fallback.body;
   const result = unwrapExpression(last && ts.isReturnStatement(last) ? last.expression : last);
   const returned = result && ts.isAwaitExpression(result) ? unwrapExpression(result.expression) : result;
-  return (
-    !!returned &&
-    ts.isCallExpression(returned) &&
-    sameRetryOperand(value.expression, returned.expression, checker) &&
-    value.arguments.length === returned.arguments.length &&
-    value.arguments.every((arg, index) => sameRetryOperand(arg, returned.arguments[index], checker)) &&
-    mayRecoverBeforeRetry(statement)
-  );
+  return !!returned && ts.isCallExpression(returned) && mayRecoverLocally(statement);
 }
 
 function isStandardPromise(type: TypeAdapter, checker: CheckerAdapter): boolean {
@@ -212,10 +179,10 @@ function checkPromiseReturnEscapesCatch(statement: ReturnStatement, { checker, r
     'A rejection from this returned promise bypasses the local catch because the try does not await it. Use `return await` inside the try if the catch should handle the rejection.',
     catchRepeatsEscapedCall(statement)
       ? 'The catch runs the same work again as a fallback, so letting this rejection escape is likely deliberate: awaiting it would run that work twice.'
-      : hasDownstreamRetry(statement, checker)
-        ? downstreamRetryReason
+      : hasDownstreamRecovery(statement)
+        ? downstreamRecoveryReason
         : undefined,
   );
 }
 
-export { checkPromiseReturnEscapesCatch, catchRepeatsEscapedCall, downstreamRetryReason };
+export { checkPromiseReturnEscapesCatch, catchRepeatsEscapedCall, downstreamRecoveryReason };

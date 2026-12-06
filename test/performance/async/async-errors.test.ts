@@ -149,6 +149,11 @@ test('a caught helper leaves independent failure paths in the callback visible',
   for (const work of [
     'throw Error();',
     'return load();',
+    'const pending = load(); return pending;',
+    'const result = { then: () => { throw Error(); } }; return result;',
+    'const result: any = {}; result.then = () => { throw Error(); }; return result;',
+    'const result: unknown = load(); return result;',
+    'return [canThrow()];',
     'return { then() {} };',
     'return { ok: canThrow() };',
     'try { throw Error(); } catch { await load(); }',
@@ -161,12 +166,14 @@ test('a caught helper leaves independent failure paths in the callback visible',
     callbackFindings(helpers + 'setTimeout(async () => { await recover(); try { throw Error(); } catch {} });'),
     [],
   );
-  assert.deepEqual(
-    callbackFindings(
-      helpers + 'setTimeout(async () => { await recover(); const count = 1; return { ok: true, count }; });',
-    ),
-    [],
-  );
+  for (const work of [
+    'const count = 1; return { ok: true, count };',
+    'return [];',
+    'return [1, { ok: true }];',
+    'const result = { ok: true }; return result;',
+  ]) {
+    assert.deepEqual(callbackFindings(helpers + `setTimeout(async () => { await recover(); ${work} });`), [], work);
+  }
 });
 
 test('offers no wrapping edit for a helper that already handles the rejection', onBundledEngine, (context) => {

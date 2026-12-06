@@ -241,7 +241,7 @@ function isDiagnostic(expression: Expression, checker: CheckerAdapter): boolean 
 }
 
 // A plain object with static data properties and no "then" cannot adopt a rejected promise.
-function isDataObject(value: Expression, checker: CheckerAdapter, inertValuesOnly = false): boolean {
+function isDataObject(value: Expression, checker: CheckerAdapter): boolean {
   return (
     ts.isObjectLiteralExpression(value) &&
     value.properties.every(
@@ -250,14 +250,33 @@ function isDataObject(value: Expression, checker: CheckerAdapter, inertValuesOnl
         (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) &&
         property.name.text !== 'then' &&
         property.name.text !== '__proto__' &&
-        (inertValuesOnly
-          ? isInertArgument(
-              ts.isPropertyAssignment(property) ? ts.skipOuterExpressions(property.initializer) : property.name,
-              checker,
-            )
-          : !startsAsyncWork(property, checker)),
+        !startsAsyncWork(property, checker),
     )
   );
+}
+
+function mayAdoptRejection(type: TypeAdapter): boolean {
+  if (type.isUnion()) return !!type.types?.some(mayAdoptRejection);
+  return (
+    !!(type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown | ts.TypeFlags.TypeParameter)) ||
+    !!type.getProperty('then')
+  );
+}
+
+// Even non-thenable data can throw while being constructed (e.g. { value: read() }).
+function inertReturnExpression(value: Expression, checker: CheckerAdapter): boolean {
+  const node = ts.skipOuterExpressions(value);
+  if (ts.isArrayLiteralExpression(node))
+    return node.elements.every((element) => ts.isOmittedExpression(element) || inertReturnExpression(element, checker));
+  if (ts.isObjectLiteralExpression(node))
+    return node.properties.every(
+      (property) =>
+        (ts.isPropertyAssignment(property) || ts.isShorthandPropertyAssignment(property)) &&
+        staticPropertyName(property.name) !== undefined &&
+        staticPropertyName(property.name) !== '__proto__' &&
+        inertReturnExpression(ts.isPropertyAssignment(property) ? property.initializer : property.name, checker),
+    );
+  return isInertArgument(node, checker);
 }
 
 function isJsonParse(value: Expression, checker: CheckerAdapter): boolean {
@@ -402,11 +421,9 @@ function callbackAwaitContainment(fn: CallbackFunction, checker?: CheckerAdapter
       if (ts.isThrowStatement(exit)) return !isCaught(exit, fn);
       if (!ts.isReturnStatement(exit) || !exit.expression) return false;
       const value = ts.skipOuterExpressions(exit.expression);
-      return (
-        !ts.isAwaitExpression(value) &&
-        !primitiveReturn(checker.getTypeAtLocation(value)) &&
-        !isDataObject(value, checker, true)
-      );
+      if (ts.isAwaitExpression(value)) return false;
+      const type = checker.getTypeAtLocation(value);
+      return !primitiveReturn(type) && (mayAdoptRejection(type) || !inertReturnExpression(value, checker));
     })
   )
     return 'unproven';

@@ -1,6 +1,6 @@
 import { requireReview, ts, enclosingStatement, enclosingIteration } from './helpers.js';
 import { calleeName } from '../analysis/call-syntax.js';
-import { catchRepeatsEscapedCall, downstreamRetryReason } from '../async/promise-return-escapes-catch.js';
+import { catchRepeatsEscapedCall, downstreamRecoveryReason } from '../async/promise-return-escapes-catch.js';
 import type { ArrowFunction, FunctionExpression, Node, SignatureDeclaration } from 'typescript';
 import type { FixResult, SiteFixInput } from '../../shared/types.js';
 
@@ -48,7 +48,7 @@ function returnAwait({ node, finding }: SiteFixInput): FixResult | undefined {
   if (!statement || !ts.isReturnStatement(statement) || !statement.expression) return;
   const value = statement.expression;
   if (!ts.isCallExpression(value) && !ts.isIdentifier(value)) return;
-  if (finding.contextualReason === downstreamRetryReason || catchRepeatsEscapedCall(statement)) return;
+  if (finding.contextualReason === downstreamRecoveryReason || catchRepeatsEscapedCall(statement)) return;
   let guarded = false;
   let closesIterator = false;
   for (let child: Node = statement, parent = child.parent; parent; child = parent, parent = parent.parent) {
