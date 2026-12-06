@@ -8,7 +8,18 @@
 
 [Quick Start](#quick-start) · [Checkers](#what-it-checks) · [Fixes](#how-fixes-work) · [Editors](#editors) · [AI Agents](#ai-coding-agents) · [GitHub Action](#github-action) · [Commands](#command-reference) · [Rule Reference](#full-rule--checker-reference)
 
-![Loadwise reports one performance finding and zero reliability findings, previews a Set-based fix, verifies zero findings after applying it, and exports 24 findings from a larger scan to HTML](https://raw.githubusercontent.com/loadwise-dev/loadwise/refs/heads/main/docs/assets/cli-workflow.gif)
+![Step 1 of 4: loadwise check --only perf,rel reports one performance finding, array-repeated-membership in products.ts, and zero reliability findings](https://raw.githubusercontent.com/loadwise-dev/loadwise/refs/heads/main/docs/assets/cli-workflow-1-check.png)
+
+<details>
+<summary><b>Next 3 steps:</b> preview the fix, apply it and check again, save a long scan as HTML</summary>
+
+![Step 2 of 4: loadwise fix --only perf previews replacing allowed.includes with a Set lookup](https://raw.githubusercontent.com/loadwise-dev/loadwise/refs/heads/main/docs/assets/cli-workflow-2-preview.png)
+
+![Step 3 of 4: loadwise fix --apply --only perf applies the fix, and the next check reports zero findings](https://raw.githubusercontent.com/loadwise-dev/loadwise/refs/heads/main/docs/assets/cli-workflow-3-apply.png)
+
+![Step 4 of 4: loadwise check --format html saves 24 findings from a larger scan to an HTML report](https://raw.githubusercontent.com/loadwise-dev/loadwise/refs/heads/main/docs/assets/cli-workflow-4-html-report.png)
+
+</details>
 
 _Recorded with the development build on `main` using two sample projects._
 
