@@ -10,7 +10,13 @@ fixable: manual
 
 ## What it flags
 
-A native button has no direct text and all its literal child elements are hidden. A button with an explicit name or a potentially naming component remains quiet.
+A native button has no direct text, and each of its literal child elements is hidden or adds no text. A button with an explicit name or a potentially naming component remains quiet.
+
+A child adds no text when it is an empty `<i>` element, an empty `<span>` with an icon-font class, or a decorative `<img alt="">`, and it has no `aria-label`, `title` or `aria-labelledby` of its own. A span class counts as an icon class only when it is a Font Awesome (`fa`, `fas`, `far`, `fab`, `fal`, `fad`, `fat`, `fa-*`), Bootstrap Icons (`bi`, `bi-*`), Material Design Icons (`mdi`, `mdi-*`) or Glyphicons token, or contains `icon` or `icons` as a whole segment between hyphens or underscores (`material-icons`, `icon_close`), so `lexicon` and `iconify` do not. An `<i>` or `<span>` with text, an expression child, a spread or a computed class is not treated as an empty icon.
+
+A blank `aria-label`, `title` or `aria-labelledby` does not name the button. In a complete HTML document, neither does an `aria-labelledby` whose IDs are all missing from the document. A computed value still counts as a possible name.
+
+In JSX, a button inside a branch (`open && <button>`, `a ? <button> : null`) or returned from a `map` or `flatMap` callback (matched by method name) is checked like unconditional markup, because it renders as written. A button passed as a prop, in a render slot, returned from a function child, or returned from a callback handed to any other helper stays unreported, because the receiving component may name it.
 
 A button also stays quiet when a directive or library attribute can render its text at runtime: PrimeNG `label`, ngx-translate `translate` or `[translate]` with a key, custom Vue directives such as `v-t`, Svelte actions, Thymeleaf `th:text` and `th:utext`, AngularJS `ng-bind`, Knockout `data-bind`, `data-i18n*` and `data-l10n-id`. The native `translate="yes"` and `translate="no"` supply no text.
 
