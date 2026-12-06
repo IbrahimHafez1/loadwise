@@ -1,4 +1,5 @@
 import { requireReview, ts, ancestor, hasMultilineTemplate, lineStart, indentationAt } from './helpers.js';
+import { GUARDED_CALLBACK_MESSAGE } from '../async/async-errors.js';
 import type { ArrowFunction, FunctionExpression, Node, SourceFile, Statement } from 'typescript';
 import type { FixResult, SiteFixInput, TextEdit } from '../../shared/types.js';
 
@@ -92,8 +93,8 @@ function containsOwnAwait(statement: Statement): boolean {
   return found;
 }
 
-function callbackTryCatch({ node }: SiteFixInput): FixResult | undefined {
-  if (!node) return;
+function callbackTryCatch({ node, finding }: SiteFixInput): FixResult | undefined {
+  if (!node || finding.message === GUARDED_CALLBACK_MESSAGE) return;
   const fn = flaggedFunction(node);
   if (!fn || !ts.isBlock(fn.body)) return;
   // Trailing work can be success-only or cleanup. Leave that failure policy to the author.

@@ -12,7 +12,7 @@ fixable: inline
 
 An async callback given to `.on`/`.once`, a timer, `process.nextTick` or `cron.schedule` awaits outside a try/catch; nothing handles its promise, so a rejection crashes Node 15+.
 
-The check accounts for same-file async helpers that handle failure and return a primitive fallback. An untyped return covered only by a declared primitive result is reported as contextual.
+The check accounts for same-file async helpers that handle failure and return a primitive fallback. An untyped return covered only by a declared primitive result is reported as contextual. The rule also follows const callbacks and private function-valued fields on `this`. When a helper catches a promise rejection or handles a failed await by reporting it and returning a fallback, use `--include-contextual` to review possible failures in argument evaluation or recovery. Those contextual findings do not offer a wrapping edit. A rethrow, a returned promise that can reject, or a separate unguarded await still needs attention.
 
 ## How to review or fix
 
