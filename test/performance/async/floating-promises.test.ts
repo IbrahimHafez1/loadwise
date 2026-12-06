@@ -345,3 +345,38 @@ export async function run(id: string) {
   assert.ok(reason);
   assert.match(reason, /catches its own failures/);
 });
+
+test('untyped fs-extra and fs/promises calls without a callback or await are reported', () => {
+  const fseSource = `import fse from 'fs-extra';
+import { remove } from 'fs-extra';
+import fsPromises from 'node:fs/promises';
+export async function cleanup(filepath: string) {
+  fse.remove(filepath);
+  remove(filepath);
+  fsPromises.unlink(filepath);
+}`;
+  assert.deepEqual(
+    lint(fseSource)
+      .filter((finding: Finding) => finding.ruleId === rule)
+      .map((finding: Finding) => finding.line),
+    [5, 6, 7],
+  );
+});
+
+test('fs-extra sync, callback, stream, awaited, void, catch, and local helper controls stay quiet', () => {
+  const quiet = `import fse from 'fs-extra';
+import { remove as localRemove } from './local-fs';
+export async function cleanup(filepath: string) {
+  fse.removeSync(filepath);
+  fse.remove(filepath, () => {});
+  fse.createReadStream(filepath);
+  await fse.remove(filepath);
+  void fse.remove(filepath);
+  fse.remove(filepath).catch(() => {});
+  localRemove(filepath);
+}`;
+  assert.deepEqual(
+    lint(quiet).filter((finding: Finding) => finding.ruleId === rule),
+    [],
+  );
+});

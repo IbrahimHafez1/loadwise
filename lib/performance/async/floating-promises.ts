@@ -1,5 +1,6 @@
 import { calleeName, skipParentheses } from '../analysis/call-syntax.js';
 import { isDefaultLibrary, ts } from '../engine/compiler.js';
+import { importedFrom } from '../../security/bindings.js';
 import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import { isRequestHandler } from '../request/request-handlers.js';
 import { isStandardArrayCall } from '../collections/repeated.js';
@@ -23,6 +24,62 @@ type CalleeImplementation = FunctionDeclaration | MethodDeclaration | ArrowFunct
 const rule = 'floating-promise';
 const chainMethods = new Set(['then', 'catch', 'finally']);
 const nullishFlags = ts.TypeFlags.Null | ts.TypeFlags.Undefined;
+const fsPromiseMethods = new Set([
+  'access',
+  'appendFile',
+  'chmod',
+  'chown',
+  'copyFile',
+  'cp',
+  'lchmod',
+  'lchown',
+  'link',
+  'lstat',
+  'lutimes',
+  'mkdir',
+  'mkdtemp',
+  'open',
+  'opendir',
+  'readdir',
+  'readFile',
+  'readlink',
+  'realpath',
+  'rename',
+  'rm',
+  'rmdir',
+  'stat',
+  'statfs',
+  'symlink',
+  'truncate',
+  'unlink',
+  'utimes',
+  'writeFile',
+]);
+const fsExtraPromiseMethods = new Set([
+  ...fsPromiseMethods,
+  'copy',
+  'createFile',
+  'createLink',
+  'createSymlink',
+  'emptyDir',
+  'emptydir',
+  'ensureDir',
+  'ensureFile',
+  'ensureLink',
+  'ensureSymlink',
+  'mkdirp',
+  'mkdirs',
+  'move',
+  'outputFile',
+  'outputJson',
+  'outputJSON',
+  'pathExists',
+  'readJson',
+  'readJSON',
+  'remove',
+  'writeJson',
+  'writeJSON',
+]);
 
 function hasThenMethod(type: TypeAdapter): boolean {
   const declarations = type.getProperty('then')?.declarations;
@@ -261,6 +318,37 @@ function contextualReason(call: CallExpression, checker: CheckerAdapter): string
     : undefined;
 }
 
+function hasCallbackArgument(call: CallExpression, checker: CheckerAdapter): boolean {
+  const last = call.arguments.at(-1);
+  if (!last) return false;
+  const value = skipParentheses(last);
+  if (ts.isSpreadElement(value) || ts.isArrowFunction(value) || ts.isFunctionExpression(value)) return true;
+  return checker.getTypeAtLocation(value).getCallSignatures().length > 0;
+}
+
+// When `@types/fs-extra` or `@types/node` is absent, calls to `fs-extra` and `fs/promises` degrade
+// to `any` even though they return promises (for `fs-extra`, when no callback is passed).
+function isUntypedPromiseModuleCall(call: CallExpression, checker: CheckerAdapter): boolean {
+  if (!(checker.getTypeAtLocation(call).flags & ts.TypeFlags.Any)) return false;
+  const callee = skipParentheses(call.expression);
+  if (ts.isPropertyAccessExpression(callee)) {
+    const binding = importedFrom(skipParentheses(callee.expression), checker);
+    if (!binding) return false;
+    const method = callee.name.text;
+    if (binding.module === 'fs/promises') return fsPromiseMethods.has(method);
+    if (binding.module === 'fs-extra') return fsExtraPromiseMethods.has(method) && !hasCallbackArgument(call, checker);
+    return false;
+  }
+  if (!ts.isIdentifier(callee)) return false;
+  const binding = importedFrom(callee, checker);
+  if (!binding?.exported) return false;
+  if (binding.module === 'fs/promises') return fsPromiseMethods.has(binding.exported);
+  if (binding.module === 'fs-extra') {
+    return fsExtraPromiseMethods.has(binding.exported) && !hasCallbackArgument(call, checker);
+  }
+  return false;
+}
+
 // `Promise.resolve()` or `Promise.resolve(value)` with a value that is not thenable cannot reject.
 function resolvesWithoutRejection(call: CallExpression, checker: CheckerAdapter): boolean {
   const callee = skipParentheses(call.expression);
@@ -305,7 +393,7 @@ function check(call: CallExpression, context: PerformanceRuleContext): void {
     resolvesWithoutRejection(call, context.checker) ||
     rejectionHandled(call, context.checker) ||
     returnsReceiverType(call, context.checker) ||
-    !isThenable(context.checker.getTypeAtLocation(call))
+    (!isThenable(context.checker.getTypeAtLocation(call)) && !isUntypedPromiseModuleCall(call, context.checker))
   )
     return;
   if (isPrismaModelCall(call, context.checker)) {
