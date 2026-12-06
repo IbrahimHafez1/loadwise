@@ -1947,7 +1947,8 @@ test('palette commands reach initial folders before watcher registration returns
       ),
     );
     await client.request('workspace/executeCommand', { command: 'loadwise.scan', arguments: [] });
-    assert.match(runLog(workspace), /--watch/);
+    // The scan returns once the watcher is spawned; the child logs its run only after Node boots.
+    await until(() => /--watch/.test(runLog(workspace)), 'the watcher to start', 5_000);
   } finally {
     registration.resolve(null);
   }
