@@ -170,24 +170,18 @@ const timingHelperImport = /\bfrom\s*["'][^"'\n]*\/linear-time\.js["']/;
 // allocations from reaching the old generation, whose collections would cost the larger input disproportionately.
 const timingNodeOptions = ['--expose-gc', '--max-semi-space-size=64'];
 
-const reporterDestination = '--test-reporter-destination';
+// Two Node processes would each start a reporter and each run a global setup: a report file would be rewritten, a
+// single-document report (TAP, JUnit) would be printed twice, and a setup would run twice. A run that chooses its
+// reporter or a global setup therefore keeps every suite in one process.
+const singleProcessOptions = ['--test-reporter', '--test-reporter-destination', '--test-global-setup'];
 
-// A second Node process would rewrite a report file named with --test-reporter-destination, dropping the first
-// process's results, so such a run keeps every suite in one process.
-function writesReportFile(testOptions: readonly string[]): boolean {
-  return testOptions.some((option, index) => {
-    const destination = option.startsWith(`${reporterDestination}=`)
-      ? option.slice(reporterDestination.length + 1)
-      : option === reporterDestination
-        ? testOptions[index + 1]
-        : undefined;
-    return destination !== undefined && destination !== 'stdout' && destination !== 'stderr';
-  });
+function needsOneProcess(testOptions: readonly string[]): boolean {
+  return testOptions.some((option) => singleProcessOptions.includes(option.split('=', 1)[0]));
 }
 
 function splitTimingSuites(files: readonly string[], testOptions: readonly string[]) {
   const together = { parallel: files, timing: [] };
-  if (writesReportFile(testOptions)) return together;
+  if (needsOneProcess(testOptions)) return together;
   // A glob pattern (Windows keeps the compact globs to stay under its command-line limit) cannot be split.
   if (files.some((file) => !fs.statSync(file, { throwIfNoEntry: false })?.isFile())) return together;
   const timing = files.filter((file) => timingHelperImport.test(fs.readFileSync(file, 'utf8')));

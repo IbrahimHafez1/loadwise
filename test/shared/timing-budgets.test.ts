@@ -20,7 +20,8 @@ const thisFile = 'test/shared/timing-budgets.test.ts';
 const skippedFolders = new Set(['node_modules', 'test/performance/fixtures', 'test/performance/integration/orms']);
 
 const clock = String.raw`(?:performance\.now|Date\.now|process\.hrtime\.bigint)\(\)`;
-const elapsedComparison = new RegExp(String.raw`${clock}\s*-\s*[\w$.]+\s*[<>]`);
+// The optional parenthesis covers a subtraction wrapped before the comparison: `(Date.now() - started) < 50`.
+const elapsedComparison = new RegExp(String.raw`${clock}\s*-\s*[\w$.]+\s*(?:\)\s*)?[<>]`);
 const elapsedVariable = new RegExp(String.raw`\b(?:const|let|var)\s+([\w$]+)\s*=\s*${clock}\s*-\s*[\w$.]+`, 'g');
 
 /** Identifiers contain only word characters and `$`, so `$` is the one character to escape. */
@@ -51,6 +52,7 @@ function testSources(folder: string): string[] {
 test('the budget detector finds inline and named elapsed-time bounds', () => {
   assert.equal(hasWallClockBudget('assert.ok(performance.now() - started < 1000);'), true);
   assert.equal(hasWallClockBudget('assert.ok(Date.now() - t <= 50);'), true);
+  assert.equal(hasWallClockBudget('assert.ok((performance.now() - started) < 1000);'), true);
   assert.equal(hasWallClockBudget('const took = performance.now() - started;\nassert.ok(took < budget);'), true);
   assert.equal(hasWallClockBudget('const $took = Date.now() - started;\nassert.ok(limit > $took);'), true);
   assert.equal(hasWallClockBudget('let took = Date.now() - started;\nif (took > 500) assert.fail();'), true);

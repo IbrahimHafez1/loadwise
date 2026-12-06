@@ -62,7 +62,12 @@ jobs:
             echo "docs-only=false" >> "$GITHUB_OUTPUT"
             echo "build-vsix=true" >> "$GITHUB_OUTPUT"
             echo "full-matrix=true" >> "$GITHUB_OUTPUT"
-            echo "macos=true" >> "$GITHUB_OUTPUT"
+            # A merge group leaves macOS to the push to main even when its scope is unknown.
+            if [[ "$GITHUB_EVENT_NAME" == merge_group ]]; then
+              echo "macos=false" >> "$GITHUB_OUTPUT"
+            else
+              echo "macos=true" >> "$GITHUB_OUTPUT"
+            fi
             echo "serial=false" >> "$GITHUB_OUTPUT"
             echo "package-smoke=true" >> "$GITHUB_OUTPUT"
             echo "detection-bench=true" >> "$GITHUB_OUTPUT"

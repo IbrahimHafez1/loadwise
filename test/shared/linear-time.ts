@@ -13,6 +13,12 @@ const maxGrowth = 8;
 const minimumSmallMilliseconds = 100;
 /** Repetitions stop here, so a scan too fast for the timer to measure still finishes quickly. */
 const maximumRepetitions = 1000;
+/**
+ * A full-size run faster than this is not judged. Quadratic work on these inputs of tens of thousands of elements
+ * takes far longer, and at this speed the memory caches decide the growth instead: on a CI runner the 400 KB
+ * netlify.toml input ran 8.2× as long as its 100 KB quarter (37 µs to 302 µs) in every round.
+ */
+const fastEnoughMilliseconds = 1;
 /** Each round takes this many measurements of both sizes and keeps the fastest total of each. */
 const measurementsPerRound = 3;
 /** A round over the bound is measured again, up to this many rounds. Quadratic work fails every round; noise rarely does. */
@@ -93,6 +99,7 @@ export function assertLinearTime(scan: (scale: number) => void, label = 'scan'):
       continue;
     }
     if (times.fullMilliseconds < times.smallMilliseconds * maxGrowth) return;
+    if (times.fullMilliseconds / repetitions < fastEnoughMilliseconds) return;
     round++;
   }
   const { smallMilliseconds, fullMilliseconds } = times;

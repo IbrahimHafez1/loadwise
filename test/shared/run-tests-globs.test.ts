@@ -148,7 +148,7 @@ test('explicit absolute and relative paths can be combined without the option se
   assert.match(run.stdout, /^# tests 2$/m);
 });
 
-test('linear-time suites run after the others with GC exposed, in one process when writing a report file', (context) => {
+test('linear-time suites run after the others with GC exposed, unless a reporter option needs one process', (context) => {
   const { directory, fixtures, runTests } = runnerFixture(context);
   const [timingSuite, ordinarySuite] = fixtures;
   const reportGc = (name: string) =>
@@ -157,24 +157,30 @@ test('linear-time suites run after the others with GC exposed, in one process wh
   const helperImport = ['// import { assertLinearTime } from', "'../shared/linear-time.js';"].join(' ');
   fs.writeFileSync(path.join(directory, timingSuite.file), `${helperImport}\n${reportGc(timingSuite.name)}`);
   fs.writeFileSync(path.join(directory, ordinarySuite.file), reportGc(ordinarySuite.name));
-  const run = runTests('--', timingSuite.file, ordinarySuite.file);
+  // Without reporter options, the runner's default use; the shared helper always chooses the TAP reporter.
+  const run = spawnSync(
+    process.execPath,
+    [path.join(directory, 'linked-scripts', 'run-tests.js'), '--', timingSuite.file, ordinarySuite.file],
+    { cwd: directory, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined }, timeout: 60_000 },
+  );
   assert.ifError(run.error);
   assert.equal(run.status, 0, run.stderr);
-  const ordinaryAt = run.stdout.search(new RegExp(`^ok \\d+ - ${ordinarySuite.name}$`, 'm'));
-  const timingAt = run.stdout.search(new RegExp(`^ok \\d+ - ${timingSuite.name}$`, 'm'));
-  assert.ok(ordinaryAt >= 0 && timingAt > ordinaryAt, run.stdout);
-  assert.match(run.stdout.slice(0, timingAt), /^# gc undefined$/m);
-  assert.match(run.stdout.slice(ordinaryAt), /^# gc function$/m);
+  const ordinaryEnd = run.stdout.lastIndexOf(ordinarySuite.name);
+  const timingStart = run.stdout.indexOf(timingSuite.name);
+  assert.ok(ordinaryEnd >= 0 && timingStart > ordinaryEnd, run.stdout);
+  assert.match(run.stdout.slice(0, timingStart), /gc undefined$/m);
+  assert.match(run.stdout.slice(timingStart), /gc function$/m);
 
-  // A second process would rewrite a report file, so a run that writes one keeps both suites in one process.
+  // Two processes would print two TAP documents or rewrite a report file, so these runs keep one process.
   const report = path.join(directory, 'report.tap');
-  for (const destination of [[`--test-reporter-destination=${report}`], ['--test-reporter-destination', report]]) {
-    const reported = runTests(...destination, '--', timingSuite.file, ordinarySuite.file);
-    assert.ifError(reported.error);
-    assert.equal(reported.status, 0, reported.stderr);
-    const text = fs.readFileSync(report, 'utf8');
-    assert.match(text, new RegExp(`^ok \\d+ - ${ordinarySuite.name}$`, 'm'), destination.join(' '));
-    assert.match(text, new RegExp(`^ok \\d+ - ${timingSuite.name}$`, 'm'), destination.join(' '));
+  for (const options of [[], [`--test-reporter-destination=${report}`], ['--test-reporter-destination', report]]) {
+    fs.rmSync(report, { force: true });
+    const together = runTests(...options, '--', timingSuite.file, ordinarySuite.file);
+    assert.ifError(together.error);
+    assert.equal(together.status, 0, together.stderr);
+    const text = options.length ? fs.readFileSync(report, 'utf8') : together.stdout;
+    assert.match(text, /^# tests 2$/m, options.join(' '));
+    assert.doesNotMatch(text, /gc function/, options.join(' '));
   }
 });
 
