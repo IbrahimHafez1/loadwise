@@ -6,6 +6,7 @@ import path from 'node:path';
 import { syncBuiltinESMExports } from 'node:module';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { packageRoot } from '../package-root.js';
+import { realExistingPrefix } from '../project-root.js';
 import { loadwisePackages } from './scan-cache-loadwise-packages.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
 
@@ -45,18 +46,8 @@ type Roots = {
 function realRoots(topLevel: string): Roots {
   // The parent names keyed files as Git and TypeScript spell them, which can differ from the child's spelling.
   const keyedFiles = new Set<string>();
-  for (const file of keyedFilesFromEnvironment()) {
-    try {
-      keyedFiles.add(fs.realpathSync.native(file));
-    } catch {
-      // A missing file is keyed by its absence, and a lookup for it resolves through its folder.
-      try {
-        keyedFiles.add(path.join(fs.realpathSync.native(path.dirname(file)), path.basename(file)));
-      } catch {
-        // Nothing can be read in a folder that does not exist.
-      }
-    }
-  }
+  // A missing file is keyed by its absence, and a lookup for it resolves through its nearest existing folder.
+  for (const file of keyedFilesFromEnvironment()) keyedFiles.add(realExistingPrefix(file));
   const loadwiseRoot = fs.realpathSync.native(packageRoot);
   return {
     topLevel: fs.realpathSync.native(topLevel),
@@ -64,21 +55,6 @@ function realRoots(topLevel: string): Roots {
     loadwisePackages: loadwisePackages(loadwiseRoot),
     keyedFiles,
   };
-}
-
-// A link anywhere on the path counts, the file itself included, also inside ignored folders and under node_modules.
-// A missing file resolves through its folder, since a later read of it would land there.
-function resolvedPath(absolute: string): string | undefined {
-  try {
-    return fs.realpathSync.native(absolute);
-  } catch {
-    try {
-      return path.join(fs.realpathSync.native(path.dirname(absolute)), path.basename(absolute));
-    } catch {
-      // A file in a folder that cannot be resolved cannot be read either.
-      return undefined;
-    }
-  }
 }
 
 // The install markers key node_modules in the repository and in every folder above it, and Loadwise's own packages,
@@ -102,8 +78,9 @@ function pathText(file: unknown): string | undefined {
 function isOutsideSource(argument: unknown, roots: () => Roots): boolean {
   const file = pathText(argument);
   if (file === undefined || !sourceExtension.test(file)) return false;
-  const resolved = resolvedPath(path.resolve(file));
-  if (resolved === undefined) return false;
+  // A link anywhere on the path counts, the file itself included, also inside ignored folders and under node_modules.
+  // A missing file resolves through its nearest existing folder, since a later read of it would land there.
+  const resolved = realExistingPrefix(file);
   const watched = roots();
   if (isPathInsideOrEqual(watched.topLevel, resolved) || isPathInsideOrEqual(watched.loadwiseRoot, resolved))
     return false;
@@ -170,9 +147,15 @@ function watchSourceReads(topLevel: string): void {
     existsSync: watched(fs.existsSync),
     accessSync: watched(fs.accessSync),
     stat: watched(fs.stat),
+    lstat: watched(fs.lstat),
     access: watched(fs.access),
+    exists: watched(fs.exists),
   });
-  Object.assign(fs.promises, { stat: watched(fs.promises.stat), access: watched(fs.promises.access) });
+  Object.assign(fs.promises, {
+    stat: watched(fs.promises.stat),
+    lstat: watched(fs.promises.lstat),
+    access: watched(fs.promises.access),
+  });
   // Modules that imported these by name see the wrappers too.
   syncBuiltinESMExports();
 }

@@ -7,6 +7,7 @@ import * as ts from 'typescript';
 import { isGeneratedCacheFile, readCacheEntry, trustedCacheDirectory, writeCacheEntry } from './scan-cache-storage.js';
 import { packageManifest, packagePath, packageRoot } from '../package-root.js';
 import { defaultCacheDirectory } from '../../security/deps/osv.js';
+import { lockfileNames } from '../../security/deps/lockfiles.js';
 import type { ChildRun } from '../types/checker-run.js';
 import { declaredWorkspaceDirectories } from '../workspaces.js';
 import { conventionalProjectGroups } from '../conventional-projects.js';
@@ -24,6 +25,9 @@ import {
   insideGitRepository,
   isLink,
   linksOutside,
+  fitsKeyedFiles,
+  scannedProject,
+  targetsOutside,
 } from './scan-cache-project-inputs.js';
 import { loadwisePackageVersions } from './scan-cache-loadwise-packages.js';
 import { inheritedSourceWatch, reportOutsideSource, type SourceWatch } from './scan-cache-sources.js';
@@ -146,7 +150,8 @@ const installMarkers = [
 ];
 
 const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
-const ancestorManifests = ['package.json', 'lerna.json', 'pnpm-workspace.yaml'];
+// The dependency checks look for a lockfile in every folder up from the project, so each name counts there too.
+const ancestorManifests = ['package.json', 'lerna.json', 'pnpm-workspace.yaml', ...lockfileNames];
 
 function hashInstallMarkers(topLevel: string, selectedDirectories: readonly string[]): string {
   const directories = new Set(['.']);
@@ -283,8 +288,8 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
     // Git lists embedded repositories as a single path, while checkers can read files inside them.
     if (digest === undefined) return undefined;
     if (digest.startsWith('symlink:') && linksOutside(absolute, resolveTopLevel)) return undefined;
-    // A linked file is keyed by its target's contents, so a checker may read the target directly.
-    if (digest.startsWith('symlink:')) configFiles.add(absolute);
+    // A linked file is keyed by its target's contents, so a checker may read an outside target directly.
+    if (digest.startsWith('symlink:') && targetsOutside(absolute, resolveTopLevel)) configFiles.add(absolute);
     hash.update(`\0${name}\0${tracked.has(name) ? 'tracked' : 'untracked'}\0${digest}`);
   }
   try {
@@ -478,25 +483,6 @@ function namedArgumentEntries(
   return fingerprint === undefined ? undefined : [...entries, fingerprint];
 }
 
-// The folder a checker child scans: its `-p`/`--project` value, or maintainability's positional folder.
-function scannedProject(args: readonly string[], cwd: string): string | undefined {
-  const flagIndex = args.findIndex((arg) => arg === '-p' || arg === '--project');
-  let named =
-    flagIndex >= 0 ? args[flagIndex + 1] : args.find((arg) => arg.startsWith('--project='))?.slice('--project='.length);
-  if (named === undefined && args[0] === 'maint') {
-    try {
-      named = parseMaintainabilityArguments(args.slice(1)).positionals[0];
-    } catch {
-      return undefined;
-    }
-  }
-  if (!named) return undefined;
-  const absolute = path.resolve(cwd, named);
-  const stat = fs.statSync(absolute, { throwIfNoEntry: false });
-  if (stat?.isDirectory()) return absolute;
-  return stat?.isFile() ? path.dirname(absolute) : undefined;
-}
-
 function cacheKey(
   args: readonly string[],
   cwd: string,
@@ -568,12 +554,15 @@ function cacheKey(
     cwdInstall,
     launchConfigs,
   ];
+  // Files inside the repository are not watched, unless they are links that a checker reads through to an outside target.
+  const keyedFiles = [...configFiles].filter((file) => !isPathInsideOrEqual(topLevel, file) || isLink(file));
+  // Too many to hand to the checker: scanning uncached beats failing to start it.
+  if (!fitsKeyedFiles(keyedFiles)) return undefined;
   return {
     key: crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex'),
     packFingerprint,
     topLevel,
-    // Files inside the repository are not watched, unless they are links that a checker reads through to an outside target.
-    keyedFiles: [...configFiles].filter((file) => !isPathInsideOrEqual(topLevel, file) || isLink(file)),
+    keyedFiles,
   };
 }
 
@@ -682,6 +671,9 @@ async function cachedRun(
     },
   };
   const result = await run(receiveFingerprint, sourceWatch);
+  // Known limit: the key is the inputs' state when the scan started. An input edited during the scan and restored
+  // byte for byte before the next one can replay this report; a cheap post-run stat check is the planned follow-up,
+  // since re-fingerprinting here would double every cached scan's reads.
   if (cacheableExitCodes.has(result.code) && cache.packFingerprint === usedPackFingerprint && !readOutsideSource)
     writeCacheEntry(directory, name, result, maxCacheEntries(), trackedCacheEntries);
   return result;

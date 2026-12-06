@@ -86,6 +86,8 @@ const newerLockfileKinds = [
   { file: 'bun.lock', manager: 'bun', parse: parseBunLock },
   { file: 'bun.lockb', manager: 'bun', parse: unsupportedBunBinaryLock },
 ];
+/** Every lockfile name the lookup probes, in each folder from the project up. */
+const lockfileNames = [...legacyLockfileKinds, ...newerLockfileKinds].map(({ file }) => file);
 const manifestDependencyFields: readonly DependencyField[] = [
   'dependencies',
   'devDependencies',
@@ -625,4 +627,4 @@ function manifestLocation(declarations: readonly ManifestDeclaration[]): { file:
   return undefined;
 }
 
-export { findLockfile, readLockfilePackages, manifestLocation };
+export { findLockfile, lockfileNames, readLockfilePackages, manifestLocation };

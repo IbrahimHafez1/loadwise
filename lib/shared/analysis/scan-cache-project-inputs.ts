@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { nextConfigNames } from './next-env-config.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
+import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
 
 type FileHash = (filename: string, stat: fs.Stats) => string | undefined;
 
@@ -87,6 +88,22 @@ export function linksOutside(absolute: string, realTopLevel: () => string): bool
   }
 }
 
+// Only a link whose target leaves the repository makes a checker read outside it. A dangling link resolves to itself.
+export function targetsOutside(absolute: string, realTopLevel: () => string): boolean {
+  try {
+    return !isPathInsideOrEqual(realTopLevel(), fs.realpathSync.native(absolute));
+  } catch {
+    return false;
+  }
+}
+
+// The keyed files travel to the checker in one environment variable, which Linux limits to 128 KiB.
+const keyedFilesLimit = 64 * 1024;
+
+export function fitsKeyedFiles(keyedFiles: readonly string[]): boolean {
+  return JSON.stringify(keyedFiles).length <= keyedFilesLimit;
+}
+
 export function isLink(file: string): boolean {
   try {
     return fs.lstatSync(file, { throwIfNoEntry: false })?.isSymbolicLink() ?? false;
@@ -107,4 +124,30 @@ export function insideGitRepository(directory: string): boolean {
     }
     if (path.dirname(ancestor) === ancestor) return false;
   }
+}
+
+// The folder a checker child scans: its `-p`/`--project` value, or maintainability's positional folder. `check` runs
+// each pillar as such a child with `-p <path>`, so a `check path/to/app` from outside a repository is cached there.
+export function scannedProject(args: readonly string[], cwd: string): string | undefined {
+  const flagIndex = args.findIndex((arg) => arg === '-p' || arg === '--project');
+  let named =
+    flagIndex >= 0 ? args[flagIndex + 1] : args.find((arg) => arg.startsWith('--project='))?.slice('--project='.length);
+  if (named === undefined && args[0] === 'maint') {
+    try {
+      named = parseMaintainabilityArguments(args.slice(1)).positionals[0];
+    } catch {
+      return undefined;
+    }
+  }
+  if (!named) return undefined;
+  const absolute = path.resolve(cwd, named);
+  let stat: fs.Stats | undefined;
+  try {
+    stat = fs.statSync(absolute, { throwIfNoEntry: false });
+  } catch {
+    // A looping or unreadable path is the checker's to report; the scan runs uncached.
+    return undefined;
+  }
+  if (stat?.isDirectory()) return absolute;
+  return stat?.isFile() ? path.dirname(absolute) : undefined;
 }

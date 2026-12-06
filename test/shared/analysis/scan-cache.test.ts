@@ -22,6 +22,7 @@ import {
   loadwisePackageVersions,
 } from '../../../lib/shared/analysis/scan-cache-loadwise-packages.js';
 import { executable } from '../../../lib/performance/engine/native-runtime.js';
+import { fitsKeyedFiles } from '../../../lib/shared/analysis/scan-cache-project-inputs.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -1477,6 +1478,65 @@ test('an unreadable .git entry above a launch folder bypasses the cache instead 
   assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
 });
 
+test('a looping project path from a launch folder bypasses the cache instead of failing the scan', async (context) => {
+  isolateCache(context);
+  const { outer } = launchFolderProject(context);
+  if (spawnSync('git', ['-C', outer, 'rev-parse'], { windowsHide: true }).status === 0)
+    return context.skip('the temp folder is inside a git repository');
+  const looping = path.join(outer, 'loop');
+  const statSync = fs.statSync;
+  context.mock.method(fs, 'statSync', (...call: Parameters<typeof fs.statSync>) => {
+    if (path.resolve(String(call[0])) === looping)
+      throw Object.assign(new Error('ELOOP: too many symbolic links'), { code: 'ELOOP' });
+    return Reflect.apply(statSync, fs, call);
+  });
+  const before = counts();
+  const result = await cachedRun(['perf', '-p', 'loop'], outer, async () => ({ code: 0, stdout: 'ran', stderr: '' }));
+  assert.equal(result.stdout, 'ran');
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 1 });
+});
+
+// `check` runs perf with the reliability and security rules, whose offline lockfile lookup probes every folder above
+// the project; a fixture one folder below the temp root is the one that sees those probes.
+test("check's perf run caches in a project without a lockfile, and a lockfile above it misses", async (context) => {
+  isolateCache(context);
+  const { outer, root } = launchFolderProject(context);
+  fs.writeFileSync(path.join(root, 'tsconfig.json'), JSON.stringify({ files: ['math.ts'] }));
+  const args = ['perf', '-p', '.', '--with', 'rel,sec', '--json'];
+  const before = counts();
+  const first = await runChecker(args, root);
+  assert.ok([0, 1].includes(first.code), first.stderr);
+  await runChecker(args, root);
+  assert.deepEqual(delta(before), { hits: 1, misses: 1, bypasses: 0 });
+  fs.writeFileSync(path.join(outer, 'yarn.lock'), '');
+  const afterLockfile = counts();
+  await runChecker(args, root);
+  assert.deepEqual(delta(afterLockfile), { hits: 0, misses: 1, bypasses: 0 });
+});
+
+test('links that stay inside the repository are not handed to the checker', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  fs.writeFileSync(path.join(root, 'LICENSE.md'), 'license\n');
+  if (!linkOrSkip(context, path.join(root, 'LICENSE.md'), path.join(root, 'linked-0.md'), 'file')) return;
+  for (let index = 1; index < 2000; index++)
+    fs.symlinkSync('LICENSE.md', path.join(root, `linked-${index}.md`), 'file');
+  let executions = 0;
+  let keyedFiles: readonly string[] = [];
+  const scan = () =>
+    cachedRun(['maint', '.'], root, async (_recordFingerprint, sourceWatch) => {
+      keyedFiles = sourceWatch?.keyedFiles ?? [];
+      return { code: 0, stdout: String(++executions), stderr: '' };
+    });
+  await scan();
+  await scan();
+  assert.equal(executions, 1, 'the scan replays');
+  assert.deepEqual(keyedFiles, []);
+  // A list too long for one environment variable bypasses the cache instead of failing to start the checker.
+  assert.ok(fitsKeyedFiles([path.join(root, 'linked.md')]));
+  assert.ok(!fitsKeyedFiles(Array.from({ length: 2000 }, (_unused, index) => path.join(root, `linked-${index}.md`))));
+});
+
 test('an imported JSON module outside the repository keeps the scan uncached end to end', async (context) => {
   isolateCache(context);
   const { outer, root } = launchFolderProject(context);
@@ -1559,8 +1619,14 @@ test('the source watch reports outside sources named by URL or Buffer, and probe
   const probes = [
     "import fs from 'node:fs'; fs.statSync(process.argv[1], { throwIfNoEntry: false });",
     "import fs from 'node:fs'; fs.existsSync(process.argv[1]);",
+    "import fs from 'node:fs'; await new Promise((done) => fs.lstat(process.argv[1], done));",
+    "import fs from 'node:fs'; await new Promise((done) => fs.exists(process.argv[1], done));",
+    "import { lstat } from 'node:fs/promises'; await lstat(process.argv[1]).catch(() => undefined);",
   ];
   for (const probe of probes) assert.ok(await watchedReadSignals(repository, [], probe, missing), probe);
+  // Nor may the import's folder be missing yet: creating both later must not replay either.
+  const inMissingFolder = path.join(external, 'missing-folder', 'later.ts');
+  assert.ok(await watchedReadSignals(repository, [], probes[0], inMissingFolder), 'a missing folder');
   // A root that vanished mid-scan, as a concurrent install can make it, still lets the read finish uncached.
   const vanished = path.join(external, 'removed-repository');
   assert.ok(await watchedReadSignals(vanished, [], reads[1], source), 'a vanished root');

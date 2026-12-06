@@ -62,4 +62,4 @@ function relativeToBase(base: string, file: string): string {
   return toPosixPath(relativeFile);
 }
 
-export { isTempRoot, realDirectory, relativeToBase, safeExists };
+export { isTempRoot, realDirectory, realExistingPrefix, relativeToBase, safeExists };
