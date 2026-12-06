@@ -1,5 +1,5 @@
 import { ts, isDefaultLibrary } from '../engine/compiler.js';
-import { isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
+import { enclosingFunction, isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
 import type { CallExpression, CatchClause, Node, ReturnStatement } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
 
@@ -46,6 +46,53 @@ function catchRepeatsEscapedCall(statement: ReturnStatement) {
   for (const argument of value.arguments) if (ts.isIdentifier(argument)) repeatedCallees.add(argument.text);
   return callsInside(guard.block).some((call) =>
     repeatedCallees.has(ts.skipOuterExpressions(call.expression).getText(sourceFile)),
+  );
+}
+
+const downstreamRetryReason =
+  'The following promise catch repeats this call. Awaiting it here can skip that retry if the local catch recovers.';
+
+function sameRetryOperand(left: Node, right: Node, checker: CheckerAdapter): boolean {
+  if (ts.isIdentifier(left) && ts.isIdentifier(right)) {
+    const declaration = checker.getSymbolAtLocation(left)?.declarations?.[0];
+    return !!declaration && declaration === checker.getSymbolAtLocation(right)?.declarations?.[0];
+  }
+  if (ts.isPropertyAccessExpression(left) && ts.isPropertyAccessExpression(right)) {
+    return left.name.text === right.name.text && sameRetryOperand(left.expression, right.expression, checker);
+  }
+  return ts.isLiteralExpression(left) && left.kind === right.kind && left.getText() === right.getText();
+}
+
+// Awaiting a returned call inside a .then() callback can turn a rejection into a local recovery,
+// bypassing the immediate .catch() that would have retried the same operation.
+function hasDownstreamRetry(statement: ReturnStatement, checker: CheckerAdapter): boolean {
+  const value = statement.expression && ts.skipOuterExpressions(statement.expression);
+  if (!value || !ts.isCallExpression(value)) return false;
+  const handler = enclosingFunction(statement);
+  const then = handler?.parent;
+  if (
+    !then ||
+    !ts.isCallExpression(then) ||
+    then.arguments[0] !== handler ||
+    !ts.isPropertyAccessExpression(then.expression) ||
+    then.expression.name.text !== 'then'
+  )
+    return false;
+  const member = then.parent;
+  if (!ts.isPropertyAccessExpression(member) || member.expression !== then || member.name.text !== 'catch')
+    return false;
+  const catcher = member.parent;
+  if (!ts.isCallExpression(catcher) || catcher.expression !== member) return false;
+  const fallback = catcher.arguments[0];
+  if (!fallback || !(ts.isArrowFunction(fallback) || ts.isFunctionExpression(fallback))) return false;
+  const last = ts.isBlock(fallback.body) ? fallback.body.statements.at(-1) : fallback.body;
+  const returned = last && ts.isReturnStatement(last) ? last.expression : last;
+  return (
+    !!returned &&
+    ts.isCallExpression(returned) &&
+    sameRetryOperand(value.expression, returned.expression, checker) &&
+    value.arguments.length === returned.arguments.length &&
+    value.arguments.every((arg, index) => sameRetryOperand(arg, returned.arguments[index], checker))
   );
 }
 
@@ -130,8 +177,10 @@ function checkPromiseReturnEscapesCatch(statement: ReturnStatement, { checker, r
     'A rejection from this returned promise bypasses the local catch because the try does not await it. Use `return await` inside the try if the catch should handle the rejection.',
     catchRepeatsEscapedCall(statement)
       ? 'The catch runs the same work again as a fallback, so letting this rejection escape is likely deliberate: awaiting it would run that work twice.'
-      : undefined,
+      : hasDownstreamRetry(statement, checker)
+        ? downstreamRetryReason
+        : undefined,
   );
 }
 
-export { checkPromiseReturnEscapesCatch, catchRepeatsEscapedCall };
+export { checkPromiseReturnEscapesCatch, catchRepeatsEscapedCall, downstreamRetryReason };

@@ -14,7 +14,7 @@ An async function returns a typed promise directly from the `try` block of a `tr
 
 ## How to review or fix
 
-Use `return await` when the catch owns the failure.
+Use `return await` when the local catch owns the failure. If the next promise catch retries the same call, awaiting locally can skip that retry. Loadwise keeps recognized retries contextual and withholds the edit.
 
 ## Configuration
 

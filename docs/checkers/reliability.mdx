@@ -18,7 +18,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`async-route-unhandled-rejection`](/rules/reliability/async-route-unhandled-rejection) (high): An Express 4 async route handler has no error handling, so a rejection never reaches the error middleware.
 - [`browser-not-closed`](/rules/reliability/browser-not-closed) (high): A Playwright or Puppeteer browser is not closed in a finally block, so an error leaves the process running.
 - [`check-then-update-race`](/rules/reliability/check-then-update-race) (high): A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates.
-- [`child-process-without-error-listener`](/rules/reliability/child-process-without-error-listener) (high): A spawned child process has no 'error' listener, so a failed spawn crashes the parent process.
+- [`child-process-without-error-listener`](/rules/reliability/child-process-without-error-listener) (high): A child process can fail to start before emitting exit. Handle its failure through an error listener or an exec callback.
 - [`crlf-unsafe-line-split`](/rules/reliability/crlf-unsafe-line-split) (medium): Splitting file text on a bare newline leaves carriage returns on CRLF lines and can change exact comparisons.
 - [`csharp-async-void`](/rules/reliability/csharp-async-void) (high): An async void method cannot be awaited and can crash the process on unhandled exceptions.
 - [`csharp-disposable-without-using`](/rules/reliability/csharp-disposable-without-using) (medium): A C# stream, connection or other IDisposable is created without using, so an exception leaks it.
@@ -44,7 +44,7 @@ Some rules moved here from the performance and maintainability checkers and kept
 - [`invalid-typeof-comparison`](/rules/reliability/invalid-typeof-comparison) (high): A typeof result is compared to a string typeof never returns, so the check never matches.
 - [`java-resource-without-try`](/rules/reliability/java-resource-without-try) (high): A Java stream, reader or connection is opened outside try-with-resources, so an exception leaks it.
 - [`java-shared-date-format`](/rules/reliability/java-shared-date-format) (medium): A shared Java SimpleDateFormat is used without visible synchronization.
-- [`json-parse-unguarded`](/rules/reliability/json-parse-unguarded) (medium): JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.
+- [`json-parse-unguarded`](/rules/reliability/json-parse-unguarded) (medium): JSON.parse reads outside input without a local catch. Malformed input throws unless a caller handles the error.
 - [`kotlin-run-blocking-in-suspend`](/rules/reliability/kotlin-run-blocking-in-suspend) (low): A direct coroutine runBlocking call blocks the thread of a suspend function.
 - [`loop-index-past-length`](/rules/reliability/loop-index-past-length) (high): A loop runs its index up to and including length, so the last pass reads past the end.
 - [`lossy-same-file-text-rewrite`](/rules/reliability/lossy-same-file-text-rewrite) (high): A caller-selected file is decoded permissively as UTF-8 and overwritten after a text edit.

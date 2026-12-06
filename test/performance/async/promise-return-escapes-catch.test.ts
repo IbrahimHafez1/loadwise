@@ -175,3 +175,26 @@ async function noValue() {
     [],
   );
 });
+
+test('a retry in the next promise catch is contextual and keeps its original rejection path', (context) => {
+  const flow = (fallback: string) => `
+    declare function load(key: string): Promise<string>;
+    Promise.resolve().then(async () => {
+      try { return load("primary"); } catch { return "local fallback"; }
+    }).catch(() => { return load("${fallback}"); });
+  `;
+  const { findings } = scanWithFixes(context, {
+    'retry.ts': flow('primary'),
+    'other.ts': flow('other'),
+    'shadowed.ts': flow('primary').replace('.catch(() =>', '.catch((load: (key: string) => Promise<string>) =>'),
+  });
+  const matches = findings.filter((finding) => finding.ruleId === ruleId);
+  assert.equal(matches.length, 3);
+  const shadowed = matches.find((finding) => finding.file?.endsWith('shadowed.ts'));
+  assert.equal(shadowed?.fix?.requiresReview, true);
+  const retry = matches.find((finding) => finding.file?.endsWith('retry.ts'));
+  assert.match(retry?.contextualReason ?? '', /retry/);
+  assert.equal(retry?.fix, undefined);
+  const other = matches.find((finding) => finding.file?.endsWith('other.ts'));
+  assert.equal(other?.fix?.requiresReview, true);
+});
