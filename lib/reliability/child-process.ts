@@ -432,7 +432,7 @@ function lacksErrorListener(call: CallExpression, checker: CheckerAdapter): bool
 // exec and execFile keep an internal 'error' listener, so a failed spawn goes unnoticed instead of crashing.
 function failureMessage(member: string): string {
   if (callbackAccepting.has(member))
-    return `Node handles ${member}() spawn errors internally. Here no callback or application error listener receives the failure, and a failed spawn can skip the 'exit' event. Pass a callback or add child.on('error', ...).`;
+    return `This ${member}() call has no callback and no 'error' listener, so a failed spawn (a missing binary, no permission) goes unnoticed. Pass a callback or add child.on('error', ...).`;
   return `This ${member}() child process has no 'error' listener. If the spawn fails (a missing binary, no permission), Node emits 'error' and, with no listener, the parent process crashes. Add child.on('error', ...) or wait with events.once(child, 'exit').`;
 }
 

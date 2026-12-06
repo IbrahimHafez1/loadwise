@@ -379,16 +379,7 @@ function parseContext(
       return 'Express catches a synchronous throw in a handler and answers 500; a 400 for bad input is still clearer.';
     return undefined;
   }
-  const owner = enclosingFunction(node);
-  if (
-    kind === 'file' &&
-    owner &&
-    ts.isFunctionDeclaration(owner) &&
-    isExported(owner) &&
-    classifyExecutionContext(node.getSourceFile(), context.program).runtime === 'cli-tooling'
-  )
-    return 'This exported CLI helper reads a file. Check whether its command callers already translate parse errors before changing its error contract.';
-  if (!owner && (kind === 'file' || kind === 'env'))
+  if (!enclosingFunction(node) && (kind === 'file' || kind === 'env'))
     return 'This parse runs once at startup, where failing fast on a malformed file or variable may be intended.';
   if (isToolingSource(node.getSourceFile()))
     return 'This parse runs in operator tooling, where failing fast on a malformed file may be intended.';

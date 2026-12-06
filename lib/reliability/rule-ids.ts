@@ -271,7 +271,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
   'check-then-update-race':
     "A Mongoose or Sequelize document's numeric field is read, changed in JavaScript and saved without a transaction, losing concurrent updates.",
   'child-process-without-error-listener':
-    'A child process can fail to start before emitting exit. Handle its failure through an error listener or an exec callback.',
+    "A spawned child process has no 'error' listener, so a failed spawn crashes the parent process.",
   'crlf-unsafe-line-split':
     'Splitting file text on a bare newline leaves carriage returns on CRLF lines and can change exact comparisons.',
   'csharp-async-void': 'An async void method cannot be awaited and can crash the process on unhandled exceptions.',
@@ -308,7 +308,7 @@ const descriptionByRule: Readonly<Record<string, string>> = {
     'A Java stream, reader or connection is opened outside try-with-resources, so an exception leaks it.',
   'java-shared-date-format': 'A shared Java SimpleDateFormat is used without visible synchronization.',
   'json-parse-unguarded':
-    'JSON.parse reads outside input without a local catch. Malformed input throws unless a caller handles the error.',
+    'JSON.parse runs on outside input with no try/catch, so malformed input throws where it is not handled.',
   'kotlin-run-blocking-in-suspend': 'A direct coroutine runBlocking call blocks the thread of a suspend function.',
   'loop-index-past-length': 'A loop runs its index up to and including length, so the last pass reads past the end.',
   'lossy-same-file-text-rewrite':

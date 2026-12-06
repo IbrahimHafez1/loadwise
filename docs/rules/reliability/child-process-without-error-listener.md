@@ -1,7 +1,7 @@
 ---
 id: child-process-without-error-listener
 title: child-process-without-error-listener
-description: "A child process can fail to start before emitting exit. Handle its failure through an error listener or an exec callback."
+description: "A spawned child process has no 'error' listener, so a failed spawn crashes the parent process."
 checker: reliability
 group: "Source rules"
 impact: high
@@ -10,7 +10,7 @@ fixable: manual
 
 ## What it flags
 
-A `spawn()` or `fork()` child process (or an `exec`/`execFile` call with no callback) from `child_process` never gets a `child.on('error', ...)` listener and is not passed to other code. An unhandled spawn or fork error can crash the parent. Node installs an internal error listener for `exec` and `execFile`. A failed launch can skip the exit event, leaving code that waits only for exit unsettled.
+A `spawn()` or `fork()` child process (or an `exec`/`execFile` call with no callback) from `child_process` never gets a `child.on('error', ...)` listener and is not passed to other code. A failed spawn, such as a missing binary, emits `'error'` on the next tick and with no listener it crashes the parent process.
 
 ## How to review or fix
 
