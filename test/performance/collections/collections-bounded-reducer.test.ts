@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import path from 'node:path';
 import { test } from 'node:test';
 import { lint, withProgram } from '../helpers.js';
 import { analyzeFile } from '../../../lib/performance/analyze.js';
@@ -7,6 +8,7 @@ import type { FileMap } from '../../types/project-files.js';
 import { reasonOf } from '../../types/finding-reason.js';
 import { sourceFileOf } from '../../types/program-files.js';
 import { packagePath } from '../../../lib/shared/package-root.js';
+import { tempProject } from '../../shared/temp-project.js';
 
 function copyingReducers(source: string) {
   return lint(source).filter(({ ruleId }) => ruleId === 'reduce-copy-accumulator');
@@ -285,4 +287,88 @@ test('a reducer in a method whose string-literal name holds regex metacharacters
     '}',
   ].join('\n');
   assert.deepEqual(reducerContexts(source), [[3, false]]);
+});
+
+test('a reducer over a parameter is contextual when all callers in a sibling jsconfig use CommonJS require with short lists', async (context) => {
+  const tsconfig = JSON.stringify({
+    compilerOptions: { target: 'ES2022', module: 'commonjs', types: [] },
+    include: ['utils/**/*.ts'],
+  });
+  const jsconfig = JSON.stringify({
+    compilerOptions: { checkJs: true, module: 'commonjs', target: 'ES2022', moduleResolution: 'node' },
+    include: ['endpoints/**/*.js'],
+  });
+  const cacheKeys = [
+    'export function optionKeys(frame: Record<string, unknown>, options: string[]) {',
+    '  return options.reduce((memo, option) => ({ ...memo, [option]: frame[option] }), {});',
+    '}',
+  ].join('\n');
+  const pagesJs = [
+    "const { optionKeys } = require('../utils/cache-keys');",
+    "export function read(frame) { return optionKeys(frame, ['include', 'fields', 'formats']); }",
+  ].join('\n');
+  const postsJs = [
+    "const { optionKeys } = require('../utils/cache-keys');",
+    "export function browse(frame) { return optionKeys(frame, ['include', 'filter', 'fields', 'formats']); }",
+  ].join('\n');
+  const isNative = process.env.PERF_CHECK_TEST_NATIVE === '1';
+  const scan = isNative
+    ? (await import('../../../lib/performance/engine/native.js')).analyzeNative
+    : (await import('../../../lib/performance/projects.js')).analyzeSources;
+
+  const cleanRoot = tempProject(context, {
+    'tsconfig.json': tsconfig,
+    'jsconfig.json': jsconfig,
+    'utils/cache-keys.ts': cacheKeys,
+    'endpoints/pages.js': pagesJs,
+    'endpoints/posts.js': postsJs,
+  });
+  const cleanResult = scan({ project: [path.join(cleanRoot, 'tsconfig.json')], files: [] });
+  assert.ok('findings' in cleanResult);
+  const cleanFinding = cleanResult.findings.find(({ ruleId }) => ruleId === 'reduce-copy-accumulator');
+  assert.ok(cleanFinding);
+  assert.ok(
+    cleanFinding.contextualReason,
+    'expected contextual finding when sibling jsconfig callers pass short lists',
+  );
+
+  const unboundedRoot = tempProject(context, {
+    'tsconfig.json': tsconfig,
+    'jsconfig.json': jsconfig,
+    'utils/cache-keys.ts': cacheKeys,
+    'endpoints/pages.js': pagesJs,
+    'endpoints/posts.js': [
+      "const { optionKeys } = require('../utils/cache-keys');",
+      'export function browse(frame, names) { return optionKeys(frame, names); }',
+    ].join('\n'),
+  });
+  const unboundedResult = scan({ project: [path.join(unboundedRoot, 'tsconfig.json')], files: [] });
+  assert.ok('findings' in unboundedResult);
+  const unboundedFinding = unboundedResult.findings.find(({ ruleId }) => ruleId === 'reduce-copy-accumulator');
+  assert.ok(unboundedFinding);
+  assert.equal(
+    Boolean(unboundedFinding.contextualReason),
+    false,
+    'expected default finding when sibling jsconfig caller passes unbounded variable',
+  );
+
+  const renamedRoot = tempProject(context, {
+    'tsconfig.json': tsconfig,
+    'jsconfig.json': jsconfig,
+    'utils/cache-keys.ts': cacheKeys,
+    'endpoints/pages.js': pagesJs,
+    'endpoints/posts.js': [
+      "const { optionKeys: keysOf } = require('../utils/cache-keys');",
+      'export function browse(frame, names) { return keysOf(frame, names); }',
+    ].join('\n'),
+  });
+  const renamedResult = scan({ project: [path.join(renamedRoot, 'tsconfig.json')], files: [] });
+  assert.ok('findings' in renamedResult);
+  const renamedFinding = renamedResult.findings.find(({ ruleId }) => ruleId === 'reduce-copy-accumulator');
+  assert.ok(renamedFinding);
+  assert.equal(
+    Boolean(renamedFinding.contextualReason),
+    false,
+    'expected default finding when sibling jsconfig caller renames via CommonJS destructuring',
+  );
 });
