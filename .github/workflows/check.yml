@@ -171,6 +171,16 @@ jobs:
           cache: npm
       - run: npm ci
       - run: node --test .github/scripts/*.test.mjs
+      # A release commit must fold every fragment. HEAD^1 is the base branch for a pull request, the commit queued ahead
+      # in a merge group and the previous main commit on a push, so a fragment merged after the fold fails before tagging.
+      - name: Require folded changelog fragments when the version changes
+        run: |
+          git show HEAD^1:package.json > "$RUNNER_TEMP/base-package.json"
+          base_version=$(node -p 'require(process.argv[1]).version' "$RUNNER_TEMP/base-package.json")
+          version=$(node -p 'require("./package.json").version')
+          if [[ "$base_version" != "$version" ]]; then
+            node .github/scripts/release-fragments.mjs
+          fi
       - run: npm run format:check
       - run: npm run lint
 
