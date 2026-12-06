@@ -54,7 +54,7 @@ The CLI, checkers and security example tables are TypeScript (`.ts`) compiled by
 
 Run `npm run test:unit` for the isolated unit suites. To rerun just those tests after a build, use `node dist/scripts/run-tests.js --unit`. The full `npm test` command includes the unit suites and integration tests.
 
-CI measures statement coverage with Node's built-in test coverage and fails below 80%. The merged total is in the job summary of the `coverage total` job of the `coverage` workflow, which runs on pushes to main and in the merge queue.
+CI measures statement coverage with Node's built-in test coverage and fails below 80%. The merged total is in the job summary of the `coverage total` job of the `coverage` workflow, which runs on pushes to main and weekly.
 
 - Write ES `import`/`export`, with imports at the top of the file. Oxlint rejects `require()`. Where load order or startup cost forbids a top-level import (the compiler must be chosen before the rules load, and `maint --staged` must not load TypeScript), load lazily in an async function with `await import()`.
 - No `any` and no `as` assertions (`as const` is fine) in new code. Narrow with type guards, give a function a precise type, or use overloads. A deliberate exception needs a lint-disable comment that says why.

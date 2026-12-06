@@ -3,12 +3,13 @@ name: coverage
 # Statement coverage of the whole suite, for the OpenSSF Best Practices criterion `test_statement_coverage80`.
 # It runs beside the `check` workflow instead of inside it: coverage makes Node run every suite in one process, which
 # would also fold the timing-sensitive suites into the parallel group and slow the shards that gate pull requests.
+# It must not run in the merge queue: any failing check there removes the pull request, and this one is not required.
 # The number is in the job summary of the `coverage total` job. This workflow is not part of `CI passed`.
 on:
   push:
     branches: [main]
-  merge_group:
-    types: [checks_requested]
+  schedule:
+    - cron: '17 4 * * 1'
   workflow_dispatch:
   # Only a change to the coverage setup itself runs it on a pull request.
   pull_request:
@@ -46,13 +47,20 @@ jobs:
       # Compiled library, CLI and script code only; the tests themselves do not count towards coverage.
       - name: Run the shard with coverage
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: >-
-          mkdir -p coverage && node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4
-          --experimental-test-coverage
-          --test-coverage-include='dist/lib/**' --test-coverage-include='dist/bin/**'
-          --test-coverage-include='dist/scripts/**' --test-coverage-exclude='dist/test/**'
-          --test-reporter=spec --test-reporter-destination=stdout
-          --test-reporter=lcov --test-reporter-destination=coverage/shard-${{ matrix.shard }}.info
+        shell: bash
+        run: |
+          mkdir -p coverage
+          run_shard() {
+            node dist/scripts/run-tests.js --ci-shard=${{ matrix.shard }}/4               --experimental-test-coverage               --test-coverage-include='dist/lib/**' --test-coverage-include='dist/bin/**'               --test-coverage-include='dist/scripts/**' --test-coverage-exclude='dist/test/**'               --test-reporter=spec --test-reporter-destination=stdout               --test-reporter=lcov --test-reporter-destination=coverage/shard-${{ matrix.shard }}.info 2>&1 |
+              tee "$RUNNER_TEMP/shard.log"
+          }
+          # A test that kills a child can leave an empty V8 coverage file, and Node then cannot write the report even
+          # though every test passed. Only that failure is retried, once.
+          run_shard || {
+            grep -q 'coverage file is empty' "$RUNNER_TEMP/shard.log" || exit 1
+            echo "::warning::Node could not read an empty V8 coverage file; running the shard again."
+            run_shard
+          }
       - if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
