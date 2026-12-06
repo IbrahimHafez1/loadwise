@@ -171,12 +171,31 @@ const timingHelperImport = /\bfrom\s*["'][^"'\n]*\/linear-time\.js["']/;
 const timingNodeOptions = ['--expose-gc', '--max-semi-space-size=64'];
 
 // Two Node processes would each start a reporter and each run a global setup: a report file would be rewritten, a
-// single-document report (TAP, JUnit) would be printed twice, and a setup would run twice. A run that chooses its
-// reporter or a global setup therefore keeps every suite in one process.
-const singleProcessOptions = ['--test-reporter', '--test-reporter-destination', '--test-global-setup'];
+// single-document report (TAP, JUnit) would be printed twice, and a setup would run twice. Coverage would cover only
+// one group, --test-shard would shard each group on its own, and suites sharing one process (isolation none) would
+// be split apart. Such a run therefore keeps every suite in one process.
+const singleProcessOptions = [
+  '--test-reporter',
+  '--test-reporter-destination',
+  '--test-global-setup',
+  '--test-shard',
+  '--experimental-test-coverage',
+];
+const isolationOptions = ['--test-isolation', '--experimental-test-isolation'];
 
 function needsOneProcess(testOptions: readonly string[]): boolean {
-  return testOptions.some((option) => singleProcessOptions.includes(option.split('=', 1)[0]));
+  return testOptions.some((option, index) => {
+    const [name, value = testOptions[index + 1]] = option.split('=', 2);
+    if (singleProcessOptions.includes(name) || name.startsWith('--test-coverage-')) return true;
+    return isolationOptions.includes(name) && value === 'none';
+  });
+}
+
+/** The timing group always runs one suite at a time, so a caller's concurrency applies to the parallel group only. */
+function withoutConcurrency(testOptions: readonly string[]): string[] {
+  return testOptions.filter(
+    (option, index) => !option.startsWith('--test-concurrency') && testOptions[index - 1] !== '--test-concurrency',
+  );
 }
 
 function splitTimingSuites(files: readonly string[], testOptions: readonly string[]) {
@@ -214,6 +233,6 @@ const { parallel, timing } = splitTimingSuites(files, options);
 // Node treats an empty file list as automatic discovery, so an empty group is not run.
 const statuses = [
   parallel.length ? runNodeTests([], ['--test-concurrency=8', ...options], parallel) : 0,
-  timing.length ? runNodeTests(timingNodeOptions, [...options, '--test-concurrency=1'], timing) : 0,
+  timing.length ? runNodeTests(timingNodeOptions, [...withoutConcurrency(options), '--test-concurrency=1'], timing) : 0,
 ];
 process.exitCode = statuses.find((status) => status !== 0) ?? 0;

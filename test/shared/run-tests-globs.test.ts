@@ -148,7 +148,7 @@ test('explicit absolute and relative paths can be combined without the option se
   assert.match(run.stdout, /^# tests 2$/m);
 });
 
-test('linear-time suites run after the others with GC exposed, unless a reporter option needs one process', (context) => {
+test('linear-time suites run after the others with GC exposed, unless an option needs one process', (context) => {
   const { directory, fixtures, runTests } = runnerFixture(context);
   const [timingSuite, ordinarySuite] = fixtures;
   const reportGc = (name: string) =>
@@ -158,18 +158,36 @@ test('linear-time suites run after the others with GC exposed, unless a reporter
   fs.writeFileSync(path.join(directory, timingSuite.file), `${helperImport}\n${reportGc(timingSuite.name)}`);
   fs.writeFileSync(path.join(directory, ordinarySuite.file), reportGc(ordinarySuite.name));
   // Without reporter options, the runner's default use; the shared helper always chooses the TAP reporter.
-  const run = spawnSync(
-    process.execPath,
-    [path.join(directory, 'linked-scripts', 'run-tests.js'), '--', timingSuite.file, ordinarySuite.file],
-    { cwd: directory, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined }, timeout: 60_000 },
-  );
-  assert.ifError(run.error);
-  assert.equal(run.status, 0, run.stderr);
-  const ordinaryEnd = run.stdout.lastIndexOf(ordinarySuite.name);
-  const timingStart = run.stdout.indexOf(timingSuite.name);
-  assert.ok(ordinaryEnd >= 0 && timingStart > ordinaryEnd, run.stdout);
-  assert.match(run.stdout.slice(0, timingStart), /gc undefined$/m);
-  assert.match(run.stdout.slice(timingStart), /gc function$/m);
+  const runWithoutReporter = (...options: string[]) => {
+    const run = spawnSync(
+      process.execPath,
+      [path.join(directory, 'linked-scripts', 'run-tests.js'), ...options, '--', timingSuite.file, ordinarySuite.file],
+      { cwd: directory, encoding: 'utf8', env: { ...process.env, NODE_TEST_CONTEXT: undefined }, timeout: 60_000 },
+    );
+    assert.ifError(run.error);
+    assert.equal(run.status, 0, run.stderr);
+    return run.stdout;
+  };
+  // A caller's concurrency, in either form, applies to the parallel group without breaking the split.
+  for (const options of [[], ['--test-concurrency=2'], ['--test-concurrency', '2']]) {
+    const output = runWithoutReporter(...options);
+    const ordinaryEnd = output.lastIndexOf(ordinarySuite.name);
+    const timingStart = output.indexOf(timingSuite.name);
+    assert.ok(ordinaryEnd >= 0 && timingStart > ordinaryEnd, output);
+    assert.match(output.slice(0, timingStart), /gc undefined$/m, options.join(' '));
+    assert.match(output.slice(timingStart), /gc function$/m, options.join(' '));
+  }
+  // Shared-process isolation, coverage and Node's own sharding all need every suite in one runner.
+  for (const options of [
+    ['--test-isolation=none'],
+    ['--test-isolation', 'none'],
+    ['--experimental-test-coverage'],
+    ['--test-shard=1/1'],
+  ]) {
+    const output = runWithoutReporter(...options);
+    assert.match(output, /gc undefined$/m, options.join(' '));
+    assert.doesNotMatch(output, /gc function/, options.join(' '));
+  }
 
   // Two processes would print two TAP documents or rewrite a report file, so these runs keep one process.
   const report = path.join(directory, 'report.tap');
