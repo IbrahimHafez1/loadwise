@@ -90,6 +90,68 @@ test('async callbacks distinguish a local helper fallback from reachable rejecti
   );
 });
 
+test('follows local recovery wrappers without crediting other callbacks or rejection paths', () => {
+  const prelude = `declare function loadValue(value: string): Promise<string>;
+    const recover = (url: string) => loadValue(url).catch(error => { console.error(error); });
+    class Receiver {
+      private read = async (key: string) => {
+        try { return JSON.parse(await loadValue(key)); }
+        catch (error) { window.alert("Invalid data"); console.error(error); return {type: "invalid"}; }
+      };
+      key = "room";
+      listen() { app.on("frame", async () => { await this.read(this.key); }); }
+    }
+    app.on("link", async (url: string) => { await recover(url); });
+  `;
+  const guarded = callbackFindings(prelude);
+  assert.equal(guarded.length, 2);
+  assert.ok(guarded.every((finding) => reasonOf(finding)?.includes('handles the awaited rejection')));
+  const checked = (source: string) => callbackFindings(source).filter((finding) => !finding.contextualReason);
+  for (const unsafe of [
+    prelude.replace('console.error(error); });', 'throw error; });'),
+    prelude.replace('console.error(error); });', 'return Promise.reject(error); });'),
+    prelude.replace('return {type: "invalid"};', 'return loadValue(key);'),
+    prelude.replace('window.alert("Invalid data");', 'console.error(await loadValue(key));'),
+    prelude.replace('return {type: "invalid"};', 'return {type: await loadValue(key)};'),
+    prelude.replace('return JSON.parse(await loadValue(key));', 'return loadValue(key);'),
+    prelude.replace('await recover(url);', 'await recover(url); await load();'),
+    prelude.replace('await recover(url);', 'await recover(url); throw Error();'),
+    prelude.replace('await recover(url);', 'await recover(url); return load();'),
+    prelude.replace('Promise<string>;', '{ catch(handler: (error: unknown) => void): Promise<void> };'),
+    prelude.replace('private read =', 'read ='),
+    prelude.replace('listen() { app', 'listen() { this.read = async () => { throw Error(); }; app'),
+    prelude +
+      'class Other { read = loadValue; listen() { app.on("frame", async () => { await this.read("room"); }); } }',
+    prelude.replace('await recover(url);', '{ const recover = loadValue; await recover(url); }'),
+    prelude.replace('await recover(url);', 'await recover(getUrl());'),
+  ]) {
+    assert.equal(checked(unsafe).length, 1, unsafe);
+  }
+});
+
+test('a caught helper leaves independent failure paths in the callback visible', () => {
+  const helpers = 'const recover = async () => { try { await load(); } catch { return undefined; } };';
+  for (const work of ['throw Error();', 'return load();', 'try { throw Error(); } catch { await load(); }']) {
+    const findings = callbackFindings(helpers + `setTimeout(async () => { await recover(); ${work} });`);
+    assert.equal(findings.length, 1);
+    assert.equal(findings[0].contextualReason, undefined);
+  }
+  assert.deepEqual(
+    callbackFindings(helpers + 'setTimeout(async () => { await recover(); try { throw Error(); } catch {} });'),
+    [],
+  );
+});
+
+test('offers no wrapping edit for a helper that already handles the rejection', onBundledEngine, (context) => {
+  const [finding] = scan(
+    context,
+    `const recover = () => load().catch(error => { console.error(error); });
+    setTimeout(async () => { await recover(); }, 0);`,
+  ).filter((item) => item.ruleId === CALLBACK_RULE);
+  assert.match(reasonOf(finding), /handles the awaited rejection/);
+  assert.equal(finding.fix, undefined);
+});
+
 test('a local recovery helper with an untyped return remains contextual', () => {
   const findings = callbackFindings(`
     declare function fetchResult(): Promise<any>;
