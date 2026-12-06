@@ -58,7 +58,7 @@ test('buildFpIssueUrl validates rule id and populates false-positive template pa
     note: 'Lookup runs on 3 fixed items inside /home/dev/private-app/config.ts',
   });
   const parsed = new URL(rawUrl);
-  assert.equal(parsed.origin + parsed.pathname, 'https://github.com/IbrahimHafez1/loadwise/issues/new');
+  assert.equal(parsed.origin + parsed.pathname, 'https://github.com/loadwise-dev/loadwise/issues/new');
   assert.equal(parsed.searchParams.get('template'), 'false-positive.yml');
   assert.equal(parsed.searchParams.get('rule'), 'array-repeated-find');
   assert.ok(!parsed.searchParams.get('command')?.includes('private-app'));
@@ -118,7 +118,7 @@ test('CLI smoke: loadwise agent prompt and loadwise report-fp run without networ
     { encoding: 'utf8', env: { ...process.env, AI_AGENT: '1' } },
   );
   assert.equal(fpRun.status, 0);
-  assert.ok(fpRun.stdout.includes('https://github.com/IbrahimHafez1/loadwise/issues/new?'));
+  assert.ok(fpRun.stdout.includes('https://github.com/loadwise-dev/loadwise/issues/new?'));
   assert.ok(fpRun.stdout.includes('Re-run with --open'));
   assert.equal(fpRun.stderr.trim(), '');
 

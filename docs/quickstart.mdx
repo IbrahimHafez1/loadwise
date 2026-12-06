@@ -12,7 +12,7 @@ npx loadwise check
 
 For a one-off scan, run `npx loadwise check` without adding a project dependency. Run `npx loadwise --version` to check the installed version. [Editor integration](/editor) is optional.
 
-By default `loadwise check` runs all five checkers; see the [corpus rule scorecard](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/corpus/scorecard.md) for measured precision and recall across real-world open-source backends.
+By default `loadwise check` runs all five checkers; see the [corpus rule scorecard](https://github.com/loadwise-dev/loadwise/blob/main/bench/corpus/scorecard.md) for measured precision and recall across real-world open-source backends.
 
 Use `npx loadwise explain <rule-id>` to understand a finding and `npx loadwise fix` to preview automatic edits. To focus on local changes, pass `--uncommitted` to both `check` and `fix`.
 
@@ -47,7 +47,7 @@ The second scan should report two findings. Remove the disposable copy when fini
 
 ## Use Loadwise alongside an AI reviewer
 
-An AI reviewer reads the diff and the context that fits in its window, so it can miss a cost that spans files, such as a loop in the changed file that calls an imported helper running one query per item. Loadwise loads the whole project with the TypeScript compiler and follows calls between files, so it reports that loop as `service-query-in-loop` with the helper's query location. The [README example](https://github.com/IbrahimHafez1/loadwise#why-use-it-alongside-an-ai-reviewer) shows the two files, the finding and the batched fix that clears it.
+An AI reviewer reads the diff and the context that fits in its window, so it can miss a cost that spans files, such as a loop in the changed file that calls an imported helper running one query per item. Loadwise loads the whole project with the TypeScript compiler and follows calls between files, so it reports that loop as `service-query-in-loop` with the helper's query location. The [README example](https://github.com/loadwise-dev/loadwise#why-use-it-alongside-an-ai-reviewer) shows the two files, the finding and the batched fix that clears it.
 
 ## Use Loadwise alongside a linter
 

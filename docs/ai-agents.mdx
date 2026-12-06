@@ -82,7 +82,7 @@ npx loadwise agent verify --outcomes outcomes.json before.json history.json afte
 npx loadwise agent verify --save --outcomes outcomes.json before.json history.json after.json
 ```
 
-Use the [outcomes JSON Schema](https://raw.githubusercontent.com/IbrahimHafez1/loadwise/main/schema/loadwise.outcomes.schema.json) to check the file structure in your editor or application. For a project with Loadwise installed, the schema is also available at `node_modules/loadwise/schema/loadwise.outcomes.schema.json`. The verifier checks evidence and accounting against the selected reports.
+Use the [outcomes JSON Schema](https://raw.githubusercontent.com/loadwise-dev/loadwise/main/schema/loadwise.outcomes.schema.json) to check the file structure in your editor or application. For a project with Loadwise installed, the schema is also available at `node_modules/loadwise/schema/loadwise.outcomes.schema.json`. The verifier checks evidence and accounting against the selected reports.
 
 The first command checks coverage. `--save` also retains successful review decisions for the next session in a recognized agent session or an explicitly initialized checkout. A missing decision or skipped checker is reported as incomplete; a reasoned deferral counts as reviewed and stays visible as deferred. Code review and relevant tests establish whether a change works. For a standalone JSON scan, pass its checker, for example `--checker maint`: `perf` for performance and database reports, `rel` for reliability, migration and contract reports, `maint`, `sec` or `a11y`, one checker per invocation. Combined scans and history keep their original checker selection.
 
@@ -104,7 +104,7 @@ Pass a saved report path from `loadwise agent pending` directly to `loadwise age
 
 ## Scan, fix and verify loop
 
-This loop runs on a copy of [`examples/slow.ts`](https://github.com/IbrahimHafez1/loadwise/blob/main/examples/slow.ts) and its `tsconfig.json` in an empty folder. Finding IDs depend on the file path, so yours can differ.
+This loop runs on a copy of [`examples/slow.ts`](https://github.com/loadwise-dev/loadwise/blob/main/examples/slow.ts) and its `tsconfig.json` in an empty folder. Finding IDs depend on the file path, so yours can differ.
 
 **1. Scan a scope.** Keep the scan read-only and save the JSON outside the project, here in the parent folder.
 
@@ -275,7 +275,7 @@ For repositories using the Python [pre-commit framework](https://pre-commit.com/
 
 ```yaml
 repos:
-  - repo: https://github.com/IbrahimHafez1/loadwise
+  - repo: https://github.com/loadwise-dev/loadwise
     rev: v0.10.0
     hooks:
       - id: loadwise

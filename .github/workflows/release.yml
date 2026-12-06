@@ -486,7 +486,7 @@ jobs:
           if [[ "$state" == draft && "$draft" == true ]]; then
             gh release edit "$RELEASE_TAG" --draft=false
           fi
-      # Workflows pin the Action as `uses: IbrahimHafez1/loadwise@v0`, so a stable 0.x release moves that tag.
+      # Workflows pin the Action as `uses: loadwise-dev/loadwise@v0`, so a stable 0.x release moves that tag.
       - name: Move the v0 Action tag
         if: startsWith(env.RELEASE_TAG, 'v0.') && !contains(env.RELEASE_TAG, '-')
         env:

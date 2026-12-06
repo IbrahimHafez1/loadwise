@@ -9,7 +9,7 @@
 
 ## Reporting a Vulnerability
 
-Please report security vulnerabilities privately through [GitHub Security Advisories](https://github.com/IbrahimHafez1/loadwise/security/advisories/new) instead of opening a public issue.
+Please report security vulnerabilities privately through [GitHub Security Advisories](https://github.com/loadwise-dev/loadwise/security/advisories/new) instead of opening a public issue.
 
 Include a brief description of the issue, steps to reproduce (or a minimal fixture), and any affected CLI flags or modes. You can expect an initial response within 72 hours and updates as a fix is prepared.
 
@@ -31,9 +31,9 @@ Releases carry a Sigstore attestation bundle named `loadwise-<version>.sigstore.
 
 Loadwise runs its source, configuration, trace and query-plan checks locally by default. The two opt-in network features are independent.
 
-- Crash reporting sends a sanitized report of unexpected CLI errors to Sentry when you enable `--report-crashes`, set `LOADWISE_CRASH_REPORTS=1`, or configure a valid `LOADWISE_SENTRY_DSN`. A report includes the Loadwise and Node versions, the command and platform, an error category, and eligible Loadwise-relative stack frames. It omits exception messages, source contents and project paths. [Crash-reporting controls](https://github.com/IbrahimHafez1/loadwise#quick-start)
-- Dependency advisory checks enabled with `--online` send pinned package names, ecosystems and versions from the supported lockfile to OSV or to the mirror explicitly configured with `LOADWISE_OSV_URL`. Advisory IDs may be used for follow-up requests for details. Use a mirror you trust to receive that inventory and return complete, accurate advisory results. These requests omit source code, project paths and the lockfile itself. With online lookups disabled, the local checks still run and skip the dependency advisory lookup. [Dependency-check controls](https://github.com/IbrahimHafez1/loadwise#dependency-checks)
+- Crash reporting sends a sanitized report of unexpected CLI errors to Sentry when you enable `--report-crashes`, set `LOADWISE_CRASH_REPORTS=1`, or configure a valid `LOADWISE_SENTRY_DSN`. A report includes the Loadwise and Node versions, the command and platform, an error category, and eligible Loadwise-relative stack frames. It omits exception messages, source contents and project paths. [Crash-reporting controls](https://github.com/loadwise-dev/loadwise#quick-start)
+- Dependency advisory checks enabled with `--online` send pinned package names, ecosystems and versions from the supported lockfile to OSV or to the mirror explicitly configured with `LOADWISE_OSV_URL`. Advisory IDs may be used for follow-up requests for details. Use a mirror you trust to receive that inventory and return complete, accurate advisory results. These requests omit source code, project paths and the lockfile itself. With online lookups disabled, the local checks still run and skip the dependency advisory lookup. [Dependency-check controls](https://github.com/loadwise-dev/loadwise#dependency-checks)
 
 Issues that could lead to unintended file writes, command execution via untrusted project inputs, or sandbox/path escapes in `--fix` or MCP tools are in scope.
 
-A vulnerable pattern that the security checker misses or reports by mistake is not a vulnerability in Loadwise: report it as a [bug](https://github.com/IbrahimHafez1/loadwise/issues/new?template=bug-report.yml) or a [false positive](https://github.com/IbrahimHafez1/loadwise/issues/new?template=false-positive.yml).
+A vulnerable pattern that the security checker misses or reports by mistake is not a vulnerability in Loadwise: report it as a [bug](https://github.com/loadwise-dev/loadwise/issues/new?template=bug-report.yml) or a [false positive](https://github.com/loadwise-dev/loadwise/issues/new?template=false-positive.yml).

@@ -3,7 +3,7 @@ title: "Security assurance"
 description: "What Loadwise promises about its own security, the threats it is designed against, and the controls that back each claim."
 ---
 
-This page is the assurance case for Loadwise itself, not for the code it scans. Report a vulnerability through [SECURITY.md](https://github.com/IbrahimHafez1/loadwise/blob/main/SECURITY.md).
+This page is the assurance case for Loadwise itself, not for the code it scans. Report a vulnerability through [SECURITY.md](https://github.com/loadwise-dev/loadwise/blob/main/SECURITY.md).
 
 ## Security requirements
 
@@ -20,7 +20,7 @@ What you can expect:
 4. **Writes only on request.** `loadwise fix` previews by default. It writes only with an edit mode (`--apply`/`--yes`, `--id`, `--all`, or approval in `--interactive`), and every write to a project file stays inside the project root (`lib/shared/fix/project-file-access.ts`). The fix history that `loadwise fix` records for undo is written outside the project, under the user's state directory (`LOCALAPPDATA` or `XDG_STATE_HOME`), by `lib/shared/fix/fix-history.ts`.
 5. **Another local user cannot plant a cached result.** On POSIX systems, a cache directory or entry that another user owns or could write is ignored (see below). On Windows, where file stats carry no owner or permission bits, the cache is used only when its resolved folder lies inside the user's profile or `LOCALAPPDATA` and no folder on the path is a junction or symbolic link. Any other `LOADWISE_SCAN_CACHE_ROOT` turns the cache off for that run, with a note.
 
-What you cannot expect: Loadwise does not sandbox the project tools listed in point 3, and it does not guarantee that a scan finds every vulnerability. A missed or false finding is a bug, not a vulnerability ([SECURITY.md, Scope](https://github.com/IbrahimHafez1/loadwise/blob/main/SECURITY.md#scope)).
+What you cannot expect: Loadwise does not sandbox the project tools listed in point 3, and it does not guarantee that a scan finds every vulnerability. A missed or false finding is a bug, not a vulnerability ([SECURITY.md, Scope](https://github.com/loadwise-dev/loadwise/blob/main/SECURITY.md#scope)).
 
 ## Threat model and trust boundaries
 

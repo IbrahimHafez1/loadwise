@@ -18,11 +18,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - uses: IbrahimHafez1/loadwise@v0
+      - uses: loadwise-dev/loadwise@v0
         with:
           changed-only: true
           fail-on: contract
 ```
+
+Workflows that still use `IbrahimHafez1/loadwise@v0` keep working, because GitHub redirects the old repository name to `loadwise-dev/loadwise`.
 
 | Input                | Default         | Meaning                                                                                               |
 | -------------------- | --------------- | ----------------------------------------------------------------------------------------------------- |

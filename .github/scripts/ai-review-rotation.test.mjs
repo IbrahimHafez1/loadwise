@@ -71,7 +71,7 @@ test('drafts, closed pull requests and bot authors are not eligible', () => {
 
 const reviewer = (id) => REVIEWERS.find((candidate) => candidate.id === id);
 // Qodo's review comment links the commit it reviewed in a hidden HTML comment.
-const qodoCommitLink = (sha) => `<!-- https://github.com/IbrahimHafez1/loadwise/commit/${sha} -->`;
+const qodoCommitLink = (sha) => `<!-- https://github.com/loadwise-dev/loadwise/commit/${sha} -->`;
 
 test("evaluation recognises each reviewer's success and failure signals", () => {
   const since = START;

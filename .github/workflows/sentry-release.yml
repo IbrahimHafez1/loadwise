@@ -30,7 +30,7 @@ permissions:
 
 jobs:
   verify:
-    if: github.repository == 'IbrahimHafez1/loadwise'
+    if: github.repository == 'loadwise-dev/loadwise'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     outputs:

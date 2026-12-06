@@ -1,7 +1,7 @@
 import { pillarOfRule } from '../rule-registry.js';
 import type { PillarName } from '../types/pillar-name.js';
 
-const repositoryUrl = 'https://github.com/IbrahimHafez1/loadwise';
+const repositoryUrl = 'https://github.com/loadwise-dev/loadwise';
 const rulePagesUrl = 'https://loadwise.mintlify.app/rules';
 const categorizedCheckers: ReadonlySet<PillarName> = new Set([
   'accessibility',

@@ -280,7 +280,7 @@ test('rule pages have no bare < or { outside code', () => {
 test('the README demo points to the current repository GIF using a public URL', () => {
   assert.match(
     readme,
-    /!\[[^\]\n]+\]\(https:\/\/raw\.githubusercontent\.com\/IbrahimHafez1\/loadwise\/refs\/heads\/main\/docs\/assets\/cli-workflow\.gif\)/,
+    /!\[[^\]\n]+\]\(https:\/\/raw\.githubusercontent\.com\/loadwise-dev\/loadwise\/refs\/heads\/main\/docs\/assets\/cli-workflow\.gif\)/,
   );
 });
 

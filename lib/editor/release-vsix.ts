@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { open } from 'node:fs/promises';
 import { isRecord } from '../shared/system/is-record.js';
 
-const repository = 'IbrahimHafez1/loadwise';
+const repository = 'loadwise-dev/loadwise';
 const metadataTimeoutMs = 30_000;
 const downloadTimeoutMs = 300_000;
 
