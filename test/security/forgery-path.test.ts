@@ -445,3 +445,50 @@ test('a direct prefix check is contained only when the prefix ends in the separa
   assertSingleFindingAt(direct('base.endsWith(path.sep) ? other : `${base}${path.sep}`'), 'full');
   assertSingleFindingAt(direct("base + '/x'"), 'full');
 });
+
+test('a ternary allowlist expression on a computed value clears only the matching safe branch', () => {
+  const safe = expressRoute(
+    [
+      'const url = String(req.query.imageUrl);',
+      "const ext = ['jpg', 'jpeg', 'png', 'svg', 'gif'].includes(url.split('.').slice(-1)[0].toLowerCase()) ? url.split('.').slice(-1)[0].toLowerCase() : 'jpg';",
+      'await readFile(`uploads/avatar.${ext}`);',
+    ].join('\n'),
+  );
+  assert.equal(findings(safe).length, 0);
+
+  const differentBranch = expressRoute(
+    [
+      'const url = String(req.query.imageUrl);',
+      "const ext = ['jpg', 'png'].includes(url.split('.').slice(-1)[0].toLowerCase()) ? url.split('.').slice(-1)[0] : 'jpg';",
+      'await readFile(`uploads/avatar.${ext}`);',
+    ].join('\n'),
+  );
+  assertSingleFindingAt(differentBranch, '`uploads/avatar.${ext}`');
+
+  const taintedFallback = expressRoute(
+    [
+      'const url = String(req.query.imageUrl);',
+      "const ext = ['jpg', 'png'].includes(url.split('.').slice(-1)[0].toLowerCase()) ? url.split('.').slice(-1)[0].toLowerCase() : req.params.name;",
+      'await readFile(`uploads/avatar.${ext}`);',
+    ].join('\n'),
+  );
+  assertSingleFindingAt(taintedFallback, '`uploads/avatar.${ext}`');
+
+  const dynamicAllowlist = expressRoute(
+    [
+      'const url = String(req.query.imageUrl);',
+      "const ext = (req.query.allowed as string[]).includes(url.split('.').slice(-1)[0].toLowerCase()) ? url.split('.').slice(-1)[0].toLowerCase() : 'jpg';",
+      'await readFile(`uploads/avatar.${ext}`);',
+    ].join('\n'),
+  );
+  assertSingleFindingAt(dynamicAllowlist, '`uploads/avatar.${ext}`');
+
+  const unsafeLiteralAllowlist = expressRoute(
+    [
+      'const url = String(req.query.imageUrl);',
+      "const ext = ['../evil', 'jpg'].includes(url.split('.').slice(-1)[0].toLowerCase()) ? url.split('.').slice(-1)[0].toLowerCase() : 'jpg';",
+      'await readFile(`uploads/avatar.${ext}`);',
+    ].join('\n'),
+  );
+  assertSingleFindingAt(unsafeLiteralAllowlist, '`uploads/avatar.${ext}`');
+});

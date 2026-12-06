@@ -263,3 +263,63 @@ test('ssrf-request-url keeps host-allowlisted URL.href, URL.toString(), String(u
     [16, 22],
   );
 });
+
+test('a parsed URL whose protocol, host/hostname and port are overwritten with clean values is quiet', () => {
+  const safe = expressRoute(
+    [
+      'const url = new URL(String(req.query.url));',
+      "const hostname = url.pathname.startsWith('/static/') ? 'cdn.example.com' : 'api.example.com';",
+      'const target = new URL(url);',
+      "target.protocol = 'https';",
+      'target.hostname = hostname;',
+      "target.port = '443';",
+      "target.pathname = target.pathname.replace(/^\\/ingest/, '');",
+      'await fetch(target);',
+    ].join('\n'),
+  );
+  assert.equal(findings(safe).length, 0);
+
+  const missingPort = expressRoute(
+    [
+      'const target = new URL(String(req.query.url));',
+      "target.protocol = 'https';",
+      "target.hostname = 'api.example.com';",
+      'await fetch(target);',
+    ].join('\n'),
+  );
+  assert.equal(findings(missingPort).length, 1);
+
+  const taintedHost = expressRoute(
+    [
+      'const target = new URL(String(req.query.url));',
+      "target.protocol = 'https';",
+      'target.hostname = String(req.query.host);',
+      "target.port = '443';",
+      'await fetch(target);',
+    ].join('\n'),
+  );
+  assert.equal(findings(taintedHost).length, 1);
+
+  const conditionalHost = expressRoute(
+    [
+      'const target = new URL(String(req.query.url));',
+      "target.protocol = 'https';",
+      "if (req.query.cdn) target.hostname = 'cdn.example.com';",
+      "target.port = '443';",
+      'await fetch(target);',
+    ].join('\n'),
+  );
+  assert.equal(findings(conditionalHost).length, 1);
+
+  const overwrittenAgain = expressRoute(
+    [
+      'const target = new URL(String(req.query.url));',
+      "target.protocol = 'https';",
+      "target.hostname = 'api.example.com';",
+      "target.port = '443';",
+      'target.hostname = String(req.query.host);',
+      'await fetch(target);',
+    ].join('\n'),
+  );
+  assert.equal(findings(overwrittenAgain).length, 1);
+});

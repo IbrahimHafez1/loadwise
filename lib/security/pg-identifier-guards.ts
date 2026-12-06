@@ -55,16 +55,21 @@ function isClosedAnchoredRegex(node: Expression, checker: CheckerAdapter) {
   return !hasTopLevelAlternation(source) && !openAlphabet.test(source.replaceAll(escapedPunctuation, ''));
 }
 
-function isLiteralList(node: Expression, checker: CheckerAdapter) {
+function literalListValues(node: Expression, checker: CheckerAdapter): readonly string[] | undefined {
   let value = constantValue(node, checker);
   if (value && ts.isNewExpression(value) && ts.isIdentifier(value.expression) && value.expression.text === 'Set')
     value = value.arguments?.[0] && ts.skipOuterExpressions(value.arguments[0]);
-  return (
-    !!value &&
-    ts.isArrayLiteralExpression(value) &&
-    value.elements.length > 0 &&
-    value.elements.every((element) => ts.isStringLiteralLike(element))
-  );
+  if (!value || !ts.isArrayLiteralExpression(value) || value.elements.length === 0) return;
+  const items: string[] = [];
+  for (const element of value.elements) {
+    if (!ts.isStringLiteralLike(element)) return;
+    items.push(element.text);
+  }
+  return items;
+}
+
+function isLiteralList(node: Expression, checker: CheckerAdapter) {
+  return literalListValues(node, checker) !== undefined;
 }
 
 // A value the checker resolves to a string without trusting a type assertion on the way: `as string`
@@ -433,6 +438,7 @@ export {
   isValidation,
   isClosedAnchoredRegex,
   isLiteralList,
+  literalListValues,
   operandsOf,
   staticAccessPath,
   stringConversionOperand,
