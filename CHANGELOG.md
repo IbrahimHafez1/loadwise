@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - File reads in exported CLI helpers now flag malformed JSON as a caller-contract review.
 - Child process rule descriptions distinguish an unhandled spawn/fork error from an exec/execFile caller missing the error or waiting indefinitely for exit.
+- Reliability rule `async-callback-unhandled-rejection` follows local helpers that already catch promise failures, including private function-valued class fields. Recovery paths with diagnostics are contextual and no longer offer a redundant callback wrapper.
+- The promise-return rule preserves a downstream retry or fallback when adding an await would send the rejection to a recovering local catch.
 
 ## [0.10.1] - 2026-12-06
 
