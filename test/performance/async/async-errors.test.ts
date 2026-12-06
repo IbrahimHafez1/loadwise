@@ -104,6 +104,11 @@ test('follows local recovery wrappers without crediting other callbacks or rejec
     app.on("link", async (url: string) => { await recover(url); });
   `;
   const guarded = callbackFindings(prelude);
+  assert.ok(
+    callbackFindings(prelude.replace('class Receiver', 'const Receiver = class')).every(
+      (finding) => finding.contextualReason,
+    ),
+  );
   assert.equal(guarded.length, 2);
   assert.ok(guarded.every((finding) => reasonOf(finding)?.includes('handles the awaited rejection')));
   const checked = (source: string) => callbackFindings(source).filter((finding) => !finding.contextualReason);
@@ -124,6 +129,9 @@ test('follows local recovery wrappers without crediting other callbacks or rejec
     prelude.replace('listen() { app', 'listen() { this.read = async () => { throw Error(); }; app'),
     prelude.replace('listen() { app', 'listen() { this["read"] = async () => { throw Error(); }; app'),
     prelude.replace('listen() { app', 'listen() { Object.assign(this, {read: loadValue}); app'),
+    prelude
+      .replace('class Receiver', 'const Receiver = class')
+      .replace('listen() { app', 'listen(overrides: object) { Object.assign(this, overrides); app'),
     prelude.replace('listen() { app', 'listen() { const alias: any = this; alias.read = loadValue; app'),
     prelude.replace(
       'listen() { app',
@@ -165,7 +173,7 @@ test('a caught helper leaves independent failure paths in the callback visible',
     'const result: any = {}; result.then = () => { throw Error(); }; return result;',
     'const result: unknown = load(); return result;',
     'return [canThrow()];',
-    'return { then() {} };',
+    'return { then() { throw Error(); } };',
     'return { ok: canThrow() };',
     'try { throw Error(); } catch { await load(); }',
   ]) {

@@ -221,8 +221,8 @@ function stableLocalHelper(call: CallExpression, checker: CheckerAdapter): Local
       assignedBindings(call.getSourceFile(), checker).has(symbol)
     )
       return;
-    const owner = declaration.parent.name && checker.getSymbolAtLocation(declaration.parent.name);
-    if (owner && assignedBindings(call.getSourceFile(), checker).has(owner)) return;
+    const owner = checker.getTypeAtLocation(declaration.parent).getSymbol();
+    if (!owner || assignedBindings(call.getSourceFile(), checker).has(owner)) return;
   } else if (!ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return;
   const initializer = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
   if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) return initializer;
