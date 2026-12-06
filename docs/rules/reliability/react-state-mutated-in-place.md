@@ -12,7 +12,7 @@ fixable: manual
 
 A `useState` value is changed in place (`push`, `splice`, `sort`, `reverse`, an assignment to a property or index) and then passed to its own setter. React compares by reference, so the re-render is skipped. The change is also seen through type and non-null assertions and bracket calls with a literal method name, such as `items!['push'](item)`.
 
-An element looked up in the state list (`const row = rows.find(...)`, `rows[i]` or `rows.at(-1)`) is the list's own element, so changing it counts. So does handing the result of an in-place `sort()` or `reverse()` straight to the setter, as in `setTags(tags.sort())`. Copies such as `{ ...rows[0] }`, `[...tags].sort()`, `tags.toSorted()` and `tags.slice().reverse()` are not reported, and neither is an element read through a getter.
+An element looked up in the state list (`const row = rows.find(...)`, `rows[i]` or `rows.at(-1)`) is the list's own element, so changing it counts. So does handing the result of an in-place `sort()` or `reverse()` straight to the setter, as in `setTags(tags.sort())`. Copies such as `{ ...rows[0] }`, `[...tags].sort()`, `tags.toSorted()` and `tags.slice().reverse()` are not reported, and neither is an element read through a getter. When the index is not a known constant, or the lookup is `find`, `findLast` or `at`, the element counts only if the list's type and its base classes declare no getter named by an array index or by a computed key that may be one, such as `get 0()`. Assigning an element to the state variable itself (`rows = rows[0]`) means the setter no longer receives the state value.
 
 The rule prefers silence when it cannot tell what ran:
 
