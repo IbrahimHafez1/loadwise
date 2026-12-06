@@ -157,6 +157,7 @@ test('a checker that fails in the shared pass reports incomplete and keeps the o
   const errors = context.mock.method(console, 'error', () => {});
   const unexpected: unknown[] = [];
   const bug = new TypeError('Cannot read properties of undefined');
+  const secondBug = new RangeError('Offset is outside the buffer bounds');
   const outputs = await Promise.all([
     isolatedPillarOutput('performance', async () => ({ code: 1, stdout: 'kept\n', findingCount: 1 }), unexpected),
     isolatedPillarOutput(
@@ -173,17 +174,28 @@ test('a checker that fails in the shared pass reports incomplete and keeps the o
       },
       unexpected,
     ),
+    isolatedPillarOutput(
+      'reliability',
+      async () => {
+        throw secondBug;
+      },
+      unexpected,
+    ),
   ]);
   assert.deepEqual(outputs, [
     { code: 1, stdout: 'kept\n', findingCount: 1 },
     { code: 2, stdout: '' },
     { code: 2, stdout: '' },
+    { code: 2, stdout: '' },
   ]);
-  // An expected failure gets one line; a bug is left for the CLI's crash reporting with its stack.
-  assert.equal(errors.mock.callCount(), 1);
-  assert.match(String(errors.mock.calls[0].arguments[0]), /^The security checker failed: ENOENT: no such file /);
-  assert.ok(!String(errors.mock.calls[0].arguments[0]).includes('\u001b'));
-  assert.deepEqual(unexpected, [bug]);
+  // Every failure gets a line naming its checker; bugs are also kept for the CLI's crash reporting with their stacks.
+  const lines = errors.mock.calls.map((call) => String(call.arguments[0]));
+  assert.equal(lines.length, 3);
+  assert.match(lines[0], /^The security checker failed: ENOENT: no such file /);
+  assert.ok(!lines[0].includes('\u001b'));
+  assert.equal(lines[1], 'The accessibility checker failed: Cannot read properties of undefined');
+  assert.equal(lines[2], 'The reliability checker failed: Offset is outside the buffer bounds');
+  assert.deepEqual(unexpected, [bug, secondBug]);
 });
 
 test('a failed security file scan in the shared pass is kept for the security report alone', async (context) => {

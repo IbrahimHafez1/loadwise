@@ -57,8 +57,9 @@ function reportSourceResult({
 }
 
 // The shared `check` pass prints one report per checker. A checker that fails while reporting reports an incomplete
-// scan on its own, so the reports of the checkers that finished are kept. An unexpected error is collected in
-// `unexpected` for the caller to rethrow once every report is printed, so it still reaches the CLI's crash reporting.
+// scan on its own, so the reports of the checkers that finished are kept. Every failure names its checker. An
+// unexpected error is also collected in `unexpected` for the caller to rethrow once every report is printed, so it
+// still reaches the CLI's crash reporting.
 async function isolatedPillarOutput(
   checker: string,
   produce: () => Promise<PillarOutput>,
@@ -67,8 +68,8 @@ async function isolatedPillarOutput(
   try {
     return await produce();
   } catch (error) {
-    if (isExpectedCliError(error)) console.error(terminalSafe(`The ${checker} checker failed: ${errorMessage(error)}`));
-    else unexpected.push(error);
+    console.error(terminalSafe(`The ${checker} checker failed: ${errorMessage(error)}`));
+    if (!isExpectedCliError(error)) unexpected.push(error);
     return { code: invalidInputExitCode, stdout: '' };
   }
 }

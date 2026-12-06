@@ -143,7 +143,7 @@ function compileSequence(nodes: readonly GlobNode[], next: number, states: GlobS
 }
 
 // A set of automaton states reached after some prefix of the path, with its transitions as they are first needed.
-type GlobStep = { states: readonly number[]; accepting: boolean; next: Map<string, GlobStep> };
+type GlobStep = { states: readonly number[]; accepting: boolean; cached: boolean; next: Map<string, GlobStep> };
 
 // Paths share few distinct characters and state sets, so a few hundred cached steps cover a scan. Past any limit,
 // new steps and transitions are still computed but no longer cached, which bounds the memory of one pattern.
@@ -176,7 +176,8 @@ class GlobPattern {
       let following = current.next.get(character);
       if (!following) {
         following = this.advance(current, character);
-        if (this.cachedTransitions < MAX_CACHED_TRANSITIONS) {
+        // A transition to an uncached step would keep that step alive outside the caps.
+        if (following.cached && this.cachedTransitions < MAX_CACHED_TRANSITIONS) {
           current.next.set(character, following);
           this.cachedTransitions++;
         }
@@ -210,8 +211,9 @@ class GlobPattern {
     const key = states.join(',');
     const cached = this.steps.get(key);
     if (cached) return cached;
-    const created: GlobStep = { states, accepting: states.includes(0), next: new Map() };
-    if (this.steps.size < MAX_CACHED_STEPS && this.cachedStates + states.length <= MAX_CACHED_STATES) {
+    const cache = this.steps.size < MAX_CACHED_STEPS && this.cachedStates + states.length <= MAX_CACHED_STATES;
+    const created: GlobStep = { states, accepting: states.includes(0), cached: cache, next: new Map() };
+    if (cache) {
       this.steps.set(key, created);
       this.cachedStates += states.length;
     }

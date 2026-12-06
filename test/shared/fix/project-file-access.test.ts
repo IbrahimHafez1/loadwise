@@ -71,8 +71,13 @@ test('a link inside the project is written where it points', (context) => {
   assert.equal(fs.readFileSync(path.join(root, 'real.ts'), 'utf8'), 'const a = 2;\n');
 });
 
-for (const moment of ['before', 'after'] as const) {
-  test(`a folder swapped for a link out of the project ${moment} the staged file is written is refused`, (context) => {
+for (const [writer, moment] of [
+  ['writeFile', 'before'],
+  ['writeFile', 'after'],
+  ['writeFixUpdates', 'before'],
+  ['writeFixUpdates', 'after'],
+] as const) {
+  test(`${writer} refuses a folder swapped for a link out of the project ${moment} the staged file is written`, (context) => {
     const root = folder(context, 'loadwise-file-access-');
     const outside = folder(context, 'loadwise-file-access-outside-');
     const source = path.join(root, 'src');
@@ -87,6 +92,11 @@ for (const moment of ['before', 'after'] as const) {
     fs.unlinkSync(probe);
     const files = projectFileAccess([root]);
     files.readFile('src/a.ts');
+    const target = path.join(fs.realpathSync.native(source), 'a.ts');
+    const write =
+      writer === 'writeFile'
+        ? () => files.writeFile('src/a.ts', 'const a = 2;\n')
+        : () => writeFixUpdates([{ file: target, before: 'const a = 1;\n', after: 'const a = 2;\n' }]);
     const { closeSync, openSync } = fs;
     let swapped = false;
     let stagedDescriptor: number | undefined;
@@ -109,7 +119,7 @@ for (const moment of ['before', 'after'] as const) {
       if (!swapped && descriptor === stagedDescriptor && moment === 'after') swap();
     });
     const writes = context.mock.method(fs, 'writeFileSync');
-    assert.throws(() => files.writeFile('src/a.ts', 'const a = 2;\n'), /File changed while applying fixes/);
+    assert.throws(write, /File changed while applying fixes/);
     assert.equal(swapped, true);
     assert.equal(fs.readFileSync(path.join(outside, 'a.ts'), 'utf8'), 'outside\n');
     // Text never reaches the outside folder: a staged file created there is checked while still empty and removed.
@@ -118,20 +128,6 @@ for (const moment of ['before', 'after'] as const) {
     assert.equal(fs.readFileSync(path.join(source + '-moved', 'a.ts'), 'utf8'), 'const a = 1;\n');
   });
 }
-
-test('a write refuses a file that changed after this run read it', (context) => {
-  const root = folder(context, 'loadwise-file-access-');
-  fs.writeFileSync(path.join(root, 'a.ts'), 'const a = 1;\n');
-  const files = projectFileAccess([root]);
-  files.readFile('a.ts');
-  fs.writeFileSync(path.join(root, 'a.ts'), 'const a = 3;\n');
-  assert.throws(() => files.writeFile('a.ts', 'const a = 2;\n'), /File changed while applying fixes/);
-  assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), 'const a = 3;\n');
-  files.readFile('a.ts');
-  files.writeFile('a.ts', 'const a = 4;\n');
-  files.writeFile('a.ts', 'const a = 5;\n');
-  assert.equal(fs.readFileSync(path.join(root, 'a.ts'), 'utf8'), 'const a = 5;\n');
-});
 
 test('a byte order mark stays out of the read text and is written back', (context) => {
   const root = folder(context, 'loadwise-file-access-');

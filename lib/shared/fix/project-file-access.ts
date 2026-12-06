@@ -29,8 +29,6 @@ interface ProjectFileAccess {
 function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFileAccess {
   const limits = roots.map((root) => ({ root: path.resolve(root), realRoot: realTarget(path.resolve(root)) }));
   const marked = new Set<string>();
-  // The text each file had when this run last read or wrote it, so a write refuses a file changed meanwhile.
-  const knownText = new Map<string, string>();
   function resolveSafe(file: string, directory = false): { absolute: string; real: string } {
     if (file.includes('\0')) throw new Error('Invalid file path outside project root: ' + file);
     const absolute = path.resolve(base, file);
@@ -67,7 +65,6 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
     readFile(file) {
       const { absolute, real } = resolveSafe(file);
       const text = readFixText(real);
-      knownText.set(real, text);
       if (!text.startsWith(byteOrderMark)) return text;
       marked.add(absolute);
       return text.slice(1);
@@ -79,11 +76,8 @@ function projectFileAccess(roots: readonly string[], base = roots[0]): ProjectFi
       fs.mkdirSync(path.dirname(real), { recursive: true });
       const written = (marked.has(absolute) ? byteOrderMark : '') + text;
       writeVerifiedFile(real, written, () => {
-        const known = knownText.get(real);
-        if (realTarget(real) !== real || (known !== undefined && currentText(real) !== known))
-          throw new Error('File changed while applying fixes: ' + file);
+        if (realTarget(real) !== real) throw new Error('File changed while applying fixes: ' + file);
       });
-      knownText.set(real, written);
     },
   };
 }
@@ -97,18 +91,24 @@ function writeVerifiedFile(real: string, text: string, assertUnchanged: () => vo
   if (existing && existing.nlink > 1) throw new Error('Refusing to write a hard-linked file: ' + real);
   const temporary = temporarySibling(real);
   try {
-    const descriptor = fs.openSync(temporary, 'wx', existing ? 0o600 : 0o666);
-    try {
-      if (realTarget(temporary) !== temporary) throw new Error('File changed while applying fixes: ' + real);
-      fs.writeFileSync(descriptor, text);
-      // The umask narrows the creation mode, so set the replaced file's exact bits.
-      if (existing) fs.fchmodSync(descriptor, existing.mode & 0o7777);
-    } finally {
-      fs.closeSync(descriptor);
-    }
+    writeStagedFile(temporary, text, existing ? 0o600 : 0o666, existing ? existing.mode & 0o7777 : undefined);
     renameWithRetry(temporary, real, assertUnchanged);
   } finally {
     fs.rmSync(temporary, { force: true });
+  }
+}
+
+// Creates the staged file empty and checks that it resolves where it was named before it receives any text: a folder
+// swapped for a link would put it, and the fix text, outside the project. `finalMode` sets the exact bits the umask
+// would narrow.
+function writeStagedFile(temporary: string, text: string, creationMode: number, finalMode: number | undefined): void {
+  const descriptor = fs.openSync(temporary, 'wx', creationMode);
+  try {
+    if (realTarget(temporary) !== temporary) throw new Error('File changed while applying fixes: ' + temporary);
+    fs.writeFileSync(descriptor, text);
+    if (finalMode !== undefined) fs.fchmodSync(descriptor, finalMode);
+  } finally {
+    fs.closeSync(descriptor);
   }
 }
 
@@ -179,14 +179,9 @@ function writeFixUpdates(
       else fs.accessSync(file, fs.constants.W_OK);
       // Not temporarySibling: a fixed-length name still fits when the target's own name is near the filesystem limit.
       const temporary = path.join(path.dirname(file), '.loadwise-' + randomUUID() + '.tmp');
-      const descriptor = fs.openSync(temporary, 'wx', before === undefined ? 0o666 : 0o600);
       staged.push({ ...update, temporary });
-      try {
-        fs.writeFileSync(descriptor, update.after ?? update.before);
-        if (before !== undefined) fs.fchmodSync(descriptor, fs.statSync(file).mode);
-      } finally {
-        fs.closeSync(descriptor);
-      }
+      const mode = before === undefined ? undefined : fs.statSync(file).mode;
+      writeStagedFile(temporary, update.after ?? update.before, before === undefined ? 0o666 : 0o600, mode);
     }
     beforeWrite?.();
     commitStagedUpdates(staged, written);
@@ -202,14 +197,7 @@ function writeFixUpdates(
           publishNewFile(temporary, file);
         } else {
           const mode = fs.statSync(file).mode;
-          const descriptor = fs.openSync(temporary, 'wx', mode);
-          try {
-            fs.writeFileSync(descriptor, before);
-            // The umask narrows the creation mode, so set the exact bits again before the rename.
-            fs.fchmodSync(descriptor, mode);
-          } finally {
-            fs.closeSync(descriptor);
-          }
+          writeStagedFile(temporary, before, mode, mode);
           renameWithRetry(temporary, file, assertStillApplied);
         }
       } catch {
