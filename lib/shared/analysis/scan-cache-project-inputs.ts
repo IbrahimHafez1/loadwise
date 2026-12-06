@@ -1,14 +1,25 @@
-import type { Hash } from 'node:crypto';
+import crypto, { type Hash } from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { nextConfigNames } from './next-env-config.js';
 import { isPathInsideOrEqual } from '../system/path-inside.js';
 import { parseMaintainabilityArguments } from '../../maintainability/cli/scan-arguments.js';
+import { lockfileNames } from '../../security/deps/lockfiles.js';
 
 type FileHash = (filename: string, stat: fs.Stats) => string | undefined;
 
 // Checkers read these from disk to select sources, so their contents count even when Git ignores them.
-const projectConfigNames = ['tsconfig.json', 'jsconfig.json', 'pnpm-workspace.yaml', 'lerna.json'];
+// The dependency checks read a lockfile and its registry settings even when Git ignores them.
+const registryConfigNames = ['.npmrc', 'bunfig.toml'];
+const projectConfigNames = [
+  'tsconfig.json',
+  'jsconfig.json',
+  'pnpm-workspace.yaml',
+  'lerna.json',
+  ...lockfileNames,
+  ...registryConfigNames,
+];
 const projectInputs = /(?:^|\/)(?:package|[jt]sconfig)\.json$|\.[cm]?[jt]sx?$/i;
 
 export function addAncestorDirectories(directories: Set<string>, directory: string): void {
@@ -88,6 +99,29 @@ export function linksOutside(absolute: string, realTopLevel: () => string): bool
   }
 }
 
+// The dependency checks also read the user's npm and Bun registry settings, from the environment and the home folder.
+const registryVariables = ['BUN_CONFIG_REGISTRY', 'NPM_CONFIG_REGISTRY', 'NPM_CONFIG_USERCONFIG', 'XDG_CONFIG_HOME'];
+
+export function registryConfigFingerprint(cwd: string): string {
+  const home = os.homedir();
+  const { NPM_CONFIG_USERCONFIG, XDG_CONFIG_HOME } = process.env;
+  const configHome = XDG_CONFIG_HOME && path.isAbsolute(XDG_CONFIG_HOME) ? XDG_CONFIG_HOME : home;
+  const files = [path.join(home, '.npmrc'), path.join(configHome, '.npmrc'), path.join(configHome, '.bunfig.toml')];
+  if (NPM_CONFIG_USERCONFIG) files.push(path.resolve(cwd, NPM_CONFIG_USERCONFIG));
+  const hash = crypto.createHash('sha1');
+  for (const name of registryVariables) hash.update(`${name}=${process.env[name] ?? ''}\0`);
+  for (const file of files) {
+    let contents = '\0absent';
+    try {
+      contents = fs.readFileSync(file, 'utf8');
+    } catch {
+      // A missing or unreadable file leaves the registry unchanged, as the checks read it.
+    }
+    hash.update(`${file}\0${contents}\0`);
+  }
+  return hash.digest('hex');
+}
+
 // Only a link whose target leaves the repository makes a checker read outside it. A dangling link resolves to itself.
 export function targetsOutside(absolute: string, realTopLevel: () => string): boolean {
   try {
@@ -97,8 +131,8 @@ export function targetsOutside(absolute: string, realTopLevel: () => string): bo
   }
 }
 
-// The keyed files travel to the checker in one environment variable, which Linux limits to 128 KiB.
-const keyedFilesLimit = 64 * 1024;
+// The keyed files travel to the checker in one environment variable, which Windows limits to 32,767 characters.
+const keyedFilesLimit = 30_000;
 
 export function fitsKeyedFiles(keyedFiles: readonly string[]): boolean {
   return JSON.stringify(keyedFiles).length <= keyedFilesLimit;

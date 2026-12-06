@@ -23,6 +23,7 @@ import {
 } from '../../../lib/shared/analysis/scan-cache-loadwise-packages.js';
 import { executable } from '../../../lib/performance/engine/native-runtime.js';
 import { fitsKeyedFiles } from '../../../lib/shared/analysis/scan-cache-project-inputs.js';
+import { isPathInsideOrEqual } from '../../../lib/shared/system/path-inside.js';
 
 // manual-session.cjs turns the cache off for every other test.
 delete process.env.LOADWISE_NO_CACHE;
@@ -1514,6 +1515,35 @@ test("check's perf run caches in a project without a lockfile, and a lockfile ab
   assert.deepEqual(delta(afterLockfile), { hits: 0, misses: 1, bypasses: 0 });
 });
 
+test('an ignored lockfile or registry setting in the repository, and the user registry settings, key the scan', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const userConfig = path.join(project(context, { git: false }), 'user.npmrc');
+  const saved = process.env.NPM_CONFIG_USERCONFIG;
+  process.env.NPM_CONFIG_USERCONFIG = userConfig;
+  context.after(() => {
+    if (saved === undefined) delete process.env.NPM_CONFIG_USERCONFIG;
+    else process.env.NPM_CONFIG_USERCONFIG = saved;
+  });
+  fs.writeFileSync(path.join(root, '.gitignore'), 'package-lock.json\n.npmrc\n');
+  fs.writeFileSync(path.join(root, 'package-lock.json'), '{"lockfileVersion":3}\n');
+  let executions = 0;
+  const scan = () => cachedRun(['sec'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  await scan();
+  await scan();
+  assert.equal(executions, 1);
+  const edits = [
+    () => fs.writeFileSync(path.join(root, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}\n'),
+    () => fs.writeFileSync(path.join(root, '.npmrc'), 'registry=https://registry.example/\n'),
+    () => fs.writeFileSync(userConfig, 'registry=https://registry.example/\n'),
+  ];
+  for (const [index, edit] of edits.entries()) {
+    edit();
+    await scan();
+    assert.equal(executions, index + 2, `edit ${index}`);
+  }
+});
+
 test('links that stay inside the repository are not handed to the checker', async (context) => {
   isolateCache(context);
   const root = project(context);
@@ -1524,14 +1554,16 @@ test('links that stay inside the repository are not handed to the checker', asyn
   let executions = 0;
   let keyedFiles: readonly string[] = [];
   const scan = () =>
-    cachedRun(['maint', '.'], root, async (_recordFingerprint, sourceWatch) => {
+    cachedRun(['perf'], root, async (_recordFingerprint, sourceWatch) => {
       keyedFiles = sourceWatch?.keyedFiles ?? [];
       return { code: 0, stdout: String(++executions), stderr: '' };
     });
   await scan();
   await scan();
   assert.equal(executions, 1, 'the scan replays');
-  assert.deepEqual(keyedFiles, []);
+  // Git names the repository by its real path, which can differ from the temp folder's spelling on Windows.
+  const realRoot = fs.realpathSync.native(root);
+  assert.ok(!keyedFiles.some((file) => isPathInsideOrEqual(realRoot, file)), keyedFiles.join(', '));
   // A list too long for one environment variable bypasses the cache instead of failing to start the checker.
   assert.ok(fitsKeyedFiles([path.join(root, 'linked.md')]));
   assert.ok(!fitsKeyedFiles(Array.from({ length: 2000 }, (_unused, index) => path.join(root, `linked-${index}.md`))));
@@ -1627,6 +1659,15 @@ test('the source watch reports outside sources named by URL or Buffer, and probe
   // Nor may the import's folder be missing yet: creating both later must not replay either.
   const inMissingFolder = path.join(external, 'missing-folder', 'later.ts');
   assert.ok(await watchedReadSignals(repository, [], probes[0], inMissingFolder), 'a missing folder');
+  // A dangling link inside the repository can gain a target anywhere, so a probe through it has no known place.
+  const dangling = path.join(repository, 'shared');
+  if (linkOrSkip(context, path.join(external, 'not-yet'), dangling, 'junction')) {
+    const throughLink = path.join(dangling, 'util.ts');
+    assert.ok(await watchedReadSignals(repository, [], probes[0], throughLink), 'a dangling link');
+  }
+  const settings = path.join(external, 'settings.jsonc');
+  fs.writeFileSync(settings, '{}\n');
+  assert.ok(await watchedReadSignals(repository, [], reads[1], settings), 'an outside JSONC file');
   // A root that vanished mid-scan, as a concurrent install can make it, still lets the read finish uncached.
   const vanished = path.join(external, 'removed-repository');
   assert.ok(await watchedReadSignals(vanished, [], reads[1], source), 'a vanished root');

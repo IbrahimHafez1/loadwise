@@ -23,7 +23,7 @@ const keyedFilesVariable = 'LOADWISE_INTERNAL_SCAN_CACHE_KEYED_FILES';
 const outsideSourceSignal = 'loadwise:outside-repository-source';
 // Program sources, the JSON modules they import (manifests and configs too), templates, Prisma schemas and Protobuf
 // imports can change findings. A read outside the repository counts unless the parent keyed that exact file.
-const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?|json|prisma|proto)$/i;
+const sourceExtension = /\.(?:[cm]?[jt]sx?|vue|svelte|astro|html?|jsonc?|prisma|proto)$/i;
 
 function keyedFilesFromEnvironment(): string[] {
   let listed: unknown;
@@ -57,10 +57,9 @@ function realRoots(topLevel: string): Roots {
   };
 }
 
-// The install markers key node_modules in the repository and in every folder above it, and Loadwise's own packages,
-// wherever they live, change with its version. Any other node_modules tree is not keyed.
-function keyedInstall(resolved: string, { topLevel, loadwisePackages }: Roots): boolean {
-  if (loadwisePackages.some((installed) => isPathInsideOrEqual(installed, resolved))) return true;
+// The install markers key node_modules in the repository and in every folder above it. Any other node_modules tree is
+// not keyed, apart from Loadwise's own packages, whose versions the key holds.
+function keyedInstall(resolved: string, { topLevel }: Roots): boolean {
   const segments = resolved.split(/[\\/]/);
   const index = segments.indexOf('node_modules');
   if (index < 1) return false;
@@ -75,16 +74,40 @@ function pathText(file: unknown): string | undefined {
   return Buffer.isBuffer(file) ? file.toString() : undefined;
 }
 
+// Captured before the wrappers replace it, so resolving a watched path does not watch itself.
+const lstatUnwatched = fs.lstatSync;
+
+// A link anywhere on the path counts, the file itself included, also inside ignored folders and under node_modules.
+// A missing file resolves through its nearest existing folder, since a later read of it would land there, except
+// under a dangling link, whose target can appear anywhere: that path has no known place.
+function resolvedPath(absolute: string): string | undefined {
+  const missing: string[] = [];
+  for (let current = absolute; ; current = path.dirname(current)) {
+    try {
+      return path.join(fs.realpathSync.native(current), ...missing.reverse());
+    } catch {
+      if (lstatUnwatched(current, { throwIfNoEntry: false })?.isSymbolicLink()) return undefined;
+      if (current === path.dirname(current)) return absolute;
+      missing.push(path.basename(current));
+    }
+  }
+}
+
 function isOutsideSource(argument: unknown, roots: () => Roots): boolean {
   const file = pathText(argument);
   if (file === undefined || !sourceExtension.test(file)) return false;
-  // A link anywhere on the path counts, the file itself included, also inside ignored folders and under node_modules.
-  // A missing file resolves through its nearest existing folder, since a later read of it would land there.
-  const resolved = realExistingPrefix(file);
+  const resolved = resolvedPath(path.resolve(file));
+  if (resolved === undefined) return true;
   const watched = roots();
-  if (isPathInsideOrEqual(watched.topLevel, resolved) || isPathInsideOrEqual(watched.loadwiseRoot, resolved))
-    return false;
+  if (isPathInsideOrEqual(watched.topLevel, resolved) || isLoadwiseInstall(resolved, watched)) return false;
   return !keyedInstall(resolved, watched) && !watched.keyedFiles.has(resolved);
+}
+
+// TypeScript probes its own path with the case swapped to learn whether the file system is case-sensitive, so
+// Loadwise's install counts in any letter case.
+function isLoadwiseInstall(resolved: string, { loadwiseRoot, loadwisePackages }: Roots): boolean {
+  const folded = resolved.toLowerCase();
+  return [loadwiseRoot, ...loadwisePackages].some((installed) => isPathInsideOrEqual(installed.toLowerCase(), folded));
 }
 
 function reportOutsideSource(): void {

@@ -26,6 +26,7 @@ import {
   isLink,
   linksOutside,
   fitsKeyedFiles,
+  registryConfigFingerprint,
   scannedProject,
   targetsOutside,
 } from './scan-cache-project-inputs.js';
@@ -151,7 +152,14 @@ const installMarkers = [
 
 const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
 // The dependency checks look for a lockfile in every folder up from the project, so each name counts there too.
-const ancestorManifests = ['package.json', 'lerna.json', 'pnpm-workspace.yaml', ...lockfileNames];
+const ancestorManifests = [
+  'package.json',
+  'lerna.json',
+  'pnpm-workspace.yaml',
+  '.npmrc',
+  'bunfig.toml',
+  ...lockfileNames,
+];
 
 function hashInstallMarkers(topLevel: string, selectedDirectories: readonly string[]): string {
   const directories = new Set(['.']);
@@ -553,6 +561,7 @@ function cacheKey(
     inputs.fingerprint,
     cwdInstall,
     launchConfigs,
+    registryConfigFingerprint(directory),
   ];
   // Files inside the repository are not watched, unless they are links that a checker reads through to an outside target.
   const keyedFiles = [...configFiles].filter((file) => !isPathInsideOrEqual(topLevel, file) || isLink(file));
