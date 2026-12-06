@@ -22,7 +22,6 @@ import {
   loadwisePackageVersions,
 } from '../../../lib/shared/analysis/scan-cache-loadwise-packages.js';
 import { executable } from '../../../lib/performance/engine/native-runtime.js';
-import { fitsKeyedFiles } from '../../../lib/shared/analysis/scan-cache-project-inputs.js';
 import { isPathInsideOrEqual } from '../../../lib/shared/system/path-inside.js';
 
 // manual-session.cjs turns the cache off for every other test.
@@ -1619,9 +1618,23 @@ test('links that stay inside the repository are not handed to the checker', asyn
   // Git names the repository by its real path, which can differ from the temp folder's spelling on Windows.
   const realRoot = fs.realpathSync.native(root);
   assert.ok(!keyedFiles.some((file) => isPathInsideOrEqual(realRoot, file)), keyedFiles.join(', '));
-  // A list too long for one environment variable bypasses the cache instead of failing to start the checker.
-  assert.ok(fitsKeyedFiles([path.join(root, 'linked.md')]));
-  assert.ok(!fitsKeyedFiles(Array.from({ length: 2000 }, (_unused, index) => path.join(root, `linked-${index}.md`))));
+});
+
+test('more links leaving the repository than one environment variable can list bypass the cache', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  const target = path.join(project(context, { git: false }), 'LICENSE.md');
+  fs.writeFileSync(target, 'license\n');
+  if (!linkOrSkip(context, target, path.join(root, 'linked-0.md'), 'file')) return;
+  for (let index = 1; index < 2000; index++) fs.symlinkSync(target, path.join(root, `linked-${index}.md`), 'file');
+  let executions = 0;
+  const scan = () => cachedRun(['perf'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  const before = counts();
+  await scan();
+  await scan();
+  // Scanning uncached beats failing to start the checker with an environment it cannot hold.
+  assert.equal(executions, 2);
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 2 });
 });
 
 test('an imported JSON module outside the repository keeps the scan uncached end to end', async (context) => {
@@ -1748,6 +1761,34 @@ test('the source watch reports listings of outside folders and outside OpenAPI, 
     fs.writeFileSync(path.join(external, name), '\n');
     assert.ok(await watchedReadSignals(repository, [], syncRead, path.join(external, name)), name);
   }
+});
+
+test('the source watch follows a link before a `..` that comes after it', async (context) => {
+  if (process.platform === 'win32') return context.skip('Windows drops a `..` by its text before following links.');
+  const repository = project(context);
+  const external = project(context, { git: false });
+  fs.mkdirSync(path.join(external, 'inner'));
+  fs.writeFileSync(path.join(external, 'util.ts'), 'export const value = 1;\n');
+  fs.symlinkSync(path.join(external, 'inner'), path.join(repository, 'linked'), 'junction');
+  // Joined by hand: path.join would drop the `..` by its text and land inside the repository.
+  const throughLink = [repository, 'linked', '..', 'util.ts'].join(path.sep);
+  assert.ok(await watchedReadSignals(repository, [], syncRead, throughLink));
+});
+
+test("on a case-sensitive file system only Loadwise's install itself, not a path in another letter case, counts as Loadwise's", async (context) => {
+  if (process.platform === 'win32' || process.platform === 'darwin')
+    return context.skip('Windows and macOS match paths in any letter case.');
+  const repository = project(context);
+  const probe = "import fs from 'node:fs'; fs.existsSync(process.argv[1]);";
+  // TypeScript probes its own path with the case swapped; a missing path in another case is still Loadwise's.
+  const swapped = path.join(packageRoot, 'package.json').toUpperCase();
+  if (!fs.existsSync(swapped)) assert.ok(!(await watchedReadSignals(repository, [], probe, swapped)), 'a probe');
+  const otherCase = path.join(path.dirname(packageRoot), path.basename(packageRoot).toUpperCase());
+  if (otherCase === packageRoot || fs.existsSync(otherCase)) return context.skip('no free path in another case');
+  fs.mkdirSync(otherCase);
+  context.after(() => fs.rmSync(otherCase, { recursive: true, force: true }));
+  fs.writeFileSync(path.join(otherCase, 'util.ts'), 'export const value = 1;\n');
+  assert.ok(await watchedReadSignals(repository, [], syncRead, path.join(otherCase, 'util.ts')), 'an existing file');
 });
 
 test("a package beside Loadwise's own in its install does not count as Loadwise's", async (context) => {

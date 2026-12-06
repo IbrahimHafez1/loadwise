@@ -107,24 +107,31 @@ function isOutsideFolder(argument: unknown, roots: () => Roots): boolean {
 }
 
 function isOutside(file: string, roots: () => Roots): boolean {
-  const resolved = resolvedPath(path.resolve(file));
+  // `path.resolve` would drop a `..` by its text, while POSIX follows a link before the `..` that comes after it.
+  const absolute = path.isAbsolute(file) ? file : `${process.cwd()}${path.sep}${file}`;
+  const resolved = resolvedPath(absolute);
   if (resolved === undefined) return true;
   const watched = roots();
   if (isPathInsideOrEqual(watched.topLevel, resolved) || isLoadwiseInstall(resolved, watched)) return false;
   return !keyedInstall(resolved, watched) && !watched.keyedFiles.has(resolved);
 }
 
-// TypeScript probes its own path with the case swapped to learn whether the file system is case-sensitive, so
-// Loadwise's install counts in any letter case. The deepest of Loadwise's packages that holds a path owns it, and a
-// package nested in its node_modules that is not one of Loadwise's own is no part of the install.
+const caseInsensitivePaths = process.platform === 'win32' || process.platform === 'darwin';
+
+// Windows and macOS match a path in any letter case. TypeScript also probes its own path with the case swapped to
+// learn whether the file system is case-sensitive; elsewhere that path does not exist, so a missing path matches in
+// any case too, while an existing file must match exactly. The deepest of Loadwise's packages that holds a path owns
+// it, and a package nested in its node_modules that is not one of Loadwise's own is no part of the install.
 function isLoadwiseInstall(resolved: string, { loadwiseRoot, loadwisePackages }: Roots): boolean {
-  const folded = resolved.toLowerCase();
+  const anyCase = caseInsensitivePaths || !lstatUnwatched(resolved, { throwIfNoEntry: false });
+  const fold = (text: string) => (anyCase ? text.toLowerCase() : text);
+  const target = fold(resolved);
   let owner: string | undefined;
   for (const installed of [loadwiseRoot, ...loadwisePackages]) {
-    const candidate = installed.toLowerCase();
-    if (isPathInsideOrEqual(candidate, folded) && candidate.length > (owner?.length ?? -1)) owner = candidate;
+    const candidate = fold(installed);
+    if (isPathInsideOrEqual(candidate, target) && candidate.length > (owner?.length ?? -1)) owner = candidate;
   }
-  return owner !== undefined && !path.relative(owner, folded).split(path.sep).includes('node_modules');
+  return owner !== undefined && !path.relative(owner, target).split(path.sep).includes('node_modules');
 }
 
 function reportOutsideSource(): void {
