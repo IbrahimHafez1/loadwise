@@ -52,6 +52,24 @@ function catchRepeatsEscapedCall(statement: ReturnStatement) {
 const downstreamRetryReason =
   'The following promise catch repeats this call. Awaiting it here can skip that retry if the local catch recovers.';
 
+function mayRecoverBeforeRetry(statement: ReturnStatement): boolean {
+  for (
+    let child: Node = statement, parent = child.parent;
+    parent && !ts.isFunctionLike(parent);
+    child = parent, parent = parent.parent
+  ) {
+    if (!ts.isTryStatement(parent)) continue;
+    if (parent.finallyBlock) return true;
+    if (child !== parent.tryBlock || !parent.catchClause) continue;
+    // Logging and local declarations before an unconditional throw still let the downstream retry run.
+    const exit = parent.catchClause.block.statements.find(
+      (step) => !ts.isExpressionStatement(step) && !ts.isVariableStatement(step) && !ts.isEmptyStatement(step),
+    );
+    if (!exit || !ts.isThrowStatement(exit)) return true;
+  }
+  return false;
+}
+
 function sameRetryOperand(left: Node, right: Node, checker: CheckerAdapter): boolean {
   if (ts.isIdentifier(left) && ts.isIdentifier(right)) {
     const declaration = checker.getSymbolAtLocation(left)?.declarations?.[0];
@@ -92,7 +110,8 @@ function hasDownstreamRetry(statement: ReturnStatement, checker: CheckerAdapter)
     ts.isCallExpression(returned) &&
     sameRetryOperand(value.expression, returned.expression, checker) &&
     value.arguments.length === returned.arguments.length &&
-    value.arguments.every((arg, index) => sameRetryOperand(arg, returned.arguments[index], checker))
+    value.arguments.every((arg, index) => sameRetryOperand(arg, returned.arguments[index], checker)) &&
+    mayRecoverBeforeRetry(statement)
   );
 }
 

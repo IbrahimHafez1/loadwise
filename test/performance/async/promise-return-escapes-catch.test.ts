@@ -187,9 +187,23 @@ test('a retry in the next promise catch is contextual and keeps its original rej
     'retry.ts': flow('primary'),
     'other.ts': flow('other'),
     'shadowed.ts': flow('primary').replace('.catch(() =>', '.catch((load: (key: string) => Promise<string>) =>'),
+    'rethrow.ts': flow('primary').replace(
+      'catch { return "local fallback"; }',
+      'catch (error) { console.warn(error); throw error; }',
+    ),
+    'outer.ts': flow('primary').replace(
+      'try { return load("primary"); }',
+      'try { try { return load("primary"); } catch (error) { throw error; } }',
+    ),
   });
   const matches = findings.filter((finding) => finding.ruleId === ruleId);
-  assert.equal(matches.length, 3);
+  assert.equal(matches.length, 5);
+  const rethrow = matches.find((finding) => finding.file?.endsWith('rethrow.ts'));
+  assert.equal(rethrow?.contextualReason, undefined);
+  assert.equal(rethrow?.fix?.requiresReview, true);
+  const outer = matches.find((finding) => finding.file?.endsWith('outer.ts'));
+  assert.match(outer?.contextualReason ?? '', /retry/);
+  assert.equal(outer?.fix, undefined);
   const shadowed = matches.find((finding) => finding.file?.endsWith('shadowed.ts'));
   assert.equal(shadowed?.fix?.requiresReview, true);
   const retry = matches.find((finding) => finding.file?.endsWith('retry.ts'));
