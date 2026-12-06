@@ -49,7 +49,7 @@ test('selects the nearest compatible project installation, including hoisted dep
     { version: '0.5.1' },
     { version: '0.9.0-beta.1' },
     { version: '0.9.1-rc.1' },
-    { version: '0.10.0' },
+    { version: '0.11.0' },
     { engines: { node: '>999' } },
     { bin: { loadwise: 'missing.js' } },
   ]) {
