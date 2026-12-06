@@ -8,8 +8,6 @@ on:
   schedule:
     - cron: '23 4 * * 1'
   workflow_dispatch:
-  pull_request:
-    paths: [.github/workflows/stress.yml]
 
 permissions:
   contents: read
@@ -50,16 +48,17 @@ jobs:
           # Twice the runner's usual 8 parallel suites, so suites also compete with each other.
           TEST_CONCURRENCY: 16
         run: |
-          # One worker thread per core spins for the whole step, as a busy shared runner would.
+          # One worker thread per core spins for the whole step, as a busy shared runner would. It gets its own stdio:
+          # Node makes an inherited stdout pipe non-blocking, and the step's later writes then fail with EAGAIN.
           node -e "const { Worker } = require('node:worker_threads');
-            for (let core = 0; core < require('node:os').availableParallelism(); core++) new Worker('for (;;);', { eval: true });" &
+            for (let core = 0; core < require('node:os').availableParallelism(); core++) new Worker('for (;;);', { eval: true });" \
+            < /dev/null > /dev/null 2>&1 &
           load=$!
           trap 'kill "$load" 2> /dev/null || true' EXIT
           status=0
           exit_codes=''
           for run in $(seq "$REPEATS"); do
-            # A file, not a pipe to tee: a tested tool can make the shared stdout non-blocking, and a pipe that a loaded
-            # tee drains slowly then fails the runner's writes with EAGAIN, which ended runs without any output.
+            # A file, not the step's pipe: a tested tool can also leave a shared pipe non-blocking.
             node dist/scripts/run-tests.js --ci-shard="$SHARD/4" --test-concurrency="$TEST_CONCURRENCY" \
               > "$RUNNER_TEMP/stress-$run.log" 2>&1 || exit_codes+=" $?"
             cat "$RUNNER_TEMP/stress-$run.log"
