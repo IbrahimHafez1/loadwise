@@ -57,7 +57,9 @@ export const REVIEWERS = [
   {
     id: 'qodo',
     name: 'Qodo',
-    enabled: true,
+    // Qodo's free open-source plan reviews only repositories with 200 or more stars, and the paid app paused its
+    // reviews. Set to true once the repository qualifies.
+    enabled: false,
     trigger: { kind: 'label', label: 'ai-review:qodo' },
     timeoutMinutes: DEFAULT_TIMEOUT_MINUTES,
     // The free open-source app reviews now; the older login stays so comments it left on earlier PRs still count.
@@ -65,7 +67,7 @@ export const REVIEWERS = [
     reviewCountsAsSuccess: false,
     successComment: /Code Review by Qodo/,
     failureComment:
-      /(usage|rate|quota|credit)s?\W.{0,40}limit|limit.{0,40}(reached|exceeded)|out of (credits|quota)|failed to (generate|run|complete)/i,
+      /(usage|rate|quota|credit)s?\W.{0,40}limit|limit.{0,40}(reached|exceeded)|out of (credits|quota)|failed to (generate|run|complete)|reviews are paused/i,
   },
   {
     id: 'cubic',
