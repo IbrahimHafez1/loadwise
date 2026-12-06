@@ -121,6 +121,8 @@ test('follows local recovery wrappers without crediting other callbacks or rejec
     prelude.replace('private read =', 'read ='),
     prelude.replace('listen() { app', 'listen() { this.read = async () => { throw Error(); }; app'),
     prelude.replace('listen() { app', 'listen() { this["read"] = async () => { throw Error(); }; app'),
+    prelude.replace('listen() { app', 'listen() { Object.assign(this, {read: loadValue}); app'),
+    prelude.replace('listen() { app', 'listen() { const alias: any = this; alias.read = loadValue; app'),
     prelude.replace(
       'listen() { app',
       'listen() { const alias = this; const key = "read"; alias[key] = async () => { throw Error(); }; app',
@@ -136,11 +138,21 @@ test('follows local recovery wrappers without crediting other callbacks or rejec
   ]) {
     assert.equal(checked(unsafe).length, 1, unsafe);
   }
+  assert.equal(
+    checked(prelude.replace('listen() { app', 'listen() { Object.assign(this, {key: "new"}); app')).length,
+    0,
+  );
 });
 
 test('a caught helper leaves independent failure paths in the callback visible', () => {
   const helpers = 'const recover = async () => { try { await load(); } catch { return undefined; } };';
-  for (const work of ['throw Error();', 'return load();', 'try { throw Error(); } catch { await load(); }']) {
+  for (const work of [
+    'throw Error();',
+    'return load();',
+    'return { then() {} };',
+    'return { ok: canThrow() };',
+    'try { throw Error(); } catch { await load(); }',
+  ]) {
     const findings = callbackFindings(helpers + `setTimeout(async () => { await recover(); ${work} });`);
     assert.equal(findings.length, 1);
     assert.equal(findings[0].contextualReason, undefined);
@@ -149,13 +161,21 @@ test('a caught helper leaves independent failure paths in the callback visible',
     callbackFindings(helpers + 'setTimeout(async () => { await recover(); try { throw Error(); } catch {} });'),
     [],
   );
+  assert.deepEqual(
+    callbackFindings(
+      helpers + 'setTimeout(async () => { await recover(); const count = 1; return { ok: true, count }; });',
+    ),
+    [],
+  );
 });
 
 test('offers no wrapping edit for a helper that already handles the rejection', onBundledEngine, (context) => {
   const [finding] = scan(
     context,
     `const recover = () => load().catch(error => { console.error(error); });
-    setTimeout(async () => { await recover(); }, 0);`,
+    setTimeout(async () => {
+      await recover();
+    }, 0);`,
   ).filter((item) => item.ruleId === CALLBACK_RULE);
   assert.match(reasonOf(finding), /handles the awaited rejection/);
   assert.equal(finding.fix, undefined);
@@ -175,6 +195,21 @@ test('a local recovery helper with an untyped return remains contextual', () => 
     [[9, 16]],
   );
   assert.match(reasonOf(findings[0]), /returned value is untyped/);
+});
+
+test('an untyped recovery result remains visible alongside a guarded helper in either order', () => {
+  for (const awaits of ['await guarded(); await declared();', 'await declared(); await guarded();']) {
+    const findings = callbackFindings(`
+      declare function loadUntyped(): Promise<any>;
+      const guarded = () => load().catch(error => console.error(error));
+      async function declared(): Promise<string | undefined> {
+        try { const value = await loadUntyped(); return value; } catch { return undefined; }
+      }
+      setTimeout(async () => { ${awaits} });
+    `);
+    assert.equal(findings.length, 1);
+    assert.match(reasonOf(findings[0]), /returned value is untyped/);
+  }
 });
 
 const unguardedRoute = `app.get('/users', async (req, res) => {
@@ -240,6 +275,9 @@ app.get('/e', async (req, res) => {
 });
 app.get('/f', async (ctx) => {
   ctx.body = await load();
+});
+app.get('/g', async (req, res) => {
+  try { res.json(await load()); } catch { await logFailure(); res.status(500).end(); }
 });
 `,
   );

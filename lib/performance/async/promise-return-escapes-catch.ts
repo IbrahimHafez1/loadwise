@@ -1,5 +1,6 @@
 import { ts, isDefaultLibrary } from '../engine/compiler.js';
 import { enclosingFunction, isAsyncFunction } from '../../shared/analysis/ast-helpers.js';
+import { outermostExpression, unwrapExpression } from '../../shared/analysis/ast-semantics.js';
 import type { CallExpression, CatchClause, Node, ReturnStatement } from 'typescript';
 import type { CheckerAdapter, PerformanceRuleContext, TypeAdapter } from '../../shared/types.js';
 
@@ -71,6 +72,14 @@ function mayRecoverBeforeRetry(statement: ReturnStatement): boolean {
 }
 
 function sameRetryOperand(left: Node, right: Node, checker: CheckerAdapter): boolean {
+  left = unwrapExpression(left);
+  right = unwrapExpression(right);
+  if (left.kind === ts.SyntaxKind.ThisKeyword && right.kind === ts.SyntaxKind.ThisKeyword) {
+    // Only sibling arrow callbacks inherit the same receiver from their enclosing scope.
+    const first = enclosingFunction(left);
+    const retry = enclosingFunction(right);
+    return !!first && ts.isArrowFunction(first) && !!retry && ts.isArrowFunction(retry);
+  }
   if (ts.isIdentifier(left) && ts.isIdentifier(right)) {
     const declaration = checker.getSymbolAtLocation(left)?.declarations?.[0];
     return !!declaration && declaration === checker.getSymbolAtLocation(right)?.declarations?.[0];
@@ -78,7 +87,12 @@ function sameRetryOperand(left: Node, right: Node, checker: CheckerAdapter): boo
   if (ts.isPropertyAccessExpression(left) && ts.isPropertyAccessExpression(right)) {
     return left.name.text === right.name.text && sameRetryOperand(left.expression, right.expression, checker);
   }
-  return ts.isLiteralExpression(left) && left.kind === right.kind && left.getText() === right.getText();
+  return (
+    ts.isLiteralExpression(left) &&
+    ts.isLiteralExpression(right) &&
+    left.kind === right.kind &&
+    left.text === right.text
+  );
 }
 
 // Awaiting a returned call inside a .then() callback can turn a rejection into a local recovery,
@@ -86,7 +100,8 @@ function sameRetryOperand(left: Node, right: Node, checker: CheckerAdapter): boo
 function hasDownstreamRetry(statement: ReturnStatement, checker: CheckerAdapter): boolean {
   const value = statement.expression && ts.skipOuterExpressions(statement.expression);
   if (!value || !ts.isCallExpression(value)) return false;
-  const handler = enclosingFunction(statement);
+  const enclosing = enclosingFunction(statement);
+  const handler = enclosing && outermostExpression(enclosing);
   const then = handler?.parent;
   if (
     !then ||
@@ -101,10 +116,11 @@ function hasDownstreamRetry(statement: ReturnStatement, checker: CheckerAdapter)
     return false;
   const catcher = member.parent;
   if (!ts.isCallExpression(catcher) || catcher.expression !== member) return false;
-  const fallback = catcher.arguments[0];
+  const fallback = unwrapExpression(catcher.arguments[0]);
   if (!fallback || !(ts.isArrowFunction(fallback) || ts.isFunctionExpression(fallback))) return false;
   const last = ts.isBlock(fallback.body) ? fallback.body.statements.at(-1) : fallback.body;
-  const returned = last && ts.isReturnStatement(last) ? last.expression : last;
+  const result = unwrapExpression(last && ts.isReturnStatement(last) ? last.expression : last);
+  const returned = result && ts.isAwaitExpression(result) ? unwrapExpression(result.expression) : result;
   return (
     !!returned &&
     ts.isCallExpression(returned) &&

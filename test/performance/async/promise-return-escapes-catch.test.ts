@@ -212,3 +212,26 @@ test('a retry in the next promise catch is contextual and keeps its original rej
   const other = matches.find((finding) => finding.file?.endsWith('other.ts'));
   assert.equal(other?.fix?.requiresReview, true);
 });
+
+test('wrapped retry calls keep the rejection path only when both callbacks share the receiver', (context) => {
+  const source = `class Loader {
+    load(key: string): Promise<string> { return Promise.reject(key); }
+    run() {
+      return Promise.resolve().then((async () => {
+        try { return this.load('primary'); } catch { return 'fallback'; }
+      })).catch((async () => { return (await (this.load("primary"))); }));
+    }
+  }`;
+  const { findings } = scanWithFixes(context, {
+    'shared.ts': source,
+    'other.ts': source.replace('.catch((async () =>', '.catch((async function (this: Loader)'),
+  });
+  const matches = findings.filter((finding) => finding.ruleId === ruleId);
+  assert.equal(matches.length, 2);
+  const shared = matches.find((finding) => finding.file?.endsWith('shared.ts'));
+  assert.match(shared?.contextualReason ?? '', /retry/);
+  assert.equal(shared?.fix, undefined);
+  const other = matches.find((finding) => finding.file?.endsWith('other.ts'));
+  assert.equal(other?.contextualReason, undefined);
+  assert.equal(other?.fix?.requiresReview, true);
+});

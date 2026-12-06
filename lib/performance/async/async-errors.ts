@@ -1,6 +1,11 @@
 import path from 'node:path';
 import { isDefaultLibrary, ts } from '../engine/compiler.js';
-import { isUnshadowedGlobal, symbolOf } from '../../shared/analysis/ast-semantics.js';
+import {
+  constInitializer,
+  isUnshadowedGlobal,
+  staticPropertyName,
+  symbolOf,
+} from '../../shared/analysis/ast-semantics.js';
 import { classifyExecutionContext } from '../../shared/analysis/execution-context.js';
 import { isTempRoot } from '../../shared/project-root.js';
 import { walkNodes } from '../../reliability/walk.js';
@@ -67,11 +72,16 @@ function isAsyncFunctionArgument(node: Node): node is CallbackFunction {
 }
 
 // A catch handles failures in its try block. Its own handler and finally block can still fail.
-function isCaught(awaitNode: Node, owner: Node): boolean {
+function isCaught(awaitNode: Node, owner: Node, acceptRouteCatch = false): boolean {
   // `await promise.catch(handler)` settles even when the promise rejects.
   if (ts.isAwaitExpression(awaitNode) && catchCall(awaitNode.expression)) return true;
   for (let child = awaitNode, parent: Node | undefined = awaitNode.parent; parent && parent !== owner;) {
-    if (ts.isTryStatement(parent) && parent.catchClause && child === parent.tryBlock) return true;
+    if (
+      ts.isTryStatement(parent) &&
+      parent.catchClause &&
+      (child === parent.tryBlock || (acceptRouteCatch && child === parent.catchClause))
+    )
+      return true;
     child = parent;
     parent = parent.parent;
   }
@@ -118,7 +128,7 @@ function isLiteralPrimitive(node: Expression, checker: CheckerAdapter): boolean 
 function isInertArgument(node: Expression, checker: CheckerAdapter): boolean {
   if (isLiteralPrimitive(node, checker)) return true;
   if (!ts.isIdentifier(node)) return false;
-  const declaration = checker.getSymbolAtLocation(node)?.valueDeclaration;
+  const declaration = symbolOf(node, checker)?.valueDeclaration;
   return (
     !!declaration &&
     declaration.getSourceFile() === node.getSourceFile() &&
@@ -138,18 +148,43 @@ function assignedBindings(sourceFile: SourceFile, checker: CheckerAdapter): Weak
   const known = byFile.get(sourceFile);
   if (known) return known;
   const assigned = new WeakSet<SymbolAdapter>();
+  function markMember(receiver: Expression, name: string | undefined): void {
+    let target = ts.skipOuterExpressions(receiver);
+    let type = checker.getTypeAtLocation(target);
+    // A const alias annotated as any can hide the instance type of its initializer.
+    while (type.flags & ts.TypeFlags.Any && ts.isIdentifier(target)) {
+      const initializer = constInitializer(target, checker);
+      if (!initializer || initializer.end > target.pos) break;
+      target = initializer;
+      type = checker.getTypeAtLocation(target);
+    }
+    const symbol = name === undefined ? type.getSymbol() : type.getProperty(name);
+    if (symbol) assigned.add(symbol);
+  }
   walkNodes(sourceFile, (node) => {
     let symbol: SymbolAdapter | undefined;
     if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
       symbol = symbolOf(node, checker);
     } else if (ts.isPropertyAccessExpression(node) && ts.isAssignmentTarget(node)) {
       symbol = checker.getSymbolAtLocation(node.name);
+      if (!symbol) markMember(node.expression, node.name.text);
     } else if (ts.isElementAccessExpression(node) && ts.isAssignmentTarget(node)) {
       const key = ts.skipOuterExpressions(node.argumentExpression);
       const name = ts.isStringLiteralLike(key) ? key.text : checker.getTypeAtLocation(key).value;
-      const receiver = checker.getTypeAtLocation(node.expression);
       // A dynamic key could replace any field on this receiver.
-      symbol = typeof name === 'string' ? receiver.getProperty(name) : receiver.getSymbol();
+      markMember(node.expression, typeof name === 'string' ? name : undefined);
+    } else if (
+      ts.isCallExpression(node) &&
+      ts.isPropertyAccessExpression(node.expression) &&
+      node.expression.name.text === 'assign' &&
+      isUnshadowedGlobal(node.expression.expression, 'Object', checker) &&
+      node.arguments.length > 1
+    ) {
+      const [receiver, ...sources] = node.arguments;
+      for (const source of sources) {
+        if (!ts.isObjectLiteralExpression(source)) markMember(receiver, undefined);
+        else for (const property of source.properties) markMember(receiver, staticPropertyName(property.name));
+      }
     }
     if (symbol) assigned.add(symbol);
   });
@@ -206,7 +241,7 @@ function isDiagnostic(expression: Expression, checker: CheckerAdapter): boolean 
 }
 
 // A plain object with static data properties and no "then" cannot adopt a rejected promise.
-function isDataObject(value: Expression, checker: CheckerAdapter): boolean {
+function isDataObject(value: Expression, checker: CheckerAdapter, inertValuesOnly = false): boolean {
   return (
     ts.isObjectLiteralExpression(value) &&
     value.properties.every(
@@ -215,7 +250,12 @@ function isDataObject(value: Expression, checker: CheckerAdapter): boolean {
         (ts.isIdentifier(property.name) || ts.isStringLiteralLike(property.name)) &&
         property.name.text !== 'then' &&
         property.name.text !== '__proto__' &&
-        !startsAsyncWork(property, checker),
+        (inertValuesOnly
+          ? isInertArgument(
+              ts.isPropertyAssignment(property) ? ts.skipOuterExpressions(property.initializer) : property.name,
+              checker,
+            )
+          : !startsAsyncWork(property, checker)),
     )
   );
 }
@@ -344,11 +384,12 @@ function callbackAwaitContainment(fn: CallbackFunction, checker?: CheckerAdapter
     if (found === 'unproven' || (node !== fn && ts.isFunctionLike(node))) return;
     if (checker && (ts.isThrowStatement(node) || (ts.isReturnStatement(node) && node.expression))) exits.push(node);
     const awaits = ts.isAwaitExpression(node) || (ts.isForOfStatement(node) && node.awaitModifier);
-    if (awaits && !isCaught(node, fn)) {
+    // The route rule deliberately credits an explicit error handler; callback helpers need stricter containment.
+    if (awaits && !isCaught(node, fn, !checker)) {
       const containment =
         checker && ts.isAwaitExpression(node) ? localHelperContainment(node.expression, checker) : 'unproven';
       sawHelper = true;
-      if (containment === 'unproven' || (containment !== 'contained' && found === 'contained')) found = containment;
+      if (containment === 'unproven' || containment === 'declared' || found === 'contained') found = containment;
     }
     ts.forEachChild(node, visit);
   }
@@ -357,14 +398,16 @@ function callbackAwaitContainment(fn: CallbackFunction, checker?: CheckerAdapter
   if (
     checker &&
     sawHelper &&
-    exits.some((exit) =>
-      ts.isThrowStatement(exit)
-        ? !isCaught(exit, fn)
-        : ts.isReturnStatement(exit) &&
-          exit.expression &&
-          !ts.isAwaitExpression(ts.skipOuterExpressions(exit.expression)) &&
-          !primitiveReturn(checker.getTypeAtLocation(exit.expression)),
-    )
+    exits.some((exit) => {
+      if (ts.isThrowStatement(exit)) return !isCaught(exit, fn);
+      if (!ts.isReturnStatement(exit) || !exit.expression) return false;
+      const value = ts.skipOuterExpressions(exit.expression);
+      return (
+        !ts.isAwaitExpression(value) &&
+        !primitiveReturn(checker.getTypeAtLocation(value)) &&
+        !isDataObject(value, checker, true)
+      );
+    })
   )
     return 'unproven';
   return found;
@@ -514,10 +557,7 @@ function checkCallback(node: CallExpression, context: PerformanceRuleContext): v
         : containment === 'guarded'
           ? 'The local helper handles the awaited rejection. Check argument evaluation, recovery code, and remaining callback work for independent failures.'
           : undefined;
-    const message =
-      containment === 'guarded'
-        ? 'The awaited helper catches rejections from the operation. An unhandled rejection here would need a separate failure path.'
-        : CALLBACK_MESSAGE;
+    const message = containment === 'guarded' ? GUARDED_CALLBACK_MESSAGE : CALLBACK_MESSAGE;
     context.report(argument, CALLBACK_RULE, message, helperReason ?? testReason);
   }
 }
