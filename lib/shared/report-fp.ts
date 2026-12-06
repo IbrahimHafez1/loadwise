@@ -12,7 +12,7 @@ interface FpIssueOptions {
   note?: string;
 }
 
-const fpRepoIssuesUrl = 'https://github.com/IbrahimHafez1/loadwise/issues/new';
+const fpRepoIssuesUrl = 'https://github.com/loadwise-dev/loadwise/issues/new';
 const fpUsage =
   'Usage: loadwise report-fp --rule <rule-id> [--command "<cmd>"] [--expected "<text>"] [--note "<generic reason>"] [--open]';
 

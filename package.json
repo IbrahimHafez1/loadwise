@@ -9,10 +9,10 @@
   "author": "Ibrahim Hafez",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/IbrahimHafez1/loadwise.git"
+    "url": "git+https://github.com/loadwise-dev/loadwise.git"
   },
   "bugs": {
-    "url": "https://github.com/IbrahimHafez1/loadwise/issues"
+    "url": "https://github.com/loadwise-dev/loadwise/issues"
   },
   "homepage": "https://loadwise.mintlify.app/",
   "funding": {

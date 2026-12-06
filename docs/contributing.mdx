@@ -5,7 +5,7 @@ description: "Develop, test, benchmark and release Loadwise."
 
 Thanks for your interest in contributing to Loadwise.
 
-This project follows the [Code of Conduct](https://github.com/IbrahimHafez1/loadwise/blob/main/CODE_OF_CONDUCT.md). By participating, you agree to uphold it.
+This project follows the [Code of Conduct](https://github.com/loadwise-dev/loadwise/blob/main/CODE_OF_CONDUCT.md). By participating, you agree to uphold it.
 
 ## Prerequisites
 
@@ -44,9 +44,9 @@ Open this repository folder as a trusted workspace in VS Code or Grok Build (for
 
 To scan Loadwise itself, run `node dist/bin/loadwise.js check --config scripts/self-scan/loadwise.config.json`. That config excludes vendored files, tests, examples and benchmark workloads so they keep their intended behavior. `node dist/bin/loadwise.js perf -p examples` scans the bundled examples.
 
-Baseline fingerprints come from the text of each finding's line, so a refactor that rewrites a baselined line moves its fingerprint. Only in that case, run `npm run selfscan:baseline` to rewrite `scripts/self-scan/loadwise-baseline.json`. Never use it to hide a new finding; fix the code instead. [scripts/self-scan/README.md](https://github.com/IbrahimHafez1/loadwise/blob/main/scripts/self-scan/README.md) records the current baseline audit.
+Baseline fingerprints come from the text of each finding's line, so a refactor that rewrites a baselined line moves its fingerprint. Only in that case, run `npm run selfscan:baseline` to rewrite `scripts/self-scan/loadwise-baseline.json`. Never use it to hide a new finding; fix the code instead. [scripts/self-scan/README.md](https://github.com/loadwise-dev/loadwise/blob/main/scripts/self-scan/README.md) records the current baseline audit.
 
-Follow the [rule and fix walkthrough](#walkthrough-from-a-rule-to-a-verified-fix) below or use the [rule request form](https://github.com/IbrahimHafez1/loadwise/issues/new?template=rule-request.yml) to propose a rule or edit.
+Follow the [rule and fix walkthrough](#walkthrough-from-a-rule-to-a-verified-fix) below or use the [rule request form](https://github.com/loadwise-dev/loadwise/issues/new?template=rule-request.yml) to propose a rule or edit.
 
 ## Source conventions
 
@@ -69,7 +69,7 @@ The [repository map](/repository-map) lists where the CLI entry points, each che
 
 ## Walkthrough from a rule to a verified fix
 
-`array-repeated-membership` reports repeated `.includes()` searches in a loop or array callback when a `Set` can avoid repeated linear lookup. [Source example](https://github.com/IbrahimHafez1/loadwise/blob/main/examples/slow.ts) · [Canonical rule page](/rules/performance/array-repeated-membership)
+`array-repeated-membership` reports repeated `.includes()` searches in a loop or array callback when a `Set` can avoid repeated linear lookup. [Source example](https://github.com/loadwise-dev/loadwise/blob/main/examples/slow.ts) · [Canonical rule page](/rules/performance/array-repeated-membership)
 
 ```sh
 npm run build
@@ -84,13 +84,13 @@ const allowedSet = new Set(allowed);
 const visible = orders.filter((order) => allowedSet.has(order.customerId));
 ```
 
-For this performance rule, the detector reports through the shared rule context, the performance rule registry declares the ID and metadata, and the editor's performance-example registry provides the before-and-after guidance. Other checkers have their own registries. [Detector](https://github.com/IbrahimHafez1/loadwise/blob/main/lib/performance/collections/collection-lookups.ts) · [Rule IDs](https://github.com/IbrahimHafez1/loadwise/blob/main/lib/performance/rule-ids.ts) · [Editor examples](https://github.com/IbrahimHafez1/loadwise/blob/main/lib/editor/performance-examples.ts)
+For this performance rule, the detector reports through the shared rule context, the performance rule registry declares the ID and metadata, and the editor's performance-example registry provides the before-and-after guidance. Other checkers have their own registries. [Detector](https://github.com/loadwise-dev/loadwise/blob/main/lib/performance/collections/collection-lookups.ts) · [Rule IDs](https://github.com/loadwise-dev/loadwise/blob/main/lib/performance/rule-ids.ts) · [Editor examples](https://github.com/loadwise-dev/loadwise/blob/main/lib/editor/performance-examples.ts)
 
-The performance fix registry maps that same ID to the membership builder. Test a detected case, a nearby safe case, and a finding that must stay manual. For example, rebuilding the lookup can be necessary when the input array changes between calls. Mark a proposed edit `requiresReview` when a maintainer must confirm a behavioral assumption. [Fix registry](https://github.com/IbrahimHafez1/loadwise/blob/main/lib/performance/site-fixes/collections.ts) · [Membership builder](https://github.com/IbrahimHafez1/loadwise/blob/main/lib/performance/site-fixes/collection-membership.ts)
+The performance fix registry maps that same ID to the membership builder. Test a detected case, a nearby safe case, and a finding that must stay manual. For example, rebuilding the lookup can be necessary when the input array changes between calls. Mark a proposed edit `requiresReview` when a maintainer must confirm a behavioral assumption. [Fix registry](https://github.com/loadwise-dev/loadwise/blob/main/lib/performance/site-fixes/collections.ts) · [Membership builder](https://github.com/loadwise-dev/loadwise/blob/main/lib/performance/site-fixes/collection-membership.ts)
 
-The positive and safe cases are inline source strings in [accuracy-collections.test.ts](https://github.com/IbrahimHafez1/loadwise/blob/main/test/performance/accuracy-collections.test.ts), and the fix cases are in [site-fixes-collections.test.ts](https://github.com/IbrahimHafez1/loadwise/blob/main/test/performance/site-fixes-collections.test.ts). The recall case [`perf-array-repeated-membership`](https://github.com/IbrahimHafez1/loadwise/tree/main/bench/recall/cases/perf-array-repeated-membership) is a small Express handler; `bench/recall/manifest.json` requires the rule at `index.js:12`.
+The positive and safe cases are inline source strings in [accuracy-collections.test.ts](https://github.com/loadwise-dev/loadwise/blob/main/test/performance/accuracy-collections.test.ts), and the fix cases are in [site-fixes-collections.test.ts](https://github.com/loadwise-dev/loadwise/blob/main/test/performance/site-fixes-collections.test.ts). The recall case [`perf-array-repeated-membership`](https://github.com/loadwise-dev/loadwise/tree/main/bench/recall/cases/perf-array-repeated-membership) is a small Express handler; `bench/recall/manifest.json` requires the rule at `index.js:12`.
 
-When changing a generated edit, use the shared `verifyFix` helper to exercise a real checker and recheck the edited fixture. Add behavior assertions for decisions the static scan cannot verify. The checker-specific verification suites show how to supply the correct pillar, policy and fixtures. [Verification helper](https://github.com/IbrahimHafez1/loadwise/blob/main/test/shared/fix-verification.ts) · [Performance fixtures](https://github.com/IbrahimHafez1/loadwise/blob/main/test/shared/fix-verification-performance.test.ts)
+When changing a generated edit, use the shared `verifyFix` helper to exercise a real checker and recheck the edited fixture. Add behavior assertions for decisions the static scan cannot verify. The checker-specific verification suites show how to supply the correct pillar, policy and fixtures. [Verification helper](https://github.com/loadwise-dev/loadwise/blob/main/test/shared/fix-verification.ts) · [Performance fixtures](https://github.com/loadwise-dev/loadwise/blob/main/test/shared/fix-verification-performance.test.ts)
 
 ### Validate one rule
 
@@ -146,13 +146,13 @@ For everyday development, use the focused regression tests above and run `npm ru
 
 The public rule scorecard is a snapshot. `npm run bench:scorecard` renders it from saved scores and labels without scanning repositories. Refresh it when publishing new accuracy measurements. Read precision and recall alongside the sample counts and known misses.
 
-The corpus expects pinned checkouts from `bench/corpus/manifest.json` under `../loadwise-corpus/<name>`; pass `--corpus <dir>` when they live elsewhere. Check the run's skipped-project list before interpreting results. The corpus run also prints the wall time of each repository and checker scan (`timings` with `--json`); add `--concurrency 1` when comparing them. The existing precision floor is 80% for default-level rules with at least ten reported findings, subject to the recorded exceptions. See [PERFORMANCE.md](https://github.com/IbrahimHafez1/loadwise/blob/main/PERFORMANCE.md) for the timing methodology.
+The corpus expects pinned checkouts from `bench/corpus/manifest.json` under `../loadwise-corpus/<name>`; pass `--corpus <dir>` when they live elsewhere. Check the run's skipped-project list before interpreting results. The corpus run also prints the wall time of each repository and checker scan (`timings` with `--json`); add `--concurrency 1` when comparing them. The existing precision floor is 80% for default-level rules with at least ten reported findings, subject to the recorded exceptions. See [PERFORMANCE.md](https://github.com/loadwise-dev/loadwise/blob/main/PERFORMANCE.md) for the timing methodology.
 
 `npm run bench:parity` with no arguments scans every corpus checkout. A project whose scan skipped files it cannot parse is still compared, and both engines must skip the same files.
 
 `npm run bench:fix-sweep` copies the tracked files of each pinned checkout to a temporary directory, so the checkout is never edited. It scans the copy with `loadwise check`, applies `loadwise fix --all` and scans again. Each changed file is type-checked against its original text with the nearest `tsconfig.json` or `jsconfig.json`, and files without one are listed as not type-checked. The report lists applied fixes per rule, review-marked and refused fixes, and each new type error with its `file:line` and the rule whose hunk touched that line. A fix whose own finding is still reported afterwards is listed as `still reported after its fix`. It exits 1 when a fix adds a type error or a finding, and 2 when a repository cannot be swept. Each checker is fixed in its own run, so one checker that cannot run leaves the others' fixes in the report. Add `--no-verify-types` to bypass the fix command's own type check and surface edits it would refuse, and `--keep` to inspect the fixed copies. The corpus checkouts have no installed dependencies, so errors that need package types are out of reach.
 
-The **scanner benchmark trends** workflow runs the scanner, security, trace and pattern benchmarks weekly on main and on manual dispatch, and compares each run with the previous successful one on the same branch. Two measurement notes record decisions that are not repeated in CI: [bench/maintainability-syntax.md](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/maintainability-syntax.md) covers the native syntax pilot for the maintainability scanner, and [bench/ci-apple-silicon.md](https://github.com/IbrahimHafez1/loadwise/blob/main/bench/ci-apple-silicon.md) covers the macOS jobs in full CI.
+The **scanner benchmark trends** workflow runs the scanner, security, trace and pattern benchmarks weekly on main and on manual dispatch, and compares each run with the previous successful one on the same branch. Two measurement notes record decisions that are not repeated in CI: [bench/maintainability-syntax.md](https://github.com/loadwise-dev/loadwise/blob/main/bench/maintainability-syntax.md) covers the native syntax pilot for the maintainability scanner, and [bench/ci-apple-silicon.md](https://github.com/loadwise-dev/loadwise/blob/main/bench/ci-apple-silicon.md) covers the macOS jobs in full CI.
 
 To repeat the optional six-package ORM declaration integration, run the commands below. The fixture typechecks the application, compares exact diagnostic locations and checks that clean controls stay quiet.
 
@@ -190,7 +190,7 @@ When moving a published rule page, keep a one-link Markdown alias at its old Git
 
 ## Before Opening a Pull Request
 
-For a new rule or a large change, open an issue first so we can agree on the approach. Small fixes can go straight to a pull request. Report a vulnerability in Loadwise privately as [SECURITY.md](https://github.com/IbrahimHafez1/loadwise/blob/main/SECURITY.md) describes, not in an issue.
+For a new rule or a large change, open an issue first so we can agree on the approach. Small fixes can go straight to a pull request. Report a vulnerability in Loadwise privately as [SECURITY.md](https://github.com/loadwise-dev/loadwise/blob/main/SECURITY.md) describes, not in an issue.
 
 Run the full verification suite from the repository root:
 
@@ -207,7 +207,7 @@ npm run bench:recall
 - For an autofix, use the CLI to apply the edit and rescan the file. Check that the finding clears, compare the original and fixed behavior on representative inputs and edge cases, and verify that a second fix leaves the file byte-for-byte identical.
 - Insert a new rule id in sorted position in every rule registry list (`test/shared/registry-order.test.ts` enforces this), so parallel rule pull requests do not conflict.
 - Keep commits small and focused: one logical change per commit (a rule, a fix, a refactor, a docs update), with its tests in the same commit, and a [Conventional Commits](https://www.conventionalcommits.org/) message such as `fix(rel): ...` or `feat(a11y): ...`. Don't mix unrelated changes, formatting sweeps or dependency updates into a feature commit. Each commit should build and pass its tests.
-- Add a changelog fragment instead of editing `CHANGELOG.md`: one file `changes/<short-kebab-slug>.md` with `section: Added|Changed|Deprecated|Removed|Fixed|Security` in its frontmatter and the entry text as the body, written like a `CHANGELOG.md` bullet without the leading `- `. [changes/README.md](https://github.com/IbrahimHafez1/loadwise/blob/main/changes/README.md) has an example. This keeps open pull requests from conflicting over the same lines.
+- Add a changelog fragment instead of editing `CHANGELOG.md`: one file `changes/<short-kebab-slug>.md` with `section: Added|Changed|Deprecated|Removed|Fixed|Security` in its frontmatter and the entry text as the body, written like a `CHANGELOG.md` bullet without the leading `- `. [changes/README.md](https://github.com/loadwise-dev/loadwise/blob/main/changes/README.md) has an example. This keeps open pull requests from conflicting over the same lines.
 - Do not commit built `.js` / `.cjs` artifacts or `.tgz` archives (they are gitignored).
 
 ## Continuous integration
@@ -251,7 +251,7 @@ Loadwise is precision-first: a false alarm costs more than a missed detection. T
 
 ### Signing an older release
 
-A release published before signing existed has no `loadwise-<version>.sigstore.json` asset. Once per such release, run the **sign published release** workflow manually with `release-tag`. It checks every VSIX against the digest GitHub recorded and the npm tarball against the registry integrity, signs them with a custom predicate (not build provenance, since this workflow did not build them), and uploads the bundle. It stops without changes when the bundle already exists. [Verifying release signatures](https://github.com/IbrahimHafez1/loadwise/blob/main/docs/release-signatures.md)
+A release published before signing existed has no `loadwise-<version>.sigstore.json` asset. Once per such release, run the **sign published release** workflow manually with `release-tag`. It checks every VSIX against the digest GitHub recorded and the npm tarball against the registry integrity, signs them with a custom predicate (not build provenance, since this workflow did not build them), and uploads the bundle. It stops without changes when the bundle already exists. [Verifying release signatures](https://github.com/loadwise-dev/loadwise/blob/main/docs/release-signatures.md)
 
 ### Editor registry preflight
 
@@ -276,4 +276,4 @@ Catalog install and update still require a live check in compatible editors. In 
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the [Apache License 2.0](https://github.com/IbrahimHafez1/loadwise/blob/main/LICENSE).
+By contributing, you agree that your contributions will be licensed under the [Apache License 2.0](https://github.com/loadwise-dev/loadwise/blob/main/LICENSE).

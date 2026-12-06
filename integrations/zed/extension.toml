@@ -4,7 +4,7 @@ version = "0.2.0"
 schema_version = 1
 authors = ["Ibrahim Hafez"]
 description = "Loadwise diagnostics and code actions from the Loadwise language server installed for your project or user"
-repository = "https://github.com/IbrahimHafez1/loadwise"
+repository = "https://github.com/loadwise-dev/loadwise"
 
 [language_servers.loadwise]
 name = "Loadwise"

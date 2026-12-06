@@ -152,8 +152,8 @@ test('setup downloads exactly the matching official asset and verifies its relea
   const target = process.platform + (process.arch === 'arm64' ? '-x64' : '-arm64');
   const name = vsixFilename(version, target);
   const tag = 'v' + version;
-  const metadataUrl = 'https://api.github.com/repos/IbrahimHafez1/loadwise/releases/tags/' + tag;
-  const downloadUrl = `https://github.com/IbrahimHafez1/loadwise/releases/download/${tag}/${name}`;
+  const metadataUrl = 'https://api.github.com/repos/loadwise-dev/loadwise/releases/tags/' + tag;
+  const downloadUrl = `https://github.com/loadwise-dev/loadwise/releases/download/${tag}/${name}`;
   const digest = 'sha256:' + createHash('sha256').update(bytes).digest('hex');
   const asset = { name, size: bytes.length, digest };
   const metadata = { tag_name: tag, assets: [asset] };
@@ -198,7 +198,7 @@ test('VSIX metadata failures explain pending releases, missing assets and rate l
   const destination = path.join(root, 'pending.vsix');
   const version = '0.7.0';
   const target = 'linux-arm64';
-  const reloadPage = /https:\/\/github\.com\/IbrahimHafez1\/loadwise\/releases\/tag\/v0\.7\.0/;
+  const reloadPage = /https:\/\/github\.com\/loadwise-dev\/loadwise\/releases\/tag\/v0\.7\.0/;
   const cases: { response: Response; expected: RegExp; releasePage: boolean }[] = [
     { response: new Response(null, { status: 404 }), expected: /v0\.7\.0.*after publication/, releasePage: true },
     {
@@ -265,7 +265,7 @@ test('VSIX asset failures distinguish rate limits from ordinary download errors'
   const version = '0.7.0';
   const target = 'linux-arm64';
   const name = vsixFilename(version, target);
-  const releasePage = /https:\/\/github\.com\/IbrahimHafez1\/loadwise\/releases\/tag\/v0\.7\.0/;
+  const releasePage = /https:\/\/github\.com\/loadwise-dev\/loadwise\/releases\/tag\/v0\.7\.0/;
   const metadata = { tag_name: 'v0.7.0', assets: [{ name, size: 1, digest: 'sha256:' + '0'.repeat(64) }] };
   const cases = [
     {

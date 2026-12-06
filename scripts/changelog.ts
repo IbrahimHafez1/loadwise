@@ -20,7 +20,7 @@ const RELEASE_LINKS_START = '<!-- loadwise:release-links:start -->';
 const RELEASE_LINKS_END = '<!-- loadwise:release-links:end -->';
 const RELEASE_HEADING = /^## \[([0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?)\]/gm;
 const RELEASE_REFERENCE = /^\[([0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?)\]: /gm;
-const RELEASE_REPOSITORY = 'https://github.com/IbrahimHafez1/loadwise';
+const RELEASE_REPOSITORY = 'https://github.com/loadwise-dev/loadwise';
 const RELEASE_VERSION = /^[0-9]+\.[0-9]+\.[0-9]+(?:-[\w.-]+)?$/;
 
 interface Fragment {

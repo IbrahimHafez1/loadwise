@@ -6,4 +6,4 @@ Open a trusted local project folder or multi-root workspace to start scanning. T
 
 If you previously registered Loadwise with a generic LSP client, remove that client's Loadwise server entry and reload the window to avoid duplicate diagnostics.
 
-[Installation, editor settings, and troubleshooting](https://loadwise.mintlify.app/editor) · [Loadwise project](https://github.com/IbrahimHafez1/loadwise)
+[Installation, editor settings, and troubleshooting](https://loadwise.mintlify.app/editor) · [Loadwise project](https://github.com/loadwise-dev/loadwise)
