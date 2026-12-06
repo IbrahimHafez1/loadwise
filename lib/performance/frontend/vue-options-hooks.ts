@@ -1,0 +1,117 @@
+// Vue Options API hooks for vue-watch-missing-cleanup: which `mounted` and teardown hooks are in effect after spreads,
+// what each teardown runs, and whether it may release a resource that `mounted` started.
+import { ts } from '../engine/compiler.js';
+import { constInitializer, symbolOf } from '../../shared/analysis/ast-semantics.js';
+import { propertyName } from '../schema/ts-helpers.js';
+import { calleeName, walkAll } from './frontend-helpers.js';
+import type { Identifier, Node, ObjectLiteralElementLike, ObjectLiteralExpression, SpreadAssignment } from 'typescript';
+import type { CheckerAdapter } from '../../shared/types.js';
+
+const VUE_OPTIONS_TEARDOWN_HOOKS = new Set(['beforeUnmount', 'unmounted', 'beforeDestroy', 'destroyed']);
+
+function optionsHookBody(property: ObjectLiteralElementLike): Node | undefined {
+  if (ts.isMethodDeclaration(property)) return property.body;
+  if (!ts.isPropertyAssignment(property)) return;
+  const value = ts.skipOuterExpressions(property.initializer);
+  return ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? value.body : undefined;
+}
+
+// A computed key may name any hook, so it leaves the options unknown.
+function addOption(effective: Map<string, ObjectLiteralElementLike>, property: ObjectLiteralElementLike): boolean {
+  const name = propertyName(property);
+  if (name !== undefined) effective.set(name, property);
+  return name !== undefined;
+}
+
+// Each spread object's answer, so a file with many components spreading the same object is walked once per object.
+const onlySpreadBySymbol = new WeakMap<object, boolean>();
+
+// True when the file uses the object `name` holds only by spreading it, so no write can add or remove a hook first.
+function onlySpread(name: Identifier, checker: CheckerAdapter): boolean {
+  const symbol = symbolOf(name, checker);
+  if (!symbol) return false;
+  const known = onlySpreadBySymbol.get(symbol);
+  if (known !== undefined) return known;
+  let other = false;
+  walkAll(name.getSourceFile(), (node: Node) => {
+    if (other || !ts.isIdentifier(node) || node.text !== name.text || symbolOf(node, checker) !== symbol) return;
+    const parent = node.parent;
+    other = !ts.isSpreadAssignment(parent) && !(ts.isVariableDeclaration(parent) && parent.name === node);
+  });
+  onlySpreadBySymbol.set(symbol, !other);
+  return !other;
+}
+
+// The properties a spread adds: those of a local `const` object literal the file only spreads. Any other spread may
+// supply or replace any hook, so its properties are unknown.
+function spreadProperties(
+  spread: SpreadAssignment,
+  checker: CheckerAdapter,
+): readonly ObjectLiteralElementLike[] | undefined {
+  const expression = ts.skipOuterExpressions(spread.expression);
+  if (ts.isIdentifier(expression) && !onlySpread(expression, checker)) return;
+  const source = ts.isIdentifier(expression) ? constInitializer(expression, checker) : expression;
+  if (!source || !ts.isObjectLiteralExpression(source) || source.properties.some(ts.isSpreadAssignment)) return;
+  return source.properties;
+}
+
+// The option properties in effect, later keys replacing earlier ones, or undefined when a spread or computed key
+// leaves them unknown.
+function effectiveOptions(
+  options: ObjectLiteralExpression,
+  checker: CheckerAdapter,
+): Map<string, ObjectLiteralElementLike> | undefined {
+  const effective = new Map<string, ObjectLiteralElementLike>();
+  for (const property of options.properties) {
+    const added = ts.isSpreadAssignment(property) ? spreadProperties(property, checker) : [property];
+    if (!added?.every((item) => addOption(effective, item))) return;
+  }
+  return effective;
+}
+
+// The body of a teardown hook, or 'unknown' when it is a value whose function cannot be read here, such as an imported
+// `beforeUnmount: cleanup` or a factory call.
+function teardownBody(property: ObjectLiteralElementLike, checker: CheckerAdapter): Node | 'unknown' {
+  const inline = optionsHookBody(property);
+  if (inline) return inline;
+  const reference = ts.isShorthandPropertyAssignment(property)
+    ? property.name
+    : ts.isPropertyAssignment(property)
+      ? ts.skipOuterExpressions(property.initializer)
+      : undefined;
+  if (!reference || !ts.isIdentifier(reference)) return 'unknown';
+  const declaration = symbolOf(reference, checker)?.declarations?.[0];
+  if (declaration && ts.isFunctionDeclaration(declaration) && declaration.body) return declaration.body;
+  const initializer = constInitializer(reference, checker);
+  return initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))
+    ? initializer.body
+    : 'unknown';
+}
+
+const VUE_RELEASE_METHODS = new Set(['clearInterval', 'removeEventListener', 'close', 'disconnect', 'unsubscribe']);
+
+// A teardown may release the resource when it calls that release or any helper whose effect is not known
+// (`this.stopPolling()`); one that only releases other kinds of resource, or calls nothing, leaves it running.
+function teardownMayRelease(teardown: Node | 'unknown', release: string): boolean {
+  if (teardown === 'unknown') return true;
+  let mayRelease = false;
+  walkAll(teardown, (node: Node) => {
+    if (!ts.isCallExpression(node)) return;
+    const name = calleeName(node);
+    mayRelease ||= name === release || name === undefined || !VUE_RELEASE_METHODS.has(name);
+  });
+  return mayRelease;
+}
+
+// The bodies of the teardown hooks in effect.
+function teardownBodies(
+  effective: Map<string, ObjectLiteralElementLike>,
+  checker: CheckerAdapter,
+): (Node | 'unknown')[] {
+  return [...VUE_OPTIONS_TEARDOWN_HOOKS].flatMap((hook) => {
+    const property = effective.get(hook);
+    return property ? [teardownBody(property, checker)] : [];
+  });
+}
+
+export { effectiveOptions, optionsHookBody, teardownBodies, teardownMayRelease };

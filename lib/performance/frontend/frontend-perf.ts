@@ -27,6 +27,7 @@ import {
 } from './frontend-render-perf.js';
 import { checkTemplateMethodCalls } from './angular-template-calls.js';
 import { checkJsxElement } from './jsx-element-perf.js';
+import { effectiveOptions, optionsHookBody, teardownBodies, teardownMayRelease } from './vue-options-hooks.js';
 import { checkNavigationWithoutLink } from './seo/navigation-without-link.js';
 import { returnedExpressions, unmanagedSubscription } from './rxjs-subscriptions.js';
 import {
@@ -59,7 +60,6 @@ import type {
   JsxTagNameExpression,
   Node,
   NewExpression,
-  ObjectLiteralElementLike,
   ObjectLiteralExpression,
   SourceFile,
 } from 'typescript';
@@ -476,8 +476,8 @@ function scopeRegistersUnmount(scope: Node | undefined, checker: CheckerAdapter)
   return registers;
 }
 
-// The first resource the hook starts and does not release itself, as `clearInterval(timer)` in the same hook does.
-function vueLeakInCallback(callback: Node, checker: CheckerAdapter): Leak | undefined {
+// The resources the hook starts and does not release itself, as `clearInterval(timer)` in the same hook does.
+function vueLeaksInCallback(callback: Node, checker: CheckerAdapter): Leak[] {
   const acquired: { node: Node; leak: Leak }[] = [];
   const calls: CallExpression[] = [];
   walkAll(callback, (node: Node) => {
@@ -485,7 +485,9 @@ function vueLeakInCallback(callback: Node, checker: CheckerAdapter): Leak | unde
     if (leak) acquired.push({ node, leak });
     if (ts.isCallExpression(node)) calls.push(node);
   });
-  return acquired.find(({ node, leak }) => !calls.some((call) => releases(node, leak.release, call, checker)))?.leak;
+  return acquired
+    .filter(({ node, leak }) => !calls.some((call) => releases(node, leak.release, call, checker)))
+    .map(({ leak }) => leak);
 }
 
 function checkVueMounted(call: CallExpression, context: PerformanceRuleContext) {
@@ -493,7 +495,7 @@ function checkVueMounted(call: CallExpression, context: PerformanceRuleContext) 
   if (!callback || !ts.isFunctionLike(callback)) return;
   if (!isVueImport(call.expression, context.checker, 'onMounted')) return;
   if (scopeRegistersUnmount(enclosingScope(call), context.checker)) return;
-  const leak = vueLeakInCallback(callback, context.checker);
+  const [leak] = vueLeaksInCallback(callback, context.checker);
   if (!leak) return;
   context.report(
     call,
@@ -503,34 +505,25 @@ function checkVueMounted(call: CallExpression, context: PerformanceRuleContext) 
   );
 }
 
-const VUE_OPTIONS_TEARDOWN_HOOKS = new Set(['beforeUnmount', 'unmounted', 'beforeDestroy', 'destroyed']);
-
-function optionsHookBody(property: ObjectLiteralElementLike): Node | undefined {
-  if (ts.isMethodDeclaration(property)) return property.body;
-  if (!ts.isPropertyAssignment(property)) return;
-  const value = ts.skipOuterExpressions(property.initializer);
-  return ts.isArrowFunction(value) || ts.isFunctionExpression(value) ? value.body : undefined;
-}
-
 // Options API: `defineComponent({ mounted() { ... } })` with no unmount hook that could release what it started.
 function checkVueOptionsMounted(call: CallExpression, context: PerformanceRuleContext) {
   if (!isVueImport(call.expression, context.checker, 'defineComponent')) return;
   const options = call.arguments[0] && ts.skipOuterExpressions(call.arguments[0]);
   if (!options || !ts.isObjectLiteralExpression(options)) return;
-  const mounted = options.properties.find((property) => propertyName(property) === 'mounted');
+  const effective = effectiveOptions(options, context.checker);
+  const mounted = effective?.get('mounted');
   const body = mounted && optionsHookBody(mounted);
-  if (!mounted || !body) return;
-  const releases = options.properties.some((property) => {
-    const hookBody = VUE_OPTIONS_TEARDOWN_HOOKS.has(propertyName(property) ?? '') && optionsHookBody(property);
-    return hookBody && !(ts.isBlock(hookBody) && hookBody.statements.every(ts.isEmptyStatement));
-  });
-  if (releases) return;
-  const leak = vueLeakInCallback(body, context.checker);
+  // Only a `mounted` written in this call is reported, never one a spread brings in.
+  if (!effective || !mounted || !body || mounted.parent !== options) return;
+  const teardowns = teardownBodies(effective, context.checker);
+  const leak = vueLeaksInCallback(body, context.checker).find(
+    (candidate) => !teardowns.some((teardown) => teardownMayRelease(teardown, candidate.release)),
+  );
   if (!leak) return;
   context.report(
     mounted,
     'vue-watch-missing-cleanup',
-    `\`mounted\` registers \`${leak.label}\` without a \`beforeUnmount\` or \`unmounted\` hook, leaking resources when the Vue component unmounts. Release it in \`beforeUnmount\`.`,
+    `\`mounted\` registers \`${leak.label}\` without a \`beforeUnmount\` or \`unmounted\` hook that releases it, leaking resources when the Vue component unmounts. Release it in \`beforeUnmount\`.`,
     leak.reason,
   );
 }
