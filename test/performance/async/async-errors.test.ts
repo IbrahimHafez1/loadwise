@@ -120,6 +120,15 @@ test('follows local recovery wrappers without crediting other callbacks or rejec
     prelude.replace('Promise<string>;', '{ catch(handler: (error: unknown) => void): Promise<void> };'),
     prelude.replace('private read =', 'read ='),
     prelude.replace('listen() { app', 'listen() { this.read = async () => { throw Error(); }; app'),
+    prelude.replace('listen() { app', 'listen() { this["read"] = async () => { throw Error(); }; app'),
+    prelude.replace(
+      'listen() { app',
+      'listen() { const alias = this; const key = "read"; alias[key] = async () => { throw Error(); }; app',
+    ),
+    prelude.replace(
+      'listen() { app',
+      'listen(key: string) { const alias = this; alias[key] = async () => { throw Error(); }; app',
+    ),
     prelude +
       'class Other { read = loadValue; listen() { app.on("frame", async () => { await this.read("room"); }); } }',
     prelude.replace('await recover(url);', '{ const recover = loadValue; await recover(url); }'),

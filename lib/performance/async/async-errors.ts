@@ -44,7 +44,7 @@ const ROUTE_MESSAGE =
 const CALLBACK_MESSAGE =
   'This async callback is given to an emitter, timer or scheduler that ignores the promise it returns, so a rejection inside it is unhandled and, on Node 15 and later, crashes the process. Wrap the awaits in try/catch and log or handle the error.';
 export const GUARDED_CALLBACK_MESSAGE =
-  'The awaited helper handles the operation�s rejection. Review argument evaluation and recovery code for a separate failure before adding a callback handler.';
+  'The awaited helper handles rejections from the operation. Check the arguments, recovery code, and remaining callback work for a separate failure before adding a handler.';
 const UNKNOWN_EXPRESS_REASON =
   'The Express version could not be read from package.json; Express 5 forwards async rejections to the error middleware, so this only matters on Express 4.';
 
@@ -139,12 +139,18 @@ function assignedBindings(sourceFile: SourceFile, checker: CheckerAdapter): Weak
   if (known) return known;
   const assigned = new WeakSet<SymbolAdapter>();
   walkNodes(sourceFile, (node) => {
-    if (!(ts.isIdentifier(node) || ts.isPropertyAccessExpression(node)) || !ts.isAssignmentTarget(node)) return;
-    const symbol = ts.isIdentifier(node)
-      ? symbolOf(node, checker)
-      : ts.isPropertyAccessExpression(node)
-        ? checker.getSymbolAtLocation(node.name)
-        : undefined;
+    let symbol: SymbolAdapter | undefined;
+    if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
+      symbol = symbolOf(node, checker);
+    } else if (ts.isPropertyAccessExpression(node) && ts.isAssignmentTarget(node)) {
+      symbol = checker.getSymbolAtLocation(node.name);
+    } else if (ts.isElementAccessExpression(node) && ts.isAssignmentTarget(node)) {
+      const key = ts.skipOuterExpressions(node.argumentExpression);
+      const name = ts.isStringLiteralLike(key) ? key.text : checker.getTypeAtLocation(key).value;
+      const receiver = checker.getTypeAtLocation(node.expression);
+      // A dynamic key could replace any field on this receiver.
+      symbol = typeof name === 'string' ? receiver.getProperty(name) : receiver.getSymbol();
+    }
     if (symbol) assigned.add(symbol);
   });
   byFile.set(sourceFile, assigned);
@@ -174,6 +180,8 @@ function stableLocalHelper(call: CallExpression, checker: CheckerAdapter): Local
       assignedBindings(call.getSourceFile(), checker).has(symbol)
     )
       return;
+    const owner = declaration.parent.name && checker.getSymbolAtLocation(declaration.parent.name);
+    if (owner && assignedBindings(call.getSourceFile(), checker).has(owner)) return;
   } else if (!ts.isVariableDeclaration(declaration) || !(declaration.parent.flags & ts.NodeFlags.Const)) return;
   const initializer = declaration.initializer && ts.skipOuterExpressions(declaration.initializer);
   if (initializer && (ts.isArrowFunction(initializer) || ts.isFunctionExpression(initializer))) return initializer;
@@ -504,11 +512,11 @@ function checkCallback(node: CallExpression, context: PerformanceRuleContext): v
       containment === 'declared'
         ? 'The local helper declares a primitive result and catches failures, although a returned value is untyped.'
         : containment === 'guarded'
-          ? 'The local helper handles the awaited rejection. Check argument evaluation and the recovery code for independent failures.'
+          ? 'The local helper handles the awaited rejection. Check argument evaluation, recovery code, and remaining callback work for independent failures.'
           : undefined;
     const message =
       containment === 'guarded'
-        ? 'The awaited helper catches the operation�s rejection. An unhandled rejection here would need a separate failure path.'
+        ? 'The awaited helper catches rejections from the operation. An unhandled rejection here would need a separate failure path.'
         : CALLBACK_MESSAGE;
     context.report(argument, CALLBACK_RULE, message, helperReason ?? testReason);
   }
