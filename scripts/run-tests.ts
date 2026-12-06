@@ -170,11 +170,26 @@ const timingHelperImport = /\bfrom\s*["'][^"'\n]*\/linear-time\.js["']/;
 // allocations from reaching the old generation, whose collections would cost the larger input disproportionately.
 const timingNodeOptions = ['--expose-gc', '--max-semi-space-size=64'];
 
-function splitTimingSuites(files: readonly string[]) {
+const reporterDestination = '--test-reporter-destination';
+
+// A second Node process would rewrite a report file named with --test-reporter-destination, dropping the first
+// process's results, so such a run keeps every suite in one process.
+function writesReportFile(testOptions: readonly string[]): boolean {
+  return testOptions.some((option, index) => {
+    const destination = option.startsWith(`${reporterDestination}=`)
+      ? option.slice(reporterDestination.length + 1)
+      : option === reporterDestination
+        ? testOptions[index + 1]
+        : undefined;
+    return destination !== undefined && destination !== 'stdout' && destination !== 'stderr';
+  });
+}
+
+function splitTimingSuites(files: readonly string[], testOptions: readonly string[]) {
+  const together = { parallel: files, timing: [] };
+  if (writesReportFile(testOptions)) return together;
   // A glob pattern (Windows keeps the compact globs to stay under its command-line limit) cannot be split.
-  if (files.some((file) => !fs.statSync(file, { throwIfNoEntry: false })?.isFile())) {
-    return { parallel: files, timing: [] };
-  }
+  if (files.some((file) => !fs.statSync(file, { throwIfNoEntry: false })?.isFile())) return together;
   const timing = files.filter((file) => timingHelperImport.test(fs.readFileSync(file, 'utf8')));
   return { parallel: files.filter((file) => !timing.includes(file)), timing };
 }
@@ -201,7 +216,7 @@ const selectedTests = explicitFiles.length
     ? discoverUnitTests()
     : discoverTests(Boolean(shardOption) || process.platform !== 'win32');
 const files = shardOption ? ciShard(selectedTests, shardOption) : selectedTests;
-const { parallel, timing } = splitTimingSuites(files);
+const { parallel, timing } = splitTimingSuites(files, options);
 // Node treats an empty file list as automatic discovery, so an empty group is not run.
 const statuses = [
   parallel.length ? runNodeTests([], ['--test-concurrency=8', ...options], parallel) : 0,

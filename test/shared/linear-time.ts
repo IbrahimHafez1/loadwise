@@ -7,18 +7,12 @@ const sizeRatio = 4;
 /** Growth at or above this fails. It sits between the linear and the quadratic expectation. */
 const maxGrowth = 8;
 /**
- * Each measurement repeats the scan until its small input has run this long. On busy CI runners one GC pause or
+ * Each measurement repeats the scan for its small input to run about this long. On busy CI runners one GC pause or
  * descheduled moment made a single 30 ms run of linear code grow 11×; here such a pause is a small part of the total.
  */
 const minimumSmallMilliseconds = 100;
 /** Repetitions stop here, so a scan too fast for the timer to measure still finishes quickly. */
 const maximumRepetitions = 1000;
-/**
- * With this many repetitions or fewer, each run is slow enough to leave much garbage, which would otherwise be
- * collected during the other size's next run and charged to it, so garbage is collected before every run. Faster
- * scans leave little garbage, and collecting before each of their runs would take longer than the scans.
- */
-const collectBeforeEachRunUpTo = 20;
 /** Each round takes this many measurements of both sizes and keeps the fastest total of each. */
 const measurementsPerRound = 3;
 /** A round over the bound is measured again, up to this many rounds. Quadratic work fails every round; noise rarely does. */
@@ -45,20 +39,6 @@ function elapsedMilliseconds(scan: () => void): number {
   return performance.now() - started;
 }
 
-/** How many repetitions make the small input run for `minimumSmallMilliseconds`, up to `maximumRepetitions`. */
-function calibratedRepetitions(small: () => void): number {
-  // The count grows until the runs reach the target. A scanner runs slower until the JIT has optimized it, so the count
-  // is not chosen from those first runs alone, which would leave a fast scan with too few repetitions.
-  let repetitions = 1;
-  for (;;) {
-    let totalMilliseconds = 0;
-    for (let repetition = 0; repetition < repetitions; repetition++) totalMilliseconds += elapsedMilliseconds(small);
-    if (totalMilliseconds >= minimumSmallMilliseconds || repetitions >= maximumRepetitions) return repetitions;
-    const needed = Math.ceil((repetitions * minimumSmallMilliseconds) / totalMilliseconds);
-    repetitions = Math.min(maximumRepetitions, Math.max(2 * repetitions, needed));
-  }
-}
-
 /**
  * Times `repetitions` runs of each size, alternating one small and one full run, so a busy spell on the runner slows
  * both totals alike. Repeating the scan, instead of growing the input, keeps the input sizes the test chose: a larger
@@ -67,14 +47,11 @@ function calibratedRepetitions(small: () => void): number {
 function interleavedTimes(small: () => void, full: () => void, repetitions: number) {
   // Garbage from earlier measurements and other tests is collected here, outside the timed spans.
   collectGarbage();
-  const collectEachRun = repetitions <= collectBeforeEachRunUpTo;
   let smallMilliseconds = 0;
   let fullMilliseconds = 0;
   for (let repetition = 0; repetition < repetitions; repetition++) {
     smallMilliseconds += elapsedMilliseconds(small);
-    if (collectEachRun) collectGarbage();
     fullMilliseconds += elapsedMilliseconds(full);
-    if (collectEachRun) collectGarbage();
   }
   return { smallMilliseconds, fullMilliseconds };
 }
@@ -100,11 +77,23 @@ function fastestTimes(small: () => void, full: () => void, repetitions: number) 
 export function assertLinearTime(scan: (scale: number) => void, label = 'scan'): void {
   const small = () => scan(1 / sizeRatio);
   const full = () => scan(1);
-  const repetitions = calibratedRepetitions(small);
+  let repetitions = 1;
   let times = { smallMilliseconds: 0, fullMilliseconds: 0 };
-  for (let round = 0; round < rounds; round++) {
+  let round = 0;
+  while (round < rounds) {
     times = fastestTimes(small, full, repetitions);
+    // A measurement whose small total is well short of the target is repeated with proportionally more runs, without
+    // counting as a round. The count comes from measured runs, not from the first, slower ones before the JIT has
+    // optimized the scanner, which would leave every measurement short and as exposed to a pause as one run.
+    if (times.smallMilliseconds < minimumSmallMilliseconds / 2 && repetitions < maximumRepetitions) {
+      repetitions = Math.min(
+        maximumRepetitions,
+        Math.ceil((repetitions * minimumSmallMilliseconds) / times.smallMilliseconds),
+      );
+      continue;
+    }
     if (times.fullMilliseconds < times.smallMilliseconds * maxGrowth) return;
+    round++;
   }
   const { smallMilliseconds, fullMilliseconds } = times;
   assert.fail(

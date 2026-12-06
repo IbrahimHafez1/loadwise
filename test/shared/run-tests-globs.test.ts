@@ -148,7 +148,7 @@ test('explicit absolute and relative paths can be combined without the option se
   assert.match(run.stdout, /^# tests 2$/m);
 });
 
-test('suites importing the linear-time helper run after the others with garbage collection exposed', (context) => {
+test('linear-time suites run after the others with GC exposed, in one process when writing a report file', (context) => {
   const { directory, fixtures, runTests } = runnerFixture(context);
   const [timingSuite, ordinarySuite] = fixtures;
   const reportGc = (name: string) =>
@@ -165,6 +165,17 @@ test('suites importing the linear-time helper run after the others with garbage 
   assert.ok(ordinaryAt >= 0 && timingAt > ordinaryAt, run.stdout);
   assert.match(run.stdout.slice(0, timingAt), /^# gc undefined$/m);
   assert.match(run.stdout.slice(ordinaryAt), /^# gc function$/m);
+
+  // A second process would rewrite a report file, so a run that writes one keeps both suites in one process.
+  const report = path.join(directory, 'report.tap');
+  for (const destination of [[`--test-reporter-destination=${report}`], ['--test-reporter-destination', report]]) {
+    const reported = runTests(...destination, '--', timingSuite.file, ordinarySuite.file);
+    assert.ifError(reported.error);
+    assert.equal(reported.status, 0, reported.stderr);
+    const text = fs.readFileSync(report, 'utf8');
+    assert.match(text, new RegExp(`^ok \\d+ - ${ordinarySuite.name}$`, 'm'), destination.join(' '));
+    assert.match(text, new RegExp(`^ok \\d+ - ${timingSuite.name}$`, 'm'), destination.join(' '));
+  }
 });
 
 test('the runner explains child launch errors and termination signals', (context) => {
