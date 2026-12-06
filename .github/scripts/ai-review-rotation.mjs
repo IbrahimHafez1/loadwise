@@ -60,7 +60,8 @@ export const REVIEWERS = [
     enabled: true,
     trigger: { kind: 'label', label: 'ai-review:qodo' },
     timeoutMinutes: DEFAULT_TIMEOUT_MINUTES,
-    botLogins: ['qodo-code-review[bot]'],
+    // The free open-source app reviews now; the older login stays so comments it left on earlier PRs still count.
+    botLogins: ['qodo-free-for-open-source-projects[bot]', 'qodo-code-review[bot]'],
     reviewCountsAsSuccess: false,
     successComment: /Code Review by Qodo/,
     failureComment:

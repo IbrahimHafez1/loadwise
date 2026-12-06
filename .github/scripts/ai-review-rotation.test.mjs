@@ -177,6 +177,21 @@ ${qodoCommitLink(SHA)}`,
   assert.equal(evaluateReviewer(reviewer('sourcery'), sourceryCheck('success'), since, SHA), 'success');
 });
 
+test('a review from the free open-source Qodo app counts as a Qodo review', () => {
+  const evidence = {
+    ...emptyEvidence(),
+    issueComments: [
+      botComment(
+        'qodo-free-for-open-source-projects[bot]',
+        `<h3>Code Review by Qodo</h3>
+${qodoCommitLink(SHA)}`,
+        isoAfter(1000),
+      ),
+    ],
+  };
+  assert.equal(evaluateReviewer(reviewer('qodo'), evidence, START, SHA), 'success');
+});
+
 test('a Qodo review comment counts only for the commit it links', () => {
   const qodoReview = (sha) => ({
     ...emptyEvidence(),
