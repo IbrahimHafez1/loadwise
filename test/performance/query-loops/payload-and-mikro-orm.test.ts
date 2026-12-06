@@ -183,3 +183,72 @@ test('service-query-in-loop: helper wrapping untyped MikroORM EntityManager is d
   );
   assert.equal(rule(lint(caller('load'), helperFiles('@acme/in-memory')), 'service-query-in-loop').length, 0);
 });
+
+test('orm-query-in-loop: MikroORM managers through namespace imports, local aliases and source stubs are detected', () => {
+  const loop = (receiver: string) => `
+      await Promise.all(ids.map(async (id) => ${receiver}.findOne('ProductCategory', { id })));`;
+  const namespaced = `
+    import * as Mikro from '@mikro-orm/core';
+    export async function run(manager: Mikro.EntityManager, ids: string[]) {${loop('manager')}
+    }
+  `;
+  const aliased = `
+    import { SqlEntityManager } from '@mikro-orm/postgresql';
+    type Manager = SqlEntityManager;
+    export async function run(manager: Manager, ids: string[]) {${loop('manager')}
+    }
+  `;
+  const stubbed = `
+    /// <reference path="./mikro-orm.d.ts" />
+    import { EntityManager } from '@mikro-orm/core';
+    export async function run(manager: EntityManager, ids: string[]) {${loop('manager')}
+    }
+  `;
+  const stub = {
+    'mikro-orm.d.ts': `
+      declare module '@mikro-orm/core' {
+        export class EntityManager { findOne(entity: string, where: object): Promise<object | null>; }
+      }
+    `,
+  };
+  for (const source of [namespaced, aliased]) assert.equal(rule(lint(source), 'orm-query-in-loop').length, 1);
+  assert.equal(rule(lint(stubbed, stub), 'orm-query-in-loop').length, 1);
+});
+
+test('service-query-in-loop: a source-stubbed MikroORM manager inside a helper is detected', () => {
+  const files: FileMap = {
+    'mikro-orm.d.ts': `
+      declare module '@mikro-orm/core' {
+        export class EntityManager { findOne(entity: string, where: object): Promise<object | null>; }
+      }
+    `,
+    'categories.ts': `
+      /// <reference path="./mikro-orm.d.ts" />
+      import { EntityManager } from '@mikro-orm/core';
+      export class Categories {
+        constructor(private manager: EntityManager) {}
+        async load(id: string) { return this.manager.findOne('ProductCategory', { id }); }
+      }
+    `,
+  };
+  const caller = `
+    import { Categories } from './categories.js';
+    export async function run(categories: Categories, ids: string[]) {
+      for (const id of ids) await categories.load(id);
+    }
+  `;
+  assert.equal(rule(lint(caller, files), 'service-query-in-loop').length, 1);
+});
+
+test('orm-query-in-loop: a generic factory whose return type is not its MikroORM type argument stays quiet', () => {
+  const source = `
+    import { EntityManager } from '@mikro-orm/core';
+    interface Registry<T> { findOne(entity: string, where: object): Promise<T | undefined>; }
+    function createRegistry<T>(): Registry<T> { return { findOne: async () => undefined }; }
+    export async function run(ids: string[]) {
+      const registry = createRegistry<EntityManager>();
+      await Promise.all(ids.map(async (id) => registry.findOne('ProductCategory', { id })));
+    }
+  `;
+  assert.equal(rule(lint(source), 'orm-query-in-loop').length, 0);
+});

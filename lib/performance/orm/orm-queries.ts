@@ -280,11 +280,11 @@ function resolveOrmOwner(
   context: PerformanceRuleContext,
 ): ResolvedOrmOwner {
   let owner: string | undefined = member && methodOwner(member, context.checker);
-  if (propertyAccess && !owner && !context.checker.getSymbolAtLocation(propertyAccess.name)) {
-    owner =
-      declaredTypeormOwner(propertyAccess.expression, context.checker) ??
-      declaredMikroOrmOwner(propertyAccess.expression, context.checker);
-  }
+  if (propertyAccess && !owner && !context.checker.getSymbolAtLocation(propertyAccess.name))
+    owner = declaredTypeormOwner(propertyAccess.expression, context.checker);
+  // A source-only MikroORM stub can declare the method outside node_modules, so the declared
+  // receiver type decides even when the member resolves.
+  if (propertyAccess && !owner) owner = declaredMikroOrmOwner(propertyAccess.expression, context.checker);
   const recognisedFromSource = !!member && !owner && !context.checker.getSymbolAtLocation(member);
   if (recognisedFromSource) {
     const fallbackOrm = modelFallback(access, context.checker)?.orm;

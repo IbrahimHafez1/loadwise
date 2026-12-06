@@ -195,8 +195,15 @@ function summarizeMemberCall({ summary, file, node, access, chained, checker }: 
   if (target) {
     let targetFamily = chained.has(node) ? undefined : operationFamily(method, target);
     if (!targetFamily && !chained.has(node)) {
-      const member = checker.getSymbolAtLocation(access.name)?.declarations?.[0];
-      if (member && member !== target) targetFamily = operationFamily(method, member);
+      // A property typed by a function alias, such as Payload's `findOne: FindOne`, resolves to the
+      // alias; the property itself names the owning type. Methods already resolve to themselves.
+      if (!ts.isMethodSignature(target) && !ts.isMethodDeclaration(target)) {
+        const member = checker.getSymbolAtLocation(access.name)?.declarations?.[0];
+        if (member && member !== target) targetFamily = operationFamily(method, member);
+      }
+      // A source-only MikroORM stub can declare the method without naming a recognized package.
+      if (!targetFamily && mikroOrmOperations.has(method) && declaredMikroOrmOwner(access.expression, checker))
+        targetFamily = 'mikro-orm';
     }
     if (!targetFamily) return;
     markInnerQueryCalls(access, chained);
