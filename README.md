@@ -21,6 +21,8 @@
 
 </details>
 
+Step through it with Previous and Next buttons on the [docs site](https://loadwise.mintlify.app/).
+
 _Recorded with the development build on `main` using two sample projects._
 
 Loadwise is a command-line checker for TypeScript and JavaScript projects. It reports performance, reliability, maintainability, security and accessibility problems, explains each one, and previews an edit when it can generate one. It runs locally with no config file, no API key and no network upload by default.
