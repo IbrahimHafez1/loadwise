@@ -108,13 +108,13 @@ const INDEX_RENAME_FIRST_DELAY_MS = 10;
 const INDEX_RENAME_MAX_DELAY_MS = 500;
 
 async function renameIndexWithRetry(source, target) {
-  const deadline = Date.now() + INDEX_RENAME_RETRY_BUDGET_MS;
+  const deadline = performance.now() + INDEX_RENAME_RETRY_BUDGET_MS;
   for (let delay = INDEX_RENAME_FIRST_DELAY_MS; ; delay = Math.min(delay * 2, INDEX_RENAME_MAX_DELAY_MS)) {
     try {
       fs.renameSync(source, target);
       return;
     } catch (error) {
-      const remaining = deadline - Date.now();
+      const remaining = deadline - performance.now();
       if (process.platform !== 'win32' || !TRANSIENT_INDEX_RENAME_ERRORS.has(error?.code) || remaining <= 0) {
         throw error;
       }
