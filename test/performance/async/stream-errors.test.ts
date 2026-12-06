@@ -429,3 +429,25 @@ test('recognizes a local constant computed binding of built-in length', () => {
   const reassigned = source.replace('const key = "length";', 'let key = "length"; key = "0";');
   assert.equal(parse(reassigned.replace('BODY', 'string')).length, 1);
 });
+
+test(
+  'classifies an exported CLI file reader as contextual while retaining other package boundaries',
+  onBundledEngine,
+  (context) => {
+    const source =
+      'declare function readFile(path: string, encoding: string): Promise<string>;\nexport async function readContract(path: string) { const text = await readFile(path, "utf8"); return JSON.parse(text); }';
+    const { findings } = scanWithFixes(context, {
+      'cli/package.json': JSON.stringify({ bin: { example: './dist/bin.js' } }),
+      'cli/src/reader.ts': source,
+      'library/package.json': '{}',
+      'library/src/reader.ts': source,
+      'cli/src/request.ts':
+        'export async function handler(req: any, res: any) { res.json(JSON.parse(req.body.json)); }',
+    });
+    const reports = findings.filter((finding) => finding.ruleId === 'json-parse-unguarded');
+    assert.equal(reports.length, 3);
+    const reader = reports.find((finding) => finding.file?.replaceAll('\\', '/').endsWith('cli/src/reader.ts'));
+    assert.match(reader?.contextualReason ?? '', /caller/);
+    assert.ok(reports.filter((finding) => finding !== reader).every((finding) => !finding.contextualReason));
+  },
+);
