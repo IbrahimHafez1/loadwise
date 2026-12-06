@@ -452,7 +452,7 @@ test(
 
     fs.writeFileSync(path.join(root, file), unformatted);
     git(root, 'add', '--', file);
-    const waitShort = await holdIndexWithoutDeleteShare(indexPath, 80, indexPath + '.lock');
+    const waitShort = await holdIndexWithoutDeleteShare(indexPath, 1000, indexPath + '.lock');
     const recovered = spawnSync(process.execPath, [path.join(hookDirectory, 'pre-commit.mjs')], {
       cwd: root,
       encoding: 'utf8',
