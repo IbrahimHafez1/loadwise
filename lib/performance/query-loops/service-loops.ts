@@ -30,10 +30,11 @@ import {
 import { isGeneratedPrismaFile } from '../orm/prisma.js';
 import { packageOf, resolvedSymbol } from '../schema/ts-helpers.js';
 import { relativeToWorkingDirectory } from '../../shared/system/posix-path.js';
-import { declaredTypeormOwner } from '../orm/orm-queries.js';
+import { declaredMikroOrmOwner, declaredTypeormOwner } from '../orm/orm-owners.js';
 import { stableModelBinding } from '../models/index.js';
 import {
   executingTagPackages,
+  mikroOrmOperations,
   prismaRawTags,
   transactionMethods,
   typeormOperations,
@@ -192,7 +193,11 @@ function summarizeMemberCall({ summary, file, node, access, chained, checker }: 
     return;
   }
   if (target) {
-    const targetFamily = chained.has(node) ? undefined : operationFamily(method, target);
+    let targetFamily = chained.has(node) ? undefined : operationFamily(method, target);
+    if (!targetFamily && !chained.has(node)) {
+      const member = checker.getSymbolAtLocation(access.name)?.declarations?.[0];
+      if (member && member !== target) targetFamily = operationFamily(method, member);
+    }
     if (!targetFamily) return;
     markInnerQueryCalls(access, chained);
     summary.operations.push(operationAt(file, access.name, targetFamily, operationLabel));
@@ -203,7 +208,9 @@ function summarizeMemberCall({ summary, file, node, access, chained, checker }: 
     ? 'prisma'
     : typeormOperations.has(method) && declaredTypeormOwner(access.expression, checker)
       ? 'typeorm'
-      : undefined;
+      : mikroOrmOperations.has(method) && declaredMikroOrmOwner(access.expression, checker)
+        ? 'mikro-orm'
+        : undefined;
   if (!sourceFamily) {
     if (provenSourceSequelizeScopeRead(node, access, checker))
       summary.scopedReads.push(operationAt(file, access.name, 'sequelize', operationLabel));
