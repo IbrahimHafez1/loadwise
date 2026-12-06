@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.10.1] - 2026-12-06
+
+### Changed
+
+- Loadwise moved to github.com/loadwise-dev/loadwise; old URLs and `uses: IbrahimHafez1/loadwise@v0` keep working through GitHub redirects.
+- SECURITY.md now supports only 0.10.x, since 0.10.0 is live on npm; 0.9.x no longer receives security fixes.
+
 ## [0.10.0] - 2026-12-06
 
 ### Added
@@ -959,15 +966,16 @@ Initial public open-source release of `loadwise` under the Apache-2.0 license.
 
 <!-- loadwise:release-links:start -->
 
-[Unreleased]: https://github.com/IbrahimHafez1/loadwise/compare/v0.10.0...main
-[0.10.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.9.0...v0.10.0
-[0.9.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.8.0...v0.9.0
-[0.8.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.7.0...v0.8.0
-[0.7.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.6.2...v0.7.0
-[0.6.2]: https://github.com/IbrahimHafez1/loadwise/compare/v0.6.1...v0.6.2
-[0.6.1]: https://github.com/IbrahimHafez1/loadwise/compare/v0.6.0...v0.6.1
-[0.6.0]: https://github.com/IbrahimHafez1/loadwise/compare/v0.5.1...v0.6.0
-[0.5.1]: https://github.com/IbrahimHafez1/loadwise/compare/v0.5.0...v0.5.1
-[0.5.0]: https://github.com/IbrahimHafez1/loadwise/releases/tag/v0.5.0
+[Unreleased]: https://github.com/loadwise-dev/loadwise/compare/v0.10.1...main
+[0.10.1]: https://github.com/loadwise-dev/loadwise/compare/v0.10.0...v0.10.1
+[0.10.0]: https://github.com/loadwise-dev/loadwise/compare/v0.9.0...v0.10.0
+[0.9.0]: https://github.com/loadwise-dev/loadwise/compare/v0.8.0...v0.9.0
+[0.8.0]: https://github.com/loadwise-dev/loadwise/compare/v0.7.0...v0.8.0
+[0.7.0]: https://github.com/loadwise-dev/loadwise/compare/v0.6.2...v0.7.0
+[0.6.2]: https://github.com/loadwise-dev/loadwise/compare/v0.6.1...v0.6.2
+[0.6.1]: https://github.com/loadwise-dev/loadwise/compare/v0.6.0...v0.6.1
+[0.6.0]: https://github.com/loadwise-dev/loadwise/compare/v0.5.1...v0.6.0
+[0.5.1]: https://github.com/loadwise-dev/loadwise/compare/v0.5.0...v0.5.1
+[0.5.0]: https://github.com/loadwise-dev/loadwise/releases/tag/v0.5.0
 
 <!-- loadwise:release-links:end -->
