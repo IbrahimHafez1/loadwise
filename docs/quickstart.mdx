@@ -12,6 +12,8 @@ npx loadwise check
 
 For a one-off scan, run `npx loadwise check` without adding a project dependency. Run `npx loadwise --version` to check the installed version. [Editor integration](/editor) is optional.
 
+To try Loadwise without installing it, open the [browser demo](https://loadwise.192-248-182-211.sslip.io/). Its sample output is from 0.9.0, and its live snippet checks use the latest release.
+
 By default `loadwise check` runs all five checkers; see the [corpus rule scorecard](https://github.com/loadwise-dev/loadwise/blob/main/bench/corpus/scorecard.md) for measured precision and recall across real-world open-source backends.
 
 Use `npx loadwise explain <rule-id>` to understand a finding and `npx loadwise fix` to preview automatic edits. To focus on local changes, pass `--uncommitted` to both `check` and `fix`.

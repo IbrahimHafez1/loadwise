@@ -4,6 +4,8 @@
 
 **[npm package](https://www.npmjs.com/package/loadwise)** · **[Documentation](https://loadwise.mintlify.app/)** · **[Accuracy Scorecard](https://github.com/loadwise-dev/loadwise/blob/main/bench/corpus/scorecard.md)** · **[Sponsor](https://github.com/sponsors/IbrahimHafez1)**
 
+**[Try it in your browser](https://loadwise.192-248-182-211.sslip.io/)**: no install; the sample output is from 0.9.0 and the live snippet checks use the latest release.
+
 [Quick Start](#quick-start) · [Checkers](#what-it-checks) · [Fixes](#how-fixes-work) · [Editors](#editors) · [AI Agents](#ai-coding-agents) · [GitHub Action](#github-action) · [Commands](#command-reference) · [Rule Reference](#full-rule--checker-reference)
 
 ![Loadwise reports one performance finding and zero reliability findings, previews a Set-based fix, verifies zero findings after applying it, and exports 24 findings from a larger scan to HTML](https://raw.githubusercontent.com/loadwise-dev/loadwise/refs/heads/main/docs/assets/cli-workflow.gif)
