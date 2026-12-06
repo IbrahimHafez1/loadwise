@@ -397,7 +397,7 @@ function createSettings(loaded: LoadedConfig | undefined, cliIgnore: readonly st
       if (file === undefined || !layer.overrides.length) continue;
       const relative = relativeToBase(layer.directory, file);
       for (const override of layer.overrides) {
-        if (override.matches(relative) && Object.hasOwn(override.rules, ruleId)) yield override.rules[ruleId];
+        if (Object.hasOwn(override.rules, ruleId) && override.matches(relative)) yield override.rules[ruleId];
       }
     }
   }
