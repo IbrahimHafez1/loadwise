@@ -161,7 +161,8 @@ function matchesCleanupTarget(
   const cleanupReceiver = ts.skipOuterExpressions(cleanCallee.expression);
   const regReceiver = ts.skipOuterExpressions(regCallee.expression);
   if (cleanupReceiver.getText() !== regReceiver.getText()) {
-    if (!hook || !checker || !isStoredReceiverAlias(cleanupReceiver, regReceiver, hook, checker)) return false;
+    if (!hook || !checker || !isStoredReceiverAlias(cleanupReceiver, regReceiver, registration, hook, checker))
+      return false;
   }
   const [cleanEvent, cleanHandler] = cleanupCall.arguments;
   const [regEvent, regHandler] = registration.arguments;

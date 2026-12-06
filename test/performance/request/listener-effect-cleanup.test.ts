@@ -260,6 +260,19 @@ test('listener leak recognizes ref-stored emitter alias cleaned up in onBeforeUn
         }
       });
     }
+    export function useConditionalAlias(scrollerRef: { value: HTMLElement | null }, enabled: boolean) {
+      const onScroll = () => {};
+      onMounted(async () => {
+        const scroller = await findScroller();
+        if (enabled) scrollerRef.value = scroller;
+        scroller.addEventListener('scroll', onScroll); // report
+      });
+      onBeforeUnmount(() => {
+        if (scrollerRef.value && onScroll) {
+          scrollerRef.value.removeEventListener('scroll', onScroll);
+        }
+      });
+    }
     export function useMissingUnmount(scrollerRef: { value: HTMLElement | null }) {
       const onScroll = () => {};
       onMounted(async () => {
@@ -356,6 +369,45 @@ test('listener leak recognizes effect-owned fresh nodes destroyed in useEffect c
         }
         return () => {
           destroyAnchors();
+        };
+      });
+      useEffect(() => {
+        if (!endpoints.length) return;
+        for (const _ep of endpoints) {
+          const anchor = new Circle({ name: ANCHOR_NAME });
+          anchor.on('dragstart', () => {});
+          layer.add(anchor);
+        }
+        return () => {
+          for (const node of layer.find(\`.\${ANCHOR_NAME}\`)) {
+            node.destroy();
+          }
+        };
+      });
+      useEffect(() => {
+        for (const _ep of endpoints) {
+          const anchor = new Circle({ name: ANCHOR_NAME });
+          anchor.on('dragstart', () => {}); // report
+          layer.add(anchor);
+        }
+        if (endpoints.length > 1) {
+          return () => {
+            for (const node of layer.find(\`.\${ANCHOR_NAME}\`)) {
+              node.destroy();
+            }
+          };
+        }
+      });
+      useEffect(() => {
+        for (const _ep of endpoints) {
+          const anchor = new Circle({ name: ANCHOR_NAME });
+          anchor.on('dragstart', () => {}); // report
+          layer.add(anchor);
+        }
+        return () => {
+          for (const node of layer.find(\`.\${ANCHOR_NAME}\`)) {
+            const destroyLater = () => node.destroy();
+          }
         };
       });
     }`;

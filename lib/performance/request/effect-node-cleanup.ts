@@ -1,7 +1,7 @@
 import { ts } from '../engine/compiler.js';
 import { propertyName } from '../schema/ts-helpers.js';
 import { containsMatchingNode, valueSymbol } from './phase5-ast.js';
-import type { Expression, Node, PropertyAccessExpression } from 'typescript';
+import type { BinaryExpression, Block, CallExpression, Expression, Node, PropertyAccessExpression } from 'typescript';
 import type { CheckerAdapter } from '../../shared/types.js';
 
 interface DestroyLoopContext {
@@ -42,21 +42,31 @@ function selectorMatchesName(selector: Expression, nameExpr: Expression, checker
   return false;
 }
 
-function findCleanupCallback(hook: Node): Node | undefined {
+function topLevelStatement(node: Node, body: Block): Node | undefined {
+  return ts.findAncestor(node, (ancestor) => ancestor.parent === body);
+}
+
+// The cleanup must be returned unconditionally: every other return in the effect has to exit before the node exists.
+function findCleanupCallback(hook: Node, nodeDeclaration: Node): Node | undefined {
+  if (!ts.isFunctionLike(hook) || !('body' in hook) || !hook.body || !ts.isBlock(hook.body)) return undefined;
+  const body = hook.body;
   let found: Node | undefined;
+  let unsafeReturn = false;
   const visit = (node: Node): void => {
-    if (found) return;
-    if (ts.isReturnStatement(node) && node.expression && ts.findAncestor(node, ts.isFunctionLike) === hook) {
-      const expr = ts.skipOuterExpressions(node.expression);
-      if (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr)) {
-        found = expr;
+    if (unsafeReturn) return;
+    if (ts.isReturnStatement(node) && ts.findAncestor(node, ts.isFunctionLike) === hook) {
+      const expr = node.expression && ts.skipOuterExpressions(node.expression);
+      if (node.parent === body && expr && (ts.isArrowFunction(expr) || ts.isFunctionExpression(expr))) {
+        found ??= expr;
+      } else if ((topLevelStatement(node, body)?.end ?? Infinity) > nodeDeclaration.pos) {
+        unsafeReturn = true;
         return;
       }
     }
     ts.forEachChild(node, visit);
   };
   visit(hook);
-  return found;
+  return unsafeReturn ? undefined : found;
 }
 
 function resolvesLocalHelper(callee: Expression, hook: Node, checker: CheckerAdapter): Node | undefined {
@@ -79,42 +89,34 @@ function resolvesLocalHelper(callee: Expression, hook: Node, checker: CheckerAda
 
 function hasDestroyLoop(scope: Node, ctx: DestroyLoopContext, allowHelperHop: boolean): boolean {
   const { containerExpr, nameExpr, hook, checker } = ctx;
-  return containsMatchingNode(
-    scope,
-    (node) => {
-      if (allowHelperHop && ts.isCallExpression(node) && node.arguments.length === 0) {
-        const helper = resolvesLocalHelper(node.expression, hook, checker);
-        if (helper && hasDestroyLoop(helper, ctx, false)) return true;
-      }
-      if (!ts.isForOfStatement(node)) return false;
-      const iterable = ts.skipOuterExpressions(node.expression);
-      if (!ts.isCallExpression(iterable) || iterable.arguments.length !== 1) return false;
-      const findCallee = ts.skipOuterExpressions(iterable.expression);
-      if (!ts.isPropertyAccessExpression(findCallee) || findCallee.name.text !== 'find') return false;
-      if (!sameReceiver(findCallee.expression, containerExpr, checker)) return false;
-      if (!selectorMatchesName(iterable.arguments[0], nameExpr, checker)) return false;
-      if (!ts.isVariableDeclarationList(node.initializer) || node.initializer.declarations.length !== 1) return false;
-      const loopVar = node.initializer.declarations[0].name;
-      if (!ts.isIdentifier(loopVar)) return false;
-      const loopVarSymbol = valueSymbol(loopVar, checker);
-      if (!loopVarSymbol) return false;
-      return containsMatchingNode(
-        node.statement,
-        (inner) => {
-          if (!ts.isCallExpression(inner) || inner.arguments.length !== 0) return false;
-          const destroyCallee = ts.skipOuterExpressions(inner.expression);
-          return (
-            ts.isPropertyAccessExpression(destroyCallee) &&
-            destroyCallee.name.text === 'destroy' &&
-            ts.isIdentifier(destroyCallee.expression) &&
-            valueSymbol(destroyCallee.expression, checker) === loopVarSymbol
-          );
-        },
-        false,
+  return containsMatchingNode(scope, (node) => {
+    if (allowHelperHop && ts.isCallExpression(node) && node.arguments.length === 0) {
+      const helper = resolvesLocalHelper(node.expression, hook, checker);
+      if (helper && hasDestroyLoop(helper, ctx, false)) return true;
+    }
+    if (!ts.isForOfStatement(node)) return false;
+    const iterable = ts.skipOuterExpressions(node.expression);
+    if (!ts.isCallExpression(iterable) || iterable.arguments.length !== 1) return false;
+    const findCallee = ts.skipOuterExpressions(iterable.expression);
+    if (!ts.isPropertyAccessExpression(findCallee) || findCallee.name.text !== 'find') return false;
+    if (!sameReceiver(findCallee.expression, containerExpr, checker)) return false;
+    if (!selectorMatchesName(iterable.arguments[0], nameExpr, checker)) return false;
+    if (!ts.isVariableDeclarationList(node.initializer) || node.initializer.declarations.length !== 1) return false;
+    const loopVar = node.initializer.declarations[0].name;
+    if (!ts.isIdentifier(loopVar)) return false;
+    const loopVarSymbol = valueSymbol(loopVar, checker);
+    if (!loopVarSymbol) return false;
+    return containsMatchingNode(node.statement, (inner) => {
+      if (!ts.isCallExpression(inner) || inner.arguments.length !== 0) return false;
+      const destroyCallee = ts.skipOuterExpressions(inner.expression);
+      return (
+        ts.isPropertyAccessExpression(destroyCallee) &&
+        destroyCallee.name.text === 'destroy' &&
+        ts.isIdentifier(destroyCallee.expression) &&
+        valueSymbol(destroyCallee.expression, checker) === loopVarSymbol
       );
-    },
-    false,
-  );
+    });
+  });
 }
 
 /** Recognizes effect-owned `new Node({ name })` instances added to a container and destroyed on cleanup. */
@@ -171,15 +173,34 @@ export function hasEffectDestroyedFreshNodeCleanup(
     false,
   );
   if (!containerExpr) return false;
-  const cleanupFn = findCleanupCallback(hook);
+  const cleanupFn = findCleanupCallback(hook, decl);
   if (!cleanupFn) return false;
   return hasDestroyLoop(cleanupFn, { containerExpr, nameExpr, hook, checker }, true);
 }
 
-/** Recognizes `ref.value = el` inside a lifecycle hook when every assignment in the hook targets the same emitter. */
+function isAliasAssignment(node: Node, targetText: string): node is BinaryExpression {
+  return (
+    ts.isBinaryExpression(node) &&
+    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
+    ts.skipOuterExpressions(node.left).getText() === targetText
+  );
+}
+
+// The alias only covers the registration when an earlier statement in the same block always stores it.
+function storesAliasBefore(registration: CallExpression, targetText: string): boolean {
+  const statement = registration.parent;
+  if (!ts.isExpressionStatement(statement) || !ts.isBlock(statement.parent)) return false;
+  const statements = statement.parent.statements;
+  return statements
+    .slice(0, statements.indexOf(statement))
+    .some((candidate) => ts.isExpressionStatement(candidate) && isAliasAssignment(candidate.expression, targetText));
+}
+
+/** Recognizes `ref.value = el` stored before registration inside a lifecycle hook when every assignment in the hook targets the same emitter. */
 export function isStoredReceiverAlias(
   cleanupReceiver: Expression,
   regReceiver: Expression,
+  registration: CallExpression,
   hook: Node,
   checker: CheckerAdapter,
 ): boolean {
@@ -196,16 +217,11 @@ export function isStoredReceiverAlias(
     return false;
   }
   const targetText = cleanupReceiver.getText();
-  let sawAssignment = false;
+  if (!storesAliasBefore(registration, targetText)) return false;
   let allMatch = true;
   const visit = (node: Node): void => {
     if (!allMatch) return;
-    if (
-      ts.isBinaryExpression(node) &&
-      node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-      ts.skipOuterExpressions(node.left).getText() === targetText
-    ) {
-      sawAssignment = true;
+    if (isAliasAssignment(node, targetText)) {
       const rhs = ts.skipOuterExpressions(node.right);
       if (!ts.isIdentifier(rhs) || valueSymbol(rhs, checker) !== regSymbol) {
         allMatch = false;
@@ -215,5 +231,5 @@ export function isStoredReceiverAlias(
     ts.forEachChild(node, visit);
   };
   visit(hook);
-  return sawAssignment && allMatch;
+  return allMatch;
 }
