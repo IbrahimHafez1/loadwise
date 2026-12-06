@@ -161,6 +161,16 @@ function assignedBindings(sourceFile: SourceFile, checker: CheckerAdapter): Weak
     const symbol = name === undefined ? type.getSymbol() : type.getProperty(name);
     if (symbol) assigned.add(symbol);
   }
+  function markAssignedProperties(call: CallExpression): void {
+    const [receiver, ...sources] = call.arguments;
+    for (const source of sources) {
+      if (!ts.isObjectLiteralExpression(source)) {
+        markMember(receiver, undefined);
+        continue;
+      }
+      for (const property of source.properties) markMember(receiver, staticPropertyName(property.name));
+    }
+  }
   walkNodes(sourceFile, (node) => {
     let symbol: SymbolAdapter | undefined;
     if (ts.isIdentifier(node) && ts.isAssignmentTarget(node)) {
@@ -180,11 +190,7 @@ function assignedBindings(sourceFile: SourceFile, checker: CheckerAdapter): Weak
       isUnshadowedGlobal(node.expression.expression, 'Object', checker) &&
       node.arguments.length > 1
     ) {
-      const [receiver, ...sources] = node.arguments;
-      for (const source of sources) {
-        if (!ts.isObjectLiteralExpression(source)) markMember(receiver, undefined);
-        else for (const property of source.properties) markMember(receiver, staticPropertyName(property.name));
-      }
+      markAssignedProperties(node);
     }
     if (symbol) assigned.add(symbol);
   });
