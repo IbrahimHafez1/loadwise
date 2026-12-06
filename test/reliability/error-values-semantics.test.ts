@@ -658,3 +658,38 @@ test('throw-non-error distinguishes the global undefined from a local binding', 
   assert.deepEqual(errorRules(global), ['throw-non-error']);
   assert.deepEqual(errorRules(global, false), ['throw-non-error']);
 });
+
+test('error-logged-without-stack recognises non-zero process.exitCode assignments', () => {
+  const clean = [
+    'try { work(); } catch (err) { console.error(err.message); process.exitCode = 1; }',
+    "try { work(); } catch (err) { console.error(err.message); process['exitCode'] = 1; }",
+  ];
+  for (const source of clean) {
+    assert.deepEqual(errorRules(source), [], source);
+    assert.deepEqual(errorRules(source, false), [], source);
+  }
+  const imported = `import proc from 'node:process';
+try { work(); } catch (err) { console.error(err.message); proc.exitCode = 1; }`;
+  assert.deepEqual(errorRules(imported), []);
+  assert.deepEqual(
+    errorRules('try { work(); } catch (err) { console.error(err.message); process.exitCode = 0; }'),
+    logged,
+  );
+  assert.deepEqual(
+    errorRules('try { work(); } catch (err) { console.error(err.message); worker.exitCode = 1; }'),
+    logged,
+  );
+  const local = `export function handle(process: { exitCode: number }) {
+  try { work(); } catch (err) { console.error(err.message); process.exitCode = 1; }
+}`;
+  assert.deepEqual(errorRules(local), logged);
+});
+
+test('throw-non-error accepts cloned error objects that preserve stack', () => {
+  const prefix = 'declare const error: Error; declare const stack: string;';
+  assert.deepEqual(errorRules(`${prefix}\nthrow { ...error, stack: error.stack };`), []);
+  assert.deepEqual(errorRules(`${prefix}\nthrow { ...error, stack };`), []);
+  assert.deepEqual(errorRules(`${prefix}\nthrow { ...error };`), ['throw-non-error']);
+  assert.deepEqual(errorRules(`${prefix}\nthrow { message: error.message };`), ['throw-non-error']);
+  assert.deepEqual(errorRules(`${prefix}\nthrow { ...error, stack: undefined };`), ['throw-non-error']);
+});

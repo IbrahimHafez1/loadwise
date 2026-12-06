@@ -16,7 +16,16 @@ import {
   symbolOf,
   unwrapExpression,
 } from '../shared/analysis/ast-semantics.js';
-import type { Block, CatchClause, Expression, Identifier, Node, SourceFile, ThrowStatement } from 'typescript';
+import type {
+  Block,
+  CatchClause,
+  Expression,
+  Identifier,
+  Node,
+  ObjectLiteralExpression,
+  SourceFile,
+  ThrowStatement,
+} from 'typescript';
 import type { CheckerAdapter, Finding, ProgramAdapter } from '../shared/types.js';
 import { normalizeSlashes } from '../shared/system/posix-path.js';
 import { isGlobalNamed } from '../shared/analysis/ast-helpers.js';
@@ -148,13 +157,39 @@ function checkRethrowWithoutCause(
   return finding;
 }
 
+function preservesStackOnClonedObject(node: ObjectLiteralExpression, checker: CheckerAdapter | undefined): boolean {
+  let hasSpread = false;
+  let hasStack = false;
+  for (const property of node.properties) {
+    if (ts.isSpreadAssignment(property)) {
+      hasSpread = true;
+      continue;
+    }
+    if (ts.isShorthandPropertyAssignment(property) && property.name.text === 'stack') {
+      hasStack = true;
+      continue;
+    }
+    if (ts.isPropertyAssignment(property) && staticPropertyName(property.name) === 'stack') {
+      const value = unwrapExpression(property.initializer);
+      if (
+        value.kind !== ts.SyntaxKind.NullKeyword &&
+        !(ts.isIdentifier(value) && isGlobalNamed(value, 'undefined', checker))
+      ) {
+        hasStack = true;
+      }
+    }
+  }
+  return hasSpread && hasStack;
+}
+
 function nonErrorValueKind(expression: Expression, checker: CheckerAdapter | undefined): string | undefined {
   const value = unwrapExpression(expression);
   if (ts.isStringLiteralLike(value) || ts.isTemplateExpression(value)) return 'a string';
   if (ts.isNumericLiteral(value) || ts.isBigIntLiteral(value)) return 'a number';
   if (ts.isPrefixUnaryExpression(value) && nonErrorValueKind(value.operand, checker) === 'a number') return 'a number';
   if (ts.isIdentifier(value) && isGlobalNamed(value, 'undefined', checker)) return 'undefined';
-  if (ts.isObjectLiteralExpression(value)) return 'an object literal';
+  if (ts.isObjectLiteralExpression(value))
+    return preservesStackOnClonedObject(value, checker) ? undefined : 'an object literal';
   if (ts.isArrayLiteralExpression(value)) return 'an array';
   if (value.kind === ts.SyntaxKind.TrueKeyword || value.kind === ts.SyntaxKind.FalseKeyword) return 'a boolean';
   if (value.kind === ts.SyntaxKind.NullKeyword) return 'null';
@@ -281,10 +316,25 @@ function isProcessExit(node: Node, checker: CheckerAdapter | undefined): boolean
   );
 }
 
+function isProcessExitCodeFailure(node: Node, checker: CheckerAdapter | undefined): boolean {
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken) return false;
+  const target = unwrapExpression(node.left);
+  if (
+    !(ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target)) ||
+    staticMemberName(target) !== 'exitCode' ||
+    !isProcess(unwrapExpression(target.expression), checker)
+  ) {
+    return false;
+  }
+  const value = unwrapExpression(node.right);
+  return !(ts.isNumericLiteral(value) && value.text === '0');
+}
+
 function exitsOrThrows(block: Block, checker: CheckerAdapter | undefined): boolean {
   let exits = false;
   ownNodes(block, (node: Node) => {
-    if (ts.isThrowStatement(node) || isProcessExit(node, checker)) exits = true;
+    if (ts.isThrowStatement(node) || isProcessExit(node, checker) || isProcessExitCodeFailure(node, checker))
+      exits = true;
   });
   return exits;
 }
