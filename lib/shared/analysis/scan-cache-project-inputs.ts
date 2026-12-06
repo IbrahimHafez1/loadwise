@@ -100,14 +100,23 @@ export function linksOutside(absolute: string, realTopLevel: () => string): bool
 }
 
 // The dependency checks also read the user's npm and Bun registry settings, from the environment and the home folder.
-const registryVariables = ['BUN_CONFIG_REGISTRY', 'NPM_CONFIG_REGISTRY', 'NPM_CONFIG_USERCONFIG', 'XDG_CONFIG_HOME'];
+const registryVariables = [
+  'BUN_CONFIG_REGISTRY',
+  'NPM_CONFIG_REGISTRY',
+  'npm_config_registry',
+  'NPM_CONFIG_USERCONFIG',
+  'XDG_CONFIG_HOME',
+];
 
-export function registryConfigFingerprint(cwd: string): string {
+/** Undefined when a check could read a registry setting the key cannot name. */
+export function registryConfigFingerprint(): string | undefined {
   const home = os.homedir();
   const { NPM_CONFIG_USERCONFIG, XDG_CONFIG_HOME } = process.env;
+  // The checks resolve a relative user config from each lockfile's folder, which only the scan finds.
+  if (NPM_CONFIG_USERCONFIG && !path.isAbsolute(NPM_CONFIG_USERCONFIG)) return undefined;
   const configHome = XDG_CONFIG_HOME && path.isAbsolute(XDG_CONFIG_HOME) ? XDG_CONFIG_HOME : home;
   const files = [path.join(home, '.npmrc'), path.join(configHome, '.npmrc'), path.join(configHome, '.bunfig.toml')];
-  if (NPM_CONFIG_USERCONFIG) files.push(path.resolve(cwd, NPM_CONFIG_USERCONFIG));
+  if (NPM_CONFIG_USERCONFIG) files.push(NPM_CONFIG_USERCONFIG);
   const hash = crypto.createHash('sha1');
   for (const name of registryVariables) hash.update(`${name}=${process.env[name] ?? ''}\0`);
   for (const file of files) {
@@ -184,4 +193,32 @@ export function scannedProject(args: readonly string[], cwd: string): string | u
   }
   if (stat?.isDirectory()) return absolute;
   return stat?.isFile() ? path.dirname(absolute) : undefined;
+}
+
+// node_modules is ignored by git, but installing or removing a package changes the types the
+// checkers see. Package managers rewrite these files on every install, so their size and time stand
+// in for the whole tree.
+const installMarkers = [
+  'node_modules',
+  'node_modules/.package-lock.json',
+  'node_modules/.yarn-state.yml',
+  'node_modules/.modules.yaml',
+  'node_modules/.pnpm/lock.yaml',
+];
+
+export function hashMarkersIn(hash: Hash, base: string, directory: string): void {
+  for (const marker of installMarkers) {
+    const stat = fs.statSync(path.join(base, directory, marker), { throwIfNoEntry: false });
+    // The other markers live inside node_modules.
+    if (!stat && marker === 'node_modules') return;
+    if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
+  }
+}
+
+// A listed file resolves packages from a node_modules in any folder above it, a nested install that is no workspace
+// included, so every such folder's install markers count, and so does the absence of an install there.
+export function hashListedFolderInstalls(hash: Hash, topLevel: string, names: Iterable<string>): void {
+  const directories = new Set<string>();
+  for (const name of names) addAncestorDirectories(directories, path.posix.dirname(name));
+  for (const directory of directories) hashMarkersIn(hash, topLevel, directory);
 }

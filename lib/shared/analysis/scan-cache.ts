@@ -26,6 +26,8 @@ import {
   isLink,
   linksOutside,
   fitsKeyedFiles,
+  hashListedFolderInstalls,
+  hashMarkersIn,
   registryConfigFingerprint,
   scannedProject,
   targetsOutside,
@@ -139,17 +141,6 @@ function isCacheable(args: readonly string[]): boolean {
   return !args.some((arg) => uncachedFlags.has(arg.split('=')[0]));
 }
 
-// node_modules is ignored by git, but installing or removing a package changes the types the
-// checkers see. Package managers rewrite these files on every install, so their size and time stand
-// in for the whole tree.
-const installMarkers = [
-  'node_modules',
-  'node_modules/.package-lock.json',
-  'node_modules/.yarn-state.yml',
-  'node_modules/.modules.yaml',
-  'node_modules/.pnpm/lock.yaml',
-];
-
 const loadwiseConfigNames = ['loadwise-baseline.json', 'loadwise.config.json'];
 // The dependency checks look for a lockfile in every folder up from the project, so each name counts there too.
 const ancestorManifests = [
@@ -170,13 +161,6 @@ function hashInstallMarkers(topLevel: string, selectedDirectories: readonly stri
   const hash = crypto.createHash('sha256');
   for (const directory of directories) hashMarkersIn(hash, topLevel, directory);
   return hash.digest('hex');
-}
-
-function hashMarkersIn(hash: crypto.Hash, base: string, directory: string): void {
-  for (const marker of installMarkers) {
-    const stat = fs.statSync(path.join(base, directory, marker), { throwIfNoEntry: false });
-    if (stat) hash.update(`\0${directory}\0${marker}\0${stat.size}\0${stat.mtimeMs}`);
-  }
 }
 
 // Node, TypeScript and workspace discovery resolve packages and read manifests from every ancestor of the scanned
@@ -305,6 +289,7 @@ function inputFingerprint(cwd: string, cacheDirectory: string): InputSnapshot | 
       fileHash(filename, stat, false, readKeyedConfig),
     );
     hashAncestorInputs(hash, topLevel, configFiles);
+    hashListedFolderInstalls(hash, topLevel, names);
   } catch {
     // Unreadable or concurrently removed package inputs cannot identify a reusable report.
     return;
@@ -535,6 +520,8 @@ function cacheKey(
   if (!inputs) return undefined;
   const cwdInstall = inputs.workspaceInstallFingerprint(inputRoot);
   if (cwdInstall === undefined) return undefined;
+  const registryConfig = registryConfigFingerprint();
+  if (registryConfig === undefined) return undefined;
   const environment = Object.keys(process.env)
     .filter((name) => name.startsWith('LOADWISE_') && !cacheEnvironment.has(name))
     .sort()
@@ -561,7 +548,7 @@ function cacheKey(
     inputs.fingerprint,
     cwdInstall,
     launchConfigs,
-    registryConfigFingerprint(directory),
+    registryConfig,
   ];
   // Files inside the repository are not watched, unless they are links that a checker reads through to an outside target.
   const keyedFiles = [...configFiles].filter((file) => !isPathInsideOrEqual(topLevel, file) || isLink(file));

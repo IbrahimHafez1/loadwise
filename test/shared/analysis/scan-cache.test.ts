@@ -1519,11 +1519,16 @@ test('an ignored lockfile or registry setting in the repository, and the user re
   isolateCache(context);
   const root = project(context);
   const userConfig = path.join(project(context, { git: false }), 'user.npmrc');
-  const saved = process.env.NPM_CONFIG_USERCONFIG;
+  const saved = Object.entries({
+    NPM_CONFIG_USERCONFIG: process.env.NPM_CONFIG_USERCONFIG,
+    npm_config_registry: process.env.npm_config_registry,
+  });
   process.env.NPM_CONFIG_USERCONFIG = userConfig;
   context.after(() => {
-    if (saved === undefined) delete process.env.NPM_CONFIG_USERCONFIG;
-    else process.env.NPM_CONFIG_USERCONFIG = saved;
+    for (const [name, value] of saved) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
   });
   fs.writeFileSync(path.join(root, '.gitignore'), 'package-lock.json\n.npmrc\n');
   fs.writeFileSync(path.join(root, 'package-lock.json'), '{"lockfileVersion":3}\n');
@@ -1536,12 +1541,44 @@ test('an ignored lockfile or registry setting in the repository, and the user re
     () => fs.writeFileSync(path.join(root, 'package-lock.json'), '{"lockfileVersion":3,"packages":{}}\n'),
     () => fs.writeFileSync(path.join(root, '.npmrc'), 'registry=https://registry.example/\n'),
     () => fs.writeFileSync(userConfig, 'registry=https://registry.example/\n'),
+    // The Deno lockfile check reads the lowercase spelling npm sets for scripts.
+    () => (process.env.npm_config_registry = 'https://registry.example/'),
   ];
   for (const [index, edit] of edits.entries()) {
     edit();
     await scan();
     assert.equal(executions, index + 2, `edit ${index}`);
   }
+  // The checks resolve a relative user config from each lockfile's folder, which the key cannot name.
+  process.env.NPM_CONFIG_USERCONFIG = 'user.npmrc';
+  const before = counts();
+  await scan();
+  await scan();
+  assert.deepEqual(delta(before), { hits: 0, misses: 0, bypasses: 2 });
+});
+
+test('a nested install that is no workspace keys the scan, and so does creating one', async (context) => {
+  isolateCache(context);
+  const root = project(context);
+  fs.writeFileSync(path.join(root, '.gitignore'), 'node_modules/\n');
+  fs.mkdirSync(path.join(root, 'tools'));
+  fs.writeFileSync(
+    path.join(root, 'tools', 'build.ts'),
+    "import dependency from 'dependency';\nexport { dependency };\n",
+  );
+  let executions = 0;
+  const scan = () => cachedRun(['perf'], root, async () => ({ code: 0, stdout: String(++executions), stderr: '' }));
+  await scan();
+  await scan();
+  assert.equal(executions, 1);
+  const install = path.join(root, 'tools', 'node_modules');
+  fs.mkdirSync(path.join(install, 'dependency'), { recursive: true });
+  fs.writeFileSync(path.join(install, '.package-lock.json'), '{"lockfileVersion":3}\n');
+  await scan();
+  assert.equal(executions, 2, 'creating the install');
+  fs.writeFileSync(path.join(install, '.package-lock.json'), '{"lockfileVersion":3,"packages":{}}\n');
+  await scan();
+  assert.equal(executions, 3, 'reinstalling');
 });
 
 test('links that stay inside the repository are not handed to the checker', async (context) => {
